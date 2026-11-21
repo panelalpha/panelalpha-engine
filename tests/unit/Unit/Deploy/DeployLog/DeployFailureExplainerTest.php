@@ -1622,6 +1622,56 @@ OUT;
         $this->assertStringContainsString('The image ' . TestNetwork::LOOPBACK . ':5000/test/whoami:1 could not be downloaded', $match['message']);
     }
 
+    /**
+     * Monitoring problem group ece02f33f6171ebd (MiroShark, tx-ui, openclaw-office, nah.pet, hms-cpap): compose names the
+     * author's own ghcr.io image, which is private or never published, and the account's daemon prints only a bare `denied`.
+     */
+    public function test_a_bare_registry_denied_from_compose_names_the_image_and_both_causes(): void
+    {
+        $output = "Could not get ghcr.io/aaronjmars/miroshark:latest into the account: Error response from daemon: "
+            . "error from registry: denied denied\n"
+            . "Starting application (docker compose up -d)\n"
+            . "Image ghcr.io/aaronjmars/miroshark:latest Pulling\n"
+            . "Image ghcr.io/aaronjmars/miroshark:latest Error error from registry: denied\n"
+            . "denied\n"
+            . "Error response from daemon: error from registry: denied\n"
+            . "denied\n"
+            . "Deploy failed: Failed to start app: Error response from daemon: error from registry: denied\ndenied";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('base-image-unavailable', $match['rule'] ?? null);
+        $this->assertStringContainsString('The base image ghcr.io/aaronjmars/miroshark:latest could not be downloaded', $match['message']);
+        $this->assertStringContainsString('ghcr.io refused it', $match['message']);
+        $this->assertStringContainsString('never published', $match['message']);
+        $this->assertStringContainsString('build: section', $match['message']);
+        $this->assertStringContainsString('registry-auth', $match['message']);
+    }
+
+    /** The image is named by a later compose line when the daemon's own first answer does not name it. */
+    public function test_a_bare_registry_denied_takes_the_image_from_composes_progress_line(): void
+    {
+        $output = "Image ghcr.io/incognitocoder/tx-ui:latest Pulling\n"
+            . "Error response from daemon: error from registry: denied\n"
+            . "Image ghcr.io/incognitocoder/tx-ui:latest Error error from registry: denied\n"
+            . 'denied';
+
+        $message = (string) DeployFailureExplainer::explain($output);
+
+        $this->assertStringContainsString('ghcr.io/incognitocoder/tx-ui:latest', $message);
+        $this->assertStringContainsString('ghcr.io refused it', $message);
+    }
+
+    public function test_a_bare_registry_denied_with_no_image_named_is_still_explained(): void
+    {
+        $output = "Error response from daemon: error from registry: denied\ndenied";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('base-image-unavailable', $match['rule'] ?? null);
+        $this->assertStringContainsString('A base image this project asks for could not be downloaded', $match['message']);
+    }
+
     public function test_docker_hubs_pull_access_denied_stays_ambiguous(): void
     {
         $output = 'Error response from daemon: pull access denied for acme/private-base, repository does not exist '

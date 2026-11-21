@@ -35,7 +35,7 @@ class DeployFailureExplainer
     public const ARCHIVE_REFUSED = 'archive_refused';
 
     private const REGISTRY_ERROR = '/(?:manifest unknown|manifest for \S+ not found|pull access denied'
-        .'|failed to resolve source metadata|failed to do request|failed to fetch anonymous token'
+        .'|error from registry:\s*denied|failed to resolve source metadata|failed to do request|failed to fetch anonymous token'
         .'|failed to resolve reference (?:"([^"\n]+)"|(\S+)))/i';
 
     private const MIRROR_SERVER_ERROR = '#unexpected status from (?:HEAD|GET) request to https?://(panelalpha-(?:registry|ghcr)-proxy)(?::\d+)?/\S*:\s*(5\d\d(?: [A-Za-z][A-Za-z ]*[A-Za-z])?)#i';
@@ -423,6 +423,8 @@ class DeployFailureExplainer
             '/manifest for (\S+) not found/i',
             '/pull access denied for ([^\s,]+)/i',
             '/(\S+): failed to do request/i',
+            '/\bImage (\S+) Error\b/',
+            '/Could not get (\S+) into the account/i',
         ] as $pattern) {
             if (preg_match($pattern, $line, $r) === 1 && ! in_array(strtolower($r[1]), ['solve', 'error'], true)) {
                 $ref = $r[1];
@@ -455,7 +457,7 @@ class DeployFailureExplainer
         return match (true) {
             preg_match(self::MIRROR_SERVER_ERROR, $line) === 1 => 'mirror-failed',
             preg_match('/:\s*not found\b|manifest unknown|manifest for \S+ not found|name unknown/i', $line) === 1 => 'missing',
-            preg_match('/repository does not exist or may require/i', $line) === 1 => 'missing-or-private',
+            preg_match('/repository does not exist or may require|error from registry:\s*denied\b/i', $line) === 1 => 'missing-or-private',
             preg_match('/unauthorized|denied|authentication required|\b40[13]\b/i', $line) === 1 => 'private',
             preg_match('/failed to do request|dial tcp|no such host|i\/o timeout|connection refused'
                 .'|TLS handshake|deadline exceeded|server misbehaving/i', $line) === 1 => 'unreachable',
@@ -473,9 +475,11 @@ class DeployFailureExplainer
                 ? self::prunedBaseImage($ref)
                 : "{$image} could not be downloaded: its registry says it does not exist. That tag or "
                     .'repository was never published or has been removed, so the project has to name one that exists.',
-            'missing-or-private' => "{$image} could not be downloaded: Docker Hub refused it, which it does both for a "
-                .'repository that does not exist and for a private one. Check the name the project uses; a private '
-                .'image cannot be pulled from here.',
+            'missing-or-private' => $ref !== '' && RegistryAuth::registryFor($ref) !== 'docker.io'
+                ? self::deniedImage($image, RegistryAuth::registryFor($ref))
+                : "{$image} could not be downloaded: Docker Hub refused it, which it does both for a "
+                    .'repository that does not exist and for a private one. Check the name the project uses; a private '
+                    .'image cannot be pulled from here.',
             'private' => "{$image} could not be downloaded: its registry refused access, so it is private or needs "
                 .'credentials this server does not have.',
             'mirror-failed' => self::mirrorFailure($image, $line),
@@ -504,6 +508,18 @@ class DeployFailureExplainer
         return $sentence.' Fetching it from Docker Hub directly failed as well, most often because Docker Hub refused both '
             .'on its rate limit for anonymous downloads. Deploy again later; if it repeats, the server administrator can '
             .'raise the limit by giving the mirror a Docker Hub login, and should read `docker logs '.DockerHubLogin::CONTAINER.'`.';
+    }
+
+    /**
+     * A bare `error from registry: denied`: ghcr.io answers that to an anonymous pull both of a private package and of one
+     * never published, so the sentence names both, and the two ways out (a login, or building the image from the checkout).
+     */
+    private static function deniedImage(string $image, string $registry): string
+    {
+        return "{$image} could not be downloaded: {$registry} refused it, which it does both for a private image and "
+            .'for one that was never published. If the project builds this image itself, its compose service needs a '
+            .'build: section pointing at the Dockerfile; if the image is private, give the project a login with the '
+            ."registry-auth setting, one 'host username token' line per registry.";
     }
 
     /**
