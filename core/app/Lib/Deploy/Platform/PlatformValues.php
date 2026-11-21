@@ -170,6 +170,31 @@ final class PlatformValues
         );
         $decision['build_images'] = ImageResolver::buildImages($requirements);
 
+        return self::withGoCgo($manifest, $runtimeContext, $decision);
+    }
+
+    /**
+     * A Go module graph that compiles C builds and runs on the Debian image: the alpine one has no compiler, and
+     * a cgo binary links against the libc it was built with, so the run image moves with the build one.
+     *
+     * @param  array<string, mixed>  $decision
+     * @return array<string, mixed>
+     */
+    private static function withGoCgo(PlatformManifest $manifest, ProjectContext $context, array $decision): array
+    {
+        $image = trim((string) ($decision['image'] ?? ''));
+        if ($image === '' || ! isset($manifest->requires['go'])) {
+            return $decision;
+        }
+
+        $cgo = GoRuntime::withCgo($image, $context);
+        if ($cgo === $image) {
+            return $decision;
+        }
+
+        $decision['image'] = $cgo;
+        $decision['toolchain'][] = "cgo: a dependency compiles C, so the build and run image is {$cgo} (gcc and glibc)";
+
         return $decision;
     }
 

@@ -87,6 +87,9 @@ class BuildStepOutputTest extends TestCase
 
         $this->assertSame('go-cgo-required', $match['rule'] ?? null);
         $this->assertStringContainsString('`github.com/livekit/media-sdk/opus`', $match['message'] ?? '');
+        // It says what to do instead of pointing back at the log it was read from.
+        $this->assertStringContainsString('CGO_ENABLED=1', $match['message'] ?? '');
+        $this->assertStringNotContainsString('full output is in the deploy log', $match['message'] ?? '');
     }
 
     /** The package asked for is excluded by its own tag; cgo is not the reason. */

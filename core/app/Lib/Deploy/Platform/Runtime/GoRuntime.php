@@ -21,10 +21,39 @@ final class GoRuntime implements Runtime
     public const IMAGE_VARIANT = 'alpine';
 
     /**
+     * The Debian variant, for a module graph that compiles C: it carries gcc, make and a glibc runtime,
+     * while the alpine one has no compiler at all and a cgo binary would not run there either.
+     */
+    public const CGO_VARIANT = 'bookworm';
+
+    /**
      * Const expression, so it cannot read the catalogue; `defaultImage()`
      * honours a configured tag.
      */
     public const IMAGE = 'golang:'.self::DEFAULT_MINOR.'-'.self::IMAGE_VARIANT;
+
+    /**
+     * Modules whose packages compile C, so a `CGO_ENABLED=0` build excludes every one of their files and fails
+     * with `build constraints exclude all Go files`. `go.sum` names the whole module graph before anything is
+     * downloaded, so this list is the evidence available while the run image is still being chosen. A module that
+     * needs system libraries beyond libc (libolm, libopus) is listed too: the Debian image gets as far as the
+     * missing header, which names the package instead of a build constraint. Add a module here when a deploy
+     * fails on it; the failure still names the package through the `go-cgo-required` explainer.
+     *
+     * @var list<string>
+     */
+    private const CGO_MODULES = [
+        'github.com/datadog/zstd',
+        'github.com/mattn/go-sqlite3',
+        'github.com/mutecomm/go-sqlcipher',
+        'github.com/marcboeker/go-duckdb',
+        'github.com/duckdb/duckdb-go-bindings',
+        'github.com/asg017/sqlite-vec-go-bindings',
+        'github.com/yalue/onnxruntime_go',
+        'github.com/livekit/media-sdk',
+        'rogchap.com/v8go',
+        'maunium.net/go/mautrix',
+    ];
 
     /**
      * The minors a project may resolve to, oldest first.
@@ -88,6 +117,91 @@ final class GoRuntime implements Runtime
     }
 
     /**
+     * $tag, or its Debian variant when this module graph compiles C; a tag that is not a plain `golang:<minor>`
+     * one (a catalogue override, a recipe's own image) is kept. Applied to the whole decision, so the host
+     * compile and the container that runs the binary use one libc.
+     */
+    public static function withCgo(string $tag, ProjectContext $context): string
+    {
+        if (! self::needsCgo($context)) {
+            return $tag;
+        }
+
+        return preg_match('#^golang:(\d+\.\d+)(?:-alpine)?$#', trim($tag), $m) === 1
+            ? 'golang:'.$m[1].'-'.self::CGO_VARIANT
+            : $tag;
+    }
+
+    /**
+     * Whether building this module needs a C compiler: the module's own sources import "C" or are gated on
+     * cgo, or the module graph carries a package that is cgo-only.
+     */
+    public static function needsCgo(ProjectContext $context): bool
+    {
+        return self::sourcesNeedCgo($context->projectDir) || self::locksCgoModule($context);
+    }
+
+    /** `import "C"`, or a file the build includes only with cgo on; vendored, hidden and test trees excluded. */
+    private static function sourcesNeedCgo(string $projectDir): bool
+    {
+        foreach (self::goSourceFiles(rtrim($projectDir, '/')) as $file) {
+            /** @var \SplFileInfo $file */
+            $contents = AccountHomeRead::contents($file->getPathname());
+            if (is_string($contents) && (self::importsC($contents) || self::constrainsToCgo($contents))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * A `"C"` import, on its own line (`import "C"`, or `"C"` in an import block; a bare string is not a
+     * statement in Go, so this does not read a literal in code).
+     */
+    private static function importsC(string $source): bool
+    {
+        return preg_match('/^\s*(?:import\s+)?(?:[\w.]+\s+)?"C"\s*$/m', $source) === 1;
+    }
+
+    /**
+     * `//go:build cgo` or `// +build cgo`, but not `!cgo`: that file is the pure-Go fallback and builds without
+     * a compiler.
+     */
+    private static function constrainsToCgo(string $source): bool
+    {
+        return preg_match('#^\s*//go:build\s+[^\n]*?(?<!!)cgo\b#m', $source) === 1
+            || preg_match('#^\s*//\s*\+build\s+[^\n]*?(?<!!)cgo\b#m', $source) === 1;
+    }
+
+    /**
+     * Whether the resolved module graph names a cgo-only module, read from go.sum, go.mod and a vendor tree
+     * without downloading anything. Module paths in these files spell capitals as `!d`, so they are decoded
+     * first (`github.com/!data!dog/zstd` → `github.com/DataDog/zstd`).
+     */
+    private static function locksCgoModule(ProjectContext $context): bool
+    {
+        foreach (['go.sum', 'go.mod', 'vendor/modules.txt'] as $file) {
+            $contents = $context->contents($file);
+            if (! is_string($contents) || $contents === '') {
+                continue;
+            }
+            $decoded = strtolower((string) preg_replace_callback(
+                '/!([a-z])/',
+                static fn (array $m): string => strtoupper($m[1]),
+                $contents
+            ));
+            foreach (self::CGO_MODULES as $module) {
+                if (str_contains($decoded, $module)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Builds the resolved package and refuses a non-runnable result: a non-main root builds a mode 644 archive.
      * git (for modules fetched from VCS) is best effort and quiet, since `apk add` needs root and its refusal is no cause.
      */
@@ -95,9 +209,18 @@ final class GoRuntime implements Runtime
     {
         [$package, $ambiguous] = self::resolveMainPackage($projectDir, $sourceUrl);
 
-        return self::ambiguityNote($package, $ambiguous).'{ apk add --no-cache git >/dev/null 2>&1 || true; }'
-            .' && go build -o app '.$package
+        return self::ambiguityNote($package, $ambiguous).'{ command -v git >/dev/null 2>&1 || apk add --no-cache git >/dev/null 2>&1; } || true'
+            .' && '.self::cgoPrefix(ProjectContext::at($projectDir)).'go build -o app '.$package
             .' && { [ -x app ] || { echo "PANELALPHA: no runnable Go program found"; exit 1; }; }';
+    }
+
+    /**
+     * `CGO_ENABLED=1 ` for a module graph that compiles C, so a build image that carries a compiler uses it;
+     * empty otherwise, where cgo would only stop at a missing gcc.
+     */
+    private static function cgoPrefix(ProjectContext $context): string
+    {
+        return self::needsCgo($context) ? 'CGO_ENABLED=1 ' : '';
     }
 
     /**

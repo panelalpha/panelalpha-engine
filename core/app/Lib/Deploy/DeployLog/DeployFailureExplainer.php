@@ -1192,9 +1192,11 @@ class DeployFailureExplainer
 
             'go-cgo-required' => [
                 '/imports ([\w.\/@-]+): build constraints exclude all Go files/',
-                static fn (array $m): string => "The Go package `{$m[1]}` has no files this build can compile. That is almost always "
-                        .'because it needs cgo (a C compiler and the C library it wraps), and this build '
-                        .'compiles without it. The full output is in the deploy log.',
+                static fn (array $m): string => "The Go package `{$m[1]}` wraps C code, so it compiles only with cgo, "
+                        .'and this build ran without a C compiler. The engine builds on its Debian Go image with cgo on '
+                        .'when it recognises C code in the project or a known dependency; it did not here, so add a '
+                        .'Dockerfile that builds on a Debian `golang` image with `CGO_ENABLED=1` and runs the binary '
+                        .'on a Debian base.',
             ],
 
             'go-package-excluded' => [
