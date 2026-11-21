@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Deploy\DeployLog;
 
+use App\Lib\Deploy\Dind\DindHostBuilder;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\FailureOutput;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -244,6 +245,65 @@ class FailureOutputTest extends TestCase
 
         $this->assertStringStartsWith('#22 ERROR: process', $region);
         $this->assertSame('out-of-memory', DeployFailureExplainer::match($region)['rule'] ?? null);
+    }
+
+    /**
+     * WolfStack (rust, host build): rustc was OOM-killed linking with `lto = "thin"`, and cargo's manifest warnings
+     * pushed the host build container's own report past the region that `could not compile` starts.
+     */
+    public function test_a_host_build_oom_report_leads_over_the_compile_error_it_caused(): void
+    {
+        $lines = [
+            'Compiling actix-multipart v0.7.2',
+            'Compiling wolfstack v25.46.1 (/app)',
+            'error: could not compile `wolfstack` (bin "wolfstack")',
+            'Caused by:',
+            "process didn't exit successfully: `rustc --crate-name wolfstack --edition=2024 src/main.rs -C opt-level=3 -C lto=thin -C codegen-units=1`",
+        ];
+        foreach (['actix-cors' => 105, 'lz4_flex' => 95, 'webpki-roots' => 48] as $crate => $line) {
+            array_push(
+                $lines,
+                "warning: unused dependency `{$crate}`",
+                "--> Cargo.toml:{$line}:1",
+                '|',
+                "{$line} | {$crate} = \"1\"",
+                '| ^^^^^^^^^^^^^^^^^^',
+                '|',
+                "help: consider removing the dependency on `{$crate}`",
+            );
+        }
+        $lines[] = 'warning: `wolfstack` (manifest) generated 3 warnings';
+        $lines[] = DindHostBuilder::OOM_REPORT;
+
+        $output = implode("\n", $lines);
+        $region = FailureOutput::select($output);
+
+        $this->assertStringStartsWith(DindHostBuilder::OOM_REPORT, $region);
+        $match = DeployFailureExplainer::match($region);
+        $this->assertSame('out-of-memory', $match['rule'] ?? null);
+        $this->assertStringContainsString("engine's build container", $match['message'] ?? '');
+    }
+
+    /** The sentence HostCompile names an OOM-killed host build with leads too, though the compile error follows it. */
+    public function test_the_host_compile_oom_sentence_leads_over_the_compile_error_below_it(): void
+    {
+        $output = 'The host build container ran out of memory at its limit of 8192 MB and the kernel killed the build. '
+            ."That limit is set for the server (DEPLOY_BUILD_MEMORY), not by the project's memory limit.\n"
+            ."error: could not compile `wolfstack` (bin \"wolfstack\")\n"
+            ."Caused by:\n"
+            ."process didn't exit successfully: `rustc --crate-name wolfstack src/main.rs` (signal: 9, SIGKILL: kill)";
+
+        $this->assertSame('out-of-memory', DeployFailureExplainer::match(FailureOutput::select($output))['rule'] ?? null);
+    }
+
+    /** A compile error with no OOM report is still the project's code. */
+    public function test_a_compile_error_without_an_oom_report_stays_a_compile_error(): void
+    {
+        $output = "Compiling dinotty-server v0.31.1 (/app)\n"
+            ."error[E0599]: no associated function or constant named `get` found for struct `StaticFiles` in the current scope\n"
+            ."error: could not compile `dinotty-server` (bin \"dinotty-server\") due to 7 previous errors";
+
+        $this->assertSame('rust-compile-failed', DeployFailureExplainer::match(FailureOutput::select($output))['rule'] ?? null);
     }
 
     /**

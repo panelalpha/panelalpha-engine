@@ -2,6 +2,8 @@
 
 namespace App\Lib\Deploy\DeployLog;
 
+use App\Lib\Deploy\Dind\DindHostBuilder;
+
 /**
  * The part of a failed build's output that says why: the first announcing line in the build's last attempt, and what followed.
  * Only decides what {@see DeployFailureExplainer} is given: its rules match anywhere, so the whole stderr let a stray warning win.
@@ -25,6 +27,14 @@ final class FailureOutput
      * it are symptoms, and can be further up than CONTEXT reaches.
      */
     private const MEMORY_EXHAUSTED = '/(?:ResourceExhausted:|did not complete successfully:)[^\n]*cannot allocate memory/';
+
+    /**
+     * A host build container the kernel OOM-killed: {@see DindHostBuilder::OOM_REPORT}, printed on the way out, and the sentence
+     * HostCompile puts in front of the output. Both come after the compile errors the kill caused (WolfStack: rustc killed at
+     * `lto = "thin"`, its `could not compile` some twenty lines above), so a cause region started there never reaches them.
+     */
+    private const HOST_BUILD_OOM = '/^(?:Out of memory: the kernel killed a process in the host build container'
+        .'|The host build container ran out of memory at its limit)/';
 
     /** BuildKit's `#<step> <seconds> ` in front of a step's output line, or all of an empty one. */
     private const STEP_PREFIX = '/^#\d+ \d+(?:\.\d+)?(?: |$)/';
@@ -140,7 +150,7 @@ final class FailureOutput
 
         $window = array_slice($lines, -self::WINDOW);
         foreach ($window as $i => $line) {
-            if (preg_match(self::MEMORY_EXHAUSTED, $line) === 1) {
+            if (preg_match(self::MEMORY_EXHAUSTED, $line) === 1 || preg_match(self::HOST_BUILD_OOM, $line) === 1) {
                 return trim(implode("\n", array_slice($window, $i, self::CONTEXT)));
             }
         }
