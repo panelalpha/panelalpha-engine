@@ -52,6 +52,26 @@ class DeployFailureExplainer
     private const DATABASE_KEEPS_OLD_PASSWORD = 'The database was created by an earlier deploy and still expects the old password — '
         .'delete the application\'s database volume, or recreate the application, and deploy again.';
 
+    /**
+     * A dependency naming a Linux capability. `privileged` and every `cap_add` outside Docker's default set are removed
+     * from a repository's compose file ({@see \App\Lib\Deploy\Compose\ServiceHardener::withSafeCapabilities()}), so an
+     * app that still needs one fails on its own check and prints the name it wanted.
+     */
+    private const CAPABILITY_REQUEST = '/\b(CAP_[A-Z0-9_]+)\b/';
+
+    private const CAPABILITY_NOT_GRANTED = 'A project\'s services run with Docker\'s default capabilities: the engine removes '
+        .'`privileged` and any `cap_add` outside that set from a repository\'s compose file, so a service that still needs '
+        .'%s cannot start here.';
+
+    /** postgres 18 refusing a data directory an earlier major wrote ({@see ServiceHardener::withLegacyPostgresDataDir()}). */
+    private const DATABASE_MAJOR_CHANGE = '/in (\d+)\+?, these Docker images are configured to store database data'
+        .'|there appears to be PostgreSQL data in/i';
+
+    private const DATABASE_MAJOR_ADVICE = 'The database volume was written by an older PostgreSQL major version and the '
+        .'service now resolves to PostgreSQL %s, which refuses it: the compose file names a floating tag such as `postgres`. '
+        .'Pin the major the data was written with (for example `postgres:17`) and deploy again, or export the data and '
+        .'import it into a fresh volume.';
+
     public static function explain(string $output): ?string
     {
         $match = self::match($output);
@@ -122,6 +142,25 @@ class DeployFailureExplainer
     private static function databaseAuthAdvice(string $quoted): string
     {
         return preg_match(self::DATABASE_AUTH_FAILURE, $quoted) === 1 ? ' '.self::DATABASE_KEEPS_OLD_PASSWORD : '';
+    }
+
+    /**
+     * The way out when a dependency names a capability the engine does not grant: its own sentence names it
+     * (`The sandbox needs CAP_SYS_PTRACE …`).
+     */
+    private static function capabilityAdvice(string $quoted): string
+    {
+        return preg_match(self::CAPABILITY_REQUEST, $quoted, $m) === 1
+            ? ' '.sprintf(self::CAPABILITY_NOT_GRANTED, $m[1])
+            : '';
+    }
+
+    /** The way out when a database volume is older than the image that now opens it. */
+    private static function databaseMajorAdvice(string $quoted): string
+    {
+        return preg_match(self::DATABASE_MAJOR_CHANGE, $quoted, $m) === 1
+            ? ' '.sprintf(self::DATABASE_MAJOR_ADVICE, ($m[1] ?? '') !== '' ? $m[1] : 'a newer major version')
+            : '';
     }
 
     /** A quoted line, cut to a length a failure message can carry. */
@@ -545,7 +584,11 @@ class DeployFailureExplainer
                 static function (array $m): string {
                     $probe = trim($m[3] ?? '');
                     $said = trim($m[4] ?? '');
-                    $sentence = "The service {$m[1]} did not start ({$m[2]}), so the application was not started either.";
+                    // The two advice lines that say what to do with this dependency go ahead of what it printed,
+                    // so a long quote cannot push them past the length the failure message keeps.
+                    $sentence = "The service {$m[1]} did not start ({$m[2]}), so the application was not started either."
+                        .self::capabilityAdvice($said)
+                        .self::databaseMajorAdvice($said);
                     if ($probe !== '') {
                         $sentence .= ' Its health check said: '.self::sentence(self::clip($probe));
                     }
@@ -553,7 +596,9 @@ class DeployFailureExplainer
                         $sentence .= ' It printed: '.self::sentence(self::clip($said));
                     }
 
-                    return $sentence.self::databaseAuthAdvice($probe.' '.$said).' The full output is in the deploy log.';
+                    return $sentence
+                        .self::databaseAuthAdvice($probe.' '.$said)
+                        .' The full output is in the deploy log.';
                 },
             ],
 

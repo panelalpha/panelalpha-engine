@@ -195,6 +195,42 @@ class DependencyFailureTest extends TestCase
         $this->assertStringNotContainsString('old password', $message);
     }
 
+    /**
+     * overmind-core/overmind's sandbox names the capability the hardener takes out of a repository's compose
+     * file. Nothing in the sentence tells the user the engine will never grant it, so the rule has to.
+     */
+    public function test_a_dependency_needing_a_stripped_capability_says_the_engine_does_not_grant_it(): void
+    {
+        $stderr = DependencyFailure::describe(
+            'project-sandbox-1',
+            'unhealthy',
+            'The sandbox needs CAP_SYS_PTRACE to see the files a run holds open.',
+        )."\nContainer project-sandbox-1 Error dependency sandbox failed to start\n"
+            ."Container project-app-1 not started: condition \"service_healthy\" of service \"sandbox\" not met\n"
+            .'dependency failed to start: container project-sandbox-1 is unhealthy';
+
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+        $this->assertSame('dependency-failed', DeployFailureExplainer::match($stderr)['rule']);
+        $this->assertStringContainsString('The service project-sandbox-1 did not start (unhealthy)', $message);
+        $this->assertStringContainsString('a service that still needs CAP_SYS_PTRACE cannot start here', $message);
+        $this->assertStringContainsString('It printed: The sandbox needs CAP_SYS_PTRACE', $message);
+        // Ahead of the quote, which a long one would push past the 600 bytes the failure message keeps.
+        $this->assertLessThan(mb_strpos($message, 'It printed:'), mb_strpos($message, 'cannot start here'));
+    }
+
+    /** A dependency whose database volume the previous major wrote: postgres 18 refuses it and says why. */
+    public function test_a_database_volume_from_an_older_major_names_the_way_out(): void
+    {
+        $stderr = DependencyFailure::describe('project-database-1', 'unhealthy', DependencyFailure::cause(self::PGSQL_LOGS));
+
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+        $this->assertStringContainsString('written by an older PostgreSQL major version', $message);
+        $this->assertStringContainsString('resolves to PostgreSQL 18', $message);
+        $this->assertStringContainsString('`postgres:17`', $message);
+    }
+
     public function test_a_bracket_in_the_probe_output_cannot_end_its_quote_early(): void
     {
         $line = DependencyFailure::describe('project-db-1', 'unhealthy', 'started', 'failed [code 2] here');
