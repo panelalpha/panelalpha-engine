@@ -501,7 +501,9 @@ class HostCompile
 
     /**
      * Retry a failed bun compile in the Node image with the commands' Node forms: a bun project's own
-     * `bun install` fails there with `bun: not found`.
+     * `bun install` fails there with `bun: not found`. Where the package's scripts call bun themselves the
+     * retry can only fail that way, so the bun failure is the one reported, then and whenever the retry
+     * dies on a missing bun.
      *
      * @param  array<string, mixed>  $env
      */
@@ -516,20 +518,33 @@ class HostCompile
         bool $isolateNodeModules,
         string $appRoot = ''
     ): void {
+        $nodeBuild = HostNodeBuild::nodeBuildCommand($build);
+        $package = $this->packageJson($projectDir, $appRoot);
+        if ($package !== null && JsPackageManager::scriptsCallBun($package, $nodeBuild)) {
+            $logger?->info('Bun compile failed; not retrying with Node, the build script runs bun itself');
+            throw $failure;
+        }
         $logger?->info('Bun compile failed, retrying with Node: '.$failure->getMessage());
         if (HostNodeBuild::usesBun($install)) {
             DeployOutcome::of($logger)?->installedWith(self::NODE_RETRY_PACKAGE_MANAGER);
         }
-        $this->runContainer(
-            $projectDir,
-            $nodeImage,
-            HostNodeBuild::nodeInstallCommand($install),
-            HostNodeBuild::nodeBuildCommand($build),
-            $env,
-            $isolateNodeModules,
-            true,
-            $appRoot
-        );
+        try {
+            $this->runContainer(
+                $projectDir,
+                $nodeImage,
+                HostNodeBuild::nodeInstallCommand($install),
+                $nodeBuild,
+                $env,
+                $isolateNodeModules,
+                true,
+                $appRoot
+            );
+        } catch (\Exception $retry) {
+            if (str_contains($retry->getMessage(), 'bun: not found')) {
+                throw $failure;
+            }
+            throw $retry;
+        }
     }
 
     /**

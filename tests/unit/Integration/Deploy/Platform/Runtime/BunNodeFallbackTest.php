@@ -85,4 +85,32 @@ class BunNodeFallbackTest extends TestCase
         // A script *named* bun-something is not the bun binary.
         $this->assertFalse(HostNodeBuild::usesBun('bundle exec rails assets:precompile'));
     }
+
+    /**
+     * kanna and watermelon-platform: the recipe's `bun run build` becomes `npm run build`, but the `build`
+     * script itself chains `bun run …`, so the Node retry can only end in `sh: 1: bun: not found`.
+     */
+    public function test_scripts_call_bun_through_the_build_script(): void
+    {
+        $kanna = ['scripts' => [
+            'build' => 'bun run build:client && bun run build:export-viewer && bun run build:server',
+            'build:client' => 'vite build',
+        ]];
+        $this->assertTrue(JsPackageManager::scriptsCallBun($kanna, HostNodeBuild::nodeBuildCommand('bun run build')));
+
+        $nested = ['scripts' => ['build' => 'npm run gen && vite build', 'gen' => 'bunx tsx scripts/gen.ts']];
+        $this->assertTrue(JsPackageManager::scriptsCallBun($nested, 'npm run build'));
+
+        $pre = ['scripts' => ['prebuild' => 'bun scripts/sitemap.ts', 'build' => 'vite build']];
+        $this->assertTrue(JsPackageManager::scriptsCallBun($pre, 'npm run build'));
+    }
+
+    public function test_scripts_without_bun_still_get_the_node_retry(): void
+    {
+        $this->assertFalse(JsPackageManager::scriptsCallBun(['scripts' => ['build' => 'tsc -b && vite build']], 'npm run build'));
+        $this->assertFalse(JsPackageManager::scriptsCallBun([], 'npm run build'));
+        // A script or package named bun-something is not the bun binary.
+        $this->assertFalse(JsPackageManager::scriptsCallBun(['scripts' => ['build' => 'bundle-stats && vite build']], 'npm run build'));
+        $this->assertFalse(JsPackageManager::scriptsCallBun(['scripts' => ['build' => 'npm run bun:check', 'bun:check' => 'echo ok']], 'npm run build'));
+    }
 }

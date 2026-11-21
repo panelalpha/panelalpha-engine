@@ -601,7 +601,7 @@ class JsPackageManager
             $pending[] = is_string($scripts[$hook] ?? null) ? $scripts[$hook] : '';
         }
         $visited = '';
-        if (self::scriptBodiesCallPhp($scripts, $pending, $visited)) {
+        if (self::scriptBodiesMatch($scripts, $pending, $visited, '/(?:^|[\s;&|(])(?:php|composer)(?:\s|$)/')) {
             return true;
         }
         if ($read === null) {
@@ -612,18 +612,33 @@ class JsPackageManager
     }
 
     /**
-     * Walks the bodies and every `npm run x` / `yarn x` they name, with its pre and post scripts.
+     * Whether $build calls `bun` or `bunx` itself, or through the scripts it runs: then a Node image, which has
+     * no bun, can only fail with `bun: not found` (kanna's `build` is `bun run build:client && …`).
+     *
+     * @param  array<string, mixed>  $package
+     */
+    public static function scriptsCallBun(array $package, string $build): bool
+    {
+        $scripts = is_array($package['scripts'] ?? null) ? $package['scripts'] : [];
+        $visited = '';
+
+        return self::scriptBodiesMatch($scripts, [$build], $visited, '/(?:^|[\s;&|(])bunx?(?:\s|$)/');
+    }
+
+    /**
+     * Whether $pattern matches one of the bodies or a script they name with `npm run x` / `yarn x`, with its
+     * pre and post scripts.
      *
      * @param  array<string, mixed>  $scripts
      * @param  list<string>  $pending
      */
-    private static function scriptBodiesCallPhp(array $scripts, array $pending, string &$visited): bool
+    private static function scriptBodiesMatch(array $scripts, array $pending, string &$visited, string $pattern): bool
     {
         $seen = [];
         while ($pending !== []) {
             $body = (string) array_shift($pending);
             $visited .= $body."\n";
-            if (preg_match('/(?:^|[\s;&|(])(?:php|composer)(?:\s|$)/', $body) === 1) {
+            if (preg_match($pattern, $body) === 1) {
                 return true;
             }
             preg_match_all('/\b(?:(?:npm|pnpm)\s+run(?:-script)?|yarn(?:\s+run)?)\s+([\w:.-]+)/', $body, $m);
