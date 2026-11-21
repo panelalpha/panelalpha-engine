@@ -52,6 +52,9 @@ final class ServiceLimits
 
     private const PINNED_HEAP_PATTERN = '/(?:^|\s)-Xmx(\d+[kmgt]?)(?=\s|$)/i';
 
+    /** What one Next.js build worker may take: each loads the server bundle and inherits the build's V8 heap cap. */
+    private const NEXT_WORKER_MEMORY_MB = 1536;
+
     private const BYTES_PER_MB = 1048576;
 
     /** @var array<string, float> */
@@ -197,6 +200,24 @@ final class ServiceLimits
         $jobs = max(1, intdiv($limitMb, self::CARGO_JOB_MEMORY_MB));
 
         return $cpus !== null && $cpus > 0 ? min($cpus, $jobs) : $jobs;
+    }
+
+    /**
+     * The `CIRCLE_NODE_TOTAL` for a host build container of this size: Next.js runs that many less one page
+     * data and static generation workers, else one per host CPU less one (`os.cpus()` ignores the container),
+     * and every worker inherits the build's `--max-old-space-size`. Eleven of them were OOM-killed at 8 GB.
+     *
+     * @param  mixed  $memoryLimit
+     */
+    public static function nextWorkerTotalFor($memoryLimit, ?int $cpus = null): int
+    {
+        $limitMb = self::toMegabytes($memoryLimit) ?? self::NEXT_WORKER_MEMORY_MB;
+        $workers = max(1, intdiv($limitMb, self::NEXT_WORKER_MEMORY_MB));
+        if ($cpus !== null && $cpus > 0) {
+            $workers = max(1, min($cpus - 1, $workers));
+        }
+
+        return $workers + 1;
     }
 
     /**

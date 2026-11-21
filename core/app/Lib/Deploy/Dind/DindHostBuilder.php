@@ -188,7 +188,8 @@ final class DindHostBuilder implements HostBuilder
 
     /**
      * Every host build's environment: per-project caches, CI so nothing prompts, no `packageManager` pinned in the
-     * checkout, and the runtimes' heap share of the limit (JAVA_TOOL_OPTIONS, which MAVEN_ARGS cannot carry).
+     * checkout, the runtimes' heap share of the limit (JAVA_TOOL_OPTIONS, which MAVEN_ARGS cannot carry), and
+     * parallel jobs sized by the limit as well as the CPUs (cargo; Next.js workers through CIRCLE_NODE_TOTAL).
      *
      * @return array<string, string>
      */
@@ -213,6 +214,7 @@ final class DindHostBuilder implements HostBuilder
             'GOCACHE' => '/var/cache/pa-js/go/build',
             'CARGO_HOME' => '/var/cache/pa-js/cargo',
             'CARGO_BUILD_JOBS' => (string) ServiceLimits::cargoJobsFor($this->memoryLimit(), self::hostCpus()),
+            'CIRCLE_NODE_TOTAL' => (string) ServiceLimits::nextWorkerTotalFor($this->memoryLimit(), self::hostCpus()),
             'MAVEN_ARGS' => '-Dmaven.repo.local=/var/cache/pa-js/m2',
             'MAVEN_CONFIG' => '/var/cache/pa-js/maven',
             'GRADLE_USER_HOME' => '/var/cache/pa-js/gradle',

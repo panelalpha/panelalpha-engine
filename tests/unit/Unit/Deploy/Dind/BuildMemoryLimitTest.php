@@ -246,6 +246,25 @@ class BuildMemoryLimitTest extends TestCase
         $this->assertLessThanOrEqual(3, $jobs);
     }
 
+    /**
+     * Next.js starts CIRCLE_NODE_TOTAL - 1 build workers, each with the build's V8 heap cap; on a 12-CPU host
+     * that was 11 workers in an 8 GB container (aptakube/kubespec.dev, 510 pages, killed in 92s).
+     */
+    public function test_next_workers_follow_the_configured_limit_and_the_cpus(): void
+    {
+        $this->assertSame(6, ServiceLimits::nextWorkerTotalFor('8g', 12));
+        $this->assertSame(6, ServiceLimits::nextWorkerTotalFor('8g'));
+        $this->assertSame(3, ServiceLimits::nextWorkerTotalFor('3072m', 3));
+        $this->assertSame(2, ServiceLimits::nextWorkerTotalFor('8g', 2));
+        $this->assertSame(2, ServiceLimits::nextWorkerTotalFor('8g', 1));
+        $this->assertSame(2, ServiceLimits::nextWorkerTotalFor('1g', 12));
+        $this->assertSame(2, ServiceLimits::nextWorkerTotalFor('lots', 12));
+
+        $total = (int) ($this->envFrom($this->build('8g'))['CIRCLE_NODE_TOTAL'] ?? 0);
+        $this->assertGreaterThanOrEqual(2, $total);
+        $this->assertLessThanOrEqual(6, $total);
+    }
+
     public function test_cargo_jobs_never_exceed_the_cpus_or_drop_below_one(): void
     {
         $this->assertSame(3, ServiceLimits::cargoJobsFor('5202m', 8));
