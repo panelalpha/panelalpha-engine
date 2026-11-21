@@ -33,12 +33,79 @@ class NextWorkspaceProbeTest extends ProbeTestCase
         $this->assertSame(['workspace_relative' => ''], $this->probe()->evaluate($this->context()));
     }
 
-    public function test_a_root_that_declares_next_ignores_a_workspace_hit(): void
+    public function test_a_root_with_routes_ignores_a_workspace_hit(): void
     {
-        // A root declaring Next itself is the app. A workspace that also
-        // declares it is a second app, not the one being deployed.
+        // The root has the routes of a Next app, so it is the app; the
+        // workspace that also declares Next is a second one.
         $this->writeJson('package.json', ['dependencies' => ['next' => '^14.0.0']]);
         $this->writeJson('apps/web/package.json', ['dependencies' => ['next' => '^14.0.0']]);
+        $this->write('pages/index.tsx', 'export default () => null;');
+
+        $this->assertSame(['workspace_relative' => ''], $this->probe()->evaluate($this->context()));
+    }
+
+    public function test_a_root_that_only_lists_next_as_a_dev_dependency_is_not_the_app(): void
+    {
+        // gaia, playnite-web, bitcoin-abc: the root lists `next` for
+        // `eslint-config-next` and the app lives in a workspace. The root has
+        // no pages/ or app/, so `next build` there can only fail.
+        $this->writeJson('package.json', ['devDependencies' => ['next' => '16.4.5']]);
+        $this->writeJson('apps/web/package.json', ['dependencies' => ['next' => '16.4.5']]);
+        $this->write('apps/web/src/app/page.tsx', 'export default () => null;');
+
+        $this->assertSame([
+            'workspace_relative' => 'apps/web',
+            'workspace_slug' => 'web',
+        ], $this->probe()->evaluate($this->context()));
+    }
+
+    public function test_the_app_in_a_projects_directory_is_found(): void
+    {
+        // FastGPT: `projects/app` holds next.config.ts and src/pages, while
+        // `packages/web` and `packages/next` are component libraries that list
+        // Next and sort first under `packages/`.
+        $this->write('pnpm-workspace.yaml', "packages:\n  - packages/*\n  - projects/app\n");
+        $this->writeJson('package.json', ['private' => true]);
+        $this->writeJson('packages/web/package.json', ['name' => '@acme/web', 'dependencies' => ['next' => 'catalog:']]);
+        $this->writeJson('packages/next/package.json', ['name' => '@acme/next', 'dependencies' => ['next' => 'catalog:']]);
+        $this->writeJson('projects/app/package.json', ['name' => '@acme/app', 'dependencies' => ['next' => 'catalog:']]);
+        $this->write('projects/app/next.config.ts', 'export default {};');
+        $this->write('projects/app/src/pages/index.tsx', 'export default () => null;');
+
+        $this->assertSame([
+            'workspace_relative' => 'projects/app',
+            'workspace_package' => '@acme/app',
+            'workspace_slug' => 'app',
+        ], $this->probe()->evaluate($this->context()));
+    }
+
+    public function test_a_workspace_glob_the_repository_declares_is_followed(): void
+    {
+        // A repository that keeps its app outside the names the probe guesses.
+        $this->writeJson('package.json', ['workspaces' => ['services/*']]);
+        $this->writeJson('services/site/package.json', ['dependencies' => ['next' => '15']]);
+        $this->write('services/site/app/page.tsx', 'export default () => null;');
+
+        $this->assertSame('services/site', $this->probe()->evaluate($this->context())['workspace_relative']);
+    }
+
+    public function test_a_nested_pnpm_workspace_glob_is_followed(): void
+    {
+        $this->write('pnpm-workspace.yaml', "packages:\n  - 'apps/**/*'\n\nonlyBuiltDependencies:\n  - esbuild\n");
+        $this->writeJson('package.json', ['private' => true]);
+        $this->writeJson('apps/group/storefront/package.json', ['dependencies' => ['next' => '15']]);
+        $this->write('apps/group/storefront/app/page.tsx', 'export default () => null;');
+
+        $this->assertSame('apps/group/storefront', $this->probe()->evaluate($this->context())['workspace_relative']);
+    }
+
+    public function test_a_package_that_only_lists_next_is_not_an_app(): void
+    {
+        // A workspace holding nothing but libraries that import Next: no
+        // pages/, no app/, no next.config, so there is nothing to build or
+        // serve and the root is a better answer than `packages/web`.
+        $this->writeJson('package.json', ['workspaces' => ['packages/*'], 'devDependencies' => ['next' => '15']]);
+        $this->writeJson('packages/web/package.json', ['name' => '@acme/web', 'dependencies' => ['next' => '15']]);
 
         $this->assertSame(['workspace_relative' => ''], $this->probe()->evaluate($this->context()));
     }
@@ -79,15 +146,16 @@ class NextWorkspaceProbeTest extends ProbeTestCase
         $this->assertSame('apps/shop', $this->probe()->evaluate($this->context())['workspace_relative']);
     }
 
-    public function test_a_package_declaring_next_beats_a_config_only_stub(): void
+    public function test_a_config_stub_beats_a_package_that_merely_depends_on_next(): void
     {
-        // Equal names, so the tiebreak is which one actually installs Next.
+        // A package that only depends on next is a library; the one with a
+        // next.config is the app (Teable's nextjs-app over nestjs-backend).
         $this->writeJson('package.json', ['workspaces' => ['apps/*', 'packages/*']]);
         $this->writeJson('apps/site/package.json', ['dependencies' => []]);
         $this->write('apps/site/next.config.js', 'module.exports = {};');
         $this->writeJson('packages/site/package.json', ['dependencies' => ['next' => '^14.0.0']]);
 
-        $this->assertSame('packages/site', $this->probe()->evaluate($this->context())['workspace_relative']);
+        $this->assertSame('apps/site', $this->probe()->evaluate($this->context())['workspace_relative']);
     }
 
     public function test_the_app_with_its_own_next_config_beats_a_server_that_imports_next(): void

@@ -22,6 +22,7 @@ class NextWorkspaceRankingTest extends ProbeTestCase
         $this->package('apps/docs', ['dependencies' => ['next' => '15']]);
         $this->write('packages/storefront/next.config.mjs', 'export default {}');
         $this->package('packages/storefront', ['name' => 'storefront', 'dependencies' => ['next' => '15']]);
+        $this->write('web/next.config.js', 'module.exports = {}');
         $this->package('web', ['name' => 'web-root', 'dependencies' => ['next' => '15']]);
 
         $found = NextWorkspaceProbe::findWorkspaceApp($this->dir . '/');
@@ -58,8 +59,10 @@ class NextWorkspaceRankingTest extends ProbeTestCase
 
     public function test_a_web_package_with_a_web_child_is_judged_by_its_children(): void
     {
+        // The outer `web` package holds no app of its own; the inner one does.
         $this->package('web', ['name' => 'outer', 'dependencies' => ['next' => '15']]);
         $this->package('web/web', ['name' => 'inner', 'devDependencies' => ['next' => '15']]);
+        $this->write('web/web/app/page.tsx', 'export default () => null;');
 
         $this->assertSame([
             'dir' => $this->dir . '/web/web',
