@@ -4,6 +4,7 @@ namespace App\System\Project\Dind;
 
 use App\Exceptions\DeployCancelledException;
 use App\Lib\Deploy\CacheManager\ImageTransfer;
+use App\Lib\Deploy\Compose\ComposeImageRefs;
 use App\Lib\Deploy\Compose\ComposeYaml;
 use App\Lib\Deploy\Compose\DeployCompose;
 use App\Lib\Deploy\Compose\GeneratedCompose;
@@ -91,6 +92,10 @@ final class AppLauncher
         $runtime = $model->getDeployRuntime();
         $skipBuild = DeployCompose::skipBuild($strategy, $runtime);
 
+        if ($strategy === Strategies::COMPOSE || $strategy === Strategies::PAEMD) {
+            $this->refuseUnusableImages();
+        }
+
         $this->preloadImages($strategy, $runtime, $skipBuild, $model->getDeployImage());
         if ($strategy === Strategies::COMPOSE || $strategy === Strategies::PAEMD) {
             (new BindSourceDirectories($this->project))->create();
@@ -155,6 +160,23 @@ final class AppLauncher
         return is_array($compose)
             ? MissingBindFiles::of($compose, $this->project->userAppDirPath(), static fn (string $path): bool => $fs->fileExists($path))
             : [];
+    }
+
+    /**
+     * An `image:` docker cannot parse (`app:$TAG` with TAG unset, a placeholder digest) used to reach `compose up` and
+     * come back as the daemon's "invalid reference format", which names neither the service nor the variable: said
+     * here, before a build, with both.
+     *
+     * @throws \Exception
+     */
+    private function refuseUnusableImages(): void
+    {
+        $unusable = $this->project->innerDocker()->unusableComposeImages($this->project->userAppComposeFileToRun());
+        if ($unusable === []) {
+            return;
+        }
+
+        throw new \Exception(ComposeImageRefs::message($unusable));
     }
 
     /**

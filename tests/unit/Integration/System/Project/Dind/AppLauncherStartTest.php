@@ -93,6 +93,9 @@ class AppLauncherStartTest extends TestCase
     /** @var list<string> inner Docker and host compile calls */
     private array $calls = [];
 
+    /** @var list<array{service: string, image: string, resolved: string, reason: string}> what the run file names that docker cannot parse */
+    private array $unusable = [];
+
     private string $portsFile = '';
 
     /** @var list<array{services: list<string>, failure: ?string}> each settle window asked for, and what it returned */
@@ -358,6 +361,34 @@ class AppLauncherStartTest extends TestCase
         $this->assertSame(0, $result['exit_code']);
         $this->assertSame(['hostCompile', 'ensureCurrentImage', 'preloadComposeImages'], $this->calls);
         $this->assertSame(['up -d --remove-orphans --force-recreate --no-build'], $this->ran);
+    }
+
+    public function test_an_image_docker_cannot_parse_is_refused_before_a_rebuild_pulls_anything(): void
+    {
+        $this->running = self::APP;
+        $this->unusable = [[
+            'service' => 'remixide',
+            'image' => 'remixproject/remix-ide:$TAG',
+            'resolved' => 'remixproject/remix-ide:',
+            'reason' => 'its tag is empty because TAG is not set in the project\'s environment',
+        ]];
+
+        $thrown = null;
+        try {
+            $this->launcher(['deploy_strategy' => 'compose'])->start();
+        } catch (\Throwable $e) {
+            $thrown = $e;
+        }
+
+        $this->assertNotNull($thrown, 'an image docker cannot parse must not reach a pull or a build');
+        $this->assertSame(
+            "The compose file names an image Docker cannot use, so the app did not start:\n"
+            .'- service "remixide": "remixproject/remix-ide:$TAG" resolves to "remixproject/remix-ide:"; its tag is empty because TAG is not set in the project\'s environment.'."\n"
+            .'Docker refuses such a reference as "invalid reference format". Set the value, or give the image a complete name (a repository and a tag or a digest), and deploy again.',
+            $thrown?->getMessage()
+        );
+        $this->assertSame([], $this->ran, 'nothing was pulled, built or started');
+        $this->assertSame([], $this->calls, 'no base image was preloaded and no build slot was taken');
     }
 
     public function test_a_compose_project_with_an_unreadable_run_file_starts_as_written(): void
@@ -669,12 +700,14 @@ class AppLauncherStartTest extends TestCase
         };
 
         $calls = &$this->calls;
+        $unusable = &$this->unusable;
         $inner = $this->createStub(InnerDocker::class);
         foreach (['ensureCurrentImage', 'preloadComposeImages'] as $method) {
             $inner->method($method)->willReturnCallback(function () use (&$calls, $method): void {
                 $calls[] = $method;
             });
         }
+        $inner->method('unusableComposeImages')->willReturnCallback(static fn (): array => $unusable);
         $hostCompile = $this->createStub(HostCompile::class);
         $hostCompile->method('run')->willReturnCallback(function () use (&$calls): void {
             $calls[] = 'hostCompile';

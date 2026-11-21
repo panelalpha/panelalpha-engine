@@ -2,6 +2,7 @@
 
 namespace App\System\Project\Dind;
 
+use App\Lib\Deploy\Compose\ComposeImageRefs;
 use App\Lib\Deploy\Engine\ContainerEngine;
 use App\Lib\Deploy\Engine\ImageStore;
 use App\System\Project\Dind as DindProject;
@@ -102,6 +103,17 @@ class InnerDocker
     {
         $this->seeding()->preloadCompose($composePath);
         $this->seeding()->preloadOperatorBases($composePath);
+    }
+
+    /**
+     * The `image:` values this compose file names that docker cannot parse at all: an empty tag from a variable nobody
+     * set, a placeholder digest ({@see ComposeImageRefs}).
+     *
+     * @return list<array{service: string, image: string, resolved: string, reason: string}>
+     */
+    public function unusableComposeImages(string $composePath): array
+    {
+        return $this->seeding()->unusableComposeImages($composePath);
     }
 
     /**

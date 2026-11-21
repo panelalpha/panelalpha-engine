@@ -7,6 +7,7 @@ use App\Lib\Deploy\CacheManager\ImageTransfer;
 use App\Lib\Deploy\CacheManager\OperatorBaseImages;
 use App\Lib\Deploy\CacheManager\RailpackCache;
 use App\Lib\Deploy\CacheManager\RegistryImageConfig;
+use App\Lib\Deploy\Compose\ComposeImageRefs;
 use App\Lib\Deploy\Compose\DeployCompose;
 use App\Lib\Deploy\Dind\DindImageStore;
 use App\Lib\Deploy\EnvFile;
@@ -155,32 +156,64 @@ class ImageSeeding
      */
     private function composeImages(string $composePath): array
     {
-        $system = $this->inner->dind()->system();
-        $fs = $system->filesystem();
-        if (! $fs->fileExists($composePath)) {
-            return [];
-        }
-        $contents = $fs->fileGetContents($composePath);
-        if (! is_string($contents) || $contents === '') {
+        $contents = $this->composeContents($composePath);
+        if ($contents === null) {
             return [];
         }
 
         $images = [];
-        $profiles = $this->activeProfiles(dirname($composePath).'/.env');
-        // `wordpress:${WORDPRESS_VERSION:-latest}` names an image only once
-        // interpolated; read raw it was skipped and never preloaded.
-        try {
-            $env = $this->inner->dind()->environment()->forInterpolation();
-        } catch (\Throwable) {
-            $env = [];
-        }
-        foreach (DeployCompose::imageRefs($contents, activeProfiles: $profiles, env: $env) as $image) {
+        foreach (DeployCompose::imageRefs(
+            $contents,
+            activeProfiles: $this->activeProfiles(dirname($composePath).'/.env'),
+            env: $this->interpolationEnv()
+        ) as $image) {
             if (is_string($image) && $image !== '' && ImageTransfer::isSafeImageRef($image)) {
                 $images[] = $image;
             }
         }
 
         return $images;
+    }
+
+    /**
+     * The `image:` values `compose up` would refuse before starting anything ({@see ComposeImageRefs}), read with the
+     * same interpolation environment and profiles the preload uses.
+     *
+     * @return list<array{service: string, image: string, resolved: string, reason: string}>
+     */
+    public function unusableComposeImages(string $composePath): array
+    {
+        $contents = $this->composeContents($composePath);
+
+        return $contents === null
+            ? []
+            : ComposeImageRefs::unusable($contents, $this->interpolationEnv(), $this->activeProfiles(dirname($composePath).'/.env'));
+    }
+
+    private function composeContents(string $composePath): ?string
+    {
+        $fs = $this->inner->dind()->system()->filesystem();
+        if (! $fs->fileExists($composePath)) {
+            return null;
+        }
+        $contents = $fs->fileGetContents($composePath);
+
+        return is_string($contents) && $contents !== '' ? $contents : null;
+    }
+
+    /**
+     * `wordpress:${WORDPRESS_VERSION:-latest}` names an image only once interpolated; unreadable it stays empty and
+     * every reference behind a `$` is left to compose.
+     *
+     * @return array<string, list<?string>|string>
+     */
+    private function interpolationEnv(): array
+    {
+        try {
+            return $this->inner->dind()->environment()->forInterpolation();
+        } catch (\Throwable) {
+            return [];
+        }
     }
 
     /**

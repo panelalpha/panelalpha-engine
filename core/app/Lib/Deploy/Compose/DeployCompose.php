@@ -453,10 +453,12 @@ class DeployCompose
     }
 
     /**
+     * Whether `compose up` starts this service: a service behind a profile nobody asked for does not.
+     *
      * @param  array<string, mixed>  $service
      * @param  list<string>|null  $activeProfiles  null: every service counts
      */
-    private static function isActive(array $service, ?array $activeProfiles): bool
+    public static function isActive(array $service, ?array $activeProfiles = null): bool
     {
         $profiles = array_filter((array) ($service['profiles'] ?? []), static fn ($p): bool => is_string($p) && trim($p) !== '');
         if ($activeProfiles === null || $profiles === [] || in_array('*', $activeProfiles, true)) {
