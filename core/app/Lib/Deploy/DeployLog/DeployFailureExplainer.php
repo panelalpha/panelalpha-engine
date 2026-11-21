@@ -574,6 +574,7 @@ class DeployFailureExplainer
             ...self::configurationRules(),
             ...self::projectSetupRules(),
             ...self::gitBinaryRules(),
+            ...self::missingCommandRules(),
             ...self::installRules(),
             ...self::repositoryRules(),
             ...self::buildArgGuardRules(),
@@ -1518,6 +1519,39 @@ class DeployFailureExplainer
                         .'as `git <subcommand>`, or a dependency that resolves to a git URL — so try '
                         .'again after an engine update, or name an image that carries git in a '
                         .'panelalpha.yaml.',
+            ],
+        ];
+    }
+
+    /**
+     * A build script that calls a program the image does not carry: the shell says which, and the deploy stops on exit code 127. Git has its
+     * own rule above; this one names everything else (superserve's monorepo `build` runs turbo over a Python package and calls `uv`).
+     *
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     */
+    private static function missingCommandRules(): array
+    {
+        return [
+            'build-command-missing' => [
+                '/(?:^|\/)(?:ba|da|a)?sh: (?:line \d+: |\d+: )?([\w.+-]+): (?:command )?not found'
+                    .'|command not found: ([\w.+-]+)'
+                    .'|env: [\'"]([\w.+-]+)[\'"]: No such file or directory'
+                    .'|Executable not found in \$PATH:\s*["\']([^"\']+)["\']/m',
+                static function (array $m): string {
+                    $bin = '';
+                    foreach ([1, 2, 3, 4] as $group) {
+                        if (($m[$group] ?? '') !== '') {
+                            $bin = $m[$group];
+                            break;
+                        }
+                    }
+                    $named = $bin === '' ? 'a program it needs' : "`{$bin}`";
+
+                    return 'The build calls '.$named.' and the image it was built in does not have it, so the '
+                        .'build stopped there (exit code 127). Either stop that step from running — a '
+                        ."monorepo's single `build` runs every workspace member, including the ones this "
+                        .'application does not need — or name an image that carries '.$named.' in a `panelalpha.yaml`.';
+                },
             ],
         ];
     }

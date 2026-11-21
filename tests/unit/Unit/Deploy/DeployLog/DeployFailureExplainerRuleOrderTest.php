@@ -84,6 +84,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'dependency-conflict',
             'static-build-several-sites',
             'git-binary-missing',
+            'build-command-missing',
             'prepare-script-failed',
             'git-exec-failed',
             'bun-lockfile-outdated',

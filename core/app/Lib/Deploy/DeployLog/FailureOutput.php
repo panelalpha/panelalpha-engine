@@ -93,6 +93,22 @@ final class FailureOutput
         '/^[\w@.\/-]+:[a-z][\w:-]*: (?:Error|ERROR|error)(?::|\s)/',
     ];
 
+    /** How much of a runner's own output to keep above the exit line it closed with: a workspace build's cause sits well above it. */
+    private const SUMMARY_CONTEXT = 24;
+
+    /**
+     * A task runner reporting that the script it ran exited, which repeats the exit code and names no cause of its own. Bun
+     * prints `error: script "build" exited with code 127` after the script's own output, Turborepo `ERROR  run failed: command
+     * exited (127)`. Both announce a cause to {@see isCause()} and then cut off the lines above them, which is where the cause is
+     * (superserve: `uv: command not found` five lines up; UniVA: `Module not found: Can't resolve '@upstash/redis'`).
+     */
+    private const EXIT_SUMMARY = [
+        '/^(?:[\w@.\/-]+:build: )?error: script "[^"]*" exited with code \d+$/',
+        '/^ERROR\s+run failed: command .* exited \(\d+\)$/',
+        '/^ERROR\s+command \([^)]*\).* exited \(\d+\)$/',
+        '/^npm error Lifecycle script .* failed with error:$/',
+    ];
+
     /**
      * Benign lines that must never lead: advisory warnings (npm's installs anyway), progress, banners (Turborepo's telemetry notice), permission notices a host build expects, and
      * a Makefile's `git describe` without a .git. Never `#N ERROR`, npm's error object, `level=error`, Maven's `[ERROR]`, another `mkdir` or `ERROR:`, or real git failures.
@@ -155,7 +171,30 @@ final class FailureOutput
             }
         }
 
-        return self::causeRegion($lines, $window) ?? trim(implode("\n", $window));
+        return self::causeRegion($lines, $window) ?? self::summaryRegion($window) ?? trim(implode("\n", $window));
+    }
+
+    /**
+     * Nothing announced a cause but a task runner said the script it ran exited: the failure is what that script printed, and the lines
+     * that say so are the ones just above the runner's line (superserve's `uv: command not found` sits seven above Turborepo's). The
+     * wider region is returned only when the explainer can name the cause in it: a failure no rule knows keeps reporting the one line it
+     * always did, which is what telemetry groups on.
+     *
+     * @param  list<string>  $window
+     */
+    private static function summaryRegion(array $window): ?string
+    {
+        for ($i = count($window) - 1; $i >= 0; $i--) {
+            if (self::isExitSummary((string) preg_replace(self::STEP_PREFIX, '', $window[$i])) === false) {
+                continue;
+            }
+            $start = max(0, $i - self::SUMMARY_CONTEXT);
+            $wide = trim(implode("\n", array_slice($window, $start, $i - $start + 1)));
+
+            return DeployFailureExplainer::match($wide) !== null ? $wide : trim($window[$i]);
+        }
+
+        return null;
     }
 
     /** The first line of $output that announces a cause, without a BuildKit prefix; null when none does. */
@@ -239,16 +278,17 @@ final class FailureOutput
         $own = preg_split('/\r?\n/', self::failedBuildStep($output)) ?: [];
         $printed = array_filter(
             array_map(static fn (string $l): string => (string) preg_replace(self::STEP_PREFIX, '', $l), $own),
-            static fn (string $l): bool => ! self::isNoise($l) && ! self::isCause($l)
+            static fn (string $l): bool => ! self::isNoise($l) && ! self::isCause($l) && ! self::isExitSummary($l)
         );
 
         return trim(implode("\n", array_slice($printed, -self::STEP_TAIL)));
     }
 
     /**
-     * The text a failed build process is reported by: its stderr, unless that is nothing but noise, as with Maven, whose image and
-     * JVM banners go to stderr while its `[ERROR]` lines go to stdout, or nothing but Turborepo's task exit, whose task wrote its
-     * own error to stdout.
+     * The text a failed build process is reported by: the stream the explainer can explain, stderr first, unless that is nothing but
+     * noise, as with Maven, whose image and JVM banners go to stderr while its `[ERROR]` lines go to stdout, or nothing but Turborepo's
+     * task exit, whose task wrote its own error to stdout. A host compile writes the build's own output to stdout and only the runner's
+     * exit line to stderr, which is why the reason is looked for in both.
      */
     public static function fromStreams(string $stderr, string $stdout): string
     {
@@ -256,6 +296,12 @@ final class FailureOutput
         if ($stderrRegion === '' || preg_match(self::TURBO_TASK_EXIT, $stderrRegion) === 1) {
             $region = self::select($stdout);
             if ($region !== '') {
+                return $region;
+            }
+        }
+        if (DeployFailureExplainer::match(self::select($stderr)) === null) {
+            $region = self::select($stdout);
+            if ($region !== '' && DeployFailureExplainer::match($region) !== null) {
                 return $region;
             }
         }
@@ -319,8 +365,23 @@ final class FailureOutput
     private static function isCause(string $line): bool
     {
         $bare = (string) preg_replace(self::STEP_PREFIX, '', $line);
+        if (self::isExitSummary($bare)) {
+            return false;
+        }
         foreach (self::CAUSE as $pattern) {
             if (preg_match($pattern, $line) === 1 || preg_match($pattern, $bare) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** A runner's own exit line, which says what happened but not why. */
+    private static function isExitSummary(string $line): bool
+    {
+        foreach (self::EXIT_SUMMARY as $pattern) {
+            if (preg_match($pattern, $line) === 1) {
                 return true;
             }
         }

@@ -2218,4 +2218,54 @@ OUT;
             DeployFailureExplainer::match($sentence)
         );
     }
+
+    /**
+     * github.com/superserve-ai/superserve, Engine 2.3.0: the project's turbo build enters a Python workspace package whose script calls
+     * `uv`, which neither `oven/bun:1` nor a Node image carries. Monitoring: signature `error: script "build" exited with code 127`,
+     * `explained: false`.
+     */
+    public function test_a_build_program_the_image_lacks_is_named(): void
+    {
+        $output = "@superserve/python-sdk:build: $ uv build --package superserve\n"
+            . "@superserve/python-sdk:build: /usr/bin/bash: line 1: uv: command not found\n"
+            . "@superserve/python-sdk:build: error: script \"build\" exited with code 127\n"
+            . "ERROR  run failed: command  exited (127)";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-command-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('`uv`', $match['message']);
+        $this->assertStringContainsString('exit code 127', $match['message']);
+    }
+
+    /**
+     * The dash form of the same line, and a script whose `#!/usr/bin/env node` shebang the Bun image cannot resolve —
+     * github.com/Dicklesworthstone/agentic_coding_flywheel_setup printed `env: 'node': No such file or directory`.
+     */
+    #[DataProvider('missingCommandProvider')]
+    public function test_each_way_a_shell_reports_a_missing_program_names_it(string $output, string $binary): void
+    {
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-command-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString("`{$binary}`", $match['message']);
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function missingCommandProvider(): array
+    {
+        return [
+            'dash' => ['sh: 1: python3: not found', 'python3'],
+            'bash line' => ['bash: line 1: uv: command not found', 'uv'],
+            'zsh' => ['command not found: pnpm', 'pnpm'],
+            'env shebang' => ["@acfs/web build: env: 'node': No such file or directory", 'node'],
+            'bun exec' => ['error: Executable not found in $PATH: "make"', 'make'],
+        ];
+    }
+
+    /** git keeps its own sentence: it is the one the engine can pre-empt by choosing an image. */
+    public function test_a_missing_git_keeps_its_own_rule(): void
+    {
+        $this->assertSame('git-binary-missing', DeployFailureExplainer::match('error: Executable not found in $PATH: "git"')['rule'] ?? null);
+    }
 }

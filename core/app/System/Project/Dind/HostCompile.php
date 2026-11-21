@@ -524,7 +524,7 @@ class HostCompile
             $logger?->info('Bun compile failed; not retrying with Node, the build script runs bun itself');
             throw $failure;
         }
-        $logger?->info('Bun compile failed, retrying with Node: '.$failure->getMessage());
+        $logger?->info('Bun compile failed, retrying with Node: '.self::firstLine($failure->getMessage()));
         if (HostNodeBuild::usesBun($install)) {
             DeployOutcome::of($logger)?->installedWith(self::NODE_RETRY_PACKAGE_MANAGER);
         }
@@ -545,6 +545,14 @@ class HostCompile
             }
             throw $retry;
         }
+    }
+
+    /** The failure's own headline: the message is the output region the explainer reads, and can be many lines. */
+    private static function firstLine(string $message): string
+    {
+        $line = strtok($message, "\n");
+
+        return $line === false ? $message : $line;
     }
 
     /**

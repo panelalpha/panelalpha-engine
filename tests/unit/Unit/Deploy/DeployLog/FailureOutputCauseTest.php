@@ -111,4 +111,93 @@ OUT;
 
         $this->assertStringStartsWith("#12 3.4 [UNRESOLVED_IMPORT]", FailureOutput::select($output));
     }
+
+    /**
+     * github.com/superserve-ai/superserve, the host build's stderr on Engine 2.3.0 (Monitoring problem group d500a1b8df0e2075): the
+     * project's turbo `build` enters a Python workspace package whose script calls `uv`. Bun and Turborepo then print their own exit
+     * lines, and the region began at Turborepo's — five lines below the one line that names the missing program.
+     */
+    public function test_a_missing_build_program_survives_the_task_runners_exit_lines(): void
+    {
+        $output = <<<'OUT'
+@superserve/python-sdk:build: $ uv build --package superserve
+@superserve/ui-docs:build: $ tsc -b && vite build
+@superserve/console:build: $ bun run check:promotion-config && next build && node scripts/check-prebuilt-auth.mjs
+@superserve/sdk:build: $ tsup
+@superserve/python-sdk:build: /usr/bin/bash: line 1: uv: command not found
+@superserve/python-sdk:build: error: script "build" exited with code 127
+@superserve/console:build: $ node scripts/check-promotion-config.mjs
+Tasks:    0 successful, 4 total
+Cached:    0 cached, 4 total
+Time:    242ms
+Failed:    @superserve/python-sdk#build
+@superserve/python-sdk#build:  ERROR  command (/app/packages/python-sdk) /usr/local/bin/bun run build exited (127)
+ERROR  run failed: command  exited (127)
+error: script "build" exited with code 127
+OUT;
+
+        $region = FailureOutput::select($output);
+        $match = DeployFailureExplainer::match($region);
+
+        $this->assertStringContainsString('uv: command not found', $region);
+        $this->assertSame('build-command-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('`uv`', $match['message']);
+    }
+
+    /**
+     * UniVA's OpenCut: the cause is webpack's `Module not found`, which no rule knows, so the region stays the runner's own line — exactly
+     * what telemetry reported before this change.
+     */
+    public function test_a_cause_no_rule_knows_keeps_the_runners_line(): void
+    {
+        $output = <<<'OUT'
+opencut:build: Failed to compile.
+opencut:build: ../../packages/auth/src/server.ts
+opencut:build: Module not found: Can't resolve '@upstash/redis'
+opencut:build: > Build failed because of webpack errors
+opencut:build: error: script "build" exited with code 1
+Tasks:    0 successful, 1 total
+Failed:    opencut#build
+opencut:build: ERROR: command finished with error: command (/app/apps/web) /usr/local/bin/bun run build exited (1)
+opencut#build: command (/app/apps/web) /usr/local/bin/bun run build exited (1)
+ERROR  run failed: command  exited (1)
+error: script "build" exited with code 1
+OUT;
+
+        $this->assertSame('error: script "build" exited with code 1', FailureOutput::select($output));
+    }
+
+    /** A lone wrapper line still has to be what the deploy reports: there is nothing else to quote. */
+    public function test_a_lone_exit_summary_is_still_selected(): void
+    {
+        $this->assertSame('error: script "build" exited with code 1', FailureOutput::select('error: script "build" exited with code 1'));
+    }
+
+    /**
+     * The host compile's stderr held only the runner's exit line on the VM that reproduced superserve, and the program the script could
+     * not find was on stdout. The region the explainer can explain is the one the deploy reports.
+     */
+    public function test_the_stream_the_explainer_can_explain_is_the_one_reported(): void
+    {
+        $stderr = "[0.01ms] \".env\"\nSaved lockfile\n$ turbo run build\nERROR  run failed: command  exited (127)\n"
+            ."error: script \"build\" exited with code 127";
+        $stdout = "$ turbo run build\n@superserve/python-sdk:build: $ uv build --package superserve\n"
+            ."@superserve/python-sdk:build: /usr/bin/bash: line 1: uv: command not found\n"
+            ."@superserve/python-sdk:build: error: script \"build\" exited with code 127";
+
+        $this->assertStringContainsString('uv: command not found', FailureOutput::fromStreams($stderr, $stdout));
+        $this->assertSame('build-command-missing', DeployFailureExplainer::match(FailureOutput::fromStreams($stderr, $stdout))['rule'] ?? null);
+    }
+
+    /** stderr still wins when neither stream explains itself, as it always did. */
+    public function test_stderr_is_kept_when_no_rule_explains_either_stream(): void
+    {
+        $stderr = "[18:02:31] 'update-licenses' errored after 24 ms\n"
+            ."    at ChildProcess.handleSubShellExit (/app/node_modules/gulp-run/command.js:166:13)";
+
+        $this->assertStringStartsWith(
+            "[18:02:31] 'update-licenses' errored",
+            FailureOutput::fromStreams($stderr, "added 574 packages\n")
+        );
+    }
 }
