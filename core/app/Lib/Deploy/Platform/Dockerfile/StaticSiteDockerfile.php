@@ -30,7 +30,7 @@ final class StaticSiteDockerfile implements DockerfileWriter
     {
         return Template::named('dockerfile/static-nginx')->render([
             'image' => $this->image,
-            'git_install' => GitInstall::command($this->image),
+            'build_prerequisites' => BuildPrerequisites::forImage($this->image, $this->recipe->projectDir),
             'install_layer' => $this->installLayer(),
             'env' => EnvironmentLines::buildArgs($this->recipe->nodeHeapBuildArg()),
             'build_command' => NodeRuntime::withLegacyOpenssl(

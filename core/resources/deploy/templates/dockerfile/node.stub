@@ -1,6 +1,6 @@
 FROM {{ image }}
 WORKDIR /app
-RUN {{ git_install }}
+RUN {{ build_prerequisites }}
 {{ heap_env }}
 {{ install_layer }}
 {{ env }}

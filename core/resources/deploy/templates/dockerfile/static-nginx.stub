@@ -1,6 +1,6 @@
 FROM {{ image }} AS builder
 WORKDIR /app
-RUN {{ git_install }}
+RUN {{ build_prerequisites }}
 {{ install_layer }}
 {{ env }}
 {{# build_command }}

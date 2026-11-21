@@ -2,6 +2,8 @@
 
 namespace App\Lib\Deploy\Platform\Runtime;
 
+use App\Lib\Deploy\CacheManager\NodeBuildToolsImage;
+use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\ProjectCache;
 use App\Lib\Deploy\SafeName;
 
@@ -15,6 +17,20 @@ class HostNodeBuild
     public const INSTALLED_MARKER = 'node_modules installed, building';
 
     public const BUN_IMAGE = 'oven/bun:1';
+
+    /**
+     * Where the bun image with the node-gyp toolchain is tagged ({@see NodeBuildToolsImage});
+     * still the bun image for every command built from it.
+     */
+    public const BUN_TOOLCHAIN_PREFIX = 'panelalpha/build-node-tools:';
+
+    /**
+     * What `node-gyp rebuild` needs and `oven/bun` publishes no variant of: `oven/bun:1` is Debian slim, which
+     * ships no python3, make or g++. Baked into an image on the host for the compile only.
+     *
+     * @var list<string>
+     */
+    public const TOOLCHAIN_PACKAGES = ['python3', 'make', 'g++'];
 
     /** Where the checkout's manifest waits while the stripped copy is installed: no file of the client's own. */
     private const MANIFEST_BACKUP = '/tmp/pa-package.json';
@@ -66,6 +82,28 @@ class HostNodeBuild
     public static function runtimeImage(string $packageManager, string $nodeImage): string
     {
         return $packageManager === 'bun' ? self::BUN_IMAGE : $nodeImage;
+    }
+
+    /**
+     * Is $image the bun build image, or that image with the toolchain baked in? Both install a bun project with
+     * bun, so both take the bun forms of the install and build commands.
+     */
+    public static function isBunImage(string $image): bool
+    {
+        $image = trim($image);
+
+        return $image === self::BUN_IMAGE || str_starts_with($image, self::BUN_TOOLCHAIN_PREFIX);
+    }
+
+    /**
+     * Does a compile in $image need the node-gyp toolchain added? Only the bun image does: a `node:` tag gets the
+     * full variant instead ({@see NodeRuntime::withToolchain()}), while `oven/bun` has no such variant.
+     */
+    public static function needsBuildToolchain(string $image, string $projectDir): bool
+    {
+        return $projectDir !== ''
+            && trim($image) === self::BUN_IMAGE
+            && NodeRuntime::hasNativeDependency(ProjectContext::at($projectDir));
     }
 
     /**

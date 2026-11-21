@@ -1,0 +1,160 @@
+<?php
+
+namespace Tests\Integration\System\Project\Dind;
+
+use App\Lib\Deploy\CacheManager\NodeBuildToolsImage;
+use App\Lib\Deploy\Dind\DindImageStore;
+use App\Lib\Deploy\Platform\Runtime\HostNodeBuild;
+use App\System;
+use App\System\Project\Dind;
+use App\System\Project\Dind\HostCompile;
+use App\System\Project\Dind\Inner\HostCommands;
+use App\System\Project\Dind\Inner\SharedBaseImages;
+use App\System\Project\Dind\InnerDocker;
+use Tests\Support\LocalRoot;
+use Tests\TestCase;
+
+/**
+ * The bun build image has no python3, make or g++, and `oven/bun` publishes no variant that carries them: unlike a
+ * `node:` tag there is no full image to move to. So the toolchain is baked into a derived image built on the host,
+ * which is the only place it can come from — the host compile container runs as the account's uid, and apt-get
+ * there stops on the dpkg lock.
+ */
+class HostCompileNodeToolchainTest extends TestCase
+{
+    private string $dir;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->dir = sys_get_temp_dir() . '/node-toolchain-hc-' . bin2hex(random_bytes(4));
+        mkdir($this->dir, 0777, true);
+    }
+
+    protected function tearDown(): void
+    {
+        exec('rm -rf ' . escapeshellarg($this->dir));
+        parent::tearDown();
+    }
+
+    /** @param array<string, mixed> $package */
+    private function project(array $package, string $lock): void
+    {
+        file_put_contents($this->dir . '/package.json', (string) json_encode($package));
+        file_put_contents($this->dir . '/bun.lock', $lock);
+    }
+
+    private function nativeProject(): void
+    {
+        $this->project(
+            ['dependencies' => ['react' => '^19.0.0']],
+            "\"packages\": {\n  \"node-pty\": [\"node-pty@1.1.0\", \"\", {}, \"sha512-abc\"]\n}\n"
+        );
+    }
+
+    public function test_a_bun_project_compiling_a_dependency_runs_in_the_toolchain_image(): void
+    {
+        $this->nativeProject();
+        $tag = (string) NodeBuildToolsImage::tag(HostNodeBuild::BUN_IMAGE, HostNodeBuild::TOOLCHAIN_PACKAGES);
+
+        $this->assertSame($tag, $this->compileImage($tag));
+    }
+
+    public function test_a_plain_bun_project_never_builds_a_toolchain_image(): void
+    {
+        $this->project(
+            ['dependencies' => ['react' => '^19.0.0']],
+            "\"packages\": {\n  \"react\": [\"react@19.0.0\", \"\", {}, \"sha512-abc\"]\n}\n"
+        );
+
+        $this->assertSame(HostNodeBuild::BUN_IMAGE, $this->compileImage(false));
+    }
+
+    public function test_the_bun_image_stays_when_the_toolchain_image_fails(): void
+    {
+        $this->nativeProject();
+
+        $this->assertSame(HostNodeBuild::BUN_IMAGE, $this->compileImage(null));
+    }
+
+    public function test_toolchain_image_is_built_on_the_host_when_missing(): void
+    {
+        [$bases, $commands] = $this->bases(hostHasImage: false);
+
+        $tag = $bases->ensureNodeBuildTools(HostNodeBuild::BUN_IMAGE, HostNodeBuild::TOOLCHAIN_PACKAGES);
+
+        $this->assertSame(NodeBuildToolsImage::tag(HostNodeBuild::BUN_IMAGE, HostNodeBuild::TOOLCHAIN_PACKAGES), $tag);
+        $this->assertCount(1, $commands->built);
+        $this->assertStringContainsString(LocalRoot::CLIENT.' lines.buildFromStdin -- '.$tag.' pull', $commands->built[0]);
+        $this->assertStringContainsString('apt-get install -y --no-install-recommends g++ make python3', $commands->built[0]);
+    }
+
+    public function test_toolchain_image_already_on_the_host_is_not_rebuilt(): void
+    {
+        [$bases, $commands] = $this->bases(hostHasImage: true);
+
+        $this->assertNotNull($bases->ensureNodeBuildTools(HostNodeBuild::BUN_IMAGE, HostNodeBuild::TOOLCHAIN_PACKAGES));
+        $this->assertSame([], $commands->built);
+    }
+
+    public function test_a_bad_package_name_creates_no_image(): void
+    {
+        $this->assertNull(NodeBuildToolsImage::dockerfile(HostNodeBuild::BUN_IMAGE, ['python3; rm -rf /']));
+        $this->assertNull(NodeBuildToolsImage::dockerfile(HostNodeBuild::BUN_IMAGE, []));
+    }
+
+    /** @param string|false|null $tag what ensureNodeBuildTools() answers; false = must not be asked */
+    private function compileImage(string|false|null $tag): string
+    {
+        $bases = $this->createMock(SharedBaseImages::class);
+        if ($tag === false) {
+            $bases->expects($this->never())->method('ensureNodeBuildTools');
+        } else {
+            $bases->expects($this->once())->method('ensureNodeBuildTools')
+                ->with(HostNodeBuild::BUN_IMAGE, HostNodeBuild::TOOLCHAIN_PACKAGES)
+                ->willReturn($tag);
+        }
+        $inner = $this->createStub(InnerDocker::class);
+        $inner->method('bases')->willReturn($bases);
+        $project = $this->createStub(Dind::class);
+        $project->method('innerDocker')->willReturn($inner);
+
+        $method = new \ReflectionMethod(HostCompile::class, 'withNodeToolchain');
+
+        return $method->invoke(new HostCompile($project), HostNodeBuild::BUN_IMAGE, $this->dir);
+    }
+
+    /** @return array{SharedBaseImages, object} */
+    private function bases(bool $hostHasImage, bool $buildFails = false): array
+    {
+        $commands = new class {
+            /** @var list<string> */
+            public array $built = [];
+        };
+
+        $system = $this->createStub(System::class);
+        if ($hostHasImage) {
+            $system->method('execOnHost')->willReturn('');
+        } else {
+            $system->method('execOnHost')->willThrowException(new \Exception('No such image'));
+        }
+        $project = $this->createStub(Dind::class);
+        $project->method('system')->willReturn($system);
+
+        $inner = $this->createStub(InnerDocker::class);
+        $host = $this->createStub(HostCommands::class);
+        $host->method('cancellable')->willReturnCallback(
+            function (array $argv) use ($commands, $buildFails): void {
+                if ($buildFails) {
+                    throw new \Exception('E: Unable to locate package python3');
+                }
+                $commands->built[] = implode(' ', $argv);
+            }
+        );
+        $inner->method('host')->willReturn($host);
+        $inner->method('imageStore')->willReturn(new DindImageStore());
+        $inner->method('dind')->willReturn($project);
+
+        return [new SharedBaseImages($inner), $commands];
+    }
+}

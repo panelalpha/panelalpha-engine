@@ -446,6 +446,9 @@ final class NodeRuntime implements Runtime
         if (self::pnpmAllowsNativeBuild($context, $dependencies)) {
             return true;
         }
+        if (self::bunLockNamesNative($context)) {
+            return true;
+        }
 
         $lock = self::lockfileText($context);
 
@@ -572,6 +575,27 @@ final class NodeRuntime implements Runtime
                 if (is_string($name) && self::isNativeName(strtolower($name))) {
                     return true;
                 }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Does a bun lockfile record a native package in the tree? Bun's text lockfile (1.2+) lists every resolved
+     * package as `"name@version"`, and bun keeps no `hasInstallScript`, so npm's marker rule cannot read it.
+     * A workspace's dependency lives there too, while only the root package.json is read above.
+     */
+    private static function bunLockNamesNative(ProjectContext $context): bool
+    {
+        $lock = $context->contents('bun.lock');
+        if ($lock === null || $lock === '') {
+            return false;
+        }
+
+        foreach (self::NATIVE_DEPENDENCIES as $name) {
+            if (preg_match('~"'.preg_quote($name, '~').'@~', $lock) === 1) {
+                return true;
             }
         }
 

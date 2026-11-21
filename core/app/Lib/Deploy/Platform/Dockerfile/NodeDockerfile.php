@@ -28,7 +28,7 @@ final class NodeDockerfile implements DockerfileWriter
         return Template::named('dockerfile/node')->render([
             'image' => $this->image,
             'heap_env' => EnvironmentLines::buildArgs($this->recipe->nodeHeapBuildArg()),
-            'git_install' => GitInstall::command($this->image),
+            'build_prerequisites' => BuildPrerequisites::forImage($this->image, $this->recipe->projectDir),
             'install_layer' => $this->installLayer(),
             'env' => EnvironmentLines::of($this->environment()),
             'build_command' => NodeRuntime::withLegacyOpenssl($this->recipe->buildCommand, $this->recipe->projectDir),

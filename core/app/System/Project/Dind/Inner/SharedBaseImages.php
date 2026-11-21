@@ -6,6 +6,7 @@ use App\Exceptions\DeployCancelledException;
 use App\Lib\Deploy\CacheManager\BuiltImage;
 use App\Lib\Deploy\CacheManager\ImageTransfer;
 use App\Lib\Deploy\CacheManager\NodeBuildImage;
+use App\Lib\Deploy\CacheManager\NodeBuildToolsImage;
 use App\Lib\Deploy\CacheManager\PhpBaseImage;
 use App\Lib\Deploy\CacheManager\PublishedBaseImage;
 use App\Lib\Deploy\CacheManager\PythonBaseImage;
@@ -322,6 +323,41 @@ class SharedBaseImages
         }
         $host = $this->inner->host();
         $host->logInfo('The Rust build needs '.implode(', ', $packages)."; building in {$tag}");
+        if ($this->hostHasImage($tag)) {
+            return $tag;
+        }
+
+        try {
+            $host->cancellable(
+                $this->inner->imageStore()->hostBuildArgv($tag, $dockerfile, ! $this->hostHasImage($image)),
+                self::BUILD_TIMEOUT_SECONDS
+            );
+        } catch (\Exception $e) {
+            $host->failDeployIfDiskFull($e->getMessage());
+            $host->logInfo("Could not build {$tag}, compiling in {$image}: ".$e->getMessage());
+
+            return null;
+        }
+
+        return $tag;
+    }
+
+    /**
+     * $image with the node-gyp toolchain the bun build image lacks ({@see NodeBuildToolsImage}), built on demand
+     * on the host only; null means compile in $image itself.
+     *
+     * @param  list<string>  $packages
+     */
+    public function ensureNodeBuildTools(string $image, array $packages): ?string
+    {
+        $tag = NodeBuildToolsImage::tag($image, $packages);
+        $dockerfile = NodeBuildToolsImage::dockerfile($image, $packages);
+        if ($tag === null || $dockerfile === null) {
+            return null;
+        }
+        $host = $this->inner->host();
+        $host->logInfo('This build compiles a dependency, and '.$image.' carries no toolchain for it; '
+            .'building '.$tag.' with '.implode(', ', $packages));
         if ($this->hostHasImage($tag)) {
             return $tag;
         }

@@ -2,7 +2,7 @@
 
 namespace Tests\Unit\Deploy\Platform\Runtime;
 
-use App\Lib\Deploy\Platform\Dockerfile\GitInstall;
+use App\Lib\Deploy\Platform\Dockerfile\BuildPrerequisites;
 use App\Lib\Deploy\Platform\Dockerfile\DockerIgnore;
 use App\Lib\Deploy\Platform\DockerfileBuilder;
 use App\Lib\Deploy\Platform\Runtime\Images;
@@ -78,9 +78,9 @@ class HostNodeBuildTest extends TestCase
         );
         // git is still installed in the builder image: a build that shells out
         // to it fails on a missing binary differently from a missing history.
-        $this->assertStringContainsString(
+        $this->assertSame(
             'apk add --no-cache git',
-            GitInstall::command('node:22-alpine')
+            BuildPrerequisites::command('node:22-alpine')
         );
     }
 

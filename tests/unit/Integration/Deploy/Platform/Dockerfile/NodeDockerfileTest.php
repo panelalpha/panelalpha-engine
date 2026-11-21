@@ -244,4 +244,60 @@ class NodeDockerfileTest extends TestCase
             rmdir($dir);
         }
     }
+
+    /**
+     * A bun project compiling a dependency gets the toolchain in the generated Dockerfile itself.
+     *
+     * `oven/bun:1` is Debian slim and `oven/bun` publishes no full variant, so the build image cannot supply
+     * python3, make and g++ the way a `node:` tag does; the generated layer is root, so it is the one place the
+     * compile can install them. Monitoring saw the result as `gyp ERR! find Python` on node-pty builds.
+     */
+    public function test_a_bun_native_project_installs_the_toolchain_in_the_build_image(): void
+    {
+        $dir = sys_get_temp_dir() . '/bun-native-df-' . bin2hex(random_bytes(6));
+        mkdir($dir, 0777, true);
+        file_put_contents($dir . '/package.json', json_encode([
+            'name' => 'app',
+            'dependencies' => ['react' => '^19.0.0'],
+        ]));
+        file_put_contents($dir . '/bun.lock', "\"packages\": {\n  \"node-pty\": [\"node-pty@1.1.0\"]\n}\n");
+
+        try {
+            $dockerfile = (new NodeDockerfile(new BuildRecipe(
+                ['install_command' => 'bun install', 'build_command' => 'bun run build'],
+                ['package.json' => true, 'bun.lock' => true],
+                $dir
+            )))->render();
+
+            $this->assertStringContainsString('FROM oven/bun:1', $dockerfile);
+            $this->assertStringContainsString('apt-get install -y --no-install-recommends git python3 make g++', $dockerfile);
+        } finally {
+            unlink($dir . '/package.json');
+            unlink($dir . '/bun.lock');
+            rmdir($dir);
+        }
+    }
+
+    public function test_a_bun_project_compiling_nothing_installs_no_toolchain(): void
+    {
+        $dir = sys_get_temp_dir() . '/bun-plain-df-' . bin2hex(random_bytes(6));
+        mkdir($dir, 0777, true);
+        file_put_contents($dir . '/package.json', json_encode([
+            'dependencies' => ['react' => '^19.0.0'],
+        ]));
+
+        try {
+            $dockerfile = (new NodeDockerfile(new BuildRecipe(
+                ['install_command' => 'bun install'],
+                ['package.json' => true],
+                $dir
+            )))->render();
+
+            $this->assertStringContainsString('apt-get install -y --no-install-recommends git', $dockerfile);
+            $this->assertStringNotContainsString('python3', $dockerfile);
+        } finally {
+            unlink($dir . '/package.json');
+            rmdir($dir);
+        }
+    }
 }

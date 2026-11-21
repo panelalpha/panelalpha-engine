@@ -33,23 +33,6 @@ final class RustBuildToolsImage
      */
     public static function dockerfile(string $image, array $packages): ?string
     {
-        $image = trim($image);
-        if (! ImageTransfer::isSafeImageRef($image) || $packages === []) {
-            return null;
-        }
-        foreach ($packages as $package) {
-            if (preg_match('/^[a-z0-9][a-z0-9.+-]*$/', $package) !== 1) {
-                return null;
-            }
-        }
-        $packages = array_values(array_unique($packages));
-        sort($packages);
-
-        return implode("\n", [
-            "FROM {$image}",
-            'RUN apt-get update && apt-get install -y --no-install-recommends '.implode(' ', $packages)
-                .' && rm -rf /var/lib/apt/lists/*',
-            '',
-        ]);
+        return BuildToolsImage::dockerfile($image, $packages);
     }
 }

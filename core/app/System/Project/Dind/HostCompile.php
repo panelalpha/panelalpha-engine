@@ -233,6 +233,7 @@ class HostCompile
         $nodeImage = Images::nodeImage($appDir);
         $image = $this->compileImage($decision, $projectDir, $appDir, $install, $nodeImage, $isNode, $shipsNodeModules);
         $decision = $this->withOwnAddressBuildEnv($logger, $decision, $appDir);
+        $image = $this->withNodeToolchain($image, $appDir);
         $mayRetryOnNode = $isNode && ! $shipsNodeModules && $image !== $nodeImage;
         if (($decision['strategy'] ?? null) === Strategies::GO) {
             $this->buildGoEmbeddedFrontends($projectDir, $cached);
@@ -469,13 +470,29 @@ class HostCompile
     }
 
     /**
+     * The bun image with the node-gyp toolchain baked in, when this project's install compiles something: the host
+     * compile container runs as the account's uid and cannot apt-get the toolchain, and `oven/bun` publishes no
+     * variant that carries it. The derived image is the same base, so the tree it installs still runs where it was
+     * built.
+     */
+    private function withNodeToolchain(string $image, string $projectDir): string
+    {
+        if (! HostNodeBuild::needsBuildToolchain($image, $projectDir)) {
+            return $image;
+        }
+
+        return $this->project->innerDocker()->bases()
+            ->ensureNodeBuildTools($image, HostNodeBuild::TOOLCHAIN_PACKAGES) ?? $image;
+    }
+
+    /**
      * The install and build commands to run in $image: their bun forms in the bun image.
      *
      * @return array{string, string}
      */
     private static function commandsForImage(string $image, string $install, string $build): array
     {
-        if ($image !== HostNodeBuild::BUN_IMAGE) {
+        if (! HostNodeBuild::isBunImage($image)) {
             return [$install, $build];
         }
 
@@ -717,6 +734,7 @@ class HostCompile
             : JsPackageManager::scriptCommand($pm, 'build'));
         $nodeImage = Images::nodeImage($buildDir, $package);
         $image = $this->frontendImage($install, $nodeImage, $pm, $phpImage, $package, $build, $buildDir);
+        $image = $this->withNodeToolchain($image, $buildDir);
         [$installCmd, $buildCmd] = self::commandsForImage($image, $install, $build);
         $recipeEnv = ['NODE_ENV' => 'development'];
 
@@ -729,7 +747,7 @@ class HostCompile
                 $this->compileWithoutFrozenLockfile($logger, $projectDir, $image, $unfrozen, $buildCmd, $recipeEnv, $cached, $frontend['root']);
             } elseif ($toolchainImage !== null) {
                 $this->compileWithToolchain($logger, $e, $projectDir, $toolchainImage, $installCmd, $buildCmd, $recipeEnv, $cached, $frontend['root']);
-            } elseif ($image !== HostNodeBuild::BUN_IMAGE) {
+            } elseif (! HostNodeBuild::isBunImage($image)) {
                 throw $e;
             } else {
                 $this->retryOnNode($logger, $e, $projectDir, $nodeImage, $install, $build, $recipeEnv, $cached, $frontend['root']);

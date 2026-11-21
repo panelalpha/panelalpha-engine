@@ -84,7 +84,7 @@ class NodeNativeBuildImageTest extends TestCase
     // git at build time
     //
     // The same swap, for a different missing binary. The generated Dockerfile
-    // path runs `RUN {{ git_install }}` for every project; the host compile
+    // path runs `RUN {{ build_prerequisites }}` for every project; the host compile
     // path has no such line, and runs the slim image with no way to add one.
     // -------------------------------------------------------------------------
 
