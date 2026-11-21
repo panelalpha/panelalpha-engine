@@ -675,7 +675,8 @@ final class NodeRuntime implements Runtime
 
     /**
      * The declared version, raised to the oldest major the toolchain runs on: always a pinned pnpm 11's,
-     * a direct dependency's `engines.node` only when the project declared nothing (Angular 22).
+     * a direct dependency's `engines.node` when the project declared nothing (Angular 22) or declared
+     * alternatives that allow it (`^20.19.0 || ^22.12.0 || >=24.0.0` with a locked Angular CLI 22, svg-path-editor).
      *
      * @param  array<string, mixed>  $package  an already-parsed package.json
      * @return array{0: string, 1: string, 2: ?string} raw constraint, source, resolved major
@@ -686,18 +687,23 @@ final class NodeRuntime implements Runtime
         [$raw, $source] = self::declaredVersion($context, $package);
         $major = self::resolveMajor($raw);
 
-        $floors = [self::packageManagerFloor($package)];
-        if ($major === null) {
-            $floors[] = self::dependencyFloor($context, $package);
+        $declared = $raw;
+        $floors = [[self::packageManagerFloor($package), false]];
+        if ($major === null || str_contains($declared, '||')) {
+            $floors[] = [self::dependencyFloor($context, $package), $major !== null];
         }
-        foreach ($floors as $floor) {
+        foreach ($floors as [$floor, $withinDeclared]) {
             if ($floor === null) {
                 continue;
             }
             $floorMajor = self::resolveMajor($floor[0]);
-            if ($floorMajor !== null && (int) $floorMajor > (int) ($major ?? self::defaultMajor())) {
-                [$raw, $source, $major] = [$floor[0], $floor[1], $floorMajor];
+            if ($floorMajor === null || (int) $floorMajor <= (int) ($major ?? self::defaultMajor())) {
+                continue;
             }
+            if ($withinDeclared && ! self::alternativeAllows($declared, (int) $floorMajor)) {
+                continue;
+            }
+            [$raw, $source, $major] = [$floor[0], $floor[1], $floorMajor];
         }
 
         return self::heldToPackageManager($context, $package, [$raw, $source, $major]);

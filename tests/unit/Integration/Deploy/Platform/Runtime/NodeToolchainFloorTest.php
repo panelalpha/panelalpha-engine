@@ -181,6 +181,36 @@ YAML);
         $this->assertSame('package.json engines.node', $requirement?->source);
     }
 
+    public function test_dependency_engines_pick_the_declared_alternative_they_need(): void
+    {
+        // svg-path-editor: engines.node allows 20, 22 and 24+; the locked Angular CLI 22.2.5 needs 22.22.3.
+        $this->write('package.json', [
+            'engines' => ['node' => '^20.19.0 || ^22.12.0 || >=24.0.0'],
+            'devDependencies' => ['@angular/cli' => '~22.2.5'],
+        ]);
+        $this->write('package-lock.json', [
+            'packages' => ['node_modules/@angular/cli' => ['engines' => ['node' => '^22.22.3 || ^24.15.0 || >=26.0.0']]],
+        ]);
+
+        $requirement = $this->resolve();
+
+        $this->assertSame('22', $requirement?->version);
+        $this->assertSame('@angular/cli engines.node in package-lock.json', $requirement?->source);
+    }
+
+    public function test_dependency_engines_never_pick_a_major_the_declared_alternatives_exclude(): void
+    {
+        $this->write('package.json', ['engines' => ['node' => '^18 || ^20'], 'dependencies' => ['x' => '1']]);
+        $this->write('package-lock.json', [
+            'packages' => ['node_modules/x' => ['engines' => ['node' => '>=22']]],
+        ]);
+
+        $requirement = $this->resolve();
+
+        $this->assertSame('18', $requirement?->version);
+        $this->assertSame('package.json engines.node', $requirement?->source);
+    }
+
     public function test_dependency_floors_below_the_default_leave_the_default(): void
     {
         $this->write('package.json', ['dependencies' => ['x' => '1']]);
