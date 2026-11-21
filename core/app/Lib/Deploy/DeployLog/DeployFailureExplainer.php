@@ -1431,7 +1431,7 @@ class DeployFailureExplainer
 
             'dependency-conflict' => [
                 '/^(?:(?!npm warn)[^\n])*?((?-i:\bERESOLVE\b)|unable to resolve dependency tree|conflicting peer dependency)/im',
-                static fn (): string => 'The project\'s dependencies conflict with each other and could not be installed.',
+                static fn (array $m, string $output = ''): string => self::dependencyConflict($output),
             ],
 
             // A workspace whose root build compiles every package leaves one page per app; GenericServe refuses to
@@ -1444,6 +1444,40 @@ class DeployFailureExplainer
                         .'strategy that runs its own server.',
             ],
         ];
+    }
+
+    /**
+     * A peer conflict, named by the pair npm's own ERESOLVE block reports (`While resolving:` and `Found:`, the two lines that
+     * survive {@see FailureOutput::select()}'s window): "the dependencies conflict" alone tells an operator nothing to change.
+     */
+    private static function dependencyConflict(string $output): string
+    {
+        $resolving = self::npmField($output, 'While resolving');
+        $found = self::npmField($output, 'Found');
+
+        $lead = "The project's dependencies conflict with each other and could not be installed";
+        if ($resolving !== null && $found !== null) {
+            $lead .= ": npm was resolving {$resolving} and found {$found} in the tree, which breaks a peer range "
+                .'another dependency declares';
+        } elseif ($resolving !== null) {
+            $lead .= ": npm was resolving {$resolving} and no version of it satisfies the peer ranges around it";
+        }
+
+        return $lead.'. Align those versions in package.json, or install with `--legacy-peer-deps` (in the Dockerfile '
+            .'that installs them), and commit the result: npm will not resolve them on its own.';
+    }
+
+    /**
+     * The package npm named on its `npm error <label>: <package>` line, prefixed per BuildKit step when the build printed it.
+     */
+    private static function npmField(string $output, string $label): ?string
+    {
+        $pattern = '/^(?:#\d+ [\d.]+ )?npm (?:error|ERR!) '.preg_quote($label, '/').': ([^\s,;]+)/m';
+        if (preg_match($pattern, $output, $m) !== 1) {
+            return null;
+        }
+
+        return self::clip($m[1]);
     }
 
     /**

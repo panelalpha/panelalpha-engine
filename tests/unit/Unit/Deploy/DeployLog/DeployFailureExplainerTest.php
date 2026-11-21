@@ -1901,6 +1901,53 @@ OUT;
         $output = "#11 9.1 npm error code ERESOLVE\n#11 9.1 npm error ERESOLVE unable to resolve dependency tree\n";
 
         $this->assertSame('dependency-conflict', DeployFailureExplainer::match($output)['rule'] ?? null);
+        $this->assertSame(
+            "The project's dependencies conflict with each other and could not be installed. Align those versions "
+                .'in package.json, or install with `--legacy-peer-deps` (in the Dockerfile that installs them), and '
+                .'commit the result: npm will not resolve them on its own.',
+            DeployFailureExplainer::match($output)['message'] ?? null
+        );
+    }
+
+    /**
+     * A repository Dockerfile's `npm install` (LayerNorm/overlay-web, Monitoring group af226cd6af7296eb): the sentence names the
+     * pair npm reported, also when only {@see FailureOutput::select()}'s window reaches the explainer.
+     */
+    public function test_a_dependency_conflict_names_the_pair_npm_reported(): void
+    {
+        $output = <<<'OUT'
+#12 [build 5/7] RUN npm install
+#12 5.453 npm error code ERESOLVE
+#12 5.453 npm error ERESOLVE could not resolve
+#12 5.453 npm error
+#12 5.453 npm error While resolving: @tiptap/extension-superscript@3.22.5
+#12 5.453 npm error Found: @tiptap/core@3.31.3
+#12 5.453 npm error node_modules/@tiptap/core
+#12 5.453 npm error   peer @tiptap/core@"3.31.3" from @tiptap/extension-blockquote@3.31.3
+#12 5.453 npm error   node_modules/@tiptap/extension-blockquote
+#12 5.453 npm error     @tiptap/extension-blockquote@"3.31.3" from @tiptap/starter-kit@3.31.3
+#12 5.453 npm error     node_modules/@tiptap/starter-kit
+#12 5.453 npm error       @tiptap/starter-kit@"3.31.3" from the root project
+#12 5.453 npm error
+#12 5.453 npm error Could not resolve dependency:
+#12 5.453 npm error peer @tiptap/core@"3.22.5" from @tiptap/extension-superscript@3.22.5
+#12 5.453 npm error node_modules/@tiptap/extension-superscript
+#12 5.453 npm error   @tiptap/extension-superscript@"^3.22.5" from the root project
+#12 5.453 npm error
+#12 5.453 npm error Fix the upstream dependency conflict, or retry
+#12 5.453 npm error this command with --force or --legacy-peer-deps
+#12 ERROR: process "/bin/sh -c npm install" did not complete successfully: exit code: 1
+OUT;
+
+        $expected = "The project's dependencies conflict with each other and could not be installed: npm was "
+            .'resolving @tiptap/extension-superscript@3.22.5 and found @tiptap/core@3.31.3 in the tree, which breaks '
+            .'a peer range another dependency declares. Align those versions in package.json, or install with '
+            .'`--legacy-peer-deps` (in the Dockerfile that installs them), and commit the result: npm will not '
+            .'resolve them on its own.';
+
+        foreach ([$output, FailureOutput::select($output)] as $given) {
+            $this->assertSame(['rule' => 'dependency-conflict', 'message' => $expected], DeployFailureExplainer::match($given));
+        }
     }
 
     /** Vite's `--debug` config dump prints `createResolver` (Sunshine). */
