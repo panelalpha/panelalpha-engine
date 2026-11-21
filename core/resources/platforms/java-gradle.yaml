@@ -33,7 +33,7 @@ detect:
 commands:
   - id: gradle-build
     stage: build
-    run: 'gradle --no-daemon -x test build'
+    run: 'gradle --no-daemon assemble'
   - id: serve
     stage: start
     serve: true

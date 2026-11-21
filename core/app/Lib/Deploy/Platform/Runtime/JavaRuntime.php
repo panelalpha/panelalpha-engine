@@ -15,6 +15,9 @@ final class JavaRuntime implements Runtime
 
     public const GRADLE_IMAGE = 'gradle:8-jdk21';
 
+    /** The Gradle tasks a deploy runs ({@see gradleBuildCommand()}). */
+    public const GRADLE_BUILD_ARGS = '--no-daemon assemble';
+
     /**
      * A Java version is a JDK release and its build tool; each carries its own `from` through a per-version
      * catalogue override.
@@ -359,10 +362,16 @@ final class JavaRuntime implements Runtime
     /**
      * The project's wrapper when it ships one, made executable since the mode bit does not always survive:
      * it pins the Gradle its scripts need, where the image's Gradle 8 fails 7.x and 9.x builds.
+     *
+     * `assemble`, not `build`: a deploy needs the artifacts only. `build` is `assemble` plus `check` plus
+     * whatever a project hangs on it, and `-x test` removed only a task named `test`. It failed a build
+     * without one (geogebra: "Task 'test' not found in root project"), kept other test tasks needing a
+     * toolchain the image lacks (axelix's `gradle810Test`, JDK 21) and ran tasks that need a host tool
+     * (nomulus's `build.dependsOn buildProxyImage`, which runs docker).
      */
     public static function gradleBuildCommand(string $projectDir): string
     {
-        $args = '--no-daemon -x test build';
+        $args = self::GRADLE_BUILD_ARGS;
         if (! self::hasGradleWrapper($projectDir)) {
             return 'gradle '.$args;
         }

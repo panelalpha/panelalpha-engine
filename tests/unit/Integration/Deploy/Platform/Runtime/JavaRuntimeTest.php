@@ -314,17 +314,34 @@ class JavaRuntimeTest extends TestCase
     {
         $dir = $this->gradleProject('9.7.0');
 
-        $this->assertStringContainsString('./gradlew --no-daemon -x test build', JavaRuntime::gradleBuildCommand($dir));
+        $this->assertStringContainsString('./gradlew --no-daemon assemble', JavaRuntime::gradleBuildCommand($dir));
         $this->assertSame('9.7.0', JavaRuntime::gradleWrapperVersion($dir));
     }
 
     public function test_without_a_complete_wrapper_the_images_gradle_builds(): void
     {
-        $this->assertSame('gradle --no-daemon -x test build', JavaRuntime::gradleBuildCommand($this->project(['build.gradle' => ''])));
+        $this->assertSame('gradle --no-daemon assemble', JavaRuntime::gradleBuildCommand($this->project(['build.gradle' => ''])));
 
         // gradlew without its jar cannot run.
         $dir = $this->project(['build.gradle' => '', 'gradlew' => '#!/bin/sh']);
-        $this->assertSame('gradle --no-daemon -x test build', JavaRuntime::gradleBuildCommand($dir));
+        $this->assertSame('gradle --no-daemon assemble', JavaRuntime::gradleBuildCommand($dir));
+    }
+
+    /**
+     * `-x test build` assumed a `test` task (geogebra has none at its root) and ran `check` and everything a
+     * project hangs on `build`: axelix's gradle810Test wanted a JDK 21 toolchain, nomulus's buildProxyImage
+     * wanted docker. A deploy assembles the artifacts and names no other task; the manifest says the same.
+     */
+    public function test_a_gradle_deploy_assembles_and_names_no_other_task(): void
+    {
+        $command = JavaRuntime::gradleBuildCommand($this->project(['build.gradle' => '']));
+
+        $this->assertStringEndsWith(' assemble', $command);
+        $this->assertStringNotContainsString(' build', $command);
+        $this->assertStringNotContainsString(' -x ', $command);
+
+        $manifest = (string) file_get_contents(__DIR__.'/../../../../../../core/resources/platforms/java-gradle.yaml');
+        $this->assertStringContainsString("run: 'gradle ".JavaRuntime::GRADLE_BUILD_ARGS."'", $manifest);
     }
 
     private function gradleProject(string $wrapper): string
