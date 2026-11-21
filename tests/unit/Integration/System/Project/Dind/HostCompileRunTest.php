@@ -3,6 +3,8 @@
 namespace Tests\Integration\System\Project\Dind;
 
 use App\Lib\Deploy\Dind\DindImageStore;
+use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Engine\BuildMemory;
 use App\Lib\Deploy\Engine\ContainerEngine;
 use App\Lib\Deploy\Engine\EngineAccount;
 use App\Lib\Deploy\Engine\HostBuilder;
@@ -45,6 +47,7 @@ class HostCompileRunTest extends TestCase
 
     protected function tearDown(): void
     {
+        DeployLogger::deleteUserLogs($this->username);
         (new Process(['rm', '-rf', $this->home]))->run();
         parent::tearDown();
     }
@@ -169,6 +172,34 @@ class HostCompileRunTest extends TestCase
         $this->compile([]);
     }
 
+    /**
+     * The failure line is what Monitoring groups installs by, so it stays one sentence; what the build did
+     * write goes to the deploy log, and an esbuild/tailwind project's page is in the checkout, not in dist/.
+     */
+    public function test_a_build_that_leaves_no_index_says_what_it_wrote(): void
+    {
+        $this->viteProject(builds: false);
+        $this->buildWrites = [$this->home . '/project/dist/main.js'];
+        $logger = DeployLogger::start($this->username);
+        $logger->stage(DeployLogger::STAGE_RUNNING);
+
+        try {
+            $this->compile(['streamBuild' => true]);
+            $this->fail('the deploy was expected to fail on the missing index.html');
+        } catch (\Exception $e) {
+            $this->assertSame('Static build finished but dist/index.html is missing', $e->getMessage());
+        }
+        $logger->finish(DeployLogger::STATUS_FAILED, 'done');
+
+        $this->assertContains(
+            'The build wrote dist/main.js, but no index.html. '
+            .'The project keeps its own index.html in the project root, not in dist/. '
+            .'Nothing in dist/ can be served as a static site: build the page\'s index.html into dist/, '
+            .'or deploy the project with a strategy that runs its own server.',
+            array_column($logger->read()['lines'], 'msg')
+        );
+    }
+
     public function test_a_failed_compile_reports_the_build_output(): void
     {
         $this->viteProject(builds: true);
@@ -188,7 +219,7 @@ class HostCompileRunTest extends TestCase
         $this->buildWrites = $builds ? [$dir . '/dist/index.html'] : [];
     }
 
-    /** @param array{exit?: int, stderr?: string, cacheFails?: bool} $build */
+    /** @param array{exit?: int, stderr?: string, cacheFails?: bool, streamBuild?: bool} $build */
     private function compile(array $build): object
     {
         $build['writes'] = $this->buildWrites;
@@ -196,7 +227,7 @@ class HostCompileRunTest extends TestCase
             /** @var list<array{0: string, 1: list<string>}> */
             public array $calls = [];
 
-            /** @param array{exit?: int, stderr?: string, cacheFails?: bool, writes: list<string>} $build */
+            /** @param array{exit?: int, stderr?: string, cacheFails?: bool, writes: list<string>, streamBuild?: bool} $build */
             public function __construct(private array $build)
             {
             }
@@ -217,6 +248,11 @@ class HostCompileRunTest extends TestCase
                     public function fileGetContents(string $path): string
                     {
                         return (string) @file_get_contents($path);
+                    }
+
+                    public function ls(string $path): array
+                    {
+                        return is_dir($path) ? (scandir($path) ?: []) : [];
                     }
                 };
             }
@@ -261,10 +297,16 @@ class HostCompileRunTest extends TestCase
 
         $builder = $this->createStub(HostBuilder::class);
         $builder->method('prepareCacheArgv')->willReturn(['prepare-cache']);
+        // A final class, so the stub cannot make one up when a test opens a deploy log.
+        $builder->method('memoryOrigin')->willReturn(new BuildMemory('8192'));
+        $flags = $build;
         $builder->method('nodeBuildArgv')->willReturnCallback(
-            static fn (EngineAccount $account, string $image, string $install, string $build, array $env = [], bool $isolate = true, bool $isNode = true, string $appRoot = ''): array => [
-                'node-build', $account->projectDir(), $image, $install, $build, json_encode($env), $isolate ? 'isolated' : 'shared', $isNode ? 'node' : 'plain', $appRoot,
-            ]
+            static fn (EngineAccount $account, string $image, string $install, string $command, array $env = [], bool $isolate = true, bool $isNode = true, string $appRoot = ''): array => ($flags['streamBuild'] ?? false)
+                // An open deploy log streams the build for real; this argv is what the test's host can run.
+                ? ['sh', '-c', 'for f; do mkdir -p "${f%/*}" && : > "$f"; done', 'sh', ...$flags['writes']]
+                : [
+                    'node-build', $account->projectDir(), $image, $install, $command, json_encode($env), $isolate ? 'isolated' : 'shared', $isNode ? 'node' : 'plain', $appRoot,
+                ]
         );
         $engine = $this->createStub(ContainerEngine::class);
         $engine->method('hostBuilder')->willReturn($builder);

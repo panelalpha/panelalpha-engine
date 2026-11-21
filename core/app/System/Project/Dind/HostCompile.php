@@ -44,9 +44,11 @@ use App\Lib\Deploy\Platform\Runtime\RustRuntimeLibraries;
 use App\Lib\Deploy\Platform\Runtime\SiteGeneratorBuild;
 use App\Lib\Deploy\Platform\Runtime\StaleLockfile;
 use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
+use App\Lib\Deploy\Platform\Runtime\StaticOutputReport;
 use App\Lib\Deploy\Platform\Runtime\ViteOwnUrlEnv;
 use App\Lib\Deploy\Platform\Runtime\YarnPath;
 use App\Lib\Deploy\Platform\Serve\BuildOutput;
+use App\Lib\Deploy\Platform\Serve\GenericServe;
 use App\Lib\Deploy\Platform\Serve\NodeProcessServe;
 use App\Lib\Deploy\Platform\Serve\ServeOverride;
 use App\Lib\Deploy\Platform\Serve\ServePlan;
@@ -73,6 +75,9 @@ class HostCompile
 
     /** What {@see HostNodeBuild::nodeInstallCommand()} installs a bun project with on Node. */
     private const NODE_RETRY_PACKAGE_MANAGER = 'npm';
+
+    /** {@see GenericServe::missingIndexMessage()} alone, without the folders a build wrote index.html in. */
+    private const MISSING_INDEX = '#^Static build finished but (\S+)/index\.html is missing$#';
 
     private const COMPOSER_INSTALL_TIMEOUT_SECONDS = 1800;
 
@@ -154,9 +159,13 @@ class HostCompile
             $this->bundleRustRuntimeLibraries($projectDir, $image, trim((string) ($decision['image'] ?? '')));
         }
 
-        $plan = ServeOverride::finalPlan($resolver, new BuildOutput(
-            $projectDir, $appRoot, $before, $decision, fn (): array => $this->nitroOutputs($appDir)
-        ));
+        $output = new BuildOutput($projectDir, $appRoot, $before, $decision, fn (): array => $this->nitroOutputs($appDir));
+        try {
+            $plan = ServeOverride::finalPlan($resolver, $output);
+        } catch (\Exception $e) {
+            $this->reportMissingStaticIndex($output, $e->getMessage());
+            throw $e;
+        }
         $runsMounted = $isMounted || ($isNginx && ! $plan->isStatic());
         if ($runsMounted && $isNode && ! $plan->isStatic()) {
             $this->assertNodeModules($appDir);
@@ -835,6 +844,31 @@ class HostCompile
             ProjectContext::listRootFiles($projectDir),
             $package
         );
+    }
+
+    /**
+     * Say what the build wrote before the deploy fails on the missing index.html. The failure line stays one
+     * sentence, since the telemetry fingerprint groups installs by it, so the finding goes to the deploy log instead.
+     */
+    private function reportMissingStaticIndex(BuildOutput $build, string $failure): void
+    {
+        $logger = $this->project->shell()->logger();
+        if ($logger === null || preg_match(self::MISSING_INDEX, $failure, $m) !== 1) {
+            return;
+        }
+        $filesystem = $this->project->system()->filesystem();
+        $appDir = $build->appDir();
+        $dir = $m[1] === '.' ? $appDir : $appDir.'/'.$m[1];
+        try {
+            $exists = $filesystem->directoryExists($dir);
+            $logger->warn(StaticOutputReport::describe(
+                $m[1],
+                $exists ? $filesystem->ls($dir) : [],
+                $exists,
+                static fn (string $relative): bool => $filesystem->fileExists($appDir.'/'.$relative)
+            ));
+        } catch (\Throwable) {
+        }
     }
 
     /** A host-run Node app runs from the node_modules its install left in the checkout. */
