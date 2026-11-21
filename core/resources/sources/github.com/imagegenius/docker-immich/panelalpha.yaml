@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  imagegenius/immich, a single-container build of Immich (self-hosted photo
+  and video library: server, web UI and machine learning under s6) on port
+  8080, with PostgreSQL (VectorChord) and Valkey.
+
+  OFFICIAL IMAGE, COMPOSE-REPLACE. The repository's Dockerfile takes
+  UV_IMAGE, MISE_IMAGE, RESTIC_IMAGE, RESTIC_PROXY_IMAGE and the Immich
+  version as build args without defaults; upstream's CI reads them from
+  Immich's own release (.github/scripts/upstream-inputs.sh), and
+  docker-bake.hcl leaves them empty too, so the engine's plain build stops
+  at `FROM ${UV_IMAGE}`. Building it would also compile the media stack from
+  source for a long time. This recipe runs the published
+  ghcr.io/imagegenius/immich image of the release docker-bake.hcl pins
+  (3.4.1), with the PostgreSQL and Valkey images of Immich's release compose.
+  The prepare hook generates the database password once into
+  ~/.panelalpha/immich/secrets.env. Config, photos, the database and the
+  model cache are on named volumes. First visit shows Immich's admin sign-up
+  (upstream behaviour).

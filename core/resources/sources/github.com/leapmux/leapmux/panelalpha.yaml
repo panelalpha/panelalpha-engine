@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  LeapMux, a web workspace for coding agents and shell terminals (Go hub and
+  worker, SolidJS frontend), on port 4327, data in /data.
+
+  The repository's docker/Dockerfile declares BASE_IMAGE, GOLANG_VERSION,
+  NODE_VERSION, BUN_VERSION, BUF_VERSION, TASK_VERSION and S6_OVERLAY_VERSION
+  without defaults ("versions.env defines the versions, so no ARG has a
+  default here"): only upstream's Taskfile (`task docker-build-alpine`) passes
+  them, so the engine's plain build stops at `FROM ${BASE_IMAGE}` with "base
+  name should not be blank". This recipe passes the values of the Alpine
+  build from versions.env, so the deployed commit is still built from the
+  checkout.
+
+  The image's supervisor exits unless LEAPMUX_MODE is set. `dev` is upstream's
+  all-in-one mode for a container reachable from outside (hub and worker,
+  listening on all interfaces, login required); `solo` listens on loopback
+  only. The first visit opens LeapMux's own /setup for the administrator
+  (upstream behaviour).
+
+  The build is heavy: measured peak ~4.2 GB of server memory, so the project
+  needs `memory_limit` 4096 and the server at least 8 GB — the build ceiling
+  is half the server's RAM, and on a 6 GB server its 2.9 GB killed the
+  frontend's SSR build.
+id: leapmux
+extends: dockerfile
+strategy: dockerfile
+runtime: dockerfile
+label: LeapMux
+port: 4327
+build_args:
+  # versions.env at the repository root, as `task docker-build-alpine` passes
+  # them. A newer checkout that bumps a version keeps building with these
+  # until the recipe follows it.
+  BASE_IMAGE: alpine:3.24
+  GOLANG_VERSION: 1.27.4
+  NODE_VERSION: 26.13.1
+  BUN_VERSION: 1.4.4
+  BUF_VERSION: 1.75.0
+  TASK_VERSION: 3.54.0
+  S6_OVERLAY_VERSION: 3.2.3.2
+env:
+  LEAPMUX_MODE: dev
