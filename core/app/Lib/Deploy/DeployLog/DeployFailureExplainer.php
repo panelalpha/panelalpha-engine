@@ -160,6 +160,18 @@ class DeployFailureExplainer
         return null;
     }
 
+    /**
+     * The file an import failed in, by its name alone: Vite resolves a config through a `vite.config.ts.timestamp-…mjs`
+     * copy, and the checkout's path would only repeat the account's.
+     */
+    private static function importingFile(string $path): string
+    {
+        $path = (string) preg_replace('/\.timestamp-\d+-[0-9a-f]+\.(?:mjs|cjs|js)$/i', '', trim($path));
+        $slash = strrpos($path, '/');
+
+        return $slash === false ? $path : substr($path, $slash + 1);
+    }
+
     /** The line git explained itself in, or the first one when it did not. */
     private static function gitFailureLine(string $output, string $first): string
     {
@@ -1120,13 +1132,23 @@ class DeployFailureExplainer
 
     /**
      * Webpack 4 hashes with MD4, which OpenSSL 3 refuses. A native addon needs toolchain evidence, not a bare `gyp ERR!` or the
-     * `node-gyp rebuild` pnpm (running install scripts by default since 10) echoes for installs that succeed.
+     * `node-gyp rebuild` pnpm (running install scripts by default since 10) echoes for installs that succeed. A package the
+     * project never declared is the file's own import, which Node names exactly.
      *
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
      */
     private static function nodeBuildRules(): array
     {
         return [
+            // Ahead of the install rules, because `missing-package-at-runtime` takes only the CommonJS wording; this one
+            // is the ESM form a build's config or a running app prints, with the package and the file it came from.
+            'undeclared-package-import' => [
+                '/Error \[ERR_MODULE_NOT_FOUND\]: Cannot find package [\'"]([^\'"]+)[\'"] imported from (\S+)/',
+                static fn (array $m): string => 'The project imports `'.$m[1].'` in `'.self::importingFile($m[2]).'`, but nothing installed '
+                        .'provides it — usually because package.json does not declare it. Add it to package.json '
+                        .'(devDependencies for a build-only tool), commit package.json and the lockfile, and deploy '
+                        .'again: `npm install --save-dev '.$m[1].'`.',
+            ],
             'webpack4-openssl-unsupported' => [
                 '/ERR_OSSL_EVP_UNSUPPORTED|error:0308010C:digital envelope routines::unsupported/',
                 static fn (): string => 'The build uses webpack 4 (react-scripts 4 or older, Vue CLI 4, laravel-mix 5), which Node 17 '

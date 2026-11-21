@@ -738,6 +738,88 @@ OUT;
         $this->assertStringContainsString('webpack 4', $match['message']);
     }
 
+    /**
+     * The Vite host compile of github.com/perdana5758/x-lizard-password-manager: the config imports the Vite React
+     * plugin, which no dependency field declares, so the install never had it to install.
+     */
+    public function test_a_config_importing_an_undeclared_package_names_the_package_and_the_file(): void
+    {
+        $output = "added 17 packages in 5s\n"
+            . "failed to load config from /app/vite.config.ts\n"
+            . "error during build:\n"
+            . "Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@vitejs/plugin-react' imported from "
+            . "/app/vite.config.ts.timestamp-1795256912895-18349d4270a8b.mjs\n"
+            . "    at Object.getPackageJSONURL (node:internal/modules/package_json_reader:314:9)\n"
+            . "    at packageResolve (node:internal/modules/esm/resolve:772:81)";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('undeclared-package-import', $match['rule']);
+        $this->assertSame(
+            'The project imports `@vitejs/plugin-react` in `vite.config.ts`, but nothing installed provides it — '
+            .'usually because package.json does not declare it. Add it to package.json (devDependencies for a '
+            .'build-only tool), commit package.json and the lockfile, and deploy again: '
+            .'`npm install --save-dev @vitejs/plugin-react`.',
+            $match['message']
+        );
+    }
+
+    /**
+     * The deploy path itself ({@see \App\System\Project\Deployment\DeploymentWorkflow}): the region
+     * FailureOutput selects from the host build's stderr has to keep the sentence's own line, or the customer gets the
+     * stack instead of the explanation.
+     */
+    public function test_the_region_the_deploy_reports_from_keeps_the_import_line(): void
+    {
+        $stderr = "Deploy started (source: git, repo: https://github.com/perdana5758/x-lizard-password-manager)\n"
+            ."Repository inspected from its file list: deploys as Vite (vite).\n"
+            ."Starting stage: running\n"
+            ."Detected project type: Vite\n"
+            ."Fetching base image nginx:alpine\n"
+            ."Pulled base image nginx:alpine\n"
+            ."Compiling static assets on host\n"
+            ."Host build image: node:22-bookworm-slim\n"
+            ."added 17 packages in 5s\n"
+            ."failed to load config from /app/vite.config.ts\n"
+            ."error during build:\n"
+            ."Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@vitejs/plugin-react' imported from "
+            ."/app/vite.config.ts.timestamp-1795256912895-18349d4270a8b.mjs\n"
+            ."    at Object.getPackageJSONURL (node:internal/modules/package_json_reader:314:9)\n"
+            ."    at packageResolve (node:internal/modules/esm/resolve:772:81)\n"
+            ."    at moduleResolve (node:internal/modules/esm/resolve:859:18)\n";
+
+        $region = FailureOutput::select($stderr);
+
+        $this->assertStringContainsString('imported from', $region);
+        $this->assertStringStartsWith(
+            'The project imports `@vitejs/plugin-react` in `vite.config.ts`',
+            (string) DeployFailureExplainer::explain($region)
+        );
+    }
+
+    /** A build script's own import, and the path is cut to its name so no account or checkout path is quoted. */
+    public function test_a_build_script_import_is_named_by_its_basename(): void
+    {
+        $output = 'Error [ERR_MODULE_NOT_FOUND]: Cannot find package \'esbuild-register\' imported from '
+            .'/home/carol/project/scripts/build.mjs';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('undeclared-package-import', $match['rule']);
+        $this->assertStringContainsString('`esbuild-register` in `build.mjs`', $match['message']);
+        $this->assertStringNotContainsString('/home/carol', $match['message']);
+    }
+
+    /** The CommonJS wording stays with the runtime rule, which says the install may have been incomplete. */
+    public function test_the_commonjs_wording_stays_with_the_runtime_rule(): void
+    {
+        $output = "node:internal/modules/cjs/loader:1215\n  code: 'MODULE_NOT_FOUND'\n"
+            . "Error: Cannot find package 'express'\n"
+            . '    at Module._resolveFilename (node:internal/modules/cjs/loader:1215:15)';
+
+        $this->assertSame('missing-package-at-runtime', DeployFailureExplainer::match($output)['rule']);
+    }
+
     /** It outranks the generic build failure, being the more specific answer. */
     public function test_it_wins_over_the_generic_build_rule(): void
     {
