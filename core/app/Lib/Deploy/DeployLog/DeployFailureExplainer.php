@@ -49,6 +49,10 @@ class DeployFailureExplainer
     private const DATABASE_AUTH_FAILURE = '/(password authentication failed for user|Access denied for user .{0,40}using password'
         .'|authentication failed.{0,40}MongoServerError)/i';
 
+    /** A release line's own output that reads like the cause, rather than a traceback heading or a task list. */
+    private const APP_DIAGNOSIS = '/\b(?:error|failed|failure|cannot|can\'t|unable|refused|denied|not set|is missing'
+        .'|no such|does not exist|not found|exception|fatal|aborted|invalid|unresolved|timeout|timed out)\b/i';
+
     private const DATABASE_KEEPS_OLD_PASSWORD = 'The database was created by an earlier deploy and still expects the old password — '
         .'delete the application\'s database volume, or recreate the application, and deploy again.';
 
@@ -573,6 +577,7 @@ class DeployFailureExplainer
             ...self::installRules(),
             ...self::repositoryRules(),
             ...self::buildArgGuardRules(),
+            ...self::releaseRules(),
             ...self::lastResortRules(),
         ];
     }
@@ -1631,6 +1636,79 @@ class DeployFailureExplainer
                 static fn (): string => 'The repository was not found. Check the address and whether it is private.',
             ],
         ];
+    }
+
+    /**
+     * A Procfile `release:` line that exited non-zero. The engine's own sentence for it (AppLauncher::runReleaseProcess())
+     * only says the release failed; the cause is whatever the app printed under it, so it is quoted, and the two app-side
+     * causes worth a way out get their own rule. Last, because a release also starts its dependencies and fails for the
+     * same reasons a build does: those rules name those better.
+     *
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     */
+    private static function releaseRules(): array
+    {
+        return [
+            'release-missing-rails-master-key' => [
+                '/RAILS_MASTER_KEY (?:is not set|has not been set|is missing)/i',
+                static fn (): string => 'The app runs in production without RAILS_MASTER_KEY, the key Rails decrypts its '
+                        ."credentials with: nothing in the project's environment provides it, so Rails refuses to start. "
+                        .'Set RAILS_MASTER_KEY under the application\'s environment variables — the value in the repository\'s '
+                        .'config/master.key, or a fresh one from `bin/rails secret` — and deploy again.',
+            ],
+
+            'release-database-host-unresolved' => [
+                '/could not translate host name "([^"\n]+)" to address/i',
+                static fn (array $m): string => 'The app could not reach its database: it asks for host '
+                        ."`{$m[1]}`, and no service in this project answers to that name. Give the application database "
+                        .'settings that name a database it has — `DB_HOST` / `DATABASE_URL` in its environment variables, or a '
+                        .'service with that name in its compose file — and deploy again.',
+            ],
+
+            'release-command-failed' => [
+                '/^The Procfile release process exited with code (\d+)/m',
+                static function (array $m, string $output = ''): string {
+                    $said = self::releaseAppLine($output);
+
+                    return "The project's release task exited with code {$m[1]}, so the new version was never started."
+                        .($said === null
+                            ? ' It printed nothing about why; the full output is in the deploy log.'
+                            : ' The application said: '.self::sentence(self::clip($said)))
+                        .' The release task is the project\'s own command (the Procfile `release:` line): fix what it '
+                        .'reports and deploy again.';
+                },
+            ],
+        ];
+    }
+
+    /**
+     * What the app itself printed in a failed release: the first line that reads like a diagnosis, after the engine's own
+     * sentence and past compose's container reporting. A bare announcement (`bin/rails aborted!`, Python's
+     * `Traceback (most recent call last):`) is not one; the line under it is. Null when the app printed nothing.
+     */
+    private static function releaseAppLine(string $output): ?string
+    {
+        $after = preg_replace('/^.*?The Procfile release process exited with code \d+[^\n]*\R/s', '', $output, 1) ?? $output;
+        $first = null;
+        $candidates = 0;
+        foreach (preg_split('/\R/', $after) ?: [] as $line) {
+            $line = trim($line);
+            if ($line === ''
+                || preg_match('/^(?:Network|Container|Volume|Image) \S+ (?:Creating|Created|Starting|Started|Waiting'
+                    .'|Recreating|Recreated|Stopping|Stopped|Removing|Removed|Running|Healthy)$/', $line) === 1
+                || preg_match('/^[\w.\/-]+ aborted!$|^Traceback \(most recent call last\):$/', $line) === 1) {
+                continue;
+            }
+            if (preg_match(self::APP_DIAGNOSIS, $line) === 1) {
+                return $line;
+            }
+            $first ??= $line;
+            if (++$candidates >= 40) {
+                break;
+            }
+        }
+
+        return $first;
     }
 
     /**

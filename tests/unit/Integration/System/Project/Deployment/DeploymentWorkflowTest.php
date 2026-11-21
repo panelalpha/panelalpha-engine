@@ -527,11 +527,12 @@ class DeploymentWorkflowTest extends TestCase
             } catch (ProblemException $e) {
                 $problem = $e->problems[0] ?? [];
             }
-            $this->assertSame('app_did_not_start', $problem['code'] ?? null, $case);
+            // The failed release now carries its own rule as the code; a plain `up` failure still has none.
+            $this->assertSame($case === 'release' ? 'release-command-failed' : 'app_did_not_start', $problem['code'] ?? null, $case);
 
             if ($case === 'release') {
                 $this->assertSame(['syncCheckoutRebuild', 'reprepare', 'start', 'settle'], $mechanics->calls);
-                $this->assertStringContainsString('The Procfile release process exited with code 3', (string) ($problem['message'] ?? ''));
+                $this->assertStringContainsString('The project\'s release task exited with code 3', (string) ($problem['message'] ?? ''));
                 $this->assertContains('The release failed before the new version started; the running app was left as it was', $messages);
             } else {
                 $this->assertSame(['syncCheckoutRebuild', 'reprepare', 'start', 'abort', 'settle'], $mechanics->calls);
