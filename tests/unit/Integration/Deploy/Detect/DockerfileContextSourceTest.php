@@ -471,4 +471,63 @@ final class DockerfileContextSourceTest extends TestCase
             $this->dir
         ));
     }
+
+    // ---- only the stages a plain `docker build` runs are this build's --
+
+    /**
+     * github.com/Mag1cFall/AIStudio2API: the last stage compiles the cgo binary from `build`, and
+     * `release` packages a binary CI leaves in `release/linux-$TARGETARCH/`, which a clone does not
+     * have. `release` is only ever built with `--target release`, so a plain build never reads it
+     * and the Dockerfile is buildable -- rejecting it here sent the project to the Go recipe,
+     * which cannot produce the embedded frontend and the cgo dependencies at all.
+     */
+    public function testACiOnlyReleaseStageDoesNotRejectTheDockerfile(): void
+    {
+        mkdir($this->dir . '/web');
+        touch($this->dir . '/web/package.json');
+        file_put_contents($this->dir . '/Dockerfile', "FROM node:22 AS web\nCOPY web/package.json ./\n"
+            . "FROM golang:1.27 AS build\nCOPY . .\n"
+            . "FROM debian:bookworm-slim AS runtime\nCMD [\"app\"]\n"
+            . "FROM runtime AS release\nCOPY release/linux-\$TARGETARCH/app /usr/local/bin/app\n"
+            . "FROM runtime\nCOPY --from=build /out/app /usr/local/bin/app\n");
+
+        $this->assertSame('Dockerfile', DockerfileFinder::find($this->dir, ['dockerfile' => true]));
+    }
+
+    /** The same file with the CI artifact in the default target: that build really cannot run. */
+    public function testTheDefaultTargetsOwnMissingSourceIsStillReported(): void
+    {
+        $this->assertSame('release/linux-$TARGETARCH/app', DockerfileFinder::missingContextSource(
+            "FROM debian AS runtime\nCMD [\"app\"]\n"
+            . "FROM runtime AS release\nCOPY release/linux-\$TARGETARCH/app /usr/local/bin/app\n",
+            $this->dir
+        ));
+    }
+
+    /** A stage the last one builds on is part of the build, so its sources are checked. */
+    public function testAStageTheLastOneBuildsOnIsChecked(): void
+    {
+        $this->assertSame('dist/app', DockerfileFinder::missingContextSource(
+            "FROM alpine AS base\nCOPY dist/app /usr/bin/app\nFROM base\nCOPY . .\n",
+            $this->dir
+        ));
+    }
+
+    /** `COPY --from=0` names a stage by number as truly as by name. */
+    public function testANumericFromReferenceReachesItsStage(): void
+    {
+        $this->assertSame('dist/app', DockerfileFinder::missingContextSource(
+            "FROM alpine\nCOPY dist/app /usr/bin/app\nFROM alpine\nCOPY --from=0 /usr/bin/app /usr/bin/app\n",
+            $this->dir
+        ));
+    }
+
+    /** A stage the last one neither builds on nor copies from is a target of its own. */
+    public function testAnUnreferencedMiddleStageIsNotChecked(): void
+    {
+        $this->assertNull(DockerfileFinder::missingContextSource(
+            "FROM alpine AS base\nCOPY dist/app /usr/bin/app\nFROM alpine\nCOPY . .\n",
+            $this->dir
+        ));
+    }
 }

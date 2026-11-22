@@ -428,12 +428,18 @@ final class DockerfileFinder
     /**
      * A `COPY`/`ADD` source the build context lacks (a gitignored CI binary fails late as `failed to compute cache key`). An
      * assigned default is read as that default, since nothing passes another; any other variable counts by its literal prefix.
+     * Only a stage a plain `docker build` runs is checked: a stage kept for a release target that copies a CI artifact never
+     * runs, and rejecting the Dockerfile for it sent the project to a strategy that cannot build it ({@see builtStages()}).
      */
     public static function missingContextSource(string $contents, string $contextDir): ?string
     {
         $declared = self::declaredValues($contents);
-        foreach (self::copyInstructions($contents) as $sources) {
-            foreach ($sources as $source) {
+        $stages = self::builtStages($contents);
+        foreach (self::copyInstructions($contents) as $instruction) {
+            if (! isset($stages[$instruction['stage']])) {
+                continue;
+            }
+            foreach ($instruction['sources'] as $source) {
                 $required = self::literalPrefix(self::withPlatformArgs(self::substitute($source, $declared)));
                 if ($required === null) {
                     continue;
@@ -448,22 +454,28 @@ final class DockerfileFinder
     }
 
     /**
-     * The sources of every `COPY`/`ADD` that reads from the build context, continuations joined: not a `--from` stage,
-     * not the destination (the last argument), not a `<<EOF` heredoc's inline content.
+     * The sources of every `COPY`/`ADD` that reads from the build context, continuations joined, with the index of the
+     * stage that runs it: not a `--from` stage, not the destination (the last argument), not a `<<EOF` heredoc's inline
+     * content.
      *
-     * @return Generator<list<string>>
+     * @return Generator<array{stage: int, sources: list<string>}>
      */
     private static function copyInstructions(string $contents): Generator
     {
-        $contents = self::withoutHeredocBodies($contents);
-        $joined = preg_replace('/\\\\[ \t]*\r?\n/', ' ', $contents) ?? $contents;
+        $joined = preg_replace('/\\\\[ \t]*\r?\n/', ' ', self::withoutHeredocBodies($contents)) ?? $contents;
 
-        if (preg_match_all(self::COPY_LINE_PATTERN, $joined, $lines) === 0) {
-            return;
-        }
+        $stage = -1;
+        foreach (preg_split('/\r?\n/', $joined) ?: [] as $line) {
+            if (preg_match(self::FROM_LINE_PATTERN, $line) === 1) {
+                $stage++;
 
-        foreach ($lines[1] as $line) {
-            $argv = self::instructionArgv(trim($line));
+                continue;
+            }
+            if ($stage < 0 || preg_match(self::COPY_LINE_PATTERN, $line, $copy) !== 1) {
+                continue;
+            }
+
+            $argv = self::instructionArgv(trim($copy[1]));
             $flags = array_filter($argv, static fn (string $a): bool => str_starts_with($a, '--'));
             foreach ($flags as $flag) {
                 if (str_starts_with(strtolower($flag), '--from=')) {
@@ -477,11 +489,120 @@ final class DockerfileFinder
                 continue;
             }
 
-            yield array_values(array_filter(
+            $sources = array_values(array_filter(
                 $paths,
                 static fn (string $p): bool => ! self::isRemote($p) && ! str_starts_with($p, '<<')
             ));
+            if ($sources !== []) {
+                yield ['stage' => $stage, 'sources' => $sources];
+            }
         }
+    }
+
+    /**
+     * The stages a plain `docker build` runs, by index: the last one, and every stage it takes a base image or a
+     * `COPY --from` layer from, transitively. The other stages of a multi-stage file are targets of their own — a
+     * `release` stage that packages a CI artifact, built with `--target release` and never by a deploy — so their
+     * context sources are not this build's, and a checkout without them is not evidence the file cannot be built.
+     *
+     * @return array<int, true>
+     */
+    private static function builtStages(string $contents): array
+    {
+        [$names, $references] = self::stageGraph($contents);
+        $last = array_key_last($names);
+        if ($last === null) {
+            return [];
+        }
+
+        $built = [];
+        $queue = [$last];
+        while ($queue !== []) {
+            $index = array_pop($queue);
+            if (isset($built[$index])) {
+                continue;
+            }
+            $built[$index] = true;
+            foreach ($references[$index] as $reference) {
+                $from = self::stageIndex($names, $reference);
+                if ($from !== null && ! isset($built[$from])) {
+                    $queue[] = $from;
+                }
+            }
+        }
+
+        return $built;
+    }
+
+    /**
+     * Each stage's name, and what it reads: its `FROM` base and every `COPY`/`ADD` `--from` reference, resolved later.
+     *
+     * @return array{0: array<int, ?string>, 1: array<int, list<string>>}
+     */
+    private static function stageGraph(string $contents): array
+    {
+        $joined = preg_replace('/\\\\[ \t]*\r?\n/', ' ', self::withoutHeredocBodies($contents)) ?? $contents;
+
+        $names = [];
+        $references = [];
+        foreach (preg_split('/\r?\n/', $joined) ?: [] as $line) {
+            if (preg_match(self::FROM_LINE_PATTERN, $line, $from) === 1) {
+                $names[] = $from[2] ?? null;
+                $references[] = [$from[1]];
+
+                continue;
+            }
+            if ($names === [] || preg_match(self::COPY_LINE_PATTERN, $line, $copy) !== 1) {
+                continue;
+            }
+            foreach (self::fromReferences(trim($copy[1])) as $reference) {
+                $references[array_key_last($names)][] = $reference;
+            }
+        }
+
+        return [$names, $references];
+    }
+
+    /**
+     * The `--from=` targets of a `COPY`/`ADD` line: a stage name, or its index.
+     *
+     * @return list<string>
+     */
+    private static function fromReferences(string $line): array
+    {
+        $references = [];
+        foreach (self::instructionArgv($line) as $argument) {
+            if (stripos($argument, '--from=') === 0) {
+                $references[] = substr($argument, strlen('--from='));
+            }
+        }
+
+        return $references;
+    }
+
+    /**
+     * A stage reference resolved to its index: a number counts from the top, a name matches regardless of case.
+     *
+     * @param  array<int, ?string>  $names
+     */
+    private static function stageIndex(array $names, string $reference): ?int
+    {
+        $reference = trim($reference);
+        if ($reference === '') {
+            return null;
+        }
+        if (preg_match('/^\d+$/', $reference) === 1) {
+            $index = (int) $reference;
+
+            return array_key_exists($index, $names) ? $index : null;
+        }
+        foreach ($names as $index => $name) {
+            if ($name !== null && strcasecmp($name, $reference) === 0) {
+                return $index;
+            }
+        }
+
+        return null;
     }
 
     /**
