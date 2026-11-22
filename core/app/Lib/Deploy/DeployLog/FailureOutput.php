@@ -77,6 +77,9 @@ final class FailureOutput
         '/^go: go\.mod requires go >= /',
         '/^error: cannot find module providing package /',
         '/^FAILURE: Build failed/',
+        // A program the build downloaded that could not start at all: the loader names the library the image lacks,
+        // behind Maven's `[INFO]` where a plugin relaying its child's stderr prints it.
+        '/error while loading shared libraries: [\w.+-]+\.so(?:\.\d+)*: cannot open shared object file/',
         '/^\* What went wrong:/',
         '/^failed to pull /',
         '/^unable to get image /',
@@ -123,7 +126,9 @@ final class FailureOutput
         '/^#\d+ \[[^\]]*\]\s/',
         '/^<s> /',
         '/^\[\d+\.\d+s\]\s*$/',
-        '/^\[INFO\]/',
+        '/^\[INFO\](?!.*error while loading shared libraries)/',
+        '/^WARNING: /',
+        '/\w{3} \d{1,2}, \d{4} \d{1,2}:\d{2}:\d{2} [AP]M [\w.$]+ [\w$<>]+$/',
         '/^mkdir: cannot create directory (?:\'|"|‘)\/root(?:\'|"|’):/',
         '/^mkdir: Permission denied$/',
         '/^Can not write to \S+\/copy_reference_file\.log\. Wrong volume permissions\? Carrying on \.\.\.$/',
@@ -285,17 +290,23 @@ final class FailureOutput
     }
 
     /**
-     * The text a failed build process is reported by: the stream the explainer can explain, stderr first, unless that is nothing but
-     * noise, as with Maven, whose image and JVM banners go to stderr while its `[ERROR]` lines go to stdout, or nothing but Turborepo's
-     * task exit, whose task wrote its own error to stdout. A host compile writes the build's own output to stdout and only the runner's
-     * exit line to stderr, which is why the reason is looked for in both.
+     * The text a failed build process is reported by: the stream the explainer can explain or that names a cause, stderr first,
+     * unless that is nothing but noise, as with Maven, whose image and JVM banners go to stderr while its `[ERROR]` lines go to
+     * stdout, or nothing but Turborepo's task exit, whose task wrote its own error to stdout. A warning on stderr is not a cause
+     * and must not hide one: the frontend-maven-plugin's Apache client writes its cookie notice there, after the build already
+     * failed. A host compile writes the build's own output to stdout and only the runner's exit line to stderr, which is why the
+     * reason is looked for in both.
      */
     public static function fromStreams(string $stderr, string $stdout): string
     {
-        $stderrRegion = self::select($stderr);
-        if ($stderrRegion === '' || preg_match(self::TURBO_TASK_EXIT, $stderrRegion) === 1) {
+        $errors = self::select($stderr);
+        $onlyTurboExit = preg_match(self::TURBO_TASK_EXIT, $errors) === 1;
+        if ($errors === '' || $onlyTurboExit || ! self::namesCause($errors)) {
             $region = self::select($stdout);
-            if ($region !== '') {
+            if (self::namesCause($region)) {
+                return $region;
+            }
+            if (($errors === '' || $onlyTurboExit) && $region !== '') {
                 return $region;
             }
         }
@@ -307,6 +318,18 @@ final class FailureOutput
         }
 
         return $stderr !== '' ? $stderr : $stdout;
+    }
+
+    /** Whether $region holds a line that announces a cause, rather than only a warning or another program's banner. */
+    public static function namesCause(string $region): bool
+    {
+        foreach (preg_split('/\r?\n/', $region) ?: [] as $line) {
+            if (self::isCause($line)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

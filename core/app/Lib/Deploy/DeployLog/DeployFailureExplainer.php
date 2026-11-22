@@ -835,7 +835,33 @@ class DeployFailureExplainer
                         .'image does not carry (pkg-config, or a library it queries). The full '
                         .'output is in the deploy log, naming the dependency.',
             ],
+            'build-image-missing-library' => [
+                '/error while loading shared libraries: ([\w.+-]+\.so(?:\.\d+)*): cannot open shared object file/',
+                static function (array $m, string $output): string {
+                    $program = self::programNeedingLibrary($output);
+
+                    return 'The build ran '.($program === '' ? 'a program' : '`'.$program.'`')
+                        ." that needs the shared library {$m[1]}, which the build image does not have, so it stopped "
+                        .'before doing anything. A build step that downloads its own runtime (the Java '
+                        .'frontend-maven-plugin, for one, fetches Node from nodejs.org) gets a binary linked against '
+                        .'a library the image carries only sometimes; deploy the project from a Dockerfile that '
+                        .'installs it before the build, or drop the step that needs it.';
+                },
+            ],
         ];
+    }
+
+    /**
+     * The binary a loader error names: `/app/x/node/node: error while loading shared libraries: libX.so.1: …` prints the
+     * program before the loader's own sentence, with Maven's `[INFO]`/`[ERROR]` in front of it.
+     */
+    private static function programNeedingLibrary(string $output): string
+    {
+        if (preg_match('/^(?:\[[A-Z]+\]\s+)?(\S+): error while loading shared libraries/m', $output, $m) !== 1) {
+            return '';
+        }
+
+        return $m[1];
     }
 
     /**

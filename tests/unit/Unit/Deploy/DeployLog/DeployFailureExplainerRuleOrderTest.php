@@ -35,6 +35,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'native-build-needs-cargo',
             'native-build-needs-node',
             'native-library-headers-missing',
+            'build-image-missing-library',
             'php-version-mismatch',
             'php-extension-missing',
             'composer-package-not-found',

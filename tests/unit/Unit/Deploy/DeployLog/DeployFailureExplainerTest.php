@@ -2254,6 +2254,61 @@ OUT;
         );
     }
 
+    /**
+     * A build step that downloads its own runtime runs it with the image's loader: Node from nodejs.org links libatomic, which
+     * the Maven image is not guaranteed to carry, and the child dies before its first line. Maven prints that behind `[INFO]`
+     * (a plugin relaying stderr) or `[ERROR]` (npm's own task), and both name the library — not the plugin goal that relays it.
+     */
+    #[DataProvider('missingSharedLibraryProvider')]
+    public function test_a_binary_the_build_downloaded_that_cannot_load_a_library_names_it(string $output, string $program): void
+    {
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-image-missing-library', $match['rule'] ?? null);
+        $this->assertStringContainsString('`'.$program.'`', $match['message'] ?? '');
+        $this->assertStringContainsString('libatomic.so.1', $match['message'] ?? '');
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function missingSharedLibraryProvider(): array
+    {
+        return [
+            // github.com/wushuo894/ani-rss: the pnpm goal relays the loader's own sentence.
+            'pnpm task, Maven prints it as INFO' => [
+                "[INFO] --- frontend:2.0.1:pnpm (install) @ ani-rss-ui ---\n"
+                ."[INFO] Running 'pnpm install --frozen-lockfile' in /app/ani-rss-ui\n"
+                ."[INFO] /app/ani-rss-ui/node/node: error while loading shared libraries: libatomic.so.1:"
+                ." cannot open shared object file: No such file or directory\n"
+                ."[INFO] BUILD FAILURE\n"
+                ."[ERROR] Failed to execute goal com.github.eirslett:frontend-maven-plugin:2.0.1:pnpm (install)"
+                ." on project ani-rss-ui: Failed to run task: 'pnpm install --frozen-lockfile' failed."
+                .' org.apache.commons.exec.ExecuteException: Process exited with an error: 127 (Exit value: 127)',
+                '/app/ani-rss-ui/node/node',
+            ],
+            // github.com/codecentric/spring-boot-admin: the same loader sentence, this time on stderr as Maven prints it.
+            'npm task, Maven prints it as ERROR' => [
+                "[ERROR] /app/spring-boot-admin-server-ui/node/node: error while loading shared libraries: libatomic.so.1:"
+                ." cannot open shared object file: No such file or directory\n"
+                ."[ERROR] Failed to execute goal com.github.eirslett:frontend-maven-plugin:2.0.2:npm (npm-install)"
+                ." on project spring-boot-admin-server-ui: Failed to run task: 'npm ci' failed.",
+                '/app/spring-boot-admin-server-ui/node/node',
+            ],
+        ];
+    }
+
+    /**
+     * ...and when no line names the binary, the rule still names the library rather than the goal above it.
+     */
+    public function test_a_loader_error_without_a_program_path_still_names_the_library(): void
+    {
+        $match = DeployFailureExplainer::match(
+            "node: error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory\n"
+        );
+
+        $this->assertSame('build-image-missing-library', $match['rule'] ?? null);
+        $this->assertStringContainsString('`node` that needs the shared library libatomic.so.1', $match['message'] ?? '');
+    }
+
     public function test_the_unreadable_dockerfile_form_is_explained_too(): void
     {
         $output = 'failed to solve: failed to read dockerfile: no build stage in current context';

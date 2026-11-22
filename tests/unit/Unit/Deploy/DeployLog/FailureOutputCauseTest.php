@@ -200,4 +200,50 @@ OUT;
             FailureOutput::fromStreams($stderr, "added 574 packages\n")
         );
     }
+
+    /**
+     * github.com/codecentric/spring-boot-admin on 2.3.0: the build failed in the frontend plugin's `npm ci`, and all stderr
+     * held was the Apache client's cookie notice from java.util.logging -- two lines that say nothing about the build. They
+     * were not noise, so they led the failure and the `[ERROR]` line on stdout was never looked at: every such deploy was
+     * filed under `WARNING: Invalid cookie header`, with `explained: false`.
+     */
+    public function test_a_java_util_logging_warning_hands_over_to_mavens_failure(): void
+    {
+        $stderr = "Nov 21, 2026 7:41:40 PM org.apache.http.client.protocol.ResponseProcessCookies processCookies\n"
+            .'WARNING: Invalid cookie header: "set-cookie: ***; HttpOnly; SameSite=None; Partitioned; Secure; Path=/; '
+            ."Domain=npmjs.org; Expires=Sat, 21 Nov 2026 20:11:40 GMT\". Invalid 'expires' attribute: Sat, 21 Nov 2026 20:11:40 GMT\n"
+            ."mkdir: cannot create directory ‘/root’: Permission denied\n";
+        $stdout = "[INFO] BUILD FAILURE\n"
+            .'[ERROR] /app/spring-boot-admin-server-ui/node/node: error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory'."\n"
+            ."[ERROR] Failed to execute goal com.github.eirslett:frontend-maven-plugin:2.0.2:npm (npm-install) on project spring-boot-admin-server-ui: Failed to run task: 'npm ci' failed.\n";
+
+        $this->assertSame('', FailureOutput::select($stderr), 'a logging context line and a warning are not a cause');
+
+        $text = FailureOutput::fromStreams($stderr, $stdout);
+
+        $this->assertStringStartsWith('[ERROR] /app/spring-boot-admin-server-ui/node/node:', $text);
+        $this->assertStringNotContainsString('Invalid cookie header', $text);
+        $this->assertSame('build-image-missing-library', DeployFailureExplainer::match($text)['rule'] ?? null);
+    }
+
+    /**
+     * github.com/wushuo894/ani-rss: the same missing library, printed by Maven behind `[INFO]` because the plugin relays its
+     * child's stderr. `[INFO]` is noise, so the one line naming the cause was dropped and the goal below it led instead.
+     */
+    public function test_a_loader_error_behind_mavens_info_prefix_still_leads(): void
+    {
+        $output = <<<'OUT'
+        [INFO] Running 'pnpm install --frozen-lockfile' in /app/ani-rss-ui
+        [INFO] /app/ani-rss-ui/node/node: error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory
+        [INFO] ------------------------------------------------------------------------
+        [INFO] BUILD FAILURE
+        [INFO] ------------------------------------------------------------------------
+        [ERROR] Failed to execute goal com.github.eirslett:frontend-maven-plugin:2.0.1:pnpm (install) on project ani-rss-ui: Failed to run task: 'pnpm install --frozen-lockfile' failed.
+        OUT;
+
+        $this->assertStringStartsWith(
+            '[INFO] /app/ani-rss-ui/node/node: error while loading shared libraries',
+            FailureOutput::select($output)
+        );
+    }
 }
