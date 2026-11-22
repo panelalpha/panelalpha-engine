@@ -1502,7 +1502,9 @@ class DeployFailureExplainer
     /**
      * Webpack 4 hashes with MD4, which OpenSSL 3 refuses. A native addon needs toolchain evidence, not a bare `gyp ERR!` or the
      * `node-gyp rebuild` pnpm (running install scripts by default since 10) echoes for installs that succeed. A package the
-     * project never declared is the file's own import, which Node names exactly.
+     * project never declared is the file's own import, which Node names exactly. A dependency that builds a whole program in
+     * its `postinstall` names its own tools: `redis-memory-server`'s make harness stops with `Cannot find python3 interpreter`
+     * and calls `cmake`, so a shell saying the tool is not there is the same missing toolchain.
      *
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
      */
@@ -1540,9 +1542,10 @@ class DeployFailureExplainer
             'native-build-toolchain-missing' => [
                 '/(Could not find any Python installation to use|node-gyp: (?:command )?not found'
                     .'|gyp ERR! stack Error: not found: (?:make|g\+\+|gcc|cc|c\+\+)\b'
+                    .'|(?:cmake|python3?): (?:command )?not found|Cannot find python3? interpreter'
                     .'|make(?:\[\d+\])?: (?:g\+\+|gcc|cc|c\+\+): (?:Command not found|No such file or directory))/i',
                 static fn (): string => 'A dependency has to be compiled during install, and this build image has no '
-                        .'Python or C toolchain for it. Name an image that does in a panelalpha.yaml, '
+                        .'Python, C or CMake toolchain for it. Name an image that does in a panelalpha.yaml, '
                         .'or use a release of this dependency that ships a prebuilt binary.',
             ],
             'vite-unresolved-import' => [

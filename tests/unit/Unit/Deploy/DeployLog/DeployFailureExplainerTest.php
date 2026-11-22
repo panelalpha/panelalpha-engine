@@ -1101,6 +1101,31 @@ OUT;
         $this->assertNotSame('native-build-toolchain-missing', DeployFailureExplainer::match($output)['rule'] ?? null);
     }
 
+    /**
+     * manim-video-generator: `npm ci` runs the `redis-memory-server` postinstall, whose make harness compiles the Redis modules
+     * and needs `cmake` and `python3`, neither of which the image carries. The step printed the whole compile and then named
+     * both missing tools.
+     */
+    public function test_a_source_build_that_names_cmake_and_python_as_missing_is_the_missing_toolchain(): void
+    {
+        $output = <<<'OUT'
+#12 332.2 npm error     CC socket.o
+#12 332.2 npm error     LINK redis-server
+#12 332.2 npm error     INSTALL redis-check-aof
+#12 332.2 npm error /usr/bin/bash: line 1: cmake: command not found
+#12 332.2 npm error make[3]: *** [/app/node_modules/.cache/redis-memory-server/redis-a1b2.rules:17: /app/node_modules/.cache/redis-memory-server/redis-a1b2-x64-release/t-digest-c/Makefile] Error 127
+#12 332.2 npm error deps/readies/mk/main:49: *** Cannot find python3 interpreter.
+#12 332.2 npm error make: *** [Makefile:109: build] Error 1
+#12 ERROR: process "/bin/sh -c npm install -g motia@latest &&     npm ci --omit=dev" did not complete successfully: exit code: 1
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('native-build-toolchain-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('compiled during install', $match['message'] ?? '');
+        $this->assertStringContainsString('CMake', $match['message'] ?? '');
+    }
+
     /** node-gyp itself absent from the image is still the missing toolchain. */
     public function test_a_missing_node_gyp_binary_is_explained(): void
     {
