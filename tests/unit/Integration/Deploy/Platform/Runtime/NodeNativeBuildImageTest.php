@@ -598,6 +598,74 @@ TS);
     }
 
     // -------------------------------------------------------------------------
+    // unzip at build time
+    //
+    // The third missing program, and the only one whose failure names no
+    // program: `@puppeteer/browsers` extracts a downloaded Chrome with
+    // `unzip`, falls back to the optional `yauzl`, and when that did not
+    // install it says "Extraction failed: no zip archiver is available".
+    // -------------------------------------------------------------------------
+
+    /**
+     * github.com/Kevin-Liu-01/Claude-of-Tanks, a Vite frontend with puppeteer
+     * as a test-only devDependency, three failed deploys at `running`:
+     *
+     *     npm error path /app/node_modules/puppeteer
+     *     npm error command sh -c node install.mjs
+     *     npm error   [cause]: Error: All providers failed for chrome 151.0.7922.47:
+     *     npm error     - DefaultProvider: Extraction failed: no zip archiver is available.
+     */
+    public function test_a_browser_download_gets_the_unzip_bearing_image(): void
+    {
+        $this->write('package.json', json_encode([
+            'engines' => ['node' => '24.x'],
+            'devDependencies' => ['puppeteer' => '^25.4.0'],
+            'scripts' => ['build' => 'vite build'],
+        ]));
+
+        $this->assertTrue(NodeRuntime::needsUnzip(ProjectContext::at($this->tmpDir)));
+        $this->assertSame('node:24-bookworm', Images::nodeImage($this->tmpDir));
+    }
+
+    /** The extractor's own package, declared straight, gets the same image. */
+    public function test_the_extractor_package_alone_is_enough(): void
+    {
+        $this->write('package.json', json_encode(['dependencies' => ['@puppeteer/browsers' => '^2.4.0']]));
+
+        $this->assertSame(
+            'node:' . NodeRuntime::defaultMajor() . '-bookworm',
+            Images::nodeImage($this->tmpDir)
+        );
+    }
+
+    /**
+     * Playwright and electron carry their own JavaScript archiver, so they
+     * install in the slim image; swapping there would put a ~1.2GB pull on
+     * projects that never needed it.
+     */
+    public function test_a_package_with_its_own_archiver_is_not_swapped(): void
+    {
+        foreach (['playwright', '@playwright/test', 'electron'] as $dep) {
+            $this->write('package.json', json_encode(['devDependencies' => [$dep => '^1']]));
+
+            $this->assertFalse(NodeRuntime::needsUnzip(ProjectContext::at($this->tmpDir)), $dep);
+            $this->assertSame(Images::NODE_IMAGE, Images::nodeImage($this->tmpDir), $dep);
+        }
+    }
+
+    /** A name the tree merely contains does not fire, and neither does a plain project. */
+    public function test_a_plain_project_keeps_the_slim_image(): void
+    {
+        $this->write('package.json', json_encode([
+            'dependencies' => ['express' => '4.21.0'],
+            'devDependencies' => ['puppeteer-core' => '^24.0.0'],
+        ]));
+
+        $this->assertFalse(NodeRuntime::needsUnzip(ProjectContext::at($this->tmpDir)));
+        $this->assertSame(Images::NODE_IMAGE, Images::nodeImage($this->tmpDir));
+    }
+
+    // -------------------------------------------------------------------------
     // Fixtures
     // -------------------------------------------------------------------------
 

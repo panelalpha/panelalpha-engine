@@ -86,6 +86,20 @@ final class NodeRuntime implements Runtime
     ];
 
     /**
+     * Packages whose install downloads a browser and unpacks it with the system `unzip`, which the slim image
+     * has not. Puppeteer's own dependency on the optional `yauzl` makes the extractor disappear without a
+     * trace, and its postinstall then fails on "no zip archiver is available" -- naming neither the program
+     * nor the image. Only the archiver puppeteer uses falls back to `unzip`; playwright and electron bring
+     * their own JS one and are not listed here.
+     *
+     * @var list<string>
+     */
+    private const UNZIP_AT_BUILD_DEPENDENCIES = [
+        'puppeteer',
+        '@puppeteer/browsers',
+    ];
+
+    /**
      * Packages whose install compiles a C/C++ addon (node-pty 1.x has no linux-x64 prebuild), not the helpers
      * like `nan` that ship prebuilds; still only evidence for {@see hasNativeDependency()}.
      *
@@ -240,8 +254,38 @@ final class NodeRuntime implements Runtime
     ): string {
         return self::hasNativeDependency($context, $package)
             || self::needsGitBinary($context, $package)
+            || self::needsUnzip($context, $package)
             ? self::toolchainImage($tag)
             : $tag;
+    }
+
+    /**
+     * Does installing this project unpack a browser with the system `unzip`, which the host compile's slim
+     * image lacks?
+     *
+     * `@puppeteer/browsers` extracts a downloaded Chrome with `unzip` and only falls back to its optional
+     * `yauzl`, so a tree where that optional package did not land fails the install of a browser the build
+     * never uses: Claude-of-Tanks, a Vite frontend whose puppeteer is a test-only devDependency, failed three
+     * deploys at `running` on "Extraction failed: no zip archiver is available".
+     *
+     * Only a direct declaration counts, the rule {@see declaresGitAtBuildDependency()} settled on: it costs a
+     * full image pull only where the project itself asks for the download.
+     *
+     * @param  array<string, mixed>  $package  an already-parsed package.json, when the caller has one
+     */
+    public static function needsUnzip(ProjectContext $context, array $package = []): bool
+    {
+        $dependencies = $package === [] ? ($context->package() ?? []) : $package;
+
+        foreach (self::UNZIP_AT_BUILD_DEPENDENCIES as $name) {
+            foreach (['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'] as $section) {
+                if (isset(($dependencies[$section] ?? [])[$name])) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
