@@ -264,8 +264,13 @@ final class AppLauncher
         $flags = $forceRecreate ? ['--force-recreate'] : [];
         $flags[] = $skipBuild ? '--no-build' : '--build';
         $command = $this->composeWithLogins(['up', '-d', '--remove-orphans', ...$flags]);
+        $announce = 'Starting application (docker compose up -d)';
 
-        return $this->retryOnceIfDiskFull($this->run($command), $command, $reload);
+        return $this->retryOnceIfPortTaken(
+            $this->retryOnceIfDiskFull($this->run($command, $announce), $command, $reload),
+            $command,
+            $announce
+        );
     }
 
     /**
@@ -451,7 +456,11 @@ final class AppLauncher
     private function failedUp(Process $process): array
     {
         $this->recordContainerOutput();
-        $cause = $this->failedDependencyCause($process->getErrorOutput()."\n".$process->getOutput());
+        $output = $process->getErrorOutput()."\n".$process->getOutput();
+        $cause = $this->failedDependencyCause($output);
+        if ($cause === '') {
+            $cause = $this->portConflictCause($output);
+        }
         if ($cause === '') {
             return self::result($process);
         }
@@ -461,6 +470,66 @@ final class AppLauncher
             'stderr' => $cause."\n".$process->getErrorOutput(),
             'exit_code' => $process->getExitCode(),
         ];
+    }
+
+    /**
+     * A start that failed because a host port was already allocated: remove this project's own container
+     * that still holds it, then try once more. The port is fixed by the site's rules, so a leftover that
+     * Docker counts as publishing it would fail every retry the same way.
+     *
+     * @param  array<int, string>  $command
+     */
+    private function retryOnceIfPortTaken(Process $process, array $command, string $announce): Process
+    {
+        if ($process->getExitCode() === 0) {
+            return $process;
+        }
+        $port = self::portAlreadyAllocated($process->getErrorOutput()."\n".$process->getOutput());
+        if ($port === null) {
+            return $process;
+        }
+        $freed = (new PortBlockers($this->project))->free($port);
+        if ($freed === []) {
+            return $process;
+        }
+        foreach ($freed as $line) {
+            $this->project->shell()->logger()?->info($line.'.');
+        }
+        $this->project->shell()->logger()?->info("Starting the new version again, with port {$port} free");
+
+        return $this->run($command, $announce);
+    }
+
+    /** The host port Docker refused to publish, from its own error line. */
+    public static function portAlreadyAllocated(string $output): ?int
+    {
+        if (preg_match('/Bind for \S*?:(\d+) failed: port is already allocated/i', $output, $m) !== 1) {
+            return null;
+        }
+
+        return (int) $m[1];
+    }
+
+    /**
+     * A container that still publishes a host port the new version wants. The engine's own leftovers
+     * were removed by {@see retryOnceIfPortTaken()}, so this names whatever a person started.
+     */
+    private function portConflictCause(string $output): string
+    {
+        $port = self::portAlreadyAllocated($output);
+        if ($port === null) {
+            return '';
+        }
+        $holder = (new PortBlockers($this->project))->holderOf($port);
+        if ($holder === null) {
+            return "Port {$port} is already allocated inside the account and no container of this project "
+                .'publishes it, so the new version could not start. Another container in the account holds it: '
+                .'stop it and deploy again.';
+        }
+        $origin = $holder['service'] === '' ? '' : " (service '{$holder['service']}' of the compose project '{$holder['project']}')";
+
+        return "Port {$port} is already allocated inside the account by the container {$holder['name']}{$origin}, "
+            .'so the new version could not start. Stop that container and deploy again.';
     }
 
     /**
@@ -805,10 +874,9 @@ final class AppLauncher
     /** Behind the second copy: sidecars only when they changed, the app's own services always. */
     private function replaceBehind(ZeroDowntimeRedeploy $swap, bool $forceRecreate): Process
     {
-        $process = $this->run(
-            $this->composeWithLogins(['up', '-d', '--remove-orphans', '--no-build']),
-            'Replacing the running app behind the new version (docker compose up -d)'
-        );
+        $command = $this->composeWithLogins(['up', '-d', '--remove-orphans', '--no-build']);
+        $announce = 'Replacing the running app behind the new version (docker compose up -d)';
+        $process = $this->retryOnceIfPortTaken($this->run($command, $announce), $command, $announce);
         if ($process->getExitCode() !== 0 || ! $forceRecreate) {
             return $process;
         }
