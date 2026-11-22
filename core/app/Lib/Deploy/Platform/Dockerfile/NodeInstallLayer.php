@@ -23,9 +23,18 @@ final class NodeInstallLayer
 
     public function render(): string
     {
-        return $this->recipe->isWorkspace() || $this->runsRootLifecycleScript()
+        return $this->recipe->isWorkspace() || $this->runsRootLifecycleScript() || $this->installsPatchedPackages()
             ? $this->wholeTree()
             : $this->manifestsFirst();
+    }
+
+    /**
+     * bun and pnpm apply `patchedDependencies` during the install, so the `.patch` files have to be in the
+     * image before it runs; from the manifests alone the manager stops at "patch file not found".
+     */
+    private function installsPatchedPackages(): bool
+    {
+        return JsPackageManager::declaresPatchedDependencies($this->recipe->package());
     }
 
     /**

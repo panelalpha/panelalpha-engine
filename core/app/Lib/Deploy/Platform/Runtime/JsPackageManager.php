@@ -504,6 +504,36 @@ class JsPackageManager
     }
 
     /**
+     * A package manager reading `.patch` files from the repository during the install itself: bun's and
+     * pnpm's `patchedDependencies`, and Yarn's `patch:` protocol. Each names a file in the tree, so an
+     * install from the manifests alone fails with "patch file not found".
+     *
+     * @param  array<string, mixed>  $package
+     */
+    public static function declaresPatchedDependencies(array $package): bool
+    {
+        foreach ([$package['patchedDependencies'] ?? null, $package['pnpm']['patchedDependencies'] ?? null] as $declared) {
+            if (is_array($declared) && $declared !== []) {
+                return true;
+            }
+        }
+
+        foreach (['dependencies', 'devDependencies', 'optionalDependencies', 'resolutions'] as $field) {
+            $specs = $package[$field] ?? null;
+            if (! is_array($specs)) {
+                continue;
+            }
+            foreach ($specs as $spec) {
+                if (is_string($spec) && str_starts_with($spec, 'patch:')) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * pnpm pinned via corepack, since latest needs Node 22.13; `--dangerously-allow-all-builds` (10.9+) only
      * without a build policy. Never writes pnpm-workspace.yaml: that breaks a single-package repo.
      *

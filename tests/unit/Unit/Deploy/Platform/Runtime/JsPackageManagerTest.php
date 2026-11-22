@@ -479,6 +479,23 @@ class JsPackageManagerTest extends TestCase
         $this->assertTrue(JsPackageManager::isJsWorkspace([], ['pnpm-workspace.yaml' => true]));
     }
 
+    public function test_declares_patched_dependencies_reads_every_spelling(): void
+    {
+        $this->assertTrue(JsPackageManager::declaresPatchedDependencies([
+            'patchedDependencies' => ['evalite@1.0.0-beta.16' => 'patches/evalite@1.0.0-beta.16.patch'],
+        ]));
+        $this->assertTrue(JsPackageManager::declaresPatchedDependencies([
+            'pnpm' => ['patchedDependencies' => ['foo@1.0.0' => 'patches/foo.patch']],
+        ]));
+        $this->assertTrue(JsPackageManager::declaresPatchedDependencies([
+            'dependencies' => ['foo' => 'patch:foo@npm%3A1.0.0#./patches/foo.patch'],
+        ]));
+        $this->assertFalse(JsPackageManager::declaresPatchedDependencies(['patchedDependencies' => []]));
+        $this->assertFalse(JsPackageManager::declaresPatchedDependencies(['pnpm' => ['patchedDependencies' => []]]));
+        $this->assertFalse(JsPackageManager::declaresPatchedDependencies(['dependencies' => ['react' => '^18.3.1']]));
+        $this->assertFalse(JsPackageManager::declaresPatchedDependencies([]));
+    }
+
     public function test_has_script_requires_a_non_empty_string(): void
     {
         $this->assertTrue(JsPackageManager::hasScript(['build' => 'vite build'], 'build'));

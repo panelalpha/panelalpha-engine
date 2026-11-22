@@ -158,13 +158,27 @@ class NodeInstallLayerTest extends TestCase
      */
     private function renderWithScripts(array $scripts): string
     {
+        return $this->renderWithPackage(
+            ['scripts' => $scripts],
+            ['package.json' => true, 'package-lock.json' => true],
+            'npm ci',
+            'npm'
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $package
+     * @param array<string, true> $files
+     */
+    private function renderWithPackage(array $package, array $files, string $install, string $manager): string
+    {
         $dir = sys_get_temp_dir() . '/pa-install-layer-' . bin2hex(random_bytes(6));
         mkdir($dir, 0777, true);
-        file_put_contents($dir . '/package.json', json_encode(['scripts' => $scripts]));
+        file_put_contents($dir . '/package.json', json_encode($package));
         try {
             return (new NodeInstallLayer(
-                new BuildRecipe([], ['package.json' => true, 'package-lock.json' => true], $dir),
-                'npm ci'
+                new BuildRecipe(['package_manager' => $manager], $files, $dir),
+                $install
             ))->render();
         } finally {
             @unlink($dir . '/package.json');
@@ -221,5 +235,44 @@ class NodeInstallLayerTest extends TestCase
             'scripts' => ['install' => 'husky install', 'build' => 'tsc'],
         ]);
         $this->assertSame(['build' => 'tsc'], $stripped['scripts']);
+    }
+
+    /**
+     * bun and pnpm read `patchedDependencies` during the install, not a script after it, so the
+     * manifests-first layer cannot work: gno stopped at `patch file not found` although the patch
+     * file is committed to the repository.
+     */
+    public function test_declared_patched_dependencies_get_the_tree_before_the_install(): void
+    {
+        foreach ([
+            'bun' => ['patchedDependencies' => ['evalite@1.0.0-beta.16' => 'patches/evalite@1.0.0-beta.16.patch']],
+            'pnpm' => ['pnpm' => ['patchedDependencies' => ['foo@1.0.0' => 'patches/foo.patch']]],
+            'yarn' => ['resolutions' => ['foo' => 'patch:foo@npm%3A1.0.0#./patches/foo.patch']],
+        ] as $manager => $package) {
+            $layer = $this->renderWithPackage(
+                $package,
+                ['package.json' => true, 'bun.lock' => true],
+                'bun install',
+                $manager
+            );
+
+            $this->assertStringStartsWith('COPY . .', $layer, $manager);
+            $this->assertStringNotContainsString('COPY package.json ./', $layer, $manager);
+        }
+    }
+
+    /** A project with no patches keeps the cached install layer. */
+    public function test_a_project_without_patches_keeps_the_manifests_first_layer(): void
+    {
+        $layer = $this->renderWithPackage(
+            ['dependencies' => ['react' => '^18.3.1'], 'patchedDependencies' => []],
+            ['package.json' => true, 'bun.lock' => true],
+            'bun install',
+            'bun'
+        );
+
+        $this->assertStringStartsWith('COPY package.json ./', $layer);
+        $this->assertStringContainsString('COPY bun.lock ./', $layer);
+        $this->assertLessThan(strpos($layer, 'COPY . .'), strpos($layer, 'RUN bun install'));
     }
 }
