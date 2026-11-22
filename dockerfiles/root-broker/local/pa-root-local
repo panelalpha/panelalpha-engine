@@ -28,13 +28,19 @@ from rootbroker.refused import Refused  # noqa: E402
 
 
 class LocalAccounts:
-    """Any account the request names, with its home directly below the homes root."""
+    """Any account the request names, with its home directly below the homes root.
 
-    def __init__(self, homes):
+    A test tree names a home after the account, while the engine asks for it by id; PA_ROOT_LOCAL_ACCOUNTS (JSON,
+    uid -> name) says what a home is called when the name is not the id.
+    """
+
+    def __init__(self, homes, names=None):
         self.homes = homes
+        self.names = names or {}
 
     def by_ids(self, uid, gid):
-        return accounts.Account(str(uid), int(uid), int(gid), os.path.join(self.homes, str(uid)), '/bin/sh')
+        name = self.names.get(str(uid), str(uid))
+        return accounts.Account(name, int(uid), int(gid), os.path.join(self.homes, name), '/bin/sh')
 
     def by_name(self, name):
         return accounts.Account(name, os.getuid(), os.getgid(), os.path.join(self.homes, name), '/bin/sh')
@@ -102,7 +108,8 @@ def exchange():
 def policy():
     roots = {**ROOTS, **exchange(), **json.loads(os.environ.get('PA_ROOT_LOCAL_ROOTS', '{}'))}
     owners = {0, 33, os.getuid()}
-    return Policy(roots, accounts_db=LocalAccounts(roots['homes']), become=lambda account, own_groups=False: None,
+    names = json.loads(os.environ.get('PA_ROOT_LOCAL_ACCOUNTS', '{}'))
+    return Policy(roots, accounts_db=LocalAccounts(roots['homes'], names), become=lambda account, own_groups=False: None,
                   owners=owners, host_root='', script_owners=owners)
 
 

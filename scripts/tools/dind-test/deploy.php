@@ -14,6 +14,7 @@
 
 declare(strict_types=1);
 
+use App\Exceptions\DockerErrorException;
 use App\Lib\Deploy\CacheManager\ImageCatalog;
 use App\Models\Domain as RealDomain;
 use App\Models\User as RealUserModel;
@@ -77,6 +78,9 @@ function printUsage(): void
     fwrite(STDERR, "  --timeout=N        Length of the test-only settle pause before the status\n");
     fwrite(STDERR, "                     check, capped at 5s. It does not wait longer for a\n");
     fwrite(STDERR, "                     build or for the app to answer.\n");
+    fwrite(STDERR, "  --skip-seed        Do not pull the whole base image catalogue into the\n");
+    fwrite(STDERR, "                     account: production seeds in the background and a deploy\n");
+    fwrite(STDERR, "                     pulls what it needs anyway. Use it on a small disk.\n");
     fwrite(STDERR, "  --seed-only        Create the account and run the GLOBAL SEED, then stop.\n");
     fwrite(STDERR, "                     Run this once, then deploy every app with\n");
     fwrite(STDERR, "                     --reuse-container so the seed is paid for once.\n");
@@ -199,10 +203,21 @@ class TestSystem extends RealSystem
             'engine' => $this->engineRoot,
             'project-caches' => $this->hostCacheDir,
         ], JSON_THROW_ON_ERROR));
-        $exchange = $this->testBaseDir . '/.exchange';
+        // The exchange holds the files the harness hands the engine, so it lives in the cache: with --real-home the
+        // homes root is /home itself, which the host user cannot write (and should not).
+        $exchange = $this->hostCacheDir . '/.exchange';
         @mkdir($exchange, 0700, true);
         self::setEnvironment('PA_EXCHANGE_DIR', $exchange);
         self::setEnvironment('PA_PUSH_LOCK', $exchange . '/cache-registry.lock');
+    }
+
+    /**
+     * The local root client finds an account by the ids the engine asks for (`1001:1001`); its directory here is named
+     * after the container, not the id, so it has to be told which id that is.
+     */
+    public function accountOfIds(int $uid, string $name): void
+    {
+        self::setEnvironment('PA_ROOT_LOCAL_ACCOUNTS', json_encode([(string) $uid => $name], JSON_THROW_ON_ERROR));
     }
 
     /** The test dir is the homes root on the host side; the compose volume maps it to /home/{username}/ inside the container. */
@@ -221,10 +236,13 @@ class TestSystem extends RealSystem
         return "{$this->testBaseDir}/{$username}";
     }
 
-    /** DinD account layout: home and project tree share the same host dir. */
+    /**
+     * The account's project tree lives under the engine root in production (`<engine>/users/<name>`), where the broker
+     * only runs compose files from; the home stays in the test tree, which holds the account's files.
+     */
     public function projectDirPath(string $username): string
     {
-        return "{$this->testBaseDir}/{$username}";
+        return "{$this->engineRoot}/users/{$username}";
     }
 
     public function filesystem(): RealFilesystem
@@ -463,6 +481,7 @@ class DindDeployTest
     private string $engineRoot;
     private string $projectDir;
     private bool $reuseContainer = false;
+    private bool $skipSeed = false;
 
     private TestSystem $system;
     private InMemoryUser $userModel;
@@ -480,6 +499,7 @@ class DindDeployTest
         $this->phaseStart = $this->startTime;
         $this->containerName = 'dind-test-' . $this->name;
         $this->useRealHome = isset($options['real-home']);
+        $this->skipSeed = isset($options['skip-seed']);
         $diskBase = self::diskBase();
         $this->testBaseDir = $this->useRealHome ? '/home' : $diskBase . '/' . $this->name;
         $this->accountDir = "{$this->testBaseDir}/{$this->containerName}";
@@ -647,6 +667,9 @@ class DindDeployTest
             'cpu_limit' => null,
             'memory_limit' => null,
         ];
+        // The engine asks the root client for the account by the ids of the user model, which here are the ids of
+        // whoever runs the tester; the test tree names the home after the container.
+        $this->system->accountOfIds((int) $this->userModel->getUid(), $this->containerName);
         $this->project = $this->system->project($this->userModel);
         $runtime = $this->project->runtime();
         if (!$runtime instanceof Dind) {
@@ -665,6 +688,11 @@ class DindDeployTest
         step($this->reuseContainer ? "1. Reusing DinD container (warm)" : "1. Creating DinD container");
         $this->startPhase();
         if (!$this->reuseContainer) {
+            // Production has the home from `useradd`; the template only makes the project tree, which now lives under
+            // the engine root as the compose policy expects, so the home has to be here first.
+            if (!is_dir($this->accountDir)) {
+                @mkdir($this->accountDir, 0777, true);
+            }
             $this->project->createFromTemplate();
             if (!$this->useRealHome) {
                 $this->mountTestDirAtBothPaths();
@@ -763,6 +791,12 @@ class DindDeployTest
         info('deploy ever waits on it — it is NOT part of any deploy\'s critical path.');
         $this->startPhase();
         $images = ImageCatalog::all();
+        if ($this->skipSeed) {
+            $this->endPhase('seed');
+            info('--skip-seed: the account pulls the one base image this deploy needs');
+
+            return 0;
+        }
         if ($this->reuseContainer) {
             $this->endPhase('seed');
             ok("Already seeded — reusing the global seed from this account");
@@ -771,13 +805,21 @@ class DindDeployTest
         }
         $imageStore = $this->dind->engine()->images();
         $seedAccount = $this->dind->engineAccount();
+        $seeded = 0;
         foreach ($images as $image) {
-            $this->system->exec($imageStore->importFromHostCommand($seedAccount, $image));
+            try {
+                $this->system->exec($imageStore->seedThroughHostCommand($seedAccount, $image));
+                $seeded++;
+            } catch (DockerErrorException $e) {
+                // Production seeds in the background, so a base image the catalogue names but the registry does not
+                // carry cannot fail a deploy; the account pulls what it actually needs on the ladder's last rung.
+                info("not seeded: {$image} (" . strtok($e->getMessage(), "\n") . ')');
+            }
         }
         $this->endPhase('seed');
-        ok("Global seed: " . count($images) . " images — {$this->phaseTimes['seed']}");
+        ok("Global seed: {$seeded}/" . count($images) . " images — {$this->phaseTimes['seed']}");
 
-        return count($images);
+        return $seeded;
     }
 
     /** --seed-only stops here: the seed is measured once, and every app then runs with --reuse-container. */
@@ -814,6 +856,8 @@ class DindDeployTest
     private function cloneRepository(): void
     {
         $this->cloneWithPermissionRetry();
+        // cloneUserApp() only clones; the deploy pipeline prepares (detects the strategy) right after.
+        $this->project->prepareUserAppFromSources();
         shell_exec("chmod -R 777 {$this->projectDir} 2>/dev/null");
         $this->endPhase('clone');
         ok("Repository cloned and deployed — {$this->phaseTimes['clone']}");
