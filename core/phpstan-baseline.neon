@@ -1680,17 +1680,7 @@ parameters:
 			count: 1
 			path: app/System/Project/Dind/AppPortAlignment.php
 
-		-
-			message: '#^Offset ''location'' on array\{code\: int\<300, 399\>, hash\: string, default404\: bool\} on left side of \?\? does not exist\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/System/Project/Dind/AppReachability.php
 
-		-
-			message: '#^Offset ''scheme'' on array\{code\: int, hash\: string, default404\: bool\} on left side of \?\? does not exist\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/System/Project/Dind/AppReachability.php
 
 		-
 			message: '#^Offset ''scheme'' on array\{verdict\: string, domain\: string\|null, http_code\: int\|null, detail\: string\} on left side of \?\? does not exist\.$#'
@@ -1704,11 +1694,6 @@ parameters:
 			count: 1
 			path: app/System/Project/Dind/AppReachability.php
 
-		-
-			message: '#^Strict comparison using \=\=\= between '''' and ''https'' will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
-			count: 1
-			path: app/System/Project/Dind/AppReachability.php
 
 		-
 			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'

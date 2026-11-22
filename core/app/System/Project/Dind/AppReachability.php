@@ -24,8 +24,17 @@ final class AppReachability
     /** Nothing accepted the connection at all. */
     public const UNREACHABLE = 'unreachable';
 
+    /** The page a visitor gets over https is empty: a blank page in the browser. */
+    public const BLANK_PAGE = 'blank_page';
+
+    /** The domain sends visitors to https and https answers nothing: no site at the address they land on. */
+    public const HTTPS_UNREACHABLE = 'https_unreachable';
+
     /** No domain, or no answering port to compare against. */
     public const SKIPPED = 'skipped';
+
+    /** sha256 of an empty body, the only body the probe reports without its bytes ({@see HostReadings::edgeProbe()}). */
+    private const EMPTY_BODY_HASH = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
     public function __construct(private readonly Dind $dind) {}
 
@@ -73,12 +82,15 @@ final class AppReachability
             2 * $timeout + 10
         ));
 
+        $edgeProbe = fn (bool $https): array => self::parseFingerprint($this->dind->system()->exec(
+            Privileged::host()->edgeProbe($domain, $ip, $timeout, $https),
+        ));
+
         return self::awaitRoute(
             $domain,
-            fn (): array => self::parseFingerprint($this->dind->system()->exec(
-                Privileged::host()->edgeProbe($domain, $ip, $timeout, $main->sslEnabled()),
-            )),
-            $app
+            fn (): array => $edgeProbe($main->sslEnabled()),
+            $app,
+            secureProbe: $edgeProbe
         );
     }
 
@@ -92,42 +104,44 @@ final class AppReachability
      * @param  callable(): array{code: int, hash: string, default404: bool}  $probeEdge
      * @param  array{code: int, hash: string, default404: bool}  $app
      * @param  (callable(int): void)|null  $sleep
+     * @param  (callable(bool): array<string, mixed>)|null  $secureProbe  the same edge, https forced
      * @return array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
-    public static function awaitRoute(string $domain, callable $probeEdge, array $app, ?callable $sleep = null): array
+    public static function awaitRoute(string $domain, callable $probeEdge, array $app, ?callable $sleep = null, ?callable $secureProbe = null): array
     {
         $sleep ??= static fn (int $seconds) => sleep($seconds);
-        $verdict = self::compareFingerprints($domain, $probeEdge(), $app);
+        $verdict = self::compareFingerprints($domain, $probeEdge(), $app, $secureProbe);
 
         foreach (self::EDGE_RETRY_DELAYS as $delay) {
             if (! in_array($verdict['verdict'], [self::NOT_ROUTED, self::UNREACHABLE], true)) {
                 break;
             }
             $sleep($delay);
-            $verdict = self::compareFingerprints($domain, $probeEdge(), $app);
+            $verdict = self::compareFingerprints($domain, $probeEdge(), $app, $secureProbe);
         }
 
         return $verdict;
     }
 
     /**
-     * @param  array{code: int, hash: string, default404: bool}  $edge
+     * @param  array{code: int, hash: string, default404: bool, scheme?: string, location?: string}  $edge
      * @param  array{code: int, hash: string, default404: bool}  $app
+     * @param  (callable(bool): array<string, mixed>)|null  $secureProbe  the same edge, https forced
      * @return array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
-    public static function compareFingerprints(string $domain, array $edge, array $app): array
+    public static function compareFingerprints(string $domain, array $edge, array $app, ?callable $secureProbe = null): array
     {
         $scheme = ($edge['scheme'] ?? '') === 'https' ? 'https' : 'http';
 
-        return self::compare($domain, $edge, $app) + ['scheme' => $scheme];
+        return self::compare($domain, $edge, $app, $secureProbe) + ['scheme' => $scheme];
     }
 
     /**
-     * @param  array{code: int, hash: string, default404: bool}  $edge
+     * @param  array{code: int, hash: string, default404: bool, scheme?: string, location?: string}  $edge
      * @param  array{code: int, hash: string, default404: bool}  $app
      * @return array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
-    private static function compare(string $domain, array $edge, array $app): array
+    private static function compare(string $domain, array $edge, array $app, ?callable $secureProbe = null): array
     {
         if ($edge['code'] === 0) {
             return [
@@ -147,6 +161,10 @@ final class AppReachability
             ];
         }
 
+        if (self::isBlankPage($edge)) {
+            return self::blankPageVerdict($domain, $edge);
+        }
+
         if ($edge['hash'] === $app['hash'] && $edge['hash'] !== '') {
             return [
                 'verdict' => self::OK,
@@ -156,17 +174,82 @@ final class AppReachability
             ];
         }
 
+        $upgrade = self::httpsUpgradeVerdict($domain, $edge);
+        if ($upgrade !== null) {
+            return self::answeredOverHttps($edge) ? $upgrade : self::secureUpgradeVerdict($domain, $edge, $app, $secureProbe);
+        }
+
         return self::localRedirectVerdict($domain, $edge, $app)
-            ?? self::httpsUpgradeVerdict($domain, $edge)
             ?? self::statusOnlyVerdict($domain, $edge, $app)
             ?? self::differsVerdict($domain, $edge);
+    }
+
+    /**
+     * The edge asked over https, where visitors arrive: the answer the redirect named, judged like any other.
+     * Nothing to fetch when the first probe already came over https, or when no probe can.
+     *
+     * @param  array{code: int, hash: string, default404: bool, scheme?: string, location?: string}  $edge  the plain-http answer, a redirect to https
+     * @param  array{code: int, hash: string, default404: bool}  $app
+     * @param  (callable(bool): array<string, mixed>)|null  $secureProbe
+     * @return array{verdict: string, domain: ?string, http_code: ?int, detail: string}
+     */
+    private static function secureUpgradeVerdict(string $domain, array $edge, array $app, ?callable $secureProbe): array
+    {
+        if ($secureProbe === null) {
+            return self::httpsUpgradeVerdict($domain, $edge) ?? self::differsVerdict($domain, $edge);
+        }
+
+        $secure = $secureProbe(true);
+        if (($secure['scheme'] ?? '') !== 'https') {
+            return [
+                'verdict' => self::HTTPS_UNREACHABLE,
+                'domain' => $domain,
+                'http_code' => $edge['code'],
+                'detail' => $edge['code'].' (a redirect to https://'.$domain.'/, and https does not answer)',
+            ];
+        }
+
+        $verdict = self::isBlankPage($secure)
+            ? self::blankPageVerdict($domain, $secure)
+            : self::compare($domain, $secure, $app);
+
+        return $verdict + ['scheme' => 'https'];
+    }
+
+    /**
+     * A 2xx with nothing in it is what a browser shows as a blank page. 204 and 205 mean "no content" on
+     * purpose. The probe reports a hash, not a size, so only a body of zero bytes is recognisable here.
+     *
+     * @param  array{code: int, hash: string, default404: bool, scheme?: string, location?: string}  $edge
+     */
+    public static function isBlankPage(array $edge): bool
+    {
+        return $edge['code'] >= 200 && $edge['code'] < 300 && ! in_array($edge['code'], [204, 205], true)
+            && $edge['hash'] === self::EMPTY_BODY_HASH;
+    }
+
+    /** @param  array{code: int, hash: string, default404: bool, scheme?: string, location?: string}  $edge */
+    private static function blankPageVerdict(string $domain, array $edge): array
+    {
+        return [
+            'verdict' => self::BLANK_PAGE,
+            'domain' => $domain,
+            'http_code' => $edge['code'],
+            'detail' => 'answered '.$edge['code'].' with an empty page',
+        ];
+    }
+
+    /** @param  array{code: int, hash: string, default404: bool, scheme?: string, location?: string}  $edge */
+    private static function answeredOverHttps(array $edge): bool
+    {
+        return ($edge['scheme'] ?? '') === 'https';
     }
 
     /**
      * Probed on 127.0.0.1 the app redirects to the address it was installed under, through the domain it
      * serves the page: WordPress everywhere, and healthy.
      *
-     * @param  array{code: int, hash: string, default404: bool}  $edge
+     * @param  array{code: int, hash: string, default404: bool, scheme?: string, location?: string}  $edge
      * @param  array{code: int, hash: string, default404: bool}  $app
      * @return ?array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
@@ -188,7 +271,7 @@ final class AppReachability
      * The vhost forwards plain http as `X-Forwarded-Proto: http`, and an app that knows its https URL
      * (OpenCloud's 308) upgrades it to this same address, where visitors arrive: healthy.
      *
-     * @param  array{code: int, hash: string, default404: bool}  $edge
+     * @param  array{code: int, hash: string, default404: bool, scheme?: string, location?: string}  $edge
      * @return ?array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
     private static function httpsUpgradeVerdict(string $domain, array $edge): ?array
@@ -209,7 +292,7 @@ final class AppReachability
      * An app that does not reproduce its own bytes is compared by status alone, which still catches somebody
      * else's error page without calling every CSRF-token app unreachable.
      *
-     * @param  array{code: int, hash: string, default404: bool}  $edge
+     * @param  array{code: int, hash: string, default404: bool, scheme?: string, location?: string}  $edge
      * @param  array{code: int, hash: string, default404: bool}  $app
      * @return ?array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
@@ -231,7 +314,7 @@ final class AppReachability
      * Not called "another project's site": an app that varies by Host, such as a framework redirecting to
      * its APP_URL, lands here too and is not broken.
      *
-     * @param  array{code: int, hash: string, default404: bool}  $edge
+     * @param  array{code: int, hash: string, default404: bool, scheme?: string, location?: string}  $edge
      * @return array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
     private static function differsVerdict(string $domain, array $edge): array

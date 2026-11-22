@@ -92,6 +92,8 @@ Less often you will also see:
 | `php_source` | The browser is being sent PHP source instead of a rendered page. The document root is wrong. |
 | `unclaimed_install` | The site sends visitors to the application's own installer, and nobody has finished it yet. Whoever opens it first can create the administrator account, so finish it yourself straight after the deploy. The deploy still counts as successful. |
 
+The engine asks the domain as a visitor would, not only the application's own port: it fetches the address visitors are sent to, over HTTPS when the domain sends them there, and judges that page. A site that answers an empty page, or a domain that redirects to HTTPS while nothing answers there, is reported as a failed check (`site-blank-page`, `site-https-unanswered`) instead of a working site.
+
 The `no_root_route` case is worth calling out: on a backend API it is not a fault. If your application is only ever called at `/api/...`, an empty `/` is a correct observation about a site that is working perfectly.
 
 Ask from chat:

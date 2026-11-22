@@ -617,6 +617,129 @@ class AppHealthTest extends TestCase
         $this->assertStringContainsString('https://cloud.panelalpha.online/', $verdict['detail']);
     }
 
+    /**
+     * The half of #440 the shortcut left out: the redirect names an address, so that address is fetched and judged.
+     * A page that matches the app's own is reachable, and the verdict says where it was checked.
+     */
+    public function test_the_page_an_https_upgrade_names_is_fetched_and_compared(): void
+    {
+        $verdict = AppHealth::compareFingerprints(
+            'shop.example.com',
+            self::fingerprint(301, 'the-vhosts-redirect') + ['location' => 'https://shop.example.com/'],
+            self::fingerprint(200, 'the-real-page'),
+            static fn (bool $https): array => self::fingerprint(200, 'the-real-page') + ['scheme' => 'https']
+        );
+
+        $this->assertSame(AppHealth::REACH_OK, $verdict['verdict']);
+        $this->assertSame('https', $verdict['scheme']);
+        $this->assertStringContainsString('https://shop.example.com/', AppHealth::describeReach($verdict));
+    }
+
+    /**
+     * The report this comes from: the app port answers a page, the domain sends visitors to https, and https serves
+     * nothing. Every check passed and the deploy was a success.
+     */
+    public function test_an_empty_page_behind_the_https_upgrade_is_a_blank_page_for_visitors(): void
+    {
+        $verdict = AppHealth::compareFingerprints(
+            'shop.example.com',
+            self::fingerprint(301, 'the-vhosts-redirect') + ['location' => 'https://shop.example.com/'],
+            self::fingerprint(200, 'the-real-page'),
+            static fn (bool $https): array => self::fingerprint(200, self::EMPTY_BODY) + ['scheme' => 'https']
+        );
+
+        $this->assertSame(AppHealth::REACH_BLANK_PAGE, $verdict['verdict']);
+        $this->assertSame(200, $verdict['http_code']);
+        $this->assertStringContainsString('empty page', $verdict['detail']);
+        $this->assertStringContainsString(
+            'https://shop.example.com/ answered 200 with an empty page',
+            AppHealth::describeReach($verdict)
+        );
+    }
+
+    /**
+     * A domain that redirects to https while nothing answers there: the probe falls back to plain http, and the
+     * answer it comes back with is the same redirect, over http.
+     */
+    public function test_an_https_upgrade_to_nothing_is_not_a_reachable_site(): void
+    {
+        $verdict = AppHealth::compareFingerprints(
+            'shop.example.com',
+            self::fingerprint(301, 'the-vhosts-redirect') + ['location' => 'https://shop.example.com/'],
+            self::fingerprint(200, 'the-real-page'),
+            static fn (bool $https): array => self::fingerprint(301, 'the-vhosts-redirect')
+                + ['location' => 'https://shop.example.com/', 'scheme' => 'http']
+        );
+
+        $this->assertSame(AppHealth::REACH_HTTPS_UNREACHABLE, $verdict['verdict']);
+        $this->assertStringContainsString('and https does not answer', $verdict['detail']);
+    }
+
+    /**
+     * A caller that only has the plain-http answer keeps the old behaviour: the redirect goes to this domain, so the
+     * site is not reported broken.
+     */
+    public function test_without_a_secure_probe_an_https_upgrade_keeps_its_old_verdict(): void
+    {
+        $verdict = AppHealth::compareFingerprints(
+            'shop.example.com',
+            self::fingerprint(308, 'a-redirect') + ['location' => 'https://shop.example.com/'],
+            self::fingerprint(200, 'the-real-page')
+        );
+
+        $this->assertSame(AppHealth::REACH_OK, $verdict['verdict']);
+    }
+
+    public function test_a_204_is_no_content_on_purpose_not_a_blank_page(): void
+    {
+        $verdict = AppHealth::compareFingerprints(
+            'api.example.com',
+            self::fingerprint(301, 'the-vhosts-redirect') + ['location' => 'https://api.example.com/'],
+            self::fingerprint(204, self::EMPTY_BODY),
+            static fn (bool $https): array => self::fingerprint(204, self::EMPTY_BODY) + ['scheme' => 'https']
+        );
+
+        $this->assertNotSame(AppHealth::REACH_BLANK_PAGE, $verdict['verdict']);
+    }
+
+    /**
+     * What the deploy's finish line and `health_failed_checks` read: the domain leg as a check of its own, an error
+     * when the page is empty, a warning when https answers nothing.
+     */
+    public function test_the_domain_leg_becomes_a_check_the_deploy_reads(): void
+    {
+        $blank = AppHealth::siteCheck([
+            'verdict' => AppHealth::REACH_BLANK_PAGE,
+            'domain' => 'shop.example.com',
+            'http_code' => 200,
+            'detail' => 'answered 200 with an empty page',
+            'scheme' => 'https',
+        ]);
+        $this->assertSame('site-blank-page', $blank['id']);
+        $this->assertSame('_baseline', $blank['group']);
+        $this->assertSame('error', $blank['severity']);
+        $this->assertStringContainsString('https://shop.example.com/', (string) $blank['detail']);
+
+        $noHttps = AppHealth::siteCheck([
+            'verdict' => AppHealth::REACH_HTTPS_UNREACHABLE,
+            'domain' => 'shop.example.com',
+            'http_code' => 301,
+            'detail' => '301 (a redirect to https://shop.example.com/, and https does not answer)',
+        ]);
+        $this->assertSame('site-https-unanswered', $noHttps['id']);
+        $this->assertSame('warning', $noHttps['severity']);
+
+        $this->assertNull(AppHealth::siteCheck([
+            'verdict' => AppHealth::REACH_OK,
+            'domain' => 'shop.example.com',
+            'http_code' => 200,
+            'detail' => '200',
+        ]));
+    }
+
+    /** sha256 of an empty body: what the edge probe reports for a page with nothing in it. */
+    private const EMPTY_BODY = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+
     /** @return array<string, array{0: string}> */
     public static function redirectsElsewhere(): array
     {

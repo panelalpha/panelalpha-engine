@@ -59,6 +59,12 @@ class AppHealth
     /** The check {@see withBlankPageCheck()} adds, and the serving word it sets. */
     public const CHECK_BLANK_PAGE = 'app-blank-page';
 
+    /** The check {@see withSiteChecks()} adds when the page a visitor gets over https is empty. */
+    public const CHECK_SITE_BLANK_PAGE = 'site-blank-page';
+
+    /** The check {@see withSiteChecks()} adds when the domain sends visitors to https and https answers nothing. */
+    public const CHECK_SITE_HTTPS_UNANSWERED = 'site-https-unanswered';
+
     public const SERVING_BLANK_PAGE = 'blank_page';
 
     /** The check {@see unreadableSecretsCheck()} adds. */
@@ -78,6 +84,12 @@ class AppHealth
 
     /** Nothing accepted the connection at all. */
     public const REACH_UNREACHABLE = AppReachability::UNREACHABLE;
+
+    /** The page a visitor gets is empty: a blank page in the browser, though the app port answers. */
+    public const REACH_BLANK_PAGE = AppReachability::BLANK_PAGE;
+
+    /** The domain sends visitors to https and https answers nothing, so there is no site to open. */
+    public const REACH_HTTPS_UNREACHABLE = AppReachability::HTTPS_UNREACHABLE;
 
     /** No domain, or no answering port to compare against. */
     public const REACH_SKIPPED = AppReachability::SKIPPED;
@@ -276,12 +288,66 @@ class AppHealth
             $checks[] = $silent;
         }
 
+        $reach = $this->reachability($results, $timeout);
+        $site = self::siteCheck($reach);
+        if ($site !== null) {
+            $checks[] = $site;
+            $verdict['serving'] = self::servingWithSite($verdict['serving'], $reach['verdict']);
+        }
+
         return [
             'healthy' => self::healthyUnlessPlaceholder(self::summarize($results), $verdict['serving']),
             'serving' => $verdict['serving'],
             'ports' => self::withoutBodies($results),
-            'domain' => $this->reachability($results, $timeout),
+            'domain' => $reach,
             'checks' => $checks,
+        ];
+    }
+
+    /**
+     * A blank page is only as bad as the word the app port already earned: an app the checks called a placeholder
+     * or an error page is not improved by "empty".
+     */
+    private static function servingWithSite(string $serving, string $reach): string
+    {
+        return $reach === self::REACH_BLANK_PAGE && $serving === CheckRunner::SERVING_OK
+            ? self::SERVING_BLANK_PAGE
+            : $serving;
+    }
+
+    /**
+     * The domain leg as a check of its own, so `health_failed_checks` and the deploy's finish line see it: the app
+     * answered on its port, and the site is what visitors actually open.
+     *
+     * @param  array<string, mixed>  $reach  as {@see AppReachability::check()} returned it
+     * @return array<string, mixed>|null
+     */
+    public static function siteCheck(array $reach): ?array
+    {
+        $verdict = $reach['verdict'] ?? null;
+        $domain = (string) ($reach['domain'] ?? '');
+        if ($domain === '' || ! in_array($verdict, [self::REACH_BLANK_PAGE, self::REACH_HTTPS_UNREACHABLE], true)) {
+            return null;
+        }
+
+        $url = ($reach['scheme'] ?? 'http').'://'.$domain.'/';
+        $blank = $verdict === self::REACH_BLANK_PAGE;
+
+        return [
+            'id' => $blank ? self::CHECK_SITE_BLANK_PAGE : self::CHECK_SITE_HTTPS_UNANSWERED,
+            'group' => CheckRegistry::BASELINE,
+            'status' => CheckResult::STATUS_FAIL,
+            'severity' => $blank ? HealthCheck::SEVERITY_ERROR : HealthCheck::SEVERITY_WARNING,
+            'title' => $blank
+                ? 'The site answers with an empty page.'
+                : 'The domain sends visitors to https, and https does not answer.',
+            'detail' => $blank
+                ? "{$url} returned no content, though the application answers on its own port."
+                : "{$url} redirects to https, and nothing answered there. A visitor gets no page.",
+            'fix' => $blank
+                ? 'Read the container output to see why the site sends nothing. A route meant to send nothing answers 204.'
+                : 'Check that the domain has a certificate and that the webserver answers on 443.',
+            'evidence' => ['url' => $url, 'http_code' => $reach['http_code'] ?? null],
         ];
     }
 
@@ -916,21 +982,23 @@ SH;
      * @param  callable(): array{code: int, hash: string, default404: bool}  $probeEdge
      * @param  array{code: int, hash: string, default404: bool}  $app
      * @param  (callable(int): void)|null  $sleep
+     * @param  (callable(bool): array<string, mixed>)|null  $secureProbe
      * @return array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
-    public static function awaitRoute(string $domain, callable $probeEdge, array $app, ?callable $sleep = null): array
+    public static function awaitRoute(string $domain, callable $probeEdge, array $app, ?callable $sleep = null, ?callable $secureProbe = null): array
     {
-        return AppReachability::awaitRoute($domain, $probeEdge, $app, $sleep);
+        return AppReachability::awaitRoute($domain, $probeEdge, $app, $sleep, $secureProbe);
     }
 
     /**
-     * @param  array{code: int, hash: string, default404: bool}  $edge
+     * @param  array{code: int, hash: string, default404: bool, scheme?: string, location?: string}  $edge
      * @param  array{code: int, hash: string, default404: bool}  $app
+     * @param  (callable(bool): array<string, mixed>)|null  $secureProbe
      * @return array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
-    public static function compareFingerprints(string $domain, array $edge, array $app): array
+    public static function compareFingerprints(string $domain, array $edge, array $app, ?callable $secureProbe = null): array
     {
-        return AppReachability::compareFingerprints($domain, $edge, $app);
+        return AppReachability::compareFingerprints($domain, $edge, $app, $secureProbe);
     }
 
     public static function edgeProbeScript(string $domain, string $ip, int $timeout = 5, bool $https = false): string

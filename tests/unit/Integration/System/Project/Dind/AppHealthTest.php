@@ -52,15 +52,24 @@ class AppHealthTest extends TestCase
     }
 
     /** @return array{0: string, 1: string} the fingerprint line, and every curl call */
-    private static function runEdgeProbe(bool $https, string $httpsAnswer): array
+    private static function runEdgeProbe(bool $https, string $httpsAnswer, string $httpsBody = 'the-real-page'): array
     {
         $dir = sys_get_temp_dir() . '/pa-edge-' . bin2hex(random_bytes(4));
         mkdir($dir);
-        // https answers $httpsAnswer, plain http answers 500.
+        // https answers $httpsAnswer with $httpsBody, plain http answers 500.
         file_put_contents($dir . '/curl', <<<SH
             #!/bin/sh
             echo "\$*" >> {$dir}/calls
-            case "\$*" in *https://*) printf '{$httpsAnswer} ' ;; *) printf '500 ' ;; esac
+            out=""
+            prev=""
+            for arg in "\$@"; do
+                [ "\$prev" = "-o" ] && out="\$arg"
+                prev="\$arg"
+            done
+            case "\$*" in
+                *https://*) [ -n "\$out" ] && printf '%s' '{$httpsBody}' > "\$out"; printf '{$httpsAnswer} ' ;;
+                *) printf '500 ' ;;
+            esac
             SH);
         chmod($dir . '/curl', 0o755);
         file_put_contents($dir . '/edge.sh', AppHealth::edgeProbeScript('shop.example.com', TestNetwork::public(10), 4, $https));
