@@ -917,6 +917,11 @@ class DeployFailureExplainer
      * Only npm's error form: `npm warn EBADENGINE` reports what some transitive dependency asked for, and the tempered
      * `(?!npm warn)` stops the scan at the next warning line.
      *
+     * Yarn 1 refuses with one `error <package>@<version>: The engine "node" is incompatible with this module. Expected
+     * version "<range>". Got "<version>"` line, which also names the Node that ran (github.com/23blocks-OS/ai-maestro:
+     * a Containerfile on `node:20.19.2` for a package.json asking for `>=22`). Its `warning`/`info` form, for an
+     * optional dependency, does not stop the install and is left out.
+     *
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
      */
     private static function nodeEngineRules(): array
@@ -924,10 +929,31 @@ class DeployFailureExplainer
         return [
             'node-engine-mismatch' => [
                 '/npm (?:error|ERR!)[^\n]*Unsupported engine(?:(?!npm warn)[\s\S])*?'
-                    .'required:\s*\{?\s*node:\s*\'?([^\'",}]+)/i',
-                static fn (array $m): string => 'This project needs Node '.trim($m[1]).', which does not match the version used to build it.',
+                    .'required:\s*\{?\s*node:\s*\'?([^\'",}]+)'
+                    .'|(?:^|[\s:])error [^\n]*: The engine "node" is incompatible with this module\.'
+                    .' Expected version "([^"\n]+)"\. Got "([^"\n]+)"/im',
+                static fn (array $m, string $output = ''): string => ($m[1] ?? '') !== ''
+                    ? 'This project needs Node '.trim($m[1]).', which does not match the version used to build it.'
+                    : self::yarnNodeEngineMessage(trim($m[2]), trim($m[3]), $output),
             ],
         ];
+    }
+
+    /**
+     * Yarn names the Node that ran. In a repository Dockerfile build (BuildKit's `<file>:<line>` under the failed step) that
+     * Node comes from the file's own base image, so the fix is in the FROM line, not in anything the engine picks.
+     */
+    private static function yarnNodeEngineMessage(string $required, string $got, string $output): string
+    {
+        $sentence = "This project needs Node {$required}, but the build ran Node {$got}.";
+        if (preg_match('/^(?:#\d+ )?(\S*(?:Dockerfile|Containerfile)\S*):\d+\s*$/m', $output, $file) === 1) {
+            $name = basename($file[1]);
+
+            return $sentence." The Node version comes from the base image in the repository's {$name}: "
+                ."change its FROM line to a Node image that satisfies {$required}, then deploy again.";
+        }
+
+        return $sentence;
     }
 
     /**

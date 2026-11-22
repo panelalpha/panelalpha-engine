@@ -573,6 +573,64 @@ OUT;
     }
 
     /**
+     * github.com/23blocks-OS/ai-maestro: its Containerfile builds on node:20.19.2 while package.json asks for
+     * ">=22", and yarn 1 refuses before installing anything. This fell through to the last-resort
+     * "A build step failed (exit code 1)", which does not say the fix is the repository's own FROM line.
+     */
+    public function test_explains_a_yarn_node_engine_refusal_in_a_repository_containerfile(): void
+    {
+        $output = <<<'OUT'
+#9 [4/7] RUN yarn install --frozen-lockfile && yarn cache clean
+#9 0.412 yarn install v1.22.22
+#9 0.498 [1/5] Validating package.json...
+#9 0.503 error ai-maestro@0.106.261: The engine "node" is incompatible with this module. Expected version ">=22". Got "20.19.2"
+#9 0.511 error Found incompatible module.
+#9 0.512 info Visit https://yarnpkg.com/en/docs/cli/install for documentation about this command.
+#9 ERROR: process "/bin/sh -c yarn install --frozen-lockfile && yarn cache clean" did not complete successfully: exit code: 1
+------
+Containerfile:20
+--------------------
+  18 |
+  19 |     # Install dependencies as root (native modules need build tools)
+  20 | >>> RUN yarn install --frozen-lockfile && yarn cache clean
+OUT;
+
+        $this->assertSame(
+            ['rule' => 'node-engine-mismatch', 'message' => 'This project needs Node >=22, but the build ran Node 20.19.2. '
+                ."The Node version comes from the base image in the repository's Containerfile: change its FROM line "
+                .'to a Node image that satisfies >=22, then deploy again.'],
+            DeployFailureExplainer::match($output)
+        );
+    }
+
+    /** Outside a repository Dockerfile the engine chose the Node, so there is no FROM line to point at. */
+    public function test_explains_a_yarn_node_engine_refusal_in_a_host_build(): void
+    {
+        $output = <<<'OUT'
+yarn install v1.22.22
+[1/5] Validating package.json...
+error my-app@1.0.0: The engine "node" is incompatible with this module. Expected version "^24.0.0". Got "22.21.1"
+error Found incompatible module.
+OUT;
+
+        $this->assertSame(
+            'This project needs Node ^24.0.0, but the build ran Node 22.21.1.',
+            DeployFailureExplainer::explain($output)
+        );
+    }
+
+    /** Yarn only reports an optional dependency's engine range; the install goes on, so that line names nothing. */
+    public function test_ignores_a_yarn_node_engine_notice_for_an_optional_dependency(): void
+    {
+        $output = <<<'OUT'
+info fsevents@2.3.3: The engine "node" is incompatible with this module. Expected version ">=24". Got "22.21.1"
+warning some-tool@1.0.0: The engine "node" is incompatible with this module. Expected version ">=24". Got "22.21.1"
+OUT;
+
+        $this->assertNull(DeployFailureExplainer::explain($output));
+    }
+
+    /**
      * Pelican Panel's compose builds `FROM localhost:5000/base-php`, a
      * registry that exists only inside its own CI. Huginn asked for
      * `ruby:3.4.0-slim-bookworm`, a patch tag Docker Hub has pruned. Neither
