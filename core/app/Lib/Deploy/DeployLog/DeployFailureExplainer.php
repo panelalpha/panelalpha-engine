@@ -9,6 +9,7 @@ use App\Lib\Findings\Finding;
 use App\Lib\Findings\FindingException;
 use App\Support\DockerHubLogin;
 use App\System\Privileged;
+use App\System\Project\Dind\AppLauncher;
 use App\System\Project\Dind\SysboxDaemons;
 
 /**
@@ -145,6 +146,16 @@ class DeployFailureExplainer
         }
 
         return null;
+    }
+
+    /**
+     * Whether $output is Compose refusing a `${NAME:?}` nothing set — a value only the project's owner can choose, which
+     * no later step can recover from, unlike every other reason Compose may refuse the file. Asked before the first image
+     * is pulled ({@see AppLauncher}), and answered by the pattern that names the rule, so both never disagree.
+     */
+    public static function missesRequiredComposeVariable(string $output): bool
+    {
+        return preg_match(self::COMPOSE_REQUIRED_VARIABLE, $output) === 1;
     }
 
     /**

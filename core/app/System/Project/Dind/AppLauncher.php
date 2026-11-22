@@ -12,6 +12,7 @@ use App\Lib\Deploy\Compose\MissingBindFiles;
 use App\Lib\Deploy\Compose\ServiceHardener;
 use App\Lib\Deploy\DeployLog\ComposeLogLayout;
 use App\Lib\Deploy\DeployLog\DependencyFailure;
+use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\FailureOutput;
 use App\Lib\Deploy\Detect\DeployRefusal;
@@ -51,6 +52,9 @@ final class AppLauncher
 
     private const ONE_SHOT_POLL_SECONDS = 2;
 
+    /** Compose reading the run file alone ({@see refuseUnreadableComposeFile()}) needs no image and no build. */
+    private const VALIDATE_TIMEOUT_SECONDS = 60;
+
     /**
      * Set on start()'s result when the Procfile release failed: nothing of the
      * new version was started, so whatever was running before is left as it was.
@@ -63,6 +67,35 @@ final class AppLauncher
     public function __construct(
         private DindProject $project,
     ) {}
+
+    /**
+     * A compose file may require a value the engine will not invent — an identity
+     * provider's client ID or endpoint, a domain, a commit — and Compose then refuses
+     * to read the stack at all ({@see DeployFailureExplainer::missesRequiredComposeVariable()}).
+     *
+     * `up` says so only after every base image is pulled and a build slot has been waited
+     * for, minutes into a deploy that cannot start. Asking Compose to read the run file alone
+     * (`config --quiet`, which pulls nothing) moves that refusal to the front, where the same
+     * rule explains the same sentence. Every other reason the file may fail to parse is left
+     * to `up`, which reports it exactly as it always did.
+     */
+    private function refuseUnreadableComposeFile(): void
+    {
+        try {
+            $this->project->shell()->execAsUserQuiet(
+                $this->project->userAppComposeCommand(['config', '--quiet']),
+                [],
+                self::VALIDATE_TIMEOUT_SECONDS
+            );
+        } catch (\Throwable $e) {
+            if (! DeployFailureExplainer::missesRequiredComposeVariable($e->getMessage())) {
+                return;
+            }
+
+            // The refusal itself, so the one rule that names these failures explains it here too.
+            throw new \RuntimeException($e->getMessage(), 0, $e);
+        }
+    }
 
     /**
      * A copy an earlier redeploy left still serves when a start fails: nothing is torn down under it.
@@ -96,6 +129,7 @@ final class AppLauncher
             $this->refuseUnusableImages();
         }
 
+        $this->refuseUnreadableComposeFile();
         $this->preloadImages($strategy, $runtime, $skipBuild, $model->getDeployImage());
         if ($strategy === Strategies::COMPOSE || $strategy === Strategies::PAEMD) {
             (new BindSourceDirectories($this->project))->create();
