@@ -110,6 +110,31 @@ own directories). It plans the request, runs the command the broker would run,
 neutralises `chown`, and redirects host paths. A root line inside a script goes
 to pa-root-local too.
 
+### What the host has to provide
+
+The tester checks these before it creates anything (`assertPrerequisites()`),
+because each one used to surface as a deep exception halfway through creation:
+
+- **Docker with the Sysbox runtime**, and room for the account's inner Docker
+  storage (the whole base image catalogue does not fit a 40 GB disk — see
+  `--skip-seed`).
+- **MySQL on `127.0.0.1:3306`**, database `forge`, user `forge` (the empty
+  password `config/database.php` defaults to), carrying the **engine's schema**
+  — `Dind\Networking` reads `domains` while it clones. A fresh
+  `php artisan migrate` does not get you one on MySQL 8: it stops at
+  `2026_09_04_120002_create_backup_items_table` with
+  `1071 Specified key was too long` (the `remote_path` varchar(1024) sits in a
+  composite unique index), so take the schema from a database the engine has
+  already migrated, or shorten that column in your own copy.
+- **The tenant network**: `docker network create pash-tenants` (an engine
+  install makes it). Account compose files declare it `external`.
+- **A world-writable write stage** in the homes root:
+  `sudo mkdir -p /home/.panelalpha-write-stage && sudo chmod 1777 /home/.panelalpha-write-stage`.
+- **`--real-home` for every DinD deploy**: `ProjectTree::clearContents()` and
+  `HostNodeBuild::isSafeProjectDir()` accept only `/home/<user>/project`, so a
+  run without it fails in the clone step. Create the account dir first:
+  `sudo mkdir -p /home/dind-test-NAME && sudo chown $(id -u):$(id -g) /home/dind-test-NAME`.
+
 ### Flags that change what you are measuring
 
 | Flag | Effect | When you need it |

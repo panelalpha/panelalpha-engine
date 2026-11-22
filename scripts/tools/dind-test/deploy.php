@@ -64,10 +64,11 @@ function printUsage(): void
     fwrite(STDERR, "       php deploy.php <local-path> [--name=NAME]\n");
     fwrite(STDERR, "\n");
     fwrite(STDERR, "  --real-home        Put the account at /home/<container> instead of the\n");
-    fwrite(STDERR, "                     disk cache dir. REQUIRED for the nginx-static and\n");
-    fwrite(STDERR, "                     Nitro-standalone recipes: their host compile is gated\n");
-    fwrite(STDERR, "                     by HostNodeBuild::isSafeProjectDir(), which accepts\n");
-    fwrite(STDERR, "                     only /home/<user>/project. Create the dir first:\n");
+    fwrite(STDERR, "                     disk cache dir. REQUIRED for every DinD deploy:\n");
+    fwrite(STDERR, "                     ProjectTree::clearContents() accepts only\n");
+    fwrite(STDERR, "                     /home/<user>/project, and the nginx-static and\n");
+    fwrite(STDERR, "                     Nitro-standalone host compile is gated the same way.\n");
+    fwrite(STDERR, "                     Create the dir first:\n");
     fwrite(STDERR, "                       sudo mkdir -p /home/dind-test-NAME \\\n");
     fwrite(STDERR, "                         && sudo chown \$(id -u):\$(id -g) /home/dind-test-NAME\n");
     fwrite(STDERR, "  --reuse-container  Redeploy into the container that is already running,\n");
@@ -84,6 +85,18 @@ function printUsage(): void
     fwrite(STDERR, "  --seed-only        Create the account and run the GLOBAL SEED, then stop.\n");
     fwrite(STDERR, "                     Run this once, then deploy every app with\n");
     fwrite(STDERR, "                     --reuse-container so the seed is paid for once.\n");
+    fwrite(STDERR, "\n");
+    fwrite(STDERR, "The host has to provide, all checked before anything is created:\n");
+    fwrite(STDERR, "  * Docker with the Sysbox runtime, and room for the account's inner Docker.\n");
+    fwrite(STDERR, "  * MySQL on 127.0.0.1:3306, database forge, user forge (empty password). It\n");
+    fwrite(STDERR, "    needs the engine's schema: a fresh `php artisan migrate` on MySQL 8 stops\n");
+    fwrite(STDERR, "    at 2026_09_04_120002 (1071, key too long), so take the schema from an\n");
+    fwrite(STDERR, "    installed engine's database.\n");
+    fwrite(STDERR, "  * The tenant network: docker network create pash-tenants (an engine install\n");
+    fwrite(STDERR, "    makes it).\n");
+    fwrite(STDERR, "  * A world-writable write stage in the homes root:\n");
+    fwrite(STDERR, "      sudo mkdir -p /home/.panelalpha-write-stage\n");
+    fwrite(STDERR, "        && sudo chmod 1777 /home/.panelalpha-write-stage\n");
 }
 
 function deriveName(string $source): string
@@ -510,7 +523,7 @@ class DindDeployTest
 
     public function run(): int
     {
-        if (!$this->realHomeUsable()) {
+        if (!$this->assertPrerequisites() || !$this->realHomeUsable()) {
             return 1;
         }
         $this->printHeader();
@@ -650,6 +663,54 @@ class DindDeployTest
     }
 
     /** The real Project and Dind runtime over TestSystem; user id 1 because AppDatabase rejects a null user_id. */
+    /**
+     * The host's side of a DinD deploy, checked once up front: each of these used to surface as a deep exception
+     * halfway through creation, one run at a time.
+     */
+    private function assertPrerequisites(): bool
+    {
+        $missing = [];
+
+        if (!$this->useRealHome) {
+            $missing[] = 'a --real-home account (ProjectTree::clearContents() accepts only /home/<user>/project)';
+        }
+
+        $stage = '/home/.panelalpha-write-stage';
+        if (!is_dir($stage) || !is_writable($stage)) {
+            $missing[] = "a writable {$stage}: sudo mkdir -p {$stage} && sudo chmod 1777 {$stage}";
+        }
+
+        $db = @fsockopen('127.0.0.1', 3306, $errno, $error, 2);
+        if ($db === false) {
+            $missing[] = 'MySQL on 127.0.0.1:3306 (database forge, user forge) with the engine schema';
+        } else {
+            fclose($db);
+        }
+
+        if ($this->missingNetwork('pash-tenants')) {
+            $missing[] = 'the tenant network: docker network create pash-tenants (an engine install makes it)';
+        }
+
+        if ($missing === []) {
+            return true;
+        }
+
+        err('This host cannot run a DinD deploy yet. Missing:');
+
+        foreach ($missing as $line) {
+            info("  - {$line}");
+        }
+
+        return false;
+    }
+
+    private function missingNetwork(string $name): bool
+    {
+        exec('docker network inspect ' . escapeshellarg($name) . ' 2>/dev/null', $output, $status);
+
+        return $status !== 0;
+    }
+
     private function createEngineObjects(): bool
     {
         $this->system = new TestSystem($this->testBaseDir, $this->engineRoot, $this->hostCacheDir);
