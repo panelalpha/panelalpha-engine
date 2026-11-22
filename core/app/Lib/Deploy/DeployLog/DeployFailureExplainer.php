@@ -3,6 +3,7 @@
 namespace App\Lib\Deploy\DeployLog;
 
 use App\Lib\Deploy\CacheManager\BuiltImage;
+use App\Lib\Deploy\Compose\ComposeProjectName;
 use App\Lib\Deploy\Dind\RegistryAuth;
 use App\Lib\Findings\Finding;
 use App\Lib\Findings\FindingException;
@@ -52,6 +53,18 @@ class DeployFailureExplainer
     /** A release line's own output that reads like the cause, rather than a traceback heading or a task list. */
     private const APP_DIAGNOSIS = '/\b(?:error|failed|failure|cannot|can\'t|unable|refused|denied|not set|is missing'
         .'|no such|does not exist|not found|exception|fatal|aborted|invalid|unresolved|timeout|timed out)\b/i';
+
+    /**
+     * Compose refusing `${NAME:?hint}` / `${NAME?hint}` with nothing set: `required variable NAME is missing a value[: hint]`,
+     * from `docker compose` itself or {@see ComposeProjectName}.
+     */
+    private const COMPOSE_REQUIRED_VARIABLE = '/required variable ([A-Za-z_][A-Za-z0-9_]*) is missing a value(?:: ([^\n]*))?/';
+
+    /** A hint sending the reader to the project's own tool: `use occ dev up`, `Run ./setup.sh`, `use \`make env\``. */
+    private const SETUP_COMMAND_HINT = '/\b(?:use|run)\s+(?:`|\.\/|[a-z0-9_.-]+\s+(?:dev|up|setup|init|install|bootstrap|env)\b)/i';
+
+    /** How many missing variables a message names before it counts the rest. */
+    private const REQUIRED_VARIABLES_NAMED = 5;
 
     private const DATABASE_KEEPS_OLD_PASSWORD = 'The database was created by an earlier deploy and still expects the old password — '
         .'delete the application\'s database volume, or recreate the application, and deploy again.';
@@ -213,6 +226,52 @@ class DeployFailureExplainer
         }
 
         return sprintf(self::CONFIG_NOT_PROVIDED, $listed, count($names) === 1 ? 'it' : 'them');
+    }
+
+    /**
+     * Every variable the compose file requires and nobody set, each once, with the author's own hint. What the engine can
+     * fill (a credential, the app's own address) it has filled before this runs, so what is left
+     * is a value only the project's owner knows: an identity provider's client, a domain, a path on their machine.
+     */
+    private static function composeRequiredVariables(string $output): string
+    {
+        preg_match_all(self::COMPOSE_REQUIRED_VARIABLE, $output, $all, PREG_SET_ORDER);
+        $hints = [];
+        foreach ($all as $ref) {
+            $hint = trim((string) ($ref[2] ?? ''));
+            if (! array_key_exists($ref[1], $hints) || ($hints[$ref[1]] === '' && $hint !== '')) {
+                $hints[$ref[1]] = $hint;
+            }
+        }
+
+        $names = array_map(static fn (string $name): string => "`{$name}`", array_keys($hints));
+        $more = count($names) - self::REQUIRED_VARIABLES_NAMED;
+        if ($more > 0) {
+            $names = [...array_slice($names, 0, self::REQUIRED_VARIABLES_NAMED), "{$more} more"];
+        }
+        $listed = count($names) > 1
+            ? implode(', ', array_slice($names, 0, -1)).' and '.$names[count($names) - 1]
+            : $names[0];
+        $plural = count($hints) > 1;
+
+        $sentence = "The project's compose file requires ".($plural ? 'the variables ' : 'the variable ').$listed
+            .' and nothing sets '.($plural ? 'them' : 'it').', so Docker Compose stopped before any container was created.';
+
+        $said = array_values(array_unique(array_filter($hints, static fn (string $hint): bool => $hint !== '')));
+        if ($said !== []) {
+            $sentence .= ' The file says: "'.self::sentence(self::clip(implode('; ', array_slice($said, 0, 2)))).'"';
+        }
+
+        $sentence .= ' The engine fills required passwords, keys and the app\'s own address itself; '
+            .($plural ? 'these are values' : 'this is a value').' only the project\'s owner can choose. Set '
+            .($plural ? 'them' : 'it').' under the project\'s environment variables and deploy again.';
+
+        if (preg_match(self::SETUP_COMMAND_HINT, implode(' ', $said)) === 1) {
+            $sentence .= ' The hint points at the project\'s own setup command: such a compose file is usually meant to be '
+                .'started by that tool (often a local development stack), and may need more than these variables to run on a server.';
+        }
+
+        return $sentence;
     }
 
     /** A quoted line, cut to a length a failure message can carry. */
@@ -1480,6 +1539,11 @@ class DeployFailureExplainer
                 static fn (array $m): string => "The compose file binds `{$m[1]}`, which is not in the repository. The project expects "
                         .'it to exist before it starts, often copied from an example file next to it: commit it, or create it '
                         .'in a deploy hook.',
+            ],
+
+            'compose-required-variable' => [
+                self::COMPOSE_REQUIRED_VARIABLE,
+                static fn (array $m, string $output = ''): string => self::composeRequiredVariables($output !== '' ? $output : $m[0]),
             ],
 
             'env-validation-failed' => [

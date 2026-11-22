@@ -10,7 +10,7 @@ final class ListEnvVars extends Hint
 {
     public function resolves(): array
     {
-        return [DeployMechanics::CUSTOM_ENV_SUSPECTED, 'env-validation-failed', 'build-arg-unset'];
+        return [DeployMechanics::CUSTOM_ENV_SUSPECTED, 'env-validation-failed', 'build-arg-unset', 'compose-required-variable'];
     }
 
     public function rest(): string

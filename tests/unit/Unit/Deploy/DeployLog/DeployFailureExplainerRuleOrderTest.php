@@ -78,6 +78,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'go-package-excluded',
             'go-entrypoint-not-found',
             'bind-source-missing',
+            'compose-required-variable',
             'env-validation-failed',
             'database-auth-failed',
             'missing-build-script',
