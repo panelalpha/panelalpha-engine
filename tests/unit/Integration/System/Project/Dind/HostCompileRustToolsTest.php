@@ -76,6 +76,28 @@ class HostCompileRustToolsTest extends TestCase
         $this->assertSame(['clang', 'lld', 'mold'], RustBuildTools::packages($this->dir));
     }
 
+    public function test_a_system_library_crate_names_its_development_package(): void
+    {
+        // Monitoring 2026-11-21 (problem group 76e59eb5f34931d2): sdroxide (alsa-sys),
+        // omnipanel/parsec-cloud (libdbus-sys), codetrial (webrtc-sys) failed in the
+        // build script because rust:1-bookworm has the compiler but not the headers.
+        $this->lock('alsa-sys', 'libdbus-sys', 'libudev-sys', 'capnpc', 'webrtc-sys', 'serde');
+
+        $this->assertSame(
+            ['capnproto', 'clang', 'libasound2-dev', 'libdbus-1-dev', 'libudev-dev'],
+            RustBuildTools::packages($this->dir)
+        );
+    }
+
+    public function test_desktop_and_go_build_scripts_stay_unmapped(): void
+    {
+        // remux/fora/socai/honeclaw pull GTK from a desktop workspace member the server
+        // cannot serve, and gproxy's btls-sys wants a `go` bookworm does not have.
+        $this->lock('gdk-sys', 'gtk-sys', 'webkit2gtk-sys', 'soup3-sys', 'javascriptcore-rs-sys', 'btls-sys');
+
+        $this->assertSame([], RustBuildTools::packages($this->dir));
+    }
+
     public function test_image_installs_the_packages_on_the_build_image(): void
     {
         $dockerfile = (string) RustBuildToolsImage::dockerfile('rust:1-bookworm', ['protobuf-compiler', 'cmake']);
