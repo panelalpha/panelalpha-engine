@@ -327,13 +327,45 @@ class JsPackageManager
     }
 
     /**
-     * A root lifecycle script that cannot run before install: a git-hook tool never can (no .git in a build),
-     * and one running a repository file cannot while the source is absent (`$sourcePresent`).
+     * A root lifecycle script that cannot run at all: nothing is left once its git-hook installers are cut
+     * out (no .git in a build), or the remainder runs a repository file while the source is absent
+     * (`$sourcePresent`).
      */
     public static function isGitHookInstallerScript(string $script, bool $sourcePresent = false): bool
     {
-        return self::referencesGitHookTool($script)
-            || (! $sourcePresent && self::referencesLocalScript($script));
+        return trim($script) !== '' && self::stripGitHookInstallerScript($script, $sourcePresent) === null;
+    }
+
+    /** The `&&`, `;` and newline boundaries of a script body; a `||` segment stays whole. */
+    private const SCRIPT_SEPARATORS = '/\s*(?:&&|;|\n)\s*/';
+
+    /**
+     * The script with its git-hook installers cut out, or null when nothing runnable is left. Only the hook
+     * commands go: `prisma generate && npx simple-git-hooks` keeps `prisma generate`, which a whole-script
+     * delete took with it (marumie's Prisma client was never generated, so `next build` failed type check).
+     */
+    public static function stripGitHookInstallerScript(string $script, bool $sourcePresent = false): ?string
+    {
+        $script = trim($script);
+        if ($script === '') {
+            return null;
+        }
+
+        $kept = [];
+        foreach (preg_split(self::SCRIPT_SEPARATORS, $script) ?: [] as $part) {
+            $part = trim($part);
+            if ($part === '' || self::referencesGitHookTool($part)) {
+                continue;
+            }
+            $kept[] = $part;
+        }
+        if ($kept === []) {
+            return null;
+        }
+
+        $remaining = implode(' && ', $kept);
+
+        return ! $sourcePresent && self::referencesLocalScript($remaining) ? null : $remaining;
     }
 
     private static function referencesGitHookTool(string $script): bool
@@ -387,8 +419,14 @@ class JsPackageManager
         }
         foreach (self::INSTALL_LIFECYCLE_SCRIPTS as $name) {
             $script = $package['scripts'][$name] ?? null;
-            if (is_string($script) && self::isGitHookInstallerScript($script, $sourcePresent)) {
+            if (! is_string($script)) {
+                continue;
+            }
+            $remaining = self::stripGitHookInstallerScript($script, $sourcePresent);
+            if ($remaining === null) {
                 unset($package['scripts'][$name]);
+            } elseif ($remaining !== trim($script)) {
+                $package['scripts'][$name] = $remaining;
             }
         }
 
@@ -399,24 +437,28 @@ class JsPackageManager
     private const STRIP_TIMEOUT_SECONDS = 30;
 
     /**
-     * Writes package.json only when a script goes, leaving a bind-mounted checkout untouched otherwise.
+     * Writes package.json only when a script changes, leaving a bind-mounted checkout untouched otherwise.
      * Bounded and allowed to fail: a hanging RUN pins a core, while a failed `husky install` is visible.
+     * This is {@see stripGitHookInstallerScript()} in the image, so both must cut the same segments.
      */
     public static function dockerfileStripGitHookScriptsCommand(string $pm, bool $sourcePresent = false): string
     {
         $localRule = self::localScriptRule($sourcePresent);
-        $localTest = $sourcePresent ? '' : '||localHit(s)';
+        $localTest = $sourcePresent ? '' : '||localHit(rest)';
 
         $js = 'const fs=require("fs");'
             .'const p=JSON.parse(fs.readFileSync("package.json","utf8"));'
             .'if(!p.scripts)process.exit(0);'
             .'const re=/\\b(husky|lefthook|simple-git-hooks|yorkie|pre-commit)\\b/i;'
             .$localRule
+            .'const cut=s=>s.split(/\\s*(?:&&|;|\\n)\\s*/).map(v=>v.trim()).filter(v=>v!==""&&!re.test(v)).join(" && ");'
             .'let removed=false;'
             .'for(const k of["preinstall","install","postinstall","prepare"]){'
             .'const s=p.scripts[k];'
             .'if(typeof s!=="string")continue;'
-            .'if(re.test(s)'.$localTest.'){delete p.scripts[k];removed=true;}'
+            .'const rest=cut(s);'
+            .'if(rest===""'.$localTest.'){delete p.scripts[k];removed=true;continue;}'
+            .'if(rest!==s.trim()){p.scripts[k]=rest;removed=true;}'
             .'}'
             .'if(removed)fs.writeFileSync("package.json",JSON.stringify(p));';
 

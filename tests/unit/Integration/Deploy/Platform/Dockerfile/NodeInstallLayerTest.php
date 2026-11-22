@@ -202,6 +202,18 @@ class NodeInstallLayerTest extends TestCase
         $this->assertLessThan(strpos($layer, 'COPY . .'), strpos($layer, 'RUN npm ci'));
     }
 
+    /**
+     * The half of a mixed lifecycle script the strip keeps (`prisma generate && npx simple-git-hooks`)
+     * reads the repository, so it cannot run in the manifests-first layer either.
+     */
+    public function test_a_lifecycle_script_with_a_kept_half_gets_the_tree_first(): void
+    {
+        $layer = $this->renderWithScripts(['postinstall' => 'prisma generate && npx simple-git-hooks', 'build' => 'next build']);
+
+        $this->assertStringStartsWith('COPY . .', $layer);
+        $this->assertStringNotContainsString('COPY package.json ./', $layer);
+    }
+
     public function test_the_strip_also_reads_the_root_install_script(): void
     {
         $this->assertStringContainsString('"install"', JsPackageManager::dockerfileStripGitHookScriptsCommand('npm'));

@@ -405,6 +405,48 @@ class JsPackageManagerTest extends TestCase
         $this->assertSame([], JsPackageManager::stripGitHookInstallerScripts([]));
     }
 
+    /**
+     * Only the hook installers go: marumie generates its Prisma client in the same postinstall that
+     * installs the hooks, and dropping the whole script left `next build` type-checking an un-generated
+     * `@prisma/client`.
+     */
+    public function test_a_lifecycle_script_keeps_the_commands_that_are_not_git_hooks(): void
+    {
+        $this->assertSame(
+            'prisma generate',
+            JsPackageManager::stripGitHookInstallerScript('prisma generate && npx simple-git-hooks')
+        );
+        $this->assertSame(
+            'echo a && echo b',
+            JsPackageManager::stripGitHookInstallerScript("echo a\nhusky\n; echo b")
+        );
+        $this->assertSame(
+            'node scripts/setup.cjs',
+            JsPackageManager::stripGitHookInstallerScript('lefthook install && node scripts/setup.cjs', true)
+        );
+        $this->assertNull(JsPackageManager::stripGitHookInstallerScript('husky && npx simple-git-hooks'));
+        $this->assertNull(JsPackageManager::stripGitHookInstallerScript(''));
+        // A `||` segment cannot be cut without changing what the shell does, so it goes whole.
+        $this->assertNull(JsPackageManager::stripGitHookInstallerScript('echo a || husky install'));
+        // Without the source, a repository file in the remainder still cannot run.
+        $this->assertNull(JsPackageManager::stripGitHookInstallerScript('husky install && node scripts/x.cjs'));
+    }
+
+    public function test_strip_keeps_the_rest_of_a_mixed_lifecycle_script(): void
+    {
+        $stripped = JsPackageManager::stripGitHookInstallerScripts([
+            'scripts' => [
+                'postinstall' => 'prisma generate && npx simple-git-hooks',
+                'prepare' => 'husky install',
+                'preinstall' => 'echo hi',
+            ],
+        ]);
+
+        $this->assertSame('prisma generate', $stripped['scripts']['postinstall']);
+        $this->assertArrayNotHasKey('prepare', $stripped['scripts']);
+        $this->assertSame('echo hi', $stripped['scripts']['preinstall']);
+    }
+
     public function test_dockerfile_strip_git_hook_scripts_command_uses_bun_or_node_runner(): void
     {
         // The runner is still the project's own, but the step is now bounded
