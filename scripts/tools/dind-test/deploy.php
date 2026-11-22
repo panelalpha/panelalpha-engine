@@ -1052,10 +1052,11 @@ class DindDeployTest
             [$httpCode, $appPort] = $this->pollHttp($appPort);
         }
         $this->endPhase('http-check');
+        $url = "http://127.0.0.1:{$appPort}/ inside {$this->containerName}";
         if (str_starts_with($httpCode, '2') || str_starts_with($httpCode, '3')) {
-            ok("HTTP {$httpCode} — http://{$this->containerName}:{$appPort}/");
+            ok("HTTP {$httpCode} — {$url}");
         } else {
-            err("HTTP {$httpCode} — http://{$this->containerName}:{$appPort}/");
+            err("HTTP {$httpCode} — {$url}");
         }
 
         return $appPort;
@@ -1086,8 +1087,22 @@ class DindDeployTest
         return [$httpCode, $appPort];
     }
 
+    /**
+     * Ask the app from inside its own account: the port is published in the account's inner Docker, so the account's
+     * address only answers on the tenant network if the stack happens to bind there — curl in the account sees the
+     * published port. Falls back to the network probe when the account image has no curl.
+     */
     private function httpCode(int $port): string
     {
+        $inside = trim(shell_exec(
+            'docker exec ' . escapeshellarg($this->containerName)
+            . " curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:" . (int) $port . '/ 2>/dev/null'
+        ) ?: '');
+
+        if ($inside !== '' && $inside !== '000') {
+            return $inside;
+        }
+
         $network = self::HTTP_NETWORK;
 
         return trim(shell_exec("docker run --network {$network} curlimages/curl sh -c 'curl -s -o /dev/null -w \"%{http_code}\" --max-time 5 http://{$this->containerName}:{$port}/' 2>/dev/null") ?: '000');
