@@ -614,8 +614,10 @@ class DeployFailureExplainer
             'build-stalled' => [
                 '/'.preg_quote(StepWatchdog::MARKER, '/').': "(.*?)" printed nothing for (\d+)s\. Last output: ([^\n]*)/',
                 static fn (array $m): string => "The build step \"{$m[1]}\" printed nothing for ".self::duration((int) $m[2])
-                        ." and was stopped. Last output: {$m[3]}. It was most likely stuck on a download "
-                        .'or network call; deploy again, and if it stalls at the same point, check that step.',
+                        ." and was stopped so the deploy could not hang the server. Last output: {$m[3]}. A step"
+                        .' silent that long is either waiting on a download or a registry, or working through a large'
+                        ." part of the project's files on a server short of CPU or disk; deploy again, and if it stalls"
+                        .' at the same step, look at that step in the repository Dockerfile.',
             ],
 
             'clone-timed-out' => [

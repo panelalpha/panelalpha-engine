@@ -44,4 +44,24 @@ class StepBusyCpuTest extends TestCase
         $this->assertNull(ShellOperations::cgroupCpuPercent("231.41 353554173\n231.41 357587418\n"));
         $this->assertNull(ShellOperations::cgroupCpuPercent("cut: /proc/uptime: No such file or directory\n"));
     }
+
+    /**
+     * The work counter the watchdog samples: whole CPU seconds plus whole MiB of block
+     * I/O, so a chown or an unlink storm moves it while a hung step leaves it alone.
+     */
+    public function test_the_work_counter_adds_cpu_seconds_and_mebibytes_of_block_io(): void
+    {
+        $this->assertSame(0, ShellOperations::cgroupWork("0 0\n"));
+        $this->assertSame(1, ShellOperations::cgroupWork("1500000 0\n"));
+        $this->assertSame(2, ShellOperations::cgroupWork("0 3000000\n"));
+        $this->assertSame(365, ShellOperations::cgroupWork("353554173 12582912\n"));
+    }
+
+    /** No io controller, or a reading that came back as an error line: the CPU probe decides. */
+    public function test_an_unreadable_work_counter_is_null(): void
+    {
+        $this->assertNull(ShellOperations::cgroupWork(''));
+        $this->assertNull(ShellOperations::cgroupWork("353554173\n"));
+        $this->assertNull(ShellOperations::cgroupWork("sed: can't read /sys/fs/cgroup/cpu.stat: No such file or directory\n"));
+    }
 }

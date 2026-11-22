@@ -245,6 +245,67 @@ class StepWatchdogTest extends TestCase
     }
 
     /**
+     * a3eecf58c70efcd0: a `chown -R` over a 1736-package node_modules printed nothing for
+     * 902 s and was killed as stalled while it was still moving data on the disk.
+     */
+    public function test_a_silent_step_that_is_still_moving_data_is_not_killed(): void
+    {
+        $work = 100;
+        $output = '';
+        $process = (new System())->runProcessWithCallbacks(
+            ['sh', '-c', 'echo "#18 [14/14] RUN chown -R node /app"; sleep 4; echo DONE'],
+            [],
+            60,
+            null,
+            function (string $type, string $data) use (&$output): void {
+                $output .= $data;
+            },
+            new StepWatchdog(3, 'chown -R node /app', work: function () use (&$work): int {
+                return $work += 4;
+            }, workCheckSeconds: 1)
+        );
+
+        $this->assertSame(0, $process->getExitCode());
+        $this->assertStringContainsString('DONE', $output);
+    }
+
+    /** The other half: a step whose container moved nothing is still killed at the limit. */
+    public function test_a_silent_step_that_stopped_moving_data_is_killed(): void
+    {
+        $started = microtime(true);
+        try {
+            (new System())->runProcessWithCallbacks(
+                ['sh', '-c', 'echo "#18 [14/14] RUN chown -R node /app"; sleep 30'],
+                [],
+                60,
+                null,
+                null,
+                new StepWatchdog(1, 'chown -R node /app', work: fn (): int => 100, workCheckSeconds: 1)
+            );
+            $this->fail('A step that stopped working was not stopped');
+        } catch (BuildStalledException $e) {
+            $this->assertStringContainsString('printed nothing for 1s', $e->getMessage());
+            $this->assertStringContainsString('Last output: "#18 [14/14] RUN chown -R node /app"', $e->getMessage());
+        }
+        $this->assertLessThan(10, microtime(true) - $started);
+    }
+
+    public function test_a_work_counter_that_cannot_be_read_leaves_the_limit_as_it_was(): void
+    {
+        $this->expectException(BuildStalledException::class);
+        (new System())->runProcessWithCallbacks(
+            ['sh', '-c', 'sleep 30'],
+            [],
+            60,
+            null,
+            null,
+            new StepWatchdog(1, 'chown -R node /app', work: function (): ?int {
+                throw new \RuntimeException('sh: 1: cannot open /sys/fs/cgroup/io.stat');
+            }, workCheckSeconds: 1)
+        );
+    }
+
+    /**
      * @param list<string> $cmd
      */
     private function runWatched(array $cmd, int $idle, ?callable $onOutput = null): \Symfony\Component\Process\Process

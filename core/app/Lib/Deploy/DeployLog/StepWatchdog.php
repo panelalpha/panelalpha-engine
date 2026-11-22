@@ -8,7 +8,9 @@ use Symfony\Component\Process\Process;
 
 /**
  * Kills a deploy step silent for too long, since a hung step blocks the shared worker for every account.
- * Output resets the clock, and so does a silent step still using CPU (rustc on a workspace's last crate).
+ * Output resets the clock, and so does a silent step still working: one still using CPU (rustc on a
+ * workspace's last crate), and one still moving CPU or disk I/O (a `chown -R` or `npm prune` over a
+ * large `node_modules` prints nothing at all and waits on the disk most of the time).
  */
 class StepWatchdog
 {
@@ -20,6 +22,9 @@ class StepWatchdog
 
     /** `du` over a large Docker store takes seconds, so not every poll. */
     private const DISK_CHECK_SECONDS = 15;
+
+    /** The work counter is cumulative and coarse (see $work), so 15s is plenty. */
+    private const WORK_CHECK_SECONDS = 15;
 
     private const POLL_MICROSECONDS = 100_000;
 
@@ -35,6 +40,11 @@ class StepWatchdog
     /** When the step last printed anything; what the message reports. */
     private float $lastPrintedAt;
 
+    /** The work counter at the previous sample; null until the first one. */
+    private ?int $lastWork = null;
+
+    private float $lastWorkCheckAt;
+
     private string $lastLine = '';
 
     private string $partial = '';
@@ -46,15 +56,22 @@ class StepWatchdog
      *                                   the step is working, not hung, and gets another window
      * @param  ?\Closure(): ?string  $diskFull  asked every DISK_CHECK_SECONDS; a
      *                                          reason stops the step, so a pull cannot fill the host
+     * @param  ?\Closure(): ?int  $work  asked every WORK_CHECK_SECONDS: one cumulative number that
+     *                                   only grows with what the step's container has used. A counter
+     *                                   that moved means the step is working, however little CPU it
+     *                                   happens to use at the instant the limit is reached; null when
+     *                                   it cannot be read
      */
     public function __construct(
         private readonly int $idleSeconds,
         private readonly string $label,
         private readonly ?\Closure $busy = null,
         private readonly ?\Closure $diskFull = null,
-        private readonly int $diskCheckSeconds = self::DISK_CHECK_SECONDS
+        private readonly int $diskCheckSeconds = self::DISK_CHECK_SECONDS,
+        private readonly ?\Closure $work = null,
+        private readonly int $workCheckSeconds = self::WORK_CHECK_SECONDS
     ) {
-        $this->lastOutputAt = $this->lastPrintedAt = $this->lastDiskCheckAt = microtime(true);
+        $this->lastOutputAt = $this->lastPrintedAt = $this->lastDiskCheckAt = $this->lastWorkCheckAt = microtime(true);
     }
 
     /**
@@ -86,6 +103,7 @@ class StepWatchdog
         while ($process->isRunning()) {
             $process->checkTimeout();
             $this->stopIfDiskFull($process);
+            $this->restartClockIfWorking();
             $silent = microtime(true) - $this->lastOutputAt;
             if ($this->idleSeconds > 0 && $silent >= $this->idleSeconds) {
                 if ($this->isBusy()) {
@@ -101,6 +119,35 @@ class StepWatchdog
         }
 
         return $process->wait();
+    }
+
+    /**
+     * A step that prints nothing and dips below the CPU the busy probe needs is not
+     * necessarily hung: `chown -R` and `npm prune` wait on the disk and read 0-10% while
+     * their container keeps moving data. The counter grows by whole CPU seconds and whole
+     * MiB of block I/O, so progress of any kind still moves it, and only a step that moved
+     * neither for a whole window loses its next window.
+     */
+    private function restartClockIfWorking(): void
+    {
+        if ($this->work === null || microtime(true) - $this->lastWorkCheckAt < $this->workCheckSeconds) {
+            return;
+        }
+        $this->lastWorkCheckAt = microtime(true);
+        try {
+            $work = ($this->work)();
+        } catch (\Throwable) {
+            // A counter that cannot be read says nothing either way: the limit holds as before.
+            return;
+        }
+        if (! is_int($work)) {
+            return;
+        }
+        $moved = $this->lastWork !== null && $work > $this->lastWork;
+        $this->lastWork = $work;
+        if ($moved) {
+            $this->lastOutputAt = microtime(true);
+        }
     }
 
     /**

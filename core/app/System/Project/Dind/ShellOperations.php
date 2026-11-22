@@ -57,6 +57,14 @@ final class ShellOperations
     private const CGROUP_CPU_SCRIPT = 'u() { echo "$(cut -d" " -f1 /proc/uptime) $(sed -n "s/^usage_usec //p" /sys/fs/cgroup/cpu.stat)"; }; '
         .'echo "$(u)"; sleep 2; echo "$(u)"';
 
+    /**
+     * Reads inside dind: what the whole cgroup has used so far, in CPU microseconds and in
+     * bytes of block I/O. Both only grow, so two readings tell work from silence; `sed` and
+     * `tr` are there wherever the scripts above run.
+     */
+    private const CGROUP_WORK_SCRIPT = 'echo "$(sed -n "s/^usage_usec //p" /sys/fs/cgroup/cpu.stat) '
+        .'$(for v in $(tr " " "\\n" < /sys/fs/cgroup/io.stat 2>/dev/null | sed -n "s/^[rw]bytes=//p"); do t=$((t + v)); done; echo $((t + 0)))"';
+
     /** Runs inside dind: TERM, then KILL, every process carrying the tag ($1) in its env. */
     private const KILL_TAGGED_SCRIPT = 'for sig in TERM KILL; do '
         .'for d in /proc/[0-9]*; do '
@@ -531,7 +539,13 @@ final class ShellOperations
      */
     private function stepWatchdog(array $tagged, string $tag, int $idle, string $label, ?\Closure $diskFull): StepWatchdog
     {
-        return new StepWatchdog(max(0, $idle), $label, fn (): bool => $this->stepIsBusy($tagged, $tag), $diskFull);
+        return new StepWatchdog(
+            max(0, $idle),
+            $label,
+            fn (): bool => $this->stepIsBusy($tagged, $tag),
+            $diskFull,
+            work: fn (): ?int => $this->stepWork($tagged)
+        );
     }
 
     /**
@@ -656,6 +670,40 @@ final class ShellOperations
         } catch (\Throwable) {
             return null;
         }
+    }
+
+    /**
+     * Work the step's container has done so far, as one number that only grows: whole CPU seconds
+     * plus whole MiB of block I/O. Coarse on purpose — a step that has been chowning or unlinking a
+     * tree moves it every few seconds, while a step that is really hung leaves it alone — and read
+     * from the account's cgroup, so a BuildKit step in a sibling cgroup counts too. Null when the
+     * step runs somewhere this cannot be read; the CPU probe then decides, as before.
+     *
+     * @param  list<string>  $cmd
+     */
+    public function stepWork(array $cmd): ?int
+    {
+        if (! $this->isDindExec($cmd) && ! RootAccountCompose::isRunRequest($cmd)) {
+            return null;
+        }
+        $system = $this->project->system();
+        try {
+            $reading = $system->exec($this->wrap(['sh', '-c', self::CGROUP_WORK_SCRIPT]), [], 30);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return self::cgroupWork($reading);
+    }
+
+    /** One growing number from "<CPU microseconds> <block I/O bytes>"; null when it cannot be read. */
+    public static function cgroupWork(string $reading): ?int
+    {
+        if (preg_match('/^\s*([0-9]+)\s+([0-9]+)\s*$/', $reading, $m) !== 1) {
+            return null;
+        }
+
+        return intdiv((int) $m[1], 1_000_000) + intdiv((int) $m[2], 1_048_576);
     }
 
     /** @return list<string> */
