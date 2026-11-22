@@ -436,15 +436,26 @@ class ProjectEnvironment
     {
         $required = $this->composeRequiredValues($contents, $overrides);
         $requiredUrls = array_filter($required, ComposePlaceholders::isRequiredOwnUrlKey(...), ARRAY_FILTER_USE_KEY);
+        $requiredEmails = array_filter($required, ComposePlaceholders::isRequiredEmailKey(...), ARRAY_FILTER_USE_KEY);
         $generated = array_diff_key($required, $requiredUrls);
         if ($requiredUrls !== []) {
             $contents = EnvFile::merge($contents ?? '', $requiredUrls);
         }
-        $announce = $this->dind->strategy()->secrets()->notYetAnnounced(array_map('strval', array_keys($generated)));
+        $announce = $this->dind->strategy()->secrets()->notYetAnnounced(
+            array_map('strval', array_keys(array_diff_key($generated, $requiredEmails)))
+        );
         if ($announce !== []) {
             $logger?->info(
                 'This project\'s compose file needs values nobody set. '
                 .'Generated them for this account, in '.EngineArtifacts::ENV_OVERRIDES.': '.implode(', ', $announce)
+            );
+        }
+        $announceEmails = $this->dind->strategy()->secrets()->notYetAnnounced(array_map('strval', array_keys($requiredEmails)));
+        if ($announceEmails !== []) {
+            $logger?->info(
+                'This project needs an e-mail address nobody set. Generated one for this account, in '
+                .EngineArtifacts::ENV_OVERRIDES.': '.implode(', ', $announceEmails)
+                .' (set it as a project env var to use your own)'
             );
         }
         if ($requiredUrls !== []) {

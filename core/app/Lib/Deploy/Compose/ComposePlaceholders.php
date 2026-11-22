@@ -75,6 +75,16 @@ class ComposePlaceholders
      */
     private const REQUIRED_OWN_URL_PATTERN = '/(^|_)(BASE_URL|PUBLIC_URL|APP_URL|SITE_URL|EXTERNAL_URL|ORIGIN)$/i';
 
+    /**
+     * A required variable naming an e-mail address the app seeds its administrator (or contact) with
+     * (`${TEMPS_ADMIN_EMAIL:?}`). Suffix only, so `ADMIN_EMAIL`, `SUPPORT_EMAIL` and `IN_USER_EMAIL` count
+     * while a sender (`MAIL_FROM`) does not.
+     */
+    private const REQUIRED_EMAIL_KEY_PATTERN = '/(^|_)E_?MAIL(_ADDRESS)?$/i';
+
+    /** The domain an invented address falls back to when the account has no usable hostname, as a recipe's do. */
+    private const EMAIL_HOST_FALLBACK = 'example.com';
+
     private const LOCAL_URL_PATTERN = '#^https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|host\.docker\.internal)(:\d+)?(/[^\s?\#]*)?$#i';
 
     /**
@@ -137,6 +147,7 @@ class ComposePlaceholders
      *   compose: array<string, mixed>,
      *   secrets: list<string>,
      *   urls: list<string>,
+     *   emails: list<string>,
      *   published: list<string>,
      * } the rewritten compose plus the env names touched, for the deploy log
      */
@@ -144,11 +155,11 @@ class ComposePlaceholders
     {
         $services = $compose['services'] ?? null;
         if (! is_array($services) || $services === []) {
-            return ['compose' => $compose, 'secrets' => [], 'urls' => [], 'published' => []];
+            return ['compose' => $compose, 'secrets' => [], 'urls' => [], 'emails' => [], 'published' => []];
         }
 
         $publicUrl = self::normalisedPublicUrl($publicUrl);
-        [$required, $generated, $requiredUrls] = self::requiredVariables($compose, $seed, $accountEnv, $publicUrl);
+        [$required, $generated, $requiredUrls, $requiredEmails] = self::requiredVariables($compose, $seed, $accountEnv, $publicUrl);
         if ($required !== []) {
             $compose = self::withRequiredVariables($compose, $required);
             $services = $compose['services'];
@@ -157,6 +168,7 @@ class ComposePlaceholders
         $touched = [
             'secrets' => array_fill_keys($generated, true),
             'urls' => array_fill_keys($requiredUrls, true),
+            'emails' => array_fill_keys($requiredEmails, true),
             'published' => [],
         ];
         [$services, $touched] = self::withFilledEnvironments($services, $touched, $seed, $publicUrl, $accountEnv);
@@ -170,15 +182,16 @@ class ComposePlaceholders
             'compose' => $compose,
             'secrets' => array_keys($touched['secrets']),
             'urls' => array_keys($touched['urls']),
+            'emails' => array_keys($touched['emails']),
             'published' => array_keys($touched['published']),
         ];
     }
 
     /**
      * @param  array<array-key, mixed>  $services
-     * @param  array{secrets: array<string, true>, urls: array<string, true>, published: array<string, true>}  $touched
+     * @param  array{secrets: array<string, true>, urls: array<string, true>, emails: array<string, true>, published: array<string, true>}  $touched
      * @param  array<string, string>  $accountEnv
-     * @return array{0: array<array-key, mixed>, 1: array{secrets: array<string, true>, urls: array<string, true>, published: array<string, true>}}
+     * @return array{0: array<array-key, mixed>, 1: array{secrets: array<string, true>, urls: array<string, true>, emails: array<string, true>, published: array<string, true>}}
      */
     private static function withFilledEnvironments(array $services, array $touched, string $seed, ?string $publicUrl, array $accountEnv): array
     {
@@ -339,6 +352,30 @@ class ComposePlaceholders
     public static function isRequiredOwnUrlKey(string $key): bool
     {
         return ! self::isSecretKey($key) && preg_match(self::REQUIRED_OWN_URL_PATTERN, $key) === 1;
+    }
+
+    /**
+     * A required variable naming an e-mail address. Nothing else supplies one: the repository's own
+     * `.env.example` leaves it blank, and Compose refuses to interpolate `${NAME:?}` without a value.
+     */
+    public static function isRequiredEmailKey(string $key): bool
+    {
+        return ! self::isSecretKey($key) && preg_match(self::REQUIRED_EMAIL_KEY_PATTERN, $key) === 1;
+    }
+
+    /**
+     * `admin-<8 hex>@<the account's host>`, the shape a recipe's generated credentials use. Derived from the
+     * seed so a redeploy keeps the same login; the project's own env var of that name still wins.
+     */
+    public static function requiredEmailAddress(string $name, string $seed, ?string $publicUrl = null): string
+    {
+        $host = strtolower((string) parse_url((string) self::normalisedPublicUrl($publicUrl), PHP_URL_HOST));
+        // An IP literal cannot be a mail domain, and neither can `localhost` or nothing at all.
+        if (preg_match('/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}$/', $host) !== 1) {
+            $host = self::EMAIL_HOST_FALLBACK;
+        }
+
+        return 'admin-'.substr(hash_hmac('sha256', 'compose-required-email:'.$name, $seed), 0, 8).'@'.$host;
     }
 
     public static function isSecretKey(string $key): bool
@@ -534,11 +571,11 @@ class ComposePlaceholders
      *
      * @param  array<string, mixed>  $compose
      * @param  array<string, string>  $accountEnv
-     * @return array{0: array<string, string>, 1: list<string>, 2: list<string>} name => value, the names generated, the names given the public URL
+     * @return array{0: array<string, string>, 1: list<string>, 2: list<string>, 3: list<string>} name => value, the names generated, the names given the public URL, the names given a generated address
      */
     private static function requiredVariables(array $compose, string $seed, array $accountEnv, ?string $publicUrl = null): array
     {
-        [$names, $urls] = self::requiredReferences($compose, $publicUrl);
+        [$names, $urls, $emails] = self::requiredReferences($compose, $publicUrl);
 
         [$values, $generated] = self::requiredSecretValues($names, $seed, $accountEnv);
         $filledUrls = [];
@@ -550,8 +587,17 @@ class ComposePlaceholders
                 $filledUrls[] = $name;
             }
         }
+        $filledEmails = [];
+        foreach (array_keys($emails) as $name) {
+            $name = (string) $name;
+            $own = (string) ($accountEnv[$name] ?? '');
+            $values[$name] = $own !== '' ? self::composeLiteral($own) : self::requiredEmailAddress($name, $seed, $publicUrl);
+            if ($own === '') {
+                $filledEmails[] = $name;
+            }
+        }
 
-        return [$values, $generated, $filledUrls];
+        return [$values, $generated, $filledUrls, $filledEmails];
     }
 
     /**
@@ -559,14 +605,15 @@ class ComposePlaceholders
      * longest length any reference asks for, so every reference agrees.
      *
      * @param  array<string, mixed>  $compose
-     * @return array{0: array<string, array{0: int, 1: int}>, 1: array<string, true>}
+     * @return array{0: array<string, array{0: int, 1: int}>, 1: array<string, true>, 2: array<string, true>}
      */
     private static function requiredReferences(array $compose, ?string $publicUrl): array
     {
         $names = [];
         $urls = [];
         $paths = self::pathVariables($compose);
-        self::walkStrings($compose, static function (string $key, string $value) use (&$names, &$urls, $publicUrl, $paths): string {
+        $emails = [];
+        self::walkStrings($compose, static function (string $key, string $value) use (&$names, &$urls, &$emails, $publicUrl, $paths): string {
             preg_match_all(self::REFERENCE_PATTERN, $value, $refs, PREG_SET_ORDER);
             foreach ($refs as $ref) {
                 $name = $ref[1] ?? '';
@@ -576,6 +623,11 @@ class ComposePlaceholders
                 }
                 if ($publicUrl !== null && self::isRequiredOwnUrlKey($name)) {
                     $urls[$name] = true;
+
+                    continue;
+                }
+                if (self::isRequiredEmailKey($name)) {
+                    $emails[$name] = true;
 
                     continue;
                 }
@@ -590,7 +642,7 @@ class ComposePlaceholders
             return $value;
         });
 
-        return [$names, $urls];
+        return [$names, $urls, $emails];
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Deploy;
 
+use Tests\Support\TestNetwork;
 use App\Lib\Deploy\Compose\ComposePlaceholders;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -430,6 +431,74 @@ YAML);
             $compose['services']['api']['environment']['EGMA_BASE_URL'],
             ComposePlaceholders::fill($compose, 'seed')['compose']['services']['api']['environment']['EGMA_BASE_URL']
         );
+    }
+
+    /**
+     * Temps seeds its first administrator from `${TEMPS_ADMIN_EMAIL:?}` and its `.env.example` leaves the
+     * address blank, so Compose aborts before a container exists. An address is ours to invent: it names a
+     * login, not a backing service.
+     */
+    public function test_a_required_email_gets_a_generated_address_at_the_accounts_host(): void
+    {
+        $compose = ['services' => ['temps' => ['environment' => [
+            'TEMPS_ADMIN_EMAIL' => '${TEMPS_ADMIN_EMAIL:?TEMPS_ADMIN_EMAIL must be set to the initial administrator email}',
+            'CONTACT' => '${SUPPORT_EMAIL:?set a support address}',
+            'MAIL_FROM' => '${MAIL_FROM:?set the sender}',
+        ]]]];
+
+        $result = ComposePlaceholders::fill($compose, 'seed', 'https://temps.example.test/');
+        $env = $result['compose']['services']['temps']['environment'];
+
+        $this->assertMatchesRegularExpression('/^admin-[0-9a-f]{8}@temps\.example\.test$/', $env['TEMPS_ADMIN_EMAIL']);
+        $this->assertStringEndsWith('@temps.example.test', $env['CONTACT']);
+        $this->assertNotSame($env['TEMPS_ADMIN_EMAIL'], $env['CONTACT']);
+        // A sender address is the project's own choice, not ours.
+        $this->assertSame('${MAIL_FROM:?set the sender}', $env['MAIL_FROM']);
+        $this->assertSame(['TEMPS_ADMIN_EMAIL', 'SUPPORT_EMAIL'], $result['emails']);
+        $this->assertNotContains('TEMPS_ADMIN_EMAIL', $result['secrets']);
+        $this->assertSame([], $result['urls']);
+    }
+
+    public function test_a_generated_email_is_stable_and_the_accounts_own_wins(): void
+    {
+        $compose = ['services' => ['app' => ['environment' => [
+            'ADMIN_EMAIL' => '${ADMIN_EMAIL:?set the admin address}',
+        ]]]];
+
+        $first = ComposePlaceholders::fill($compose, 'seed', 'https://app.example.test')['compose'];
+        $again = ComposePlaceholders::fill($compose, 'seed', 'https://app.example.test')['compose'];
+        $other = ComposePlaceholders::fill($compose, 'another-account', 'https://app.example.test')['compose'];
+
+        $this->assertSame(
+            $first['services']['app']['environment']['ADMIN_EMAIL'],
+            $again['services']['app']['environment']['ADMIN_EMAIL']
+        );
+        $this->assertNotSame(
+            $first['services']['app']['environment']['ADMIN_EMAIL'],
+            $other['services']['app']['environment']['ADMIN_EMAIL']
+        );
+
+        $own = ComposePlaceholders::fill($compose, 'seed', 'https://app.example.test', ['ADMIN_EMAIL' => 'ops@mine.test']);
+        $this->assertSame('ops@mine.test', $own['compose']['services']['app']['environment']['ADMIN_EMAIL']);
+        $this->assertSame([], $own['emails']);
+
+        // An IP-only host cannot be a mail domain: the address falls back, as a recipe's does.
+        foreach (['http://'.TestNetwork::DOCUMENTATION_1, 'http://localhost', ''] as $url) {
+            $fallback = ComposePlaceholders::fill($compose, 'seed', $url);
+            $address = $fallback['compose']['services']['app']['environment']['ADMIN_EMAIL'];
+            $this->assertMatchesRegularExpression('/^admin-[0-9a-f]{8}@example\.com$/', $address, $url);
+        }
+    }
+
+    public function test_which_required_names_count_as_an_email(): void
+    {
+        foreach (['ADMIN_EMAIL', 'TEMPS_ADMIN_EMAIL', 'PEERTUBE_ADMIN_EMAIL', 'IN_USER_EMAIL', 'SUPPORT_EMAIL', 'ROOT_EMAIL_ADDRESS', 'EMAIL'] as $name) {
+            $this->assertTrue(ComposePlaceholders::isRequiredEmailKey($name), $name);
+        }
+
+        foreach (['MAIL_FROM', 'SMTP_HOST', 'EMAIL_VERIFIED', 'DB_USER', 'ADMIN_PASSWORD'] as $name) {
+            $this->assertFalse(ComposePlaceholders::isRequiredEmailKey($name), $name);
+        }
     }
 
     /**

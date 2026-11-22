@@ -34,6 +34,7 @@ class ComposePlaceholdersEnvironmentFormsTest extends TestCase
             ]],
             'secrets' => ['APP_SECRET', 'DB_PASSWORD'],
             'urls' => [],
+            'emails' => [],
             'published' => [],
         ], ComposePlaceholders::fill($compose, 'seed', null, []));
     }

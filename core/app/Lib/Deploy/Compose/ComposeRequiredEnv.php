@@ -29,14 +29,17 @@ final class ComposeRequiredEnv
      */
     public static function missing(array $files, array $env, string $seed, string|\Closure|null $publicUrl = null): array
     {
-        [$needed, $base64, $urls] = self::neededNames($files, $env);
+        [$needed, $base64, $urls, $emails] = self::neededNames($files, $env);
 
         $out = [];
-        $publicUrl = $urls !== [] && $publicUrl instanceof \Closure ? $publicUrl() : $publicUrl;
+        $publicUrl = ($urls !== [] || $emails !== []) && $publicUrl instanceof \Closure ? $publicUrl() : $publicUrl;
         if (is_string($publicUrl) && $publicUrl !== '') {
             foreach (array_keys($urls) as $name) {
                 $out[(string) $name] = $publicUrl;
             }
+        }
+        foreach (array_keys($emails) as $name) {
+            $out[(string) $name] = ComposePlaceholders::requiredEmailAddress((string) $name, $seed, is_string($publicUrl) ? $publicUrl : null);
         }
 
         return self::withGeneratedValues($out, $needed, $base64, $env, $seed);
@@ -45,17 +48,23 @@ final class ComposeRequiredEnv
     /**
      * @param  list<array{dir: string, yaml: string}>  $files
      * @param  array<string, string>  $env
-     * @return array{0: array<string, int|false>, 1: array<string, int>, 2: array<string, true>}
+     * @return array{0: array<string, int|false>, 1: array<string, int>, 2: array<string, true>, 3: array<string, true>}
      */
     private static function neededNames(array $files, array $env): array
     {
         $needed = [];
         $base64 = [];
         $urls = [];
+        $emails = [];
         foreach ($files as $file) {
             foreach (self::requiredOwnUrlNames($file['yaml']) as $name => $_) {
                 if (trim((string) ($env[$name] ?? '')) === '') {
                     $urls[$name] = true;
+                }
+            }
+            foreach (self::requiredEmailNames($file['yaml']) as $name => $_) {
+                if (trim((string) ($env[$name] ?? '')) === '') {
+                    $emails[$name] = true;
                 }
             }
             foreach (self::requiredSecretNames($file['yaml']) as $name => [$length, $bytes]) {
@@ -70,7 +79,7 @@ final class ComposeRequiredEnv
             }
         }
 
-        return [$needed, $base64, $urls];
+        return [$needed, $base64, $urls, $emails];
     }
 
     /**
@@ -194,6 +203,25 @@ final class ComposeRequiredEnv
         $names = [];
         foreach ($m as $ref) {
             if (ComposePlaceholders::isRequiredOwnUrlKey($ref[1])) {
+                $names[$ref[1]] = true;
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * Required variables naming an e-mail address (`${TEMPS_ADMIN_EMAIL:?}`), which nothing supplies: the
+     * repository leaves it blank in `.env.example`.
+     *
+     * @return array<string, true>
+     */
+    private static function requiredEmailNames(string $yaml): array
+    {
+        preg_match_all(self::REQUIRED_REFERENCE, $yaml, $m, PREG_SET_ORDER);
+        $names = [];
+        foreach ($m as $ref) {
+            if (ComposePlaceholders::isRequiredEmailKey($ref[1])) {
                 $names[$ref[1]] = true;
             }
         }

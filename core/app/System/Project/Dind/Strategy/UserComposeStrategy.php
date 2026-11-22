@@ -846,6 +846,12 @@ class UserComposeStrategy
                 'Pointed the application address at its public URL: '.implode(', ', $result['urls'])
             );
         }
+        if ($result['emails'] !== []) {
+            $logger?->info(
+                'This project needs an e-mail address nobody set. Generated one for this account: '
+                .implode(', ', $result['emails']).' (set it as a project env var to use your own)'
+            );
+        }
 
         return $result['compose'];
     }

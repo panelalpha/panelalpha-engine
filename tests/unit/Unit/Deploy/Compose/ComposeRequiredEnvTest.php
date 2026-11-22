@@ -125,6 +125,33 @@ YAML;
         $this->assertSame([], ComposeRequiredEnv::missing($files, [], self::SEED));
     }
 
+    /** Temps' `${TEMPS_ADMIN_EMAIL:?}` has no `.env` line to read, so `.env.panelalpha` gets the address. */
+    public function test_a_required_email_is_written_as_an_address_at_the_accounts_host(): void
+    {
+        $yaml = <<<'YAML'
+services:
+  temps:
+    image: gotempsh/temps:latest
+    env_file:
+      - .env
+    environment:
+      TEMPS_ADMIN_EMAIL: ${TEMPS_ADMIN_EMAIL:?TEMPS_ADMIN_EMAIL must be set to the initial administrator email}
+YAML;
+        $files = [['dir' => '', 'yaml' => $yaml]];
+
+        $missing = ComposeRequiredEnv::missing($files, [], self::SEED, static fn (): string => 'https://temps.example.test');
+
+        $this->assertSame(['TEMPS_ADMIN_EMAIL'], array_keys($missing));
+        $this->assertMatchesRegularExpression('/^admin-[0-9a-f]{8}@temps\.example\.test$/', $missing['TEMPS_ADMIN_EMAIL']);
+        $this->assertSame(
+            ComposePlaceholders::requiredEmailAddress('TEMPS_ADMIN_EMAIL', self::SEED, 'https://temps.example.test'),
+            $missing['TEMPS_ADMIN_EMAIL']
+        );
+        // Nothing to invent when the project already sets it, and no host still yields an address.
+        $this->assertSame([], ComposeRequiredEnv::missing($files, ['TEMPS_ADMIN_EMAIL' => 'ops@mine.test'], self::SEED, 'https://temps.example.test'));
+        $this->assertStringEndsWith('@example.com', ComposeRequiredEnv::missing($files, [], self::SEED)['TEMPS_ADMIN_EMAIL']);
+    }
+
     public function test_a_value_already_set_is_left_alone(): void
     {
         $files = [['dir' => 'docker/compose', 'yaml' => self::OTS_SIMPLE]];
