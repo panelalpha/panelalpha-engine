@@ -2,6 +2,7 @@
 
 namespace App\Lib\Deploy\Compose;
 
+use App\Lib\Deploy\Port\EnvVarDefault;
 use App\Lib\Deploy\Port\PortMapping;
 
 /**
@@ -12,6 +13,12 @@ final class HostIngress
 {
     /** Last image path segment of a proxy the engine's routing replaces. */
     private const PROXY_IMAGES = ['traefik', 'caddy-docker-proxy'];
+
+    /**
+     * Identity-aware proxies: a front door that also logs users in. Dropped like the others, but the deploy
+     * says the login it added is gone, so nobody takes the app for protected.
+     */
+    private const AUTH_PROXY_IMAGES = ['pomerium'];
 
     /** Owner-qualified, since a bare `nginx-proxy` may be the app's own nginx. */
     private const PROXY_REPOSITORIES = ['jwilder/nginx-proxy', 'nginxproxy/nginx-proxy'];
@@ -64,7 +71,7 @@ final class HostIngress
         $dropped = [];
         foreach ($proxies as $name => $image) {
             unset($services[$name]);
-            $dropped[] = "Dropped service {$name} ({$image}): the engine's proxy routes traffic to this app";
+            $dropped[] = "Dropped service {$name} ({$image}): ".self::dropReason($image);
         }
         $pathRouted = $proxies === [] ? [] : self::pathRoutedServices($services);
         if ($pathRouted !== []) {
@@ -113,6 +120,19 @@ final class HostIngress
         }
 
         return count($proxies) < count($services) ? $proxies : [];
+    }
+
+    /**
+     * Why a proxy service is not deployed: the engine's proxy takes its place, but not its login.
+     */
+    public static function dropReason(string $image): string
+    {
+        $reason = "the engine's proxy routes traffic to this app";
+        if (self::isAuthProxyImage($image)) {
+            $reason .= '; the login this proxy put in front of the app is not deployed, so the app answers without it';
+        }
+
+        return $reason;
     }
 
     /**
@@ -199,10 +219,13 @@ final class HostIngress
         return $names;
     }
 
-    /** Digest and tag off: `docker.io/library/traefik:v3.1@sha256:…` -> `docker.io/library/traefik`. */
+    /**
+     * Digest and tag off: `docker.io/library/traefik:v3.1@sha256:…` -> `docker.io/library/traefik`. A
+     * `${VAR:-image}` gives its default first, as Compose would with VAR unset (camelAI's Pomerium overlay).
+     */
     private static function repositoryOf(string $image): string
     {
-        return strtolower((string) preg_replace(['/@.*$/', '#:[^/]*$#'], '', trim($image)));
+        return strtolower((string) preg_replace(['/@.*$/', '#:[^/]*$#'], '', trim(EnvVarDefault::resolve($image))));
     }
 
     private static function isProxyImage(string $image): bool
@@ -210,7 +233,7 @@ final class HostIngress
         $repository = self::repositoryOf($image);
         $segments = explode('/', $repository);
 
-        if (in_array(end($segments), self::PROXY_IMAGES, true)) {
+        if (in_array(end($segments), self::PROXY_IMAGES, true) || self::isAuthProxyImage($image)) {
             return true;
         }
         foreach (self::PROXY_REPOSITORIES as $proxy) {
@@ -220,6 +243,13 @@ final class HostIngress
         }
 
         return false;
+    }
+
+    private static function isAuthProxyImage(string $image): bool
+    {
+        $segments = explode('/', self::repositoryOf($image));
+
+        return in_array(end($segments), self::AUTH_PROXY_IMAGES, true);
     }
 
     /**

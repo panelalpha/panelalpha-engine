@@ -586,6 +586,39 @@ class RuntimeSidecarsTest extends TestCase
         $this->assertArrayNotHasKey('depends_on', $result['services']['redis']);
     }
 
+    /**
+     * camelAI's `docker-compose.selfhost.pomerium.yml`: the overlay's login front door, configured by files
+     * `selfhost:init` writes on the operator's host. Adopted as a backing service it pulled, never got
+     * `/pomerium/config.yaml`, and kept the app down after a full build.
+     */
+    public function test_a_self_hosting_overlays_pomerium_is_not_adopted_as_a_backing_service(): void
+    {
+        $result = $this->extract(<<<'YAML'
+        services:
+          app:
+            depends_on:
+              pomerium:
+                condition: service_healthy
+          pomerium:
+            image: ${SELFHOST_POMERIUM_IMAGE:-pomerium/pomerium@sha256:aae6010af6ba4c864bbd3f748cf37843a140b1ddef74d7d2ac1aa87660f8da1f}
+            network_mode: host
+            environment:
+              AUTHENTICATE_SERVICE_URL: ${POMERIUM_AUTHENTICATE_URL:?Set POMERIUM_AUTHENTICATE_URL}
+              IDP_CLIENT_ID: ${POMERIUM_IDP_CLIENT_ID:?Set POMERIUM_IDP_CLIENT_ID}
+              COOKIE_SECRET_FILE: /pomerium/secrets/cookie-secret
+            volumes:
+              - ./.selfhost/pomerium:/pomerium:ro
+              - pomerium-data:/data
+        volumes:
+          pomerium-data:
+        YAML);
+
+        $this->assertSame([], $result['services']);
+        $this->assertCount(1, $result['dropped_proxies']);
+        $this->assertStringStartsWith('pomerium (', $result['dropped_proxies'][0]);
+        $this->assertArrayNotHasKey('pomerium-data', $result['volumes']);
+    }
+
     /** A Traefik routing the stack's own paths from a file provider is part of the app, as on the compose strategy. */
     public function test_a_traefik_that_routes_the_stacks_own_paths_is_kept(): void
     {

@@ -9,6 +9,7 @@ use App\Lib\Deploy\Compose\ComposeHarden;
 use App\Lib\Deploy\Compose\ComposeYaml;
 use App\Lib\Deploy\Compose\DeployCompose;
 use App\Lib\Deploy\Compose\GeneratedCompose;
+use App\Lib\Deploy\Compose\HostIngress;
 use App\Lib\Deploy\Compose\MovedImages;
 use App\Lib\Deploy\Compose\RuntimeSidecars as ComposeSidecars;
 use App\Lib\Deploy\Compose\ServiceDependencies;
@@ -303,7 +304,9 @@ class RuntimeSidecars
     private function logDroppedProxies(array $extracted): void
     {
         foreach ($extracted['dropped_proxies'] ?? [] as $proxy) {
-            $this->dind->shell()->logger()?->info("Dropped service {$proxy}: the engine's proxy routes traffic to this app");
+            // `name (image)`, as ComposeSidecars lists it.
+            $image = preg_match('/\(([^()]*)\)$/', $proxy, $m) === 1 ? $m[1] : '';
+            $this->dind->shell()->logger()?->info("Dropped service {$proxy}: ".HostIngress::dropReason($image));
         }
     }
 

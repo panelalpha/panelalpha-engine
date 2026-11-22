@@ -3,6 +3,7 @@
 namespace Tests\Unit\Deploy\Compose;
 
 use App\Lib\Deploy\Compose\ComposeHarden;
+use App\Lib\Deploy\Compose\HostIngress;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\HostIngressFixtures;
 
@@ -54,6 +55,37 @@ final class HostIngressTest extends TestCase
         $this->assertSame(['db'], $services['web']['depends_on']);
         $this->assertArrayNotHasKey('depends_on', $services['worker']);
         $this->assertCount(3, $result['dropped']);
+    }
+
+    /** Pomerium is dropped like Traefik, and the log says the login it added went with it. */
+    public function test_an_identity_aware_proxy_is_dropped_and_its_login_is_named_as_gone(): void
+    {
+        $result = ComposeHarden::withoutHostIngress([
+            'services' => [
+                'pomerium' => ['image' => 'pomerium/pomerium:v0.30.0'],
+                'web' => ['build' => '.', 'depends_on' => ['pomerium']],
+            ],
+        ]);
+
+        $this->assertSame(['web'], array_keys($result['compose']['services']));
+        $this->assertArrayNotHasKey('depends_on', $result['compose']['services']['web']);
+        $this->assertCount(1, $result['dropped']);
+        $this->assertStringContainsString('Dropped service pomerium (pomerium/pomerium:v0.30.0)', $result['dropped'][0]);
+        $this->assertStringContainsString('is not deployed, so the app answers without it', $result['dropped'][0]);
+    }
+
+    public function test_a_plain_proxy_drop_does_not_mention_a_login(): void
+    {
+        $this->assertStringNotContainsString('login', HostIngress::dropReason('traefik:v3.1'));
+        $this->assertStringContainsString('login', HostIngress::dropReason('ghcr.io/acme/pomerium@sha256:abc'));
+    }
+
+    /** An image behind `${VAR:-default}` is recognised by its default, with or without a digest. */
+    public function test_a_proxy_image_given_as_a_variable_default_is_recognised(): void
+    {
+        $this->assertTrue(HostIngress::isIngressProxy(['image' => '${SELFHOST_POMERIUM_IMAGE:-pomerium/pomerium:v0.30.0}']));
+        $this->assertTrue(HostIngress::isIngressProxy(['image' => '${TRAEFIK_IMAGE:-traefik:v3.1}']));
+        $this->assertFalse(HostIngress::isIngressProxy(['image' => '${APP_IMAGE:?Set APP_IMAGE}']));
     }
 
     public function test_a_list_form_routing_label_becomes_expose(): void
