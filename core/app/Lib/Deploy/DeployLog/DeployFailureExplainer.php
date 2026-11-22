@@ -5,6 +5,7 @@ namespace App\Lib\Deploy\DeployLog;
 use App\Lib\Deploy\CacheManager\BuiltImage;
 use App\Lib\Deploy\Compose\ComposeProjectName;
 use App\Lib\Deploy\Dind\RegistryAuth;
+use App\Lib\Deploy\Platform\Runtime\GoRuntime;
 use App\Lib\Findings\Finding;
 use App\Lib\Findings\FindingException;
 use App\Support\DockerHubLogin;
@@ -788,6 +789,27 @@ class DeployFailureExplainer
     }
 
     /**
+     * A project that deploys its own Dockerfile builds Go on that file's base image, not on one the engine picks:
+     * github.com/VaalaCat/frp-panel builds `FROM golang:1.22-alpine` for a `go.mod` saying `go 1.24.0`, and
+     * github.com/carverauto/serviceradar's `docker/compose/Dockerfile.log-collector` builds `FROM golang:1.25-alpine` for
+     * `go 1.26.3`. The official images set `GOTOOLCHAIN=local`, so the older Go refuses instead of fetching the toolchain
+     * `go.mod` asks for, and the fix is that `FROM` line. Only the engine's own Go build chooses the image
+     * ({@see GoRuntime}), and there the sentence stays as it was.
+     */
+    private static function goToolchainMessage(string $required, string $built, string $output): string
+    {
+        $sentence = "This project needs Go {$required}, but it was built with Go {$built}.";
+
+        if (preg_match('/^(?:#\d+ )?(\S*(?:[Dd]ockerfile|[Cc]ontainerfile)\S*):\d+\s*$/m', $output, $file) !== 1) {
+            return $sentence;
+        }
+
+        return $sentence." The Go version comes from the base image in the repository's ".basename($file[1])
+            .": change its `FROM golang:` line to one that ships Go {$required} or newer, then deploy again. "
+            .'The official Go images set GOTOOLCHAIN=local, so they never download a newer toolchain themselves.';
+    }
+
+    /**
      * Toolchains older than the project declares, or missing a tool: `javac`'s own line is matched, not the plugin goal relaying
      * it, and a missing tool is named, as "does not compile: `quote`" would send the reader to their own code.
      *
@@ -798,7 +820,7 @@ class DeployFailureExplainer
         return [
             'go-toolchain-too-old' => [
                 '/go\.mod requires go >= ([0-9.]+).*?running go ([0-9.]+)/is',
-                static fn (array $m): string => "This project needs Go {$m[1]}, but it was built with Go {$m[2]}.",
+                static fn (array $m, string $output = ''): string => self::goToolchainMessage($m[1], $m[2], $output),
             ],
 
             'java-release-too-new' => [

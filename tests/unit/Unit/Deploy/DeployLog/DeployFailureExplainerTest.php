@@ -13,7 +13,7 @@ class DeployFailureExplainerTest extends TestCase
     private const BUILDKIT_GIT_WARNING = 'WARNING: current commit information was not captured by the build: '
         . 'git was not found in the system: exec: "git": executable file not found in $PATH';
 
-    /** The failure that made github.com/henrygd/beszel fail. */
+    /** The failure that made github.com/henrygd/beszel fail: the engine chose this build image, so there is no FROM line to point at. */
     public function test_explains_a_too_old_go_toolchain(): void
     {
         $output = <<<'OUT'
@@ -25,6 +25,77 @@ OUT;
 
         $this->assertSame(
             'This project needs Go 1.26.6, but it was built with Go 1.24.13.',
+            DeployFailureExplainer::explain($output)
+        );
+    }
+
+    /**
+     * github.com/VaalaCat/frp-panel deploys Dockerfile.standalone, which builds `FROM golang:1.22-alpine` for a
+     * `go.mod` saying `go 1.24.0`. The engine never picked that Go: the repository's FROM line did, so the sentence
+     * has to point there.
+     */
+    public function test_names_the_repository_dockerfile_a_dockerfile_deploy_built_go_with(): void
+    {
+        $output = <<<'OUT'
+#19 [builder 5/9] RUN CGO_ENABLED=0 go mod download
+#19 0.175 go: go.mod requires go >= 1.24.0 (running go 1.22.12; GOTOOLCHAIN=local)
+#19 ERROR: process "/bin/sh -c CGO_ENABLED=0 go mod download" did not complete successfully: exit code: 1
+
+#17 [frontend  5/21] RUN corepack enable && corepack prepare pnpm@latest-9 --activate && pnpm install
+#17 CANCELED
+------
+ > [builder 5/9] RUN CGO_ENABLED=0 go mod download:
+0.175 go: go.mod requires go >= 1.24.0 (running go 1.22.12; GOTOOLCHAIN=local)
+------
+Dockerfile.standalone:36
+--------------------
+  34 |     COPY go.mod go.sum ./
+  35 |     # RUN CGO_ENABLED=0 GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct go mod download
+  36 | >>> RUN CGO_ENABLED=0 go mod download
+  37 |     COPY . .
+--------------------
+ERROR: failed to build: failed to solve: process "/bin/sh -c CGO_ENABLED=0 go mod download" did not complete successfully: exit code: 1
+OUT;
+
+        $this->assertSame(
+            'This project needs Go 1.24.0, but it was built with Go 1.22.12. The Go version comes from the base image '
+                ."in the repository's Dockerfile.standalone: change its `FROM golang:` line to one that ships Go 1.24.0 "
+                .'or newer, then deploy again. The official Go images set GOTOOLCHAIN=local, so they never download a '
+                .'newer toolchain themselves.',
+            DeployFailureExplainer::explain($output)
+        );
+    }
+
+    /**
+     * github.com/carverauto/serviceradar's compose build fails in `docker/compose/Dockerfile.log-collector`, whose
+     * wait-for-port helper stage builds `FROM golang:1.25-alpine` for a `go.mod` saying `go 1.26.3`.
+     */
+    public function test_names_the_repository_dockerfile_a_compose_build_built_go_with(): void
+    {
+        $output = <<<'OUT'
+#14 [waitforport-builder 5/7] RUN go mod download
+#14 0.414 go: go.mod requires go >= 1.26.3 (running go 1.25.14; GOTOOLCHAIN=local)
+#14 ERROR: process "/bin/sh -c go mod download" did not complete successfully: exit code: 1
+
+#15 [builder  2/17] WORKDIR /usr/src
+#15 CANCELED
+------
+ > [waitforport-builder 5/7] RUN go mod download:
+0.414 go: go.mod requires go >= 1.26.3 (running go 1.25.14; GOTOOLCHAIN=local)
+------
+Dockerfile.log-collector:23
+--------------------
+  22 |     COPY go.mod go.sum ./
+  23 | >>> RUN go mod download
+--------------------
+ERROR: failed to build: failed to solve: process "/bin/sh -c go mod download" did not complete successfully: exit code: 1
+OUT;
+
+        $this->assertSame(
+            'This project needs Go 1.26.3, but it was built with Go 1.25.14. The Go version comes from the base image '
+                ."in the repository's Dockerfile.log-collector: change its `FROM golang:` line to one that ships Go "
+                .'1.26.3 or newer, then deploy again. The official Go images set GOTOOLCHAIN=local, so they never download '
+                .'a newer toolchain themselves.',
             DeployFailureExplainer::explain($output)
         );
     }

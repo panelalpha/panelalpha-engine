@@ -23,7 +23,7 @@ Come back here when you want to look up the sentence yourself. If none of the ro
 |---|---|---|
 | This project needs PHP x, but it was built with PHP y | Your `composer.json` asks for a PHP version the engine did not pick. | Check what version your project really needs and make `composer.json` say so clearly. |
 | This project needs Node … | Your `engines.node` does not match the Node version used. | Same idea: set `engines.node` or add a `.nvmrc`. |
-| This project needs Go x, but it was built with Go y | Your `go.mod` asks for a different Go version. | Align `go.mod` with a version the engine offers. |
+| This project needs Go x, but it was built with Go y | Your `go.mod` asks for a newer Go than the build used. In a Dockerfile or compose deploy the build's Go comes from your own Dockerfile's `FROM golang:` line, not from the engine. | Raise that `FROM golang:` line to a Go release that satisfies `go.mod`, then deploy again: the official Go images set `GOTOOLCHAIN=local`, so they never fetch a newer toolchain themselves. The engine's own generated Go build takes the version from the `go` directive, so there keep `go.mod` at a version the engine offers. |
 | This project needs the PHP extension … | Your application needs a PHP extension the engine did not install. | Ask your assistant. If the extension is a common one, this is worth reporting as a bug. |
 | This project has to be compiled for Java … | The project asks for a newer Java than the image the engine builds with. | Lower the Java release in the project, or report it if that release is the one you have to use. |
 
