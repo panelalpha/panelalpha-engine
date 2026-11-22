@@ -182,6 +182,9 @@ final class EnvExampleCopies
     }
 
     /**
+     * Real directories only: a `.env` planned under a committed link to a directory (`crates/x/demo -> ../../demo`)
+     * is a write the account-home guard refuses, failing the deploy. The directory it names is walked on its own.
+     *
      * @return list<string> project-relative directory paths
      */
     private static function childDirectories(string $projectDir, string $rel, string $dir): array
@@ -192,7 +195,8 @@ final class EnvExampleCopies
                 continue;
             }
             $childRel = $rel === '' ? $entry : $rel.'/'.$entry;
-            if (is_dir($projectDir.'/'.$childRel)) {
+            $child = $projectDir.'/'.$childRel;
+            if (is_dir($child) && ! is_link($child)) {
                 $children[] = $childRel;
             }
         }

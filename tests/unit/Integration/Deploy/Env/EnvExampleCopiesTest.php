@@ -115,6 +115,33 @@ class EnvExampleCopiesTest extends TestCase
         $this->assertSame([], $this->planned());
     }
 
+    public function test_the_search_does_not_follow_a_link_to_a_directory(): void
+    {
+        // github.com/oxy-hq/oxygen commits crates/project/demo_project -> ../../demo_project.
+        // A .env planned through the link is a write the account-home guard refuses,
+        // failing the deploy; the directory the link names gets its own copy.
+        $this->write('demo_project/.env.example', 'X=1');
+        mkdir($this->dir . '/crates/project', 0777, true);
+        symlink('../../demo_project', $this->dir . '/crates/project/demo_project');
+
+        $this->assertSame(['demo_project/.env'], $this->planned());
+    }
+
+    public function test_a_link_to_a_directory_outside_the_project_is_not_searched(): void
+    {
+        $outside = $this->dir . '-outside';
+        mkdir($outside);
+        file_put_contents($outside . '/.env.example', 'X=1');
+        symlink($outside, $this->dir . '/shared');
+
+        try {
+            $this->assertSame([], $this->planned());
+        } finally {
+            unlink($outside . '/.env.example');
+            rmdir($outside);
+        }
+    }
+
     public function test_a_file_compose_insists_on_is_planned_even_with_no_example(): void
     {
         // Compose refuses to start the stack at all, so the file has to exist
@@ -225,7 +252,7 @@ class EnvExampleCopiesTest extends TestCase
 
     private function removeTree(string $dir): void
     {
-        if (!is_dir($dir)) {
+        if (! is_dir($dir)) {
             return;
         }
         $it = new \RecursiveIteratorIterator(
@@ -233,7 +260,7 @@ class EnvExampleCopiesTest extends TestCase
             \RecursiveIteratorIterator::CHILD_FIRST
         );
         foreach ($it as $file) {
-            $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
+            $file->isDir() && ! $file->isLink() ? rmdir($file->getPathname()) : unlink($file->getPathname());
         }
         rmdir($dir);
     }

@@ -104,21 +104,19 @@ class ProjectEnvironmentSymlinkTest extends TestCase
         $this->assertReplacedWith('server/.env', 'APP_NAME=Nested');
     }
 
-    public function test_a_nested_env_copy_is_refused_below_a_symlinked_directory(): void
+    public function test_a_nested_env_copy_is_not_made_below_a_symlinked_directory(): void
     {
+        // The walk for nested examples does not enter a directory link, so nothing is
+        // written through it and the deploy goes on (oxy-hq/oxygen commits such a link).
         $other = $this->root.'/home/bob/project';
         mkdir($other, 0777, true);
         file_put_contents($other.'/.env.example', "APP_NAME=Nested\n");
         symlink($other, $this->projectDir.'/server');
 
-        try {
-            $this->environment($this->model(), tracked: false)->apply();
-            $this->fail('A nested .env was written through a symlinked directory.');
-        } catch (\RuntimeException $e) {
-            $this->assertStringStartsWith('Refusing to', $e->getMessage());
-        }
+        $this->environment($this->model(), tracked: false)->apply();
 
         $this->assertFileDoesNotExist($other.'/.env');
+        $this->assertTrue(is_link($this->projectDir.'/server'));
     }
 
     public function test_the_project_env_files_are_refused_when_the_project_directory_is_a_symlink(): void
