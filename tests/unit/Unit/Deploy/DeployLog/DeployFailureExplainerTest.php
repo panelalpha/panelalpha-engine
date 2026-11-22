@@ -1800,6 +1800,30 @@ OUT;
         $this->assertSame('native-library-headers-missing', DeployFailureExplainer::match($output)['rule'] ?? null);
     }
 
+    /**
+     * PostersPlus and TwitchDropsMiner: pycairo's meson build finds pkg-config
+     * and then reports the library it could not query, which is the same
+     * missing-headers problem in meson's wording rather than pip's.
+     */
+    public function test_mesons_missing_dependency_is_a_headers_problem(): void
+    {
+        $output = <<<'OUT'
+Preparing metadata (pyproject.toml): finished with status 'error'
+error: subprocess-exited-with-error
+× Preparing metadata (pyproject.toml) did not run successfully.
+│ exit code: 1
+╰─> [48 lines of output]
+Found pkg-config: YES (/usr/bin/pkg-config) 1.8.1
+Did not find CMake 'cmake'
+Found CMake: NO
+Run-time dependency cairo found: NO  (tried pkg-config)
+../cairo/meson.build:31:12: ERROR: Dependency "cairo" not found (tried pkg-config)
+[end of output]
+OUT;
+
+        $this->assertSame('native-library-headers-missing', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
     /** Ghostfolio: BuildKit's own wording for a step its cgroup starved. */
     public function test_buildkits_resource_exhausted_is_out_of_memory(): void
     {

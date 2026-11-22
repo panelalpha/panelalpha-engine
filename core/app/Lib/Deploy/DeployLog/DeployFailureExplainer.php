@@ -796,6 +796,7 @@ class DeployFailureExplainer
                 '/(The pkg-config command could not be found'
                     .'|Package \\S+ was not found in the pkg-config search path'
                     .'|Could not find \\S+ using pkg-config'
+                    .'|Dependency \\S+ not found \\(tried pkg-config\\)'
                     .'|make sure the \\S+ (?:and \\S+ )?development packages are installed)/i',
                 static fn (): string => 'A dependency has to be compiled and needs development headers that the build '
                         .'image does not carry (pkg-config, or a library it queries). The full '
