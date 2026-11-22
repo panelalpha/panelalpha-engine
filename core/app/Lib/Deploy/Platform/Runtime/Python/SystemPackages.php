@@ -31,6 +31,12 @@ final class SystemPackages
         'pymysql' => 'default-libmysqlclient-dev',
         'pillow' => 'libjpeg-dev zlib1g-dev',
         'lxml' => 'libxml2-dev libxslt1-dev',
+        // pycairo ships no wheel: its meson build queries cairo's pkg-config file and
+        // aborts with `Dependency "cairo" not found (tried pkg-config)` without it.
+        'pycairo' => 'libcairo2-dev',
+        // A Jupyter package's sdist builds its frontend during `pip install`, and
+        // hatch-jupyter-builder's jlpm needs a Node before it can run yarn.
+        'hatch-jupyter-builder' => 'nodejs npm',
         'pyyaml' => 'libyaml-dev',
         'cryptography' => 'libssl-dev libffi-dev',
         'pycurl' => 'libcurl4-openssl-dev libssl-dev',

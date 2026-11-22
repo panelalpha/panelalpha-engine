@@ -57,6 +57,41 @@ class SystemPackagesTest extends TestCase
     }
 
     /**
+     * pycairo publishes no wheel, and its meson build stops at `Dependency
+     * "cairo" not found (tried pkg-config)`: pkg-config is there, the cairo
+     * development package is not.
+     */
+    public function test_pycairo_gets_the_cairo_development_package(): void
+    {
+        $packages = SystemPackages::for(["wxPython\npycairo>=1.16\n"]);
+
+        $this->assertContains('libcairo2-dev', $packages);
+        $this->assertContains('pkg-config', $packages);
+    }
+
+    /**
+     * A Jupyter package's sdist builds its frontend while pip prepares its
+     * metadata: hatch-jupyter-builder's jlpm looks for `node` and stops with
+     * "Please install Node.js and npm" in an image that has neither.
+     */
+    public function test_a_jupyter_sdist_build_gets_node(): void
+    {
+        $packages = SystemPackages::for([
+            "[build-system]\nrequires = [\"hatch-jupyter-builder>=0.5\"]\n",
+        ]);
+
+        $this->assertContains('nodejs', $packages);
+        $this->assertContains('npm', $packages);
+    }
+
+    /** The base every project shares, whatever it declares. */
+    public function test_a_project_naming_no_known_library_gets_no_extra_headers(): void
+    {
+        $this->assertNotContains('libcairo2-dev', SystemPackages::for(["flask\n"]));
+        $this->assertNotContains('nodejs', SystemPackages::for(["flask\n"]));
+    }
+
+    /**
      * Postgres is the guess when nothing is recognised — Django's default, and
      * an unused -dev package costs host build time once rather than a failed
      * deploy in an account.
