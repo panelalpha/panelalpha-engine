@@ -46,6 +46,18 @@ final class FailureOutput
     private const STEP_TAIL = 6;
 
     /**
+     * A runner's own summary of a package script that failed: pnpm's `ELIFECYCLE  Command failed with exit code 1` and yarn's
+     * `error Command failed with exit code 1`. It names no cause, only the exit, so the region is the script's own output.
+     */
+    private const SCRIPT_FAILED = '/^\s*(?:ELIFECYCLE\s+Command failed|error Command failed)\b/';
+
+    /** A package manager's script banner: npm's and pnpm's `> name@version script`, then `> the command it ran`. */
+    private const SCRIPT_BANNER = '/^> (?:\S+@\S+ )?\S/';
+
+    /** How far above the runner's summary its script's banner can sit, before the summary alone has to do. */
+    private const SCRIPT_LINES = 60;
+
+    /**
      * A line that says "this is where it died", anchored so prose cannot match: `ERR!` is pnpm, `error:` python or a shell, `ERROR`/`FATAL`
      * webpack or gradle; Maven only by goal and summary lines (all carry a bracket), Go by `.go:` or the last wrapped `imports`, tar's owner refusal before Flutter's advice,
      * and an error a turbo task prints under its `<package>:<task>: ` prefix.
@@ -87,6 +99,7 @@ final class FailureOutput
         '/^dependency failed to start:/',
         '/^service "[^"]+" didn\'t complete successfully/',
         '/^gyp: /',
+        '/^\s*ELIFECYCLE\s+Command failed with exit code \d+/',
         '/^\s*PHP Fatal error:/i',
         '/^Traceback \(most recent call last\)/',
         '/^LoadError: cannot load such file -- /',
@@ -150,6 +163,17 @@ final class FailureOutput
         '/^(?:Turborepo now collects completely anonymous telemetry|This information is used to shape the Turborepo roadmap'
             .'|You can learn more, including how to opt-out)\b/',
         '/^https:\/\/turborepo\.(?:com|org)\/docs\/telemetry$/',
+        // pnpm's install summary: one `+ name version` per package it added, the headers it groups them under, its progress bar
+        // and its closing line. A failed script after it then reported that list as the reason (InsightFlare: the headline was
+        // `+ maplibre-gl 6.15.0` while the build had refused to run a Cloudflare-only script).
+        '/^[+-] [\w@\/.~-]+ \d[\w.+-]*(?: \(\d[\w.+-]* available\))?$/',
+        '/^(?:dev|optional)?[Dd]ependencies:$/',
+        '/^Scope: all \d+ workspace projects$/',
+        '/^Lockfile is up to date, resolution step is skipped$/',
+        '/^Progress: resolved \d+.*$/',
+        '/^Packages: \+\d+$/',
+        '/^\++$/',
+        '/^Done in \d+(?:\.\d+)?m?s(?: using \S+ v\S+)?\.?$/',
         '/^\s*$/',
     ];
 
@@ -159,7 +183,7 @@ final class FailureOutput
      */
     public static function select(string $output): string
     {
-        $lines = preg_split('/\r?\n/', $output) ?: [];
+        $lines = preg_split('/\r?\n/', self::plainSpaces($output)) ?: [];
         $built = self::builtTags($lines);
         $lines = array_values(array_filter(
             $lines,
@@ -226,10 +250,11 @@ final class FailureOutput
         $offset = count($lines) - count($window);
         foreach ($window as $i => $line) {
             if (self::isCause($line)) {
-                $start = self::npmBlockStart($lines, $offset + $i);
+                $at = $offset + $i;
 
-                return self::stepCause($lines, $offset + $i)
-                    ?? trim(implode("\n", array_slice($lines, $start, self::CONTEXT)));
+                return self::stepCause($lines, $at)
+                    ?? self::scriptBlock($lines, $at)
+                    ?? trim(implode("\n", array_slice($lines, self::npmBlockStart($lines, $at), self::CONTEXT)));
             }
         }
 
@@ -242,7 +267,7 @@ final class FailureOutput
      */
     public static function withoutNoise(string $output): string
     {
-        $lines = preg_split('/\r?\n/', trim($output)) ?: [];
+        $lines = preg_split('/\r?\n/', self::plainSpaces(trim($output))) ?: [];
         $kept = array_filter($lines, static fn (string $l): bool => ! self::isNoise($l));
 
         return $kept === [] ? trim($output) : trim(implode("\n", $kept));
@@ -366,6 +391,37 @@ final class FailureOutput
     }
 
     /**
+     * The output the package script at $at printed, from its `> name@version script` banner through the runner's summary: pnpm's
+     * `ELIFECYCLE` says only that a script failed, and starting there left the region at the exit line with the reason above it
+     * dropped -- while the window before it was the install listing. Null when $at is no runner summary or no banner sits above it.
+     *
+     * @param  list<string>  $lines
+     */
+    private static function scriptBlock(array $lines, int $at): ?string
+    {
+        $bare = static fn (int $i): string => (string) preg_replace(self::STEP_PREFIX, '', $lines[$i]);
+        if (preg_match(self::SCRIPT_FAILED, $bare($at)) !== 1) {
+            return null;
+        }
+        $start = null;
+        for ($k = $at - 1; $k >= 0 && $at - $k <= self::SCRIPT_LINES; $k--) {
+            if (preg_match(self::SCRIPT_BANNER, $bare($k)) === 1) {
+                $start = $k;
+                break;
+            }
+        }
+        if ($start === null) {
+            return null;
+        }
+        // npm prints the script's name on one banner line and the command it ran on the next; both are the same script.
+        while ($start > 0 && preg_match(self::SCRIPT_BANNER, $bare($start - 1)) === 1) {
+            $start--;
+        }
+
+        return trim(implode("\n", array_slice($lines, $start, $at - $start + 1)));
+    }
+
+    /**
      * Where the `npm error` block holding line $at begins: npm 11 prints a command's whole usage after EUSAGE, longer than WINDOW,
      * which cut off `npm error code` and its reason.
      *
@@ -382,6 +438,15 @@ final class FailureOutput
         }
 
         return $at;
+    }
+
+    /**
+     * The output with pnpm's thin and no-break spaces (U+2009, U+202F, U+00A0) as plain ones: an ASCII `\s` in a pattern never reaches
+     * them, so the `ELIFECYCLE  Command failed with exit code 1` pnpm pads with thin spaces matched no pattern at all.
+     */
+    private static function plainSpaces(string $text): string
+    {
+        return str_replace(["\u{2009}", "\u{202F}", "\u{00A0}"], ' ', $text);
     }
 
     /** A build step's own output carries BuildKit's `#13 249.2 ` prefix, so the bare line is matched too. */

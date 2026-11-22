@@ -1044,4 +1044,64 @@ NPMUSAGE;
         $this->assertStringStartsWith('#7 ERROR:', $region);
         $this->assertSame('build-step-failed', DeployFailureExplainer::match($region)['rule'] ?? null);
     }
+
+    /**
+     * InsightFlare (tanstack-start, Engine 2.3.0): pnpm installed the project, the project's own `build` script refused to run
+     * because it is a Cloudflare-only one, and pnpm ended with `ELIFECYCLE`. Nothing announced the failure, so the window was the
+     * whole install summary and the deploy reported `+ maplibre-gl 6.15.0` -- the packages it had just installed -- as the reason.
+     *
+     * The output is this deploy's build log, unchanged apart from the install listing cut short, with pnpm's thin spaces (U+2009)
+     * around ELIFECYCLE as it prints them.
+     */
+    public function test_a_failed_package_script_leads_not_the_install_listing(): void
+    {
+        $output = <<<'OUT'
+        Progress: resolved 812, reused 0, downloaded 75, added 75
+        Packages: +75
+        ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+        dependencies:
+        + maplibre-gl 6.15.0
+        + motion 12.43.0
+        + react 19.3.1
+        + zod 4.6.7
+        devDependencies:
+        + @types/react 19.3.0
+        + vite 8.3.5
+        Done in 6.7s using pnpm v10.33.0
+
+        > insightflare@0.7.1 build /app
+        > tsx scripts/build.ts --target cf
+
+        [2026-11-22 08:19:41.262][INFO] Target: cf
+        [2026-11-22 08:19:41.262][INFO] Environment: local
+        [2026-11-22 08:19:41.262][ERR!] Target/environment mismatch.
+        [2026-11-22 08:19:41.263][ERR!] Target: cf
+        [2026-11-22 08:19:41.263][ERR!] Current environment: local
+        [2026-11-22 08:19:41.263][ERR!] Use `pnpm run build:local` locally.
+        [2026-11-22 08:19:41.264][ERR!] Refusing to run build:cf here.
+         ELIFECYCLE  Command failed with exit code 1.
+        OUT;
+
+        $region = FailureOutput::select($output);
+
+        $this->assertStringStartsWith('> insightflare@0.7.1 build /app', $region);
+        $this->assertStringContainsString('[ERR!] Target/environment mismatch.', $region);
+        $this->assertStringContainsString('Refusing to run build:cf here.', $region);
+        $this->assertStringNotContainsString('+ maplibre-gl', $region);
+    }
+
+    /** The install summary alone is progress: what the script printed after it still leads when nothing announces a cause. */
+    public function test_pnpm_install_summary_never_becomes_the_headline(): void
+    {
+        $output = "Scope: all 3 workspace projects\nLockfile is up to date, resolution step is skipped\n"
+            . "Progress: resolved 951, reused 0, downloaded 27, added 22\nPackages: +951\n"
+            . str_repeat('+', 80) . "\n+ maplibre-gl 6.15.0\n+ react 19.3.1\nDone in 22.7s using pnpm v10.33.0\n"
+            . "> insightflare@0.7.1 build /app\nThe build refused to run here.\n";
+
+        $region = FailureOutput::select($output);
+
+        $this->assertStringStartsWith('> insightflare@0.7.1 build /app', $region);
+        $this->assertStringNotContainsString('+ maplibre-gl', $region);
+        $this->assertStringNotContainsString('Progress:', $region);
+    }
 }
