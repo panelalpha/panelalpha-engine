@@ -7,7 +7,8 @@ use App\Lib\Deploy\Platform\Runtime\PythonRuntime;
 use PHPUnit\Framework\TestCase;
 
 /**
- * What `requires-python` resolves to when it names no minor, and when it names one newer than every known version.
+ * What `requires-python` resolves to: the engine default when the range allows it, else the allowed version nearest it, and
+ * the floor when it names no known version.
  */
 class RequiresPythonResolutionTest extends TestCase
 {
@@ -59,11 +60,61 @@ class RequiresPythonResolutionTest extends TestCase
         );
     }
 
-    public function test_a_constraint_resolves_to_the_oldest_known_version_it_allows(): void
+    /**
+     * ADSDK-Agent (github.com/Felixz6/ADSDK-Agent) states `>=3.11` and pins `mitmproxy==12.2.1`, frozen on 3.12; the oldest
+     * allowed version, 3.11, failed every install on "Could not find a version that satisfies the requirement".
+     */
+    public function test_an_open_lower_bound_gets_the_engine_default(): void
+    {
+        foreach (['>=3.11', '>=3.11,<4', '>=3.8', '>= 3.10', '>3.9', '~=3.10', '^3.11', '>=3.9,!=3.10.*'] as $constraint) {
+            $this->assertSame(
+                [PythonRuntime::defaultVersion(), $constraint, 'pyproject.toml requires-python'],
+                $this->resolve("[project]\nname = \"app\"\nrequires-python = \"{$constraint}\"\n"),
+                $constraint
+            );
+        }
+    }
+
+    public function test_a_floor_above_the_default_gets_the_oldest_known_version_at_it(): void
     {
         $this->assertSame(
-            ['3.11', '>=3.11,<4', 'pyproject.toml requires-python'],
-            $this->resolve("[project]\nname = \"app\"\nrequires-python = \">=3.11,<4\"\n")
+            ['3.13', '>=3.13', 'pyproject.toml requires-python'],
+            $this->resolve("[project]\nname = \"app\"\nrequires-python = \">=3.13\"\n")
+        );
+    }
+
+    public function test_a_range_without_the_default_gets_the_allowed_version_nearest_it(): void
+    {
+        $cases = [
+            '>=3.10,<3.12' => '3.11',
+            '<3.11' => '3.10',
+            '>=3.8,<3.11' => '3.10',
+            '~=3.11.2' => '3.11',
+            '==3.10.*' => '3.10',
+            '==3.13' => '3.13',
+            '<=3.11' => '3.11',
+            '>=3.11,<3.12.5,!=3.12.*' => '3.11',
+            '>=3.10,!=3.12.*' => '3.13',
+            '>=3.12.1,<3.12.4' => '3.12',
+        ];
+        foreach ($cases as $constraint => $expected) {
+            $this->assertSame(
+                [$expected, $constraint, 'pyproject.toml requires-python'],
+                $this->resolve("[project]\nname = \"app\"\nrequires-python = \"{$constraint}\"\n"),
+                $constraint
+            );
+        }
+    }
+
+    public function test_a_range_no_known_version_satisfies_keeps_the_floor_reading(): void
+    {
+        $this->assertSame(
+            ['3.12', '>=3.12,<3.11', 'pyproject.toml requires-python'],
+            $this->resolve("[project]\nname = \"app\"\nrequires-python = \">=3.12,<3.11\"\n")
+        );
+        $this->assertSame(
+            ['3.11', '>=3.11 or so', 'pyproject.toml requires-python'],
+            $this->resolve("[project]\nname = \"app\"\nrequires-python = \">=3.11 or so\"\n")
         );
     }
 

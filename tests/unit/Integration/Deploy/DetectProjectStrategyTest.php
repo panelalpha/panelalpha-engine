@@ -1801,13 +1801,13 @@ YAML
 
     public function test_pyproject_requires_python_selects_image(): void
     {
-        $this->writeFile('pyproject.toml', "[project]\nname = \"app\"\nrequires-python = \">=3.11\"\n");
+        $this->writeFile('pyproject.toml', "[project]\nname = \"app\"\nrequires-python = \">=3.13\"\n");
         $this->writeFile('main.py', "print('hi')\n");
 
         $result = $this->detect();
 
         $this->assertSame(Strategies::PYTHON, $result['strategy']);
-        $this->assertSame('python:3.11-slim', $result['image']);
+        $this->assertSame('python:3.13-slim', $result['image']);
         $this->assertSame('.venv/bin/python main.py', $result['start_command']);
     }
 

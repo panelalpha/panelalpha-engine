@@ -128,12 +128,22 @@ final class PythonRuntime implements Runtime
         return $present;
     }
 
-    /** The oldest known version a `requires-python` constraint allows, or its own minor when it is newer than all of them. */
+    /**
+     * The default when the whole `requires-python` range allows it, else the allowed known version nearest the default: pip installs
+     * the newest releases, and those routinely need a newer Python than the project's floor (ADSDK-Agent's `>=3.11` beside a
+     * `mitmproxy==12.2.1` frozen on 3.12), as #279 found for Node and #446 for PHP. A range no known version satisfies, or one
+     * not read, gets the oldest known version at its floor, or the floor itself when it is newer than all of them.
+     */
     private static function requiredByPyproject(string $constraint): Requirement
     {
         $minor = self::parseMinor($constraint);
         if ($minor === null) {
             return new Requirement('python', self::defaultVersion(), $constraint, 'engine default');
+        }
+
+        $nearest = self::nearestToDefault(self::allowedVersions($constraint));
+        if ($nearest !== null) {
+            return new Requirement('python', $nearest, $constraint, 'pyproject.toml requires-python');
         }
 
         $wanted = '3.'.$minor;
@@ -144,6 +154,97 @@ final class PythonRuntime implements Runtime
         }
 
         return new Requirement('python', $wanted, $constraint, 'pyproject.toml requires-python');
+    }
+
+    /**
+     * The known versions every clause of a PEP 440 specifier set allows (and Poetry's `^3.11`, which some copy here), judged per minor since an image carries that minor's
+     * newest patch; null when a clause is not read, so a garbage `requires-python` keeps the floor reading.
+     *
+     * @return list<string>|null
+     */
+    private static function allowedVersions(string $constraint): ?array
+    {
+        $clauses = [];
+        foreach (explode(',', $constraint) as $clause) {
+            if (preg_match(
+                '/^\s*(~=|===|==|!=|<=|>=|<|>|\^)\s*v?(\d+)(?:\.(\d+|\*))?(?:\.(\d+|\*))?(?:[.\-_]?[a-z]+\d*)*\s*$/i',
+                $clause,
+                $m
+            ) !== 1) {
+                return null;
+            }
+            $clauses[] = [$m[1], (int) $m[2], $m[3] ?? '', $m[4] ?? ''];
+        }
+
+        $allowed = [];
+        foreach (self::versions() as $known) {
+            if (preg_match('/^3\.(\d+)$/', $known, $k) !== 1) {
+                continue;
+            }
+            foreach ($clauses as [$operator, $major, $minor, $patch]) {
+                if (! self::clauseAllowsMinor($operator, $major, $minor, $patch, (int) $k[1])) {
+                    continue 2;
+                }
+            }
+            $allowed[] = $known;
+        }
+
+        return $allowed;
+    }
+
+    /**
+     * Whether some patch of 3.$candidate satisfies one clause. `>3.11` and `!=3.11` still allow a later 3.11 patch, so only
+     * `!=3.11.*` rules the minor out, and `<3.12.5` keeps 3.12 while `<3.12` does not.
+     */
+    private static function clauseAllowsMinor(string $operator, int $major, string $minor, string $patch, int $candidate): bool
+    {
+        if ($minor === '*') {
+            return in_array($operator, ['==', '==='], true) ? $major === 3 : ($operator === '!=' ? $major !== 3 : false);
+        }
+
+        $order = (3 <=> $major) ?: ($candidate <=> (int) $minor);
+        $patchWildcard = $patch === '*';
+
+        return match ($operator) {
+            '>=', '>' => $order >= 0,
+            '<=' => $order <= 0,
+            '<' => ($patch !== '' && ! $patchWildcard && (int) $patch > 0) ? $order <= 0 : $order < 0,
+            '==', '===' => $minor === '' ? $major === 3 : $order === 0,
+            '!=' => ! $patchWildcard || $order !== 0,
+            '~=' => $patch === '' ? ($major === 3 && $order >= 0) : $order === 0,
+            '^' => $major === 3 && $order >= 0,
+            default => false,
+        };
+    }
+
+    /**
+     * The default when allowed, else the allowed version with the nearest minor, the newer on a tie.
+     *
+     * @param  list<string>|null  $allowed
+     */
+    private static function nearestToDefault(?array $allowed): ?string
+    {
+        if ($allowed === null || $allowed === []) {
+            return null;
+        }
+
+        $default = self::defaultVersion();
+        if (in_array($default, $allowed, true)) {
+            return $default;
+        }
+
+        $defaultMinor = self::parseMinor($default) ?? self::DEFAULT_MINOR;
+        $best = null;
+        $bestDistance = PHP_INT_MAX;
+        foreach ($allowed as $version) {
+            $distance = abs((int) self::parseMinor($version) - $defaultMinor);
+            if ($distance <= $bestDistance) {
+                $best = $version;
+                $bestDistance = $distance;
+            }
+        }
+
+        return $best;
     }
 
     public function image(Requirement $requirement): string
