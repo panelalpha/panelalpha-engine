@@ -330,13 +330,14 @@ class HostPrewarmPlan
         return (int) round((float) $m[1] * $multiplier[strtolower($m[2])]);
     }
 
-    public static function formatBytes(?int $bytes): string
+    /** `$decimals` is for a figure shown next to a limit it must not appear to equal. */
+    public static function formatBytes(?int $bytes, int $decimals = 1): string
     {
         if ($bytes === null) {
             return '?';
         }
         if ($bytes >= 1073741824) {
-            return round($bytes / 1073741824, 1).'G';
+            return round($bytes / 1073741824, $decimals).'G';
         }
         if ($bytes >= 1048576) {
             return round($bytes / 1048576).'M';

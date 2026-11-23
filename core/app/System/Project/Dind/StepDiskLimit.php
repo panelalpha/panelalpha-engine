@@ -61,15 +61,34 @@ final class StepDiskLimit
             $used = $this->usedBytes();
             $limit = $this->limitMb * 1024 * 1024;
             if ($used !== null && $used > $limit) {
-                return sprintf(
-                    'the project uses %s, over its %s disk limit',
-                    HostPrewarmPlan::formatBytes($used),
-                    HostPrewarmPlan::formatBytes($limit)
-                );
+                return $this->overLimit($used, $limit);
             }
         }
 
         return null;
+    }
+
+    /**
+     * Stopping a build a few MB over its limit is real (the image export was still growing), but a tenth of a GB
+     * rounds both figures to the same number: "uses 20G, over its 20G disk limit". Both are then shown finer, until
+     * the one over reads as more than the limit, and the sentence drops the figure when even a thousandth would not.
+     */
+    private function overLimit(int $used, int $limit): string
+    {
+        $usedText = HostPrewarmPlan::formatBytes($used);
+        $limitText = HostPrewarmPlan::formatBytes($limit);
+        if ($usedText !== $limitText) {
+            return "the project uses {$usedText}, over its {$limitText} disk limit";
+        }
+        foreach ([2, 3] as $decimals) {
+            $usedText = HostPrewarmPlan::formatBytes($used, $decimals);
+            $limitText = HostPrewarmPlan::formatBytes($limit, $decimals);
+            if ($usedText !== $limitText) {
+                return "the project uses {$usedText}, over its {$limitText} disk limit";
+            }
+        }
+
+        return "the project is over its {$limitText} disk limit";
     }
 
     /** The whole home, the inner Docker store under it included. */
