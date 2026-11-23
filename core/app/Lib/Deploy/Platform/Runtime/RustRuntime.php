@@ -138,7 +138,7 @@ final class RustRuntime implements Runtime
 
     /**
      * The binary `cargo build --release` produces, relative to the project root; `app` when `binaryName()`
-     * finds no name, as for a workspace root.
+     * finds no name, as for a workspace root with no single serving member.
      */
     public static function binaryPath(string $projectDir): string
     {
@@ -150,7 +150,10 @@ final class RustRuntime implements Runtime
         return new Requirement('rust', self::VERSION, '', 'engine default');
     }
 
-    /** An explicit `[[bin]] name` wins over `[package] name`: a crate's binary may be named differently. */
+    /**
+     * An explicit `[[bin]] name` wins over `[package] name`: a crate's binary may be named differently. A
+     * virtual workspace has neither, so its serving member's binary is used. {@see RustWorkspaceBinary}
+     */
     public static function binaryName(string $projectDir): ?string
     {
         $manifest = AccountHomeRead::contents(rtrim($projectDir, '/').'/Cargo.toml');
@@ -164,8 +167,9 @@ final class RustRuntime implements Runtime
         if (preg_match('/\[package\][^\[]*?\bname\s*=\s*["\']([^"\']+)["\']/s', $manifest, $m) === 1) {
             return self::sanitizeCrateName($m[1]);
         }
+        $serving = RustWorkspaceBinary::serving($projectDir);
 
-        return null;
+        return $serving === null ? null : self::sanitizeCrateName($serving);
     }
 
     private static function sanitizeCrateName(string $name): ?string

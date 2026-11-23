@@ -3,6 +3,7 @@
 namespace App\Lib\Deploy\Platform\Metadata;
 
 use App\Lib\Deploy\Platform\ProjectContext;
+use App\Lib\Deploy\Platform\Runtime\RustWorkspaceBinary;
 
 /**
  * Rust identity, from Cargo.toml's `[package]`; a workspace root has none and reports its members instead.
@@ -15,11 +16,12 @@ final class CargoMetadata implements PackageMetadata
     public const FILE = 'Cargo.toml';
 
     /**
-     * Rust web frameworks worth naming, most specific first.
+     * Rust web frameworks worth naming, most specific first; also what marks a workspace member as the one
+     * that serves. {@see RustWorkspaceBinary}
      *
      * @var array<string, string>
      */
-    private const FRAMEWORKS = [
+    public const FRAMEWORKS = [
         'axum' => 'Axum',
         'actix-web' => 'Actix Web',
         'rocket' => 'Rocket',
