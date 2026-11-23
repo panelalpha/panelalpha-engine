@@ -1738,6 +1738,51 @@ OUT;
         $this->assertStringContainsString('registry.example.com/acme/app:1.2', $match['message']);
     }
 
+    /**
+     * camaleon-cms: gcr.io refuses the anonymous pull token with 403, so BuildKit never requests a
+     * manifest and the repository is named only in the token scope (percent-encoded, slashes and all).
+     * The sentence used to say "An image this project uses".
+     */
+    public function test_a_registry_that_refuses_the_anonymous_token_names_the_repository_from_its_scope(): void
+    {
+        $output = '#3 ERROR: failed to authorize: *** to fetch anonymous token: *** status from GET request to '
+            .'https://gcr.io/v2/token?scope=repository%3Astacksmith-images%2Fgcr.io%2Fubuntu-buildpack%3Apull'
+            .'&scope=repository%3Astacksmith-images%2Fgcr.io%2Fubuntu-buildpack%3Apull&service=gcr.io: 403 Forbidden';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('base-image-unauthorized', $match['rule'] ?? null);
+        $this->assertStringContainsString(
+            'The image gcr.io/stacksmith-images/gcr.io/ubuntu-buildpack could not be downloaded',
+            $match['message']
+        );
+    }
+
+    /** lumina-finance: dhi.io, whose token endpoint answers 401 for an anonymous request. */
+    public function test_a_refused_token_on_a_second_registry_names_that_registrys_repository(): void
+    {
+        $output = '#4 ERROR: failed to authorize: *** to fetch anonymous token: *** status from GET request to '
+            .'https://dhi.io/token?scope=repository%3Anode%3Apull&service=registry.docker.io: 401 Unauthorized';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('base-image-unauthorized', $match['rule'] ?? null);
+        $this->assertStringContainsString('The image dhi.io/node could not be downloaded', $match['message']);
+    }
+
+    /** Docker Hub's own token endpoint: the repository, without its registry and `library` prefix. */
+    public function test_a_refused_docker_hub_token_names_the_repository_the_project_uses(): void
+    {
+        $output = 'failed to authorize: failed to fetch anonymous token: unexpected status from GET request to '
+            .'https://auth.docker.io/token?service=registry.docker.io'
+            .'&scope=repository:library/node:pull: 401 Unauthorized';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('base-image-unauthorized', $match['rule'] ?? null);
+        $this->assertStringContainsString('The image node could not be downloaded', $match['message']);
+    }
+
     /** A registry with basic auth, as the account's daemon reports an anonymous pull from it. */
     public function test_a_registry_asking_for_basic_auth_names_the_image(): void
     {

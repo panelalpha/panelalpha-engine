@@ -431,6 +431,19 @@ class DeployFailureExplainer
 
             return $host.$path.$ref;
         }
+        // BuildKit asks a registry for an anonymous pull token before it requests any manifest, and a
+        // registry that refuses that token (gcr.io answers 403, dhi.io 401) prints no manifest URL at
+        // all: the repository is named only inside the token request's scope. Without this the sentence
+        // said "An image this project uses" for the whole class.
+        if (preg_match('#https?://([^/\s"]+)/(?:v2/)?token\?[^\s"]*?scope=repository(?:%3A|:)([^&\s"]+)#i', $line, $m) === 1) {
+            $repo = (string) preg_replace('/:pull$/i', '', rtrim(urldecode($m[2]), ':'));
+            if ($repo === '') {
+                return null;
+            }
+            $host = in_array($m[1], ['registry-1.docker.io', 'index.docker.io', 'auth.docker.io'], true) ? '' : $m[1].'/';
+
+            return $host.($host === '' ? (string) preg_replace('#^library/#', '', $repo) : $repo);
+        }
 
         return null;
     }
