@@ -5,6 +5,8 @@ namespace App\Lib\Deploy\Telemetry;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\FailureOutput;
+use App\Lib\Deploy\Health\CheckRunner;
+use App\Lib\Deploy\Health\HealthCheck;
 use App\Lib\Deploy\Plan\DeploySpec;
 use App\Lib\Deploy\Plan\PlanCorrection;
 use App\Lib\Deploy\Plan\PlanSettlement;
@@ -38,6 +40,9 @@ class DeployReport
     public const OUTCOME_SUCCESS = 'success';
 
     public const OUTCOME_RECOVERED = 'recovered';
+
+    /** The health signal for an app that answered nowhere, whatever stopped it ({@see Telemetry::healthSignal()}). */
+    private const HEALTH_UNKNOWN = 'health-'.CheckRunner::SERVING_UNKNOWN;
 
     /**
      * Outcomes worth sending: successes give the denominator the failures need. `cancelled` stays out: the customer
@@ -171,7 +176,7 @@ class DeployReport
         $runtime = self::stringOrNull($details['deploy_runtime'] ?? null);
         $error = is_string($input['error'] ?? null) ? $input['error'] : '';
         $signal = self::stringOrNull($input['signal'] ?? null);
-        $failure = self::failure((string) $input['outcome'], $signal, self::stringOrNull($input['signature'] ?? null), $error, $latest, $username, $repoMask);
+        $failure = self::failure((string) $input['outcome'], $signal, self::stringOrNull($input['signature'] ?? null), $error, $latest, $details, $username, $repoMask);
 
         return [
             'id' => (string) $input['id'],
@@ -411,6 +416,7 @@ class DeployReport
      * is built from ({@see FailureOutput}): the head of a compose deploy's output is progress, cut off before the reason.
      *
      * @param  array<string, mixed>  $latest
+     * @param  array<string, mixed>  $details
      * @return array{stage: ?string, rule: ?string, explained: bool, message: ?string, signature: string}
      */
     private static function failure(
@@ -419,6 +425,7 @@ class DeployReport
         ?string $signature,
         string $error,
         array $latest,
+        array $details,
         string $username,
         ?PrivateRepoMask $repoMask
     ): array {
@@ -427,7 +434,7 @@ class DeployReport
             : self::stringOrNull($latest['stage'] ?? null);
 
         if ($outcome === self::OUTCOME_RECOVERED || ($signal !== null && $signal !== '')) {
-            return self::signalled($stage, $signal, $signature, $error, $username, $repoMask);
+            return self::signalled($stage, $signal, $signature, $error, $username, $repoMask, $details);
         }
 
         $region = FailureOutput::select($error);
@@ -458,6 +465,7 @@ class DeployReport
      * and without it the fingerprint grouping a failure across installs keeps only the strategy and runtime. A signal
      * that names its own signature, as a plan correction names what it corrected, is grouped by that.
      *
+     * @param  array<string, mixed>  $details
      * @return array{stage: ?string, rule: ?string, explained: bool, message: ?string, signature: string}
      */
     private static function signalled(
@@ -466,17 +474,71 @@ class DeployReport
         ?string $signature,
         string $error,
         string $username,
-        ?PrivateRepoMask $repoMask
+        ?PrivateRepoMask $repoMask,
+        array $details = []
     ): array {
         $named = $signature === null ? '' : self::truncate(Redactor::text($signature, $username, $repoMask), self::MAX_SIGNATURE_BYTES);
-
         return [
             'stage' => $stage,
             'rule' => $signal,
             'explained' => true,
             'message' => self::truncate(Redactor::text($error, $username, $repoMask), self::MAX_SIGNATURE_BYTES) ?: null,
-            'signature' => $named !== '' ? $named : ($signal ?? 'recovered'),
+            'signature' => $named !== '' ? $named : self::signalSignature($signal, $details),
         ];
+    }
+
+    /**
+     * `health-unknown` only says nothing answered, not why, so on its own it gave every app of one strategy that did not
+     * come up one fingerprint: a library with no server, a missing `vercel` binary and an unset secret were one problem,
+     * marked fixed when two of its repositories later deployed, and "regressed" with the next app that crashed. The
+     * failing check and, for a container that keeps exiting, how it exits tell those apart; the check's sentence and
+     * the app's output stay out, they would give every repository its own fingerprint. The other verdicts name their
+     * cause already and keep their fingerprints.
+     *
+     * @param  array<string, mixed>  $details
+     */
+    private static function signalSignature(?string $signal, array $details): string
+    {
+        if ($signal === null) {
+            return 'recovered';
+        }
+        if ($signal !== self::HEALTH_UNKNOWN) {
+            return $signal;
+        }
+
+        foreach (AppHealth::failedChecks($details) as $check) {
+            if ($check['severity'] !== HealthCheck::SEVERITY_ERROR || $check['id'] === '') {
+                continue;
+            }
+            $exit = in_array($check['id'], [AppHealth::CHECK_RESTART_LOOPING, AppHealth::CHECK_APP_STOPPED], true)
+                ? self::exitClass($check['message'])
+                : null;
+
+            return implode(' ', array_filter([$signal, $check['id'], $exit]));
+        }
+
+        return $signal;
+    }
+
+    /**
+     * How the first container a crash check names last exited, in words: {@see Fingerprint::normalize()} folds every
+     * number, so `127` and `1` would read the same. Both wordings the checks use: `app (Restarting (127) 28 seconds
+     * ago)` from `compose ps`, `app (restarting, last exit 127, restarted 3 times)` from `docker inspect`.
+     */
+    private static function exitClass(string $message): ?string
+    {
+        if (preg_match('/\b(?:restarting|exited) \((\d+)\)|\blast exit (\d+)\b/i', $message, $match) !== 1) {
+            return null;
+        }
+        $code = (int) ($match[1] !== '' ? $match[1] : $match[2]);
+
+        return match (true) {
+            $code === 0 => 'exits-cleanly',
+            $code === 126, $code === 127 => 'command-not-runnable',
+            $code === 137 => 'killed',
+            $code > 128 => 'stopped-by-signal',
+            default => 'exits-with-error',
+        };
     }
 
     /**

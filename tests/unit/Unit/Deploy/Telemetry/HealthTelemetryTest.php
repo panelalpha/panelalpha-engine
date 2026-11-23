@@ -252,4 +252,135 @@ class HealthTelemetryTest extends TestCase
         $this->assertSame('store.acme.com', $report['domain']['primary']);
         $this->assertSame('shop-4f2a.panelalpha.online', $report['domain']['names'][1]['domain']);
     }
+
+    /**
+     * A Node deploy that answered nowhere, failing one check with one message.
+     *
+     * @return array<string, mixed>
+     */
+    private function nothingAnswered(string $check, string $message, string $repository = 'shop'): array
+    {
+        return DeployReport::build([
+            'id' => '01J000000000000000000000',
+            'occurred_at' => 1757000000,
+            'outcome' => DeployReport::OUTCOME_PARTIAL,
+            'tier' => DeployReport::TIER_METADATA,
+            'install_id' => 'install-1',
+            'username' => $repository,
+            'latest' => [],
+            'details' => [
+                'deploy_strategy' => 'node',
+                'deploy_runtime' => 'node',
+                AppHealth::DETAIL_CHECKED => true,
+                AppHealth::DETAIL_HEALTHY => false,
+                AppHealth::DETAIL_SERVING => 'unknown',
+                AppHealth::DETAIL_CHECKS => [
+                    ['id' => 'no-welcome-page', 'severity' => 'warning', 'message' => 'Still the welcome page.'],
+                    ['id' => $check, 'severity' => 'error', 'message' => $message],
+                ],
+            ],
+            'error' => '',
+            'signal' => 'health-unknown',
+        ]);
+    }
+
+    /**
+     * `health-unknown` says only that nothing answered. Signed by that alone,
+     * every Node app that did not come up was one Monitoring problem: a
+     * library with no server, a start script calling a missing binary and an
+     * app that never listens on its port shared a fingerprint, so the problem
+     * was marked fixed when two of its repositories later deployed and came
+     * back as a regression with the next unrelated crash.
+     */
+    public function test_nothing_answering_is_signed_by_the_failing_check_and_how_the_app_exits(): void
+    {
+        $clean = $this->nothingAnswered(AppHealth::CHECK_RESTART_LOOPING, 'The application is restarting, not running. Docker reports app (Restarting (0) 28 seconds ago).');
+        $missing = $this->nothingAnswered(AppHealth::CHECK_RESTART_LOOPING, 'The application is restarting, not running. Docker reports app (Restarting (127) 28 seconds ago).');
+        $crash = $this->nothingAnswered(AppHealth::CHECK_RESTART_LOOPING, 'The application is restarting, not running. Docker reports app (Restarting (1) 28 seconds ago).');
+        $silent = $this->nothingAnswered('app-port-silent', 'The application is running but does not answer on the port it publishes. app listens on 8081, not on 3000.');
+
+        $this->assertSame('health-unknown', $clean['failure']['rule']);
+        $this->assertSame('health-unknown app-restart-looping exits-cleanly', $clean['failure']['signature']);
+        $this->assertSame('health-unknown app-restart-looping command-not-runnable', $missing['failure']['signature']);
+        $this->assertSame('health-unknown app-restart-looping exits-with-error', $crash['failure']['signature']);
+        $this->assertSame('health-unknown app-port-silent', $silent['failure']['signature']);
+
+        $fingerprints = array_map(static fn (array $report): string => $report['fingerprint'], [$clean, $missing, $crash, $silent]);
+        $this->assertCount(4, array_unique($fingerprints));
+    }
+
+    /**
+     * What differs per app -- the service name, how long ago, which port it
+     * listens on -- must not split the group again.
+     */
+    public function test_the_same_check_and_exit_on_another_app_is_the_same_fingerprint(): void
+    {
+        $one = $this->nothingAnswered(AppHealth::CHECK_RESTART_LOOPING, 'Docker reports app (Restarting (1) 28 seconds ago).', 'shop');
+        $other = $this->nothingAnswered(AppHealth::CHECK_RESTART_LOOPING, 'Docker reports web (Restarting (1) 3 seconds ago), worker (Restarting (1) 9 seconds ago).', 'blog');
+        $inspected = $this->nothingAnswered(AppHealth::CHECK_RESTART_LOOPING, 'Docker reports web (restarting, last exit 1, restarted 4 times).', 'wiki');
+
+        $this->assertSame($one['fingerprint'], $other['fingerprint']);
+        $this->assertSame($one['fingerprint'], $inspected['fingerprint']);
+
+        $silent = $this->nothingAnswered('app-port-silent', 'app listens on 8081, not on 3000.');
+        $silentElsewhere = $this->nothingAnswered('app-port-silent', 'app listens on 51234, not on 3000.', 'blog');
+        $this->assertSame($silent['fingerprint'], $silentElsewhere['fingerprint']);
+    }
+
+    public function test_how_a_crash_loop_exits_is_named_in_words(): void
+    {
+        $exits = [
+            'Docker reports app (Restarting (126) 2 seconds ago).' => 'command-not-runnable',
+            'Docker reports app (Restarting (137) 2 seconds ago).' => 'killed',
+            'Docker reports app (Restarting (143) 2 seconds ago).' => 'stopped-by-signal',
+            'Docker reports app (restarting, last exit 0, restarted 1 time).' => 'exits-cleanly',
+            'Docker reports app (Exited (2) 4 seconds ago).' => 'exits-with-error',
+            'Docker reports app (restarting, last exit unknown, restarted 2 times).' => null,
+        ];
+
+        foreach ($exits as $message => $class) {
+            $report = $this->nothingAnswered(AppHealth::CHECK_RESTART_LOOPING, $message);
+            $this->assertSame(
+                trim('health-unknown app-restart-looping '.($class ?? '')),
+                $report['failure']['signature'],
+                $message
+            );
+        }
+    }
+
+    /**
+     * The other verdicts name their cause already; their fingerprints, and the
+     * Monitoring texts published against them, stay as they were.
+     */
+    public function test_other_health_verdicts_keep_their_signature(): void
+    {
+        $report = $this->report($this->details());
+
+        $this->assertSame('health-placeholder', $report['failure']['signature']);
+    }
+
+    public function test_nothing_answering_with_no_failing_error_check_keeps_the_bare_signal(): void
+    {
+        $report = DeployReport::build([
+            'id' => '01J000000000000000000000',
+            'occurred_at' => 1757000000,
+            'outcome' => DeployReport::OUTCOME_PARTIAL,
+            'tier' => DeployReport::TIER_METADATA,
+            'install_id' => 'install-1',
+            'username' => 'shop',
+            'latest' => [],
+            'details' => [
+                'deploy_strategy' => 'node',
+                AppHealth::DETAIL_CHECKED => true,
+                AppHealth::DETAIL_SERVING => 'unknown',
+                AppHealth::DETAIL_CHECKS => [
+                    ['id' => 'no-welcome-page', 'severity' => 'warning', 'message' => 'Still the welcome page.'],
+                ],
+            ],
+            'error' => '',
+            'signal' => 'health-unknown',
+        ]);
+
+        $this->assertSame('health-unknown', $report['failure']['signature']);
+    }
 }
