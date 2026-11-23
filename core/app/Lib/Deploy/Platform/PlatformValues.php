@@ -260,6 +260,7 @@ final class PlatformValues
                 'dotnet.build' => DotnetRuntime::buildCommand($dir),
                 'dotnet.start' => DotnetRuntime::startCommand(),
                 'java.build-gradle' => JavaRuntime::gradleBuildCommand($dir),
+                'java.artifact' => JavaRuntime::artifactCheckCommand(),
                 'java.start' => JavaRuntime::startCommand(false),
                 'java.start-gradle' => JavaRuntime::startCommand(true),
                 'laravel.assets' => AssetPublish::buildCommand($context->composer()),

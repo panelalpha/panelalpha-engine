@@ -21,9 +21,18 @@ commands:
     # `apply` bound to the build rewrites sources, and its Prettier step needs
     # npm, which the Maven image lacks (OpenTripPlanner failed on 41 files).
     run: 'mvn -B -DskipTests -Dspotless.apply.skip=true -Dspotless.check.skip=true package'
+  # A WAR-only project builds cleanly and then restart-loops for the whole
+  # start window, because `serve` runs a jar that the build never made. Stop
+  # here, where the reason can still be said in one line. The real text comes
+  # from commands_from; `run` only has to be non-empty.
+  - id: jar-check
+    stage: build
+    description: 'Refuses a build that produced no jar at all, naming a WAR when that is what it produced instead.'
+    run: 'true'
   - id: serve
     stage: start
     serve: true
     run: 'java -jar target/*.jar'
 commands_from:
   serve: java.start
+  jar-check: java.artifact

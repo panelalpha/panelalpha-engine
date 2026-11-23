@@ -45,6 +45,8 @@ class JavaBuildToolTest extends TestCase
         $this->assertStringContainsString('mvn ', $decision['build_command']);
         $this->assertStringContainsString('target/', $decision['start_command']);
         $this->assertStringNotContainsString('build/libs', $decision['start_command']);
+        // The build stage refuses a build with no jar, under either build tool.
+        $this->assertStringContainsString('PANELALPHA: the build produced a WAR', $decision['build_command']);
     }
 
     public function test_a_gradle_only_project_is_gradle_throughout(): void
@@ -57,6 +59,7 @@ class JavaBuildToolTest extends TestCase
         $this->assertStringContainsString('gradle', $decision['image']);
         $this->assertStringContainsString('gradle ', $decision['build_command']);
         $this->assertStringContainsString('build/libs', $decision['start_command']);
+        $this->assertStringContainsString('PANELALPHA: the build produced a WAR', $decision['build_command']);
     }
 
     public function test_a_kotlin_gradle_only_project_is_gradle_too(): void

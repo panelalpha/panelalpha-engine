@@ -457,6 +457,44 @@ final class JavaRuntime implements Runtime
     }
 
     /**
+     * The build stage's own answer to "did this build produce something to
+     * run?".
+     *
+     * The start command already refuses to run nothing, but that sentence
+     * comes out of a container that is restart-looping: the deploy waits out
+     * the whole start window and reports "the application is restarting, not
+     * running" with the real reason buried in the container output. A Maven
+     * web application packaged as a WAR never produces a jar at all --
+     * hmislk/hmis, IQSS/dataverse and sakaiproject/sakai were each built for
+     * two minutes and then restart-looped for five more -- so the deploy can
+     * say what is wrong before it starts anything.
+     *
+     * Any jar anywhere counts. Where a runnable jar has to be is the start
+     * command's question, and a build this refuses must be one no start could
+     * have run; `.mvn/wrapper` and every other copied jar keeps it quiet. A
+     * repository carrying its own app config is left alone: `extends: java`
+     * there asks for the image and the build, not for this verdict, and its
+     * own `serve` may not be a jar at all.
+     */
+    public static function artifactCheckCommand(): string
+    {
+        // One subshell, because the engine joins build commands with `&&`: a
+        // bare `if` after that `&&` would run even when the build failed, and
+        // its `exit 0` would hide the failure.
+        return '( first() { find . -name "$1" -not -path "./.git/*" -print -quit 2>/dev/null; };'
+            .' if [ -e .panelalpha ] || [ -e panelalpha.yaml ] || [ -e panelalpha.md ]; then'
+            .' echo "PANELALPHA: this repository describes its own deploy; not checking what the build produced"; exit 0; fi;'
+            .' if [ -n "$(first "*.jar")" ]; then exit 0; fi;'
+            .' war="$(first "*.war")";'
+            .' if [ -n "$war" ]; then'
+            .' echo "PANELALPHA: the build produced a WAR ($war) and no jar, and the Java strategy runs a jar'
+            .' with java -jar. A WAR needs a servlet container: add a Dockerfile, or a source recipe that deploys it.";'
+            .' else echo "PANELALPHA: the build produced no jar, so there is nothing to run with java -jar.'
+            .' Add a Dockerfile, or a source recipe, that builds and serves this project."; fi;'
+            .' exit 1 )';
+    }
+
+    /**
      * Builder image for a project directory, for callers only warming an image.
      */
     public static function imageFor(string $projectDir): string

@@ -34,6 +34,12 @@ commands:
   - id: gradle-build
     stage: build
     run: 'gradle --no-daemon assemble'
+  # Same guard as java.yaml's: a WAR or an empty build must stop at the build
+  # stage, not restart-loop in the container looking for build/libs/*.jar.
+  - id: jar-check
+    stage: build
+    description: 'Refuses a build that produced no jar at all, naming a WAR when that is what it produced instead.'
+    run: 'true'
   - id: serve
     stage: start
     serve: true
@@ -42,3 +48,4 @@ commands_from:
   # ./gradlew when the project ships a wrapper, the image's gradle otherwise.
   gradle-build: java.build-gradle
   serve: java.start-gradle
+  jar-check: java.artifact
