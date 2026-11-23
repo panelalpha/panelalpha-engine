@@ -27,6 +27,8 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'sysbox-fs-connection-lost',
             'go-toolchain-too-old',
             'java-release-too-new',
+            'gradle-toolchain-missing',
+            'android-sdk-missing',
             'java-project-build-failed',
             'dotnet-windows-only',
             'rust-build-tool-missing',

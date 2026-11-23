@@ -616,6 +616,28 @@ class DeployFailureExplainer
                         .'older JDK, whose compiler refuses it. The full build output is in the deploy log.',
             ],
 
+            // A Gradle build pinning a toolchain the image does not carry. The image holds
+            // one JDK (JavaRuntime picks it), so build files pinning more than one -- axelix
+            // compiles on 25 and pins 21 and 17 for its TestKit matrix -- cannot resolve
+            // them, and Gradle has no toolchain download repository on this server.
+            'gradle-toolchain-missing' => [
+                '/Cannot find a Java installation on your machine[^\n]*matching: \{languageVersion=(\d+)/',
+                static fn (array $m): string => "This Gradle build asks for a Java {$m[1]} toolchain, and the deploy image "
+                        ."carries a single JDK, which is not {$m[1]}. Gradle cannot download one on this server. Deploy "
+                        ."the project with a Dockerfile that installs JDK {$m[1]}, or unpin the toolchain from the tasks "
+                        .'a deploy needs.',
+            ],
+
+            // An Android application: the Java image has no Android SDK, and an APK is not
+            // what this platform serves.
+            'android-sdk-missing' => [
+                '/(?:SDK location not found\. Define a valid SDK location'
+                    .'|Failed to install the following Android SDK packages)[^\n]*/',
+                static fn (): string => 'This is an Android application: its Gradle build needs the Android SDK, which '
+                        .'the build image does not carry. An Android build produces an application package rather than a '
+                        .'server this platform can run; deploy the server part of the repository, or a Dockerfile.',
+            ],
+
             'java-project-build-failed' => [
                 '/(?:\[ERROR\] Failed to execute goal[^\n]*(?:ProjectBuildingException|UnresolvableModelException)'
                     .'|Child module ([^\s]+) of [^\s]+ does not exist'

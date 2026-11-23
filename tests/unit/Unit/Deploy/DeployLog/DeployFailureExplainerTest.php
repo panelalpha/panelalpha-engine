@@ -219,6 +219,20 @@ OUT;
                 . '[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.',
                 'Java 25',
             ],
+            'gradle toolchain the image does not carry' => [
+                "Execution failed for task ':plugins:axelix-gradle-plugin:gradle810Test' (registered in build file "
+                . "'plugins/axelix-gradle-plugin/build.gradle.kts').\n"
+                . '> Cannot find a Java installation on your machine (Linux 7.0.0-43-generic amd64) matching: '
+                . '{languageVersion=21, vendor=any vendor, implementation=vendor-specific, nativeImageCapable=false}. '
+                . 'Toolchain download repositories have not been configured.',
+                'Java 21 toolchain',
+            ],
+            'android application without the SDK' => [
+                "Could not determine the dependencies of task ':androidApp:compileFossDebugJavaWithJavac'.\n"
+                . '> SDK location not found. Define a valid SDK location with an ANDROID_HOME environment variable '
+                . "or by setting the sdk.dir path in your project's local properties file at '/app/local.properties'.",
+                'Android SDK',
+            ],
             'maven frontend goal failed' => [
                 '[ERROR] Failed to execute goal com.github.eirslett:frontend-maven-plugin:1.15.0:pnpm'
                 . " (pnpm-build) on project keycloak-js-parent: Failed to run task: 'pnpm build' failed.",
@@ -1011,6 +1025,17 @@ OUT;
         $match = DeployFailureExplainer::match('Successfully installed Python packages');
 
         $this->assertNotSame('native-build-toolchain-missing', $match['rule'] ?? null);
+    }
+
+    /** Slugs are identifiers Monitoring reports: a rename splits that failure's history. */
+    public function test_names_a_pinned_gradle_toolchain_and_an_android_build(): void
+    {
+        $toolchain = '> Cannot find a Java installation on your machine (Linux x86_64) matching: '
+            . '{languageVersion=21, vendor=any vendor, implementation=vendor-specific}.';
+        $this->assertSame('gradle-toolchain-missing', DeployFailureExplainer::match($toolchain)['rule'] ?? null);
+
+        $android = '> SDK location not found. Define a valid SDK location with an ANDROID_HOME environment variable';
+        $this->assertSame('android-sdk-missing', DeployFailureExplainer::match($android)['rule'] ?? null);
     }
 
     /**
