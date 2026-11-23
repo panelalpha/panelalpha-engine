@@ -42,7 +42,8 @@ final class NodeRuntime implements Runtime
 
     /**
      * The variant a project compiling a dependency gets: the same Debian release and major, without `-slim`,
-     * carrying the python3, make and g++ `node-gyp rebuild` needs.
+     * carrying the python3, make and g++ `node-gyp rebuild` needs, the git a build script stamps a revision
+     * with, and the bzip2 `tar jxf` unpacks phantomjs-prebuilt's archive with.
      */
     public const TOOLCHAIN_VARIANT = 'bookworm';
 
@@ -64,6 +65,21 @@ final class NodeRuntime implements Runtime
         'git-commit-info',
         'last-commit-log',
         'rollup-plugin-git-version',
+    ];
+
+    /**
+     * Packages whose install downloads the PhantomJS binary as a `.tar.bz2` and unpacks it with `tar jxf`, which
+     * needs the system `bzip2` the slim image has not.
+     *
+     * `phantomjs-prebuilt` is what reaches for it directly (`phantomjs` is its own deprecated predecessor), and a
+     * project usually gets it in through a wrapper -- `html-pdf`, `phantom` -- so {@see needsBzip2()} reads the
+     * lockfile as well as the manifest: a wrapper is not a name this list could finish enumerating.
+     *
+     * @var list<string>
+     */
+    private const BZIP2_AT_BUILD_DEPENDENCIES = [
+        'phantomjs-prebuilt',
+        'phantomjs',
     ];
 
     /**
@@ -255,6 +271,7 @@ final class NodeRuntime implements Runtime
         return self::hasNativeDependency($context, $package)
             || self::needsGitBinary($context, $package)
             || self::needsUnzip($context, $package)
+            || self::needsBzip2($context, $package)
             ? self::toolchainImage($tag)
             : $tag;
     }
@@ -286,6 +303,36 @@ final class NodeRuntime implements Runtime
         }
 
         return false;
+    }
+
+    /**
+     * Does installing this project unpack a PhantomJS binary with the system `bzip2`, which the host compile's
+     * slim image lacks?
+     *
+     * `phantomjs-prebuilt`'s postinstall shells out to `tar jxf` on the 22 MB Linux archive. The slim image has
+     * `tar` and no `bzip2`, so the install dies with "Phantom installation failed ... Error extracting archive",
+     * and the only line naming the program sits fourteen lines into npm's block -- past the twelve a deploy
+     * reports -- so neither the user nor the engine's own rules ever see `bzip2`.
+     *
+     * The manifest rarely says it either: projects declare the wrapper (`html-pdf` depends on
+     * `phantomjs-prebuilt`), so the lockfile's tree is read too. That costs a full image pull exactly where the
+     * tree installs the downloader, and nothing on the projects that do not.
+     *
+     * @param  array<string, mixed>  $package  an already-parsed package.json, when the caller has one
+     */
+    public static function needsBzip2(ProjectContext $context, array $package = []): bool
+    {
+        $dependencies = $package === [] ? ($context->package() ?? []) : $package;
+
+        foreach (self::BZIP2_AT_BUILD_DEPENDENCIES as $name) {
+            foreach (['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'] as $section) {
+                if (isset(($dependencies[$section] ?? [])[$name])) {
+                    return true;
+                }
+            }
+        }
+
+        return str_contains(self::lockfileText($context), 'phantomjs-prebuilt');
     }
 
     /**

@@ -666,6 +666,61 @@ TS);
     }
 
     // -------------------------------------------------------------------------
+    // bzip2 at build time
+    //
+    // The same swap, for a third missing program. phantomjs-prebuilt's
+    // postinstall unpacks its 22 MB Linux binary with `tar jxf`, and the slim
+    // image has tar but no bzip2:
+    //
+    //     npm error Error extracting archive
+    //     npm error Phantom installation failed Error: Command failed: tar jxf …
+    //     npm error tar (child): bzip2: Cannot exec: No such file or directory
+    //
+    // The line naming bzip2 is the fourteenth of npm's block, past the twelve
+    // lines a deploy reports, so no rule and no retry can see it; the image is
+    // the only place the program can come from.
+    // -------------------------------------------------------------------------
+
+    /**
+     * github.com/mrwill84/DOClever declares `html-pdf`, which depends on
+     * `phantomjs-prebuilt`; nothing in package.json says so.
+     */
+    public function test_a_wrapper_that_installs_phantomjs_gets_the_full_image(): void
+    {
+        $this->write('package.json', json_encode([
+            'engines' => ['node' => '>=22'],
+            'dependencies' => ['express' => '^4.16.3', 'html-pdf' => '^2.2.0'],
+        ]));
+        $this->write('package-lock.json', $this->npmLock(['html-pdf', 'phantomjs-prebuilt'], true));
+
+        $this->assertTrue(NodeRuntime::needsBzip2(ProjectContext::at($this->tmpDir)));
+        $this->assertSame('node:22-bookworm', Images::nodeImage($this->tmpDir));
+    }
+
+    public function test_a_declared_phantomjs_prebuilt_gets_the_full_image_without_a_lockfile(): void
+    {
+        $this->write('package.json', json_encode([
+            'devDependencies' => ['phantomjs-prebuilt' => '^2.1.16'],
+        ]));
+
+        $this->assertTrue(NodeRuntime::needsBzip2(ProjectContext::at($this->tmpDir)));
+        $this->assertSame(
+            'node:' . NodeRuntime::defaultMajor() . '-bookworm',
+            Images::nodeImage($this->tmpDir)
+        );
+    }
+
+    /** The cost guard: a project that installs no PhantomJS keeps the slim image. */
+    public function test_a_project_without_phantomjs_is_untouched(): void
+    {
+        $this->write('package.json', json_encode(['dependencies' => ['express' => '4.21.0']]));
+        $this->write('package-lock.json', $this->npmLock(['express', 'pdfkit'], false));
+
+        $this->assertFalse(NodeRuntime::needsBzip2(ProjectContext::at($this->tmpDir)));
+        $this->assertSame(Images::NODE_IMAGE, Images::nodeImage($this->tmpDir));
+    }
+
+    // -------------------------------------------------------------------------
     // Fixtures
     // -------------------------------------------------------------------------
 
