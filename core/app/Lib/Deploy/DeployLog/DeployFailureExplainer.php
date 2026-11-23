@@ -1134,16 +1134,51 @@ class DeployFailureExplainer
                     .'|(?:task|process)\s+"?[\w\/.-]+"?\s+killed'
                     .'|^[ \t]*(?:\[ERROR\][ \t]+)?Killed[ \t]*$'
                     .'|oom-kill)/im',
-                static fn (array $m, string $output = ''): string => preg_match('/^\s*(?:\[ERROR\]\s+)?Killed\s*$/', $m[1]) === 1
-                    || str_contains($output, 'host build container')
-                    ? 'The build ran out of memory in the engine\'s build container, which is sized for '
-                        .'the server (DEPLOY_BUILD_MEMORY, 8 GB or half its RAM by default), not by the plan. '
-                        .'Raising the project\'s memory limit does not change it. The full build output is '
-                        .'in the deploy log.'
-                    : 'The build ran out of memory. It may use the project\'s memory limit or the server\'s build '
-                        .'memory (DEPLOY_BUILD_MEMORY, 8 GB or half its RAM by default), whichever is lower.',
+                static function (array $m, string $output = ''): string {
+                    $host = preg_match('/^\s*(?:\[ERROR\]\s+)?Killed\s*$/', $m[1]) === 1
+                        || str_contains($output, 'host build container');
+                    if (self::turbopackCompileKilled($output)) {
+                        return $host
+                            ? 'Next.js ran out of memory while Turbopack compiled the app, in the engine\'s build container, '
+                                .'which is sized for the server (DEPLOY_BUILD_MEMORY, 8 GB or half its RAM by default), not by '
+                                .'the plan. Turbopack keeps its working memory outside Node\'s heap, so the build\'s heap and CPU '
+                                .'limits do not bound it, and a large app can need more than 8 GB. The server\'s administrator '
+                                .'can raise DEPLOY_BUILD_MEMORY; raising the project\'s memory limit does not change it. The full '
+                                .'build output is in the deploy log.'
+                            : 'Next.js ran out of memory while Turbopack compiled the app. Turbopack keeps its working memory '
+                                .'outside Node\'s heap, so the build\'s heap limit does not bound it. The build may use the '
+                                .'project\'s memory limit or the server\'s build memory (DEPLOY_BUILD_MEMORY, 8 GB or half its '
+                                .'RAM by default), whichever is lower.';
+                    }
+
+                    return $host
+                        ? 'The build ran out of memory in the engine\'s build container, which is sized for '
+                            .'the server (DEPLOY_BUILD_MEMORY, 8 GB or half its RAM by default), not by the plan. '
+                            .'Raising the project\'s memory limit does not change it. The full build output is '
+                            .'in the deploy log.'
+                        : 'The build ran out of memory. It may use the project\'s memory limit or the server\'s build '
+                            .'memory (DEPLOY_BUILD_MEMORY, 8 GB or half its RAM by default), whichever is lower.';
+                },
             ],
         ];
+    }
+
+    /**
+     * The last Next.js banner names Turbopack and the build never got past `Creating an optimized production build`: the
+     * kill came while Turbopack compiled, before page data, TypeScript or static generation, whose workers the engine sizes.
+     */
+    private static function turbopackCompileKilled(string $output): bool
+    {
+        if (preg_match_all('/^[^\n]*\bNext\.js v?\d[^\n(]*\((Turbopack|webpack)\b[^)\n]*\)/mi', $output, $banners) === 0
+            || strcasecmp((string) end($banners[1]), 'Turbopack') !== 0) {
+            return false;
+        }
+        $compile = strrpos($output, 'Creating an optimized production build');
+
+        return $compile !== false && preg_match(
+            '/Compiled successfully|Compiled with warnings|Collecting page data|Running TypeScript|Generating static pages/',
+            substr($output, $compile)
+        ) !== 1;
     }
 
     /**

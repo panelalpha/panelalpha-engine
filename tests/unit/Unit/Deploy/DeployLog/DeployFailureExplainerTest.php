@@ -4,6 +4,7 @@ namespace Tests\Unit\Deploy\DeployLog;
 
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\FailureOutput;
+use App\Lib\Deploy\Dind\DindHostBuilder;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
@@ -447,6 +448,64 @@ OUT;
         $this->assertStringContainsString('the project\'s memory limit', $match['message']);
         $this->assertStringContainsString('DEPLOY_BUILD_MEMORY', $match['message']);
         $this->assertStringNotContainsString('does not change it', $match['message']);
+    }
+
+    /**
+     * Fuobe and dify (Next.js 16, Monitoring c9b97adc): Turbopack's compiler was killed at the 8 GB host build cap
+     * before any page worker started. Its memory sits outside the V8 heap and ignores the CPU count, so the message
+     * names the server's build memory and says the heap does not bound it.
+     */
+    public function test_a_host_build_killed_while_turbopack_compiles_names_turbopack(): void
+    {
+        foreach ([
+            "> node scripts/build-worker.mjs && next build\n▲ Next.js 16.4.2 (Turbopack)\n- Environments: .env\n"
+                ."Creating an optimized production build ...\n ELIFECYCLE  Command failed with exit code 137.\nKilled\n"
+                .DindHostBuilder::OOM_REPORT."\n",
+            "Done in 14.3s using pnpm v12.21.0\n▲ Next.js 16.4.6 (Turbopack)\n"
+                ."⚠ No build cache found.\nCreating an optimized production build ...\nKilled\n".DindHostBuilder::OOM_REPORT."\n",
+        ] as $output) {
+            $match = DeployFailureExplainer::match($output);
+
+            $this->assertSame('out-of-memory', $match['rule'] ?? null, $output);
+            $this->assertStringContainsString('Turbopack compiled the app', $match['message']);
+            $this->assertStringContainsString('outside Node\'s heap', $match['message']);
+            $this->assertStringContainsString('DEPLOY_BUILD_MEMORY', $match['message']);
+            $this->assertStringContainsString('does not change it', $match['message']);
+        }
+    }
+
+    /** The same kill inside the account's image build still names both limits. */
+    public function test_an_account_build_killed_while_turbopack_compiles_names_both_limits(): void
+    {
+        $match = DeployFailureExplainer::match(
+            "#14 3.1 ▲ Next.js 16.4.6 (Turbopack)\n#14 3.2 Creating an optimized production build ...\n"
+                .'#14 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 137'
+        );
+
+        $this->assertSame('out-of-memory', $match['rule'] ?? null);
+        $this->assertStringContainsString('Turbopack compiled the app', $match['message']);
+        $this->assertStringContainsString('the project\'s memory limit', $match['message']);
+        $this->assertStringNotContainsString('does not change it', $match['message']);
+    }
+
+    /**
+     * Past the compile step (kubespec.dev, killed with 11 static generation workers), under webpack, or with no
+     * banner, the kill is not Turbopack's and keeps the general host build message.
+     */
+    public function test_a_kill_outside_turbopack_compilation_keeps_the_general_message(): void
+    {
+        foreach ([
+            "▲ Next.js 16.4.6 (Turbopack)\nCreating an optimized production build ...\n✓ Compiled successfully in 80s\n"
+                ."Generating static pages using 11 workers (0/510) ...\nKilled\n".DindHostBuilder::OOM_REPORT,
+            "▲ Next.js 16.4.2 (webpack)\nCreating an optimized production build ...\nKilled\n".DindHostBuilder::OOM_REPORT,
+            "Creating an optimized production build ...\nKilled\n".DindHostBuilder::OOM_REPORT,
+        ] as $output) {
+            $match = DeployFailureExplainer::match($output);
+
+            $this->assertSame('out-of-memory', $match['rule'] ?? null, $output);
+            $this->assertStringNotContainsString('Turbopack', $match['message'], $output);
+            $this->assertStringContainsString('DEPLOY_BUILD_MEMORY', $match['message']);
+        }
     }
 
     /**
