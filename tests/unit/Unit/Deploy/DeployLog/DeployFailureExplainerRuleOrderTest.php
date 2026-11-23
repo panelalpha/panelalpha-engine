@@ -102,6 +102,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'build-arg-guard-unset',
             'release-missing-rails-master-key',
             'release-database-host-unresolved',
+            'release-bundler-missing-gems',
             'release-command-failed',
             'build-context-missing',
             'ruby-gem-not-loaded',

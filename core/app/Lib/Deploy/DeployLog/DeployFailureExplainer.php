@@ -1640,8 +1640,9 @@ class DeployFailureExplainer
 
     /**
      * A Procfile `release:` line that exited non-zero. The engine's own sentence for it (AppLauncher::runReleaseProcess())
-     * only says the release failed; the cause is whatever the app printed under it, so it is quoted, and the two app-side
-     * causes worth a way out get their own rule. Last, because a release also starts its dependencies and fails for the
+     * only says the release failed; the cause is whatever the app printed under it, so it is quoted, and the app-side
+     * causes worth a way out get their own rule (a missing master key, a database host that resolves to nothing, an image
+     * that carries the lockfile but not the gems). Last, because a release also starts its dependencies and fails for the
      * same reasons a build does: those rules name those better.
      *
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
@@ -1665,6 +1666,16 @@ class DeployFailureExplainer
                         .'service with that name in its compose file — and deploy again.',
             ],
 
+            'release-bundler-missing-gems' => [
+                '/Could not find [^\n]* in locally installed gems|Bundler::GemNotFound'
+                    .'|Bundler::Definition#materialize[^\n]*Could not find/',
+                static fn (): string => "The app's image does not contain the gems its lockfile requires: Bundler found the "
+                        ."application's `Gemfile.lock` but not the gems it names, because the image was built from a "
+                        .'Dockerfile that never installs the bundle (typically one that sets `BUNDLE_PATH` and stops '
+                        .'there). Add `bundle install` to the Dockerfile — or point `BUNDLE_PATH` at a bundle the image '
+                        .'really contains — and deploy again.',
+            ],
+
             'release-command-failed' => [
                 '/^The Procfile release process exited with code (\d+)/m',
                 static function (array $m, string $output = ''): string {
@@ -1684,7 +1695,8 @@ class DeployFailureExplainer
     /**
      * What the app itself printed in a failed release: the first line that reads like a diagnosis, after the engine's own
      * sentence and past compose's container reporting. A bare announcement (`bin/rails aborted!`, Python's
-     * `Traceback (most recent call last):`) is not one; the line under it is. Null when the app printed nothing.
+     * `Traceback (most recent call last):`, Bundler's `bundler: failed to load command: …`) is not one; the line under
+     * it is. Null when the app printed nothing.
      */
     private static function releaseAppLine(string $output): ?string
     {
@@ -1696,7 +1708,8 @@ class DeployFailureExplainer
             if ($line === ''
                 || preg_match('/^(?:Network|Container|Volume|Image) \S+ (?:Creating|Created|Starting|Started|Waiting'
                     .'|Recreating|Recreated|Stopping|Stopped|Removing|Removed|Running|Healthy)$/', $line) === 1
-                || preg_match('/^[\w.\/-]+ aborted!$|^Traceback \(most recent call last\):$/', $line) === 1) {
+                || preg_match('/^[\w.\/-]+ aborted!$|^Traceback \(most recent call last\):$'
+                    .'|^bundler: (?:failed to load command|command not found):/', $line) === 1) {
                 continue;
             }
             if (preg_match(self::APP_DIAGNOSIS, $line) === 1) {

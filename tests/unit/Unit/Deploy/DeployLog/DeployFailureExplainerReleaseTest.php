@@ -54,6 +54,43 @@ class DeployFailureExplainerReleaseTest extends TestCase
         $this->assertStringContainsString('host `postgresql`', $match['message'] ?? '');
     }
 
+    /** github.com/rughh/on_ruby: a Dockerfile that sets `BUNDLE_PATH` and never installs the bundle, so the release's `bundle exec` finds no gems. */
+    public function test_a_release_whose_image_lacks_the_bundle_points_at_the_dockerfile(): void
+    {
+        // Monitoring fingerprint 79a0a27a…, Engine 2.3.0, exactly as Monitoring stored it: the gem list is cut
+        // off mid-entry and `<ip>` is its redaction of the Rails version.
+        $output = "The Procfile release process exited with code 1; the new version was not started.\n"
+            ."bundler: failed to load command: rake (/usr/local/bin/rake)\n"
+            ."/usr/local/lib/ruby/site_ruby/4.0.0/bundler/definition.rb:817:in 'Bundler::Definition#materialize': "
+            .'Could not find rails-<ip>, json-2.21.2, acts_as_api-1.0.1, addressable-2.9.2, administrate-1.0.0, '
+            .'appsignal-4.10.3, decent_exposure-3.0.4, dotenv-rails-3.1.7, geocoder-1.8.5, kaminari-1.2.2, '
+            .'link_thumbnailer-3.4.0, omniauth-2.3.1, omniauth-rails_csrf_protection-1.0.2, omniauth-github-2.0.1, '
+            ."omniauth-google-oauth2-1.2.2, pg-1.4.6, public_suffix-7.0.5, puma-…\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('release-bundler-missing-gems', $match['rule'] ?? null);
+        $this->assertStringContainsString('image does not contain the gems its lockfile requires', $match['message'] ?? '');
+        $this->assertStringContainsString('Add `bundle install` to the Dockerfile', $match['message'] ?? '');
+    }
+
+    /** A bundler announcement is not the diagnosis: the line under it is what the generic rule quotes. */
+    public function test_a_bare_bundler_announcement_is_not_quoted_as_the_cause(): void
+    {
+        $output = "The Procfile release process exited with code 127; the new version was not started.\n"
+            ."bundler: command not found: rails\n"
+            ."Install missing gem executables with `bundle install`\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('release-command-failed', $match['rule'] ?? null);
+        $this->assertStringContainsString(
+            'The application said: Install missing gem executables with `bundle install`.',
+            $match['message'] ?? ''
+        );
+        $this->assertStringNotContainsString('bundler: command not found', $match['message'] ?? '');
+    }
+
     /** A Django app whose migrate cannot see its tables: nothing to name beyond its own line. */
     public function test_any_other_failed_release_quotes_what_the_application_said(): void
     {
