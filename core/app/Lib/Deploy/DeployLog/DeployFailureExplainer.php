@@ -1836,8 +1836,9 @@ class DeployFailureExplainer
     }
 
     /**
-     * A COPY of a path the checkout lacks expects CI to have built it first. build-step-failed is the last resort, still better
-     * than the dump.
+     * A COPY of a path the checkout lacks expects CI to have built it first, unless the COPY took it from another build stage,
+     * where a relative source is resolved from that stage's root and the checkout's own copy of the file does not help.
+     * build-step-failed is the last resort, still better than the dump.
      *
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
      */
@@ -1846,10 +1847,7 @@ class DeployFailureExplainer
         return [
             'build-context-missing' => [
                 '/failed to (?:compute cache key|calculate checksum of ref)[^\n]*?"\/?([^"\n]+)": not found/i',
-                static fn (array $m): string => "The repository's Dockerfile copies `{$m[1]}`, which is not in the repository. It is "
-                        .'produced by a step that has to run before the image is built (usually CI), so the '
-                        .'image cannot be built from a clean checkout. If the repository does have it, '
-                        .'.dockerignore excludes it.',
+                static fn (array $m, string $output = ''): string => self::missingBuildPath($m[1], $output),
             ],
 
             'ruby-gem-not-loaded' => [
@@ -1870,6 +1868,50 @@ class DeployFailureExplainer
     public static function imageBuildFailed(string $output): bool
     {
         return preg_match('/^failed to solve:|did not complete successfully: exit code/im', $output) === 1;
+    }
+
+    /**
+     * A path the build could not find: either the checkout lacks it (CI or the operator produces it) or the failing `COPY
+     * --from=` looked for it in another build stage, which resolves relative sources from that stage's root.
+     */
+    private static function missingBuildPath(string $path, string $output): string
+    {
+        $stage = self::copyFromStage($output, $path);
+
+        if ($stage !== null) {
+            return "The project's Dockerfile copies `{$path}` from its own build stage `{$stage}`, which does not "
+                .'have that path: a source in `COPY --from=` is resolved from the root of that stage, not from '
+                ."the repository or the stage's working directory. The Dockerfile has to name the file's full "
+                .'path inside that stage; only a change to the project\'s Dockerfile fixes it.';
+        }
+
+        return "The repository's Dockerfile copies `{$path}`, which is not in the repository. It is "
+            .'produced by a step that has to run before the image is built (usually CI), so the '
+            .'image cannot be built from a clean checkout. If the repository does have it, '
+            .'.dockerignore excludes it.';
+    }
+
+    /**
+     * The build stage the failing COPY took the missing path from, read from the failing instruction BuildKit prints with
+     * `>>>`. Null when that COPY reads the checkout, which is what every other missing-path failure does.
+     */
+    private static function copyFromStage(string $output, string $path): ?string
+    {
+        preg_match_all('/^[^\n]*\|\s*>>>\s*(.+)$/m', $output, $instructions);
+
+        foreach ($instructions[1] as $instruction) {
+            if (preg_match('/^COPY\b(\s.*)$/i', trim($instruction), $copy) !== 1) {
+                continue;
+            }
+
+            if (str_contains($copy[1], $path) === false || preg_match('/--from=(\S+)/', $copy[1], $from) !== 1) {
+                continue;
+            }
+
+            return $from[1];
+        }
+
+        return null;
     }
 
     /**

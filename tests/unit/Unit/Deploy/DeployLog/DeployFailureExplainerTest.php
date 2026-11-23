@@ -1755,6 +1755,65 @@ OUT;
         $this->assertStringContainsString('copies `Models`', $match['message']);
     }
 
+    /** Picprose: `COPY --from=builder /app/package.json package-lock.json ./` resolves the bare name from the stage's root. */
+    public function test_a_missing_path_copied_from_a_build_stage_names_that_stage(): void
+    {
+        $output = <<<'OUT'
+#11 ERROR: failed to calculate checksum of ref e83czc5nai3kmu1oq9queibrb::mp53fip6qvgoc1u6pjrbhyawi: "/package-lock.json": not found
+Dockerfile:23
+--------------------
+  21 |     ENV NEXT_TELEMETRY_DISABLED=1
+  22 |
+  23 | >>> COPY --from=builder /app/package.json package-lock.json ./
+  24 |     COPY --from=builder /app/node_modules ./node_modules
+--------------------
+failed to solve: failed to compute cache key: *** to calculate checksum of ref e83czc5nai3kmu1oq9queibrb::mp53fip6qvgoc1u6pjrbhyawi: "/package-lock.json": not found
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('build stage `builder`', $match['message']);
+        $this->assertStringNotContainsString('not in the repository', $match['message']);
+    }
+
+    /** The same failure with the file genuinely absent from the checkout keeps the CI wording. */
+    public function test_a_missing_path_copied_from_the_checkout_is_still_a_repository_gap(): void
+    {
+        $output = <<<'OUT'
+#8 ERROR: failed to calculate checksum of ref d4a6p8wvk3g32ie2lehmshoxm::37giz0l2n6wzcdl2yddl50nwz: "/config/docker.json": not found
+Dockerfile:12
+--------------------
+  10 |     # This improves caching so we don't have to download the dependencies every time the code changes
+  11 |     COPY package.json ./
+  12 | >>> COPY config/docker.json usr/src/app/config
+--------------------
+failed to solve: failed to compute cache key: *** to calculate checksum of ref d4a6p8wvk3g32ie2lehmshoxm::37giz0l2n6wzcdl2yddl50nwz: "/config/docker.json": not found
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('which is not in the repository', $match['message']);
+        $this->assertStringNotContainsString('build stage', $match['message']);
+    }
+
+    /** A stage COPY of another path in the same log says nothing about the path that is actually missing. */
+    public function test_a_build_stage_copy_of_another_path_does_not_claim_the_missing_one(): void
+    {
+        $output = <<<'OUT'
+  10 | >>> COPY --from=builder /app/package.json package-lock.json ./
+#9 ERROR: failed to calculate checksum of ref d4a6p8wvk3g32ie2lehmshoxm::37giz0l2n6wzcdl2yddl50nwz: "/config/docker.json": not found
+Dockerfile:12
+  12 | >>> COPY config/docker.json usr/src/app/config
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('which is not in the repository', $match['message']);
+    }
+
     /**
      * qpixel on Debian 11 and flexisip on CentOS 7: the
      * release's archive is gone, which the generic exit code never said.
