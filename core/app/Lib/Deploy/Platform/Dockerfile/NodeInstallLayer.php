@@ -23,18 +23,22 @@ final class NodeInstallLayer
 
     public function render(): string
     {
-        return $this->recipe->isWorkspace() || $this->runsRootLifecycleScript() || $this->installsPatchedPackages()
+        return $this->recipe->isWorkspace() || $this->runsRootLifecycleScript() || $this->installsFromTree()
             ? $this->wholeTree()
             : $this->manifestsFirst();
     }
 
     /**
-     * bun and pnpm apply `patchedDependencies` during the install, so the `.patch` files have to be in the
-     * image before it runs; from the manifests alone the manager stops at "patch file not found".
+     * A manifest that points the manager into the repository: bun's and pnpm's `patchedDependencies`, Yarn's
+     * `patch:` protocol, or a dependency that is a path (`file:vendor/schway.tgz`). The manager reads those
+     * during the install, so from the manifests alone it stops at "patch file not found" or at ENOENT.
      */
-    private function installsPatchedPackages(): bool
+    private function installsFromTree(): bool
     {
-        return JsPackageManager::declaresPatchedDependencies($this->recipe->package());
+        $package = $this->recipe->package();
+
+        return JsPackageManager::declaresPatchedDependencies($package)
+            || JsPackageManager::declaresLocalDependencies($package);
     }
 
     /**

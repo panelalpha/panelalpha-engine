@@ -496,6 +496,29 @@ class JsPackageManagerTest extends TestCase
         $this->assertFalse(JsPackageManager::declaresPatchedDependencies([]));
     }
 
+    public function test_declares_local_dependencies_reads_every_spelling(): void
+    {
+        $this->assertTrue(JsPackageManager::declaresLocalDependencies([
+            'dependencies' => ['schway' => 'file:vendor/schway-1.0.0-rc.2-39194f7.tgz'],
+        ]));
+        $this->assertTrue(JsPackageManager::declaresLocalDependencies([
+            'devDependencies' => ['ui' => 'link:../ui'],
+        ]));
+        $this->assertTrue(JsPackageManager::declaresLocalDependencies([
+            'dependencies' => ['lib' => './packages/lib'],
+        ]));
+        $this->assertTrue(JsPackageManager::declaresLocalDependencies([
+            'pnpm' => ['overrides' => ['lib' => 'file:vendor/lib.tgz']],
+        ]));
+        $this->assertFalse(JsPackageManager::declaresLocalDependencies([
+            'dependencies' => ['react' => '^18.3.1', 'tarball' => 'https://example.com/pkg-1.0.0.tgz'],
+        ]));
+        $this->assertFalse(JsPackageManager::declaresLocalDependencies([
+            'dependencies' => ['app' => 'workspace:*'],
+        ]));
+        $this->assertFalse(JsPackageManager::declaresLocalDependencies([]));
+    }
+
     public function test_has_script_requires_a_non_empty_string(): void
     {
         $this->assertTrue(JsPackageManager::hasScript(['build' => 'vite build'], 'build'));

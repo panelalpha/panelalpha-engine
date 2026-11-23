@@ -518,7 +518,7 @@ class JsPackageManager
             }
         }
 
-        foreach (['dependencies', 'devDependencies', 'optionalDependencies', 'resolutions'] as $field) {
+        foreach (self::DEPENDENCY_FIELDS as $field) {
             $specs = $package[$field] ?? null;
             if (! is_array($specs)) {
                 continue;
@@ -531,6 +531,73 @@ class JsPackageManager
         }
 
         return false;
+    }
+
+    /**
+     * Dependency fields a manager resolves while installing.
+     */
+    private const DEPENDENCY_FIELDS = [
+        'dependencies',
+        'devDependencies',
+        'optionalDependencies',
+        'resolutions',
+        'overrides',
+    ];
+
+    /**
+     * Specifier prefixes that name a path in the repository instead of a registry entry: npm and bun's
+     * `file:`, pnpm's `link:`, Yarn Berry's `portal:`.
+     */
+    private const LOCAL_DEPENDENCY_PREFIXES = ['file:', 'link:', 'portal:'];
+
+    /**
+     * A dependency that is a path in the repository rather than a registry entry — a vendored tarball
+     * (`file:vendor/schway.tgz`) or a sibling directory.
+     *
+     * The manager reads that path during the install itself, so an install from the manifests alone stops at
+     * ENOENT: jit declared `"schway": "file:vendor/schway-1.0.0-rc.2-39194f7.tgz"` and bun answered
+     * `error: ENOENT extracting tarball from schway`.
+     *
+     * @param  array<string, mixed>  $package
+     */
+    public static function declaresLocalDependencies(array $package): bool
+    {
+        $sections = [$package];
+        if (isset($package['pnpm']) && is_array($package['pnpm'])) {
+            $sections[] = $package['pnpm'];
+        }
+
+        foreach ($sections as $section) {
+            foreach (self::DEPENDENCY_FIELDS as $field) {
+                $specs = $section[$field] ?? null;
+                if (! is_array($specs)) {
+                    continue;
+                }
+                foreach ($specs as $spec) {
+                    if (is_string($spec) && self::isLocalDependencySpec($spec)) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * `file:`/`link:`/`portal:`, or a bare relative path npm still accepts (`"./vendor/foo.tgz"`).
+     * `workspace:` is left out: a manifest that declares it has workspaces, which already ask for the tree.
+     */
+    private static function isLocalDependencySpec(string $spec): bool
+    {
+        $spec = strtolower(trim($spec));
+        foreach (self::LOCAL_DEPENDENCY_PREFIXES as $prefix) {
+            if (str_starts_with($spec, $prefix)) {
+                return true;
+            }
+        }
+
+        return str_starts_with($spec, './') || str_starts_with($spec, '../') || str_starts_with($spec, '/');
     }
 
     /**

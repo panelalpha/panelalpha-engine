@@ -261,11 +261,40 @@ class NodeInstallLayerTest extends TestCase
         }
     }
 
+    /**
+     * A dependency that is a path in the repository is read by the manager during the install, so it needs
+     * the tree as patches do: jit declared `"schway": "file:vendor/schway-1.0.0-rc.2-39194f7.tgz"` and bun
+     * answered `error: ENOENT extracting tarball from schway`.
+     */
+    public function test_local_dependencies_get_the_tree_before_the_install(): void
+    {
+        foreach ([
+            'file tarball' => ['dependencies' => ['schway' => 'file:vendor/schway-1.0.0-rc.2-39194f7.tgz']],
+            'link dir' => ['devDependencies' => ['ui' => 'link:../ui']],
+            'portal' => ['resolutions' => ['ui' => 'portal:../ui']],
+            'relative path' => ['dependencies' => ['lib' => './packages/lib']],
+            'pnpm override' => ['pnpm' => ['overrides' => ['lib' => 'file:vendor/lib.tgz']]],
+        ] as $case => $package) {
+            $layer = $this->renderWithPackage(
+                $package,
+                ['package.json' => true, 'bun.lock' => true],
+                'bun install',
+                'bun'
+            );
+
+            $this->assertStringStartsWith('COPY . .', $layer, $case);
+            $this->assertStringNotContainsString('COPY package.json ./', $layer, $case);
+        }
+    }
+
     /** A project with no patches keeps the cached install layer. */
     public function test_a_project_without_patches_keeps_the_manifests_first_layer(): void
     {
         $layer = $this->renderWithPackage(
-            ['dependencies' => ['react' => '^18.3.1'], 'patchedDependencies' => []],
+            [
+                'dependencies' => ['react' => '^18.3.1', 'tarball' => 'https://example.com/pkg-1.0.0.tgz'],
+                'patchedDependencies' => [],
+            ],
             ['package.json' => true, 'bun.lock' => true],
             'bun install',
             'bun'
