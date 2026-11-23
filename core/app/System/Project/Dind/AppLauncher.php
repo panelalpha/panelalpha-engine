@@ -7,11 +7,13 @@ use App\Lib\Deploy\CacheManager\ImageTransfer;
 use App\Lib\Deploy\Compose\ComposeYaml;
 use App\Lib\Deploy\Compose\DeployCompose;
 use App\Lib\Deploy\Compose\GeneratedCompose;
+use App\Lib\Deploy\Compose\MissingBindFiles;
 use App\Lib\Deploy\Compose\ServiceHardener;
 use App\Lib\Deploy\DeployLog\ComposeLogLayout;
 use App\Lib\Deploy\DeployLog\DependencyFailure;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\FailureOutput;
+use App\Lib\Deploy\Detect\DeployRefusal;
 use App\Lib\Deploy\DetectAppPort;
 use App\Lib\Deploy\Dind\DindBuildStorage;
 use App\Lib\Deploy\Health\CheckResult;
@@ -93,6 +95,7 @@ final class AppLauncher
         if ($strategy === Strategies::COMPOSE || $strategy === Strategies::PAEMD) {
             (new BindSourceDirectories($this->project))->create();
             (new BindSourceExamples($this->project))->create();
+            $this->refuseMissingBindFiles();
         }
         (new SecretSourceFileWriter($this->project))->create();
         (new BindSourceOwners($this->project))->apply();
@@ -111,6 +114,47 @@ final class AppLauncher
         $up = $skipBuild ? $build() : $this->project->innerBuildGuard()->during($build);
 
         return is_array($up) ? $up : $this->outcome($up);
+    }
+
+    /**
+     * A file the compose file binds and the checkout does not have, refused before the build: Compose would
+     * create an empty directory in its place, and Docker would then refuse to mount a directory over a file —
+     * after the whole build ran, with an error that names the mount but not the file to add.
+     *
+     * @see MissingBindFiles
+     *
+     * @throws DeployRefusal
+     */
+    private function refuseMissingBindFiles(): void
+    {
+        $missing = $this->missingBindFiles();
+        if ($missing === []) {
+            return;
+        }
+        $sentences = array_map(
+            static fn (array $bind): string => MissingBindFiles::sentence($bind['source'], $bind['target']),
+            $missing
+        );
+        throw new DeployRefusal(
+            'bind-file-missing',
+            implode("\n", $sentences),
+            ['sources' => array_column($missing, 'source')]
+        );
+    }
+
+    /** @return list<array{source: string, target: string}> */
+    private function missingBindFiles(): array
+    {
+        $fs = $this->project->system()->filesystem();
+        try {
+            $compose = ComposeYaml::parse((string) $fs->fileGetContents($this->project->userAppComposeFileToRun()));
+        } catch (\Throwable) {
+            return [];
+        }
+
+        return is_array($compose)
+            ? MissingBindFiles::of($compose, $this->project->userAppDirPath(), static fn (string $path): bool => $fs->fileExists($path))
+            : [];
     }
 
     /**

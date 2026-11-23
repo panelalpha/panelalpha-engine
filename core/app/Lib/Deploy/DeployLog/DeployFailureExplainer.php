@@ -963,8 +963,9 @@ class DeployFailureExplainer
     {
         return [
             'bind-file-missing' => [
-                '#mount src=/home/[^/\s]+/project/([^,\s]+), dst=([^,\s]+),[^\n]*?not a directory: Are you trying to mount a directory onto a file#i',
-                static fn (array $m): string => "The compose file binds `{$m[1]}` onto `{$m[2]}`, and the repository has no `{$m[1]}`: "
+                '#mount src=/home/[^/\s]+/project/([^,\s]+), dst=([^,\s]+),[^\n]*?not a directory: Are you trying to mount a directory onto a file'
+                    .'|^The compose file binds `[^`\n]+`(?: onto `[^`\n]+`)?, and the project has no [^\n]*#im',
+                static fn (array $m): string => ($m[1] ?? '') === '' ? $m[0] : "The compose file binds `{$m[1]}` onto `{$m[2]}`, and the repository has no `{$m[1]}`: "
                         .'Docker created a directory in its place, which cannot be mounted over a file. The project expects '
                         ."that file to be created before it starts; add `{$m[1]}` to the project (often by copying an example "
                         .'the repository ships), then deploy again.',

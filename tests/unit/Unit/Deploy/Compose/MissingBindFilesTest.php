@@ -3,11 +3,14 @@
 namespace Tests\Unit\Deploy\Compose;
 
 use App\Lib\Deploy\Compose\MissingBindFiles;
+use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A file the compose file binds that the repository ships only as an example: Docker would make a directory of it, and
- * the mount over the image's file fails.
+ * What a compose project binds and the checkout does not have. Two failures on either side of this: a missing
+ * file is an empty directory Compose leaves in its place, which Docker refuses to mount over a file (after the
+ * whole build), and a missing directory is how most projects ship and Compose creating it is the deploy working. A
+ * file the repository ships only as an example is created from it instead.
  */
 class MissingBindFilesTest extends TestCase
 {
@@ -72,5 +75,141 @@ class MissingBindFilesTest extends TestCase
             ]]]],
             ['config.example.yaml', 'conf.example', '../secrets.example.yaml']
         ));
+    }
+
+    public function test_a_missing_file_the_compose_file_binds_is_named(): void
+    {
+        $missing = MissingBindFiles::of($this->compose([
+            'app' => ['volumes' => ['./cfg.docker.php:/var/www/html/cfg.php:ro']],
+        ]), '/home/u/project', static fn (string $path): bool => false);
+
+        $this->assertSame(
+            [['source' => 'cfg.docker.php', 'target' => '/var/www/html/cfg.php']],
+            $missing
+        );
+    }
+
+    /**
+     * `./caddy-config/Caddyfile:/etc/caddy/Caddyfile` (github.com/Kpa-clawbot/CoreScope) has no extension on
+     * either side, so nothing here tells it from a directory bind: it reaches `up`, and the refusal dockerd
+     * prints names both paths for {@see DeployFailureExplainer::match()} to explain.
+     */
+    public function test_an_extensionless_name_alone_is_not_a_file(): void
+    {
+        $missing = MissingBindFiles::of($this->compose([
+            'prod' => ['volumes' => ['./caddy-config/Caddyfile:/etc/caddy/Caddyfile:ro']],
+        ]), '/home/u/project', static fn (string $path): bool => false);
+
+        $this->assertSame([], $missing);
+    }
+
+    public function test_a_missing_directory_source_is_left_to_compose(): void
+    {
+        // `./data` and `./media` are what Compose's create_host_path is for: refusing them would break a
+        // project that deploys today.
+        $missing = MissingBindFiles::of($this->compose([
+            'db' => ['volumes' => ['./data:/var/lib/postgresql/data', './media:/app/media']],
+        ]), '/home/u/project', static fn (string $path): bool => false);
+
+        $this->assertSame([], $missing);
+    }
+
+    public function test_a_file_the_checkout_has_is_not_named(): void
+    {
+        $missing = MissingBindFiles::of($this->compose([
+            'app' => ['volumes' => ['./cfg.docker.php:/var/www/html/cfg.php:ro']],
+        ]), '/home/u/project', static fn (string $path): bool => $path === '/home/u/project/cfg.docker.php');
+
+        $this->assertSame([], $missing);
+    }
+
+    public function test_a_long_syntax_bind_of_a_missing_file_is_named(): void
+    {
+        $missing = MissingBindFiles::of($this->compose([
+            'app' => ['volumes' => [[
+                'type' => 'bind',
+                'source' => './.env.local',
+                'target' => '/app/.env.local',
+                'read_only' => true,
+            ]]],
+        ]), '/home/u/project', static fn (string $path): bool => false);
+
+        $this->assertSame([['source' => '.env.local', 'target' => '/app/.env.local']], $missing);
+    }
+
+    public function test_a_directory_target_keeps_its_trailing_slash_and_is_not_a_file(): void
+    {
+        $missing = MissingBindFiles::of($this->compose([
+            'app' => ['volumes' => ['./config:/etc/app.d/']],
+        ]), '/home/u/project', static fn (string $path): bool => false);
+
+        $this->assertSame([], $missing);
+    }
+
+    public function test_what_is_not_the_checkouts_to_add(): void
+    {
+        $missing = MissingBindFiles::of($this->compose([
+            'app' => ['volumes' => [
+                'dbdata:/var/lib/mysql',                        // a named volume
+                '/etc/hosts:/etc/hosts:ro',                    // outside the checkout
+                '~/backup.sql:/backup.sql:ro',                 // the account's home
+                '${CONFIG:-./config.json}:/app/config.json',   // an unexpanded variable
+                './../secrets.json:/app/secrets.json',         // climbs out
+                './panelalpha.passwd:/etc/passwd:ro',          // an engine artifact
+                '.panelalpha/data.json:/app/data.json',        // likewise
+            ]],
+        ]), '/home/u/project', static fn (string $path): bool => false);
+
+        $this->assertSame([], $missing);
+    }
+
+    public function test_a_service_a_profile_does_not_start_is_not_read(): void
+    {
+        // `profiles: [redis]` without COMPOSE_PROFILES: the deploy never starts it, so it never mounts this.
+        $missing = MissingBindFiles::of($this->compose([
+            'redis' => ['profiles' => ['redis'], 'volumes' => ['./redis.conf:/redis.conf:ro']],
+        ]), '/home/u/project', static fn (string $path): bool => false);
+
+        $this->assertSame([], $missing);
+    }
+
+    public function test_every_missing_file_is_named_once_in_source_order(): void
+    {
+        $missing = MissingBindFiles::of($this->compose([
+            'b' => ['volumes' => ['./z.conf:/etc/z.conf', './a.json:/app/a.json']],
+            'a' => ['volumes' => ['./a.json:/app/other.json']],
+        ]), '/home/u/project', static fn (string $path): bool => false);
+
+        $this->assertSame(
+            [
+                ['source' => 'a.json', 'target' => '/app/a.json'],
+                ['source' => 'z.conf', 'target' => '/etc/z.conf'],
+            ],
+            $missing
+        );
+    }
+
+    public function test_the_sentence_names_the_file_and_what_to_do(): void
+    {
+        $this->assertSame(
+            'The compose file binds `cfg.docker.php` onto `/var/www/html/cfg.php`, and the project has no '
+                .'`cfg.docker.php`: Docker creates a directory in its place, which cannot be mounted over a file. '
+                .'Add `cfg.docker.php` to the project — often by copying the example the repository ships — then '
+                .'deploy again.',
+            MissingBindFiles::sentence('cfg.docker.php', '/var/www/html/cfg.php')
+        );
+        $this->assertStringStartsWith(
+            'The compose file binds `cfg.docker.php`, and the project has no `cfg.docker.php`',
+            MissingBindFiles::sentence('cfg.docker.php')
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $services
+     * @return array<string, mixed>
+     */
+    private function compose(array $services): array
+    {
+        return ['services' => $services];
     }
 }

@@ -591,7 +591,7 @@ class ComposeFileInspector
      *
      * @return array{0: ?string, 1: string, 2: bool}
      */
-    private static function readBindVolume(mixed $volume): array
+    public static function readBindVolume(mixed $volume): array
     {
         if (is_string($volume)) {
             return self::readShortBindVolume($volume);
@@ -647,7 +647,7 @@ class ComposeFileInspector
      * A bind of one file, whose source or target ends in a filename extension: always an injected
      * artifact, never a mounted app directory.
      */
-    private static function mountsSingleFile(string $source, string $target): bool
+    public static function mountsSingleFile(string $source, string $target): bool
     {
         return self::hasFileExtension($source) || self::hasFileExtension($target);
     }

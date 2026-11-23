@@ -62,7 +62,17 @@ final class EngineArtifacts
      */
     public static function reservedPatterns(): array
     {
-        return array_map(CheckoutExclude::anchoredPath(...), [
+        return array_map(CheckoutExclude::anchoredPath(...), self::reservedNames());
+    }
+
+    /**
+     * The same names as plain paths, for a caller that compares a bind source rather than a gitignore pattern.
+     *
+     * @return list<string>
+     */
+    public static function reservedNames(): array
+    {
+        return [
             DockerfileBuilder::FILENAME,
             BuildContextIgnore::pathFor(DockerfileBuilder::FILENAME),
             NginxConfig::FILENAME,
@@ -82,6 +92,6 @@ final class EngineArtifacts
             self::RUN_PASSWD,
             self::RUN_GROUP,
             self::RAILS_HOST_INITIALIZER,
-        ]);
+        ];
     }
 }

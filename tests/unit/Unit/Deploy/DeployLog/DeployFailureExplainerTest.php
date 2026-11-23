@@ -2000,4 +2000,18 @@ OUT;
 
         $this->assertNotSame('vite-unresolved-import', $match['rule'] ?? null);
     }
+
+    /** The deploy's own refusal, whose sentence the rule reports as it is: it is what the log then shows. */
+    public function test_the_deploys_own_missing_bind_sentence_keeps_its_rule(): void
+    {
+        $sentence = 'The compose file binds `caddy-config/Caddyfile` onto `/etc/caddy/Caddyfile`, and the project '
+            . 'has no `caddy-config/Caddyfile`: Docker creates a directory in its place, which cannot be mounted '
+            . 'over a file. Add `caddy-config/Caddyfile` to the project — often by copying the example the '
+            . 'repository ships — then deploy again.';
+
+        $this->assertSame(
+            ['rule' => 'bind-file-missing', 'message' => $sentence],
+            DeployFailureExplainer::match($sentence)
+        );
+    }
 }

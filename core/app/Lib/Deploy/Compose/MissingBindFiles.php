@@ -2,10 +2,14 @@
 
 namespace App\Lib\Deploy\Compose;
 
+use App\Lib\Deploy\Checkout\EngineArtifacts;
+use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
+
 /**
  * Files a compose service binds from the checkout that the repository leaves out and ships an example of beside it
  * (`config.yaml` with `config.example.yaml`). Docker would create a directory in the missing file's place, and the
- * mount over the image's file then fails with "not a directory".
+ * mount over the image's file then fails with "not a directory". A file bind with no such example is refused before
+ * `up` instead ({@see of()}), so the deploy names the file to add rather than the mount dockerd refused.
  *
  * No Laravel dependencies — unit-testable.
  */
@@ -140,5 +144,121 @@ final class MissingBindFiles
         return is_array($volume) && strtolower((string) ($volume['type'] ?? '')) === 'bind' && is_string($volume['source'] ?? null)
             ? $volume['source']
             : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $compose  the run file, whose relative paths are relative to $projectDir
+     * @param  (\Closure(string): bool)|null  $exists  whether a host path exists, for tests
+     * @return list<array{source: string, target: string}> one per missing file bind, sorted by source
+     */
+    public static function of(array $compose, string $projectDir, ?\Closure $exists = null): array
+    {
+        $projectDir = rtrim($projectDir, '/');
+        $services = $compose['services'] ?? null;
+        if ($projectDir === '' || ! is_array($services)) {
+            return [];
+        }
+        $exists ??= static fn (string $path): bool => file_exists($path);
+        $missing = [];
+        foreach ($services as $service) {
+            if (! is_array($service) || self::startsOnlyWhenAsked($service)) {
+                continue;
+            }
+            foreach (is_array($service['volumes'] ?? null) ? $service['volumes'] : [] as $volume) {
+                $bind = self::fileBind($volume);
+                if ($bind === null) {
+                    continue;
+                }
+                [$source, $target] = $bind;
+                $missing[$source] ??= $target;
+            }
+        }
+        $found = [];
+        foreach ($missing as $source => $target) {
+            if (! $exists($projectDir.'/'.$source)) {
+                $found[] = ['source' => (string) $source, 'target' => $target];
+            }
+        }
+        usort($found, static fn (array $a, array $b): int => strcmp($a['source'], $b['source']));
+
+        return $found;
+    }
+
+    /**
+     * The sentence a deploy reports: the path the compose file names, the one Docker would mount there, and
+     * what to add. The engine words it, so {@see DeployFailureExplainer} recognises
+     * its own sentence and reports it as a rule, not as an unexplained failure.
+     */
+    public static function sentence(string $source, string $target = ''): string
+    {
+        if ($target === '' || $target === $source) {
+            return "The compose file binds `{$source}`, and the project has no `{$source}`: Docker creates a "
+                .'directory in its place, which cannot be mounted over a file. Add `'.$source.'` to the project '
+                .'— often by copying the example the repository ships — then deploy again.';
+        }
+
+        return "The compose file binds `{$source}` onto `{$target}`, and the project has no `{$source}`: Docker "
+            .'creates a directory in its place, which cannot be mounted over a file. Add `'.$source.'` to the '
+            .'project — often by copying the example the repository ships — then deploy again.';
+    }
+
+    /**
+     * The source and target of a volume that reads as a bind of one file in the checkout, else null: a named
+     * volume, an anonymous one, a host path outside the checkout (absolute, `~`, `$HOME`, an unexpanded
+     * variable), a path that climbs out, one the engine writes itself, and a directory bind all stay out.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private static function fileBind(mixed $volume): ?array
+    {
+        [$source, $target] = ComposeFileInspector::readBindVolume($volume);
+        $source = $source === null ? '' : trim(str_replace('\\', '/', $source));
+        $target = trim(str_replace('\\', '/', (string) $target));
+        if ($source === '' || $target === '' || str_ends_with($target, '/')) {
+            return null;
+        }
+        // A bare name is a named volume; only `.`,`/`,`~`, `$` or a separator makes it a host path.
+        if (! preg_match('#^[.~$/]|\/#', $source)) {
+            return null;
+        }
+        if (str_starts_with($source, '/') || str_starts_with($source, '~') || preg_match('#^\$(?:\{HOME\}|HOME\b)#', $source)) {
+            return null;
+        }
+        if (str_contains($source, '$')) {
+            return null;
+        }
+        $relative = preg_replace('#^\./#', '', $source);
+        $relative = is_string($relative) ? $relative : '';
+        if ($relative === '' || in_array('..', explode('/', $relative), true)) {
+            return null;
+        }
+        if (self::isEngineArtifact($relative)) {
+            return null;
+        }
+        if (! ComposeFileInspector::mountsSingleFile($source, $target)) {
+            return null;
+        }
+
+        return [$relative, $target];
+    }
+
+    /**
+     * A service with `profiles:` starts only when the deploy asks for it, and a deploy that never starts it
+     * never mounts what it binds.
+     *
+     * @param  array<string, mixed>  $service
+     */
+    private static function startsOnlyWhenAsked(array $service): bool
+    {
+        return is_array($service['profiles'] ?? null) && $service['profiles'] !== [];
+    }
+
+    /** A file the engine writes into the checkout itself: not the project's to add. */
+    private static function isEngineArtifact(string $relative): bool
+    {
+        $first = explode('/', $relative)[0];
+
+        return str_starts_with($first, '.panelalpha')
+            || in_array($first, EngineArtifacts::reservedNames(), true);
     }
 }
