@@ -72,6 +72,25 @@ class DeployFailureExplainer
         .'Pin the major the data was written with (for example `postgres:17`) and deploy again, or export the data and '
         .'import it into a fresh volume.';
 
+    /**
+     * A dependency whose own configuration check refused to let it start, naming what it needs
+     * (`ERROR: DB_USER, DB_NAME … must all be set`, `Invalid key: "LLM_ROUTER_MASTER_KEY" but received
+     * undefined`, `CREDENTIALS_KEY must be 32 bytes`, `Need to set GRAPHER_TEST_DB_USER non-empty`,
+     * `missing project environment variable(s): TELEGRAM_API_ID`). Nothing else in the sentence says those
+     * are variables the deploying user has to set.
+     */
+    private const CONFIG_REFUSAL = '/(?:must (?:all )?be set|(?:is|was) not set|is missing|received undefined'
+        .'|missing required|required (?:variable|environment variable|key)|must declare|must be \d+ bytes'
+        .'|Invalid (?:key|environment variables?)|set in the project.?s environment variables?'
+        .'|missing (?:project )?environment variables?|must specify \S+ to a non-empty value'
+        .'|need(?:s)? to set \S+ non-empty)/i';
+
+    /** A variable name as an application prints it: upper case with at least one underscore, so `DEBUG` is not one. */
+    private const CONFIG_NAME = '/\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/';
+
+    private const CONFIG_NOT_PROVIDED = ' Its own configuration check names environment variables the project does not '
+        .'set correctly: %s. Set %s in the project\'s environment variables and deploy again.';
+
     public static function explain(string $output): ?string
     {
         $match = self::match($output);
@@ -161,6 +180,27 @@ class DeployFailureExplainer
         return preg_match(self::DATABASE_MAJOR_CHANGE, $quoted, $m) === 1
             ? ' '.sprintf(self::DATABASE_MAJOR_ADVICE, ($m[1] ?? '') !== '' ? $m[1] : 'a newer major version')
             : '';
+    }
+
+    /**
+     * The way out when a dependency refused on configuration it was not given: the variables its own check
+     * names are the ones to set on the project. Four names is enough to know where to look; a longer list is
+     * counted, because the failure message keeps only a few hundred bytes.
+     */
+    private static function missingConfigAdvice(string $quoted): string
+    {
+        if (preg_match(self::CONFIG_REFUSAL, $quoted) !== 1
+            || preg_match_all(self::CONFIG_NAME, $quoted, $m) < 1) {
+            return '';
+        }
+
+        $names = array_values(array_unique($m[1]));
+        $listed = implode(', ', array_slice($names, 0, 4));
+        if (count($names) > 4) {
+            $listed .= ' and '.(count($names) - 4).' more';
+        }
+
+        return sprintf(self::CONFIG_NOT_PROVIDED, $listed, count($names) === 1 ? 'it' : 'them');
     }
 
     /** A quoted line, cut to a length a failure message can carry. */
@@ -584,11 +624,12 @@ class DeployFailureExplainer
                 static function (array $m): string {
                     $probe = trim($m[3] ?? '');
                     $said = trim($m[4] ?? '');
-                    // The two advice lines that say what to do with this dependency go ahead of what it printed,
+                    // The advice lines that say what to do with this dependency go ahead of what it printed,
                     // so a long quote cannot push them past the length the failure message keeps.
                     $sentence = "The service {$m[1]} did not start ({$m[2]}), so the application was not started either."
                         .self::capabilityAdvice($said)
-                        .self::databaseMajorAdvice($said);
+                        .self::databaseMajorAdvice($said)
+                        .self::missingConfigAdvice($probe.' '.$said);
                     if ($probe !== '') {
                         $sentence .= ' Its health check said: '.self::sentence(self::clip($probe));
                     }

@@ -231,10 +231,138 @@ class DependencyFailureTest extends TestCase
         $this->assertStringContainsString('`postgres:17`', $message);
     }
 
+    /**
+     * clevis: its `api` service refuses to start until the variables it names are set, and neither the quote
+     * nor "the full output is in the deploy log" tells the person deploying it where to set them.
+     */
+    public function test_a_dependency_stopping_on_missing_settings_names_them_and_where_they_go(): void
+    {
+        $said = 'ERROR: DB_USER, DB_NAME, DB_PASSWORD, REDIS_PASSWORD, JOB_SECRET_KEY and AUTH_SECRET must all be set '
+            .'(the last two may come from the init-secrets volume)';
+        $stderr = DependencyFailure::describe('api', 'unhealthy', $said)
+            ."\nContainer init-secrets Exited\nContainer api Error dependency api failed to start\n"
+            .'dependency failed to start: container project-api-1 is unhealthy';
+
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+        $this->assertSame('dependency-failed', DeployFailureExplainer::match($stderr)['rule']);
+        $this->assertStringContainsString('names environment variables the project does not set correctly: DB_USER, DB_NAME, DB_PASSWORD, REDIS_PASSWORD and 2 more', $message);
+        $this->assertStringContainsString("Set them in the project's environment variables and deploy again.", $message);
+        // Ahead of the quote, which a long one would push past the 600 bytes the failure message keeps.
+        $this->assertLessThan(mb_strpos($message, 'It printed:'), mb_strpos($message, 'does not set correctly'));
+    }
+
+    /** openDesk: the value is there but refused, and the advice has to cover a wrong value as well as an absent one. */
+    public function test_a_dependency_refusing_the_value_of_a_setting_still_names_it(): void
+    {
+        $stderr = DependencyFailure::describe('opendesk-opendesk-1', 'unhealthy', 'Error: CREDENTIALS_KEY must be 32 bytes, hex or base64 encoded');
+
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+        $this->assertStringContainsString('does not set correctly: CREDENTIALS_KEY.', $message);
+        $this->assertStringContainsString("Set it in the project's environment variables and deploy again.", $message);
+    }
+
+    /**
+     * qdrant: the failure is the application's own health check asking for a program its image does not have.
+     * Nothing here is a setting the user can add, so no environment-variable advice may appear.
+     */
+    public function test_a_health_check_missing_its_own_tool_gets_no_configuration_advice(): void
+    {
+        $stderr = DependencyFailure::describe(
+            'project-qdrant-1',
+            'unhealthy',
+            "INFO qdrant::tonic: TLS disabled for gRPC API\nINFO qdrant::actix: Qdrant HTTP listening on 6333",
+            'OCI runtime exec failed: exec failed: unable to start container process: exec: "wget": executable file not found in $PATH',
+        );
+
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+        $this->assertStringContainsString('Its health check said: OCI runtime exec failed', $message);
+        $this->assertStringNotContainsString('environment variables', $message);
+    }
+
     public function test_a_bracket_in_the_probe_output_cannot_end_its_quote_early(): void
     {
         $line = DependencyFailure::describe('project-db-1', 'unhealthy', 'started', 'failed [code 2] here');
 
         $this->assertSame('error: service project-db-1 did not start (unhealthy) [health check: failed [code 2) here]: started', $line);
+    }
+
+    /**
+     * owid-grapher on the Express strategy: a one-shot service runs a shell script that refuses to work without
+     * its variables. Same gap as clevis, worded as a shell script words it, and it must not depend on the strategy.
+     */
+    public function test_a_script_refusing_to_run_without_a_variable_names_it(): void
+    {
+        $stderr = DependencyFailure::describe(
+            'project-db-load-data-1',
+            'unhealthy',
+            '/app/create-test-db.sh: line 7: GRAPHER_TEST_DB_USER: Need to set GRAPHER_TEST_DB_USER non-empty',
+        );
+
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+        $this->assertStringContainsString('does not set correctly: GRAPHER_TEST_DB_USER.', $message);
+        $this->assertStringContainsString("Set it in the project's environment variables and deploy again.", $message);
+    }
+
+    /** dmarcguard's `init` service points at the project environment variables without any refusal wording. */
+    public function test_a_service_pointing_at_the_project_environment_names_its_variables(): void
+    {
+        $said = 'Error: set in the project\'s environment variables: IMAP_HOST (e.g. imap.gmail.com) '
+            .'IMAP_USERNAME (e.g. user@example.com) IMAP_PASSWORD';
+        $stderr = DependencyFailure::describe('project-init-1', 'exited with code 1', $said);
+
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+        $this->assertStringContainsString('IMAP_HOST, IMAP_USERNAME, IMAP_PASSWORD', $message);
+        $this->assertStringContainsString("Set them in the project's environment variables and deploy again.", $message);
+    }
+
+    /** Telegram-Archive lists "missing project environment variable(s)" and each name after the label. */
+    public function test_a_service_reporting_missing_project_environment_variables_names_them(): void
+    {
+        $stderr = DependencyFailure::describe(
+            'project-env-check-1',
+            'exited with code 1',
+            'telegram-archive: missing project environment variable(s): TELEGRAM_API_ID TELEGRAM_API_HASH TELEGRAM_PHONE',
+        );
+
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+        $this->assertStringContainsString('TELEGRAM_API_ID, TELEGRAM_API_HASH, TELEGRAM_PHONE', $message);
+    }
+
+    /**
+     * voidauth refuses a database password it was not given while asking for a non-empty value; the compose file
+     * pairs POSTGRES_PASSWORD with the application's own DB password, which only the person deploying can know.
+     */
+    public function test_a_service_refusing_a_non_empty_value_names_the_variable(): void
+    {
+        $stderr = DependencyFailure::describe(
+            'project-voidauth-db-1',
+            'exited with code 1',
+            'Database is uninitialized and superuser password is not specified. You must specify POSTGRES_PASSWORD to a non-empty value for the superuser.',
+        );
+
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+        $this->assertStringContainsString('does not set correctly: POSTGRES_PASSWORD.', $message);
+    }
+
+    /** The qdrant health check stays without advice even though the wording around it changed nothing. */
+    public function test_a_health_check_still_gets_no_advice_after_the_wider_patterns(): void
+    {
+        $stderr = DependencyFailure::describe(
+            'project-qdrant-1',
+            'unhealthy',
+            'INFO qdrant::actix: Qdrant HTTP listening on 6333',
+            'OCI runtime exec failed: exec failed: unable to start container process: exec: "wget": executable file not found in $PATH',
+        );
+
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+        $this->assertStringNotContainsString('environment variables', $message);
     }
 }
