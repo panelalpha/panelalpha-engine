@@ -69,7 +69,8 @@ class JsPackageManager
 
     /**
      * The lockfile's manager (bun, pnpm, yarn, npm, in that order), then package.json's `packageManager`,
-     * then npm. A Bun lockfile beside package-lock.json is npm's unless the project asks for Bun.
+     * then a pnpm-workspace.yaml, then npm. A Bun lockfile beside package-lock.json is npm's unless the project
+     * asks for Bun.
      *
      * @param  array<string, true>  $files
      * @param  array<string, mixed>  $package
@@ -100,6 +101,12 @@ class JsPackageManager
             if (str_starts_with($field, 'bun')) {
                 return 'bun';
             }
+        }
+
+        // Only pnpm reads a pnpm-workspace.yaml, and a repository that gitignores its lockfiles still commits one
+        // (certd/certd): installed with npm, its workspaces' dev dependencies trip npm's strict peer resolution.
+        if (isset($files['pnpm-workspace.yaml'])) {
+            return 'pnpm';
         }
 
         return 'npm';

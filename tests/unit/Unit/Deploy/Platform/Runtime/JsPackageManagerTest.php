@@ -28,7 +28,7 @@ class JsPackageManagerTest extends TestCase
         $this->assertSame('yarn', JsPackageManager::detectPackageManager([], ['packageManager' => 'yarn@4.0.0']));
         $this->assertSame('bun', JsPackageManager::detectPackageManager([], ['packageManager' => 'bun@1.1.0']));
 
-        // Neither lockfile nor field: npm.
+        // Neither lockfile nor field nor workspace file: npm.
         $this->assertSame('npm', JsPackageManager::detectPackageManager([]));
 
         // A lockfile present outranks a conflicting packageManager field.
@@ -75,6 +75,37 @@ class JsPackageManagerTest extends TestCase
             ['bun.lock' => true, 'package-lock.json' => true],
             ['scripts' => ['bundle' => 'rollup -c', 'lint' => 'eslint bundle/']]
         ));
+    }
+
+    /**
+     * certd/certd gitignores every lockfile and keeps pnpm-workspace.yaml: only pnpm reads that file, while npm's
+     * strict peer resolution aborts on the workspace's own dev dependencies (pinia 2 against
+     * pinia-plugin-persistedstate, which peers pinia >= 3).
+     */
+    public function test_a_pnpm_workspace_file_without_a_lockfile_is_pnpm(): void
+    {
+        $this->assertSame('pnpm', JsPackageManager::detectPackageManager(['pnpm-workspace.yaml' => true]));
+        $this->assertSame(
+            'pnpm',
+            JsPackageManager::detectPackageManager(['pnpm-workspace.yaml' => true, 'package.json' => true])
+        );
+
+        // A lockfile still wins, and so does a packageManager field: both say which manager wrote what.
+        $this->assertSame(
+            'npm',
+            JsPackageManager::detectPackageManager(['pnpm-workspace.yaml' => true, 'package-lock.json' => true])
+        );
+        $this->assertSame(
+            'yarn',
+            JsPackageManager::detectPackageManager(['pnpm-workspace.yaml' => true, 'yarn.lock' => true])
+        );
+        $this->assertSame(
+            'yarn',
+            JsPackageManager::detectPackageManager(
+                ['pnpm-workspace.yaml' => true],
+                ['packageManager' => 'yarn@4.1.0']
+            )
+        );
     }
 
     public function test_other_lockfile_pairs_are_unchanged(): void
