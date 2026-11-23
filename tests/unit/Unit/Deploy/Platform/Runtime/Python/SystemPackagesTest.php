@@ -125,6 +125,25 @@ class SystemPackagesTest extends TestCase
         );
     }
 
+    /**
+     * PowerDNS-Admin, 2026-11-23: an ordinary requirements.txt naming Postgres,
+     * MySQL, lxml, PyYAML, cryptography and python-ldap — thirteen packages
+     * with the four every project gets. One over the cap the image used to
+     * have meant no base image was built at all: the deploy ran on the stock
+     * `python:3.12-slim`, which has neither pkg-config nor a compiler, and died
+     * on `/bin/sh: 1: pkg-config: not found` (Monitoring 13017daa…).
+     */
+    public function test_a_manifest_that_matches_many_entries_still_gets_an_image(): void
+    {
+        $packages = SystemPackages::for([
+            "Authlib==1.9.1\nbcrypt==4.3.0\ncffi==2.1.0\ncryptography==50.0.2\nFlask==3.1.3\n"
+                . "lxml==6.1.1\nmysqlclient==2.3.0\nPyYAML==6.0.3\npython-ldap==3.4.7\npsycopg==3.3.9\n",
+        ]);
+
+        $this->assertCount(13, $packages);
+        $this->assertNotNull(PythonBaseImage::tag('python:3.12-slim', $packages));
+    }
+
     // -------------------------------------------------------------------------
     // The image built from them
     // -------------------------------------------------------------------------
@@ -150,7 +169,7 @@ class SystemPackagesTest extends TestCase
         $this->assertNull(PythonBaseImage::tag('ghcr.io/acme/python:3.12', ['build-essential']));
         $this->assertNull(PythonBaseImage::tag('python:3.12-slim', []));
         // A long tail of unusual libraries is not worth another image on the
-        // host; that project installs its own.
+        // host, and the stock image still builds whatever ships a wheel.
         $this->assertNull(PythonBaseImage::tag('python:3.12-slim', array_map(
             static fn (int $i): string => "lib{$i}-dev",
             range(1, PythonBaseImage::MAX_PACKAGES + 1)

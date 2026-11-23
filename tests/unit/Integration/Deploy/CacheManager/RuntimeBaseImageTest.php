@@ -17,7 +17,7 @@ class RuntimeBaseImageTest extends TestCase
     public static function runtimes(): array
     {
         return [
-            'python' => [PythonBaseImage::class, 'python:3.12-slim', 12],
+            'python' => [PythonBaseImage::class, 'python:3.12-slim', 20],
             'ruby' => [RubyBaseImage::class, 'ruby:3.3-slim-bookworm', 8],
         ];
     }

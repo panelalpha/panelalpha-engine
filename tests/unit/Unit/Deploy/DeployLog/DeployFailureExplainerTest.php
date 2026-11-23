@@ -1824,6 +1824,58 @@ OUT;
         $this->assertSame('native-library-headers-missing', DeployFailureExplainer::match($output)['rule'] ?? null);
     }
 
+    /**
+     * PowerDNS-Admin: the deploy ran on the stock `python:3.12-slim` — no
+     * pkg-config there — because the project's package set did not fit the
+     * image budget, and mysqlclient's setup.py reports every pkg-config probe
+     * it could not run as a missing library.
+     */
+    public function test_a_stock_image_without_pkg_config_is_a_headers_problem(): void
+    {
+        $output = <<<'OUT'
+Collecting mysqlclient==2.3.0 (from -r requirements.txt (line 26))
+Downloading mysqlclient-2.3.0.tar.gz (102 kB)
+Getting requirements to build wheel: started
+Getting requirements to build wheel: finished with status 'error'
+error: subprocess-exited-with-error
+× Getting requirements to build wheel did not run successfully.
+│ exit code: 1
+╰─> [34 lines of output]
+Trying pkg-config --exists mysqlclient
+/bin/sh: 1: pkg-config: not found
+Command 'pkg-config --exists mysqlclient' returned non-zero exit status 127.
+Exception: Can not find valid pkg-config name.
+[end of output]
+OUT;
+
+        $this->assertSame('native-library-headers-missing', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
+    /**
+     * mlc-llm: scikit-build-core runs the project's own CMake, which shells out
+     * to cargo for the Rust half of its native dependencies, and stops at
+     * configure because no Python image carries a Rust toolchain.
+     */
+    public function test_a_native_build_that_needs_cargo_is_named(): void
+    {
+        $output = <<<'OUT'
+*** scikit-build-core 1.1.2 using CMake 4.4.5 (wheel)
+*** Configuring CMake...
+-- Build with contrib.random
+-- VERSION: 0.2.2
+CMake Error at CMakeLists.txt:188 (message):
+  Cargo is not found! Please install cargo.
+-- Configuring incomplete, errors occurred!
+*** CMake configuration failed
+[end of output]
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('native-build-needs-cargo', $match['rule'] ?? null);
+        $this->assertStringContainsString('`cargo`', (string) ($match['message'] ?? ''));
+    }
+
     /** Ghostfolio: BuildKit's own wording for a step its cgroup starved. */
     public function test_buildkits_resource_exhausted_is_out_of_memory(): void
     {

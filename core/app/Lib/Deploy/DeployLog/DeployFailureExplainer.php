@@ -792,8 +792,18 @@ class DeployFailureExplainer
                 },
             ],
 
+            // A project's own CMake build shells out to cargo. mlc-llm's does, for its
+            // Rust pieces (tokenizers-cpp, tvm-ffi), and no Python image carries a Rust
+            // toolchain: the build dies at configure, before a single object file.
+            'native-build-needs-cargo' => [
+                '/Cargo is not found!|cargo: (?:command )?not found/i',
+                static fn (): string => 'This project builds native code whose Rust parts need the Rust toolchain '
+                        .'(`cargo`), which the build image does not carry. The full output is in the deploy log.',
+            ],
+
             'native-library-headers-missing' => [
                 '/(The pkg-config command could not be found'
+                    .'|pkg-config: not found'
                     .'|Package \\S+ was not found in the pkg-config search path'
                     .'|Could not find \\S+ using pkg-config'
                     .'|Dependency \\S+ not found \\(tried pkg-config\\)'
