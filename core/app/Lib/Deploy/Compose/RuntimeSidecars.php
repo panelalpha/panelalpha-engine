@@ -840,10 +840,14 @@ final class RuntimeSidecars
         return $candidate;
     }
 
-    /** A build of the app set up for a test run, whose settings must not reach the deployed app. */
+    /**
+     * A build of the app set up for a test run, whose settings must not reach the deployed app. A trailing
+     * `.test` is the reserved domain a hostname-style name ends in (Sail's `laravel.test`), not a test run.
+     */
     private static function isTestVariant(string $name): bool
     {
-        $words = preg_split('/[._-]+/', strtolower($name)) ?: [];
+        $host = preg_replace('/(?<=.)\.test$/', '', strtolower($name)) ?? '';
+        $words = preg_split('/[._-]+/', $host) ?: [];
 
         return array_intersect($words, self::TEST_VARIANT_WORDS) !== [];
     }
