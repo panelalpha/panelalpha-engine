@@ -173,4 +173,56 @@ class SvelteKitAdapterTest extends ProbeTestCase
 
         $this->assertNull(SvelteKitAdapter::configured($this->context()));
     }
+
+    /**
+     * cogsend's wrangler.jsonc binds a D1 database and an R2 bucket: swapping in adapter-node would still leave an app
+     * that needs Workers services, so the refusal says that instead of advising the swap.
+     */
+    public function test_a_cloudflare_project_bound_to_workers_services_is_told_it_runs_only_on_cloudflare(): void
+    {
+        $this->viteConfiguredProject('cloudflare', ['@sveltejs/adapter-cloudflare' => '^8.0.0']);
+        $this->write('wrangler.jsonc', "{\n\t\"name\": \"cogsend\",\n\t// \"kv_namespaces\": [],\n"
+            ."\t\"d1_databases\": [{ \"binding\": \"DB\" }],\n\t\"r2_buckets\": [{ \"binding\": \"MEDIA\" }]\n}\n");
+
+        $this->assertSame(
+            'vite.config.ts uses @sveltejs/adapter-cloudflare, and the app is built on Cloudflare Workers services '
+            .'(wrangler.jsonc binds a D1 database and an R2 bucket), so it runs only on Cloudflare: switching the adapter '
+            .'is not enough. Deploy it to Cloudflare, or port it to @sveltejs/adapter-node with a database and file storage '
+            .'a Node server can use.',
+            $this->refusal()
+        );
+    }
+
+    public function test_workers_services_are_read_from_wrangler_toml_and_from_a_cloudflare_module_in_the_config(): void
+    {
+        $this->viteConfiguredProject('cloudflare', []);
+        $this->write('wrangler.toml', "name = \"x\"\n# [[r2_buckets]]\n[[kv_namespaces]]\nbinding = \"KV\"\n");
+        $this->assertSame(
+            'wrangler.toml binds a KV namespace',
+            SvelteKitAdapter::workersRuntime($this->context(), ['adapter' => 'cloudflare', 'file' => 'vite.config.ts'])
+        );
+
+        $this->project('@sveltejs/adapter-cloudflare', []);
+        $this->write('wrangler.toml', "name = \"x\"\n");
+        $this->write('svelte.config.js', "import adapter from '@sveltejs/adapter-cloudflare';\n"
+            ."const alias = { 'cloudflare:workers': './stub.ts' };\nexport default { kit: { adapter: adapter(), alias } };\n");
+        $this->assertSame(
+            'svelte.config.js names cloudflare:workers',
+            SvelteKitAdapter::workersRuntime($this->context(), ['adapter' => 'cloudflare', 'file' => 'svelte.config.js'])
+        );
+    }
+
+    /** Nothing ties it to Workers (no bindings, only a commented-out one), or another adapter: the advice to switch stays. */
+    public function test_without_workers_services_the_refusal_still_advises_switching_the_adapter(): void
+    {
+        $this->viteConfiguredProject('cloudflare', []);
+        $this->write('wrangler.jsonc', "{ \"name\": \"x\",\n  // \"d1_databases\": []\n  \"vars\": {}\n}\n");
+        $this->assertNull(SvelteKitAdapter::workersRuntime($this->context(), ['adapter' => 'cloudflare', 'file' => 'vite.config.ts']));
+        $this->assertStringContainsString('Switch it to @sveltejs/adapter-node', (string) $this->refusal());
+
+        $this->viteConfiguredProject('vercel', []);
+        $this->write('wrangler.jsonc', "{ \"d1_databases\": [] }\n");
+        $this->assertNull(SvelteKitAdapter::workersRuntime($this->context(), ['adapter' => 'vercel', 'file' => 'vite.config.ts']));
+        $this->assertStringContainsString('builds for Vercel only', (string) $this->refusal());
+    }
 }

@@ -108,8 +108,13 @@ final class DeployabilityCheck
      */
     private function assertSvelteKitAdapter(): void
     {
-        $configured = SvelteKitAdapter::configuredIn(ProjectContext::at(AppRoot::path($this->projectDir, $this->decision)));
-        $refusal = $configured === null ? null : SvelteKitAdapter::refusal($configured['adapter'], $configured['file']);
+        $context = ProjectContext::at(AppRoot::path($this->projectDir, $this->decision));
+        $configured = SvelteKitAdapter::configuredIn($context);
+        $refusal = $configured === null ? null : SvelteKitAdapter::refusal(
+            $configured['adapter'],
+            $configured['file'],
+            SvelteKitAdapter::workersRuntime($context, $configured)
+        );
         if ($refusal !== null) {
             throw new DeployRefusal(self::SVELTEKIT_ADAPTER_UNSUPPORTED, $refusal, ['adapter' => $configured['adapter']]);
         }

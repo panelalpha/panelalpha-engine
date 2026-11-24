@@ -140,7 +140,7 @@ class DetectionFilesTest extends TestCase
             'setup.py', 'mix.exs', 'deno.json', '.nvmrc', '.node-version', '.python-version',
             '.ruby-version', '.tool-versions', 'runtime.txt', '.env', '.env.example', 'example.env',
             '.dockerignore', 'panelalpha.yaml', '.panelalpha/config.yaml', '.panelalpha/files/x.php',
-            '.cargo/config.toml', 'nest-cli.json', 'gulpfile.js',
+            '.cargo/config.toml', 'nest-cli.json', 'gulpfile.js', 'wrangler.jsonc', 'wrangler.toml',
         ];
 
         $this->assertEqualsCanonicalizing($files, DetectionFiles::select(self::tree($files))['decisive']);
