@@ -74,6 +74,72 @@ class DeployFailureExplainerReleaseTest extends TestCase
         $this->assertStringContainsString('Add `bundle install` to the Dockerfile', $match['message'] ?? '');
     }
 
+    /**
+     * github.com/rust-lang/crates.io: a Rust app whose `migrate` release needs a Postgres it does not have. Its
+     * `DATABASE_URL` comes from the repository's `.env.sample` blank (the engine copies the template to `.env`), so
+     * `url::Url::parse` panics and the app prints `RelativeUrlWithoutBase`. Reconstructed from Monitoring's log tail
+     * and the failure signature (fingerprint 9a53645e…, Engine 2.3.0, deploy log entry 269207).
+     */
+    public function test_a_rust_release_with_a_blank_database_url_names_the_missing_database(): void
+    {
+        $output = "The Procfile release process exited with code 101; the new version was not started.\n"
+            ."Network project_default Creating\n"
+            ."Network project_default Created\n"
+            ."Container project-release-run-dd32f905638d Creating\n"
+            ."Container project-release-run-dd32f905638d Created\n"
+            ."WARN crates_io::config::cdn_log_storage: Falling back to in-memory CDN log storage because /app/local_uploads does not exist\n"
+            ."WARN crates_io::config::cdn_log_queue: Falling back to mocked CDN log queue\n"
+            .'ERROR admin.command: panic: Process panicked: Invalid database URL: RelativeUrlWithoutBase '
+            .'error.message="Invalid database URL: RelativeUrlWithoutBase" error.stack=   0: crates_io::util::tracing::install_panic_hook::{closure#0}' . "\n"
+            ."1: std::panicking::panic_with_hook\n"
+            ."7: crates_io::db::connection_url\n"
+            ."thread 'main' (1) panicked at src/db.rs:47:58:\n"
+            ."Invalid database URL: RelativeUrlWithoutBase\n"
+            ."note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('release-database-url-invalid', $match['rule'] ?? null);
+        $this->assertStringContainsString('could not read a database address', $match['message'] ?? '');
+        $this->assertStringContainsString('`DATABASE_URL`', $match['message'] ?? '');
+        // The WARN lines above are what the generic rule would quote, and they are not the cause.
+        $this->assertStringNotContainsString('cdn_log_storage', $match['message'] ?? '');
+    }
+
+    /** Rust's tracing prints a WARN for every setting it fell back on; a warning is never the reason a release failed. */
+    public function test_a_tracing_warning_is_not_quoted_as_the_cause(): void
+    {
+        $output = "The Procfile release process exited with code 1; the new version was not started.\n"
+            ."WARN app::config: Falling back to defaults because /app/config/local.toml does not exist\n"
+            ."Error: could not connect to redis at 127.0.0.1:6379: Connection refused\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('release-command-failed', $match['rule'] ?? null);
+        $this->assertStringContainsString(
+            'The application said: Error: could not connect to redis at 127.0.0.1:6379: Connection refused.',
+            $match['message'] ?? ''
+        );
+    }
+
+    /** A Rust panic announcement names a file and line, not the cause: the panic message under it does. */
+    public function test_a_rust_panic_announcement_is_not_quoted_as_the_cause(): void
+    {
+        $output = "The Procfile release process exited with code 101; the new version was not started.\n"
+            ."thread 'main' (1) panicked at src/main.rs:12:9:\n"
+            ."called `Result::unwrap()` on an `Err` value: Connection refused (os error 111)\n"
+            ."note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('release-command-failed', $match['rule'] ?? null);
+        $this->assertStringContainsString(
+            'The application said: called `Result::unwrap()` on an `Err` value: Connection refused (os error 111).',
+            $match['message'] ?? ''
+        );
+        $this->assertStringNotContainsString('panicked at src/main.rs', $match['message'] ?? '');
+    }
+
     /** A bundler announcement is not the diagnosis: the line under it is what the generic rule quotes. */
     public function test_a_bare_bundler_announcement_is_not_quoted_as_the_cause(): void
     {

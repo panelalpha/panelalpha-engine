@@ -1641,9 +1641,9 @@ class DeployFailureExplainer
     /**
      * A Procfile `release:` line that exited non-zero. The engine's own sentence for it (AppLauncher::runReleaseProcess())
      * only says the release failed; the cause is whatever the app printed under it, so it is quoted, and the app-side
-     * causes worth a way out get their own rule (a missing master key, a database host that resolves to nothing, an image
-     * that carries the lockfile but not the gems). Last, because a release also starts its dependencies and fails for the
-     * same reasons a build does: those rules name those better.
+     * causes worth a way out get their own rule (a missing master key, a database host that resolves to nothing, a database
+     * address that does not parse, an image that carries the lockfile but not the gems). Last, because a release also starts
+     * its dependencies and fails for the same reasons a build does: those rules name those better.
      *
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
      */
@@ -1664,6 +1664,17 @@ class DeployFailureExplainer
                         ."`{$m[1]}`, and no service in this project answers to that name. Give the application database "
                         .'settings that name a database it has — `DB_HOST` / `DATABASE_URL` in its environment variables, or a '
                         .'service with that name in its compose file — and deploy again.',
+            ],
+
+            'release-database-url-invalid' => [
+                '/(?:Invalid database URL|invalid connection url)[^\n]*'
+                    .'|\brelative URL without a base\b|\bRelativeUrlWithoutBase\b/i',
+                static fn (): string => 'The app could not read a database address: the release task parsed the value it was '
+                        ."given and found it blank or not a full URL, which Rust's `url` crate reports as "
+                        .'`RelativeUrlWithoutBase`. The project gives this application no database it can use. Set '
+                        ."`DATABASE_URL` under the application's environment variables to a full address — a Postgres "
+                        .'one written as `postgres://user:password@localhost/dbname` makes the engine start a Postgres '
+                        .'beside the app — and deploy again.',
             ],
 
             'release-bundler-missing-gems' => [
@@ -1695,8 +1706,9 @@ class DeployFailureExplainer
     /**
      * What the app itself printed in a failed release: the first line that reads like a diagnosis, after the engine's own
      * sentence and past compose's container reporting. A bare announcement (`bin/rails aborted!`, Python's
-     * `Traceback (most recent call last):`, Bundler's `bundler: failed to load command: …`) is not one; the line under
-     * it is. Null when the app printed nothing.
+     * `Traceback (most recent call last):`, Bundler's `bundler: failed to load command: …`, Rust's
+     * `thread 'main' (1) panicked at src/db.rs:47:58:`) is not one; the line under it is, and a `WARN` line is not a
+     * failure at all (Rust's tracing prints one for every setting it fell back on). Null when the app printed nothing.
      */
     private static function releaseAppLine(string $output): ?string
     {
@@ -1709,7 +1721,10 @@ class DeployFailureExplainer
                 || preg_match('/^(?:Network|Container|Volume|Image) \S+ (?:Creating|Created|Starting|Started|Waiting'
                     .'|Recreating|Recreated|Stopping|Stopped|Removing|Removed|Running|Healthy)$/', $line) === 1
                 || preg_match('/^[\w.\/-]+ aborted!$|^Traceback \(most recent call last\):$'
-                    .'|^bundler: (?:failed to load command|command not found):/', $line) === 1) {
+                    .'|^bundler: (?:failed to load command|command not found):'
+                    ."|^thread '[^']*'(?: \\(\\d+\\))? panicked at [^\n]*:$"
+                    .'|^(?:TRACE|DEBUG|INFO|WARN)\s+[\w:]+:'
+                    .'|^note: run with `RUST_BACKTRACE/', $line) === 1) {
                 continue;
             }
             if (preg_match(self::APP_DIAGNOSIS, $line) === 1) {
