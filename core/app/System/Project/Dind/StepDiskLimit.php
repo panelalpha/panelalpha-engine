@@ -40,19 +40,38 @@ final class StepDiskLimit
 
     private function hostShortfall(): ?string
     {
-        if ($this->hostMinimumBytes !== null) {
-            $lowest = (new HostDiskGuard($this->system, $this->hostMinimumBytes))->lowest();
-            if ($lowest !== null && $lowest['free'] < $this->hostMinimumBytes) {
-                return sprintf(
-                    'the engine host has %s free on %s, under DEPLOY_HOST_MIN_FREE (%s)',
-                    HostPrewarmPlan::formatBytes($lowest['free']),
-                    $lowest['path'],
-                    HostPrewarmPlan::formatBytes($this->hostMinimumBytes)
-                );
+        if ($this->hostMinimumBytes === null) {
+            return null;
+        }
+        $lowest = (new HostDiskGuard($this->system, $this->hostMinimumBytes))->lowest();
+        if ($lowest === null || $lowest['free'] >= $this->hostMinimumBytes) {
+            return null;
+        }
+
+        return $this->underMinimum($lowest['free'], $lowest['path']);
+    }
+
+    /**
+     * The same defect {@see overLimit()} fixes on the project's limit: a host 50 MB under a 3G minimum prints
+     * its free space as `3G` too, so "has 3G free on /var/lib/docker, under DEPLOY_HOST_MIN_FREE (3G)" reads as
+     * a host with room. The figure is shown finer until it reads as less than the minimum, and dropped when even
+     * a thousandth of a GB would repeat it.
+     */
+    private function underMinimum(int $free, string $path): string
+    {
+        $minimumText = HostPrewarmPlan::formatBytes($this->hostMinimumBytes);
+        $freeText = HostPrewarmPlan::formatBytes($free);
+        if ($freeText !== $minimumText) {
+            return "the engine host has {$freeText} free on {$path}, under DEPLOY_HOST_MIN_FREE ({$minimumText})";
+        }
+        foreach ([2, 3] as $decimals) {
+            $freeText = HostPrewarmPlan::formatBytes($free, $decimals);
+            if ($freeText !== $minimumText) {
+                return "the engine host has {$freeText} free on {$path}, under DEPLOY_HOST_MIN_FREE ({$minimumText})";
             }
         }
 
-        return null;
+        return "the engine host has less than {$minimumText} free on {$path} (DEPLOY_HOST_MIN_FREE)";
     }
 
     private function limitExcess(): ?string
