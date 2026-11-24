@@ -142,7 +142,7 @@ final class CertificateStatus
      *
      * @param  mixed  $names
      */
-    private static function covers($names, string $domain): bool
+    public static function covers($names, string $domain): bool
     {
         $domain = strtolower(trim($domain));
         if ($domain === '' || ! is_array($names)) {

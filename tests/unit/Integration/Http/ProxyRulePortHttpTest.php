@@ -156,6 +156,30 @@ class ProxyRulePortHttpTest extends TestCase
         $this->assertFalse(ProxyRule::query()->sole()->enabled);
     }
 
+    public function test_re_enabling_a_rule_whose_port_the_webserver_lets_go_of_on_reload_is_allowed(): void
+    {
+        $this->postJson('/api/proxy-rules', $this->rule('tcp', 25212))->assertSuccessful();
+        $id = ProxyRule::query()->sole()->id;
+        $this->putJson("/api/proxy-rules/{$id}", ['enabled' => false])->assertOk();
+        $this->hostListens('LISTEN 0 511 '.TestNetwork::ANY.':25212 '.TestNetwork::ANY.':*');
+        $this->hostListensAfterReload('');
+
+        $this->putJson("/api/proxy-rules/{$id}", ['enabled' => true])->assertOk();
+
+        $this->assertTrue(ProxyRule::query()->sole()->enabled);
+        $this->assertSame(1, $this->webserverCalls['settle']);
+    }
+
+    public function test_a_port_still_bound_after_the_reload_is_refused(): void
+    {
+        $this->postJson('/api/proxy-rules', $this->rule('tcp', 3306, ['enabled' => false]))->assertSuccessful();
+        $id = ProxyRule::query()->sole()->id;
+
+        $this->putJson("/api/proxy-rules/{$id}", ['enabled' => true])->assertStatus(422);
+
+        $this->assertSame(1, $this->webserverCalls['settle']);
+    }
+
     public function test_an_enabled_rule_keeps_its_own_port_on_update(): void
     {
         $this->postJson('/api/proxy-rules', $this->rule('tcp', 25212))->assertSuccessful();

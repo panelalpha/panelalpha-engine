@@ -142,7 +142,7 @@ final class AccountContainers
      *
      * @param  iterable<string>  $projects  usernames of every existing project
      * @param  ?array<int, string>  $within  the accounts whose orphans to report, or null for every account
-     * @return array{count: int, containers: list<array{name: string, state: string, project: string, cleanup: string}>, warning: ?string}
+     * @return array{count: ?int, containers: list<array{name: string, state: string, project: string, cleanup: string}>, warning: ?string} count null when the containers could not be listed
      */
     public function orphanReport(iterable $projects, ?array $within = null): array
     {
@@ -150,7 +150,7 @@ final class AccountContainers
 
         if (! $result->isSuccessful()) {
             return [
-                'count' => 0,
+                'count' => null,
                 'containers' => [],
                 'warning' => 'Host containers could not be listed, so leftover account containers were not checked: '
                     .trim($result->getErrorOutput() ?: $result->getOutput()),

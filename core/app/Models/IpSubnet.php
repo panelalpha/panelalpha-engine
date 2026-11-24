@@ -85,11 +85,28 @@ class IpSubnet extends Model
 
         for ($i = 1; $i < $limit; $i++) {
             $candidate = $base->plus($i);
-            if (! isset($usedBig[(string) $candidate])) {
-                return inet_ntop($candidate->toBytes(false));
+            if (isset($usedBig[(string) $candidate])) {
+                continue;
+            }
+            $address = (string) inet_ntop($candidate->toBytes(false));
+            if (! $this->isNetworkOrBroadcast($address)) {
+                return $address;
             }
         }
 
         return null;
+    }
+
+    /** The two IPv4 addresses no host can use; a /31 or /32 has none (RFC 3021). */
+    public function isNetworkOrBroadcast(string $address): bool
+    {
+        $long = ip2long($address);
+        if ($this->family !== 4 || $this->mask > 30 || $long === false) {
+            return false;
+        }
+        $hostMask = (1 << (32 - $this->mask)) - 1;
+        $host = $long & $hostMask;
+
+        return $host === 0 || $host === $hostMask;
     }
 }

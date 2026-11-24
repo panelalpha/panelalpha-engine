@@ -254,6 +254,7 @@ class ProxyRuleCreateCommand extends Command
         $username = $rule['username'];
         $refusal = ProxyRuleUpstream::refusal($scope, $username, $rule['upstream_host'])
             ?? ProxyRuleServerName::refusal($scope, $username, $rule['server_name'])
+            ?? ProxyRuleServerName::frontPortRefusal($scope, $rule['transport'], (int) $rule['listen_port'], $rule['server_name'])
             ?? (new ProxyListenPort(app(System::class)))->refusal($rule['transport'], $rule['listen_ip'], $rule['listen_port']);
         if ($refusal === null) {
             return false;

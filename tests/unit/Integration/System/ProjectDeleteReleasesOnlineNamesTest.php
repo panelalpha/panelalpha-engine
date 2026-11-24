@@ -88,6 +88,26 @@ class ProjectDeleteReleasesOnlineNamesTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_deleting_a_project_removes_the_acme_challenges_of_its_domains(): void
+    {
+        Http::fake();
+        $user = $this->makeUser('acme1280', ['template' => 'default'], 'shop.example.com');
+        $this->makeMainDomain($user, 'shop.example.com');
+        $removed = [];
+        $system = Mockery::mock(System::class)->makePartial();
+        $system->shouldReceive('engineDirPath')->andReturn('/opt/engine');
+        $system->shouldReceive('directoryExists')->andReturn(true);
+        $system->shouldReceive('exec')->andReturnUsing(function (array $cmd) use (&$removed): string {
+            $removed[] = implode(' ', $cmd);
+
+            return '';
+        });
+
+        $this->destroyUntilTheDomains($user, $system);
+
+        $this->assertCount(1, array_filter($removed, static fn (string $cmd): bool => str_contains($cmd, '/opt/engine/data/webserver/acme-challenges/shop.example.com')));
+    }
+
     /** A project on its own panelalpha.online name with a sibling name beside it. */
     private function projectOnOnlineName(string $username, string $fqdn): User
     {
@@ -106,9 +126,9 @@ class ProjectDeleteReleasesOnlineNamesTest extends TestCase
     }
 
     /** Runs the real delete up to the first step that works on the host's web server, and stops it there. */
-    private function destroyUntilTheDomains(User $user): void
+    private function destroyUntilTheDomains(User $user, ?System $system = null): void
     {
-        $system = Mockery::mock(System::class)->makePartial();
+        $system ??= Mockery::mock(System::class)->makePartial();
         $system->shouldReceive('webserver')->andThrow(new RuntimeException(self::STOP));
 
         try {

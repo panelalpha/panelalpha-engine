@@ -10,6 +10,7 @@ use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Domains\HttpsPorts;
 use App\Lib\Domains\HttpsPortsChange;
+use App\Lib\HttpAcmeChallengeStore;
 use App\Lib\Project\ApiAccess;
 use App\Models\Backup as BackupRecord;
 use App\Models\Domain as DomainModel;
@@ -350,6 +351,7 @@ class Project
     {
         $domainNames = $user->domains->pluck('domain')->all();
         $closesPorts = $user->domains->contains(static fn (DomainModel $domain): bool => HttpsPorts::hasExtra($domain));
+        $this->forgetAcmeChallenges($domainNames);
         $user->domains()->delete();
         $this->system->webserver()->deleteDomainsConfigs($domainNames);
         if ($closesPorts) {
@@ -358,6 +360,19 @@ class Project
         $this->forgetDomainsStatistics($domainNames);
         if (! config('env.KEEP_WEBSERVER_LOGS_FOR_DELETED_DOMAINS')) {
             $this->system->webserver()->deleteDomainsLogsDirs($domainNames);
+        }
+    }
+
+    /**
+     * A challenge the next project given the same name would otherwise serve as its own.
+     *
+     * @param  list<string>  $domainNames
+     */
+    private function forgetAcmeChallenges(array $domainNames): void
+    {
+        $challenges = new HttpAcmeChallengeStore($this->system);
+        foreach ($domainNames as $name) {
+            $challenges->deleteDomainDir($name);
         }
     }
 

@@ -132,7 +132,7 @@ use OpenApi\Attributes as OA;
                 .'create or delete that did not finish. The engine never removes them; each names the command '
                 .'that does. A token scoped to projects sees only those of the projects in its scope.',
             properties: [
-                new OA\Property(property: 'count', type: 'integer', example: 0),
+                new OA\Property(property: 'count', type: 'integer', nullable: true, example: 0, description: 'null when the host containers could not be listed; see warning'),
                 new OA\Property(
                     property: 'containers',
                     type: 'array',

@@ -1,7 +1,8 @@
 import { expect, test } from '@/fixtures/test-options';
 import { Timeouts } from '@/config/timeouts';
 import { expectStatus } from '@/helpers/expect-status';
-import { TEST_SSL_CERT, TEST_SSL_CERT_CN, TEST_SSL_KEY } from '@/test-data/static/test-ssl-cert';
+import { testSslCertificateFor } from '@/test-data/factories/ssl-cert.factory';
+import { TEST_SSL_CERT_CN } from '@/test-data/static/test-ssl-cert';
 
 /** A primary-domain switch keeps the certificate installed on the domain it moves away. */
 test.describe('a primary-domain switch', () => {
@@ -18,9 +19,10 @@ test.describe('a primary-domain switch', () => {
     const addon = await domainFactory.createAddonDomain(user.username, main);
 
     await test.step('install a custom certificate on the main domain', async () => {
+      const { cert, key } = testSslCertificateFor(main);
       const installed = await authedRequest.put(
         `projects/${user.username}/domains/${main}/install-ssl-cert`,
-        { data: { cert: TEST_SSL_CERT, key: TEST_SSL_KEY, ca: TEST_SSL_CERT } }
+        { data: { cert, key, ca: cert } }
       );
       await expectStatus(installed, 200);
 

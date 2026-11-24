@@ -39,6 +39,9 @@ class ModsecController extends Controller
     #[OA\Put(
         path: '/modsec/mode',
         summary: 'Set ModSecurity mode',
+        description: 'Switching between on and detection_only reloads the webserver and every site keeps answering. '
+            .'Turning ModSecurity on from off, or off, restarts the webserver container that serves every site on the '
+            .'host, so they all stop answering for a few seconds.',
         security: [['bearerAuth' => []]],
         tags: ['ModSecurity'],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
@@ -294,6 +297,10 @@ class ModsecController extends Controller
     #[OA\Get(
         path: '/modsec/audit-log/files/{filename}',
         summary: 'Download a ModSecurity audit log file',
+        description: 'The whole file as it is stored, a rotated `.gz` still compressed, always as application/octet-stream. '
+            .'A Range header reads part of it; the tail route reads the newest entries as JSON.',
+        x: ['mcp-description' => 'Reads a ModSecurity audit log file as it is stored, a rotated `.gz` still compressed, '
+            .'one window of bytes at a time: page through it with offset and length.'],
         security: [['bearerAuth' => []]],
         tags: ['ModSecurity'],
         parameters: [new OA\Parameter(name: 'filename', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -308,11 +315,9 @@ class ModsecController extends Controller
     )]
     public function downloadAuditLogFile(string $filename): BinaryFileResponse
     {
-        $path = (new AuditLogFiles)->readablePath($filename) ?? abort(new JsonResponse([
+        return (new AuditLogFiles)->download($filename) ?? abort(new JsonResponse([
             'message' => 'File not found',
         ], 404));
-
-        return new BinaryFileResponse($path);
     }
 
     #[OA\Get(

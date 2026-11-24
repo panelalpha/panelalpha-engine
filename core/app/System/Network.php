@@ -7,6 +7,7 @@ use App\Models\Ipv4NatMap;
 use App\Models\Setting;
 use Exception;
 use Illuminate\Support\Facades\Log;
+use Symfony\Component\HttpFoundation\IpUtils;
 
 /**
  * Host network inspection and IP command builders.
@@ -396,6 +397,36 @@ class Network
         }
 
         return array_values(array_unique($ips));
+    }
+
+    /**
+     * The network of a host address that shares addresses with the given IPv4 subnet, or null when none does.
+     *
+     * @throws Exception when the host's addresses cannot be read
+     */
+    public function hostIpv4NetworkOverlapping(string $ip, int $mask): ?string
+    {
+        $process = $this->system->runProcessOnHost(Privileged::network()->addresses());
+        if (! $process->isSuccessful()) {
+            throw new Exception("Could not read the host's addresses: ".trim($process->getErrorOutput() ?: $process->getOutput()));
+        }
+
+        preg_match_all('/\binet\s+(\d+\.\d+\.\d+\.\d+)\/(\d+)/', $process->getOutput(), $matches, PREG_SET_ORDER);
+        foreach ($matches as [, $address, $prefix]) {
+            $network = self::ipv4Network($address, (int) $prefix);
+            if (IpUtils::checkIp($ip, $network) || IpUtils::checkIp($address, "{$ip}/{$mask}")) {
+                return $network;
+            }
+        }
+
+        return null;
+    }
+
+    private static function ipv4Network(string $address, int $prefix): string
+    {
+        $mask = $prefix === 0 ? 0 : (0xFFFFFFFF << (32 - $prefix)) & 0xFFFFFFFF;
+
+        return long2ip((int) ip2long($address) & $mask)."/{$prefix}";
     }
 
     /** @return list<array<string, mixed>> the host's interfaces with their IPv4 addresses, as `ip -json` prints them */

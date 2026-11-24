@@ -3,6 +3,7 @@ import { expectOneOf } from '@/helpers/expect-one-of';
 import { expectStatus } from '@/helpers/expect-status';
 import { rand } from '@/helpers/random';
 import { delay } from '@/helpers/retry';
+import { testSslCertificateFor } from '@/test-data/factories/ssl-cert.factory';
 import { TEST_SSL_CERT, TEST_SSL_KEY } from '@/test-data/static/test-ssl-cert';
 
 const SSL_LIST_RETRY_DELAY_MS = 3_000;
@@ -36,6 +37,25 @@ test.describe('SSL certificates', () => {
     });
   }
 
+  test('refuses a certificate that does not cover the domain', async ({
+    authedRequest,
+    domainFactory,
+    setupUser,
+  }) => {
+    const domain = await domainFactory.createAddonDomain(setupUser.username, setupUser.domain);
+
+    try {
+      const response = await authedRequest.put(
+        `projects/${setupUser.username}/domains/${domain}/install-ssl-cert`,
+        { data: { cert: TEST_SSL_CERT, key: TEST_SSL_KEY } }
+      );
+      await expectStatus(response, 422);
+      expect((await response.json()).errors?.cert?.[0]).toContain(`does not cover ${domain}`);
+    } finally {
+      await domainFactory.deleteDomain(setupUser.username, domain);
+    }
+  });
+
   test('a certificate installed on an addon domain can be read back', async ({
     api,
     domainFactory,
@@ -45,12 +65,13 @@ test.describe('SSL certificates', () => {
     const domain = await domainFactory.createAddonDomain(setupUser.username, setupUser.domain);
 
     try {
+      const certificate = testSslCertificateFor(domain);
       await api.installSslCertificate(
         setupUser.username,
         domain,
-        TEST_SSL_CERT,
-        TEST_SSL_KEY,
-        TEST_SSL_CERT
+        certificate.cert,
+        certificate.key,
+        certificate.cert
       );
 
       const deadline =
@@ -156,12 +177,13 @@ test.describe('ssl-check reads what the domain really serves', () => {
     const domain = await domainFactory.createAddonDomain(setupUser.username, setupUser.domain);
 
     try {
+      const certificate = testSslCertificateFor(domain);
       await api.installSslCertificate(
         setupUser.username,
         domain,
-        TEST_SSL_CERT,
-        TEST_SSL_KEY,
-        TEST_SSL_CERT
+        certificate.cert,
+        certificate.key,
+        certificate.cert
       );
 
       const deadline =

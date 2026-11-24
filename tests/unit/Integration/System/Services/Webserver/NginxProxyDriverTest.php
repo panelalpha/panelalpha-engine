@@ -181,6 +181,31 @@ class NginxProxyDriverTest extends TestCase
         );
     }
 
+    public function test_a_modsecurity_change_that_keeps_its_module_reloads_without_a_restart(): void
+    {
+        Setting::setModsecConfig('mode', 'on');
+        $this->proxy()->toggleModsecurity();
+        $this->host->journal = [];
+
+        Setting::setModsecConfig('mode', 'detection_only');
+        $this->proxy()->toggleModsecurity();
+
+        $this->assertStringContainsString('nginxReload', $this->host->snapshot());
+        $this->assertStringNotContainsString('"compose.restart"', $this->host->snapshot());
+    }
+
+    public function test_turning_modsecurity_on_restarts_to_load_its_module(): void
+    {
+        $this->proxy()->toggleModsecurity();
+        $this->host->journal = [];
+
+        Setting::setModsecConfig('mode', 'on');
+        $this->proxy()->toggleModsecurity();
+
+        $this->assertStringContainsString('ngx_http_modsecurity_module', $this->host->files[self::MAIN_CONFIG]);
+        $this->assertStringContainsString('"compose.restart"', $this->host->snapshot());
+    }
+
     public function test_a_full_rebuild_writes_every_config_and_opens_the_custom_ports(): void
     {
         $domain = $this->domain('alice', 'alice.test', ['ssl_disabled' => true]);

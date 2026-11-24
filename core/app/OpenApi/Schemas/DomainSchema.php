@@ -15,8 +15,9 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'redirect_url', type: 'string', nullable: true),
         new OA\Property(property: 'ssl', type: 'boolean', example: true),
         new OA\Property(property: 'details', type: 'object', properties: [
-            new OA\Property(property: 'https_ports', type: 'array', items: new OA\Items(type: 'integer'), example: [443, 8443], description: 'Ports the domain answers HTTPS on'),
-            new OA\Property(property: 'https_port', type: 'integer', example: 443, description: 'The one the project\'s public URL names when this is its main domain'),
+            new OA\Property(property: 'ssl_disabled', type: 'boolean', example: false, description: 'The domain was added without SSL: it answers plain HTTP only and takes no certificate'),
+            new OA\Property(property: 'https_ports', type: 'array', items: new OA\Items(type: 'integer'), example: [443, 8443], description: 'Ports the domain answers HTTPS on; empty when SSL is off'),
+            new OA\Property(property: 'https_port', type: 'integer', nullable: true, example: 443, description: 'The one the project\'s public URL names when this is its main domain; null when SSL is off'),
         ]),
         new OA\Property(property: 'created_at', type: 'string', format: 'date-time'),
         new OA\Property(property: 'updated_at', type: 'string', format: 'date-time'),

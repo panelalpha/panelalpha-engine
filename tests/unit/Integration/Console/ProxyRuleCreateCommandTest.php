@@ -105,7 +105,7 @@ class ProxyRuleCreateCommandTest extends TestCase
 
     public function test_an_http_rule_with_no_server_name_is_a_wildcard(): void
     {
-        $this->create('--scope=user --project=alice --transport=http --listen-port=80 --upstream-host=alice --upstream-port=8080')
+        $this->create('--scope=user --project=alice --transport=http --listen-port=8085 --upstream-host=alice --upstream-port=8080')
             ->expectsQuestion('Server name/hostname (or leave blank for wildcard)', '')
             ->assertExitCode(0);
 
@@ -114,10 +114,20 @@ class ProxyRuleCreateCommandTest extends TestCase
 
     public function test_an_empty_server_name_option_is_a_wildcard_without_a_prompt(): void
     {
-        $this->create('--scope=user --project=alice --transport=http --listen-port=80 --server-name= --upstream-host=alice --upstream-port=8080')
+        $this->create('--scope=user --project=alice --transport=http --listen-port=8081 --server-name= --upstream-host=alice --upstream-port=8080')
             ->assertExitCode(0);
 
         $this->assertNull(ProxyRule::query()->sole()->server_name);
+    }
+
+    public function test_a_project_rule_with_no_server_name_on_the_webservers_own_port_is_refused(): void
+    {
+        $this->create('--scope=user --project=alice --transport=http --listen-port=80 --upstream-host=alice --upstream-port=8080')
+            ->expectsQuestion('Server name/hostname (or leave blank for wildcard)', '')
+            ->expectsOutputToContain("A project's rule on port 80 must name one of the project's domains")
+            ->assertExitCode(1);
+
+        $this->assertSame(0, ProxyRule::query()->count());
     }
 
     /** A duplicate is judged per owner: the same listener for another project is a separate rule. */

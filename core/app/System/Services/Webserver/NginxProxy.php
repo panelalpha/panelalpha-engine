@@ -29,6 +29,8 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
 
     private const HTTPS_PORT = 443;
 
+    private const MODSECURITY_MODULE = 'ngx_http_modsecurity_module';
+
     /**
      * A LISTEN (st 0A) row of /proc/net/tcp: `sl local_address rem_address st ...`.
      */
@@ -88,7 +90,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
 
         $modseConfig = Setting::getModsecConfig();
         $templateVars = [
-            'modsecurity_enabled' => $modseConfig['mode'] !== 'off',
+            'modsecurity_enabled' => self::modsecurityLoaded(),
             'extra_https_ports' => array_keys(HttpsPorts::held()),
             ...$this->getAllIpsVars(),
             ...$this->getFallbackVars(),
@@ -617,10 +619,35 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         }
     }
 
+    /**
+     * A reload rereads the rule files, so a mode or rule set change keeps every site up. Only turning ModSecurity on
+     * or off, which loads or drops its module, restarts the container.
+     */
     public function toggleModsecurity(): void
     {
+        $loadedBefore = $this->mainConfigLoadsModsecurity();
         $this->rebuildMainConfig();
+        if ($loadedBefore !== null && $loadedBefore === self::modsecurityLoaded()) {
+            $this->reloadRouting();
+
+            return;
+        }
         $this->restart();
+    }
+
+    private static function modsecurityLoaded(): bool
+    {
+        return Setting::getModsecConfig()['mode'] !== 'off';
+    }
+
+    /** null when the main config cannot be read, so whether the module changes is unknown. */
+    private function mainConfigLoadsModsecurity(): ?bool
+    {
+        try {
+            return str_contains($this->system->filesystem()->fileGetContents($this->mainConfigPath()), self::MODSECURITY_MODULE);
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**

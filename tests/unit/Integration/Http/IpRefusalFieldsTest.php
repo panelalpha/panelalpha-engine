@@ -97,6 +97,18 @@ class IpRefusalFieldsTest extends TestCase
             ->assertJsonPath('errors', ['ip_address' => ['IP address '.TestNetwork::public2(1).' is not within the selected subnet '.TestNetwork::public3(0).'/29.']]);
     }
 
+    public function test_the_network_and_broadcast_addresses_are_not_assignable(): void
+    {
+        $this->makeUser('alice');
+        $subnet = $this->subnet();
+
+        foreach ([TestNetwork::public3(0), TestNetwork::public3(7)] as $address) {
+            $this->postJson('/api/ip/assign', ['username' => 'alice', 'ip_subnet_id' => $subnet->id, 'ip_address' => $address])
+                ->assertStatus(422)
+                ->assertJsonPath('errors', ['ip_address' => ["IP address {$address} is the network or broadcast address of ".TestNetwork::public3(0).'/29; assign a host address.']]);
+        }
+    }
+
     public function test_releasing_an_address_that_is_not_assigned_is_on_ip_address(): void
     {
         $this->makeUser('alice');

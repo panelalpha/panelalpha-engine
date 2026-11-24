@@ -5,7 +5,7 @@ import { waitForCondition } from '@/helpers/retry';
 import { getPeerCertificate, installedTestSslCertificatePresented } from '@/helpers/tls-helpers';
 import { getWebserverInfo, supportsForceHttpsRedirect } from '@/helpers/webserver-helpers';
 import { expectStatus } from '@/helpers/expect-status';
-import { TEST_SSL_CERT, TEST_SSL_KEY } from '@/test-data/static/test-ssl-cert';
+import { testSslCertificateFor } from '@/test-data/factories/ssl-cert.factory';
 
 const CERT_PRESENTED_TIMEOUT_MS = 30_000;
 
@@ -18,12 +18,13 @@ async function installCertificateAndWait(
   api: Parameters<typeof getWebserverInfo>[0],
   user: { username: string; domain: string }
 ): Promise<void> {
+  const certificate = testSslCertificateFor(user.domain);
   await api.installSslCertificate(
     user.username,
     user.domain,
-    TEST_SSL_CERT,
-    TEST_SSL_KEY,
-    TEST_SSL_CERT
+    certificate.cert,
+    certificate.key,
+    certificate.cert
   );
 
   let lastCert = 'no certificate read yet';

@@ -35,12 +35,25 @@ class RenewSharedZoneTest extends TestCase
         $this->assertNull(ProjectCertificate::issuer($staging)->ineligibleReason(self::SHARED));
     }
 
-    #[DataProvider('modes')]
-    public function test_a_shared_zone_name_stays_skipped_while_the_setting_is_off(bool $staging): void
+    public function test_a_shared_zone_name_stays_skipped_in_production_while_the_setting_is_off(): void
     {
         $this->settings(null);
 
-        $this->assertNotNull(ProjectCertificate::issuer($staging)->ineligibleReason(self::SHARED));
+        $this->assertNotNull(ProjectCertificate::issuer(false)->ineligibleReason(self::SHARED));
+    }
+
+    public function test_staging_spends_no_shared_budget_so_a_shared_zone_name_is_eligible_with_the_setting_off(): void
+    {
+        $this->settings(null);
+
+        $this->assertNull(ProjectCertificate::issuer(true)->ineligibleReason(self::SHARED));
+    }
+
+    public function test_staging_still_refuses_a_name_no_authority_issues_for(): void
+    {
+        $this->settings(null);
+
+        $this->assertNotNull(ProjectCertificate::issuer(true)->ineligibleReason('shop.localhost'));
     }
 
     #[DataProvider('modes')]

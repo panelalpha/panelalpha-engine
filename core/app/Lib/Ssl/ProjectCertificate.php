@@ -32,7 +32,7 @@ final class ProjectCertificate
         $name = $domain->domain;
         $issuer = self::issuer($staging);
 
-        $reason = $issuer->ineligibleReason($name);
+        $reason = self::sslOffReason($domain) ?? $issuer->ineligibleReason($name);
         if ($reason !== null) {
             throw new RuntimeException($reason);
         }
@@ -101,20 +101,25 @@ final class ProjectCertificate
             'account_email' => Issuers::email(),
             'challenge' => 'http-01',
             'challenge_url' => "http://{$name}/.well-known/acme-challenge/",
-            'ineligible_reason' => self::issuer($staging)->ineligibleReason($name),
+            'ineligible_reason' => self::sslOffReason($domain) ?? self::issuer($staging)->ineligibleReason($name),
         ];
     }
 
+    /** A domain added without SSL has no server on 443, so a certificate for it would never be served. */
+    public static function sslOffReason(Domain $domain): ?string
+    {
+        return $domain->sslEnabled() ? null : "{$domain->domain} has SSL turned off, so a certificate for it would never be served.";
+    }
+
     /**
-     * Staging keeps its own accounting and trust, so a request is rehearsed there without spending anything that counts.
-     * Renewal asks here too; the shared-zone setting is read here, as the constructor's default refuses names it allows.
+     * Staging keeps its own accounting and trust, so a request is rehearsed there without spending anything that counts:
+     * the shared zones' fleet budget guards production only. Renewal asks here too, as the constructor's default refuses
+     * names the setting allows.
      */
     public static function issuer(bool $staging): AcmeIssuer
     {
-        $allowed = Issuers::sharedZoneIssuanceAllowed();
-
         return $staging
-            ? new AcmeIssuer(AcmeIssuer::LETS_ENCRYPT_STAGING, Issuers::email(), null, null, $allowed)
-            : new AcmeIssuer(Issuers::directoryUrl(), Issuers::email(), null, null, $allowed);
+            ? new AcmeIssuer(AcmeIssuer::LETS_ENCRYPT_STAGING, Issuers::email(), null, null, sharedZoneAllowed: true)
+            : new AcmeIssuer(Issuers::directoryUrl(), Issuers::email(), null, null, Issuers::sharedZoneIssuanceAllowed());
     }
 }

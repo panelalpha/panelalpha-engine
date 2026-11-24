@@ -4,6 +4,8 @@ namespace App\Lib\Modsec;
 
 use App\Exceptions\NotFoundException;
 use App\System;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\ResponseHeaderBag;
 
 /** The ModSecurity audit logs, as the API and the CLI both read them. */
 final class AuditLogFiles
@@ -40,6 +42,23 @@ final class AuditLogFiles
         $path = $this->path($filename);
 
         return $path !== null && is_readable($path) ? $path : null;
+    }
+
+    /**
+     * The file's bytes as they are stored, a `.gz` still compressed, under one content type whatever is inside,
+     * so no client parses one log and not the next; a Range header reads part of it. Null when there is no such file.
+     */
+    public function download(string $filename): ?BinaryFileResponse
+    {
+        $path = $this->readablePath($filename);
+        if ($path === null) {
+            return null;
+        }
+
+        $response = new BinaryFileResponse($path, headers: ['Content-Type' => 'application/octet-stream']);
+        $response->setContentDisposition(ResponseHeaderBag::DISPOSITION_ATTACHMENT, basename($path));
+
+        return $response;
     }
 
     public function pathOrFail(string $filename): string

@@ -143,7 +143,7 @@ class IpController extends Controller
         )),
         responses: [
             new OA\Response(response: 201, description: 'Subnet created', content: new OA\JsonContent(ref: '#/components/schemas/IpSubnet')),
-            new OA\Response(response: 422, description: 'Validation error, or the host could not route the subnet (no default route of its family, or `ip route add` did not take); nothing is stored', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, an IPv4 subnet that overlaps a network the host already has an address on, or the host could not route the subnet (no default route of its family, or `ip route add` did not take); nothing is stored', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function addSubnet(AddSubnetRequest $request): IpSubnetResource
@@ -158,6 +158,9 @@ class IpController extends Controller
         $params = $request->validated();
         $family = $this->subnetFamily($params['ip'], $params['mask']);
         $this->assertSubnetIsNew($params['ip'], $params['mask']);
+        if ($family === 4) {
+            $this->assertOffTheHostsOwnNetworks(app(System::class), $params['ip'], (int) $params['mask']);
+        }
 
         $subnet = IpSubnet::create([
             'ip' => $params['ip'],
@@ -240,6 +243,27 @@ class IpController extends Controller
         if ($ip !== $networkIp) {
             throw ValidationException::withMessages([
                 'ip' => "{$label} must be the network address (e.g. ".($networkIp === null ? $example : ($networkIp.'/'.$mask)).').',
+            ]);
+        }
+    }
+
+    /**
+     * The subnet is routed through the gateway, which would take a range the host already reaches on a link of its own
+     * (or holds an address in) away from that link.
+     *
+     * @throws ValidationException
+     */
+    private function assertOffTheHostsOwnNetworks(System $system, string $ip, int $mask): void
+    {
+        try {
+            $overlap = $system->network()->hostIpv4NetworkOverlapping($ip, $mask);
+        } catch (\Exception $e) {
+            throw ValidationException::withMessages(['ip' => "Could not check subnet {$ip}/{$mask} against the host's own networks: {$e->getMessage()}"]);
+        }
+
+        if ($overlap !== null) {
+            throw ValidationException::withMessages([
+                'ip' => "Subnet {$ip}/{$mask} overlaps {$overlap}, a network the host already has an address on; routing it through the gateway would cut the host off from it.",
             ]);
         }
     }
@@ -397,6 +421,12 @@ class IpController extends Controller
         if (! IpUtils::checkIp($address, $ipSubnet->getCidr())) {
             throw ValidationException::withMessages([
                 'ip_address' => "IP address {$address} is not within the selected subnet {$ipSubnet->getCidr()}.",
+            ]);
+        }
+
+        if ($ipSubnet->isNetworkOrBroadcast($address)) {
+            throw ValidationException::withMessages([
+                'ip_address' => "IP address {$address} is the network or broadcast address of {$ipSubnet->getCidr()}; assign a host address.",
             ]);
         }
 

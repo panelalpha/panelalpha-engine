@@ -10,6 +10,7 @@ use App\Integrations\Tunnels\TunnelManager;
 use App\Lib\Apis\Cloudflare\CloudflareException;
 use App\Lib\Apis\Cloudflare\CloudflareFailure;
 use App\Lib\Apis\PanelAlpha\PanelAlphaException;
+use App\Lib\Domains\TunnelReachability;
 use App\Models\Domain;
 use App\Models\Tunnel;
 use App\Models\User;
@@ -143,7 +144,10 @@ class TunnelController extends Controller
             ],
         )),
         responses: [
-            new OA\Response(response: 201, description: 'Tunnel created', content: new OA\JsonContent(ref: '#/components/schemas/Tunnel')),
+            new OA\Response(response: 201, description: 'Tunnel created', content: new OA\JsonContent(properties: [
+                new OA\Property(property: 'data', ref: '#/components/schemas/Tunnel'),
+                new OA\Property(property: 'warnings', type: 'array', items: new OA\Items(type: 'string'), description: 'Present when the tunnel will not answer as created, such as a PanelAlpha Online tunnel to a private address'),
+            ])),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: 'No free preview hostname was allocated', content: new OA\JsonContent(
                 properties: [
@@ -192,7 +196,10 @@ class TunnelController extends Controller
             return new JsonResponse(['message' => $e->getMessage(), 'code' => $e->problemCode], $e->httpStatus);
         }
 
-        return (new TunnelResource($tunnel))->response()->setStatusCode(201);
+        $warnings = TunnelReachability::warnings($tunnel);
+        $resource = new TunnelResource($tunnel);
+
+        return ($warnings === [] ? $resource : $resource->additional(['warnings' => $warnings]))->response()->setStatusCode(201);
     }
 
     /**

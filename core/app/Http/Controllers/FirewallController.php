@@ -46,7 +46,8 @@ class FirewallController extends Controller
                     new OA\Property(
                         property: 'refused_rules',
                         type: 'array',
-                        description: 'Stored rules the firewall would refuse to load. Until each is deleted, every reload of the rules fails and a rule change ends with the firewall turned off to keep the host reachable. Empty when every rule loads.',
+                        nullable: true,
+                        description: 'Stored rules the firewall would refuse to load. Until each is deleted, every reload of the rules fails and a rule change ends with the firewall turned off to keep the host reachable. Empty when every rule loads; null when the check could not run, with the reason in error.',
                         items: new OA\Items(type: 'object', properties: [
                             new OA\Property(property: 'id', type: 'string', nullable: true, description: 'The rule to delete (DELETE /firewall/rules/{id}); null when it is not one the API lists, such as a line outside any rule'),
                             new OA\Property(property: 'rule', type: 'string', example: 'allow in tcp 08080'),
@@ -277,6 +278,7 @@ class FirewallController extends Controller
                     new OA\Property(property: 'jail', type: 'string', nullable: true, description: 'The fail2ban jail, for a ban.'),
                 ], type: 'object'))],
             )),
+            new OA\Response(response: 502, description: 'The host firewall could not be read.', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function logs(Request $request): JsonResponse
@@ -286,7 +288,11 @@ class FirewallController extends Controller
             'type' => ['nullable', 'string', 'in:'.implode(',', [FirewallLogEntry::BLOCKED, FirewallLogEntry::BAN, FirewallLogEntry::UNBAN])],
             'address' => ['nullable', 'string', 'max:64', 'ip'],
         ]);
-        $entries = $this->firewall()->logs((int) ($query['limit'] ?? 100), $query['type'] ?? null, $query['address'] ?? null);
+        try {
+            $entries = $this->firewall()->logs((int) ($query['limit'] ?? 100), $query['type'] ?? null, $query['address'] ?? null);
+        } catch (FirewallException $e) {
+            throw $this->hostFailure($e);
+        }
 
         return new JsonResponse(['data' => array_map(static fn (FirewallLogEntry $e): array => $e->toArray(), $entries)]);
     }
@@ -302,12 +308,19 @@ class FirewallController extends Controller
             new OA\Response(response: 200, description: 'Trusted addresses', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', type: 'array', items: new OA\Items(ref: '#/components/schemas/TrustedAddress'))],
             )),
+            new OA\Response(response: 502, description: 'The host firewall could not be read.', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function trusted(): JsonResponse
     {
+        try {
+            $addresses = $this->firewall()->trustedAddresses();
+        } catch (FirewallException $e) {
+            throw $this->hostFailure($e);
+        }
+
         return new JsonResponse([
-            'data' => array_map(static fn (TrustedAddress $a): array => $a->toArray(), $this->firewall()->trustedAddresses()),
+            'data' => array_map(static fn (TrustedAddress $a): array => $a->toArray(), $addresses),
         ]);
     }
 
@@ -322,7 +335,7 @@ class FirewallController extends Controller
             required: ['address'],
             properties: [
                 new OA\Property(property: 'address', type: 'string', example: '203.0.113.7', description: 'IPv4/IPv6 address or CIDR, no wider than /8 (IPv4) or /16 (IPv6).'),
-                new OA\Property(property: 'comment', type: 'string', nullable: true, example: 'office'),
+                new OA\Property(property: 'comment', type: 'string', nullable: true, example: 'office', description: 'Why it is trusted. Trusting an address again without one keeps the comment it has.'),
             ],
         )),
         responses: [

@@ -70,6 +70,18 @@ final class ProxyRuleServerName
             ?? self::unservedNameRefusal(trim((string) $serverName));
     }
 
+    /** A nameless rule on the webserver's own ports is the default server of the proxy every project shares. */
+    public static function frontPortRefusal(?string $ownerScope, string $transport, int $port, ?string $serverName): ?string
+    {
+        if ($ownerScope === 'system' || $transport !== 'http' || ! in_array($port, ProxyListenPort::WEBSERVER, true)
+            || ! in_array(trim((string) $serverName), ['', '_'], true)) {
+            return null;
+        }
+
+        return "A project's rule on port {$port} must name one of the project's domains: without a server_name it would be "
+            .'the default server of the proxy every project shares, answering for every name no site claims.';
+    }
+
     private static function foreignNameRefusal(?string $ownerScope, ?string $username, ?string $serverName): ?string
     {
         if (self::unlimited($ownerScope, $serverName)

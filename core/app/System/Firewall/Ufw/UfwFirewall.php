@@ -94,14 +94,24 @@ class UfwFirewall implements ExemptsApiCallers, Firewall
         preg_match('/^Status:\s*(\w+)/m', $out, $state);
         preg_match('/^Default:\s*(\w+) \(incoming\),\s*(\w+) \(outgoing\)/m', $out, $defaults);
 
+        $check = $this->system->runProcessOnHost(Privileged::firewall()->refusedRules());
+
         return new FirewallStatus(
             provider: $this->name(),
             enabled: ($state[1] ?? '') === 'active',
             version: preg_match('/^ufw\s+(\S+)/m', $version->getOutput(), $v) === 1 ? $v[1] : null,
             defaultIncoming: $defaults[1] ?? null,
             defaultOutgoing: $defaults[2] ?? null,
-            refusedRules: $this->refusedRules(),
+            error: $check->isSuccessful() ? null : self::refusedCheckFailure($check),
+            refusedRules: $check->isSuccessful() ? $this->refusedRules($check->getOutput()) : null,
         );
+    }
+
+    private static function refusedCheckFailure(Process $check): string
+    {
+        $reason = trim($check->getErrorOutput() ?: $check->getOutput());
+
+        return 'Could not check the stored rules for ones the firewall would refuse'.($reason === '' ? '' : ': '.$reason);
     }
 
     /**
@@ -110,10 +120,9 @@ class UfwFirewall implements ExemptsApiCallers, Firewall
      *
      * @return list<array{id: ?string, rule: string, error: string}>
      */
-    private function refusedRules(): array
+    private function refusedRules(string $checkOutput): array
     {
-        $check = $this->system->runProcessOnHost(Privileged::firewall()->refusedRules());
-        $lines = $check->isSuccessful() ? preg_grep('/\t/', preg_split('/\R/', $check->getOutput()) ?: []) : [];
+        $lines = preg_grep('/\t/', preg_split('/\R/', $checkOutput) ?: []);
         if ($lines === [] || $lines === false) {
             return [];
         }
@@ -455,17 +464,24 @@ class UfwFirewall implements ExemptsApiCallers, Firewall
         });
     }
 
-    /** @return list<TrustedAddress> */
+    /** @return list<TrustedAddress> none when the list was never written; a read that failed is an error, not an empty list */
     private function readList(string $path): array
     {
         $file = $this->system->runProcessOnHost(Privileged::firewall()->readTrustedList($path));
+        if ($file->isSuccessful()) {
+            return TrustedAddress::parseList($file->getOutput());
+        }
+        if (UfwLogReader::isMissingFile($file)) {
+            return [];
+        }
 
-        return TrustedAddress::parseList($file->isSuccessful() ? $file->getOutput() : '');
+        throw new FirewallCommandFailed("Could not read {$path}: ".trim($file->getErrorOutput() ?: $file->getOutput()));
     }
 
     /**
      * Saving reloads the jails rather than restarting them, so their bans stay:
      * the address (every ban inside a range) is unbanned, and "not banned" is no error.
+     * Trusting an address again without a comment keeps the one it has.
      */
     public function trust(TrustedAddress $address): TrustedAddress
     {
@@ -473,6 +489,9 @@ class UfwFirewall implements ExemptsApiCallers, Firewall
             $list = [];
             foreach ($this->trustedAddresses() as $entry) {
                 $list[$entry->id()] = $entry;
+            }
+            if ($address->comment === null && isset($list[$address->id()])) {
+                $address = $list[$address->id()];
             }
             $list[$address->id()] = $address;
             $this->saveTrusted(array_values($list));

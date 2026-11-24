@@ -42,11 +42,18 @@ class ModelQueryHelpersTest extends TestCase
 
     public function test_a_subnet_skips_its_assigned_addresses_when_picking_a_free_one(): void
     {
-        $subnet = IpSubnet::create(['ip' => TestNetwork::private(0), 'mask' => 30, 'family' => 4, 'is_shared' => false]);
+        $subnet = IpSubnet::create(['ip' => TestNetwork::private(0), 'mask' => 29, 'family' => 4, 'is_shared' => false]);
         $user = $this->makeUser('ipowner');
         IpAssigned::create(['user_id' => $user->id, 'ip_subnet_id' => $subnet->id, 'ip_address' => TestNetwork::private(1)]);
 
         $this->assertSame(TestNetwork::private(3), $subnet->findFreeIp([TestNetwork::private(2)]));
+    }
+
+    public function test_the_broadcast_address_is_never_offered_as_free(): void
+    {
+        $subnet = IpSubnet::create(['ip' => TestNetwork::private(0), 'mask' => 30, 'family' => 4, 'is_shared' => false]);
+
+        $this->assertNull($subnet->findFreeIp([TestNetwork::private(1), TestNetwork::private(2)]));
     }
 
     public function test_a_full_subnet_has_no_free_address(): void

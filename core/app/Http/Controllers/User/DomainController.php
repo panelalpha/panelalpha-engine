@@ -565,7 +565,7 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'SSL cert installed', content: new OA\JsonContent(ref: '#/components/schemas/Domain')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'Invalid cert/key', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'The key does not match the certificate, or the certificate does not cover the domain', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
@@ -588,10 +588,9 @@ class DomainController extends Controller
          */
         $params = $request->validated();
 
-        if (openssl_x509_check_private_key($params['cert'], $params['key']) === false) {
-            throw ValidationException::withMessages([
-                'cert' => 'Invalid certificate/key',
-            ]);
+        $sslOff = ProjectCertificate::sslOffReason($domain);
+        if ($sslOff !== null) {
+            throw ProblemException::one('domain', 'ssl_disabled', $sslOff);
         }
 
         $hosted = $domain->projectDomain();

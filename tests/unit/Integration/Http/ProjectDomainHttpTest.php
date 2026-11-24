@@ -57,6 +57,33 @@ class ProjectDomainHttpTest extends TestCase
         $this->getJson('/api/projects/nobody/domains')->assertNotFound();
     }
 
+    public function test_a_domain_added_without_ssl_says_so_and_takes_no_certificate(): void
+    {
+        $this->domain('plain.test', 'addon', ['ssl_disabled' => true]);
+        $cert = TestCertificates::selfSigned(['plain.test']);
+
+        $this->getJson('/api/projects/alice/domains/plain.test')
+            ->assertOk()
+            ->assertJsonPath('data.details.ssl_disabled', true)
+            ->assertJsonPath('data.details.https_ports', [])
+            ->assertJsonPath('data.details.https_port', null);
+        $this->getJson('/api/projects/alice/domains/shop.test')
+            ->assertJsonPath('data.details.ssl_disabled', false)
+            ->assertJsonPath('data.details.https_ports', [443]);
+
+        $this->putJson('/api/projects/alice/domains/plain.test/install-ssl-cert', ['cert' => $cert['cert'], 'key' => $cert['key']])
+            ->assertUnprocessable()
+            ->assertJsonPath('problems.0.code', 'ssl_disabled');
+        $this->assertSame([], $this->broker->valuesOf('files.makeDirectories'));
+
+        $this->postJson('/api/projects/alice/domains/plain.test/request-ssl-cert', ['dry_run' => true])
+            ->assertOk()
+            ->assertJsonPath('data.ineligible_reason', 'plain.test has SSL turned off, so a certificate for it would never be served.');
+        $this->postJson('/api/projects/alice/domains/plain.test/request-ssl-cert', ['staging' => true])
+            ->assertUnprocessable()
+            ->assertJsonPath('message', 'Could not obtain a certificate for plain.test: plain.test has SSL turned off, so a certificate for it would never be served.');
+    }
+
     public function test_a_domain_without_a_certificate_lists_none_and_has_none_to_show(): void
     {
         $this->getJson('/api/projects/alice/domains/installed-ssl-certs')->assertOk()->assertExactJson(['data' => []]);
@@ -208,6 +235,25 @@ class ProjectDomainHttpTest extends TestCase
             ->assertJsonPath('errors.cert.0', 'Invalid certificate/key');
 
         $this->assertSame([], $this->broker->valuesOf('files.makeDirectories'));
+    }
+
+    public function test_a_certificate_that_does_not_cover_the_domain_is_refused_before_anything_is_written(): void
+    {
+        $cert = TestCertificates::selfSigned(['example.com']);
+
+        $this->putJson('/api/projects/alice/domains/shop.test/install-ssl-cert', ['cert' => $cert['cert'], 'key' => $cert['key']])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.cert.0', 'The certificate is for example.com, which does not cover shop.test');
+
+        $this->assertSame([], $this->broker->valuesOf('files.makeDirectories'));
+    }
+
+    public function test_a_wildcard_certificate_covers_the_domain(): void
+    {
+        $cert = TestCertificates::selfSigned(['*.test']);
+
+        $this->putJson('/api/projects/alice/domains/shop.test/install-ssl-cert', ['cert' => $cert['cert'], 'key' => $cert['key']])
+            ->assertOk();
     }
 
     public function test_a_matching_certificate_is_installed_and_the_webserver_reloaded(): void

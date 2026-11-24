@@ -134,6 +134,7 @@ class ProxyRuleController extends Controller
             $validated['upstream_protocol'] = null;
         }
         $this->refuseForeignServerName($ownerScope, $username, $validated['server_name'] ?? null);
+        $this->refuseDefaultServer($ownerScope, $validated['transport'], (int) $validated['listen_port'], $validated['server_name'] ?? null);
 
         if ($validated['enabled'] ?? true) {
             $this->refuseClashingRule($validated);
@@ -328,6 +329,15 @@ class ProxyRuleController extends Controller
     {
         $this->refuseForeignUpstream($rule->owner_scope, $rule->username, $upstreamHost);
         $this->refuseForeignServerName($rule->owner_scope, $rule->username, $rule->server_name);
+        $this->refuseDefaultServer($rule->owner_scope, $rule->transport, (int) $rule->listen_port, $rule->server_name);
+    }
+
+    private function refuseDefaultServer(?string $ownerScope, string $transport, int $port, ?string $serverName): void
+    {
+        $refusal = ProxyRuleServerName::frontPortRefusal($ownerScope, $transport, $port, $serverName);
+        if ($refusal !== null) {
+            throw ValidationException::withMessages(['server_name' => $refusal]);
+        }
     }
 
     /** 422 for a port the engine or something else on the host already listens on. */

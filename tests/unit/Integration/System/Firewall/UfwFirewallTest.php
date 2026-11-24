@@ -7,6 +7,7 @@ use App\System\Firewall\FirewallClash;
 use App\System\Firewall\FirewallException;
 use App\System\Firewall\FirewallRule;
 use App\System\Firewall\FirewallNotFound;
+use App\System\Firewall\FirewallCommandFailed;
 use App\System\Firewall\TrustedAddress;
 use App\System\Firewall\Ufw\UfwFirewall;
 use App\System\Firewall\Ufw\UfwRules;
@@ -330,14 +331,16 @@ class UfwFirewallTest extends TestCase
         $this->assertSame([['id' => null, 'rule' => '/etc/ufw/user.rules line 2', 'error' => 'unknown option']], $status['refused_rules']);
     }
 
-    public function test_status_without_the_refused_check_still_answers(): void
+    public function test_status_without_the_refused_check_still_answers_and_says_it_could_not_look(): void
     {
-        $host = $this->failing(['bash /opt/panelalpha/shared-hosting/scripts/firewall.sh --refused' => FakeProcess::failed('no such file', 127)]);
+        $refusal = 'scripts/firewall.sh could be written by someone other than root';
+        $host = $this->failing(['bash /opt/panelalpha/shared-hosting/scripts/firewall.sh --refused' => FakeProcess::failed($refusal, 77)]);
 
         $status = $this->firewall($host)->status();
 
         $this->assertTrue($status->enabled);
-        $this->assertSame([], $status->refusedRules);
+        $this->assertNull($status->refusedRules);
+        $this->assertStringContainsString($refusal, (string) $status->error);
     }
 
     public function test_a_deny_is_put_above_the_allows(): void
@@ -1158,6 +1161,42 @@ class UfwFirewallTest extends TestCase
         $this->assertSame(TestNetwork::public2(7) . " # office\n2001:db8::/32\n" . TestNetwork::public(7) . " # monitoring\n", $write[5]);
         $this->assertContains(['pa-root', 'firewall.applyTrustedLists'], $host->ran);
         $this->assertContains(['fail2ban-client', 'unban', TestNetwork::public(7)], $host->ran);
+    }
+
+    public function test_trusting_an_address_again_without_a_comment_keeps_its_comment(): void
+    {
+        $host = $this->failing(['cat /etc/fail2ban/panelalpha-ignoreip' => FakeProcess::ok(self::trustedFile())]);
+
+        $trusted = ($this->firewall($host))->trust(new TrustedAddress(TestNetwork::public2(7)));
+
+        $this->assertSame('office', $trusted->comment);
+        /** @var object{ran: list<list<string>>} $host */
+        $write = array_values(array_filter($host->ran, fn (array $c): bool => $c[0] === 'sh'))[0];
+        $this->assertSame(self::trustedFile(), $write[5]);
+    }
+
+    public function test_trusting_an_address_again_with_a_comment_changes_it(): void
+    {
+        $host = $this->failing(['cat /etc/fail2ban/panelalpha-ignoreip' => FakeProcess::ok(self::trustedFile())]);
+
+        $trusted = ($this->firewall($host))->trust(new TrustedAddress(TestNetwork::public2(7), 'home'));
+
+        $this->assertSame('home', $trusted->comment);
+    }
+
+    public function test_a_trusted_list_the_host_could_not_read_is_an_error_and_nothing_is_written_over_it(): void
+    {
+        $host = $this->failing(['cat /etc/fail2ban/panelalpha-ignoreip' => FakeProcess::failed('nsenter: cannot open /proc/1/ns/mnt: Permission denied')]);
+
+        try {
+            ($this->firewall($host))->trust(new TrustedAddress(TestNetwork::public(7)));
+            $this->fail('a trust over an unread list was written');
+        } catch (FirewallCommandFailed $e) {
+            $this->assertStringContainsString('Permission denied', $e->getMessage());
+        }
+
+        $this->expectException(FirewallCommandFailed::class);
+        ($this->firewall($host))->trustedAddresses();
     }
 
     public function test_trusting_a_range_lifts_the_bans_inside_it_which_the_reload_keeps(): void

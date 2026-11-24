@@ -7,6 +7,7 @@ use App\Auth\TokenAbilities;
 use App\Exceptions\DockerErrorException;
 use App\Http\Requests\EximConfigUpdateRequest;
 use App\Http\Requests\EximTestEmailSendRequest;
+use App\Http\Requests\System\Ipv4NatMapUpsertRequest;
 use App\Http\Requests\SystemUpdateCheckRequest;
 use App\Lib\Deploy\Telemetry\HostFacts;
 use App\Lib\Domains\DomainAllocator;
@@ -157,7 +158,7 @@ class SystemController extends Controller
      * those of the projects in its scope. Reported only: the operator removes
      * them, the engine never does.
      *
-     * @return array{count: int, containers: list<array<string, string>>, warning: ?string}
+     * @return array{count: ?int, containers: list<array<string, string>>, warning: ?string}
      */
     private static function orphanAccountContainers(System $system, TokenAbilities $caller): array
     {
@@ -889,7 +890,7 @@ class SystemController extends Controller
         ]);
     }
 
-    public function upsertIpv4NatMap(Request $request): JsonResponse
+    public function upsertIpv4NatMap(Ipv4NatMapUpsertRequest $request): JsonResponse
     {
         /**
          * @var array{
@@ -897,16 +898,7 @@ class SystemController extends Controller
          *   public_ip: string,
          * }
          */
-        $params = $request->validate([
-            'local_ip' => 'required|ip|ipv4',
-            'public_ip' => 'required|ip|ipv4',
-        ]);
-
-        if ($params['local_ip'] === $params['public_ip']) {
-            throw ValidationException::withMessages([
-                'local_ip' => 'Local IP and public IP must be different.',
-            ]);
-        }
+        $params = $request->validated();
 
         $map = Ipv4NatMap::upsertMap($params['local_ip'], $params['public_ip']);
 

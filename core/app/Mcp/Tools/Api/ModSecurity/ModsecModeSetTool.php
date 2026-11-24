@@ -16,6 +16,8 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Name('modsec_mode_set')]
 #[Description(<<<'MARKDOWN'
     Set ModSecurity mode
+
+    Switching between on and detection_only reloads the webserver and every site keeps answering. Turning ModSecurity on from off, or off, restarts the webserver container that serves every site on the host, so they all stop answering for a few seconds.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]

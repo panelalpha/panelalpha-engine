@@ -108,7 +108,8 @@ class ProxyRuleUpdateCommand extends Command
         if ($updates['enabled'] ?? $rule->enabled) {
             $host = (string) ($updates['upstream_host'] ?? $rule->upstream_host);
             $refusal = ProxyRuleUpstream::refusal($rule->owner_scope, $rule->username, $host)
-                ?? ProxyRuleServerName::refusal($rule->owner_scope, $rule->username, $rule->server_name);
+                ?? ProxyRuleServerName::refusal($rule->owner_scope, $rule->username, $rule->server_name)
+                ?? ProxyRuleServerName::frontPortRefusal($rule->owner_scope, $rule->transport, (int) $rule->listen_port, $rule->server_name);
             if ($refusal !== null) {
                 $this->error($refusal);
 

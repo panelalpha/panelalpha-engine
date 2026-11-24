@@ -312,6 +312,7 @@ class SystemSettingsHttpTest extends TestCase
     {
         $local = TestNetwork::private(5);
         $public = TestNetwork::public(5);
+        $this->broker->answer('network.addresses', "2: eth0    inet {$local}/24 brd ".TestNetwork::private(255)." scope global eth0\n");
 
         $this->putJson('/api/system/ipv4-nat-maps', ['local_ip' => $local, 'public_ip' => $local])
             ->assertUnprocessable()
@@ -327,6 +328,18 @@ class SystemSettingsHttpTest extends TestCase
 
         $this->deleteJson("/api/system/ipv4-nat-maps/{$id}")->assertOk()->assertJsonPath('data.local_ip', $local);
         $this->assertSame(0, Ipv4NatMap::query()->count());
+    }
+
+    public function test_a_nat_map_for_an_address_the_host_does_not_hold_is_refused_and_nat_mode_stays_off(): void
+    {
+        $this->broker->answer('network.addresses', '2: eth0    inet '.TestNetwork::private(5)."/24 scope global eth0\n");
+
+        $this->putJson('/api/system/ipv4-nat-maps', ['local_ip' => TestNetwork::public2(5), 'public_ip' => TestNetwork::public(5)])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.local_ip.0', 'Local IP '.TestNetwork::public2(5)." is not an address on this host's interfaces (".TestNetwork::private(5).').');
+
+        $this->assertSame(0, Ipv4NatMap::query()->count());
+        $this->assertFalse(Ipv4NatMap::isNatModeEnabled());
     }
 
     public function test_a_nat_rebuild_reports_the_default_address_it_kept(): void

@@ -48,7 +48,7 @@ class AccountContainersTest extends TestCase
 
         $report = (new AccountContainers($system))->orphanReport([]);
 
-        $this->assertSame(0, $report['count']);
+        $this->assertNull($report['count']);
         $this->assertStringContainsString('Cannot connect to the Docker daemon', (string) $report['warning']);
     }
 

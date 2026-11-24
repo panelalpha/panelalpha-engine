@@ -70,6 +70,19 @@ class ProxyRuleServerNameHttpTest extends TestCase
         $this->assertSame('_', ProxyRule::query()->sole()->server_name);
     }
 
+    public function test_a_project_rule_with_no_name_on_the_webservers_own_ports_is_refused(): void
+    {
+        foreach ([80, 443] as $port) {
+            foreach ([null, '_'] as $name) {
+                $this->postJson('/api/proxy-rules', $this->rule('alice', $name, ['listen_port' => $port]))
+                    ->assertStatus(422)
+                    ->assertJsonPath('errors.server_name.0', "A project's rule on port {$port} must name one of the project's domains: without a server_name it would be the default server of the proxy every project shares, answering for every name no site claims.");
+            }
+        }
+        $this->postJson('/api/proxy-rules', $this->rule('alice', 'alice.test', ['listen_port' => 80]))->assertCreated();
+        $this->postJson('/api/proxy-rules', ['owner_scope' => 'system'] + $this->rule('alice', null, ['listen_port' => 443, 'upstream_host' => TestNetwork::private(5)]))->assertCreated();
+    }
+
     public function test_a_project_rule_on_its_own_domain_or_no_name_is_stored(): void
     {
         $this->postJson('/api/proxy-rules', $this->rule('alice', 'alice.test'))->assertCreated();

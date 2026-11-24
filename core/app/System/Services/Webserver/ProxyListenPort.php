@@ -20,7 +20,10 @@ final class ProxyListenPort
     /** The engine's own listeners (scripts/firewall/ufw.sh managed_rules). */
     public const RESERVED = [21, 22, 2011, 2222, 30000, 30001, 30002, 30003, 30004, 30005, 30006, 30007, 30008, 30009];
 
-    public function __construct(private System $system) {}
+    private const RECHECKS = 3;
+
+    /** @param  int  $recheckPause  seconds between probes of a port the webserver may still be letting go of */
+    public function __construct(private System $system, private int $recheckPause = 1) {}
 
     /**
      * Why a rule may not listen there, or null when it may. http {} and stream {} cannot share a socket;
@@ -57,22 +60,53 @@ final class ProxyListenPort
             return null;
         }
 
-        return $this->boundOnHost($protocol, $listenIp, $port)
-            ? "Port {$port} is already in use on this host."
-            : null;
+        return $this->boundOnHost($protocol, $listenIp, $port) ? self::inUse($port) : null;
+    }
+
+    private static function inUse(int $port): string
+    {
+        return "Port {$port} is already in use on this host.";
     }
 
     /**
      * Why a stored, disabled rule may not be switched on: it takes its port again, an http rule its name on that
-     * port and a tcp/udp rule its address, where nginx serves one rule.
+     * port and a tcp/udp rule its address, where nginx serves one rule. A rule switched off moments ago is still
+     * bound by the webserver until its queued reload lands, so a bound port is probed again once it has reloaded.
      */
     public function switchOnRefusal(ProxyRule $rule): ?string
     {
         $listenIp = $rule->listen_ip ?? '*';
         $port = (int) $rule->listen_port;
 
-        return $this->refusal($rule->transport, $listenIp, $port)
+        $refusal = $this->refusal($rule->transport, $listenIp, $port)
             ?? ProxyRuleDuplicate::ruleRefusal($rule->transport, $listenIp, $port, $rule->server_name, (int) $rule->id);
+        if ($refusal !== self::inUse($port)) {
+            return $refusal;
+        }
+
+        return $this->stillBoundAfterReload($rule->transport === 'udp' ? 'udp' : 'tcp', $listenIp, $port) ? $refusal : null;
+    }
+
+    private function stillBoundAfterReload(string $protocol, string $listenIp, int $port): bool
+    {
+        try {
+            $this->system->webserver()->reloadRouting();
+        } catch (\Throwable $e) {
+            Log::warning('Could not reload the webserver before probing a proxy rule\'s port again: '.$e->getMessage());
+
+            return true;
+        }
+
+        for ($probe = 0; $probe < self::RECHECKS; $probe++) {
+            if ($probe > 0) {
+                sleep($this->recheckPause);
+            }
+            if (! $this->boundOnHost($protocol, $listenIp, $port)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** A check that cannot run never refuses a rule. */

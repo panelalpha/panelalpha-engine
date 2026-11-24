@@ -20,7 +20,7 @@ export const firewallStatusSchema = z.strictObject({
   default_incoming: nullableString,
   default_outgoing: nullableString,
   error: nullableString,
-  refused_rules: z.array(firewallRefusedRuleSchema),
+  refused_rules: z.array(firewallRefusedRuleSchema).nullable(),
 });
 
 export const firewallStatusResponseSchema = z.object({ data: firewallStatusSchema });

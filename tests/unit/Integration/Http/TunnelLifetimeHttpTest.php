@@ -56,6 +56,28 @@ class TunnelLifetimeHttpTest extends TestCase
         $response->assertJsonPath('data.valid_until', null);
     }
 
+    public function test_a_tunnel_to_a_private_address_says_the_proxy_cannot_reach_it(): void
+    {
+        Setting::setRuntimeSettings(['license_key' => 'K', 'default_ipv4' => TestNetwork::private(25)]);
+        $this->fakeConnect();
+
+        $response = $this->postJson('/api/projects/shop/domains/shop.panelalpha.online/tunnels', [
+            'hostname' => 'shop.panelalpha.online',
+        ]);
+
+        $response->assertStatus(201);
+        $this->assertStringContainsString(TestNetwork::private(25).', an address it cannot reach', (string) $response->json('warnings.0'));
+    }
+
+    public function test_a_tunnel_to_a_public_address_has_no_warning(): void
+    {
+        $this->fakeConnect();
+
+        $this->postJson('/api/projects/shop/domains/shop.panelalpha.online/tunnels', [
+            'hostname' => 'shop.panelalpha.online',
+        ])->assertStatus(201)->assertJsonMissingPath('warnings');
+    }
+
     public function test_a_default_tunnel_with_an_explicit_ttl_expires(): void
     {
         $this->fakeConnect();

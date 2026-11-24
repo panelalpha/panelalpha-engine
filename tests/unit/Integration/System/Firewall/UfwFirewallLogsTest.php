@@ -3,6 +3,7 @@
 namespace Tests\Integration\System\Firewall;
 
 use App\Lib\Deploy\DeployLog\StepWatchdog;
+use App\System\Firewall\FirewallCommandFailed;
 use App\System\Firewall\FirewallLogEntry;
 use App\System\Firewall\Ufw\UfwFirewall;
 use App\System\ProcessRunner;
@@ -121,13 +122,29 @@ class UfwFirewallLogsTest extends TestCase
         $this->assertSame(['8000'], array_map(static fn (FirewallLogEntry $e): ?string => $e->port, $entries));
     }
 
-    public function test_no_readable_kernel_log_is_no_blocked_entry(): void
+    public function test_no_kernel_log_on_the_host_is_no_blocked_entry(): void
     {
-        $host = $this->host([]);
+        $host = $this->host([
+            'journalctl' => FakeProcess::failed('-- No entries --'),
+            'tail -n 5000 /var/log/ufw.log' => FakeProcess::failed("tail: cannot open '/var/log/ufw.log' for reading: No such file or directory"),
+        ]);
 
         $this->assertSame([], (new UfwFirewall($host))->logs(type: FirewallLogEntry::BLOCKED));
         /** @var object{ran: list<list<string>>} $host */
         $this->assertSame([self::JOURNAL, self::UFW_LOG], $host->ran);
+    }
+
+    public function test_a_kernel_log_the_host_could_not_read_is_an_error_not_an_empty_log(): void
+    {
+        $host = $this->host([
+            'journalctl' => FakeProcess::failed('nsenter: cannot open /proc/1/ns/mnt: Permission denied'),
+            'tail -n 5000 /var/log/ufw.log' => FakeProcess::failed('nsenter: cannot open /proc/1/ns/mnt: Permission denied'),
+        ]);
+
+        $this->expectException(FirewallCommandFailed::class);
+        $this->expectExceptionMessage('Could not read the ufw log: nsenter: cannot open /proc/1/ns/mnt: Permission denied');
+
+        (new UfwFirewall($host))->logs(type: FirewallLogEntry::BLOCKED);
     }
 
     public function test_bans_alone_never_read_the_kernel_log_and_an_unknown_offset_is_utc(): void
@@ -147,15 +164,26 @@ class UfwFirewallLogsTest extends TestCase
         $this->assertSame(['2026-10-01T14:30:00+00:00'], array_column(self::rows($entries), 'time'));
     }
 
-    public function test_an_unreadable_fail2ban_log_is_no_ban(): void
+    public function test_a_missing_fail2ban_log_is_no_ban(): void
     {
         $host = $this->host([
             'journalctl' => FakeProcess::ok(self::block('2026-10-01T12:00:00+00:00', TestNetwork::public2(9))),
             'date' => FakeProcess::ok("+00:00\n"),
+            'tail -n 5000 /var/log/fail2ban.log' => FakeProcess::failed("tail: cannot open '/var/log/fail2ban.log' for reading: No such file or directory"),
         ]);
 
         $this->assertSame([], (new UfwFirewall($host))->logs(type: FirewallLogEntry::UNBAN));
         $this->assertSame(['blocked'], array_column(self::rows((new UfwFirewall($host))->logs()), 'type'));
+    }
+
+    public function test_a_fail2ban_log_the_host_could_not_read_is_an_error_not_an_empty_log(): void
+    {
+        $host = $this->host(['date' => FakeProcess::ok("+00:00\n")]);
+
+        $this->expectException(FirewallCommandFailed::class);
+        $this->expectExceptionMessage('Could not read the fail2ban log: not answered');
+
+        (new UfwFirewall($host))->logs(type: FirewallLogEntry::BAN);
     }
 
     public function test_the_address_is_compared_normalized_and_the_newest_are_kept_up_to_the_limit(): void

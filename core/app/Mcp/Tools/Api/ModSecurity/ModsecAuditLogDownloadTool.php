@@ -16,6 +16,8 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Name('modsec_audit_log_download')]
 #[Description(<<<'MARKDOWN'
     Download a ModSecurity audit log file
+
+    Reads a ModSecurity audit log file as it is stored, a rotated `.gz` still compressed, one window of bytes at a time: page through it with offset and length.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]
