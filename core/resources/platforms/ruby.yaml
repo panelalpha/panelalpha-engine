@@ -27,7 +27,7 @@ detect:
         -
           probe: procfile-web
   none:
-    - path: config/application.rb
+    - probe: rails-app
 commands:
   - id: bundle-install
     stage: build

@@ -5,6 +5,7 @@ namespace App\Lib\Deploy\Detect;
 use App\Lib\Deploy\AccountHomeRead;
 use App\Lib\Deploy\Compose\AppRoot;
 use App\Lib\Deploy\Compose\ComposeFileInspector;
+use App\Lib\Deploy\Platform\Probes\ReactRouterPreset;
 use App\Lib\Deploy\Platform\Probes\SvelteKitAdapter;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Runtime\DotnetRuntime;
@@ -33,6 +34,8 @@ final class DeployabilityCheck
     public const ROOT_FILE_MISSING = 'root_file_missing';
 
     public const SVELTEKIT_ADAPTER_UNSUPPORTED = 'sveltekit_adapter_unsupported';
+
+    public const REACT_ROUTER_PRESET_UNSUPPORTED = 'react_router_preset_unsupported';
 
     public const PHP_EXTENSION_UNAVAILABLE = 'php_extension_unavailable';
 
@@ -91,6 +94,9 @@ final class DeployabilityCheck
         if ($this->strategy === Strategies::SVELTEKIT) {
             $this->assertSvelteKitAdapter();
         }
+        if ($this->strategy === Strategies::REMIX) {
+            $this->assertReactRouterPreset();
+        }
         $this->assertPhpExtensionsAvailable();
     }
 
@@ -106,6 +112,20 @@ final class DeployabilityCheck
         $refusal = $configured === null ? null : SvelteKitAdapter::refusal($configured['adapter'], $configured['file']);
         if ($refusal !== null) {
             throw new DeployRefusal(self::SVELTEKIT_ADAPTER_UNSUPPORTED, $refusal, ['adapter' => $configured['adapter']]);
+        }
+    }
+
+    /**
+     * A platform preset builds a server react-router-serve cannot start: the container restart-looped until the deploy
+     * timed out.
+     *
+     * @throws DeployRefusal
+     */
+    private function assertReactRouterPreset(): void
+    {
+        $refusal = ReactRouterPreset::refusal(ProjectContext::at(AppRoot::path($this->projectDir, $this->decision)));
+        if ($refusal !== null) {
+            throw new DeployRefusal(self::REACT_ROUTER_PRESET_UNSUPPORTED, $refusal['message'], ['preset' => $refusal['preset']]);
         }
     }
 

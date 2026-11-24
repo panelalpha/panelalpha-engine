@@ -181,7 +181,7 @@ class DockerfileBuilderTest extends TestCase
     public function test_preload_images_for_vite_follows_engines_node(): void
     {
         $this->write('package.json', json_encode([
-            'engines' => ['node' => '^20.19.0 || >=22.12.0'],
+            'engines' => ['node' => '^20.19.0'],
             'devDependencies' => ['vite' => '6.0.0'],
         ]));
         $this->write('vite.config.ts', 'export default {};');

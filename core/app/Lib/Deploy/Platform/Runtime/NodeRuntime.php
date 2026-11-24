@@ -603,14 +603,18 @@ final class NodeRuntime implements Runtime
     }
 
     /**
-     * The first shipped major at or above a constraint (an open floor gets the default, a range its newest), or a
-     * plausible newer one; null, not the default, when unbelievable, so pinning the default is still credited.
+     * The first shipped major at or above a constraint (an open floor gets the default, a range its newest, `||`
+     * alternatives the default when one allows it), or a plausible newer one; null, not the default, when
+     * unbelievable, so pinning the default is still credited.
      */
     private static function resolveMajor(string $raw): ?string
     {
         $major = self::parseMajor($raw);
         if ($major === null) {
             return null;
+        }
+        if (str_contains($raw, '||') && self::alternativeAllows($raw, (int) self::defaultMajor())) {
+            return self::defaultMajor();
         }
 
         $range = self::openRange($raw);
@@ -837,6 +841,30 @@ final class NodeRuntime implements Runtime
     }
 
     /**
+     * Does one `||` alternative of a declared constraint allow this major: an open range around it, or a
+     * pin, caret, tilde or `.x` of exactly it? A newer major the project never named is not allowed.
+     */
+    private static function alternativeAllows(string $constraint, int $major): bool
+    {
+        foreach (explode('||', $constraint) as $alternative) {
+            $alternative = trim($alternative);
+            $range = self::openRange($alternative);
+            if ($range !== null) {
+                if ($range[0] <= $major && ($range[1] === null || $major <= $range[1])) {
+                    return true;
+                }
+
+                continue;
+            }
+            if (preg_match('/^[\^~=v]*\s*(\d+)(?:\.(?:\d+|x|\*)){0,2}$/i', $alternative, $m) === 1 && (int) $m[1] === $major) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * `[floor, ceiling]` majors of `>=N`/`>N` with an optional `<M`/`<=M`; null for anything else.
      * `>14` is `>=15` but `>14.2` allows 14; `<21` and `<21.0.0` exclude 21, `<21.5` does not.
      *
@@ -899,11 +927,31 @@ final class NodeRuntime implements Runtime
         $pm = JsPackageManager::detectPackageManager($files, $package);
         $install = JsPackageManager::installCommand($pm, $files, $package, $context->projectDir);
 
-        return self::withEntryPointDefault(
+        $resolved = self::withEntryPointDefault(
             self::finalizeWith($partial, $pm, $install, $context->scripts()),
             $package,
             $context
         );
+
+        $resolved['build_command'] = SubPackageInstall::before((string) $resolved['build_command'], $pm, $context);
+
+        return $pm === 'bun' ? self::withBunStart($resolved) : $resolved;
+    }
+
+    /**
+     * A bun project runs in bun's image, which has no npx or npm: a recipe's `npx next start` default crash-looped there.
+     *
+     * @param  array<string, mixed>  $resolved
+     * @return array<string, mixed>
+     */
+    private static function withBunStart(array $resolved): array
+    {
+        $start = (string) ($resolved['start_command'] ?? '');
+        if ($start !== '') {
+            $resolved['start_command'] = HostNodeBuild::bunBuildCommand($start);
+        }
+
+        return $resolved;
     }
 
     /**

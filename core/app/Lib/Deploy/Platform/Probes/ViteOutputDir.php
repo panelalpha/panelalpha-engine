@@ -110,39 +110,13 @@ final class ViteOutputDir
     private static function viteBuildCommand(string $projectDir): string
     {
         $context = ProjectContext::at($projectDir);
-        foreach (self::buildScriptBodies($context->scripts(), $context->script('build')) as $body) {
+        foreach (BuildScriptChain::bodies($context->scripts(), ['build' => $context->script('build')]) as $body) {
             if (preg_match(self::VITE_BUILD, $body, $m) === 1) {
                 return $m[0];
             }
         }
 
         return '';
-    }
-
-    /**
-     * The build script, then each script it runs by `npm run x` / `pnpm x` / `yarn x`, breadth first.
-     *
-     * @param  array<string, mixed>  $scripts
-     * @return list<string>
-     */
-    private static function buildScriptBodies(array $scripts, string $build): array
-    {
-        $bodies = [];
-        $pending = [$build];
-        $seen = ['build' => true];
-        while ($pending !== []) {
-            $body = (string) array_shift($pending);
-            $bodies[] = $body;
-            preg_match_all('/\b(?:npm\s+run(?:-script)?|(?:pnpm|yarn|bun)(?:\s+run)?)\s+([\w:.-]+)/', $body, $m);
-            foreach ($m[1] as $name) {
-                if (! isset($seen[$name]) && is_string($scripts[$name] ?? null)) {
-                    $seen[$name] = true;
-                    $pending[] = $scripts[$name];
-                }
-            }
-        }
-
-        return $bodies;
     }
 
     /** The value of the first of `$names` (`--outDir x`, `--outDir=x`) on $command. */

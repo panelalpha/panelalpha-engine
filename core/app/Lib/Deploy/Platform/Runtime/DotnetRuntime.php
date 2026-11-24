@@ -4,6 +4,7 @@ namespace App\Lib\Deploy\Platform\Runtime;
 
 use App\Lib\Deploy\AccountHomeRead;
 use App\Lib\Deploy\Platform\ProjectContext;
+use App\Lib\Deploy\Platform\SampleDirectory;
 
 /**
  * .NET, versioned by `global.json` sdk.version (or Arcade's tools.dotnet), then the highest `netX.Y` TargetFramework.
@@ -255,6 +256,7 @@ final class DotnetRuntime implements Runtime
 
     /**
      * classic: a .NET Framework web app; unresolved: a server passed over for a framework only a property names.
+     * A server in a test, example or sample directory is never the entry.
      *
      * @return array{entry: ?string, console: ?string, classic: ?string, unresolved: ?string}
      */
@@ -295,8 +297,9 @@ final class DotnetRuntime implements Runtime
 
                 continue;
             }
+            $sample = SampleDirectory::contains(dirname($relative));
             if (self::usesWebSdk($contents)) {
-                $webSdk ??= $relative;
+                $webSdk ??= $sample ? null : $relative;
 
                 continue;
             }
@@ -307,7 +310,7 @@ final class DotnetRuntime implements Runtime
             }
             if (self::isExecutable($contents)) {
                 if (self::servesHttp(rtrim($projectDir, '/'), $relative)) {
-                    $executable ??= $relative;
+                    $executable ??= $sample ? null : $relative;
                 } else {
                     $console ??= $relative;
                 }

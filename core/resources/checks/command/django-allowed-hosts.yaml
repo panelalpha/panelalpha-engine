@@ -9,12 +9,15 @@
 # after a successful deploy, and the site is unusable from the first request.
 #
 # Guarded on manage.py: everything in this group runs a process the manifest
-# started, and only the Django ones can produce this page.
+# started, and only the Django ones can produce this page. The django probe
+# also finds one in a subdirectory (lesspass keeps its backend in backend/).
 id: django-allowed-hosts
 severity: error
 serving: misconfigured_host
 when:
-  file: manage.py
+  any:
+    - file: manage.py
+    - probe: django
 expect:
   body_not:
     - 'Invalid HTTP_HOST header'

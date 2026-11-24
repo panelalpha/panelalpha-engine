@@ -32,17 +32,9 @@ final class DjangoProbe implements PlatformProbe
         if ($manageDir === '' || (new PythonRuntime)->resolve($context) !== null) {
             return true;
         }
-        $appRoot = self::isSample($manageDir) ? null : self::applicationRoot($context->projectDir, $manageDir);
+        $appRoot = self::applicationRoot($context->projectDir, $manageDir);
 
         return $appRoot === null ? false : ['app_root' => $appRoot];
-    }
-
-    /** Directories a repository keeps examples and tests in, never the application it deploys. */
-    private const SAMPLE_DIRS = ['e2e', 'test', 'tests', 'example', 'examples', 'sample', 'samples', 'demo', 'demos', 'fixtures', 'docs'];
-
-    private static function isSample(string $manageDir): bool
-    {
-        return array_intersect(array_map('strtolower', explode('/', $manageDir)), self::SAMPLE_DIRS) !== [];
     }
 
     /** The nearest directory from `manage.py`'s up to, not including, the root that holds a Python manifest. */

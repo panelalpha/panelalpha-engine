@@ -3,6 +3,7 @@
 namespace Tests\Unit\Deploy\Platform\Runtime\Python;
 
 use App\Lib\Deploy\Platform\Runtime\PythonRuntime;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -45,6 +46,52 @@ class InstallWithoutBuildingTheProjectTest extends TestCase
     }
 
     /**
+     * Screenly/Anthias depends on nothing itself and keeps Django in a `server` group, which a plain sync, installing only
+     * `dev`, left out: the app died with `No module named 'django'`.
+     */
+    public function test_a_uv_project_with_its_runtime_in_a_server_group_installs_that_group(): void
+    {
+        $command = PythonRuntime::installCommand(
+            ['pyproject.toml' => true, 'uv.lock' => true],
+            "[project]\nname = \"anthias\"\ndependencies = []\n\n[dependency-groups]\n"
+                ."dev-host = [\n    \"mypy==2.4.1\",\n]\nserver = [\n    \"Django==5.2.17\",\n]\n"
+                ."dev = [\n    \"pytest==9.2.0\",\n]\ntest = [\n    { include-group = \"server\" },\n]\n"
+        );
+
+        $this->assertStringContainsString('uv sync --frozen --group server --no-install-project', $command);
+    }
+
+    public function test_a_uv_project_depending_on_nothing_with_unnamed_groups_installs_them_all(): void
+    {
+        $command = PythonRuntime::installCommand(
+            ['pyproject.toml' => true, 'uv.lock' => true],
+            "[project]\nname = \"site\"\n\n[dependency-groups]\nmain = [\"flask\"]\ndev = [\"pytest\"]\n"
+        );
+
+        $this->assertStringContainsString('uv sync --frozen --all-groups --no-install-project', $command);
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function projectsSyncingTheirDefaultGroups(): array
+    {
+        return [
+            'dependencies of its own' => ["[project]\nname = \"x\"\ndependencies = [\"flask\"]\n\n[dependency-groups]\nserver = [\"gunicorn\"]\n"],
+            'only a dev group' => ["[project]\nname = \"x\"\ndependencies = []\n\n[dependency-groups]\ndev = [\"pytest\"]\n"],
+            'its own default groups' => ["[project]\nname = \"x\"\ndependencies = []\n\n[dependency-groups]\nserver = [\"django\"]\n\n[tool.uv]\ndefault-groups = [\"server\"]\n"],
+        ];
+    }
+
+    #[DataProvider('projectsSyncingTheirDefaultGroups')]
+    public function test_a_uv_project_otherwise_syncs_its_default_groups(string $pyproject): void
+    {
+        $command = PythonRuntime::installCommand(['pyproject.toml' => true, 'uv.lock' => true], $pyproject);
+
+        $this->assertStringContainsString('uv sync --frozen --no-install-project', $command);
+    }
+
+    /**
      * ajslater/codex names `uv_build` as its backend, and its `bin/manage.py`
      * imports the `codex` package: without the project installed every deploy
      * died with `ModuleNotFoundError: No module named 'codex'`.
@@ -54,8 +101,8 @@ class InstallWithoutBuildingTheProjectTest extends TestCase
         $command = PythonRuntime::installCommand(
             ['pyproject.toml' => true, 'uv.lock' => true],
             "[project]\nname = \"codex\"\nversion = \"1.8.0\"\n\n"
-                . "[project.scripts]\ncodex = \"codex.run:main\"\n\n"
-                . "[build-system]\nrequires = [\"uv_build~=0.12.0\"]\nbuild-backend = \"uv_build\"\n"
+                ."[project.scripts]\ncodex = \"codex.run:main\"\n\n"
+                ."[build-system]\nrequires = [\"uv_build~=0.12.0\"]\nbuild-backend = \"uv_build\"\n"
         );
 
         $this->assertStringEndsWith('uv sync --frozen', $command);
@@ -201,7 +248,7 @@ class InstallWithoutBuildingTheProjectTest extends TestCase
         $command = PythonRuntime::installCommand(
             ['pyproject.toml' => true],
             "[project]\nname = \"fava\"\nversion = \"1.0.0\"\ndynamic = [\"version\"]\n"
-                . "[project.scripts]\nfava = \"fava.cli:main\"\n"
+                ."[project.scripts]\nfava = \"fava.cli:main\"\n"
         );
 
         $this->assertSame('python -m venv .venv && .venv/bin/pip install .', $command);

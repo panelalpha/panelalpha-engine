@@ -5,6 +5,7 @@ namespace Tests\Integration\Deploy\Detect;
 use App\Lib\Deploy\Detect\DeployabilityCheck;
 use App\Lib\Deploy\Detect\DeployRefusal;
 use App\Lib\Deploy\Platform\Strategies;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /** Refusals that need the project's own files read: its PHP extensions, its compose build and its app_root. */
@@ -78,6 +79,44 @@ class DeployabilityCheckRefusalsTest extends TestCase
 
         $this->write('site/Dockerfile', "FROM nginx:alpine\n");
         DeployabilityCheck::assert(['strategy' => Strategies::DOCKERFILE, 'app_root' => '/site/'], $this->dir);
+    }
+
+    /** oxidecomputer/rfd-site: vercelPreset() writes build/server/nodejs_*, so react-router-serve had nothing to start. */
+    public function test_a_react_router_app_on_a_platform_preset_is_refused_naming_it(): void
+    {
+        $this->write('package.json', '{"scripts":{"build":"react-router build"}}');
+        $this->write('react-router.config.ts', "import type { Config } from '@react-router/dev/config'\n"
+            ."import { vercelPreset } from '@vercel/react-router/vite'\n\n"
+            ."export default {\n  presets: [vercelPreset()],\n  ssr: true,\n} satisfies Config\n");
+
+        $refusal = $this->refusal(['strategy' => Strategies::REMIX]);
+
+        $this->assertSame(DeployabilityCheck::REACT_ROUTER_PRESET_UNSUPPORTED, $refusal->refusal);
+        $this->assertSame(['preset' => '@vercel/react-router'], $refusal->facts);
+        $this->assertStringContainsString('vercelPreset() from @vercel/react-router', $refusal->getMessage());
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function servableReactRouterConfigs(): array
+    {
+        return [
+            'no preset' => ["export default { ssr: true }\n"],
+            'a preset commented out' => ["import { vercelPreset } from '@vercel/react-router/vite'\nexport default {\n  // presets: [vercelPreset()],\n}\n"],
+            'a preset of no platform' => ["import { myPreset } from './presets'\nexport default { presets: [myPreset()] }\n"],
+        ];
+    }
+
+    #[DataProvider('servableReactRouterConfigs')]
+    public function test_a_react_router_app_without_a_platform_preset_passes(string $config): void
+    {
+        $this->write('package.json', '{"scripts":{"build":"react-router build"}}');
+        $this->write('react-router.config.ts', $config);
+
+        DeployabilityCheck::assert(['strategy' => Strategies::REMIX], $this->dir);
+
+        $this->addToAssertionCount(1);
     }
 
     /** @param array<string, mixed> $decision */

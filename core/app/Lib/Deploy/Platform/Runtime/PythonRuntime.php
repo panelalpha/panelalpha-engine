@@ -7,6 +7,7 @@ use App\Lib\Deploy\Detect\PlaceholderPage;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Runtime\Python\ApplicationObject;
 use App\Lib\Deploy\Platform\Runtime\Python\StreamlitScript;
+use App\Lib\Deploy\Platform\SampleDirectory;
 
 /**
  * Python, versioned by `.python-version` when it pins one, else by `requires-python` in pyproject.toml; requirements.txt pins
@@ -248,7 +249,53 @@ final class PythonRuntime implements Runtime
         return $venv.$pip.'uv'
             .' && UV_PYTHON_DOWNLOADS=never UV_PYTHON="$(command -v python)"'
             .' VIRTUAL_ENV="$PWD/'.self::VENV.'" '.self::VENV
-            .'/bin/uv sync --frozen'.(self::isUvPackage($pyproject) ? '' : ' --no-install-project');
+            .'/bin/uv sync --frozen'.self::uvGroupOption($pyproject).(self::isUvPackage($pyproject) ? '' : ' --no-install-project');
+    }
+
+    /** Dependency groups that name what a server runs, in the order one is picked. */
+    private const UV_SERVER_GROUPS = ['server', 'web', 'app', 'api', 'backend', 'prod', 'production', 'runtime'];
+
+    /**
+     * A project depending on nothing but keeping its runtime set in a named group (Anthias' `server`) got only `dev` from a
+     * plain sync: that group, or every group when none names the server. A project choosing its own `default-groups` is left alone.
+     */
+    private static function uvGroupOption(?string $pyproject): string
+    {
+        if ($pyproject === null || ! self::declaresNoDependencies($pyproject)
+            || preg_match('/^[ \t]*default-groups[ \t]*=/m', (string) self::tableBody($pyproject, 'tool.uv')) === 1) {
+            return '';
+        }
+        $groups = array_values(array_diff(self::dependencyGroups($pyproject), ['dev']));
+        if ($groups === []) {
+            return '';
+        }
+        foreach (self::UV_SERVER_GROUPS as $server) {
+            if (in_array($server, $groups, true)) {
+                return ' --group '.$server;
+            }
+        }
+
+        return ' --all-groups';
+    }
+
+    private static function declaresNoDependencies(string $pyproject): bool
+    {
+        $project = (string) self::tableBody($pyproject, 'project');
+
+        return preg_match('/^[ \t]*dependencies[ \t]*=/m', $project) !== 1
+            || preg_match('/^[ \t]*dependencies[ \t]*=[ \t]*\[\s*\]/m', $project) === 1;
+    }
+
+    /** @return list<string> the group names `[dependency-groups]` declares */
+    private static function dependencyGroups(string $pyproject): array
+    {
+        preg_match_all(
+            '/^[ \t]*"?([A-Za-z0-9][A-Za-z0-9._-]*)"?[ \t]*=[ \t]*\[/m',
+            (string) self::tableBody($pyproject, 'dependency-groups'),
+            $m
+        );
+
+        return $m[1];
     }
 
     /** uv builds and installs a project only when it names a build backend. */
@@ -678,12 +725,18 @@ final class PythonRuntime implements Runtime
     }
 
     /**
-     * The directory holding the project's `manage.py`, relative to the root (`''` for the root), or null. Asked by the `django`
-     * probe and the Django recipe's commands, so they cannot disagree about a layout.
+     * The directory holding the project's `manage.py`, relative to the root (`''` for the root), or null; one in a test or example
+     * directory is never it. Asked by the `django` probe and the Django recipe's commands, so they cannot disagree about a layout.
      */
     public static function djangoManageDir(string $projectDir): ?string
     {
-        return self::managePyDirs(rtrim($projectDir, '/'))[0] ?? null;
+        foreach (self::managePyDirs(rtrim($projectDir, '/')) as $dir) {
+            if (! SampleDirectory::contains($dir)) {
+                return $dir;
+            }
+        }
+
+        return null;
     }
 
     /**

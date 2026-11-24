@@ -39,12 +39,7 @@ class CommandAndSharedChecksTest extends TestCase
 
     protected function tearDown(): void
     {
-        foreach (scandir($this->dir) ?: [] as $entry) {
-            if ($entry !== '.' && $entry !== '..') {
-                unlink($this->dir . '/' . $entry);
-            }
-        }
-        rmdir($this->dir);
+        exec('rm -rf ' . escapeshellarg($this->dir));
         parent::tearDown();
     }
 
@@ -92,6 +87,19 @@ class CommandAndSharedChecksTest extends TestCase
         $this->assertSame('misconfigured_host', $report['serving']);
         $this->assertSame(CheckResult::STATUS_FAIL, $check['status']);
         $this->assertSame(HealthCheck::SEVERITY_ERROR, $check['severity']);
+    }
+
+    /** lesspass: the Django backend, manifest and all, is in backend/, not at the root. */
+    public function test_django_below_the_root_rejecting_its_own_domain_is_reported(): void
+    {
+        mkdir($this->dir . '/backend/core', 0777, true);
+        file_put_contents($this->dir . '/backend/requirements.txt', "django\n");
+        file_put_contents($this->dir . '/backend/manage.py', "#!/usr/bin/env python\nos.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings')\n");
+
+        $report = $this->probe(PlatformManifest::RUNTIME_COMMAND, 400, '<h1>Bad Request (400)</h1>');
+
+        $this->assertSame('misconfigured_host', $report['serving']);
+        $this->assertSame(CheckResult::STATUS_FAIL, $this->check($report, 'django-allowed-hosts')['status']);
     }
 
     /** A Go binary cannot render a Django page, so it is never asked. */

@@ -563,6 +563,34 @@ class DetectProjectStrategyTest extends TestCase
         $this->assertSame('', $result['start_command']);
     }
 
+    /**
+     * @return array<string, array{0: array<string, string>, 1: string}>
+     */
+    public static function nextExportScripts(): array
+    {
+        return [
+            'export in a script the build never runs' => [['build' => 'yarn fetch && yarn build:next', 'build:next' => 'next build', 'export' => 'yarn build && next export'], 'Next.js'],
+            'export in the build itself' => [['build' => 'next build && next export'], 'Next.js (export)'],
+            'export in a script the build runs' => [['build' => 'npm run build:site', 'build:site' => 'next build && next export'], 'Next.js (export)'],
+            'export after the build' => [['build' => 'next build', 'postbuild' => 'next export'], 'Next.js (export)'],
+        ];
+    }
+
+    /**
+     * TheAlgorithms/website keeps `next export` in an `export` script its build never runs, so the build wrote
+     * .next/ and no out/, and the site served nothing.
+     *
+     * @param  array<string, string>  $scripts
+     */
+    #[DataProvider('nextExportScripts')]
+    public function test_nextjs_export_is_read_from_what_the_build_runs(array $scripts, string $label): void
+    {
+        $this->writeFile('package.json', json_encode(['dependencies' => ['next' => '13.0.0'], 'scripts' => $scripts]));
+        $this->writeFile('pages/index.js', 'export default () => null');
+
+        $this->assertSame($label, $this->detect()['label']);
+    }
+
     public function test_nextjs_export_in_a_workspace_serves_the_workspace_out(): void
     {
         // jsoncrack.com: pnpm + turbo, no root next.config, and the export is
@@ -1436,6 +1464,31 @@ YAML
         $this->assertSame('', (string) ($result['app_root'] ?? ''));
     }
 
+    /** green-metrics-tool: a Python root whose only `manage.py` is a test fixture is not a Django project. */
+    public function test_django_test_fixture_below_a_python_root_does_not_claim_the_project(): void
+    {
+        $this->writeFile('requirements.txt', "fastapi\nuvicorn\n");
+        $this->writeFile('tests/data/web-application/manage.py', "#!/usr/bin/env python\nfrom django.core.management import execute_from_command_line\n");
+
+        $result = $this->detect();
+
+        $this->assertNotSame(Strategies::DJANGO, $result['strategy']);
+        $this->assertStringNotContainsString('manage.py', (string) ($result['start_command'] ?? ''));
+    }
+
+    /** An example project found before the application does not hide the application's own `manage.py`. */
+    public function test_django_application_is_found_past_an_example_project(): void
+    {
+        $this->writeFile('requirements.txt', "django\n");
+        $this->writeFile('examples/demo/manage.py', "#!/usr/bin/env python\nfrom django.core.management import execute_from_command_line\n");
+        $this->writeFile('src/manage.py', "#!/usr/bin/env python\nfrom django.core.management import execute_from_command_line\n");
+
+        $result = $this->detect();
+
+        $this->assertSame(Strategies::DJANGO, $result['strategy']);
+        $this->assertStringContainsString('src/manage.py migrate', $result['resolved_commands']['migrate']);
+    }
+
     public function test_static_index_html(): void
     {
         $this->writeFile('index.html', '<h1>hi</h1>');
@@ -1668,6 +1721,23 @@ YAML
 
         $this->assertSame(Strategies::RAILS, $result['strategy']);
         $this->assertSame('Rails', $result['label']);
+    }
+
+    /**
+     * stefansundin/rssbox is Sinatra with a config/application.rb: as Rails it would run `rails db:prepare`, which an app
+     * without Rails cannot.
+     */
+    public function test_a_sinatra_app_with_a_rails_layout_is_the_ruby_recipe(): void
+    {
+        $this->writeFile('Gemfile', "source 'https://rubygems.org'\ngem 'sinatra'\ngem 'puma'\n");
+        $this->writeFile('config/application.rb', "require 'sinatra'\nclass App < Sinatra::Base; end\n");
+        $this->writeFile('config/initializers/env.rb', '');
+        $this->writeFile('config.ru', "require './config/application'\nrun App\n");
+
+        $result = $this->detect();
+
+        $this->assertSame(Strategies::RUBY, $result['strategy']);
+        $this->assertNotSame('rails', $result['platform'] ?? null);
     }
 
     /**
@@ -2047,7 +2117,7 @@ YAML
                 ['manage.py' => "import os\nos.environ.setdefault('DJANGO_SETTINGS_MODULE', 'proj.settings')\n", 'requirements.txt' => "django\n"],
                 'django',
             ],
-            'rails' => [['Gemfile' => "source 'https://rubygems.org'\n", 'config/application.rb' => ''], 'rails'],
+            'rails' => [['Gemfile' => "source 'https://rubygems.org'\ngem 'rails'\n", 'config/application.rb' => ''], 'rails'],
             'laravel' => [['composer.json' => '{"require":{"laravel/framework":"^11"}}', 'artisan' => ''], 'laravel'],
         ];
     }

@@ -8,6 +8,7 @@ use App\Lib\Deploy\Platform\Probes\AngularOutputProbe;
 use App\Lib\Deploy\Platform\Probes\AstroOutputDir;
 use App\Lib\Deploy\Platform\Probes\BundlerSpaProbe;
 use App\Lib\Deploy\Platform\Probes\NextWorkspaceProbe;
+use App\Lib\Deploy\Platform\Probes\SvelteKitOutputDir;
 use App\Lib\Deploy\Platform\Probes\ViteOutputDir;
 use App\Lib\Deploy\Platform\Runtime\DotnetRuntime;
 use App\Lib\Deploy\Platform\Runtime\GoRuntime;
@@ -415,6 +416,7 @@ final class PlatformValues
         return match ($manifest->outputFrom) {
             'angular' => AngularOutputProbe::outputDir($context->projectDir),
             'astro' => AstroOutputDir::outputDir($context->projectDir, $manifest->outputDirectory ?? 'dist'),
+            'sveltekit' => SvelteKitOutputDir::outputDir($context->projectDir, $manifest->outputDirectory ?? 'build'),
             'webpack' => BundlerSpaProbe::outputDir($context->projectDir, $manifest->outputDirectory ?? 'dist'),
             'vite' => ViteOutputDir::outputDir($context->projectDir, $manifest->outputDirectory ?? 'dist'),
             'next-workspace' => self::prefixWorkspace(

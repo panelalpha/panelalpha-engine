@@ -29,3 +29,4 @@ commands:
     stage: build
     run: '{{js.build:npx vite build}}'
     description: "The project's own build script wins over this default when package.json defines one."
+output_from: sveltekit

@@ -176,6 +176,28 @@ class DotnetRuntimeTest extends TestCase
         $this->assertSame('src/App.Web/App.Web.csproj', DotnetRuntime::entryProject($this->dir));
     }
 
+    /** highlight/highlight: its only .NET servers are e2e and example samples, so nothing at the root is served. */
+    public function test_a_server_in_a_sample_directory_is_not_the_entry_point(): void
+    {
+        $this->write('e2e/dotnet/dotnet.csproj', '<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup>'
+            . '<TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>');
+        $this->write('examples/api/Api.csproj', '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType>'
+            . '<TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>');
+        $this->write('examples/api/Program.cs', 'var app = WebApplication.CreateBuilder(args).Build(); app.Run();');
+
+        $this->assertNull(DotnetRuntime::entryProject($this->dir));
+        $this->assertTrue(DotnetRuntime::servesNothing($this->dir));
+        $this->assertFalse((new DotnetProjectProbe())->evaluate($this->context()));
+    }
+
+    public function test_a_server_beside_a_sample_is_the_entry_point(): void
+    {
+        $this->write('docs/Sample.Web/Sample.Web.csproj', '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>');
+        $this->write('src/App.Web/App.Web.csproj', '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>');
+
+        $this->assertSame('src/App.Web/App.Web.csproj', DotnetRuntime::entryProject($this->dir));
+    }
+
     /**
      * dotnet/maui: its solution lists a sample server whose framework only the repository's own build sets
      * (`$(_MauiDotNetTfm)`), so the 8.0 default SDK would have built a framework repository's sample.

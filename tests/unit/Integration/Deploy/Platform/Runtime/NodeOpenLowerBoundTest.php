@@ -18,13 +18,13 @@ class NodeOpenLowerBoundTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->tmpDir = sys_get_temp_dir() . '/node-range-' . bin2hex(random_bytes(8));
+        $this->tmpDir = sys_get_temp_dir().'/node-range-'.bin2hex(random_bytes(8));
         mkdir($this->tmpDir, 0o777, true);
     }
 
     protected function tearDown(): void
     {
-        exec('rm -rf ' . escapeshellarg($this->tmpDir));
+        exec('rm -rf '.escapeshellarg($this->tmpDir));
     }
 
     /**
@@ -45,7 +45,11 @@ class NodeOpenLowerBoundTest extends TestCase
             'x-range pin' => ['18.x', '18'],
             'tilde pin' => ['~18.2', '18'],
             'exact pin' => ['18', '18'],
-            'alternatives are not an open bound' => ['^20.19.0 || >=22.12.0', '20'],
+            'alternatives allowing the default take it' => ['^20.19.0 || >=22.12.0', '22'],
+            'alternatives naming the default by caret take it' => ['^18.0.0 || ^22.0.0', '22'],
+            'alternatives with an open floor below the default take it' => ['^18.0.0 || >=20.0.0 || >=22.0.0', '22'],
+            'alternatives all below the default keep the first' => ['^18.0.0 || ^20.0.0', '18'],
+            'alternatives all above the default keep the first' => ['^24.0.0 || >=26.0.0', '24'],
         ];
     }
 
@@ -53,7 +57,7 @@ class NodeOpenLowerBoundTest extends TestCase
     public function test_engines_node_resolves_to(string $constraint, string $expected): void
     {
         file_put_contents(
-            $this->tmpDir . '/package.json',
+            $this->tmpDir.'/package.json',
             json_encode(['engines' => ['node' => $constraint]])
         );
 
@@ -63,13 +67,13 @@ class NodeOpenLowerBoundTest extends TestCase
 
         $this->assertSame($expected, $requirement?->version);
         $this->assertSame('package.json engines.node', $requirement?->source);
-        $this->assertStringStartsWith('node:' . $expected . '-', NodeRuntime::imageFor($this->tmpDir));
+        $this->assertStringStartsWith('node:'.$expected.'-', NodeRuntime::imageFor($this->tmpDir));
     }
 
     public function test_an_open_floor_in_nvmrc_resolves_the_same_way(): void
     {
-        file_put_contents($this->tmpDir . '/package.json', '{}');
-        file_put_contents($this->tmpDir . '/.nvmrc', ">=14\n");
+        file_put_contents($this->tmpDir.'/package.json', '{}');
+        file_put_contents($this->tmpDir.'/.nvmrc', ">=14\n");
 
         $requirement = RuntimeRegistry::get('node')->resolve(
             ProjectContext::make($this->tmpDir, ['package.json' => true, '.nvmrc' => true])

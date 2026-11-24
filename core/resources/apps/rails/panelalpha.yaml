@@ -16,9 +16,8 @@ requires:
     role: build
     optional: true
 detect:
-  all:
-    - file: gemfile
-    - path: config/application.rb
+  # A Gemfile and config/application.rb that load Rails, not the layout alone.
+  probe: rails-app
 commands:
   - id: bundle-install
     stage: build
