@@ -3,6 +3,7 @@
 namespace Tests\Integration\Http;
 
 use App\Http\Middleware\Authenticate;
+use App\Http\Requests\MysqlPrivilegesUpdateRequest;
 use App\Models\MysqlDatabase;
 use App\Models\MysqlUser;
 use App\Models\User;
@@ -156,12 +157,14 @@ class MysqlAccountRefusalHttpTest extends TestCase
         MysqlUser::create(['user_id' => $this->shop->id, 'user' => 'shop_app']);
         $this->shop->mysqlDatabases()->create(['database' => 'shop_main']);
 
-        $this->putJson('/api/projects/shop/mysql/privileges/app/main', ['privileges' => 'SELECT,GRANT OPTION'])
+        $accepted = 'send a comma-separated list of '.implode(', ', MysqlPrivilegesUpdateRequest::PRIVILEGES).'.';
+
+        $this->putJson('/api/projects/shop/mysql/privileges/app/main', ['privileges' => 'SELECT, GRANT OPTION'])
             ->assertUnprocessable()
-            ->assertJsonPath('errors.privileges.0', 'Invalid value.');
+            ->assertJsonPath('errors.privileges.0', "'GRANT OPTION' is not a privilege that can be granted here: {$accepted}");
 
         $this->putJson('/api/projects/shop/mysql/privileges/app/main', ['privileges' => ['SELECT']])
             ->assertUnprocessable()
-            ->assertJsonPath('errors.privileges.0', 'Invalid value.');
+            ->assertJsonPath('errors.privileges.0', "privileges must be a string: {$accepted}");
     }
 }

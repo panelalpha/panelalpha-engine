@@ -188,7 +188,7 @@ class WpUserController extends WordPressController
                 properties: [new OA\Property(property: 'data', type: 'object')],
             )),
             new OA\Response(response: 404, description: 'Project not found, or no WordPress user matches that login or ID', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'WP-CLI failed, or no WordPress install was found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'WP-CLI failed, the role does not exist on the site, or no WordPress install was found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function update(string $username, string $user, WpUserUpdateRequest $request): JsonResponse
@@ -253,6 +253,7 @@ class WpUserController extends WordPressController
             )),
             new OA\Response(response: 404, description: 'Project not found, or no WordPress user matches that login or ID', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'WP-CLI failed, or no WordPress install was found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'The user is the site\'s last administrator', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function destroy(string $username, string $user, WpUserPathRequest $request): JsonResponse

@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Description(<<<'MARKDOWN'
     List the database tables that differ between a project and its push target
 
-    Compares the source project's database tables with the paired target's, mapping each source database onto the target prefix. Structure is `SHOW CREATE TABLE`; data is `CHECKSUM TABLE`. Only classic projects have copied databases, so a DinD or git project is refused. Read-only: nothing is copied. The names are the source project's, ready to send back as the `tables` of a push.
+    Compares the source project's database tables with the paired target's, mapping each source database onto the target prefix. Structure is `SHOW CREATE TABLE`; data is `CHECKSUM TABLE`. Only classic projects have copied databases, so a DinD or git project is refused. Read-only: nothing is copied. The names are the source project's, ready to send back as the `tables` of a push. Between WordPress sites a push writes the target's own address into the tables it copies, so a table that holds the site's address, such as `wp_options`, `wp_posts` or `wp_users`, keeps differing in data after it was pushed: that difference is the address, not a push still owed.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]

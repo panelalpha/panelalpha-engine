@@ -76,6 +76,30 @@ class ApiMigrationProjectCreatorTest extends WordpressMigrationTestCase
         ], $seen);
     }
 
+    public function test_a_named_panelalpha_online_domain_is_requested_with_its_tunnel(): void
+    {
+        $seen = null;
+        $deployer = new class($seen) implements ProjectDeployer
+        {
+            public function __construct(private mixed &$seen) {}
+
+            public function deploy(NewProjectInput $input): User
+            {
+                $this->seen = array_intersect_key($input->params, array_flip(['username', 'domain', 'tunnel']));
+
+                return User::make(['username' => 'shop', 'domain' => 'shop-a1b2.panelalpha.online']);
+            }
+        };
+
+        (new ApiMigrationProjectCreator($deployer))->create('shop', 'shop-a1b2.panelalpha.online');
+
+        $this->assertSame([
+            'username' => 'shop',
+            'domain' => 'shop-a1b2.panelalpha.online',
+            'tunnel' => DomainPlan::TUNNEL_PANELALPHA,
+        ], $seen);
+    }
+
     public function test_the_worker_keeps_its_request_and_authenticated_user(): void
     {
         $creator = new class extends ProjectCreator

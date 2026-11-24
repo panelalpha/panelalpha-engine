@@ -16,6 +16,9 @@ class WpConfigController extends WordPressController
         .'422 naming that limit, and nothing is written: WP-CLI cannot reliably write or read back a '
         .'longer wp-config.php entry.';
 
+    private const SECRETS_MASKED = '`DB_PASSWORD` and every entry whose name ends in `_KEY` or `_SALT` read as '
+        .'`"value": null, "masked": true`: they log in to the database and sign the site\'s login cookies.';
+
     protected function failureField(): string
     {
         return 'config';
@@ -26,7 +29,7 @@ class WpConfigController extends WordPressController
         summary: 'List WordPress wp-config constants',
         description: 'Lists constants defined in wp-config.php on the project\'s WordPress '
             .'install; `type=variable` or `type=all` lists variables such as $table_prefix too. '
-            .'Read without loading WordPress. Optional `path` selects the install; omitted, the '
+            .'Read without loading WordPress. '.self::SECRETS_MASKED.' Optional `path` selects the install; omitted, the '
             .'main domain document root is used.',
         security: [['bearerAuth' => []]],
         tags: ['WP-CLI'],
@@ -71,7 +74,7 @@ class WpConfigController extends WordPressController
     )]
     public function index(string $username, WpConfigPathRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->config()->list(
+        return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->config()->listMasked(
             $validated['type'] ?? 'constant'
         ));
     }
@@ -81,7 +84,9 @@ class WpConfigController extends WordPressController
         summary: 'Create wp-config.php',
         description: 'Writes a new wp-config.php from database credentials (WP-CLI `config create`), '
             .'e.g. after downloading core. An existing wp-config.php is a 422 unless `force`. WP-CLI '
-            .'first connects to the database unless `skip_check`. Values reach WP-CLI untrimmed. '
+            .'first connects to the database unless `skip_check`. A `dbname` or `dbuser` that names one of the '
+            .'project\'s MySQL databases or users without the project prefix gets it, as the MySQL routes add it. '
+            .'Values reach WP-CLI untrimmed. '
             .self::VALUE_LIMIT.' '
             .'Optional `path` selects the install; omitted, the main domain document root is used.',
         security: [['bearerAuth' => []]],
@@ -150,7 +155,7 @@ class WpConfigController extends WordPressController
         description: 'Reads one constant (or, with `type`, a variable) from wp-config.php via `wp config '
             .'get`, read as JSON so the value keeps the type wp-config.php gives it: a string is a string, true '
             .'and false are booleans, a number is a number, an array is a JSON array. An entry that is not defined '
-            .'is a 422 whose message says it is not defined. Optional `path` selects the install.',
+            .'is a 422 whose message says it is not defined. '.self::SECRETS_MASKED.' Optional `path` selects the install.',
         security: [['bearerAuth' => []]],
         tags: ['WP-CLI'],
         parameters: [
@@ -190,6 +195,7 @@ class WpConfigController extends WordPressController
                 properties: [new OA\Property(property: 'data', type: 'object', properties: [
                     new OA\Property(property: 'constant', type: 'string'),
                     new OA\Property(property: 'value', description: 'The value as wp-config.php defines it: a string, a boolean, a number, an array or null.'),
+                    new OA\Property(property: 'masked', type: 'boolean', description: 'Present and true when the value is a secret left out.'),
                 ])],
             )),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
@@ -198,7 +204,7 @@ class WpConfigController extends WordPressController
     )]
     public function show(string $username, string $constant, WpConfigPathRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->config()->get(
+        return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->config()->getMasked(
             $constant,
             $validated['type'] ?? 'constant',
         ));

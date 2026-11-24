@@ -45,6 +45,48 @@ final class Config
     }
 
     /**
+     * {@see list()} for a caller: the database password and every key and salt read as no value, marked masked.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listMasked(string $type = 'constant'): array
+    {
+        return array_map(
+            static fn (array $row): array => self::isSecret((string) ($row['name'] ?? '')) ? self::masked($row) : $row,
+            $this->list($type),
+        );
+    }
+
+    /**
+     * {@see get()} for a caller: a secret {@see listMasked()} masks reads as no value, once it is known to be defined.
+     *
+     * @return array{constant: string, value: mixed, masked?: true}
+     */
+    public function getMasked(string $name, string $type = 'constant'): array
+    {
+        $entry = $this->get($name, $type);
+
+        return self::isSecret($name) ? self::masked($entry) : $entry;
+    }
+
+    /** The database password and the authentication keys and salts, which sign every login cookie of the site. */
+    public static function isSecret(string $name): bool
+    {
+        return preg_match('/^(DB_PASSWORD|\w*_KEY|\w*_SALT)$/i', $name) === 1;
+    }
+
+    /**
+     * @template T of array<string, mixed>
+     *
+     * @param  T  $entry
+     * @return T
+     */
+    private static function masked(array $entry): array
+    {
+        return [...$entry, 'value' => null, 'masked' => true];
+    }
+
+    /**
      * The value as wp-config.php defines it, read as JSON: a string, a boolean, a number, an array or null.
      *
      * @return array{constant: string, value: mixed}
@@ -83,8 +125,9 @@ final class Config
     }
 
     /**
-     * An existing file fails without force, WP-CLI checks the database without skip_check, and
-     * {@see defaultDatabaseHost()} picks a missing dbhost; {@see WpCli::createConfigFile()} keeps the file private.
+     * An existing file fails without force, WP-CLI checks the database without skip_check, a database or user of the
+     * project named without its prefix gets it, and {@see defaultDatabaseHost()} picks a missing dbhost;
+     * {@see WpCli::createConfigFile()} keeps the file private.
      *
      * @param array{
      *     dbname: string,
@@ -102,6 +145,7 @@ final class Config
      */
     public function create(array $fields): array
     {
+        [$fields['dbname'], $fields['dbuser']] = $this->cli->storedDatabaseLogin($fields['dbname'], $fields['dbuser']);
         $fields['dbhost'] ??= $this->defaultDatabaseHost();
         $options = [];
         foreach (['dbname', 'dbuser', 'dbpass', 'dbhost', 'dbprefix', 'dbcharset', 'dbcollate', 'locale'] as $key) {

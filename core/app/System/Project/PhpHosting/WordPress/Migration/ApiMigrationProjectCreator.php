@@ -8,8 +8,8 @@ use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
 /**
- * Creates a classic project on the kept domain with no tunnel, or without one with tunnel=panelalpha so DomainAllocator
- * picks the online label. Deploy runs in-process so create_project finishes only after the container is ready.
+ * Creates a classic project on the kept domain with no tunnel, on a named or allocated panelalpha.online label with
+ * tunnel=panelalpha, which DomainAllocator picks when no domain is named. Deploy runs in-process so create_project finishes only after the container is ready.
  */
 final class ApiMigrationProjectCreator implements MigrationProjectCreator
 {
@@ -46,7 +46,13 @@ final class ApiMigrationProjectCreator implements MigrationProjectCreator
             return ['username' => $username, 'tunnel' => DomainPlan::TUNNEL_PANELALPHA];
         }
 
-        return ['username' => $username, 'domain' => $domain, 'tunnel' => DomainPlan::TUNNEL_NONE];
+        return ['username' => $username, 'domain' => $domain, 'tunnel' => self::tunnelServing($domain)];
+    }
+
+    /** A panelalpha.online name answers only through the engine's tunnel, as a create naming one gets it. */
+    private static function tunnelServing(string $domain): string
+    {
+        return DomainPlan::onlineLabel($domain) !== null ? DomainPlan::TUNNEL_PANELALPHA : DomainPlan::TUNNEL_NONE;
     }
 
     private static function validationMessage(ValidationException $e): string

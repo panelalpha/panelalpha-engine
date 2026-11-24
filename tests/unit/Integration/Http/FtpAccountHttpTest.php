@@ -24,7 +24,7 @@ class FtpAccountHttpTest extends TestCase
         parent::setUp();
         $this->bootInMemoryDatabase();
         $this->withoutMiddleware(Authenticate::class);
-        $this->broker = new ScriptedBroker();
+        $this->broker = new ScriptedBroker;
         $this->alice = $this->makeUser('alice', ['template' => 'default', 'UID' => 1001, 'GID' => 1001], 'shop.test');
         $this->makeMainDomain($this->alice, 'shop.test');
     }
@@ -51,7 +51,7 @@ class FtpAccountHttpTest extends TestCase
             'user' => 'deploy',
             'domain' => 'shop.test',
             'password' => 'secret-pass-1',
-            'directory' => '/no-such-dir-' . bin2hex(random_bytes(4)),
+            'directory' => '/no-such-dir-'.bin2hex(random_bytes(4)),
             'quota' => 100,
         ])
             ->assertUnprocessable()
@@ -130,14 +130,46 @@ class FtpAccountHttpTest extends TestCase
         $this->assertNotSame([], $this->broker->requests());
     }
 
-    public function test_an_unknown_account_is_not_found(): void
+    public function test_an_unknown_account_is_not_found_and_the_answer_says_how_one_is_named(): void
     {
         $this->putJson('/api/projects/alice/ftp-accounts/ghost@shop.test', ['quota' => 1])
             ->assertNotFound()
-            ->assertExactJson(['message' => 'FTP account not found']);
+            ->assertExactJson(['message' => self::notFound('ghost@shop.test')]);
         $this->deleteJson('/api/projects/alice/ftp-accounts/ghost@shop.test')
             ->assertNotFound()
-            ->assertExactJson(['message' => 'FTP account not found']);
+            ->assertExactJson(['message' => self::notFound('ghost@shop.test')]);
+    }
+
+    public function test_the_user_a_create_took_names_the_account_for_update_and_delete(): void
+    {
+        $this->account('deploy@shop.test', ['unlimited_quota' => true, 'quota' => -1]);
+
+        $this->putJson('/api/projects/alice/ftp-accounts/deploy', ['quota' => 10])
+            ->assertOk()
+            ->assertJsonPath('data.user', 'deploy@shop.test')
+            ->assertJsonPath('data.details.quota', 10);
+        $this->deleteJson('/api/projects/alice/ftp-accounts/deploy')->assertOk()->assertJsonPath('data.user', 'deploy@shop.test');
+
+        $this->assertSame(0, FtpAccount::query()->count());
+    }
+
+    public function test_a_user_two_accounts_share_does_not_pick_one_of_them(): void
+    {
+        $this->account('deploy@shop.test');
+        $this->account('deploy@blog.test');
+
+        $this->deleteJson('/api/projects/alice/ftp-accounts/deploy')
+            ->assertNotFound()
+            ->assertExactJson(['message' => self::notFound('deploy')]);
+
+        $this->assertSame(2, FtpAccount::query()->count());
+        $this->assertSame([], $this->broker->requests());
+    }
+
+    private static function notFound(string $name): string
+    {
+        return "FTP account '{$name}' not found. An account is addressed as <user>@<domain>, "
+            .'or by <user> alone while only one of the project\'s accounts has it.';
     }
 
     /** @param array<string, mixed> $details */

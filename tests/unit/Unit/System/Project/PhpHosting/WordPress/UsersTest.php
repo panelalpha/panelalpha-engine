@@ -27,6 +27,10 @@ class UsersTest extends TestCase
         'stderr' => "Error: Invalid user ID, email or login: 'missing'\n",
     ];
 
+    private const ROLE_EXISTS = ['exit_code' => 0, 'stdout' => "Success: Role with ID 'author' exists.\n", 'stderr' => ''];
+
+    private const NO_ADMINISTRATOR = ['exit_code' => 0, 'stdout' => '[]', 'stderr' => ''];
+
     protected function tearDown(): void
     {
         Mockery::close();
@@ -181,7 +185,7 @@ class UsersTest extends TestCase
         $sequence = [];
         $users = $this->usersWithFakeRunner(
             $sequence,
-            results: [self::FOUND_USER, ['exit_code' => 0, 'stdout' => 'Success: Updated user.', 'stderr' => '']],
+            results: [self::FOUND_USER, self::ROLE_EXISTS, ['exit_code' => 0, 'stdout' => 'Success: Updated user.', 'stderr' => '']],
         );
 
         $body = $users->update('jdoe', [
@@ -198,8 +202,9 @@ class UsersTest extends TestCase
                 '--display_name=Jane',
                 '--path=/home/alice/example.test/public_html',
             ],
-            $sequence[1]
+            $sequence[2]
         );
+        $this->assertSame(['role', 'exists', 'author', '--path=/home/alice/example.test/public_html'], $sequence[1]);
         $this->assertSame(['user' => 'jdoe', 'message' => 'Success: Updated user.'], $body);
     }
 
@@ -241,7 +246,7 @@ class UsersTest extends TestCase
 
         $this->assertSame(
             ['user', 'update', '7', '--role=editor', '--user_pass=NewSecret123', '--path=/home/alice/example.test/public_html'],
-            $sequence[1]
+            $sequence[2]
         );
     }
 
@@ -250,14 +255,14 @@ class UsersTest extends TestCase
         $sequence = [];
         $users = $this->usersWithFakeRunner(
             $sequence,
-            results: [self::FOUND_USER, ['exit_code' => 0, 'stdout' => 'Success: Removed user jdoe.', 'stderr' => '']],
+            results: [self::FOUND_USER, self::NO_ADMINISTRATOR, ['exit_code' => 0, 'stdout' => 'Success: Removed user jdoe.', 'stderr' => '']],
         );
 
         $body = $users->delete('jdoe', reassign: 'admin');
 
         $this->assertSame(
             ['user', 'delete', 'jdoe', '--yes', '--reassign=admin', '--path=/home/alice/example.test/public_html'],
-            $sequence[1]
+            $sequence[2]
         );
         $this->assertSame('jdoe', $body['user']);
     }
@@ -265,14 +270,68 @@ class UsersTest extends TestCase
     public function test_delete_without_reassign_omits_reassign_flag(): void
     {
         $sequence = [];
-        $users = $this->usersWithFakeRunner($sequence, results: [self::FOUND_USER]);
+        $users = $this->usersWithFakeRunner($sequence, results: [self::FOUND_USER, self::NO_ADMINISTRATOR]);
 
         $users->delete('jdoe');
 
         $this->assertSame(
             ['user', 'delete', 'jdoe', '--yes', '--path=/home/alice/example.test/public_html'],
-            $sequence[1]
+            $sequence[2]
         );
+    }
+
+    public function test_update_refuses_a_role_the_site_does_not_have_before_changing_the_user(): void
+    {
+        $sequence = [];
+        $users = $this->usersWithFakeRunner($sequence, results: [
+            self::FOUND_USER,
+            ['exit_code' => 1, 'stdout' => '', 'stderr' => "Error: Role with ID 'nope' does not exist.\n"],
+        ]);
+
+        try {
+            $users->update('editor1', ['role' => 'nope']);
+            $this->fail('Expected WordPressException');
+        } catch (WordPressException $e) {
+            $this->assertSame(422, $e->httpStatus);
+            $this->assertStringContainsString("Role with ID 'nope' does not exist", $e->getMessage());
+        }
+        $this->assertCount(2, $sequence);
+        $this->assertSame(['role', 'exists', 'nope', '--path=/home/alice/example.test/public_html'], $sequence[1]);
+    }
+
+    public function test_delete_refuses_the_last_administrator(): void
+    {
+        $sequence = [];
+        $users = $this->usersWithFakeRunner($sequence, results: [
+            self::FOUND_USER,
+            ['exit_code' => 0, 'stdout' => '[{"ID":7,"roles":"administrator"},{"ID":9,"roles":""}]', 'stderr' => ''],
+        ]);
+
+        try {
+            $users->delete('admin', reassign: '9');
+            $this->fail('Expected WordPressException');
+        } catch (WordPressException $e) {
+            $this->assertSame(409, $e->httpStatus);
+            $this->assertStringContainsString('last administrator', $e->getMessage());
+        }
+        $this->assertSame(
+            ['user', 'list', '--format=json', '--role=administrator', '--fields=ID,roles', '--path=/home/alice/example.test/public_html'],
+            $sequence[1],
+        );
+        $this->assertCount(2, $sequence);
+    }
+
+    public function test_delete_takes_an_administrator_while_another_one_remains(): void
+    {
+        $sequence = [];
+        $users = $this->usersWithFakeRunner($sequence, results: [
+            self::FOUND_USER,
+            ['exit_code' => 0, 'stdout' => '[{"ID":7,"roles":"administrator"},{"ID":8,"roles":"editor, administrator"}]', 'stderr' => ''],
+        ]);
+
+        $users->delete('admin');
+
+        $this->assertSame(['user', 'delete', 'admin', '--yes', '--path=/home/alice/example.test/public_html'], $sequence[2]);
     }
 
     public function test_set_password_uses_caller_provided_value(): void

@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Description(<<<'MARKDOWN'
     List WordPress wp-config constants
 
-    Lists constants defined in wp-config.php on the project's WordPress install; `type=variable` or `type=all` lists variables such as $table_prefix too. Read without loading WordPress. Optional `path` selects the install; omitted, the main domain document root is used.
+    Lists constants defined in wp-config.php on the project's WordPress install; `type=variable` or `type=all` lists variables such as $table_prefix too. Read without loading WordPress. `DB_PASSWORD` and every entry whose name ends in `_KEY` or `_SALT` read as `"value": null, "masked": true`: they log in to the database and sign the site's login cookies. Optional `path` selects the install; omitted, the main domain document root is used.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]

@@ -110,6 +110,17 @@ final class WpCli
     }
 
     /**
+     * The database and user a wp-config.php is to name, as the project's MySQL routes stored them when the caller
+     * left out the project prefix those routes add.
+     *
+     * @return array{string, string}
+     */
+    public function storedDatabaseLogin(string $database, string $user): array
+    {
+        return [$this->user->storedMysqlDatabase($database), $this->user->storedMysqlUser($user)];
+    }
+
+    /**
      * @param  array{exit_code?: int, stdout?: string, stderr?: string}  $result
      */
     public function failureMessage(array $result): string
@@ -284,15 +295,24 @@ final class WpCli
     private function homeFile(string $field, string $file): string
     {
         $home = rtrim($this->project()->homeDirPath(), '/');
-        $path = self::normalised(str_starts_with($file, '/') ? $file : self::PHP_HOSTING_WORKING_DIR.'/'.$file);
-        if ($path !== null && self::isBelow($path, self::PHP_HOSTING_WORKING_DIR)) {
-            $path = $home.substr($path, strlen(self::PHP_HOSTING_WORKING_DIR));
-        }
-        if ($path === null || ! self::isBelow($path, $home)) {
+        $inHome = self::normalised(self::homeRelative($file, $home));
+        if ($inHome === null || $inHome === '') {
             throw self::outsideProject($field, "The {$field} must be inside the project home {$home}, absolute or relative to it; {$file} is not.");
         }
 
-        return $path;
+        return $home.'/'.$inHome;
+    }
+
+    /** As the file manager reads a path: below /var/www or the home's own path, else relative to the home, a leading / or not. */
+    private static function homeRelative(string $file, string $home): string
+    {
+        foreach ([self::PHP_HOSTING_WORKING_DIR, $home] as $root) {
+            if ($file === $root || str_starts_with($file, $root.'/')) {
+                return substr($file, strlen($root) + 1);
+            }
+        }
+
+        return ltrim($file, '/');
     }
 
     private function containerFile(string $field, string $file): string

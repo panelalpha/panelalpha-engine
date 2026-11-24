@@ -4,7 +4,6 @@ namespace Tests\Integration\Http;
 
 use App\Http\Middleware\Authenticate;
 use App\System\Services\Webserver;
-use Illuminate\Testing\TestResponse;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\ScriptedBroker;
 use Tests\TestCase;
@@ -27,7 +26,7 @@ class WordPressSiteHttpTest extends TestCase
         parent::setUp();
         $this->bootInMemoryDatabase();
         $this->withoutMiddleware(Authenticate::class);
-        $this->broker = new ScriptedBroker();
+        $this->broker = new ScriptedBroker;
         (new \ReflectionProperty(Webserver::class, 'currentWebserver'))->setValue(null, null);
         $this->broker->answer('compose.serviceContainers', json_encode(['Labels' => 'com.panelalpha.webserver=nginx-proxy']));
         $main = $this->makeMainDomain($this->makeUser('shop', ['template' => 'wordpress', 'UID' => 1001, 'GID' => 1001], 'shop.test'), 'shop.test');
@@ -65,6 +64,7 @@ class WordPressSiteHttpTest extends TestCase
         $this->putJson('/api/projects/shop/wp/users/ed/password', ['password' => 'long-password-2'])->assertOk();
         $this->assertSent(['user', 'update', 'ed', '--user_pass=long-password-2']);
 
+        $this->wp(['user', 'list'], '[]');
         $this->deleteJson('/api/projects/shop/wp/users/ed?reassign=admin')->assertOk();
         $this->assertSent(['user', 'delete', 'ed', '--yes', '--reassign=admin']);
     }

@@ -38,7 +38,7 @@ class WpDatabaseController extends WordPressController
                     property: 'file',
                     type: 'string',
                     example: '/home/alice/backup.sql',
-                    description: 'Destination SQL file. On PHP hosting a path inside the project home, absolute or relative to it; on a project running in its own containers a path below /var/www/html or relative to the WordPress directory. Prefer one outside the document root.',
+                    description: 'Destination SQL file. On PHP hosting a path inside the project home, read as the file manager reads a path: absolute, or relative to the home; on a project running in its own containers a path below /var/www/html or relative to the WordPress directory. Prefer one outside the document root.',
                 ),
                 new OA\Property(
                     property: 'tables',
@@ -113,7 +113,7 @@ class WpDatabaseController extends WordPressController
                     property: 'file',
                     type: 'string',
                     example: '/home/alice/example.test/public_html/backup.sql',
-                    description: 'Source SQL file. On PHP hosting a path inside the project home, absolute or relative to it; on a project running in its own containers a path below /var/www/html or relative to the WordPress directory.',
+                    description: 'Source SQL file. On PHP hosting a path inside the project home, read as the file manager reads a path: absolute, or relative to the home; on a project running in its own containers a path below /var/www/html or relative to the WordPress directory.',
                 ),
                 new OA\Property(
                     property: 'path',

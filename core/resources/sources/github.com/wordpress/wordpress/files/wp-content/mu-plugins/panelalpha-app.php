@@ -10,9 +10,36 @@ function panelalpha_reassign_target(int $deleteId, int $requested): int
         return $requested;
     }
 
-    $admins = get_users(['role' => 'administrator', 'exclude' => [$deleteId], 'number' => 1, 'fields' => 'ID']);
+    return panelalpha_administrator_ids($deleteId)[0] ?? 0;
+}
 
-    return isset($admins[0]) ? (int) $admins[0] : 0;
+/**
+ * The other users whose role is administrator. The role query also matches a capability key spelled in another case,
+ * such as "Administrator", which grants nothing, so each user's own roles decide.
+ */
+function panelalpha_administrator_ids(int $exclude): array
+{
+    $ids = [];
+    foreach (get_users(['role' => 'administrator', 'exclude' => [$exclude]]) as $user) {
+        if (in_array('administrator', (array) $user->roles, true)) {
+            $ids[] = (int) $user->ID;
+        }
+    }
+
+    return $ids;
+}
+
+function panelalpha_is_last_administrator(int $userId): bool
+{
+    $user = get_user_by('id', $userId);
+
+    return $user && in_array('administrator', (array) $user->roles, true) && panelalpha_administrator_ids($userId) === [];
+}
+
+function panelalpha_fail(string $message): void
+{
+    fwrite(STDERR, json_encode(['error' => $message], JSON_PRETTY_PRINT));
+    exit(1);
 }
 
 // Only when run as a script: WP-CLI and wp-cron load this file too.
@@ -51,18 +78,24 @@ if (PHP_SAPI === 'cli' && (get_included_files()[0] ?? '') === __FILE__) {
             break;
 
         case 'users:add': // users:add <login> <email> <password> <role>
+            $role = $argv[5] ?? 'subscriber';
+            if (! wp_roles()->is_role($role)) {
+                panelalpha_fail("The site has no role '{$role}'. Roles: " . implode(', ', array_keys(wp_roles()->roles)) . '.');
+            }
             $id = wp_create_user($argv[2], $argv[4], $argv[3]);
             if (is_wp_error($id)) {
-                fwrite(STDERR, json_encode(['error' => $id->get_error_message()], JSON_PRETTY_PRINT));
-                exit(1);
+                panelalpha_fail($id->get_error_message());
             }
-            (new WP_User($id))->set_role($argv[5] ?? 'subscriber');
+            (new WP_User($id))->set_role($role);
             echo json_encode(['id' => (string) $id]);
             break;
 
         case 'users:delete': // users:delete <user_id> [<reassign_user_id>]
             require_once ABSPATH . 'wp-admin/includes/user.php';
             $deleteId = (int) $argv[2];
+            if (panelalpha_is_last_administrator($deleteId)) {
+                panelalpha_fail("User {$deleteId} is the site's last administrator. Make another user an administrator first.");
+            }
             $reassign = panelalpha_reassign_target($deleteId, (int) ($argv[3] ?? 0));
             if ($reassign <= 0) {
                 fwrite(STDERR, json_encode([
@@ -98,6 +131,9 @@ if (PHP_SAPI === 'cli' && (get_included_files()[0] ?? '') === __FILE__) {
             break;
 
         case 'install': // install <url> <title> <admin_user> <admin_email> <admin_password>
+            if (is_blog_installed()) {
+                panelalpha_fail('WordPress is already installed. Add administrators as app users instead.');
+            }
             require_once ABSPATH . 'wp-admin/includes/upgrade.php';
             wp_install($argv[3], $argv[4], $argv[5], true, '', wp_slash($argv[6]));
             // Override whatever siteurl wp_install guessed with the URL we were given.

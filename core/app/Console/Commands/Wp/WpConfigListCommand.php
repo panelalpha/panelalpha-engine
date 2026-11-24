@@ -13,6 +13,6 @@ class WpConfigListCommand extends WordPressCommand
 
     protected function perform(WordPress $wordpress): mixed
     {
-        return $wordpress->config()->list((string) $this->option('type'));
+        return $wordpress->config()->listMasked((string) $this->option('type'));
     }
 }

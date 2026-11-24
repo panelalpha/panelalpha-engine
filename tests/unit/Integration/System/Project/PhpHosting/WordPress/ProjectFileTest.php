@@ -13,9 +13,10 @@ use Tests\TestCase;
 
 /**
  * A file WP-CLI reads or writes for a caller stays inside the project: the
- * home on PHP hosting, the checkout's mount or the install directory in the
- * project's own containers. `..` is resolved before the check, and a refusal
- * is a 422 on the field, raised before WP-CLI runs.
+ * home on PHP hosting, where an absolute path is read from the home as the
+ * file manager reads it, and the checkout's mount or the install directory in
+ * the project's own containers. `..` is resolved before the check, and a
+ * refusal is a 422 on the field, raised before WP-CLI runs.
  */
 class ProjectFileTest extends TestCase
 {
@@ -36,6 +37,10 @@ class ProjectFileTest extends TestCase
             'relative to the working directory, the home' => ['backups/site.sql', '/home/alice/backups/site.sql'],
             'dots inside the home' => ['/home/alice/a/./b/../site.sql', '/home/alice/a/site.sql'],
             'the home mounted at /var/www' => ['/var/www/example.test/backup.sql', '/home/alice/example.test/backup.sql'],
+            'absolute from the home, as the file manager reads it' => ['/example.test/public_html/x.sql', '/home/alice/example.test/public_html/x.sql'],
+            'a host path, read from the home' => ['/etc/passwd', '/home/alice/etc/passwd'],
+            'another home\'s path, read from this one' => ['/home/alice2/backup.sql', '/home/alice/home/alice2/backup.sql'],
+            'the container\'s temporary directory, read from the home' => ['/tmp/dump.sql', '/home/alice/tmp/dump.sql'],
         ];
     }
 
@@ -49,13 +54,12 @@ class ProjectFileTest extends TestCase
     public static function filesOutsideTheHome(): array
     {
         return [
-            'a host file' => ['/etc/passwd'],
             'climbing out of the document root' => ['/var/www/html/../../../etc/passwd'],
             'climbing out of the working directory' => ['../../etc/passwd'],
             'climbing out of the home' => ['/home/alice/../bob/wp-config.php'],
-            'a home whose name starts the same' => ['/home/alice2/backup.sql'],
+            'climbing out from the home-relative root' => ['/example.test/../../etc/passwd'],
             'the home itself' => ['/home/alice'],
-            'the container\'s temporary directory' => ['/tmp/dump.sql'],
+            'the home as /' => ['/'],
         ];
     }
 
@@ -118,7 +122,7 @@ class ProjectFileTest extends TestCase
             $database = new Database($cli);
 
             $this->refusal(fn () => $database->import('/var/www/html/../../../etc/passwd'));
-            $this->refusal(fn () => $database->export('/etc/cron.d/backup'));
+            $this->refusal(fn () => $database->export('../cron.d/backup'));
         }
 
         $this->assertSame([], $this->runs);

@@ -168,13 +168,7 @@ class FtpAccountController extends Controller
     {
         $user = $this->projectOr404($username);
 
-        /** @var ?FtpAccount */
-        $ftpAccount = $user->ftpAccounts()->getQuery()->where('user', $ftpUser)->first();
-        if (! $ftpAccount) {
-            abort(new JsonResponse([
-                'message' => 'FTP account not found',
-            ], 404));
-        }
+        $ftpAccount = $this->ftpAccountOr404($user, $ftpUser);
 
         /**
          * @var array{
@@ -231,17 +225,24 @@ class FtpAccountController extends Controller
     {
         $user = $this->projectOr404($username);
 
-        /** @var ?FtpAccount */
-        $ftpAccount = $user->ftpAccounts()->getQuery()->where('user', $ftpUser)->first();
-        if (! $ftpAccount) {
-            abort(new JsonResponse([
-                'message' => 'FTP account not found',
-            ], 404));
-        }
+        $ftpAccount = $this->ftpAccountOr404($user, $ftpUser);
 
         $user->project()->ftp()->delete($ftpAccount->user);
         $ftpAccount->delete();
 
         return new FtpAccountResource($ftpAccount);
+    }
+
+    private function ftpAccountOr404(User $user, string $ftpUser): FtpAccount
+    {
+        $ftpAccount = $user->findFtpAccount($ftpUser);
+        if ($ftpAccount === null) {
+            abort(new JsonResponse([
+                'message' => "FTP account '{$ftpUser}' not found. An account is addressed as <user>@<domain>, "
+                    .'or by <user> alone while only one of the project\'s accounts has it.',
+            ], 404));
+        }
+
+        return $ftpAccount;
     }
 }

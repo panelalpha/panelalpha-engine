@@ -14,7 +14,7 @@ class WpConfigGetCommand extends WordPressCommand
 
     protected function perform(WordPress $wordpress): mixed
     {
-        return $wordpress->config()->get(
+        return $wordpress->config()->getMasked(
             (string) $this->argument('constant'),
             (string) $this->option('type'),
         );

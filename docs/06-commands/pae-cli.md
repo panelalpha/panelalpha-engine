@@ -252,7 +252,7 @@ A WP-CLI flag it does not name itself goes after `--`, or the engine's own comma
 | `pae wordpress:core:status {project}` | Whether WordPress is installed, and the `state` when it is not. Also `core:check-update`, `core:update {version}`, `core:install {url} {title} {admin_user} {admin_email} {admin_password}` (`--skip-email`) and `core:download` (`--locale=`, `--wp-version=`; traditional PHP hosting only, never over an existing WordPress). |
 | `pae wordpress:cache:flush {project}` | Flushes the object cache and the page caches of the known caching plugins. |
 | `pae wordpress:maintenance:get {project}` / `maintenance:set {project} {1\|0}` | Reads or switches maintenance mode. |
-| `pae wordpress:config:list {project}` | Lists `wp-config.php` entries. Also `config:get`, `config:set`, `config:delete` (`--type=constant`, `variable` or `all`) and `config:create {dbname} {dbuser}`. |
+| `pae wordpress:config:list {project}` | Lists `wp-config.php` entries; `DB_PASSWORD` and every `*_KEY` and `*_SALT` read as masked. Also `config:get`, `config:set`, `config:delete` (`--type=constant`, `variable` or `all`) and `config:create {dbname} {dbuser}`. |
 | `pae wordpress:option:list {project}` | Lists options. Also `option:get {option}` and `option:set {option} {value}`. |
 | `pae wordpress:auto-update:get {project}` / `auto-update:set {project} {core} {plugins} {themes}` | Reads or sets automatic updates: core `off`, `on` or `minor`; plugins and themes `off` or `on`. |
 | `pae wordpress:language:set {project} {language}` | Sets the site language, for example `pl_PL`. |

@@ -15,7 +15,7 @@ use OpenApi\Attributes as OA;
         ),
         new OA\Property(
             property: 'tables_data_diff',
-            description: 'Source tables whose row checksum differs from the target.',
+            description: 'Source tables whose row checksum differs from the target. Between WordPress sites this includes every table holding the site\'s address, which a push rewrites to the target\'s.',
             type: 'array',
             items: new OA\Items(ref: '#/components/schemas/PushTableDiff'),
         ),

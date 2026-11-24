@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'MARKDOWN'
     Replace domain PHP directives (PHP hosting projects only)
 
-    PHP hosting projects only: a dind app runs PHP from its own image and reads neither the domain file nor php.ini, so a dind project answers 422. Set the directive in the image instead.
+    PHP hosting projects only: a dind app runs PHP from its own image and reads neither the domain file nor php.ini, so a dind project answers 422. Set the directive in the image instead. Each setting is written to the document root's .user.ini as given; the engine does not check the directive name, and PHP ignores, without an error, a name it does not know and one it takes only from php.ini, so read the value back with `ini_get()` on the site.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]

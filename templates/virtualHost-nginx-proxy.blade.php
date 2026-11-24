@@ -36,6 +36,10 @@ server {
 @if (!empty($cookie_isolation_server))
     {!! $cookie_isolation_server !!}
 @endif
+    # The per-domain PHP settings the engine writes into the document root.
+    location ~ /\.user\.ini$ {
+        return 404;
+    }
     location / {
         @if(!empty($suspended))
             error_page 503 /account-suspended.html;
@@ -169,6 +173,9 @@ server {
 @if (!empty($cookie_isolation_server))
         {!! $cookie_isolation_server !!}
 @endif
+        location ~ /\.user\.ini$ {
+            return 404;
+        }
         location / {
             @if(!empty($suspended))
                 error_page 503 /account-suspended.html;

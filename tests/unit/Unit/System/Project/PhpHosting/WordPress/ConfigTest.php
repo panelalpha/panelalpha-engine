@@ -3,12 +3,15 @@
 namespace Tests\Unit\System\Project\PhpHosting\WordPress;
 
 use App\Models\Domain;
+use App\Models\MysqlDatabase;
+use App\Models\MysqlUser;
 use App\Models\User;
 use App\System\Project;
 use App\System\Project\FileManager;
 use App\System\Project\PhpHosting\WordPress\Config;
 use App\System\Project\PhpHosting\WordPress\Exception as WordPressException;
 use App\System\Project\PhpHosting\WordPress\WpCli;
+use Illuminate\Database\Eloquent\Collection;
 use Mockery;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\TestNetwork;
@@ -54,6 +57,53 @@ class ConfigTest extends TestCase
             ],
             $body
         );
+    }
+
+    public function test_list_masked_leaves_out_the_database_password_and_the_keys_and_salts(): void
+    {
+        $sequence = [];
+        $config = $this->configWithFakeRunner($sequence, results: [[
+            'exit_code' => 0,
+            'stdout' => json_encode([
+                ['name' => 'DB_NAME', 'value' => 'alice_wp', 'type' => 'constant'],
+                ['name' => 'DB_PASSWORD', 'value' => 'hunter2-secret', 'type' => 'constant'],
+                ['name' => 'AUTH_KEY', 'value' => 'k1', 'type' => 'constant'],
+                ['name' => 'NONCE_SALT', 'value' => 's1', 'type' => 'constant'],
+                ['name' => 'WP_DEBUG', 'value' => false, 'type' => 'constant'],
+            ]),
+            'stderr' => '',
+        ]]);
+
+        $this->assertSame([
+            ['name' => 'DB_NAME', 'value' => 'alice_wp', 'type' => 'constant'],
+            ['name' => 'DB_PASSWORD', 'value' => null, 'type' => 'constant', 'masked' => true],
+            ['name' => 'AUTH_KEY', 'value' => null, 'type' => 'constant', 'masked' => true],
+            ['name' => 'NONCE_SALT', 'value' => null, 'type' => 'constant', 'masked' => true],
+            ['name' => 'WP_DEBUG', 'value' => false, 'type' => 'constant'],
+        ], $config->listMasked());
+    }
+
+    public function test_get_masked_reads_a_secret_as_no_value_and_any_other_entry_as_it_is(): void
+    {
+        $sequence = [];
+        $config = $this->configWithFakeRunner($sequence, results: [
+            ['exit_code' => 0, 'stdout' => "\"hunter2-secret\"\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "\"alice_wp\"\n", 'stderr' => ''],
+        ]);
+
+        $this->assertSame(['constant' => 'DB_PASSWORD', 'value' => null, 'masked' => true], $config->getMasked('DB_PASSWORD'));
+        $this->assertSame(['constant' => 'DB_NAME', 'value' => 'alice_wp'], $config->getMasked('DB_NAME'));
+    }
+
+    public function test_get_masked_of_an_undefined_secret_fails_as_get_does(): void
+    {
+        $sequence = [];
+        $config = $this->configWithFakeRunner($sequence, results: [
+            ['exit_code' => 1, 'stdout' => '', 'stderr' => "Error: The constant 'LOGGED_IN_KEY' is not defined in the 'wp-config.php' file.\n"],
+        ]);
+
+        $this->expectException(WordPressException::class);
+        $config->getMasked('LOGGED_IN_KEY');
     }
 
     public function test_list_all_keeps_variables(): void
@@ -157,6 +207,24 @@ class ConfigTest extends TestCase
             ['config', 'set', 'custom_var', '', '--type=variable', '--path=/home/alice/example.test/public_html'],
             $sequence[0]
         );
+    }
+
+    public function test_create_names_the_projects_database_and_user_as_the_mysql_routes_stored_them(): void
+    {
+        $sequence = [];
+        $config = $this->configWithFakeRunner(
+            $sequence,
+            databases: [new MysqlDatabase(['database' => 'alice_blog'])],
+            mysqlUsers: [new MysqlUser(['user' => 'alice_blogu'])],
+        );
+
+        $config->create(['dbname' => 'blog', 'dbuser' => 'blogu', 'dbhost' => 'db.test']);
+        $config->create(['dbname' => 'alice_blog', 'dbuser' => 'alice_blogu', 'dbhost' => 'db.test']);
+        $config->create(['dbname' => 'shop', 'dbuser' => 'shopu', 'dbhost' => 'db.test']);
+
+        $this->assertSame(['--dbname=alice_blog', '--dbuser=alice_blogu'], array_slice($sequence[0], 2, 2));
+        $this->assertSame(['--dbname=alice_blog', '--dbuser=alice_blogu'], array_slice($sequence[1], 2, 2));
+        $this->assertSame(['--dbname=shop', '--dbuser=shopu'], array_slice($sequence[2], 2, 2));
     }
 
     public function test_create_passes_the_given_credentials_and_flags(): void
@@ -384,15 +452,22 @@ class ConfigTest extends TestCase
      * @param  list<list<string>>  $sequence
      * @param  array<string, string>  $modes  path => mode set on it
      * @param  list<array{exit_code: int, stdout: string, stderr: string}>  $results
+     * @param  list<MysqlDatabase>  $databases
+     * @param  list<MysqlUser>  $mysqlUsers
      */
     private function configWithFakeRunner(
         array &$sequence,
         array $results = [['exit_code' => 0, 'stdout' => '', 'stderr' => '']],
         ?string $path = null,
         array &$modes = [],
+        array $databases = [],
+        array $mysqlUsers = [],
     ): Config {
         $user = Mockery::mock(User::class)->makePartial();
         $user->username = 'alice';
+        $user->setDetails(['mysql_prefix' => 'alice_']);
+        $user->setRelation('mysqlDatabases', new Collection($databases));
+        $user->setRelation('mysqlUsers', new Collection($mysqlUsers));
         $project = Mockery::mock(Project::class);
         $project->shouldReceive('homeDirPath')->andReturn('/home/alice');
         $project->shouldReceive('resolvePath')

@@ -7,7 +7,9 @@ use Symfony\Component\Process\Process;
 
 /**
  * The mu-plugin's users:delete always hands wp_delete_user() a reassignment,
- * the caller's or the first administrator, and refuses when there is nobody.
+ * the caller's or the first administrator, and refuses when there is nobody or
+ * the user is the last administrator; users:add takes only a role the site has,
+ * and install runs only on a site not installed yet.
  */
 class WordPressAppScriptTest extends TestCase
 {
@@ -22,6 +24,7 @@ class WordPressAppScriptTest extends TestCase
         copy($this->pluginSource(), $this->tmp.'/wp-content/mu-plugins/panelalpha-app.php');
         file_put_contents($this->tmp.'/wp-load.php', self::WP_LOAD);
         file_put_contents($this->tmp.'/wp-admin/includes/user.php', self::USER_INCLUDES);
+        file_put_contents($this->tmp.'/wp-admin/includes/upgrade.php', self::UPGRADE_INCLUDES);
     }
 
     protected function tearDown(): void
@@ -78,22 +81,120 @@ class WordPressAppScriptTest extends TestCase
         $this->assertFileDoesNotExist($this->tmp.'/deleted.json');
     }
 
+    public function test_the_last_administrator_is_not_deleted_even_with_a_reassign_target(): void
+    {
+        $this->state(admins: [1], users: [1, 7]);
+
+        $process = $this->runScript('users:delete', '1', '7');
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString("last administrator", $process->getErrorOutput());
+        $this->assertFileDoesNotExist($this->tmp.'/deleted.json');
+    }
+
+    public function test_a_capability_spelled_administrator_in_another_case_is_no_administrator(): void
+    {
+        $this->state(admins: [1], users: [1, 7], caseVariants: [7]);
+
+        $process = $this->runScript('users:delete', '1');
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString("last administrator", $process->getErrorOutput());
+        $this->assertFileDoesNotExist($this->tmp.'/deleted.json');
+    }
+
+    public function test_a_new_user_with_a_role_the_site_lacks_is_refused_before_it_is_created(): void
+    {
+        $this->state(admins: [1], users: [1]);
+
+        foreach (['superadmin', 'Administrator'] as $role) {
+            $process = $this->runScript('users:add', 'x', 'x@example.test', 'secret-pass', $role);
+
+            $this->assertSame(1, $process->getExitCode(), $role);
+            $this->assertStringContainsString("no role '{$role}'", $process->getErrorOutput());
+        }
+        $this->assertFileDoesNotExist($this->tmp.'/created.json');
+    }
+
+    public function test_a_new_user_gets_a_role_the_site_has(): void
+    {
+        $this->state(admins: [1], users: [1]);
+
+        $process = $this->runScript('users:add', 'x', 'x@example.test', 'secret-pass', 'editor');
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame(['x', 'editor'], json_decode((string) file_get_contents($this->tmp.'/created.json'), true));
+    }
+
+    public function test_an_installed_site_refuses_another_install(): void
+    {
+        $this->state(admins: [1], users: [1]);
+
+        $process = $this->runScript('install', 'https://shop.example.test', 'Shop', 'admin2', 'a@example.test', 'secret-pass');
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString('already installed', $process->getErrorOutput());
+        $this->assertFileDoesNotExist($this->tmp.'/installed.json');
+    }
+
+    public function test_a_site_not_installed_yet_is_installed(): void
+    {
+        $this->state(admins: [], users: [], installed: false);
+
+        $process = $this->runScript('install', 'https://shop.example.test', 'Shop', 'admin', 'a@example.test', 'secret-pass');
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame(['Shop', 'admin'], json_decode((string) file_get_contents($this->tmp.'/installed.json'), true));
+    }
+
     private const WP_LOAD = <<<'PHP'
         <?php
         define('ABSPATH', __DIR__.'/');
         $GLOBALS['pa_state'] = json_decode((string) file_get_contents(__DIR__.'/state.json'), true) ?: [];
-        function is_blog_installed(): bool { return true; }
+        function is_blog_installed(): bool { return $GLOBALS['pa_state']['installed'] ?? true; }
+        function is_wp_error($thing): bool { return false; }
+        function pa_user(int $id): object
+        {
+            $caps = $GLOBALS['pa_state']['caps'][$id] ?? [];
+            return (object) ['ID' => $id, 'roles' => array_values(array_intersect($caps, array_keys(wp_roles()->roles)))];
+        }
         function get_users(array $args = []): array
         {
-            if (($args['role'] ?? '') !== 'administrator') {
-                return [];
+            $users = [];
+            foreach ($GLOBALS['pa_state']['users'] ?? [] as $id) {
+                $matches = array_filter($GLOBALS['pa_state']['caps'][$id] ?? [], fn ($cap) => strcasecmp($cap, $args['role'] ?? '') === 0);
+                if ($matches !== [] && ! in_array($id, $args['exclude'] ?? [], true)) {
+                    $users[] = pa_user($id);
+                }
             }
-            return array_values(array_diff($GLOBALS['pa_state']['admins'] ?? [], $args['exclude'] ?? []));
+            return $users;
         }
         function get_user_by(string $field, int $value)
         {
-            return in_array($value, $GLOBALS['pa_state']['users'] ?? [], true) ? (object) ['ID' => $value] : false;
+            return in_array($value, $GLOBALS['pa_state']['users'] ?? [], true) ? pa_user($value) : false;
         }
+        function wp_roles(): object
+        {
+            return new class {
+                public array $roles = ['administrator' => [], 'editor' => [], 'subscriber' => []];
+                public function is_role(string $role): bool { return isset($this->roles[$role]); }
+            };
+        }
+        function wp_create_user(string $login, string $password, string $email): int
+        {
+            $GLOBALS['pa_created'] = $login;
+            return 9;
+        }
+        class WP_User
+        {
+            public function __construct(public int $ID) {}
+            public function set_role(string $role): void
+            {
+                file_put_contents(__DIR__.'/created.json', json_encode([$GLOBALS['pa_created'], $role]));
+            }
+        }
+        function update_option(string $name, $value): bool { return true; }
+        function wp_slash($value) { return $value; }
         PHP;
 
     private const USER_INCLUDES = <<<'PHP'
@@ -105,13 +206,27 @@ class WordPressAppScriptTest extends TestCase
         }
         PHP;
 
+    private const UPGRADE_INCLUDES = <<<'PHP'
+        <?php
+        function wp_install(string $title, string $user, string $email, bool $public, string $deprecated = '', string $password = ''): array
+        {
+            file_put_contents(dirname(__DIR__, 2).'/installed.json', json_encode([$title, $user]));
+            return [];
+        }
+        PHP;
+
     /**
      * @param  list<int>  $admins
      * @param  list<int>  $users
+     * @param  list<int>  $caseVariants  users whose capability key is "Administrator", which is no role
      */
-    private function state(array $admins, array $users): void
+    private function state(array $admins, array $users, array $caseVariants = [], bool $installed = true): void
     {
-        file_put_contents($this->tmp.'/state.json', json_encode(['admins' => $admins, 'users' => $users]));
+        $caps = [];
+        foreach ($users as $id) {
+            $caps[$id] = [in_array($id, $admins, true) ? 'administrator' : (in_array($id, $caseVariants, true) ? 'Administrator' : 'subscriber')];
+        }
+        file_put_contents($this->tmp.'/state.json', json_encode(['users' => $users, 'caps' => $caps, 'installed' => $installed]));
     }
 
     /** @return array{int, int|null} */

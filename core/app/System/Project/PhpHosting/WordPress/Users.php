@@ -100,6 +100,7 @@ final class Users
             $args[] = '--user_email='.$fields['email'];
         }
         if (array_key_exists('role', $fields) && is_string($fields['role']) && $fields['role'] !== '') {
+            $this->assertRoleExists($fields['role']);
             $args[] = '--role='.$fields['role'];
         }
         if (array_key_exists('display_name', $fields) && is_string($fields['display_name']) && $fields['display_name'] !== '') {
@@ -124,7 +125,7 @@ final class Users
      */
     public function delete(string $user, ?string $reassign = null): array
     {
-        $this->assertExists($user);
+        $this->assertNotLastAdministrator($this->assertExists($user));
         $args = ['user', 'delete', WpCli::positional($user), '--yes'];
         if (is_string($reassign) && $reassign !== '') {
             $args[] = '--reassign='.$reassign;
@@ -152,12 +153,37 @@ final class Users
 
     /**
      * WP-CLI's `user update` and `user delete` only warn about a login or ID no user has, and answer 0.
+     *
+     * @return string the user's ID
      */
-    private function assertExists(string $user): void
+    private function assertExists(string $user): string
     {
         $result = $this->cli->run(['user', 'get', WpCli::positional($user), '--field=ID']);
         if ($result['exit_code'] !== 0) {
             throw new Exception($this->cli->failureMessage($result), 404);
+        }
+
+        return trim($result['stdout']);
+    }
+
+    /** WP-CLI's `user update` only warns about a role the site does not have, answers 0 and leaves the user with none. */
+    private function assertRoleExists(string $role): void
+    {
+        $result = $this->cli->run(['role', 'exists', WpCli::positional($role)]);
+        if ($result['exit_code'] !== 0) {
+            throw new Exception($this->cli->failureMessage($result), 422);
+        }
+    }
+
+    /** A site without an administrator locks its owner out of wp-admin. */
+    private function assertNotLastAdministrator(string $id): void
+    {
+        $administrators = array_values(array_filter(
+            $this->list('administrator', 'ID,roles'),
+            static fn (array $row): bool => in_array('administrator', array_map('trim', explode(',', (string) ($row['roles'] ?? ''))), true),
+        ));
+        if (count($administrators) === 1 && (string) ($administrators[0]['ID'] ?? '') === $id) {
+            throw new Exception("User {$id} is the site's last administrator. Make another user an administrator first.", 409);
         }
     }
 

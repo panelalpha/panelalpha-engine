@@ -7,8 +7,8 @@ use App\Models\MysqlDatabase;
 use App\Models\MysqlUser;
 use App\Models\User;
 use App\System;
-use App\System\Services\Mysql;
 use App\System\Project\Dind\AppDatabase;
+use App\System\Services\Mysql;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\RecordingMysql;
 use Tests\TestCase;
@@ -29,7 +29,7 @@ class MysqlAccountStatementsHttpTest extends TestCase
         config(['app.key' => 'base64:'.base64_encode(str_repeat('k', 32))]);
         $this->withoutMiddleware(Authenticate::class);
         $this->shop = $this->makeUser('shop', ['mysql_prefix' => 'shop_']);
-        $this->mysql = new RecordingMysql();
+        $this->mysql = new RecordingMysql;
         $mysql = $this->mysql;
         $this->app->instance(System::class, new class($mysql) extends System
         {
@@ -161,6 +161,22 @@ class MysqlAccountStatementsHttpTest extends TestCase
         $this->assertSame([
             ['updatePrivileges', 'shop_one', 'shop_main', 'ALL PRIVILEGES'],
             ['revokeIfExists', 'shop_one', 'shop_main'],
+        ], $this->mysql->recorded());
+    }
+
+    public function test_the_grant_a_read_answers_is_accepted_back_whatever_its_spacing_and_case(): void
+    {
+        $this->shop->mysqlUsers()->create(['user' => 'shop_one']);
+        $this->shop->mysqlDatabases()->create(['database' => 'shop_main']);
+        $this->mysql->grants = ['shop_one' => ['shop_main' => 'SELECT, INSERT']];
+
+        $read = $this->getJson('/api/projects/shop/mysql/privileges/one/main')->json('data');
+        $this->putJson('/api/projects/shop/mysql/privileges/one/main', ['privileges' => $read])->assertOk();
+        $this->putJson('/api/projects/shop/mysql/privileges/one/main', ['privileges' => ' select ,lock  tables,'])->assertOk();
+
+        $this->assertSame([
+            ['updatePrivileges', 'shop_one', 'shop_main', 'SELECT,INSERT'],
+            ['updatePrivileges', 'shop_one', 'shop_main', 'SELECT,LOCK TABLES'],
         ], $this->mysql->recorded());
     }
 

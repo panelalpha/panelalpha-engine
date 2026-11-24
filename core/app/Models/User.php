@@ -706,6 +706,22 @@ class User extends Authenticatable
         return $this->withMysqlPrefix($name);
     }
 
+    /** One of the project's MySQL databases as stored, named with or without the prefix; any other name as given. */
+    public function storedMysqlDatabase(string $name): string
+    {
+        $qualified = $this->qualifyMysqlDatabase($name);
+
+        return $this->mysqlDatabases->contains('database', $qualified) ? $qualified : $name;
+    }
+
+    /** One of the project's MySQL users as stored, named with or without the prefix; any other name as given. */
+    public function storedMysqlUser(string $name): string
+    {
+        $qualified = $this->qualifyMysqlUser($name);
+
+        return $this->mysqlUsers->contains('user', $qualified) ? $qualified : $name;
+    }
+
     private function withMysqlPrefix(string $name): string
     {
         return self::withPrefix($this->getMysqlPrefix(), $name);
@@ -798,6 +814,22 @@ class User extends Authenticatable
     public function ftpAccounts(): HasMany
     {
         return $this->hasMany(FtpAccount::class);
+    }
+
+    /** An FTP account by its stored `<user>@<domain>`, or by the `<user>` a create took while only one account has it. */
+    public function findFtpAccount(string $name): ?FtpAccount
+    {
+        /** @var ?FtpAccount $exact */
+        $exact = $this->ftpAccounts()->getQuery()->where('user', $name)->first();
+        if ($exact !== null || str_contains($name, '@')) {
+            return $exact;
+        }
+
+        /** @var Collection<int, FtpAccount> $accounts */
+        $accounts = $this->ftpAccounts()->get();
+        $named = $accounts->filter(fn (FtpAccount $account): bool => Str::before($account->user, '@') === $name);
+
+        return $named->count() === 1 ? $named->first() : null;
     }
 
     public function sftpAccounts(): HasMany
