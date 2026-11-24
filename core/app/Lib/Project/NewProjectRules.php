@@ -9,6 +9,7 @@ use App\Lib\Host\ProjectMemory;
 use App\Rules\AccountMemoryLimit;
 use App\Rules\DomainName;
 use App\Rules\EnvVarKeysNotReserved;
+use App\Rules\EnvVarValues;
 use App\Rules\GitAccessToken;
 use App\Rules\GitRepositoryUrl;
 use App\Rules\ProjectName;
@@ -237,7 +238,7 @@ final class NewProjectRules
     public static function envVarRules(): array
     {
         return [
-            'env_vars' => ['array', 'nullable', 'max:200', new EnvVarKeysNotReserved],
+            'env_vars' => ['array', 'nullable', 'max:200', new EnvVarKeysNotReserved, new EnvVarValues],
             'env_vars.*' => 'string|nullable|max:8192',
         ];
     }

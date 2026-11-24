@@ -144,8 +144,8 @@ Work in an account's home, run as that account once its uid and gid are checked 
 | `account.unzipInto` | `AccountFileManager::unzipInto` | command | the account | `sh -c 'cd -P -- "$2" \|\| exit 1; LC_ALL=C.UTF-8 unzip -o "$1"; status=$?; [ "$status" -eq 1 ] && exit 0; exit "$status"' sh '/home/.panelalpha-unzip-stage/ab12/m …` |
 | `account.write` | `AccountFiles::write` | command | the account | `sh -c 'set -eu\ntmp=$(mktemp -- "$1.panelalpha-XXXXXXXXXX")\ntrap '"'"'rm -f -- "$tmp"'"'"' EXIT\ncat > "$tmp"\nchmod -- "$2" "$tmp"\nmv -fT -- "$tmp" "$1"' sh '/hom …` |
 | `account.writeCopy` | `AccountFileManager::writeCopy` | command | the account | `sh -c 'dir=$(dirname -- "$2"); mkdir -p -- "$dir" 2>/dev/null; [ -w "$2" ] \|\| { [ -d "$dir" ] && [ -w "$dir" ]; } \|\| exit 6; cat -- "$1" > "$2" && chmod 644 -- …` |
-| `account.zip` | `AccountFileManager::zip` | command | the account | `zip -r /home/u/my.zip '/home/u/my dir'` |
-| `account.zipFrom` | `AccountFileManager::zipFrom` | command | the account | `env '--chdir=/home/u/sub dir' zip -r /home/u/my.zip 'my dir'` |
+| `account.zip` | `AccountFileManager::zip` | command | the account | `zip -y -r /home/u/my.zip '/home/u/my dir'` |
+| `account.zipFrom` | `AccountFileManager::zipFrom` | command | the account | `env '--chdir=/home/u/sub dir' zip -y -r /home/u/my.zip 'my dir'` |
 
 ## `account-docker` (24)
 

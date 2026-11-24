@@ -640,8 +640,60 @@ abstract class WorkTree
     private function readCommits(?int $limit, ?string $branch): array
     {
         $this->requireRepository();
+        $limit ??= 50;
+        $revision = $this->revisionToLog($branch);
 
-        $output = trim($this->git(self::logArgs($limit ?? 50, $this->revisionToLog($branch))));
+        $commits = $this->loggedCommits($limit, $revision);
+        if (count($commits) < $limit && $this->deepenedFor($limit - count($commits), $revision)) {
+            return $this->loggedCommits($limit, $revision);
+        }
+
+        return $commits;
+    }
+
+    /**
+     * The checkout is a depth-1 clone, so its log ends at the tip: the history the listing asks for is fetched first.
+     * Best-effort: a remote that cannot be reached lists what the checkout has.
+     */
+    private function deepenedFor(int $missing, ?string $revision): bool
+    {
+        $siteGit = $this->user()->getSiteGit($this->pathKey);
+        $deployManaged = $this->isDeployManaged();
+        if (($siteGit === null && ! $deployManaged) || ! $this->isShallowRepository()) {
+            return false;
+        }
+        $token = $siteGit['token'] ?? ($deployManaged ? $this->user()->getGitToken() : null);
+        $branch = self::remoteBranchOf($revision ?? $this->currentBranchName());
+        if ($branch === '') {
+            return false;
+        }
+
+        try {
+            $this->gitOverNetwork(['-c', 'fetch.recurseSubmodules=false', 'fetch', '--deepen='.$missing, 'origin',
+                '+refs/heads/'.$branch.':refs/remotes/origin/'.$branch], $token);
+
+            return true;
+        } catch (GitException $e) {
+            Log::warning('git_commits: could not deepen the shallow checkout to list its history', [
+                'branch' => $branch,
+                'error' => GitUrl::sanitize($e->getMessage()),
+            ]);
+
+            return false;
+        }
+    }
+
+    private static function remoteBranchOf(string $revision): string
+    {
+        return str_starts_with($revision, 'origin/') ? substr($revision, strlen('origin/')) : $revision;
+    }
+
+    /**
+     * @return list<array{hash: string, short_hash: string, subject: string, author: string, date: string}>
+     */
+    private function loggedCommits(int $limit, ?string $revision): array
+    {
+        $output = trim($this->git(self::logArgs($limit, $revision)));
         if ($output === '') {
             return [];
         }

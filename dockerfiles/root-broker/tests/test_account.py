@@ -331,6 +331,19 @@ class WalkAsTheAccountTest(support.Serving):
         result = self.pa_root('account.unzipInto', U, G, staged, self.directory('unzip-stage', 'ab/unpacked'))
         self.assertEqual(result.returncode, 9, result.stderr)
 
+    @unittest.skipUnless(shutil.which('zip'), 'needs zip')
+    def test_a_zip_keeps_a_link_out_of_the_home_as_a_link_not_its_target(self):
+        outside = self.make('exchange', 'secret.txt', b'not the projects')
+        folder = self.directory('homes', 'u/z')
+        os.symlink(outside, os.path.join(folder, 'link'))
+        archive = self.path('homes', 'u', 'z.zip')
+        result = self.pa_root('account.zip', U, G, archive, folder, '', '')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(archive) as packed:
+            member = next(m for m in packed.infolist() if m.filename.endswith('/link'))
+            self.assertEqual(packed.read(member), outside.encode())
+            self.assertTrue(stat.S_ISLNK(member.external_attr >> 16))
+
     def staged_zip(self, members, system, root='archive-stage'):
         staged = self.path(root, 'ab', 'archive.zip')
         os.makedirs(os.path.dirname(staged))

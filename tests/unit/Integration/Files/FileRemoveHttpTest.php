@@ -151,6 +151,17 @@ class FileRemoveHttpTest extends TestCase
             ->assertJsonValidationErrors('recursive');
     }
 
+    /** The home itself is root's: the account cannot unlink what sits directly in it. */
+    public function test_an_entry_the_account_may_not_unlink_is_the_not_writable_422_mkdir_gives(): void
+    {
+        $this->system->rmDenied = true;
+
+        $this->deleteJson('/api/projects/alice/files/remove?path=dir&recursive=1')
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.code', 'not_writable')
+            ->assertJsonPath('message', "/ is not a folder the project's account can write to: choose a folder inside the project.");
+    }
+
     public function test_the_tool_forwards_recursive(): void
     {
         $response = (new FileDeleteTool())->handle(new Request([
@@ -193,6 +204,9 @@ class FileRemoveHttpTest extends TestCase
             /** @var array<string, string> path => what the account sees there, where the engine sees nothing */
             public array $accountSees = [];
 
+            /** rm answers as it does for an entry in a folder the account cannot write to */
+            public bool $rmDenied = false;
+
             public function __construct(private string $root)
             {
             }
@@ -216,7 +230,9 @@ class FileRemoveHttpTest extends TestCase
                 if ($seen !== null && in_array(BrokerScripts::entryType(), $argv, true)) {
                     $argv = ['echo', $seen];
                 } elseif (($argv[0] ?? '') === 'rm') {
-                    $argv = ['true'];
+                    $argv = $this->rmDenied
+                        ? ['sh', '-c', 'echo "rm: cannot remove \'$0\': Permission denied" >&2; exit 1', (string) end($argv)]
+                        : ['true'];
                 }
                 $process = new Process($argv);
                 $process->run();

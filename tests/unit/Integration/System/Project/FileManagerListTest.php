@@ -114,17 +114,22 @@ class FileManagerListTest extends TestCase
         $this->assertSame('missing', $entries['dangling']['target_type']);
     }
 
-    public function test_a_link_out_of_the_home_is_listed_but_not_followed(): void
+    public function test_a_link_out_of_the_home_is_listed_but_not_followed_and_says_nothing_of_its_target(): void
     {
         $outside = $this->homeDir . '.outside';
         mkdir($outside);
         file_put_contents($outside . '/theirs.txt', 'x');
         symlink($outside, $this->homeDir . '/escape');
+        symlink('../' . basename($outside) . '/theirs.txt', $this->homeDir . '/climbs-out');
+        symlink('/etc/os-release', $this->homeDir . '/system-file');
 
         $entries = $this->byName($this->files()->list('/')['entries']);
 
-        $this->assertSame('link', $entries['escape']['type']);
-        $this->assertSame('dir', $entries['escape']['target_type']);
+        foreach (['escape', 'climbs-out', 'system-file'] as $name) {
+            $this->assertSame('link', $entries[$name]['type'], $name);
+            $this->assertNull($entries[$name]['target'], $name);
+            $this->assertNull($entries[$name]['target_type'], $name);
+        }
 
         try {
             $this->files()->list('escape');

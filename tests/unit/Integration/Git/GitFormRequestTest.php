@@ -19,7 +19,7 @@ class GitFormRequestTest extends TestCase
     private function fails(array $payload, string $requestClass): bool
     {
         /** @var FormRequest $request */
-        $request = new $requestClass();
+        $request = new $requestClass;
         $validator = Validator::make($payload, $request->rules());
         if (method_exists($request, 'withValidator')) {
             $request->withValidator($validator);
@@ -40,7 +40,7 @@ class GitFormRequestTest extends TestCase
     /** engine#848: no upper bound let `git log -n 1000000` build the whole history in core's memory. */
     public function test_the_commits_limit_has_an_upper_bound(): void
     {
-        $request = new \App\Http\Requests\Git\GitCommitsRequest();
+        $request = new GitCommitsRequest;
 
         $this->assertFalse($this->fails(['limit' => 1000], $request::class));
         $this->assertTrue($this->fails(['limit' => 1001], $request::class));
@@ -101,6 +101,24 @@ class GitFormRequestTest extends TestCase
             $this->assertFalse($this->fails([...$base, $field => 'feature/x'], $class), $class);
         }
         $this->assertFalse($this->fails(['ref' => 'HEAD'], GitRevertRequest::class));
+    }
+
+    public function test_connect_refuses_a_repository_url_with_credentials_in_it(): void
+    {
+        foreach (['https://user:secret@github.com/o/r', 'https://ghp_token@github.com/o/r'] as $url) {
+            $this->assertTrue($this->fails(['repo_url' => $url, 'branch' => 'main'], GitConnectRequest::class), $url);
+        }
+        $this->assertFalse($this->fails(['repo_url' => 'https://github.com/o/r', 'branch' => 'main'], GitConnectRequest::class));
+        $this->assertFalse($this->fails(['repo_url' => 'git@github.com:o/r.git', 'branch' => 'main'], GitConnectRequest::class));
+    }
+
+    public function test_connect_and_branch_change_refuse_a_branch_with_shell_metacharacters(): void
+    {
+        $connect = ['repo_url' => 'https://github.com/o/r'];
+
+        $this->assertTrue($this->fails([...$connect, 'branch' => 'main;id'], GitConnectRequest::class));
+        $this->assertTrue($this->fails(['branch' => 'main$(id)'], GitChangeBranchRequest::class));
+        $this->assertFalse($this->fails(['branch' => 'release/1.2'], GitChangeBranchRequest::class));
     }
 
     public function test_fetch_query_string_true_passes(): void

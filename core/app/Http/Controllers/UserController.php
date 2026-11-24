@@ -40,6 +40,7 @@ use App\Lib\Project\ProjectNameCheck;
 use App\Lib\Project\ProjectRebuild;
 use App\Models\User;
 use App\OpenApi\ApiDefinitions;
+use App\Rules\EnvVarValues;
 use App\System;
 use App\System\Project\Dind;
 use App\System\Project\Dind\CpuLimitDeferred;
@@ -644,7 +645,7 @@ class UserController extends Controller
 
         /** @var array{env_vars?: array<string, string>, zip_path?: string} $params */
         $params = $request->validate([
-            'env_vars' => 'array|nullable|max:200',
+            'env_vars' => ['array', 'nullable', 'max:200', new EnvVarValues],
             'env_vars.*' => 'string|nullable|max:8192',
             'zip_path' => 'string|nullable|max:4096',
             'stages' => 'array|nullable',
@@ -819,7 +820,7 @@ class UserController extends Controller
         /** @var array{zip_path: string, env_vars?: array<string, string>} $params */
         $params = $request->validate([
             'zip_path' => 'string|required|max:4096',
-            'env_vars' => 'array|nullable|max:200',
+            'env_vars' => ['array', 'nullable', 'max:200', new EnvVarValues],
             'env_vars.*' => 'string|nullable|max:8192',
             'stages' => 'array|nullable',
             'recipe' => 'string|nullable|max:64',

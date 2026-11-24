@@ -89,6 +89,22 @@ class ProjectGitSingleBranchCloneTest extends TestCase
         $this->git($this->checkout, ['fetch', 'origin']);
     }
 
+    public function test_commits_list_the_history_the_depth_one_clone_did_not_bring(): void
+    {
+        $this->git($this->author, ['checkout', 'main']);
+        foreach (['two', 'three', 'four'] as $content) {
+            $this->commit('index.php', $content . "\n");
+        }
+        $this->git($this->author, ['push', 'origin', 'main']);
+        (new Process(['rm', '-rf', $this->checkout]))->run();
+        $this->git($this->root, ['clone', '--depth=1', '--branch', 'main', 'file://' . $this->origin, $this->checkout]);
+        $this->assertSame("1\n", $this->git($this->checkout, ['rev-list', '--count', 'HEAD']));
+
+        $this->assertCount(2, $this->makeGit()->commits(2));
+        $this->assertCount(4, $this->makeGit()->commits(50));
+        $this->assertCount(4, $this->makeGit()->commits(50, 'main'));
+    }
+
     private function makeGit(string $branch = 'main'): TestableProjectGit
     {
         $model = new ModelsUser();

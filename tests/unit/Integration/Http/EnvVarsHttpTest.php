@@ -150,6 +150,21 @@ class EnvVarsHttpTest extends TestCase
             ->assertJsonPath('problems.0.code', 'env_vars_invalid_key');
     }
 
+    public function test_a_value_with_a_nul_byte_is_refused_and_nothing_is_stored(): void
+    {
+        $user = $this->dindUser();
+
+        $this->putJson("/api/projects/{$user->username}/env-vars", [
+            'env_vars' => ['X' => "a\0b"],
+            'apply' => 'none',
+        ])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'env_vars.X')
+            ->assertJsonPath('problems.0.code', 'env_vars_nul_byte');
+
+        $this->assertArrayNotHasKey('X', $user->refresh()->getEnvVars());
+    }
+
     public function test_an_unknown_apply_value_is_refused(): void
     {
         $user = $this->dindUser();

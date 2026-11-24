@@ -19,7 +19,7 @@ class GitConnectCommand extends Command
                             {--token= : Personal access token}
                             {--repair : Reconnect using stored site_git configuration}';
 
-    protected $description = 'Connect a directory to a git remote';
+    protected $description = 'Connect a directory to a git remote; a first fetch that fails still connects and is printed as a warning';
 
     public function handle(): int
     {
@@ -57,7 +57,23 @@ class GitConnectCommand extends Command
             $params['token'] = (string) $token;
         }
 
-        return $this->runGit(GitConnectRequest::class, $params,
-            fn (User $user, array $valid) => app(GitActions::class)->connectRemote($user, $valid));
+        $syncError = null;
+        $exitCode = $this->runGit(GitConnectRequest::class, $params, function (User $user, array $valid) use (&$syncError): array {
+            $status = app(GitActions::class)->connectRemote($user, $valid);
+            $syncError = $status['sync_error'] ?? null;
+
+            return $status;
+        });
+        $this->warnAboutSyncError($syncError);
+
+        return $exitCode;
+    }
+
+    /** On stderr, so the JSON on stdout still pipes. */
+    private function warnAboutSyncError(mixed $syncError): void
+    {
+        if (is_string($syncError) && $syncError !== '') {
+            $this->output->getErrorStyle()->warning($syncError);
+        }
     }
 }

@@ -8,6 +8,7 @@ use App\Lib\Deploy\Source\ArchiveSafety;
 use App\Lib\Deploy\Source\ArchiveUnpackedSize;
 use App\Lib\Deploy\Source\UploadedArchive;
 use App\Lib\Http\OutboundUrl;
+use App\System\Filesystem as EngineFilesystem;
 use App\System\Privileged;
 use App\System\Privileged\AccountFileManager;
 use App\System\Privileged\Exchange;
@@ -376,6 +377,7 @@ class FileManager
     {
         [$name, $type, $size, $mtime, $mode, $uid, $gid, $target, $targetType] = $fields;
         $isLink = $type === 'l';
+        $showsTarget = $isLink && $this->linkStaysInHome($absolutePath, $target);
 
         return [
             'name' => $name,
@@ -386,10 +388,19 @@ class FileManager
             'mode' => str_pad($mode, 4, '0', STR_PAD_LEFT),
             'uid' => (int) $uid,
             'gid' => (int) $gid,
-            'target' => $isLink ? $target : null,
-            'target_type' => $isLink ? $this->linkTargetType($targetType) : null,
+            'target' => $showsTarget ? $target : null,
+            'target_type' => $showsTarget ? $this->linkTargetType($targetType) : null,
             'has_subdirectories' => null,
         ];
+    }
+
+    /** By name alone: where a link outside the home points, and what is there, is not the project's to read. */
+    private function linkStaysInHome(string $linkPath, string $target): bool
+    {
+        $home = EngineFilesystem::lexicalPath($this->homeDirPath());
+        $resolved = EngineFilesystem::lexicalPath(str_starts_with($target, '/') ? $target : dirname($linkPath).'/'.$target);
+
+        return $resolved === $home || str_starts_with($resolved, $home.'/');
     }
 
     private function entryTypeFromFind(string $type): string
@@ -727,7 +738,22 @@ class FileManager
         $this->assertInsideHome([], [$path]);
         $this->assertRemovable($path, $recursive);
 
-        $this->assertSucceeded($this->runAsAccount($this->commands()->removeEntry($path, $recursive)));
+        $process = $this->runAsAccount($this->commands()->removeEntry($path, $recursive));
+        $unwritable = self::folderRmCouldNotUnlinkFrom($process->getErrorOutput());
+        if (! $process->isSuccessful() && $unwritable !== null) {
+            throw $this->unwritableFolder($unwritable);
+        }
+        $this->assertSucceeded($process);
+    }
+
+    /** The folder of the first entry rm was denied, as `rm: cannot remove '<path>': Permission denied` names it. */
+    private static function folderRmCouldNotUnlinkFrom(string $stderr): ?string
+    {
+        if (preg_match("/cannot remove '(.+?)': Permission denied/", $stderr, $m) !== 1) {
+            return null;
+        }
+
+        return dirname($m[1]);
     }
 
     /** rm -f is silent about a missing path, and answers a bare "Is a directory" without -r. */

@@ -8,7 +8,7 @@ namespace App\System\Project\Git;
  */
 final class Ref
 {
-    /** Refuses, among others, control characters, spaces and any of `~^:?*[\` anywhere in the name. */
+    /** Refuses, among others, control characters, spaces, any of `~^:?*[\` and the shell metacharacters ; & | $ ` < > ' ". */
     public static function isValidName(string $name): bool
     {
         if ($name === '' || $name === '@') {
@@ -20,7 +20,7 @@ final class Ref
         if (str_contains($name, '..') || str_contains($name, '@{')) {
             return false;
         }
-        if (preg_match('/[\x00-\x20~^:?*\[\\\\]/', $name) === 1) {
+        if (preg_match('/[\x00-\x20\x7f~^:?*\[\\\\;&|$`<>\'"]/', $name) === 1) {
             return false;
         }
         if (str_ends_with($name, '.') || str_ends_with($name, '.lock')) {

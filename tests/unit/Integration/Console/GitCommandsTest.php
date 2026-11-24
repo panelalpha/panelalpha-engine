@@ -12,6 +12,7 @@ use App\Lib\Deploy\DeployLog\DeployFinishLine;
 use App\Lib\Deploy\DeployLog\DeployHistory;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Findings\Finding;
+use App\Lib\Git\GitActions;
 use App\Lib\Http\OutboundUrl;
 use App\Lib\Project\ProjectRebuild;
 use App\Lib\Task\TaskTrigger;
@@ -474,6 +475,21 @@ class GitCommandsTest extends DeployHookTestCase
         $details = $user->fresh()->getDetails();
         $this->assertSame('dev', $details['git_branch']);
         $this->assertSame('ghp_x', $details['git_token']);
+    }
+
+    public function test_connect_whose_first_fetch_failed_prints_the_sync_error_as_a_warning(): void
+    {
+        $this->user('main');
+        $actions = $this->createStub(GitActions::class);
+        $actions->method('connectRemote')->willReturn(['connected' => true, 'sync_error' => 'Connected, but fetching main failed.']);
+        $this->app->instance(GitActions::class, $actions);
+
+        [$exit, $output] = $this->runCommand('git:connect', [
+            'username' => 'alice', '--repo-url' => self::REPO, '--branch' => 'main', '--raw' => true,
+        ]);
+
+        $this->assertSame(0, $exit);
+        $this->assertStringContainsString('[WARNING] Connected, but fetching main failed.', $output);
     }
 
     public function test_connect_to_a_different_origin_is_refused(): void

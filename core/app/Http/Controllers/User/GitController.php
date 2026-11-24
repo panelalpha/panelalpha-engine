@@ -139,7 +139,9 @@ class GitController extends Controller
             .'of the main domain on FPM/LiteSpeed. Query `branch` filters the log; `limit` caps how many commits are returned. '
             .'A branch the checkout has not fetched is fetched once for the listing, so every branch another call lists can be listed here '
             .'before it is deployed; a branch the remote does not have is refused 422 with `problems[{field: git, code: git_branch_not_found}]`, '
-            .'and one that could not be fetched 422 `git_branch_not_fetched`. Neither answer carries git\'s own error.',
+            .'and one that could not be fetched 422 `git_branch_not_fetched`. Neither answer carries git\'s own error. '
+            .'A deploy clones at depth 1, so a listing that reaches the end of that shallow history first fetches the '
+            .'commits before it, up to `limit`; when the remote cannot be reached it lists what the checkout has.',
         summary: 'List git commits',
         security: [['bearerAuth' => []]],
         tags: ['Git'],
@@ -173,10 +175,14 @@ class GitController extends Controller
             .'not clone from scratch. An SSH `repo_url` (`git@host:owner/repo.git`) needs the project\'s '
             .'deploy key (POST /projects/{username}/git/deploy-key) added to the repository first. A `repo_url` '
             .'whose host resolves to an internal address, or does not resolve at all, is refused 422 with '
-            .'`problems[{field: repo_url, code: host_refused}]`; anything that is not a URL (`file://`, `ext::`) fails validation first. The remote is read '
+            .'`problems[{field: repo_url, code: host_refused}]`; anything that is not a URL (`file://`, `ext::`), and a URL with a user '
+            .'or password in it, fails validation first: send the credential as `token`, which is never written to .git/config. The remote is read '
             .'before anything changes: a repository these credentials cannot read, and a branch it does not have, are refused 422 '
             .'with `problems[].code` `git_repository_not_found`, `git_token_refused`, `git_repository_unreachable` or '
-            .'`git_branch_not_found`, and the checkout and the stored connection stay as they were.',
+            .'`git_branch_not_found`, and the checkout and the stored connection stay as they were. When the remote was read but '
+            .'the first fetch into a new checkout then fails, as for an empty repository, the directory is still connected '
+            .'(a first push can fill it) and the answer carries `sync_error`: why, and that the work tree has none of the '
+            .'repository\'s files until a pull.',
         summary: 'Connect a directory to a git remote',
         security: [['bearerAuth' => []]],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
@@ -194,7 +200,18 @@ class GitController extends Controller
         parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
         responses: [
             new OA\Response(response: 200, description: 'Connected', content: new OA\JsonContent(
-                properties: [new OA\Property(property: 'data', type: 'object')],
+                properties: [new OA\Property(property: 'data', type: 'object', properties: [
+                    new OA\Property(property: 'path', type: 'string'),
+                    new OA\Property(property: 'managed_by', type: 'string', enum: ['deploy', 'site_git']),
+                    new OA\Property(property: 'connected', type: 'boolean'),
+                    new OA\Property(property: 'remote_url', type: 'string', nullable: true),
+                    new OA\Property(property: 'branch', type: 'string', nullable: true),
+                    new OA\Property(property: 'dirty', type: 'boolean'),
+                    new OA\Property(property: 'tracking', type: 'string', nullable: true),
+                    new OA\Property(property: 'commits_ahead', type: 'integer', nullable: true),
+                    new OA\Property(property: 'commits_behind', type: 'integer', nullable: true),
+                    new OA\Property(property: 'sync_error', description: 'Present only when the first fetch into a new checkout failed: the work tree is still empty.', type: 'string'),
+                ])],
             )),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
@@ -367,8 +384,8 @@ class GitController extends Controller
         path: '/projects/{username}/git/push',
         description: 'Push local git changes. Optional `path` defaults to `project` on DinD and '
             .'the document root of the main domain on FPM/LiteSpeed. If the working tree is dirty this tool will commit all '
-            .'changes itself, then push. Returns 422 `Pull first.` when behind the remote, or when '
-            .'managed_by is `deploy`. A push the repository turns down is a 422 with `problems[].code` '
+            .'changes itself, then push. Returns 422 `Pull first.` when behind the remote, and 422 `Git is managed by '
+            .'deploy.` when managed_by is `deploy`; both carry `problems[].code` `git_invalid`. A push the repository turns down is a 422 with `problems[].code` '
             .'`git_push_rejected` (the branch moved on, or a protected branch or a server hook declined it) or '
             .'`git_push_unauthorized` (no token, or a token or deploy key that may not write). Nothing is pushed, '
             .'HEAD goes back to where it was, and what the push committed is uncommitted again; the files are not touched.',

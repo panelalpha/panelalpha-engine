@@ -58,5 +58,11 @@ class GitConnectRequest extends FormRequest
     public function withValidator(Validator $validator): void
     {
         $this->checkGitRefName($validator, 'branch');
+        $validator->after(static function (Validator $validator): void {
+            $repoUrl = $validator->getData()['repo_url'] ?? null;
+            if (is_string($repoUrl) && GitRepoInput::embedsCredentials($repoUrl)) {
+                $validator->errors()->add('repo_url', GitRepoInput::EMBEDDED_CREDENTIALS);
+            }
+        });
     }
 }

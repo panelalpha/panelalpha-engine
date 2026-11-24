@@ -25,4 +25,18 @@ class GitRefTest extends TestCase
         $this->assertFalse(GitRef::isValidName('.hidden'));
         $this->assertFalse(GitRef::isValidName('foo.lock'));
     }
+
+    public function test_rejects_shell_metacharacters_git_itself_would_take(): void
+    {
+        foreach (['main;id', 'a&b', 'a|b', 'a$b', 'a`id`', 'a<b', 'a>b', "a'b", 'a"b', "a\x7fb"] as $name) {
+            $this->assertFalse(GitRef::isValidName($name), $name);
+        }
+    }
+
+    public function test_still_accepts_punctuation_branch_names_carry(): void
+    {
+        foreach (['release/1.2', 'fix-#12', 'user+topic', 'feat_x', 'a,b', 'v1(beta)', 'a=b', 'a%b'] as $name) {
+            $this->assertTrue(GitRef::isValidName($name), $name);
+        }
+    }
 }

@@ -10,6 +10,9 @@ final class GitRepoInput
 {
     public const MAX_LENGTH = 2048;
 
+    public const EMBEDDED_CREDENTIALS = 'A repository URL must not embed credentials. Send the token separately instead: '
+        .'the engine injects it at clone time and never writes it to .git/config.';
+
     /** The clone protocols this engine speaks over a URL. SSH only with a project's deploy key ({@see sshProblem()}). */
     public const SCHEMES = ['http', 'https'];
 
@@ -87,6 +90,17 @@ final class GitRepoInput
         }
 
         return 'https://'.ltrim($raw, '/');
+    }
+
+    /** An HTTP(S) URL with a user or password in it; an SSH remote's user is its login, not a credential. */
+    public static function embedsCredentials(string $raw): bool
+    {
+        if (self::isSsh($raw)) {
+            return false;
+        }
+        $parts = parse_url(self::normalise($raw));
+
+        return is_array($parts) && (isset($parts['user']) || isset($parts['pass']));
     }
 
     public static function isSsh(string $raw): bool
@@ -233,10 +247,7 @@ final class GitRepoInput
         }
 
         if (isset($parts['user']) || isset($parts['pass'])) {
-            return self::problemOf($field, 'embedded_credentials',
-                'A repository URL must not embed credentials. Send the token separately instead: '
-                .'the engine injects it at clone time and never writes it to .git/config.',
-                GitUrl::sanitize($url));
+            return self::problemOf($field, 'embedded_credentials', self::EMBEDDED_CREDENTIALS, GitUrl::sanitize($url));
         }
 
         return self::pathProblem($field, $value, $parts) ?? self::tokenProblem($field, $url, $scheme, $forToken);

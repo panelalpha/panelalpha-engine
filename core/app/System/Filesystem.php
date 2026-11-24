@@ -150,7 +150,7 @@ class Filesystem
     }
 
     /** $path with `.`, `..` and repeated slashes resolved by name alone, nothing on disk followed. */
-    private static function lexicalPath(string $path): string
+    public static function lexicalPath(string $path): string
     {
         $parts = [];
         foreach (explode('/', $path) as $part) {

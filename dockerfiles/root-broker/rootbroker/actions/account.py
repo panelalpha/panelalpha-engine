@@ -128,7 +128,7 @@ def git_directory(account, directory):
 
 
 def zip_command(zip_path, entry, level, from_date):
-    return ['zip', '-r' + level, *(['--from-date', from_date] if from_date else []), zip_path, entry]
+    return ['zip', '-y', '-r' + level, *(['--from-date', from_date] if from_date else []), zip_path, entry]
 
 
 def resolve(pin):

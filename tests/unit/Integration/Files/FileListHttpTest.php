@@ -90,7 +90,8 @@ class FileListHttpTest extends TestCase
         $this->assertSame('note.txt', $names['link']['target']);
         $this->assertSame('file', $names['link']['target_type']);
         $this->assertSame('link', $names['bob']['type']);
-        $this->assertSame('dir', $names['bob']['target_type']);
+        $this->assertNull($names['bob']['target']);
+        $this->assertNull($names['bob']['target_type']);
     }
 
     public function test_it_omits_dot_entries_when_show_hidden_is_false(): void
