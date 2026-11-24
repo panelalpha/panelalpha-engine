@@ -234,9 +234,9 @@ final class PlatformCommand
         return in_array($stage, $this->stages, true);
     }
 
-    /** `optional: true` has to survive being joined into one shell line. */
+    /** `optional: true` has to survive being joined into one shell line, and tolerate only this command's failure. */
     public function tolerantRun(string $run): string
     {
-        return $this->optional ? '{ '.$run.'; } || true' : $run;
+        return $this->optional ? '{ { '.$run.'; } || true; }' : $run;
     }
 }

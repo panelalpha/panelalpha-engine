@@ -36,6 +36,9 @@ fi
 mkdir -p "${APPDATA}" "${SECRETS}"
 chmod 700 "${DATA_HOME}" "${SECRETS}"
 
+# .env.example turns on the mock integration and sets a placeholder database path, and .env reaches the app.
+printf '# Homarr runs from the published image; settings are in docker-compose.yml.\n' > ~/project/.env
+
 # ---------------------------------------------------------------------------
 # The encryption key
 # ---------------------------------------------------------------------------

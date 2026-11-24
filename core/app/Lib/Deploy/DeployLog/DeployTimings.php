@@ -24,6 +24,10 @@ final class DeployTimings
     /** Log level for raw subprocess output, which is not a milestone. */
     private const LEVEL_DIM = 'dim';
 
+    /** BuildKit's own work in a build that names its steps, none of which it answers from the layer cache. */
+    private const UNCACHEABLE_NAMED_STEP = '/^(?:building with |docker-image:\/\/|exporting |writing image|naming to |unpacking |load(?:ing)? '
+        .'|transferring |resolve |resolving |importing |sending tarball)/';
+
     /**
      * Lines the pipeline already writes that split the recorded stages, too coarse to act on: `running` alone covers detection,
      * base images, the build and the app boot.
@@ -260,7 +264,8 @@ final class DeployTimings
 
     /**
      * Build layers, slowest first, each with its largest `#N DONE` (children report too) or `#N CACHED`; `[internal]` steps are
-     * dropped. Only a positioned Dockerfile instruction other than `FROM` is `cacheable`, as BuildKit never caches the rest.
+     * dropped. Only a positioned Dockerfile instruction other than `FROM` is `cacheable`, as BuildKit never caches the rest;
+     * a build with no positions at all (Railpack's) counts the steps it names, less BuildKit's own bookkeeping.
      *
      * @param  list<string>  $lines  log message lines, in order
      * @return list<array{step: string, command: string, seconds: float, cached: bool, cacheable: bool}>
@@ -271,6 +276,8 @@ final class DeployTimings
         $seconds = [];
         $cached = [];
         $cacheable = [];
+        $named = [];
+        $positioned = false;
 
         foreach ($lines as $line) {
             $line = trim((string) $line);
@@ -280,8 +287,13 @@ final class DeployTimings
                 }
                 $commands[$m[1]] = trim($m[3]);
                 $cacheable[$m[1]] = self::isCacheableLayer($m[2], $commands[$m[1]]);
+                $positioned = $positioned || self::isPositioned($m[2]);
+                unset($named[$m[1]]);
             } elseif (preg_match('/#(\d+)\s+([a-z][^\n]*)$/', $line, $m) === 1) {
-                $commands[$m[1]] ??= trim($m[2]);
+                if (! isset($commands[$m[1]])) {
+                    $commands[$m[1]] = trim($m[2]);
+                    $named[$m[1]] = true;
+                }
             } elseif (preg_match('/#(\d+)\s+DONE\s+([\d.]+)s/', $line, $m) === 1) {
                 $seconds[$m[1]] = max($seconds[$m[1]] ?? 0.0, (float) $m[2]);
             } elseif (preg_match('/#(\d+)\s+CACHED/', $line, $m) === 1) {
@@ -289,6 +301,11 @@ final class DeployTimings
             }
         }
 
+        if (! $positioned) {
+            foreach (array_keys($named) as $n) {
+                $cacheable[$n] = self::isCacheableNamedStep($commands[$n]);
+            }
+        }
         $steps = self::stepRows($commands, $seconds, $cached, $cacheable);
 
         usort($steps, static fn (array $a, array $b): int => $b['seconds'] <=> $a['seconds']);
@@ -302,8 +319,21 @@ final class DeployTimings
      */
     private static function isCacheableLayer(string $descriptor, string $command): bool
     {
-        return preg_match('#(^|\s)\d+/\d+$#', trim($descriptor)) === 1
-            && preg_match('/^FROM\s/i', $command) !== 1;
+        return self::isPositioned($descriptor) && preg_match('/^FROM\s/i', $command) !== 1;
+    }
+
+    private static function isPositioned(string $descriptor): bool
+    {
+        return preg_match('#(^|\s)\d+/\d+$#', trim($descriptor)) === 1;
+    }
+
+    /**
+     * Whether a step a build with no Dockerfile positions names by itself (Railpack's `npm install`, `copy /app`) is a layer
+     * BuildKit can answer from its cache, rather than resolving a base image, loading the context or exporting the result.
+     */
+    private static function isCacheableNamedStep(string $command): bool
+    {
+        return preg_match(self::UNCACHEABLE_NAMED_STEP, $command) !== 1;
     }
 
     /**

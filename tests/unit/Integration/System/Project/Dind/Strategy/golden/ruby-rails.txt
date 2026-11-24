@@ -10,7 +10,7 @@
         "output_directory": null,
         "package_manager": null,
         "install_command": "bundle install --jobs 4 --retry 3",
-        "build_command": "{ SECRET_KEY_BASE_DUMMY=1 bundle exec rails assets:precompile; } || true",
+        "build_command": "{ { SECRET_KEY_BASE_DUMMY=1 bundle exec rails assets:precompile; } || true; }",
         "start_command": "bundle exec rails server -b 0.0.0.0 -p 3000",
         "env": {
             "RAILS_ENV": "production",

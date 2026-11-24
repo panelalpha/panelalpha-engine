@@ -253,7 +253,7 @@ class PlatformValuesApplyTest extends TestCase
                 'install' => 'python -m venv .venv && .venv/bin/pip install -r requirements.txt',
             ],
             'install_command' => 'python -m venv .venv && .venv/bin/pip install -r requirements.txt',
-            'build_command' => '{ make assets; } || true',
+            'build_command' => '{ { make assets; } || true; }',
             'start_command' => 'python app.py',
         ], $this->outcome('resolvedCommandProject'));
     }

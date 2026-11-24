@@ -59,6 +59,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'build-arg-unset',
             'base-image-unauthorized',
             'base-image-rebuild-failed',
+            'base-image-not-found',
             'base-image-unavailable',
             'package-archive-gone',
             'native-build-headers-download-failed',

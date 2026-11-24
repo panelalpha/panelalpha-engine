@@ -38,5 +38,9 @@ commands:
   # a build script (phpMyAdmin's webpack, among others).
   - id: post-autoload-dump
     stage: build
+    when:
+      contains:
+        path: composer.json
+        pattern: '"post-autoload-dump"'
     run: 'composer run-script --no-interaction post-autoload-dump'
     optional: true

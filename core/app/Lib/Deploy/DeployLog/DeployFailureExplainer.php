@@ -240,6 +240,29 @@ class DeployFailureExplainer
      */
     private static function baseImageFailure(string $output): ?string
     {
+        $failure = self::baseImageCause($output);
+
+        return $failure === null ? null : self::baseImageMessage(...$failure);
+    }
+
+    /** A public image its registry says does not exist: no cache or prewarm brings it back, only another `FROM`. */
+    private static function missingPublicBaseImage(string $output): ?string
+    {
+        $failure = self::baseImageCause($output);
+        if ($failure === null || $failure[0] !== 'missing' || ($failure[1] !== '' && BuiltImage::isOurs($failure[1]))) {
+            return null;
+        }
+
+        return self::baseImageMessage(...$failure);
+    }
+
+    /**
+     * The most telling cause among the registry errors in $output, with the image it names.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private static function baseImageCause(string $output): ?array
+    {
         $found = [];
         foreach (preg_split('/\R/', $output) ?: [] as $line) {
             if (preg_match(self::REGISTRY_ERROR, $line) !== 1) {
@@ -251,19 +274,14 @@ class DeployFailureExplainer
             }
             $cause = self::registryErrorCause($line);
             if (($found[$cause] ?? '') === '') {
-                $found[$cause] = preg_replace('#^docker\.io/(?:library/)?#', '', $ref);
+                $found[$cause] = (string) preg_replace('#^docker\.io/(?:library/)?#', '', $ref);
             }
-        }
-        if ($found === []) {
-            return null;
         }
 
         foreach (['missing', 'missing-or-private', 'private', 'unreachable', 'unknown'] as $cause) {
-            if (! array_key_exists($cause, $found)) {
-                continue;
+            if (array_key_exists($cause, $found)) {
+                return [$cause, $found[$cause]];
             }
-
-            return self::baseImageMessage($cause, $found[$cause]);
         }
 
         return null;
@@ -1006,6 +1024,11 @@ class DeployFailureExplainer
             'base-image-rebuild-failed' => [
                 '/The base image (\S+) is not on this server; rebuilding it failed\.\s*([\s\S]+)/',
                 static fn (array $m): string => self::rebuiltBaseImage($m[1], $m[2]),
+            ],
+
+            'base-image-not-found' => [
+                self::REGISTRY_ERROR,
+                static fn (array $m, string $output = ''): ?string => self::missingPublicBaseImage($output),
             ],
 
             'base-image-unavailable' => [

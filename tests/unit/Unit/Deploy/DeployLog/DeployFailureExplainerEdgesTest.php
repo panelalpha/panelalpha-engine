@@ -14,7 +14,7 @@ class DeployFailureExplainerEdgesTest extends TestCase
             . "#4 naming to ghcr.io/acme/:v1 done\n";
 
         $this->assertSame([
-            'rule' => 'base-image-unavailable',
+            'rule' => 'base-image-not-found',
             'message' => 'The base image ghcr.io/acme/:v1 could not be downloaded: its registry says it does not exist. '
                 . 'That tag or repository was never published or has been removed, so the project has to name one that exists.',
         ], DeployFailureExplainer::match($output));
@@ -25,7 +25,7 @@ class DeployFailureExplainerEdgesTest extends TestCase
         $match = DeployFailureExplainer::match('failed to solve: failed to resolve reference "MyApp:latest": not found');
 
         $this->assertNotNull($match);
-        $this->assertSame('base-image-unavailable', $match['rule']);
+        $this->assertSame('base-image-not-found', $match['rule']);
         $this->assertStringNotContainsString('address of a registry', $match['message']);
     }
 

@@ -770,7 +770,7 @@ class DeploymentWorkflowTest extends TestCase
             $workflow->rebuildFromSource($this->silentDeployLogger(), null);
             $this->fail('Expected ProblemException');
         } catch (ProblemException $e) {
-            $this->assertSame('base-image-unavailable', $e->problems[0]['code']);
+            $this->assertSame('base-image-not-found', $e->problems[0]['code']);
             $this->assertStringContainsString('could not be downloaded', $e->getMessage());
         }
     }

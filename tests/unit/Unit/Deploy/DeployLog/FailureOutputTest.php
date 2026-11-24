@@ -46,6 +46,27 @@ class FailureOutputTest extends TestCase
      * ntfy's Makefile asks git for a version in a build context with no .git,
      * and those `fatal:` lines led the headline twelve lines above the reason.
      */
+    /** typehero: the build error is prefixed with turbo's task name, and turbo's telemetry banner prints after it. */
+    public function test_a_turborepo_task_error_leads_not_the_telemetry_banner(): void
+    {
+        $output = <<<'OUT'
+        web:build: Error: No GITHUB_ID has been provided.
+        web:build: Error: Failed to collect page data for /api/auth/[...nextauth]
+        web:build:  ELIFECYCLE  Command failed with exit code 1.
+        Attention:
+        Turborepo now collects completely anonymous telemetry regarding usage.
+        This information is used to shape the Turborepo roadmap and prioritize features.
+        You can learn more, including how to opt-out if you'd not like to participate in this anonymous program, by visiting the following URL:
+        https://turborepo.com/docs/telemetry
+        web:build: ERROR: command finished with error: command (/app/apps/web) /tmp/corepack-bin/pnpm run build exited (1)
+        OUT;
+
+        $region = FailureOutput::select($output);
+
+        $this->assertStringStartsWith('web:build: Error: No GITHUB_ID has been provided.', $region);
+        $this->assertStringNotContainsString('telemetry', $region);
+    }
+
     public function test_a_go_toolchain_refusal_leads_not_gits_missing_repository(): void
     {
         $output = <<<'OUT'
@@ -135,12 +156,12 @@ class FailureOutputTest extends TestCase
     public function test_an_unrecognised_failure_keeps_the_window_of_the_last_attempt(): void
     {
         $output = implode("\n", array_map(static fn (int $i): string => "harmless line {$i}", range(1, 200)))
-            . "\nthe thing that actually broke\nand its detail";
+            ."\nthe thing that actually broke\nand its detail";
 
         $selected = FailureOutput::select($output);
 
         $this->assertStringContainsString('the thing that actually broke', $selected);
-        $this->assertStringNotContainsString('harmless line 1 ', $selected . ' ', 'an earlier stage is not the failure');
+        $this->assertStringNotContainsString('harmless line 1 ', $selected.' ', 'an earlier stage is not the failure');
         $this->assertStringNotContainsString('harmless line 100', $selected, 'an earlier stage is not the failure');
     }
 
@@ -605,35 +626,35 @@ OUT;
     public function test_apts_own_error_lines_lead_a_failed_package_install(): void
     {
         $stdout = "#8 3.263 Get:9 http://deb.debian.org/debian bullseye/main amd64 libncurses5 amd64 6.2+20201114-2+deb11u2 [96.8 kB]\n"
-            . "#8 3.264 Get:10 http://deb.debian.org/debian bullseye/main amd64 pandoc-data all 2.9.2.1-1+deb11u1 [377 kB]\n"
-            . "#8 3.278 Get:11 http://deb.debian.org/debian bullseye/main amd64 pandoc amd64 2.9.2.1-1+deb11u1 [18.5 MB]\n"
-            . "#8 3.445 Fetched 19.5 MB in 0s (81.8 MB/s)\n"
-            . "#8 3.445 E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/o/openssl/openssl_1.1.1w-0%2bdeb11u8_amd64.deb  404  Not Found [IP: " . TestNetwork::public(132) . " 80]\n"
-            . "#8 3.445 E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/c/ca-certificates/ca-certificates_20250419%7edeb12u1%7edeb11u1_all.deb  404  Not Found [IP: " . TestNetwork::public(132) . " 80]\n"
-            . "#8 3.445 E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/g/glibc/libc-l10n_2.31-13%2bdeb11u14_all.deb  404  Not Found [IP: " . TestNetwork::public(132) . " 80]\n"
-            . "#8 3.445 E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/g/glibc/locales_2.31-13%2bdeb11u14_all.deb  404  Not Found [IP: " . TestNetwork::public(132) . " 80]\n"
-            . "#8 3.445 E: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?\n"
-            . "#8 ERROR: process \"/bin/sh -c apt-get update -y &&     apt-get install -y libstdc++6 openssl libncurses5 locales ca-certificates pandoc     && apt-get clean && rm -f /var/lib/apt/lists/*_*\" did not complete successfully: exit code: 100\n";
+            ."#8 3.264 Get:10 http://deb.debian.org/debian bullseye/main amd64 pandoc-data all 2.9.2.1-1+deb11u1 [377 kB]\n"
+            ."#8 3.278 Get:11 http://deb.debian.org/debian bullseye/main amd64 pandoc amd64 2.9.2.1-1+deb11u1 [18.5 MB]\n"
+            ."#8 3.445 Fetched 19.5 MB in 0s (81.8 MB/s)\n"
+            .'#8 3.445 E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/o/openssl/openssl_1.1.1w-0%2bdeb11u8_amd64.deb  404  Not Found [IP: '.TestNetwork::public(132)." 80]\n"
+            .'#8 3.445 E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/c/ca-certificates/ca-certificates_20250419%7edeb12u1%7edeb11u1_all.deb  404  Not Found [IP: '.TestNetwork::public(132)." 80]\n"
+            .'#8 3.445 E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/g/glibc/libc-l10n_2.31-13%2bdeb11u14_all.deb  404  Not Found [IP: '.TestNetwork::public(132)." 80]\n"
+            .'#8 3.445 E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/g/glibc/locales_2.31-13%2bdeb11u14_all.deb  404  Not Found [IP: '.TestNetwork::public(132)." 80]\n"
+            ."#8 3.445 E: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?\n"
+            ."#8 ERROR: process \"/bin/sh -c apt-get update -y &&     apt-get install -y libstdc++6 openssl libncurses5 locales ca-certificates pandoc     && apt-get clean && rm -f /var/lib/apt/lists/*_*\" did not complete successfully: exit code: 100\n";
         $stderr = " Image project-app Building \n"
-            . "Dockerfile:77\n"
-            . "\n"
-            . "--------------------\n"
-            . "\n"
-            . "  76 |     \n"
-            . "\n"
-            . "  77 | >>> RUN apt-get update -y && \\\n"
-            . "\n"
-            . "  78 | >>>     apt-get install -y libstdc++6 openssl libncurses5 locales ca-certificates pandoc \\\n"
-            . "\n"
-            . "  79 | >>>     && apt-get clean && rm -f /var/lib/apt/lists/*_*\n"
-            . "\n"
-            . "  80 |     \n"
-            . "\n"
-            . "--------------------\n"
-            . "\n"
-            . "failed to solve: process \"/bin/sh -c apt-get update -y &&     apt-get install -y libstdc++6 openssl libncurses5 locales ca-certificates pandoc     && apt-get clean && rm -f /var/lib/apt/lists/*_*\" did not complete successfully: exit code: 100\n"
-            . "\n";
-        $raw = FailureOutput::failedBuildStep($stdout) . "\n" . $stderr;
+            ."Dockerfile:77\n"
+            ."\n"
+            ."--------------------\n"
+            ."\n"
+            ."  76 |     \n"
+            ."\n"
+            ."  77 | >>> RUN apt-get update -y && \\\n"
+            ."\n"
+            ."  78 | >>>     apt-get install -y libstdc++6 openssl libncurses5 locales ca-certificates pandoc \\\n"
+            ."\n"
+            ."  79 | >>>     && apt-get clean && rm -f /var/lib/apt/lists/*_*\n"
+            ."\n"
+            ."  80 |     \n"
+            ."\n"
+            ."--------------------\n"
+            ."\n"
+            ."failed to solve: process \"/bin/sh -c apt-get update -y &&     apt-get install -y libstdc++6 openssl libncurses5 locales ca-certificates pandoc     && apt-get clean && rm -f /var/lib/apt/lists/*_*\" did not complete successfully: exit code: 100\n"
+            ."\n";
+        $raw = FailureOutput::failedBuildStep($stdout)."\n".$stderr;
 
         $region = FailureOutput::select($raw);
 
@@ -644,7 +665,7 @@ OUT;
     public function test_a_bare_apt_error_leads(): void
     {
         $this->assertStringStartsWith(
-            "E: Unable to locate package libfoo-dev",
+            'E: Unable to locate package libfoo-dev',
             FailureOutput::select("Reading package lists...\nE: Unable to locate package libfoo-dev\nexit code: 100")
         );
     }
@@ -860,10 +881,10 @@ NPMUSAGE;
     #[DataProvider('stepCauses')]
     public function test_the_failed_steps_own_cause_leads_over_its_exit_code(string $app, string $rule, string $line): void
     {
-        $dir = dirname(__DIR__, 3) . '/fixtures/failure-output/';
+        $dir = dirname(__DIR__, 3).'/fixtures/failure-output/';
         // As AppLauncher::failureOutput() hands it over: the step, then stderr.
-        $raw = FailureOutput::failedBuildStep((string) file_get_contents($dir . $app . '.stdout'))
-            . "\n" . file_get_contents($dir . $app . '.stderr');
+        $raw = FailureOutput::failedBuildStep((string) file_get_contents($dir.$app.'.stdout'))
+            ."\n".file_get_contents($dir.$app.'.stderr');
 
         $region = FailureOutput::select($raw);
 
@@ -874,8 +895,8 @@ NPMUSAGE;
     public function test_a_step_whose_output_names_nothing_keeps_the_error_line_region(): void
     {
         $output = "#7 1.2 doing things\n#7 1.3 still doing things\n"
-            . "#7 ERROR: process \"/bin/sh -c make\" did not complete successfully: exit code: 2\n"
-            . "failed to solve: process \"/bin/sh -c make\" did not complete successfully: exit code: 2";
+            ."#7 ERROR: process \"/bin/sh -c make\" did not complete successfully: exit code: 2\n"
+            .'failed to solve: process "/bin/sh -c make" did not complete successfully: exit code: 2';
 
         $region = FailureOutput::select($output);
 

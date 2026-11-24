@@ -137,7 +137,7 @@ class DeployTimingsTest extends TestCase
             ['ts' => 1128, 'msg' => '#8 DONE 77.5s'],
             ['ts' => 1128, 'msg' => '#14 [app 7/11] RUN composer install --no-dev --no-interaction'],
             ['ts' => 1137, 'msg' => '#14 DONE 8.4s'],
-            ['ts' => 1168, 'msg' => 'Health check: http://' . TestNetwork::LOOPBACK . ':8000/ answered HTTP 200 (0.65s)'],
+            ['ts' => 1168, 'msg' => 'Health check: http://'.TestNetwork::LOOPBACK.':8000/ answered HTTP 200 (0.65s)'],
             ['ts' => 1168, 'msg' => 'Deploy finished successfully'],
         ];
     }
@@ -420,6 +420,47 @@ class DeployTimingsTest extends TestCase
             ['#1' => false, '#5' => false, '#6' => true, '#7' => true, '#8' => false, '#9' => false],
             $cacheable
         );
+    }
+
+    /**
+     * A Railpack build, as its deploy log records it: BuildKit names each step instead of giving it a Dockerfile position.
+     *
+     * @return list<array{ts: int, msg: string}>
+     */
+    private function railpackRebuildLog(): array
+    {
+        $lines = [
+            '#0 building with "default" instance using docker driver',
+            '#3 load build definition from railpack-plan-tmp.json',
+            '#3 DONE 0.0s',
+            '#5 docker-image://ghcr.io/railwayapp/railpack-builder:mise-2026.10.14',
+            '#5 DONE 0.1s',
+            '#4 loading .',
+            '#4 DONE 0.2s',
+            '#10 install mise packages: node',
+            '#10 CACHED',
+            '#14 copy package.json',
+            '#14 CACHED',
+            '#18 npm install',
+            '#18 CACHED',
+            '#20 copy / /app',
+            '#20 DONE 0.3s',
+            '#24 merge $packages:apt:runtime, $packages:mise, $build, $build',
+            '#24 CACHED',
+            '#25 exporting to image',
+            '#25 DONE 16.6s',
+        ];
+
+        return array_map(static fn (string $msg): array => ['ts' => 1, 'msg' => $msg], $lines);
+    }
+
+    public function test_a_railpack_rebuild_reads_the_share_of_its_steps_that_were_cached(): void
+    {
+        $build = DeployTimings::summarize(['started_at' => 1, 'finished_at' => 2], $this->railpackRebuildLog())['build'];
+
+        $this->assertSame(5, $build['cacheable_steps']);
+        $this->assertSame(4, $build['cached_steps']);
+        $this->assertSame(0.8, $build['cache_hit_ratio']);
     }
 
     public function test_a_build_with_nothing_to_cache_reports_no_ratio(): void

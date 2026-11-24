@@ -580,7 +580,7 @@ OUT;
         $output = 'failed to solve: failed to resolve source metadata for '
             . 'docker.io/library/ruby:3.4.0-slim-bookworm: not found';
 
-        $this->assertSame('base-image-unavailable', DeployFailureExplainer::match($output)['rule']);
+        $this->assertSame('base-image-not-found', DeployFailureExplainer::match($output)['rule']);
     }
 
     /**
@@ -633,7 +633,7 @@ OUT;
                 "Error response from daemon: failed to resolve reference \"{$ref}\": not found"
             );
 
-            $this->assertSame('base-image-unavailable', $match['rule'] ?? null, $ref);
+            $this->assertSame('base-image-not-found', $match['rule'] ?? null, $ref);
         }
     }
 
@@ -1175,7 +1175,7 @@ OUT;
 
         $match = DeployFailureExplainer::match($output);
 
-        $this->assertSame('base-image-unavailable', $match['rule'] ?? null);
+        $this->assertSame('base-image-not-found', $match['rule'] ?? null);
         $this->assertStringContainsString('The base image dockerfile/ubuntu:latest could not be downloaded', $match['message']);
         $this->assertStringContainsString('does not exist', $match['message']);
         $this->assertStringNotContainsString('entrypoint', $match['message']);
@@ -1355,7 +1355,7 @@ OUT;
      * A base image that really is missing -- nothing in the log builds that tag
      * (no `naming to`) -- still reads as base-image-unavailable.
      */
-    public function test_a_genuinely_missing_base_image_is_still_base_image_unavailable(): void
+    public function test_a_genuinely_missing_base_image_is_still_base_image_not_found(): void
     {
         $output = <<<'OUT'
  someapp Pulling
@@ -1363,7 +1363,7 @@ OUT;
 Error response from daemon: failed to resolve reference "ghcr.io/acme/someapp:1.4.2": not found
 OUT;
 
-        $this->assertSame('base-image-unavailable', DeployFailureExplainer::match($output)['rule'] ?? null);
+        $this->assertSame('base-image-not-found', DeployFailureExplainer::match($output)['rule'] ?? null);
     }
 
     /**
@@ -1395,7 +1395,7 @@ OUT;
 
         $match = DeployFailureExplainer::match($output);
 
-        $this->assertSame('base-image-unavailable', $match['rule'] ?? null);
+        $this->assertSame('base-image-not-found', $match['rule'] ?? null);
         $this->assertStringContainsString('The base image minio/minio:latest could not be downloaded', $match['message']);
         $this->assertStringContainsString('does not exist', $match['message']);
         $this->assertStringNotContainsString('private', $match['message']);

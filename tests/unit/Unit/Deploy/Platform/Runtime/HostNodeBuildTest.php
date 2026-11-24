@@ -183,7 +183,7 @@ class HostNodeBuildTest extends TestCase
 
         $this->assertStringNotContainsString('cp /app/package-lock.json', $script);
         $this->assertStringContainsString(
-            'if [ -f "/app/$f" ]; then cp "/app/$f" /app/node_modules/.pa-lock; break; fi',
+            'if [ -f "/app/$f" ] && [ -d /app/node_modules ]; then cp "/app/$f" /app/node_modules/.pa-lock; break; fi',
             $script
         );
     }

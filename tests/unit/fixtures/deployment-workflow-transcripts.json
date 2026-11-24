@@ -187,7 +187,7 @@
             "logger->recordFailureOutput(Error: manifest unknown)",
             "mechanics->customEnvFailureHint()",
             "logger->currentStage()",
-            "logger->finishFailed(base-image-unavailable, 'Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists. | Deploy failed with custom environment variables.')",
+            "logger->finishFailed(base-image-not-found, 'Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists. | Deploy failed with custom environment variables.')",
             "hook()",
             "Log::warning(Before-retention hook failed for alice: hook exploded)",
             "Log::warning(Failed to persist deploy failure state for alice: …)"
@@ -199,7 +199,7 @@
             "problems": [
                 {
                     "field": "deploy",
-                    "code": "base-image-unavailable",
+                    "code": "base-image-not-found",
                     "message": "Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists. | Deploy failed with custom environment variables.",
                     "stage": "running",
                     "deploy_log_offset": 0
@@ -432,7 +432,7 @@
             "problems": [
                 {
                     "field": "deploy",
-                    "code": "base-image-unavailable",
+                    "code": "base-image-not-found",
                     "message": "Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists.",
                     "deploy_log_offset": 0
                 }
@@ -506,7 +506,7 @@
             "logger->throwIfCancelled()",
             "logger->info(The release failed before the new version started; the running app was left as it was)",
             "logger->recordFailureOutput(Error: manifest unknown)",
-            "logger->finishFailed(base-image-unavailable, 'Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists.')",
+            "logger->finishFailed(base-image-not-found, 'Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists.')",
             "Log::warning(Failed to persist deploy failure state for alice: …)",
             "logger->currentStage()",
             "mechanics->settleRedeploy(false)"
@@ -518,7 +518,7 @@
             "problems": [
                 {
                     "field": "deploy",
-                    "code": "base-image-unavailable",
+                    "code": "base-image-not-found",
                     "message": "Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists.",
                     "stage": "running",
                     "deploy_log_offset": 0
@@ -545,7 +545,7 @@
             "logger->throwIfCancelled()",
             "logger->info(The release failed before the new version started; no version of the app is running)",
             "logger->recordFailureOutput(Error: manifest unknown)",
-            "logger->finishFailed(base-image-unavailable, 'Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists.')",
+            "logger->finishFailed(base-image-not-found, 'Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists.')",
             "Log::warning(Failed to persist deploy failure state for alice: …)",
             "logger->currentStage()",
             "mechanics->settleRedeploy(false)"
@@ -557,7 +557,7 @@
             "problems": [
                 {
                     "field": "deploy",
-                    "code": "base-image-unavailable",
+                    "code": "base-image-not-found",
                     "message": "Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists.",
                     "stage": "running",
                     "deploy_log_offset": 0
@@ -584,7 +584,7 @@
             "logger->throwIfCancelled()",
             "logger->info(The release failed before the new version started)",
             "logger->recordFailureOutput(Error: manifest unknown)",
-            "logger->finishFailed(base-image-unavailable, 'Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists.')",
+            "logger->finishFailed(base-image-not-found, 'Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists.')",
             "Log::warning(Failed to persist deploy failure state for alice: …)",
             "logger->currentStage()",
             "mechanics->settleRedeploy(false)"
@@ -596,7 +596,7 @@
             "problems": [
                 {
                     "field": "deploy",
-                    "code": "base-image-unavailable",
+                    "code": "base-image-not-found",
                     "message": "Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists.",
                     "stage": "running",
                     "deploy_log_offset": 0
@@ -663,7 +663,7 @@
             "mechanics->abortPartialDeploy(false)",
             "Log::warning(Partial deploy cleanup failed for alice: compose down failed)",
             "logger->recordFailureOutput(Error: manifest unknown)",
-            "logger->finishFailed(base-image-unavailable, 'Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists.')",
+            "logger->finishFailed(base-image-not-found, 'Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists.')",
             "Log::warning(Failed to persist deploy failure state for alice: …)",
             "logger->currentStage()",
             "mechanics->settleRedeploy(false)"
@@ -675,7 +675,7 @@
             "problems": [
                 {
                     "field": "deploy",
-                    "code": "base-image-unavailable",
+                    "code": "base-image-not-found",
                     "message": "Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists.",
                     "stage": "running",
                     "deploy_log_offset": 0
@@ -949,7 +949,7 @@
             "mechanics->customEnvFailureHint()",
             "logger->info(Deploy failed with custom environment variables.)",
             "logger->currentStage()",
-            "logger->finishFailed(base-image-unavailable, 'Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists. | Deploy failed with custom environment variables.')",
+            "logger->finishFailed(base-image-not-found, 'Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists. | Deploy failed with custom environment variables.')",
             "logger->recordFailureOutput(Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists. | Deploy failed with custom environment variables.)",
             "logger->finishFailed(rebuild_failed, 'Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists. | Deploy failed with custom environment variables.')",
             "Log::warning(Failed to persist deploy failure state for alice: …)",
@@ -962,7 +962,7 @@
             "problems": [
                 {
                     "field": "deploy",
-                    "code": "base-image-unavailable",
+                    "code": "base-image-not-found",
                     "message": "Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists. | Deploy failed with custom environment variables.",
                     "stage": "running",
                     "deploy_log_offset": 0
@@ -1187,7 +1187,7 @@
             "mechanics->customEnvFailureHint()",
             "logger->info(Deploy failed with custom environment variables.)",
             "logger->currentStage()",
-            "logger->finishFailed(base-image-unavailable, 'Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists. | Deploy failed with custom environment variables.')",
+            "logger->finishFailed(base-image-not-found, 'Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists. | Deploy failed with custom environment variables.')",
             "logger->recordFailureOutput(Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists. | Deploy failed with custom environment variables.)",
             "logger->finishFailed(deploy_failed, 'Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists. | Deploy failed with custom environment variables.')",
             "Log::warning(Failed to persist deploy failure state for alice: …)",
@@ -1200,7 +1200,7 @@
             "problems": [
                 {
                     "field": "deploy",
-                    "code": "base-image-unavailable",
+                    "code": "base-image-not-found",
                     "message": "Failed to start app: A base image this project asks for could not be downloaded: its registry says it does not exist. That tag or repository was never published or has been removed, so the project has to name one that exists. | Deploy failed with custom environment variables.",
                     "stage": "running",
                     "deploy_log_offset": 0

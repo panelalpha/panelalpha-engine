@@ -49,6 +49,9 @@ class AppHealth
     /** The check {@see restartLoopCheck()} adds for a container that is stopped, not crashing. */
     public const CHECK_APP_STOPPED = 'app-stopped';
 
+    /** Nothing answered and Docker holds no container of the project's stack at all. */
+    public const CHECK_APP_NO_CONTAINER = 'app-no-container';
+
     /** What `docker stop` leaves: SIGKILL or SIGTERM, which is not a crash by itself. */
     private const STOP_EXIT_CODES = [137, 143];
 
@@ -239,7 +242,7 @@ class AppHealth
         $looping = $this->restartLoopCheck($results);
         if ($looping !== null) {
             $checks[] = $looping;
-            if ($looping['id'] === self::CHECK_APP_STOPPED) {
+            if (in_array($looping['id'], [self::CHECK_APP_STOPPED, self::CHECK_APP_NO_CONTAINER], true)) {
                 $verdict['serving'] = CheckRunner::SERVING_STOPPED;
             }
         } elseif (($silent = (new SilentPortCheck($this->dind))->check($results)) !== null) {
@@ -324,6 +327,9 @@ class AppHealth
             return null;
         }
 
+        if (self::nothingAt($results) && ($none = self::noContainerFrom($raw)) !== null) {
+            return $none;
+        }
         $restarts = $this->restartCountsIfSignalled($raw);
 
         return self::restartLoopCounting($raw, $restarts)
@@ -431,6 +437,30 @@ class AppHealth
             'detail' => 'Docker reports '.implode(', ', $stopped).'. Nothing answered because it is not running.',
             'fix' => 'Start it again, or redeploy.',
             'evidence' => ['stopped' => $stopped],
+        ];
+    }
+
+    /**
+     * A stack Docker holds no container of, from `docker compose ps --format json --all` (one object per line, or one
+     * array): the sweep otherwise had only the silent port to go on, and no cause.
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function noContainerFrom(string $composePsJson): ?array
+    {
+        if (! in_array(trim($composePsJson), ['', '[]'], true)) {
+            return null;
+        }
+
+        return [
+            'id' => self::CHECK_APP_NO_CONTAINER,
+            'group' => 'runtime',
+            'status' => CheckResult::STATUS_FAIL,
+            'severity' => HealthCheck::SEVERITY_ERROR,
+            'title' => 'The project has no application container.',
+            'detail' => 'Docker lists no container for the project\'s stack, so nothing can answer on its address.',
+            'fix' => 'Deploy the project again, or start it.',
+            'evidence' => ['containers' => 0],
         ];
     }
 
@@ -1094,7 +1124,7 @@ SH;
     /** @param  array<string, mixed>  $check */
     private static function saysNotRunning(array $check): bool
     {
-        return in_array($check['id'] ?? null, [self::CHECK_RESTART_LOOPING, self::CHECK_APP_STOPPED], true)
+        return in_array($check['id'] ?? null, [self::CHECK_RESTART_LOOPING, self::CHECK_APP_STOPPED, self::CHECK_APP_NO_CONTAINER], true)
             || SilentPortCheck::starting($check) !== [];
     }
 

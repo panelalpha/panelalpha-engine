@@ -89,13 +89,13 @@ final class GoRuntime implements Runtime
 
     /**
      * Builds the resolved package and refuses a non-runnable result: a non-main root builds a mode 644 archive.
-     * git (for modules fetched from VCS) is best effort, since `apk add` needs root.
+     * git (for modules fetched from VCS) is best effort and quiet, since `apk add` needs root and its refusal is no cause.
      */
     public static function buildCommand(string $projectDir, ?string $sourceUrl = null): string
     {
         [$package, $ambiguous] = self::resolveMainPackage($projectDir, $sourceUrl);
 
-        return self::ambiguityNote($package, $ambiguous).'{ apk add --no-cache git || true; }'
+        return self::ambiguityNote($package, $ambiguous).'{ apk add --no-cache git >/dev/null 2>&1 || true; }'
             .' && go build -o app '.$package
             .' && { [ -x app ] || { echo "PANELALPHA: no runnable Go program found"; exit 1; }; }';
     }

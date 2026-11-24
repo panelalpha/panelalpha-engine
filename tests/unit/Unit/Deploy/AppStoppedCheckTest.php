@@ -32,8 +32,8 @@ class AppStoppedCheckTest extends TestCase
 
     public function test_a_finished_one_shot_is_not_a_stopped_app(): void
     {
-        $rows = '{"Name":"project-migrate-1","Service":"migrate","State":"exited","Status":"Exited (0) 1 hour ago","ExitCode":0}' . "\n"
-            . '{"Name":"project-app-1","Service":"app","State":"running","Status":"Up 1 hour","ExitCode":0}';
+        $rows = '{"Name":"project-migrate-1","Service":"migrate","State":"exited","Status":"Exited (0) 1 hour ago","ExitCode":0}'."\n"
+            .'{"Name":"project-app-1","Service":"app","State":"running","Status":"Up 1 hour","ExitCode":0}';
 
         $this->assertNull(AppHealth::stoppedFrom($rows, ['migrate']));
     }
@@ -59,5 +59,23 @@ class AppStoppedCheckTest extends TestCase
         $this->assertNull(AppHealth::stoppedFrom('{"Name":"project-app-1","Service":"app","State":"restarting","Status":"Restarting (1) 4 seconds ago","ExitCode":1}'));
         $this->assertNull(AppHealth::stoppedFrom('{"Name":"project-app-1","Service":"app","State":"running","Status":"Up 3 hours","ExitCode":0}'));
         $this->assertNull(AppHealth::stoppedFrom(''));
+    }
+
+    public function test_a_stack_with_no_container_at_all_is_its_own_verdict(): void
+    {
+        foreach (['', "\n", '[]'] as $ps) {
+            $check = AppHealth::noContainerFrom($ps);
+
+            $this->assertSame(AppHealth::CHECK_APP_NO_CONTAINER, $check['id'] ?? null);
+            $this->assertSame('error', $check['severity']);
+        }
+        $this->assertNull(AppHealth::noContainerFrom('{"Name":"project-app-1","Service":"app","State":"exited","Status":"Exited (0) 3 hours ago","ExitCode":0}'));
+    }
+
+    public function test_a_stack_with_no_container_is_not_serving(): void
+    {
+        $report = ['ports' => [['port' => 8080, 'status' => 'fail', 'http_code' => null]], 'checks' => [AppHealth::noContainerFrom('')]];
+
+        $this->assertStringStartsWith('The project has no application container.', (string) AppHealth::notRunning($report));
     }
 }

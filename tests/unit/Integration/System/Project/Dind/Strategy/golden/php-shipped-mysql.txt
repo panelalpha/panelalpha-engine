@@ -39,7 +39,7 @@
         "output_directory": null,
         "package_manager": null,
         "install_command": "composer install --no-dev --no-interaction --no-scripts --no-plugins --optimize-autoloader",
-        "build_command": "{ composer run-script --no-interaction post-autoload-dump; } || true",
+        "build_command": "{ { composer run-script --no-interaction post-autoload-dump; } || true; }",
         "start_command": "/usr/local/bin/panelalpha-serve",
         "env": {
             "APP_ENV": "production",

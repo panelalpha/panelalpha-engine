@@ -26,7 +26,7 @@ class CheckRunnerTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->dir = sys_get_temp_dir() . '/pa-checks-' . bin2hex(random_bytes(8));
+        $this->dir = sys_get_temp_dir().'/pa-checks-'.bin2hex(random_bytes(8));
         mkdir($this->dir, 0777, true);
     }
 
@@ -34,7 +34,7 @@ class CheckRunnerTest extends TestCase
     {
         foreach (scandir($this->dir) ?: [] as $entry) {
             if ($entry !== '.' && $entry !== '..') {
-                unlink($this->dir . '/' . $entry);
+                unlink($this->dir.'/'.$entry);
             }
         }
         rmdir($this->dir);
@@ -43,7 +43,7 @@ class CheckRunnerTest extends TestCase
 
     private function write(string $name, string $contents = '<h1>hi</h1>'): void
     {
-        file_put_contents($this->dir . '/' . $name, $contents);
+        file_put_contents($this->dir.'/'.$name, $contents);
     }
 
     /**
@@ -52,7 +52,7 @@ class CheckRunnerTest extends TestCase
     private function probe(int $status, string $body): array
     {
         return CheckRunner::for(PlatformManifest::RUNTIME_NGINX)
-            ->run(new ProbedResponse($status, $body, 'http://' . TestNetwork::LOOPBACK . ':8080/'), $this->dir);
+            ->run(new ProbedResponse($status, $body, 'http://'.TestNetwork::LOOPBACK.':8080/'), $this->dir);
     }
 
     /**
@@ -61,11 +61,11 @@ class CheckRunnerTest extends TestCase
     private function probeTimed(int $status, string $body, float $time): array
     {
         return CheckRunner::for(PlatformManifest::RUNTIME_NGINX)
-            ->run(new ProbedResponse($status, $body, 'http://' . TestNetwork::LOOPBACK . ':8080/', $time), $this->dir);
+            ->run(new ProbedResponse($status, $body, 'http://'.TestNetwork::LOOPBACK.':8080/', $time), $this->dir);
     }
 
     /**
-     * @param array{checks: list<array<string, mixed>>} $report
+     * @param  array{checks: list<array<string, mixed>>}  $report
      * @return array<string, mixed>|null
      */
     private function check(array $report, string $id): ?array
@@ -87,7 +87,7 @@ class CheckRunnerTest extends TestCase
 
         $this->assertSame(CheckRunner::SERVING_OK, $report['serving']);
         foreach ($report['checks'] as $check) {
-            $this->assertSame(CheckResult::STATUS_PASS, $check['status'], $check['id'] . ' should pass');
+            $this->assertSame(CheckResult::STATUS_PASS, $check['status'], $check['id'].' should pass');
         }
     }
 
@@ -170,7 +170,7 @@ class CheckRunnerTest extends TestCase
     {
         $this->write('about.html');
 
-        $report = $this->probe(200, "<html><head><title>Index of /</title></head><body><a href=\"about.html\">");
+        $report = $this->probe(200, '<html><head><title>Index of /</title></head><body><a href="about.html">');
 
         $this->assertSame(CheckResult::STATUS_FAIL, $this->check($report, 'no-directory-listing')['status']);
         $this->assertSame('directory_listing', $report['serving']);
@@ -212,6 +212,24 @@ class CheckRunnerTest extends TestCase
         $this->assertStringContainsString('running container', $app['detail']);
     }
 
+    /** anheyu-app's Gin and mylittleforum's Apache answer their own 503 in milliseconds when a backend is down. */
+    public function test_a_fast_503_carrying_the_apps_own_page_blames_the_app(): void
+    {
+        $this->write('index.html');
+
+        $app = $this->check($this->probeTimed(503, '<title>my little forum - Database error</title>', 0.003), 'no-server-error');
+        $this->assertSame('Read the application log.', $app['fix']);
+        $this->assertStringNotContainsString('proxy', $app['detail']);
+
+        $nginx = '<html><head><title>503 Service Temporarily Unavailable</title></head><body><center><h1>503 Service '
+            .'Temporarily Unavailable</h1></center><hr><center>nginx</center></body></html>';
+        $proxy = $this->check($this->probeTimed(503, $nginx, 0.001), 'no-server-error');
+        $this->assertStringContainsString('crash-looping', $proxy['detail']);
+
+        $empty = $this->check($this->probeTimed(502, '', 0.001), 'no-server-error');
+        $this->assertStringContainsString('crash-looping', $empty['detail']);
+    }
+
     /** A proxy with no upstream answers 502/503/504; a fast 500 is the app's own. */
     public function test_a_fast_500_blames_the_app_not_a_proxy(): void
     {
@@ -249,7 +267,7 @@ class CheckRunnerTest extends TestCase
     public function test_a_runtime_without_a_group_still_gets_the_baseline(): void
     {
         $report = CheckRunner::for(PlatformManifest::RUNTIME_COMPOSE)
-            ->run(new ProbedResponse(200, 'hello', 'http://' . TestNetwork::LOOPBACK . ':8000/'), $this->dir);
+            ->run(new ProbedResponse(200, 'hello', 'http://'.TestNetwork::LOOPBACK.':8000/'), $this->dir);
 
         $ids = array_column($report['checks'], 'id');
         $this->assertContains('not-placeholder', $ids);
@@ -260,7 +278,7 @@ class CheckRunnerTest extends TestCase
     public function test_an_unknown_runtime_falls_back_to_the_baseline(): void
     {
         $report = CheckRunner::for('nothing-like-this')
-            ->run(new ProbedResponse(200, 'hello', 'http://' . TestNetwork::LOOPBACK . ':1/'), $this->dir);
+            ->run(new ProbedResponse(200, 'hello', 'http://'.TestNetwork::LOOPBACK.':1/'), $this->dir);
 
         $this->assertNotSame([], $report['checks']);
         $this->assertSame(CheckRunner::SERVING_OK, $report['serving']);

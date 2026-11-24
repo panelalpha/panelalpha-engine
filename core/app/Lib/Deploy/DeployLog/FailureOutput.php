@@ -34,7 +34,8 @@ final class FailureOutput
 
     /**
      * A line that says "this is where it died", anchored so prose cannot match: `ERR!` is pnpm, `error:` python or a shell, `ERROR`/`FATAL`
-     * webpack or gradle; Maven only by goal and summary lines (all carry a bracket), Go by `.go:` or the last wrapped `imports`, tar's owner refusal before Flutter's advice.
+     * webpack or gradle; Maven only by goal and summary lines (all carry a bracket), Go by `.go:` or the last wrapped `imports`, tar's owner refusal before Flutter's advice,
+     * and an error a turbo task prints under its `<package>:<task>: ` prefix.
      */
     private const CAUSE = [
         '/^#\d+ ERROR:/',
@@ -72,10 +73,11 @@ final class FailureOutput
         '/^fatal:/',
         '/^(?:Memory cgroup )?[Oo]ut of memory\b/',
         '/^Killed\b/',
+        '/^[\w@.\/-]+:[a-z][\w:-]*: (?:Error|ERROR|error)(?::|\s)/',
     ];
 
     /**
-     * Benign lines that must never lead: advisory warnings (npm's installs anyway), progress, banners, permission notices a host build expects, and
+     * Benign lines that must never lead: advisory warnings (npm's installs anyway), progress, banners (Turborepo's telemetry notice), permission notices a host build expects, and
      * a Makefile's `git describe` without a .git. Never `#N ERROR`, npm's error object, `level=error`, Maven's `[ERROR]`, another `mkdir` or `ERROR:`, or real git failures.
      */
     private const NOISE = [
@@ -106,6 +108,10 @@ final class FailureOutput
         '/^Status: (?:Downloaded newer image|Image is up to date) for \S+$/',
         '/^E: List directory \/var\/lib\/apt\/lists\/partial is missing\. - Acquire \(13: Permission denied\)$/',
         '/^(?:#\d+ \d+(?:\.\d+)? )?fatal: not a git repository\b/',
+        '/^Attention:$/',
+        '/^(?:Turborepo now collects completely anonymous telemetry|This information is used to shape the Turborepo roadmap'
+            .'|You can learn more, including how to opt-out)\b/',
+        '/^https:\/\/turborepo\.(?:com|org)\/docs\/telemetry$/',
         '/^\s*$/',
     ];
 

@@ -8,6 +8,9 @@ namespace App\Lib\Deploy\Port;
  */
 final class SilentPort
 {
+    /** 127.0.0.11, Docker's embedded DNS, as /proc/net/tcp prints it. */
+    private const DOCKER_DNS = '0B00007F';
+
     /**
      * The running containers that publish one of $hostPorts, from
      * `docker compose ps --format json` (one array, or one object per line).
@@ -48,7 +51,12 @@ final class SilentPort
      */
     public static function diagnose(string $service, int $published, int $target, array $sockets): string
     {
+        $internal = self::loopbackElsewhere($sockets, $target);
         $sockets = self::relevant($sockets, $target);
+        if ($sockets === [] && $internal !== []) {
+            return "{$service} listens only on ".implode(', ', $internal)." on 127.0.0.1, inside its container, not on {$target}: "
+                ."it is still starting, or it has to listen on 0.0.0.0:{$target}.";
+        }
         if ($sockets === []) {
             return "{$service} is running but listens on no TCP port yet: it is still starting, "
                 .'or waiting for something it needs.';
@@ -99,6 +107,27 @@ final class SilentPort
             static fn (array $s): bool => (int) $s['port'] === $target
                 || ! ListeningSockets::isLoopback((string) $s['addr'])
         ));
+    }
+
+    /**
+     * The loopback ports other than $target the process listens on, without Docker's embedded DNS on 127.0.0.11.
+     *
+     * @param  list<array{addr: string, port: int}>  $sockets
+     * @return list<int>
+     */
+    private static function loopbackElsewhere(array $sockets, int $target): array
+    {
+        $ports = [];
+        foreach ($sockets as $socket) {
+            $addr = strtoupper((string) $socket['addr']);
+            if ((int) $socket['port'] !== $target && $addr !== self::DOCKER_DNS && ListeningSockets::isLoopback($addr)) {
+                $ports[] = (int) $socket['port'];
+            }
+        }
+        $ports = array_values(array_unique($ports));
+        sort($ports);
+
+        return $ports;
     }
 
     /**

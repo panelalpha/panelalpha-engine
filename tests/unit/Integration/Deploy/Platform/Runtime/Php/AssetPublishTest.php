@@ -158,8 +158,8 @@ class AssetPublishTest extends TestCase
         $decision = PlatformValues::apply($laravel, $this->project(self::CACHET), []);
 
         $build = $decision['build_command'];
-        $this->assertStringStartsWith('{ composer run-script --no-interaction post-autoload-dump; } || true && { ', $build);
-        $this->assertStringEndsWith('; } || true', $build);
+        $this->assertStringStartsWith('{ { composer run-script --no-interaction post-autoload-dump; } || true; } && { { ', $build);
+        $this->assertStringEndsWith('; } || true; }', $build);
         $this->assertLessThan(
             strpos($build, 'php artisan filament:assets'),
             strpos($build, 'php artisan vendor:publish --tag=cachet-assets')
@@ -176,7 +176,7 @@ class AssetPublishTest extends TestCase
         $decision = PlatformValues::apply($laravel, $this->project(['require' => ['php' => '^8.2']]), []);
 
         $this->assertSame('', $decision['resolved_commands']['asset-publish']);
-        $this->assertSame('{ composer run-script --no-interaction post-autoload-dump; } || true', $decision['build_command']);
+        $this->assertSame('{ { composer run-script --no-interaction post-autoload-dump; } || true; }', $decision['build_command']);
     }
 
     /**

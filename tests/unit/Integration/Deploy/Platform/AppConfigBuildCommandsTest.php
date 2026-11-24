@@ -32,7 +32,7 @@ class AppConfigBuildCommandsTest extends TestCase
         mkdir($this->project . '/' . AppConfigDirectory::DIRNAME, 0777, true);
         file_put_contents(
             $this->project . '/composer.json',
-            (string) json_encode(['require' => ['php' => '>=8.2']])
+            (string) json_encode(['require' => ['php' => '>=8.2'], 'scripts' => ['post-autoload-dump' => 'php bin/dump']])
         );
         SourceRecipes::flush();
     }
@@ -130,7 +130,18 @@ class AppConfigBuildCommandsTest extends TestCase
             'composer install --no-dev --no-interaction --no-scripts --no-plugins --optimize-autoloader',
             $withConfig['install_command']
         );
-        $this->assertSame('{ composer run-script --no-interaction post-autoload-dump; } || true', $withConfig['build_command']);
+        $this->assertSame('{ { composer run-script --no-interaction post-autoload-dump; } || true; }', $withConfig['build_command']);
+    }
+
+    /** Composer refuses a script the package does not define, and its error reads like a failed build. */
+    public function test_a_package_without_a_post_autoload_dump_script_does_not_run_one(): void
+    {
+        file_put_contents($this->project . '/composer.json', (string) json_encode(['require' => ['php' => '>=8.2']]));
+
+        $decision = DetectProjectStrategy::detect($this->project, 'https://github.com/acme/app');
+
+        $this->assertSame('php', $decision['strategy']);
+        $this->assertStringNotContainsString('post-autoload-dump', (string) $decision['build_command']);
     }
 
     /** The one resolver every stage goes through: same id means "instead of", in any stage. */

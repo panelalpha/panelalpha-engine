@@ -18,17 +18,22 @@ final class ServerErrorExplainer implements Explainer
     /** What a proxy answers when nothing is behind it; never a plain 500. */
     private const GATEWAY_STATUSES = [502, 503, 504];
 
+    /** A proxy's stock error page (nginx, Envoy, Traefik, HAProxy) or a bare status phrase; an app's own page is none of these. */
+    private const PROXY_BODY = '/<title>\s*50[234]\b[^<]*<\/title>|<center>(?:nginx|openresty)\b|upstream connect error|no healthy upstream'
+        .'|no available server|No server is available to handle this request|^\s*(?:50[234]\s*)?(?:Bad Gateway|Service Unavailable'
+        .'|Gateway Time-?out)\s*$/i';
+
     public function id(): string
     {
         return 'server-error';
     }
 
-    /** Without a response time, either case is possible. */
+    /** Without a response time, either case is possible; a fast one that carries the app's own page is still the app's. */
     public function explain(ProjectContext $context, ProbedResponse $response): array
     {
         $gateway = in_array($response->status, self::GATEWAY_STATUSES, true);
 
-        if ($gateway && $response->respondedWithin(self::PROXY_SECONDS)) {
+        if ($gateway && $response->respondedWithin(self::PROXY_SECONDS) && self::proxyPage($response->body)) {
             $ms = max(1, (int) round($response->time * 1000));
 
             return [
@@ -55,5 +60,10 @@ final class ServerErrorExplainer implements Explainer
             'fix' => 'If it returned in a few milliseconds it is the proxy with no upstream -- check `docker logs` '
                 .'for a container that did not start; otherwise read the application log.',
         ];
+    }
+
+    private static function proxyPage(string $body): bool
+    {
+        return trim($body) === '' || preg_match(self::PROXY_BODY, $body) === 1;
     }
 }

@@ -2,8 +2,8 @@
 
 namespace Tests\Integration\Findings;
 
-use App\Lib\Deploy\Detect\DeployabilityCheck;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
+use App\Lib\Deploy\Detect\DeployabilityCheck;
 use App\Lib\Deploy\Inspect\Report\PortsReport;
 use App\Lib\Domains\PublicUrl;
 use App\Lib\Findings\Finding;
@@ -237,6 +237,17 @@ class HintBuilderTest extends TestCase
             $this->assertContains('read_deploy_log', $actions, $code);
             $this->assertContains('redeploy', $actions, $code);
         }
+    }
+
+    /** Prewarming rebuilds images this engine makes; it cannot bring back a public image its registry no longer has. */
+    public function test_a_public_base_image_that_does_not_exist_is_not_offered_a_prewarm(): void
+    {
+        $output = "#3 ERROR: failed to resolve reference \"docker.io/dockerfile/ubuntu:latest\": not found\n";
+        $rule = DeployFailureExplainer::match($output)['rule'] ?? null;
+
+        $this->assertSame('base-image-not-found', $rule);
+        $this->assertNotContains('prewarm_images', array_column($this->builder()->for($rule, ['username' => 'shop']), 'action'));
+        $this->assertContains('prewarm_images', array_column($this->builder()->for('base-image-unavailable', ['username' => 'shop']), 'action'));
     }
 
     public function test_an_operator_only_fix_has_only_a_cli_form(): void
