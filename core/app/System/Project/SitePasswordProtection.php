@@ -281,6 +281,17 @@ NGINX;
         foreach ($user->domains as $domain) {
             $domain->projectDomain()->rebuild();
         }
+        self::reloadWebserver($system, $webserver);
+    }
+
+    /** nginx-proxy is reloaded before the change answers, so a site reported protected already asks for the password. */
+    private static function reloadWebserver(System $system, string $webserver): void
+    {
+        if ($webserver === 'nginx-proxy') {
+            $system->webserver()->reloadRouting();
+
+            return;
+        }
         $system->webserver()->scheduleWebserverReloadInBackground();
     }
 

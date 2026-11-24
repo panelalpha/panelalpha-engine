@@ -52,6 +52,8 @@ OWNERS = frozenset({0, 33})
 SCRIPT_OWNERS = frozenset({0})
 ENGINE_ROOTS = ('engine', 'account-engine')
 ENGINE_OWNERS = frozenset({0})
+SECRET = '<secret>'
+SECRET_OPTION = re.compile(r'''(?:^|(?<=[\s'"]))(--?[\w-]*(?:pass|secret|token)[\w-]*=).+''', re.IGNORECASE | re.DOTALL)
 
 HOST_ROOT = '/proc/1/root'
 
@@ -102,7 +104,13 @@ class Declared:
     native: bool = False
 
     def audited(self, given):
-        return ['<secret>' if index in self.secret else value for index, value in enumerate(given)]
+        """`given` with the declared secret values and the value of every password, secret or token option, such as
+        WP-CLI's `--dbpass=…`, as `<secret>`."""
+        return [SECRET if index in self.secret else without_secret_option(value) for index, value in enumerate(given)]
+
+
+def without_secret_option(value):
+    return SECRET_OPTION.sub(lambda match: match.group(1) + SECRET, value) if isinstance(value, str) else value
 
 
 @dataclass(frozen=True)

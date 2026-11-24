@@ -79,7 +79,7 @@ arriving, never as a failed request, so a fast action is not reported as `pa-roo
 | 77 | refused: a value, a path or the peer failed a check (`pa-root: refused: …` on stderr) |
 
 Every request is one `pa-root-audit {...}` line on the broker's stdout: peer pid and uid, action, values (secrets as
-`<secret>`), the variables passed, the exit code and the seconds it took, and `via` for one `pa-broker` ran. Never what
+`<secret>`, and so is the value of any `--…pass…=`, `--…secret…=` or `--…token…=` option), the variables passed, the exit code and the seconds it took, and `via` for one `pa-broker` ran. Never what
 came on stdin.
 
 ```

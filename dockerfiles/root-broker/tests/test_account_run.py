@@ -146,6 +146,21 @@ class AccountContainerTest(FakeDaemon):
             'Env': ['DOCKER_CONFIG=/home/u/.panelalpha-docker'], 'User': '1004:1005',
         })
 
+    def test_the_audit_line_leaves_out_the_passwords_a_command_takes_as_options(self):
+        self.routes[('POST', '/containers/u/exec')] = (201, {'Id': EXEC_ID})
+        self.routes[('POST', f'/exec/{EXEC_ID}/start')] = (101, Hijack(frame(1, b'')))
+        self.routes[('GET', f'/exec/{EXEC_ID}/json')] = (200, {'ExitCode': 0, 'Running': False})
+        result = self.pa_root('account-container.exec', 'u', '', '', '0', 'php', 'wp-cli.phar', 'config', 'create',
+                              '--dbuser=u_wp', '--dbpass=hunter2', '--admin_password=s3cret pass', '--user_pass=pw')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.body_of('POST', '/containers/u/exec')['Cmd'][-3:],
+                         ['--dbpass=hunter2', '--admin_password=s3cret pass', '--user_pass=pw'])
+        line = self.audit_lines()[-1]
+        self.assertNotIn('hunter2', line)
+        self.assertNotIn('s3cret', line)
+        self.assertEqual(json.loads(line.removeprefix('pa-root-audit '))['values'][-4:],
+                         ['--dbuser=u_wp', '--dbpass=<secret>', '--admin_password=<secret>', '--user_pass=<secret>'])
+
     def test_a_caller_that_hangs_up_closes_the_command_s_stdin(self):
         self.routes[('POST', '/containers/u/exec')] = (201, {'Id': EXEC_ID})
         self.routes[('POST', f'/exec/{EXEC_ID}/start')] = (101, HijackUntilClosed(b''))

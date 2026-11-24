@@ -8,6 +8,8 @@ use App\Exceptions\ProjectBusyException;
 use App\Jobs\CopyProject;
 use App\Jobs\CreateStaging;
 use App\Lib\Deploy\DeployLog\DeployLock;
+use App\Lib\Host\ProjectDisk;
+use App\Lib\Host\ProjectStats;
 use App\Lib\Project\PublicRouting\PublicRoutingGrants;
 use App\Lib\Task\ProcessTreeKiller;
 use App\Lib\Task\TaskCanceller;
@@ -19,6 +21,7 @@ use App\Support\JobBudget;
 use App\System;
 use App\System\Projects;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -77,6 +80,7 @@ class ProjectDeleter
             $this->removeFromApiAccessScopes($user);
             $this->publicRouting->forget($user->username);
             $this->destroy($user);
+            $this->forgetMetrics($user->username);
             $this->forgetTokenScopes($user->username);
         } finally {
             $lock->release();
@@ -86,6 +90,17 @@ class ProjectDeleter
     protected function destroy(User $user): void
     {
         $user->project()->destroy();
+    }
+
+    /** A metrics table not migrated yet holds nothing to forget, and must not fail a delete that has already happened. */
+    private function forgetMetrics(string $username): void
+    {
+        try {
+            ProjectStats::forget($username);
+            ProjectDisk::forget($username);
+        } catch (QueryException $e) {
+            Log::warning("Could not forget the metrics of {$username}: ".$e->getMessage());
+        }
     }
 
     /**

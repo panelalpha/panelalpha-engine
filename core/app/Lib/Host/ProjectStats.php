@@ -139,6 +139,14 @@ class ProjectStats
         }
     }
 
+    /** Every sample and hourly average of $username, so a project created again under that name starts with none. */
+    public static function forget(string $username): void
+    {
+        foreach (['project_metrics', 'project_metrics_hourly', 'project_container_metrics', 'project_container_metrics_hourly'] as $table) {
+            DB::table($table)->where('username', $username)->delete();
+        }
+    }
+
     /**
      * Average every complete hour not averaged yet into the hourly tables. Safe to run as often as wanted:
      * the last averaged hour is recomputed, and nothing older than the minute rows' retention is read.

@@ -44,7 +44,7 @@ class SitePasswordProtectionSetTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_setting_a_password_stores_a_hash_and_queues_a_proxy_reload(): void
+    public function test_setting_a_password_stores_a_hash_and_reloads_the_proxy_before_it_answers(): void
     {
         $user = $this->makeUser('shop');
 
@@ -55,7 +55,8 @@ class SitePasswordProtectionSetTest extends TestCase
         $this->assertSame(1, SitePasswordProtection::version($user));
         $this->assertTrue(SitePasswordProtection::verifyPassword($user, 's3cret pass'));
         $this->assertFalse(SitePasswordProtection::verifyPassword($user, "s3cret pass\n"));
-        $this->assertContains('webserver.queueReload', $this->askedActions());
+        $this->assertContains('compose.nginxReload', $this->askedActions());
+        $this->assertNotContains('webserver.queueReload', $this->askedActions());
     }
 
     public function test_replacing_a_password_raises_the_version_so_old_cookies_stop_working(): void

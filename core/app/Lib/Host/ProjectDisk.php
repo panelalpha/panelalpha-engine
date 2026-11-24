@@ -69,6 +69,12 @@ class ProjectDisk
         return 1;
     }
 
+    /** Every measurement of $username, so a project created again under that name shows none until its own. */
+    public static function forget(string $username): void
+    {
+        DB::table('project_disk_usage')->where('username', $username)->delete();
+    }
+
     /**
      * The latest measurement, or null before the first one or while the table is not migrated: every project view
      * reads this, and that must not turn them all into 500s.
