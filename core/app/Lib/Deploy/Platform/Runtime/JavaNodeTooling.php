@@ -23,8 +23,12 @@ final class JavaNodeTooling
      */
     private const CATALOG_NODE = '/\bcom\.github\.node-gradle\.node\b|\bcom\.moowork\.node\b/';
 
-    /** exec-maven-plugin running a JS tool. */
-    private const MAVEN_NODE = '/<executable>\s*(?:npm|npx|pnpm|yarn|node)(?:\.cmd)?\s*<\/executable>/i';
+    /**
+     * exec-maven-plugin running a JS tool, or frontend-maven-plugin, which downloads its own Node and npm
+     * (spring-boot-admin, urlaubsverwaltung, nzyme); a Node 25+ download needs the libatomic the build image adds.
+     */
+    private const MAVEN_NODE = '/<executable>\s*(?:npm|npx|pnpm|yarn|node)(?:\.cmd)?\s*<\/executable>'
+        .'|<artifactId>\s*frontend-maven-plugin\s*<\/artifactId>/i';
 
     /** Build scripts are small; anything bigger is not one. */
     private const MAX_BYTES = 1048576;

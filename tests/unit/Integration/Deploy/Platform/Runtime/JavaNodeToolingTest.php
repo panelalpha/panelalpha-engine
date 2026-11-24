@@ -98,6 +98,20 @@ class JavaNodeToolingTest extends TestCase
         $this->assertNotNull(JavaNodeTooling::nodeImageFor($this->dir));
     }
 
+    /**
+     * spring-boot-admin a4fe198 (module pom), urlaubsverwaltung 57b6c67 (root pom): the plugin downloads its own Node 25+,
+     * which dies on the Maven image without libatomic.so.1; the Node build image is the one that has it.
+     */
+    public function test_frontend_maven_plugin_needs_node(): void
+    {
+        $this->write('pom.xml', '<project><modules><module>server-ui</module></modules></project>');
+        $this->write('server-ui/pom.xml', '<project><build><plugins><plugin>'
+            . '<groupId>com.github.eirslett</groupId><artifactId>frontend-maven-plugin</artifactId>'
+            . '<configuration><nodeVersion>v26.13.1</nodeVersion></configuration></plugin></plugins></build></project>');
+
+        $this->assertNotNull(JavaNodeTooling::nodeImageFor($this->dir));
+    }
+
     public function test_node_version_follows_the_repository(): void
     {
         $this->write('build.gradle', "task web(type: Exec) { commandLine 'npm', 'ci' }\n");
@@ -114,8 +128,8 @@ class JavaNodeToolingTest extends TestCase
             dependencies { implementation 'org.webjars.npm:bootstrap:5.3.3' }
             tasks.named('processResources') { exclude 'node_modules/**', 'yarn.lock' }
             GRADLE);
-        $this->write('pom.xml', '<project><build><plugin><artifactId>frontend-maven-plugin</artifactId>'
-            . '<configuration><nodeVersion>v20.11.0</nodeVersion></configuration></plugin></build></project>');
+        $this->write('pom.xml', '<project><build><plugin><artifactId>spring-boot-maven-plugin</artifactId>'
+            . '</plugin></build></project>');
         // A package.json alone is not a build that runs npm.
         $this->write('package.json', '{"devDependencies":{"prettier":"^3"}}');
 

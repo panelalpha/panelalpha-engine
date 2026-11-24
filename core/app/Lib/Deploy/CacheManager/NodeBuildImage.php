@@ -12,6 +12,10 @@ final class NodeBuildImage
 
     public const REPOSITORY = 'panelalpha/build-node';
 
+    /** apt only where the library is missing and apt exists; an image that has neither fails at `node --version`. */
+    private const LIBATOMIC = 'RUN ldconfig -p | grep -q libatomic.so.1 || ! command -v apt-get >/dev/null'
+        .' || { apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*; }';
+
     /**
      * Null when either reference is not one we would put in a Dockerfile; the Dockerfile fingerprint in the tag
      * keeps another toolchain and Node pair's image from being served.
@@ -29,6 +33,8 @@ final class NodeBuildImage
     /**
      * Copies the three directories the official Node images keep node in; the RUN fails this image, not the build,
      * when node cannot start on the toolchain's libc. corepack (not in 25+) puts pnpm on PATH for node-gradle.
+     * Node 25+ links libatomic.so.1, which the Ubuntu maven and gradle images lack: added for the copied node and
+     * for one a build plugin downloads itself (frontend-maven-plugin, node-gradle `download = true`).
      */
     public static function dockerfile(string $image, string $nodeImage): ?string
     {
@@ -44,6 +50,7 @@ final class NodeBuildImage
             'COPY --from=node /usr/local/bin/ /usr/local/bin/',
             'COPY --from=node /usr/local/lib/node_modules/ /usr/local/lib/node_modules/',
             'COPY --from=node /opt/ /opt/',
+            self::LIBATOMIC,
             'RUN node --version && npm --version && { ! command -v corepack >/dev/null || corepack enable pnpm; }',
             '',
         ]);
