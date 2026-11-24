@@ -64,4 +64,51 @@ OUT;
         $this->assertSame('ruby-gem-not-loaded', $match['rule'] ?? null);
         $this->assertStringContainsString('`annotate_rb`', $match['message']);
     }
+
+    /**
+     * CtrlSpice/otel-desktop-viewer, as logged: Vite 8 on Rolldown reports the failure at the top of the step's output and
+     * ends on the aggregate error's stack and Node's `errors: [Getter/Setter]`. The region has to reach the unresolved
+     * import above them, or the explainer sees only the exit code.
+     */
+    public function test_a_vite_build_report_leads_with_its_own_error_banner(): void
+    {
+        $output = <<<'OUT'
+#18 [frontend 6/6] RUN npm run build
+#18 1.523 vite v8.3.8 building client environment for production...
+#18 21.07 ✓ 8429 modules transformed.
+#18 21.08 ✗ Build failed in 19.55s
+#18 21.08 error during build:
+#18 21.08 Build failed with 1 error:
+#18 21.08
+#18 21.08 [UNRESOLVED_IMPORT] Could not resolve '../../../../../../third_party/madoromi/color' in src/utils/colours/graph-ink-family.ts
+#18 21.08    ╭─[ src/utils/colours/graph-ink-family.ts:2:46 ]
+#18 21.08     │
+#18 21.08   2 │ import { linearToOklab, srgb8ToLinear } from "../../../../../../third_party/madoromi/color";
+#18 21.08     │                                              ───────────────────────┬──────────────────────
+#18 21.08     │                                                                     ╰──────────────────────── Module not found.
+#18 21.08     │
+#18 21.08     at aggregateBindingErrorsIntoJsError (file:///frontend/node_modules/rolldown/dist/shared/error-CLo6EJKG.mjs:50:18)
+#18 21.08     at async buildEnvironment (file:///frontend/node_modules/vite/dist/node/chunks/node.js:34787:66)
+#18 21.08     at async CAC.<anonymous> (file:///frontend/node_modules/vite/dist/node/cli.js:789:3) {
+#18 21.08   errors: [Getter/Setter]
+#18 21.08 }
+#18 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1
+OUT;
+
+        $region = FailureOutput::select($output);
+
+        $this->assertStringStartsWith('#18 21.08 error during build:', $region);
+        $this->assertStringContainsString("[UNRESOLVED_IMPORT] Could not resolve '../../../../../../third_party/madoromi/color'", $region);
+        $this->assertSame('vite-unresolved-import', DeployFailureExplainer::match($region)['rule'] ?? null);
+    }
+
+    /** What a tail that kept only the import lines still announces, without the banner above them. */
+    public function test_an_unresolved_import_leads_when_the_banner_was_cut_away(): void
+    {
+        $output = "#12 3.4  24 │ import('../../../../docs/architecture/data-model.md?raw'),\n"
+            . "#12 3.4 [UNRESOLVED_IMPORT] Could not resolve '../../../../docs/architecture/data-model.md?raw' in src/services/assistant/provider/docs.ts\n"
+            . "#12 ERROR: process \"/bin/sh -c npm run build\" did not complete successfully: exit code: 1\n";
+
+        $this->assertStringStartsWith("#12 3.4 [UNRESOLVED_IMPORT]", FailureOutput::select($output));
+    }
 }

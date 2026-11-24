@@ -136,6 +136,30 @@ class DeployFailureExplainer
         return preg_match('/[.!?…]$/u', $quote) === 1 ? $quote : $quote.'.';
     }
 
+    /**
+     * The file a bundler could not resolve and the file importing it, in Rolldown's wording (`Could not resolve './x' in
+     * src/y.ts`) or Rollup's, which Vite and its import-analysis plugin print (`Failed to resolve import "./x" from
+     * "src/y.ts"`, `Could not resolve "./x" from "src/y.ts"`). A build that colourises its output is read anyway.
+     *
+     * @return ?array{0: string, 1: string}
+     */
+    private static function unresolvedImport(string $output): ?array
+    {
+        $plain = (string) preg_replace('/\x1B(?:\[[0-9;?]*[A-Za-z]|\][^\x07]*\x07)/', '', $output);
+        $patterns = [
+            '/Failed to resolve import [\'"]([^\'"\n]+)[\'"] from [\'"]([^\'"\n]+)[\'"]/',
+            '/\bCould not resolve [\'"]([^\'"\n]+)[\'"] from [\'"]([^\'"\n]+)[\'"]/',
+            '/\bCould not resolve [\'"]([^\'"\n]+)[\'"] in (\S+)/',
+        ];
+        foreach ($patterns as $pattern) {
+            if (preg_match($pattern, $plain, $m) === 1) {
+                return [$m[1], rtrim($m[2], ':.,')];
+            }
+        }
+
+        return null;
+    }
+
     /** The line git explained itself in, or the first one when it did not. */
     private static function gitFailureLine(string $output, string $first): string
     {
@@ -1128,6 +1152,25 @@ class DeployFailureExplainer
                 static fn (): string => 'A dependency has to be compiled during install, and this build image has no '
                         .'Python or C toolchain for it. Name an image that does in a panelalpha.yaml, '
                         .'or use a release of this dependency that ships a prebuilt binary.',
+            ],
+            'vite-unresolved-import' => [
+                '/(?:Could not resolve|Failed to resolve import) [\'"][^\'"\n]+[\'"]/',
+                static function (array $m, string $output = ''): ?string {
+                    $found = self::unresolvedImport($output);
+                    if ($found === null) {
+                        return null;
+                    }
+                    [$module, $file] = $found;
+                    if (! str_starts_with($module, '.') && ! str_starts_with($module, '/')) {
+                        return null;
+                    }
+
+                    return "The Vite build cannot resolve `{$module}`, which `{$file}` imports: that file is not in the "
+                        .'image the build runs in. The Dockerfile copies only part of the repository into its build '
+                        .'stage, so an import that leaves the copied directory — or a file its COPY list leaves out, '
+                        .'or .dockerignore excludes — has nothing to resolve. Copy it into the image where the import '
+                        .'expects it, or build the image from the repository root, then deploy again.';
+                },
             ],
         ];
     }

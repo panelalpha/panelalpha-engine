@@ -1942,4 +1942,62 @@ OUT;
             'arg only' => ['failed to solve: dockerfile contains no stages to build'],
         ];
     }
+
+    /**
+     * Azgaar/Fantasy-Map-Generator, as logged: the Dockerfile copies `src` but not the `docs` tree that
+     * `src/services/release-notes.ts` imports its changelog from, so Vite resolves nothing there.
+     */
+    public function test_a_vite_build_import_the_dockerfile_left_out_names_the_file(): void
+    {
+        $output = "#15 19.24 error during build:\n"
+            . "#15 19.24 Build failed with 3 errors:\n"
+            . "#15 19.24 [UNRESOLVED_IMPORT] Could not resolve '../../docs/wiki/Changelog.md?raw' in src/services/release-notes.ts\n"
+            . "#15 ERROR: process \"/bin/sh -c npm run build\" did not complete successfully: exit code: 1\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('vite-unresolved-import', $match['rule'] ?? null);
+        $this->assertStringContainsString("cannot resolve `../../docs/wiki/Changelog.md?raw`", $match['message'] ?? '');
+        $this->assertStringContainsString('`src/services/release-notes.ts` imports', $match['message'] ?? '');
+        $this->assertStringContainsString('copies only part of the repository', $match['message'] ?? '');
+    }
+
+    /** Vite 5 and 6 print Rollup's wording, and the import-analysis plugin its own: both name the same two files. */
+    #[DataProvider('unresolvedImportProvider')]
+    public function test_each_bundlers_unresolved_import_wording_is_named(string $output, string $module, string $file): void
+    {
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('vite-unresolved-import', $match['rule'] ?? null);
+        $this->assertStringContainsString("cannot resolve `{$module}`", $match['message'] ?? '');
+        $this->assertStringContainsString("`{$file}` imports", $match['message'] ?? '');
+    }
+
+    /**
+     * @return array<string, array{string, string, string}>
+     */
+    public static function unresolvedImportProvider(): array
+    {
+        return [
+            'rollup' => [
+                "error during build:\n[rollup]: Could not resolve \"./widgets/Chart\" from \"src/pages/Dashboard.tsx\"\n",
+                './widgets/Chart',
+                'src/pages/Dashboard.tsx',
+            ],
+            'import-analysis plugin' => [
+                '[plugin:vite:import-analysis] Failed to resolve import "./utils/format" from "src/main.ts". Does the file exist?',
+                './utils/format',
+                'src/main.ts',
+            ],
+        ];
+    }
+
+    /** A package nothing installed is a dependency to declare, not a file the Dockerfile left out: that is another rule's. */
+    public function test_an_unresolved_package_is_not_a_dockerfile_copy_problem(): void
+    {
+        $output = "error during build:\n[UNRESOLVED_IMPORT] Could not resolve 'left-pad' in src/main.ts";
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertNotSame('vite-unresolved-import', $match['rule'] ?? null);
+    }
 }

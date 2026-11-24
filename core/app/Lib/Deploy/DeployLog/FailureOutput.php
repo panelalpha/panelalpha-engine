@@ -39,9 +39,13 @@ final class FailureOutput
      * A line that says "this is where it died", anchored so prose cannot match: `ERR!` is pnpm, `error:` python or a shell, `ERROR`/`FATAL`
      * webpack or gradle; Maven only by goal and summary lines (all carry a bracket), Go by `.go:` or the last wrapped `imports`, tar's owner refusal before Flutter's advice,
      * and an error a turbo task prints under its `<package>:<task>: ` prefix.
+     * Vite and Rolldown open their report with `error during build:` and list what went wrong below it, so that banner leads
+     * and an unresolved import is a cause on its own when the tail cut the banner away.
      */
     private const CAUSE = [
         '/^#\d+ ERROR:/',
+        '/^error during build:\s*$/',
+        '/\bCould not resolve [\'"][^\'"\n]+[\'"] in \S+/',
         '/Cannot change ownership to uid \d+, gid \d+: Invalid argument/',
         '/^failed to solve:/',
         '/^Error response from daemon:/',

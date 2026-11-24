@@ -66,6 +66,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'webpack4-openssl-unsupported',
             'bun-native-addon-failed',
             'native-build-toolchain-missing',
+            'vite-unresolved-import',
             'missing-embedded-assets',
             'go-cgo-required',
             'go-package-excluded',
