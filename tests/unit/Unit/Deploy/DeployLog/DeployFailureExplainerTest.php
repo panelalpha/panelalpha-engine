@@ -1815,6 +1815,51 @@ OUT;
     }
 
     /**
+     * dpanel: the source the stage is asked for carries build arguments, so the path BuildKit printed after expanding them does
+     * not appear in the instruction at all, and the stage itself has to produce it.
+     */
+    public function test_a_stage_copy_whose_source_carries_build_arguments_still_names_the_stage(): void
+    {
+        $output = <<<'OUT'
+#21 ERROR: failed to calculate checksum of ref ytqo34acgnbw3n68v97vatiu4::lpjlk1z15zsw3i1irfe59vgkh: "/src/runtime/dpanel-musl-amd64": not found
+Dockerfile:123
+--------------------
+ 121 |     ENV APP_ENV=production
+ 122 |
+ 123 | >>> COPY --from=builder /src/runtime/dpanel${APP_FAMILY:+"-${APP_FAMILY}"}-musl-${TARGETARCH} /app/server/dpanel
+ 124 |     COPY ./config.yaml /app/server/config.yaml
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('build stage `builder`', $match['message']);
+        $this->assertStringContainsString('already names it in full', $match['message']);
+        $this->assertStringNotContainsString('not in the repository', $match['message']);
+    }
+
+    /** A stage COPY of a path a build argument could not have produced keeps the checkout wording. */
+    public function test_a_stage_copy_reads_build_arguments_no_wider_than_the_path(): void
+    {
+        $output = <<<'OUT'
+#7 ERROR: failed to calculate checksum of ref d4a6p8wvk3g32ie2lehmshoxm::1qy0qsezx0u2kayjnwdvmhshq: "/config/docker.json": not found
+Dockerfile:12
+--------------------
+  11 |     COPY package.json ./
+  12 | >>> COPY --from=builder ${JAR_FILE} /app/app.jar
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('which is not in the repository', $match['message']);
+    }
+
+    /**
      * qpixel on Debian 11 and flexisip on CentOS 7: the
      * release's archive is gone, which the generic exit code never said.
      */

@@ -1872,17 +1872,27 @@ class DeployFailureExplainer
 
     /**
      * A path the build could not find: either the checkout lacks it (CI or the operator produces it) or the failing `COPY
-     * --from=` looked for it in another build stage, which resolves relative sources from that stage's root.
+     * --from=` looked for it in another build stage, which resolves sources from that stage's root.
      */
     private static function missingBuildPath(string $path, string $output): string
     {
-        $stage = self::copyFromStage($output, $path);
+        $stageCopy = self::copyFromStage($output, $path);
 
-        if ($stage !== null) {
-            return "The project's Dockerfile copies `{$path}` from its own build stage `{$stage}`, which does not "
+        if ($stageCopy !== null) {
+            [$stage, $source] = $stageCopy;
+            $resolved = "The project's Dockerfile copies `{$path}` from its own build stage `{$stage}`, which does not "
                 .'have that path: a source in `COPY --from=` is resolved from the root of that stage, not from '
-                ."the repository or the stage's working directory. The Dockerfile has to name the file's full "
-                .'path inside that stage; only a change to the project\'s Dockerfile fixes it.';
+                ."the repository or the stage's working directory. ";
+
+            // A source the Dockerfile already writes out in full inside that stage is not a path to be corrected there: the
+            // stage simply did not produce the file, which build arguments, the target architecture, or a step that did not run
+            // decide. Saying "name the full path" would send that reader to a line that already has it.
+            return str_starts_with($source, '/') === false
+                ? $resolved."The Dockerfile has to name the file's full path inside that stage; only a change to the "
+                    ."project's Dockerfile fixes it."
+                : $resolved.'That stage has to produce the file, and the Dockerfile already names it in full there, so '
+                    .'what leaves it out is on its side of the copy (a build argument or target architecture that names it '
+                    ."differently, or a step that did not run); only a change to the project's Dockerfile fixes it.";
         }
 
         return "The repository's Dockerfile copies `{$path}`, which is not in the repository. It is "
@@ -1892,26 +1902,102 @@ class DeployFailureExplainer
     }
 
     /**
-     * The build stage the failing COPY took the missing path from, read from the failing instruction BuildKit prints with
-     * `>>>`. Null when that COPY reads the checkout, which is what every other missing-path failure does.
+     * The build stage the failing COPY took the missing path from, and that source as the Dockerfile writes it, read from the
+     * failing instruction BuildKit prints with `>>>`. Null when that COPY reads the checkout, which is what every other
+     * missing-path failure does.
+     *
+     * @return ?array{0: string, 1: string} stage, source
      */
-    private static function copyFromStage(string $output, string $path): ?string
+    private static function copyFromStage(string $output, string $path): ?array
     {
         preg_match_all('/^[^\n]*\|\s*>>>\s*(.+)$/m', $output, $instructions);
 
         foreach ($instructions[1] as $instruction) {
-            if (preg_match('/^COPY\b(\s.*)$/i', trim($instruction), $copy) !== 1) {
+            if (preg_match('/^COPY\b(\s.*)$/i', trim($instruction), $copy) !== 1
+                || preg_match('/--from=(\S+)/', $copy[1], $from) !== 1) {
                 continue;
             }
 
-            if (str_contains($copy[1], $path) === false || preg_match('/--from=(\S+)/', $copy[1], $from) !== 1) {
-                continue;
+            foreach (self::copySources($copy[1]) as $source) {
+                if (self::namesThePath($source, $path)) {
+                    return [$from[1], $source];
+                }
             }
-
-            return $from[1];
         }
 
         return null;
+    }
+
+    /**
+     * The sources of a COPY instruction: its flags and its destination (the last word) dropped.
+     *
+     * @return list<string>
+     */
+    private static function copySources(string $arguments): array
+    {
+        $words = preg_split('/\s+/', trim((string) preg_replace('/(?:^|\s)--[\w-]+(?:=\S+)?/', ' ', $arguments))) ?: [];
+        $words = array_values(array_filter($words, static fn (string $word): bool => $word !== ''));
+
+        return count($words) > 1 ? array_slice($words, 0, -1) : [];
+    }
+
+    /**
+     * Whether a COPY source names the path the build said it lacks. BuildKit prints the path after expansion, and a Dockerfile
+     * writes build variables where it comes from (`${TARGETARCH}`, `$DIR`, `${APP_FAMILY:+"-${APP_FAMILY}"}`), so a variable has
+     * to read as "anything" — including nothing, as an empty build argument expands to.
+     */
+    private static function namesThePath(string $source, string $path): bool
+    {
+        $source = self::withoutPathPrefix($source);
+        $pattern = '';
+        $literal = false;
+
+        for ($at = 0, $length = strlen($source); $at < $length; $at++) {
+            if ($source[$at] === '$') {
+                $at = self::endOfVariable($source, $at) - 1;
+                $pattern .= '.*';
+
+                continue;
+            }
+
+            $literal = true;
+            $pattern .= preg_quote($source[$at], '/');
+        }
+
+        // A source that is nothing but a build variable names no path at all, so it cannot be the one that failed.
+        return $literal && preg_match('/^'.$pattern.'\/?$/i', self::withoutPathPrefix($path)) === 1;
+    }
+
+    /** One path, compared the way BuildKit prints it: without a leading `/` or `./`. */
+    private static function withoutPathPrefix(string $path): string
+    {
+        $path = ltrim($path, '/');
+
+        return str_starts_with($path, './') ? substr($path, 2) : $path;
+    }
+
+    /** Where the build variable starting at $at ends: `${NAME}`, `${NAME:-default}` (one level of nesting) or `$NAME`. */
+    private static function endOfVariable(string $source, int $at): int
+    {
+        $length = strlen($source);
+        if ($at + 1 >= $length || $source[$at + 1] !== '{') {
+            $at++;
+            while ($at < $length && (ctype_alnum($source[$at]) || $source[$at] === '_')) {
+                $at++;
+            }
+
+            return $at;
+        }
+
+        for ($depth = 0, $at++; $at < $length; $at++) {
+            if ($source[$at] === '{') {
+                $depth++;
+            } elseif ($source[$at] === '}' && --$depth === 0) {
+                return $at + 1;
+            }
+        }
+
+        return $length;
     }
 
     /**
