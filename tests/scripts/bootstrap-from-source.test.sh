@@ -200,5 +200,30 @@ expect_order "installer.sh prunes the NAT maps after the migrations, before a NA
 expect_order "the bootstrap prunes the NAT maps after the migrations" \
     "$SCRIPT_DIR/bootstrap-from-source.sh" 'core_artisan migrate --force' 'core_artisan system:exim:rebuild' 'core_artisan system:nat:prune'
 
+# Seeding keeps what the host has without cp -n, which coreutils deprecates with a warning.
+expect_check() { # expect_check <label> <command...>
+    if "${@:2}"; then
+        echo "PASS: $1"
+    else
+        echo "FAIL: $1"
+        failures=$((failures + 1))
+    fi
+}
+expect_check "the bootstrap copies nothing with cp -n" \
+    bash -c "! grep -nE '^[^#]*\bcp -[A-Za-z]*n\b' '$SCRIPT_DIR/bootstrap-from-source.sh'"
+eval "$(sed -n '/^copy_missing() {/,/^}/p' "$SCRIPT_DIR/bootstrap-from-source.sh")"
+mkdir -p seed/tree/sub kept/tree
+echo template >seed/file
+echo template >seed/tree/a
+echo template >seed/tree/sub/b
+echo host >kept/file
+echo host >kept/tree/a
+copy_errors=$( { copy_missing seed/file kept/file; copy_missing seed/file kept/new; copy_missing seed/tree kept/tree; } 2>&1)
+expect_check "copy_missing says nothing" [ -z "$copy_errors" ]
+expect_check "copy_missing keeps a file the host has" grep -qx host kept/file
+expect_check "copy_missing copies a file the host lacks" grep -qx template kept/new
+expect_check "copy_missing keeps a tree's file the host has" grep -qx host kept/tree/a
+expect_check "copy_missing copies what a tree lacks" grep -qx template kept/tree/sub/b
+
 [ "$failures" -eq 0 ] && echo "All passed." || echo "${failures} failed."
 exit "$failures"

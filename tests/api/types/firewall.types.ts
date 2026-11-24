@@ -13,7 +13,7 @@ export interface FirewallStatus {
   default_incoming: string | null;
   default_outgoing: string | null;
   error: string | null;
-  refused_rules: FirewallRefusedRule[];
+  refused_rules: FirewallRefusedRule[] | null;
 }
 
 export type FirewallAction = 'allow' | 'deny';

@@ -20,6 +20,7 @@ class RecoverDindOutcomesTest extends TestCase
         $this->bootInMemoryDatabase();
         $this->makeUser('alice', ['template' => 'dind']);
         ScriptedRecoverDind::$answer = [0, ''];
+        ScriptedRecoverDind::$stderr = '';
         ScriptedRecoverDind::$argv = [];
         ScriptedRecoverDind::$rebuildFails = false;
         $this->app[Kernel::class]->registerCommand(new ScriptedRecoverDind);
@@ -82,7 +83,18 @@ class RecoverDindOutcomesTest extends TestCase
         ScriptedRecoverDind::$answer = [0, "OK    bob\n"];
 
         $this->artisan('project:dind:recover --detect --project=alice')
-            ->expectsOutput('`alice` has no account container on this host: pae project:dind:recover --project=alice --recreate brings it back.')
+            ->expectsOutput('`alice` has no account container on this host: pae project:dind:recover --project=alice --recreate brings it back from its compose file.')
+            ->assertExitCode(1);
+    }
+
+    public function test_a_recovery_of_a_project_without_a_container_says_recreate_brings_it_back(): void
+    {
+        ScriptedRecoverDind::$answer = [1, ''];
+        ScriptedRecoverDind::$stderr = "[recover-sysbox-dind] ERROR: container not found: alice\n";
+
+        $this->artisan('project:dind:recover --project=alice')
+            ->expectsOutput('Recovery failed with exit code 1')
+            ->expectsOutput('`alice` has no account container on this host: pae project:dind:recover --project=alice --recreate brings it back from its compose file.')
             ->assertExitCode(1);
     }
 
@@ -113,6 +125,8 @@ class ScriptedRecoverDind extends RecoverDind
     /** @var array{0: int, 1: string} */
     public static array $answer = [0, ''];
 
+    public static string $stderr = '';
+
     /** @var list<list<string>> */
     public static array $argv = [];
 
@@ -123,8 +137,9 @@ class ScriptedRecoverDind extends RecoverDind
         self::$argv[] = $argv;
         [$code, $output] = self::$answer;
 
-        return new class ($code, $output) extends Process {
-            public function __construct(private int $code, private string $stdout)
+        return new class($code, $output, self::$stderr) extends Process
+        {
+            public function __construct(private int $code, private string $stdout, private string $stderr)
             {
                 parent::__construct(['true']);
             }
@@ -132,6 +147,7 @@ class ScriptedRecoverDind extends RecoverDind
             public function run(?callable $callback = null, array $env = []): int
             {
                 $callback !== null && $callback(Process::OUT, $this->stdout);
+                $callback !== null && $this->stderr !== '' && $callback(Process::ERR, $this->stderr);
 
                 return $this->code;
             }

@@ -74,7 +74,6 @@ class EximConfigInputTest extends TestCase
             'smtp_username with a newline' => ['smtp_username', "user\n*:evil:evil"],
             'sendgrid token with a newline' => ['sendgrid_api_token', "sg-token\nx"],
             'smtp_password with a null byte' => ['smtp_password', "secret\0x"],
-            // Exim sends directly from the host for a provider it does not know.
             'a misspelt smarthost provider' => ['smarthost_provider', 'sendgird'],
         ];
     }

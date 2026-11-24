@@ -29,6 +29,9 @@ final class FailureOutput
     /** BuildKit's `#<step> <seconds> ` in front of a step's output line, or all of an empty one. */
     private const STEP_PREFIX = '/^#\d+ \d+(?:\.\d+)?(?: |$)/';
 
+    /** Turborepo's stderr line for a task that exited non-zero: the task's own error is on stdout. */
+    private const TURBO_TASK_EXIT = '/^[\w@.\/-]+:[a-z][\w:-]*: ERROR: command finished with error:/';
+
     /** How many of a failed step's last lines tell a failure no rule names apart. */
     private const STEP_TAIL = 6;
 
@@ -217,11 +220,13 @@ final class FailureOutput
 
     /**
      * The text a failed build process is reported by: its stderr, unless that is nothing but noise, as with Maven, whose image and
-     * JVM banners go to stderr while its `[ERROR]` lines go to stdout.
+     * JVM banners go to stderr while its `[ERROR]` lines go to stdout, or nothing but Turborepo's task exit, whose task wrote its
+     * own error to stdout.
      */
     public static function fromStreams(string $stderr, string $stdout): string
     {
-        if (self::select($stderr) === '') {
+        $stderrRegion = self::select($stderr);
+        if ($stderrRegion === '' || preg_match(self::TURBO_TASK_EXIT, $stderrRegion) === 1) {
             $region = self::select($stdout);
             if ($region !== '') {
                 return $region;

@@ -50,7 +50,8 @@ test.describe('SSL certificates', () => {
         { data: { cert: TEST_SSL_CERT, key: TEST_SSL_KEY } }
       );
       await expectStatus(response, 422);
-      expect((await response.json()).errors?.cert?.[0]).toContain(`does not cover ${domain}`);
+      const body = (await response.json()) as { errors?: { cert?: string[] } };
+      expect(body.errors?.cert?.[0]).toContain(`does not cover ${domain}`);
     } finally {
       await domainFactory.deleteDomain(setupUser.username, domain);
     }

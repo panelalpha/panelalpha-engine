@@ -320,7 +320,7 @@ class FileAndSshCommandsTest extends TestCase
         $this->assertSame($payload, file_get_contents($out));
     }
 
-    public function test_download_to_an_unwritable_out_path_throws(): void
+    public function test_download_to_an_unwritable_out_path_says_it_could_not_open_it(): void
     {
         $this->needsRealPaths();
         $this->setEnv('SHIM_EXEC', 'test php');
@@ -328,11 +328,9 @@ class FileAndSshCommandsTest extends TestCase
         file_put_contents($this->home() . '/a.txt', 'x');
         $out = '/nonexistent-dir/out.bin';
 
-        // The "Could not open" branch is unreachable: the framework turns
-        // fopen's warning into an exception first.
-        $this->expectException(\ErrorException::class);
-        $this->expectExceptionMessage("fopen({$out}): Failed to open stream");
-        $this->run_('project:file:download', ['project' => self::USER, '--path' => 'a.txt', '--out' => $out]);
+        $this->assertRun(1, "Could not open {$out} for writing\n", 'project:file:download', [
+            'project' => self::USER, '--path' => 'a.txt', '--out' => $out,
+        ]);
     }
 
     // --- project:file:upload ---

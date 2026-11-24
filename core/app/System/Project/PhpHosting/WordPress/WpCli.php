@@ -122,15 +122,18 @@ final class WpCli
 
     /**
      * {@see projectFile()} for a file WP-CLI creates: on PHP hosting the top of the home belongs to root, so the
-     * account can write only in a folder below it.
+     * account can write only in a folder below it. A file inside the home is judged only once the install is found,
+     * so a project without one says so first.
      *
+     * @throws \RuntimeException when PHP hosting has no install to run in
      * @throws ProblemException 422 on $field for a file directly in the home
      */
     public function writableProjectFile(string $field, string $file): string
     {
         $path = $this->projectFile($field, $file);
+        $install = $this->installedPath();
         $home = rtrim($this->project()->homeDirPath(), '/');
-        if (! $this->runsInContainer() && dirname($path) === $home) {
+        if ($install !== null && dirname($path) === $home) {
             throw ProblemException::one($field, $field.'_in_home_root', "The top of the project home {$home} belongs to root, so {$path} cannot be written; choose a file in a folder below it, such as a domain folder.");
         }
 

@@ -87,7 +87,7 @@ class SystemMaintenanceCommandsTest extends TestCase
 
     public function test_lscache_reports_its_state_and_flips_the_setting(): void
     {
-        $this->webserverIs('apache');
+        $this->webserverIs('openlitespeed');
 
         [$code, $out] = $this->run_('system:lscache', ['--disable' => true]);
         $this->assertSame(0, $code);
@@ -107,6 +107,8 @@ class SystemMaintenanceCommandsTest extends TestCase
 
     public function test_lscache_refuses_two_actions_at_once(): void
     {
+        $this->webserverIs('litespeed');
+
         $this->assertSame([1, "LS cache is enabled\nToo many arguments\n"], $this->run_('system:lscache', ['--enable' => true, '--disable' => true]));
         $this->assertSame([1, "LS cache is enabled\nToo many arguments\n"], $this->run_('system:lscache', ['--disable' => true, '--rebuild-config' => true]));
         $this->assertSame([], Setting::query()->where('name', 'disable-lscache')->pluck('value')->all());
@@ -114,12 +116,23 @@ class SystemMaintenanceCommandsTest extends TestCase
 
     public function test_a_webserver_entry_it_does_not_have_is_an_error(): void
     {
-        $this->webserverIs('apache');
+        $this->webserverIs('litespeed');
 
         $this->assertSame(
             [1, "[ERROR] Unsupported config entry for current webserver\n"],
+            $this->run_('system:webserver:update', ['name' => 'client_max_body_size', 'value' => '8m'])
+        );
+    }
+
+    public function test_a_webserver_that_is_not_litespeed_has_no_entries_to_set(): void
+    {
+        $this->webserverIs('apache');
+
+        $this->assertSame(
+            [1, "Only a LiteSpeed webserver has config entries to set; this engine runs apache.\n"],
             $this->run_('system:webserver:update', ['name' => 'serial_number', 'value' => 'ABCD'])
         );
+        $this->assertSame([], $this->root->actions());
     }
 
     public function test_a_litespeed_serial_number_is_validated_written_and_applied(): void

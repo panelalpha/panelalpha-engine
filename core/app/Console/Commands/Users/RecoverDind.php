@@ -61,12 +61,17 @@ class RecoverDind extends Command
         $this->warn('Running host recovery in the host\'s namespaces...');
         $process = $this->recoveryProcess($this->recoveryCommand($username, $allStuck, $wipeInner, $recreate));
         $process->setTimeout(300);
-        $process->run(function ($type, $buffer) {
+        $errors = '';
+        $process->run(function (string $type, string $buffer) use (&$errors): void {
             $this->output->write($buffer);
+            $errors .= $type === Process::ERR ? $buffer : '';
         });
 
         if ($process->getExitCode() !== 0) {
             $this->error('Recovery failed with exit code '.(string) $process->getExitCode());
+            if ($username && ! $recreate && self::containerMissing($errors, (string) $username)) {
+                $this->sayRecreateBringsItBack((string) $username);
+            }
 
             return (int) $process->getExitCode();
         }
@@ -112,7 +117,7 @@ class RecoverDind extends Command
 
         $verdicts = self::verdicts($process->getOutput(), $username);
         if ($username !== null && $verdicts === []) {
-            $this->error("`{$username}` has no account container on this host: pae project:dind:recover --project={$username} --recreate brings it back.");
+            $this->sayRecreateBringsItBack($username);
 
             return 1;
         }
@@ -138,6 +143,17 @@ class RecoverDind extends Command
             static fn (array $m): string => rtrim($m[0]),
             array_filter($matches, static fn (array $m): bool => $username === null || $m[1] === $username)
         ));
+    }
+
+    private function sayRecreateBringsItBack(string $username): void
+    {
+        $this->error("`{$username}` has no account container on this host: pae project:dind:recover --project={$username} --recreate brings it back from its compose file.");
+    }
+
+    /** The broker's `ERROR: container not found: <name>`, said when the account has no container to recover. */
+    private static function containerMissing(string $errors, string $username): bool
+    {
+        return preg_match('/ERROR: container not found: '.preg_quote($username, '/').'\s*$/m', $errors) === 1;
     }
 
     /** @param  list<string>  $argv */

@@ -14,7 +14,7 @@ from . import hostns, peer, protocol, runner
 from .actions import Policy, registry
 from .actions.rootscripts import PUSH_LOCK
 from .audit import Audit, Audited
-from .channel import Channel
+from .channel import Channel, ClientGone
 from .refused import Refused
 
 CACHE_REGISTRY_LOCK = os.path.basename(PUSH_LOCK)
@@ -74,6 +74,8 @@ class Broker:
             fail(conn, audited.fields, protocol.EXIT_REFUSED, f'{self.program}: refused: {e}\n', refused=str(e))
         except protocol.ProtocolError as e:
             fail(conn, audited.fields, protocol.EXIT_PROTOCOL, f'{self.program}: {e}\n', refused=str(e))
+        except ClientGone:
+            audited.fields.update(exit=1, error='the client went away')
         except OSError as e:
             fail(conn, audited.fields, 1, f'{self.program}: {e.strerror or e}\n', error=str(e))
         except Exception as e:

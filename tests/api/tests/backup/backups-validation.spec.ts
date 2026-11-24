@@ -15,12 +15,15 @@ test.describe('project backups validation', () => {
   const shared = sharedProject('simple');
   test.afterAll(() => shared.dispose());
 
-  test('a PHP account is no longer refused: a missing store is 404', async ({ api }) => {
+  test('a PHP account is no longer refused: a missing store is 422 container_not_found', async ({
+    api,
+  }) => {
     const user = await shared.get();
     const response = await api.createProjectBackupRaw(user.username, { container: 'missing' });
-    await expectStatus(response, 404);
-    expect(JSON.stringify(response.body), 'the refusal says the store is unknown').toMatch(
-      /container not found/i
+    await expectStatus(response, 422);
+    const problems = (response.body as { problems?: { code?: string }[] }).problems;
+    expect(problems?.[0]?.code, 'the refusal says the store is unknown').toBe(
+      'container_not_found'
     );
   });
 

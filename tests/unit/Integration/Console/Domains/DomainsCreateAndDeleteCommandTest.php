@@ -104,8 +104,8 @@ class DomainsCreateAndDeleteCommandTest extends TestCase
         $this->artisan('domain:delete --project=alice')
             ->expectsOutput('Domain name is required (positional argument or --domain).')
             ->assertExitCode(1);
-        $this->artisan('domain:delete shop.example.test')
-            ->expectsOutput('--project is required.')
+        $this->artisan('domain:delete none.example.test')
+            ->expectsOutput("Domain 'none.example.test' not found.")
             ->assertExitCode(1);
         $this->artisan('domain:delete shop.example.test --project=nobody')
             ->expectsOutput("Project 'nobody' not found.")

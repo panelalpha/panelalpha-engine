@@ -62,7 +62,7 @@ class UnconfirmedChangeTest extends TestCase
             'backup container create' => ['backup:container:create', [
                 '--name' => 'other', '--driver' => 'local', '--location' => '/opt/panelalpha/backups/other',
             ]],
-            'backup container update' => ['backup:container:update', ['container' => 'box', '--location' => '/opt/panelalpha/backups/moved']],
+            'backup container update' => ['backup:container:update', ['container' => 'spare', '--location' => '/opt/panelalpha/backups/moved']],
             'backup container delete' => ['backup:container:delete', ['container' => 'spare']],
             'project backup delete' => ['project:backup:delete', ['project' => 'alice', 'backup' => '1']],
             'project backup restore' => ['project:backup:restore', ['project' => 'alice', 'backup' => '1']],

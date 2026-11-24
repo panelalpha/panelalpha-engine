@@ -44,7 +44,7 @@ class TunnelCommandsTest extends TestCase
         ];
 
         foreach ($cases as [$args, $message]) {
-            $this->artisan('domain:tunnel:create ' . $args)
+            $this->artisan('domain:tunnel:create '.$args)
                 ->expectsOutputToContain($message)
                 ->assertExitCode(1);
         }
@@ -58,7 +58,7 @@ class TunnelCommandsTest extends TestCase
 
         $cases = [
             ['a.example.com --hostname=b.example.com --project=alice', "Conflicting hostnames: argument 'a.example.com' vs --hostname='b.example.com'."],
-            ['app.example.com', '--project is required.'],
+            ['missing.example.com', "Tunnel 'missing.example.com' not found."],
             ['--project=alice', 'Tunnel hostname is required (positional argument or --hostname).'],
             ['app.example.com --project=nobody', "Project 'nobody' not found."],
             ['missing.example.com --project=alice', "Tunnel 'missing.example.com' not found for project 'alice'."],
@@ -67,10 +67,23 @@ class TunnelCommandsTest extends TestCase
         ];
 
         foreach ($cases as [$args, $message]) {
-            $this->artisan('domain:tunnel:delete ' . $args)
+            $this->artisan('domain:tunnel:delete '.$args)
                 ->expectsOutputToContain($message)
                 ->assertExitCode(1);
         }
+
+        $this->assertSame(1, Tunnel::query()->count());
+    }
+
+    public function test_delete_without_project_finds_the_tunnels_own_project(): void
+    {
+        $this->addTunnel('app.example.com', 'alice.test');
+
+        $this->artisan('domain:tunnel:delete app.example.com')
+            ->expectsOutputToContain('| Project         | alice ')
+            ->expectsConfirmation('Delete this tunnel?', 'no')
+            ->expectsOutput('Cancelled.')
+            ->assertExitCode(0);
 
         $this->assertSame(1, Tunnel::query()->count());
     }

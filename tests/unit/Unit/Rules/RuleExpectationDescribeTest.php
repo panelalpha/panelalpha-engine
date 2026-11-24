@@ -10,9 +10,9 @@ use Tests\Support\TestNetwork;
 class RuleExpectationDescribeTest extends TestCase
 {
     /**
-     * @param list<mixed> $params
-     * @param list<mixed> $fieldRules
-     * @param array<string, mixed>|null $expected
+     * @param  list<mixed>  $params
+     * @param  list<mixed>  $fieldRules
+     * @param  array<string, mixed>|null  $expected
      */
     #[DataProvider('rules')]
     public function test_a_failed_rule_says_what_it_expected(string $rule, array $params, array $fieldRules, ?array $expected): void
@@ -61,6 +61,8 @@ class RuleExpectationDescribeTest extends TestCase
         yield 'digits_between' => ['digits_between', ['2', '6'], [], ['expected' => 'between 2 and 6 digits']];
         yield 'min of a number' => ['min', ['1'], ['numeric'], ['expected' => 'a number at least 1']];
         yield 'max of a list' => ['max', ['3'], ['array'], ['expected' => 'at most 3 items']];
+        yield 'min of one item' => ['min', ['1'], ['array'], ['expected' => 'at least 1 item']];
+        yield 'min of one character' => ['min', ['1'], ['string'], ['expected' => 'at least 1 character']];
         yield 'size of a file' => ['size', ['512'], ['file'], ['expected' => 'a file of exactly 512 KB']];
         yield 'between characters' => ['between', ['2', '8'], ['string'], ['expected' => 'between 2 and 8 characters']];
         yield 'gt a number' => ['gt', ['0'], ['integer'], ['expected' => 'a number more than 0']];

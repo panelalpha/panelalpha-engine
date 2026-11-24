@@ -52,6 +52,17 @@ class StreamingTest(support.Serving):
             os.close(watch)
         self.assertTrue(self.broker_alive())
 
+    def test_a_client_that_hangs_up_is_audited_with_an_exit_and_the_error(self):
+        pidfile = self.path('exchange', 'pid')
+        conn = self.connect()
+        conn.sendall(protocol.request('test.sleep', [pidfile], False))
+        self.wait_for_pid(pidfile)
+        conn.close()
+        entry = self.audited()
+        self.assertEqual((entry['action'], entry['exit']), ('test.sleep', 1))
+        self.assertEqual(entry['error'], 'the client went away')
+        self.assertTrue(self.broker_alive())
+
     def test_the_action_dies_when_the_client_sends_a_broken_frame(self):
         pidfile = self.path('exchange', 'pid')
         conn = self.connect()

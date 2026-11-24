@@ -199,11 +199,13 @@ final class RuleExpectation
 
     private static function bound(string $kind, string $how, string $n): string
     {
+        $plural = $n === '1' ? '' : 's';
+
         return match ($kind) {
             'number' => "a number {$how} {$n}",
-            'list' => "{$how} {$n} items",
+            'list' => "{$how} {$n} item{$plural}",
             'file' => "a file of {$how} {$n} KB",
-            default => "{$how} {$n} characters",
+            default => "{$how} {$n} character{$plural}",
         };
     }
 

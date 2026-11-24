@@ -156,6 +156,22 @@ check_prerequisites() {
     resolve_public_ip
 }
 
+# Copies what dst lacks from src (a file or a tree), keeping every path dst
+# already has. Not cp -n: coreutils changed its exit status and deprecated it,
+# and uutils cp differs again.
+copy_missing() { # src dst
+    local src=$1 dst=$2 rel
+    if [ ! -d "$src" ]; then
+        [ -e "$dst" ] || [ -L "$dst" ] || cp -P "$src" "$dst"
+        return
+    fi
+    mkdir -p "$dst"
+    while IFS= read -r -d '' rel; do
+        rel=${rel#./}
+        [ -e "$dst/$rel" ] || [ -L "$dst/$rel" ] || cp -RP "$src/$rel" "$dst/$rel"
+    done < <(cd "$src" && find . -mindepth 1 -print0)
+}
+
 # A line appended to <file> starts a line of its own.
 append_env_line() { # <file> <line>
     [ -z "$(tail -c1 "$1")" ] || echo "" >>"$1"
@@ -216,8 +232,8 @@ set_dind_runtime() {
 
 prepare_env_files() {
     step "Preparing .env and .env-core"
-    cp -n .env.example .env
-    cp -n .env-core.example .env-core
+    copy_missing .env.example .env
+    copy_missing .env-core.example .env-core
     bash scripts/secure-env-core.sh "$PWD/.env-core"
     # retired settings
     sed -i '/^PRIVILEGED_\(BROKER_AREAS\|TRANSPORT\)=/d' .env-core
@@ -244,11 +260,11 @@ create_storage_tree() {
 # docker-compose.yml includes the gitignored docker-compose.yml-webserver, so
 # compose cannot parse the project without it.
 seed_compose_include() {
-    cp -n docker-compose.yml-nginx-proxy docker-compose.yml-webserver
+    copy_missing docker-compose.yml-nginx-proxy docker-compose.yml-webserver
     bash scripts/refresh-webserver-image.sh "$PWD" || warn "Could not bring the webserver image tag up to date"
 }
 
-# Host state is copied without overwriting (-n); the scripts and logrotate
+# Host state is copied without overwriting; the scripts and logrotate
 # files are engine code and always copied. pure-ftpd logs no failed login
 # without a password database.
 seed_config_dirs() {
@@ -257,17 +273,17 @@ seed_config_dirs() {
         webserver-logs/{apache,nginx,nginx-proxy,litespeed,openlitespeed} \
         logs/{litespeed,exim} \
         config/{pure-ftpd,sftp,logrotate,exim}
-    cp -Rn templates/webserver-config/. webserver-config/
-    cp -Rn templates/config/pure-ftpd/. config/pure-ftpd/
+    copy_missing templates/webserver-config webserver-config
+    copy_missing templates/config/pure-ftpd config/pure-ftpd
     chmod +x config/pure-ftpd/entrypoint.sh
     mkdir -p pureftpd
     touch pureftpd/pureftpd.passwd
-    cp -Rn templates/config/sftp/. config/sftp/
+    copy_missing templates/config/sftp config/sftp
     cp templates/config/sftp/{entrypoint.sh,sync-logins.sh} config/sftp/
     bash scripts/refresh-sftp-entrypoint.sh "$PWD" || warn "Could not recreate the sftp container for a changed entry point"
-    cp -Rn templates/config/logrotate/. config/logrotate/
+    copy_missing templates/config/logrotate config/logrotate
     cp templates/config/logrotate/{apache,apache-users,nginx,nginx-proxy,php}.conf config/logrotate/
-    cp -Rn templates/config/exim/. config/exim/
+    copy_missing templates/config/exim config/exim
     bash scripts/seed-modsecurity.sh "$PWD"
 }
 

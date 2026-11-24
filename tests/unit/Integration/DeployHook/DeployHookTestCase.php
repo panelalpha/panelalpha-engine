@@ -38,6 +38,7 @@ abstract class DeployHookTestCase extends TestCase
         foreach ([
             '2014_10_12_000000_create_users_table.php',
             '2025_09_29_121922_add_status_to_users_table.php',
+            '2026_09_04_180000_add_staging_to_users_table.php',
             '2026_09_21_000000_create_deploy_hooks_tables.php',
             '2026_09_22_000000_add_pending_delivery_to_deploy_hooks_table.php',
             '2026_09_23_000000_add_diagnostics_to_deploy_hooks_tables.php',

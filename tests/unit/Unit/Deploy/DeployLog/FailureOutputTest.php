@@ -43,30 +43,23 @@ class FailureOutputTest extends TestCase
     }
 
     /**
+     * typehero's host build: turbo prints the task's own error, prefixed with its task name, on stdout, and on stderr only its
+     * telemetry banner and the task's exit, which led the failure reason.
+     */
+    public function test_a_turborepo_task_error_leads_not_turbos_exit_summary(): void
+    {
+        $reason = FailureOutput::fromStreams(self::TYPEHERO_STDERR, self::TYPEHERO_STDOUT);
+
+        $this->assertStringStartsWith('web:build: Error: No GITHUB_ID has been provided.', $reason);
+        $this->assertStringNotContainsString('telemetry', $reason);
+        $this->assertStringNotContainsString('command finished with error', $reason);
+        $this->assertStringStartsWith('web:build: Error: No GITHUB_ID has been provided.', FailureOutput::select($reason));
+    }
+
+    /**
      * ntfy's Makefile asks git for a version in a build context with no .git,
      * and those `fatal:` lines led the headline twelve lines above the reason.
      */
-    /** typehero: the build error is prefixed with turbo's task name, and turbo's telemetry banner prints after it. */
-    public function test_a_turborepo_task_error_leads_not_the_telemetry_banner(): void
-    {
-        $output = <<<'OUT'
-        web:build: Error: No GITHUB_ID has been provided.
-        web:build: Error: Failed to collect page data for /api/auth/[...nextauth]
-        web:build:  ELIFECYCLE  Command failed with exit code 1.
-        Attention:
-        Turborepo now collects completely anonymous telemetry regarding usage.
-        This information is used to shape the Turborepo roadmap and prioritize features.
-        You can learn more, including how to opt-out if you'd not like to participate in this anonymous program, by visiting the following URL:
-        https://turborepo.com/docs/telemetry
-        web:build: ERROR: command finished with error: command (/app/apps/web) /tmp/corepack-bin/pnpm run build exited (1)
-        OUT;
-
-        $region = FailureOutput::select($output);
-
-        $this->assertStringStartsWith('web:build: Error: No GITHUB_ID has been provided.', $region);
-        $this->assertStringNotContainsString('telemetry', $region);
-    }
-
     public function test_a_go_toolchain_refusal_leads_not_gits_missing_repository(): void
     {
         $output = <<<'OUT'
@@ -576,6 +569,94 @@ OUT;
      * and the JVM banner, and Maven's own failure is on stdout. The deploy said
      * "Failed to start app: mkdir: cannot create directory '/root'".
      */
+    private const TYPEHERO_STDOUT = <<<'OUT'
+        node_modules installed, building
+        • Packages in scope: @repo/auth, @repo/db, @repo/lint, @repo/monaco, @repo/og-utils, @repo/tsconfig, @repo/ui, web
+        • Running build in 8 packages
+        • Remote caching disabled
+        @repo/db:db:generate: cache miss, executing 8ac8c08078b3ed92
+        @repo/db:db:generate:
+        @repo/db:db:generate: > @repo/db@0.1.1 db:generate /app/packages/db
+        @repo/db:db:generate: > dotenv -e ../../.env prisma generate
+        @repo/db:db:generate:
+        @repo/db:db:generate: prisma:warn Prisma failed to detect the libssl/openssl version to use, and may not work as expected. Defaulting to "openssl-1.1.x".
+        @repo/db:db:generate: Please manually install OpenSSL via `apt-get update -y && apt-get install -y openssl` and try installing Prisma again. If you're running Prisma on Docker, add this command to your Dockerfile, or switch to an image that already has OpenSSL installed.
+        @repo/db:db:generate: Prisma schema loaded from schema.prisma
+        @repo/db:db:generate: prisma:warn Prisma failed to detect the libssl/openssl version to use, and may not work as expected. Defaulting to "openssl-1.1.x".
+        @repo/db:db:generate: Please manually install OpenSSL via `apt-get update -y && apt-get install -y openssl` and try installing Prisma again. If you're running Prisma on Docker, add this command to your Dockerfile, or switch to an image that already has OpenSSL installed.
+        @repo/db:db:generate:
+        @repo/db:db:generate: ✔ Generated Prisma Client (v5.21.1) to ./../../node_modules/@prisma/client in 372ms
+        @repo/db:db:generate:
+        @repo/db:db:generate: Start by importing your Prisma Client (See: http://pris.ly/d/importing-client)
+        @repo/db:db:generate:
+        @repo/db:db:generate: Tip: Want to turn off tips and other hints? https://pris.ly/tip-4-nohints
+        @repo/db:db:generate:
+        web:build: cache miss, executing 322b7858c07c5672
+        web:build:
+        web:build: > web@0.1.0 build /app/apps/web
+        web:build: > dotenv -e ../../.env next build
+        web:build:
+        web:build: ⚠ No build cache found. Please configure build caching for faster rebuilds. Read more: https://nextjs.org/docs/messages/no-cache
+        web:build: ▲ Next.js 16.2.10 (Turbopack)
+        web:build: - Experiments (use with caution):
+        web:build:   · clientTraceMetadata
+        web:build:
+        web:build:   Creating an optimized production build ...
+        web:build: Browserslist: browsers data (caniuse-lite) is 19 months old. Please run:
+        web:build:   npx update-browserslist-db@latest
+        web:build:   Why you should do it regularly: https://github.com/browserslist/update-db#readme
+        web:build: Turbopack build encountered 1 warnings:
+        web:build: [externals]/@prisma/client
+        web:build: unexpected export *
+        web:build: export * used with module [externals]/@prisma/client [external] (@prisma/client, cjs, [project]/node_modules/@prisma/client) which is a CommonJS module with exports only available at runtime
+        web:build: List all export names manually (`export { a, b, c } from "...") or rewrite the module to ESM, to avoid the additional runtime code.`
+        web:build:
+        web:build: Import trace:
+        web:build:   external:
+        web:build:     [externals]/@prisma/client [external]
+        web:build:     ./apps/web/src/app/api/cron/sync-contributors/route.ts [App Route]
+        web:build:
+        web:build: ✓ Compiled successfully in 26.9s
+        web:build:   Running next.config.js provided runAfterProductionCompile ...
+        web:build: ✓ Completed runAfterProductionCompile in 776ms
+        web:build:   Running TypeScript ...
+        web:build:   Finished TypeScript in 24.3s ...
+        web:build:   Collecting page data using 7 workers ...
+        web:build: Error: No GITHUB_ID has been provided.
+        web:build:     at module evaluation (.next/server/chunks/_0kwpera._.js:405:63055)
+        web:build:     at instantiateModule (.next/server/chunks/[turbopack]_runtime.js:853:9)
+        web:build:     at getOrInstantiateModuleFromParent (.next/server/chunks/[turbopack]_runtime.js:877:12)
+        web:build:     at Context.esmImport [as i] (.next/server/chunks/[turbopack]_runtime.js:281:20)
+        web:build:     at module evaluation (.next/server/chunks/[root-of-the-server]__0fsw-9c._.js:2:1642)
+        web:build:     at instantiateModule (.next/server/chunks/[turbopack]_runtime.js:853:9)
+        web:build:     at instantiateRuntimeModule (.next/server/chunks/[turbopack]_runtime.js:882:12)
+        web:build:     at getOrInstantiateRuntimeModule (.next/server/chunks/[turbopack]_runtime.js:895:12)
+        web:build:     at Object.m (.next/server/chunks/[turbopack]_runtime.js:898:18)
+        web:build:     at Object.<anonymous> (.next/server/app/api/auth/[...nextauth]/route.js:7:3)
+        web:build:
+        web:build: > Build error occurred
+        web:build: Error: Failed to collect page data for /api/auth/[...nextauth]
+        web:build:     at ignore-listed frames {
+        web:build:   type: 'Error'
+        web:build: }
+        web:build:  ELIFECYCLE  Command failed with exit code 1.
+        Tasks:    1 successful, 2 total
+        Cached:    0 cached, 2 total
+        Time:    1m3.701s
+        Failed:    web#build
+        OUT;
+
+    private const TYPEHERO_STDERR = <<<'OUT'
+        Attention:
+        Turborepo now collects completely anonymous telemetry regarding usage.
+        This information is used to shape the Turborepo roadmap and prioritize features.
+        You can learn more, including how to opt-out if you'd not like to participate in this anonymous program, by visiting the following URL:
+        https://turborepo.com/docs/telemetry
+        web:build: ERROR: command finished with error: command (/app/apps/web) /tmp/corepack-bin/pnpm run build exited (1)
+        web#build: command (/app/apps/web) /tmp/corepack-bin/pnpm run build exited (1)
+         ERROR  run failed: command  exited (1)
+        OUT;
+
     private const TIGASE_STDERR = "mkdir: cannot create directory ‘/root’: Permission denied\nPicked up JAVA_TOOL_OPTIONS: -Xmx3641m\n";
 
     private const TIGASE_STDOUT = <<<'OUT'

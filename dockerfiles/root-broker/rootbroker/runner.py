@@ -109,7 +109,7 @@ class Pump:
         self.exited = False
 
     def run(self):
-        """The command's exit code once it has ended and said all it had to; None once the client has hung up."""
+        """The command's exit code once it has ended and said all it had to; ClientGone once the client has hung up."""
         self.selector.register(self.channel, selectors.EVENT_READ, self.from_client)
         for stream, read in self.readers:
             self.selector.register(stream, selectors.EVENT_READ, read)
@@ -119,10 +119,7 @@ class Pump:
             while (self.reading() or not self.exited) and not (self.detach and self.exited):
                 self.select(None if self.reading() or exit_watch else 0.05)
                 self.exited = self.exited or (not exit_watch and self.process.poll() is not None)
-        except ClientGone:
-            kill_group(self.process)
-            return None
-        except protocol.ProtocolError:
+        except (ClientGone, protocol.ProtocolError):
             kill_group(self.process)
             raise
         code = exit_code(self.process.wait())
@@ -222,7 +219,7 @@ class Console:
             self.channel.exit(code)
         except ClientGone:
             kill_group(self.process)
-            return None
+            raise
         finally:
             os.close(self.controller)
         return code
@@ -296,16 +293,13 @@ def started(channel, plan, answered):
 
 
 def run_native(channel, plan):
-    try:
-        code = plan.native(Sent(channel, plan.passed))
-        channel.exit(code)
-    except ClientGone:
-        return None
+    code = plan.native(Sent(channel, plan.passed))
+    channel.exit(code)
     return code
 
 
 def run(channel, plan, answered=None):
-    """The plan's exit code once the client is answered; None once the client has hung up."""
+    """The plan's exit code once the client is answered; ClientGone once the client has hung up."""
     if plan.native is not None:
         return run_native(channel, plan)
     try:

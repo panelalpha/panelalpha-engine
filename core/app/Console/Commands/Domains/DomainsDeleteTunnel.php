@@ -29,7 +29,7 @@ class DomainsDeleteTunnel extends Command
         {hostname? : Public tunnel hostname to remove}
         {--hostname= : Public tunnel hostname (alternative to the positional argument)}
         {--domain= : Local domain the tunnel is attached to (optional filter)}
-        {--project= : Project username}
+        {--project= : Project that owns the tunnel; when given, a tunnel of another project is refused}
         {--force : Skip confirmation}';
 
     protected $description = 'Detach and delete a public tunnel hostname from a local domain';
@@ -48,26 +48,28 @@ class DomainsDeleteTunnel extends Command
         }
         $hostname = $positional !== '' ? $positional : $optionHostname;
 
-        if ($project === '') {
-            $this->error('--project is required.');
-
-            return 1;
-        }
         if ($hostname === '') {
             $this->error('Tunnel hostname is required (positional argument or --hostname).');
 
             return 1;
         }
 
-        $user = User::findByUsername($project);
-        if (! $user) {
+        $user = $project === '' ? null : User::findByUsername($project);
+        if ($project !== '' && ! $user) {
             $this->error("Project '{$project}' not found.");
 
             return 1;
         }
 
         $tunnel = Tunnel::findByHostname($hostname);
-        if (! $tunnel || (int) $tunnel->user_id !== (int) $user->id) {
+        if ($user === null) {
+            $user = $tunnel?->user;
+            if (! $tunnel || ! $user) {
+                $this->error("Tunnel '{$hostname}' not found.");
+
+                return 1;
+            }
+        } elseif (! $tunnel || (int) $tunnel->user_id !== (int) $user->id) {
             $this->error("Tunnel '{$hostname}' not found for project '{$project}'.");
 
             return 1;
