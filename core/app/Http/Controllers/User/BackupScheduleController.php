@@ -43,7 +43,7 @@ class BackupScheduleController extends Controller
     #[OA\Put(
         path: '/projects/{username}/backup-schedule',
         summary: 'Create or replace the automatic backup schedule of a project',
-        description: 'Cron is a five-field expression evaluated in UTC and may run at most once an hour. An unresolvable container answers 422 `container_not_found`, a schedule more frequent than hourly 422 `cron_too_frequent`.',
+        description: 'Cron is a five-field expression evaluated in UTC and may run at most once an hour. An unresolvable container answers 422 `container_not_found`, a schedule more frequent than hourly 422 `cron_too_frequent`, and one that selects neither files nor databases 422 `nothing_to_back_up`.',
         security: [['bearerAuth' => []]],
         tags: ['Backups'],
         parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],

@@ -42,6 +42,8 @@ class ProjectsContainerCopyTest extends TestCase
         $this->root = sys_get_temp_dir() . '/pa-container-copy-' . bin2hex(random_bytes(6));
         mkdir($this->root . '/live', 0777, true);
         mkdir($this->root . '/stg/project', 0777, true);
+        ContainerCopyProject::$hasApp = true;
+        ContainerCopyProject::$proxyRuleSyncs = 0;
     }
 
     protected function tearDown(): void
@@ -67,9 +69,26 @@ class ProjectsContainerCopyTest extends TestCase
             'stg repointCopiedAppFiles live',
             'stg startUserApp',
         ], $this->steps);
+        $this->assertSame(1, ContainerCopyProject::$proxyRuleSyncs);
         $stg = User::findByUsernameOrFail('stg');
         $this->assertSame(8000, $stg->getAppPort());
         $this->assertSame('active', $stg->status);
+    }
+
+    /** Routing it to the app's port would answer 502: nothing in the copy listens there. */
+    public function test_a_copy_of_a_project_never_deployed_serves_its_own_document_root(): void
+    {
+        ContainerCopyProject::$hasApp = false;
+        $this->stagingPair();
+        $copyDomain = User::findByUsernameOrFail('stg')->getMainDomain();
+        $copyDomain->details = [];
+        $copyDomain->save();
+
+        $this->projects()->copy('live', 'stg');
+
+        $this->assertSame(0, ContainerCopyProject::$proxyRuleSyncs);
+        $this->assertNotContains('stg startUserApp', $this->steps);
+        $this->assertSame('/staging.shop.test/public_html', User::findByUsernameOrFail('stg')->getMainDomain()?->getDocumentRoot());
     }
 
     public function test_a_copy_whose_run_file_publishes_no_port_keeps_the_sources(): void
@@ -312,9 +331,13 @@ final class ContainerCopyProject extends Project
         return [];
     }
 
+    public static bool $hasApp = true;
+
+    public static int $proxyRuleSyncs = 0;
+
     public function hasUserApp(): bool
     {
-        return true;
+        return self::$hasApp;
     }
 
     public function startUserApp(bool $forceRecreate = false): array
@@ -385,5 +408,6 @@ final class ContainerCopyProject extends Project
 
     public function syncGeneratedProxyRules(): void
     {
+        self::$proxyRuleSyncs++;
     }
 }

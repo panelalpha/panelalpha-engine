@@ -60,7 +60,7 @@ class VaultSecretCreateTool extends ApiTool
             'verify_with' => $schema->object(fn ($schema): array => [
                 'repo_url' => $schema->string()->description('Example: https://github.com/acme/shop.'),
                 'hostname' => $schema->string()->description('Example: shop.example.com.'),
-            ])->description('What the pasted secret is checked against before it is saved. `git_token`: `repo_url`, the HTTPS repository the token must be able to read. `cloudflare_api_token`: `hostname` (optional), a domain whose zone the token must see. A refused token is not stored and the form asks again; an unreachable host saves it unchecked.'),
+            ])->description('What the pasted secret is checked against before it is saved. `git_token`: `repo_url`, the HTTPS repository the token must be able to read. `cloudflare_api_token`: `hostname` (optional), a domain whose zone the token must see. A refused token is not stored and the form asks again, and so is one for a repository whose host does not resolve or resolves to an internal address, which this engine does not contact; a host that resolves but does not answer saves it unchecked.'),
         ];
     }
 }

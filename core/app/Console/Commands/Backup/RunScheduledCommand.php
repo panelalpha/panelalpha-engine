@@ -38,6 +38,7 @@ class RunScheduledCommand extends Command
             ScheduledBackupOutcome::Started => "backup {$run->backup?->id} queued to {$schedule->container?->name} (task {$run->task?->id}).",
             ScheduledBackupOutcome::Waiting => 'the project is busy; the next run tries again.',
             ScheduledBackupOutcome::Skipped => 'the project stayed busy for an hour; this run is skipped, the next is at '.$schedule->next_run_at?->toIso8601String().'.',
+            ScheduledBackupOutcome::NothingSelected => 'the schedule selects neither files nor databases; this run is skipped, the next is at '.$schedule->next_run_at?->toIso8601String().'.',
             ScheduledBackupOutcome::Disabled => 'schedule disabled, its project or backup container no longer exists.',
         };
     }

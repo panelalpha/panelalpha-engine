@@ -193,6 +193,25 @@ class BackupContainerApiTest extends TestCase
         $this->assertNotNull(BackupContainer::query()->find($box->id), 'the job deletes it, not the request');
     }
 
+    /** Nothing is moved, so a store that holds backups would lose every one of them. */
+    public function test_a_container_with_backups_keeps_its_location_and_driver(): void
+    {
+        $box = $this->container('box');
+        $user = $this->makeUser('alice');
+        BackupRecord::create(['user_id' => $user->id, 'username' => 'alice', 'container_id' => $box->id]);
+
+        foreach ([['location' => '/opt/panelalpha/moved'], ['driver' => 's3', 'credentials' => ['access_key_id' => 'K', 'secret_access_key' => 'S']]] as $change) {
+            $this->putJson("/api/backup-containers/{$box->id}", $change)
+                ->assertStatus(409)
+                ->assertJsonPath('problems.0.code', 'container_has_backups')
+                ->assertJsonPath('message', 'Cannot change the driver or location of a backup container while it holds 1 backup: they would stay where they are and no longer be found. Delete them first, or create another container.');
+        }
+        $this->assertSame('/opt/panelalpha/backups/box', $box->fresh()->location);
+        $this->assertSame('local', $box->fresh()->driver);
+
+        $this->putJson("/api/backup-containers/{$box->id}", ['name' => 'renamed', 'location' => '/opt/panelalpha/backups/box/'])->assertOk();
+    }
+
     public function test_an_enabled_schedule_keeps_the_container_and_names_its_projects(): void
     {
         $box = $this->container('box');

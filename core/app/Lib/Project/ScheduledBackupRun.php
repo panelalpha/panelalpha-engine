@@ -31,6 +31,11 @@ final class ScheduledBackupRun
         return new self(ScheduledBackupOutcome::Skipped, $schedule);
     }
 
+    public static function nothingSelected(BackupSchedule $schedule): self
+    {
+        return new self(ScheduledBackupOutcome::NothingSelected, $schedule);
+    }
+
     public static function disabled(BackupSchedule $schedule): self
     {
         return new self(ScheduledBackupOutcome::Disabled, $schedule);

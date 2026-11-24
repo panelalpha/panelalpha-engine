@@ -15,6 +15,7 @@ use App\Lib\Task\ProcessTreeKiller;
 use App\Lib\Task\TaskCanceller;
 use App\Lib\Task\TaskReconciler;
 use App\Models\PersonalAccessToken;
+use App\Models\SecretVaultEntry;
 use App\Models\Task;
 use App\Models\User;
 use App\Support\JobBudget;
@@ -82,6 +83,7 @@ class ProjectDeleter
             $this->destroy($user);
             $this->forgetMetrics($user->username);
             $this->forgetTokenScopes($user->username);
+            $this->forgetVaultEntries($user->username);
         } finally {
             $lock->release();
         }
@@ -164,6 +166,15 @@ class ProjectDeleter
                 $token->forceFill(['abilities' => $abilities->withProjects(array_values(array_diff($projects, [$username])))])->save();
             }
         }
+    }
+
+    /** A project entry bound to this name would be handed to the next project created under it, and refused to every other. */
+    private function forgetVaultEntries(string $username): void
+    {
+        SecretVaultEntry::query()
+            ->where('scope', SecretVaultEntry::SCOPE_PROJECT)
+            ->where('project', $username)
+            ->delete();
     }
 
     /**

@@ -3,6 +3,7 @@
 namespace App\Console\Commands\Backup\Container;
 
 use App\Http\Requests\Concerns\NormalizesBackupContainerCredentials;
+use App\Lib\Backup\ContainerRemoval;
 use App\Models\BackupContainer;
 use Illuminate\Validation\ValidationException;
 
@@ -136,6 +137,11 @@ class UpdateCommand extends BackupContainerCommand
     {
         if ($updates === [] && ! $makeDefault) {
             return 'No updates provided.';
+        }
+
+        $relocation = ContainerRemoval::relocationRefusal($container, $updates);
+        if ($relocation !== null) {
+            return $relocation;
         }
 
         $resultingDriver = $updates['driver'] ?? $container->driver;

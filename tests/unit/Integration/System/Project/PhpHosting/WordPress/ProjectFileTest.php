@@ -128,6 +128,20 @@ class ProjectFileTest extends TestCase
         $this->assertSame([], $this->runs);
     }
 
+    /** The top of a PHP hosting home belongs to root, so mysqldump could not create the file there. */
+    public function test_an_export_into_the_top_of_the_home_is_refused_before_wp_cli_runs(): void
+    {
+        $database = new Database($this->phpHostingCli());
+
+        foreach (['/home/alice/dump.sql', 'dump.sql', '/var/www/dump.sql'] as $file) {
+            $problem = $this->refusal(fn () => $database->export($file));
+            $this->assertSame('file_in_home_root', $problem->problems[0]['code']);
+            $this->assertStringContainsString('The top of the project home /home/alice belongs to root', $problem->problems[0]['message']);
+        }
+
+        $this->assertSame([], $this->runs);
+    }
+
     public function test_import_hands_wp_cli_the_file_it_checked(): void
     {
         $database = new Database($this->phpHostingCli());

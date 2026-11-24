@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'MARKDOWN'
     Create or replace the automatic backup schedule of a project
 
-    Cron is a five-field expression evaluated in UTC and may run at most once an hour. An unresolvable container answers 422 `container_not_found`, a schedule more frequent than hourly 422 `cron_too_frequent`.
+    Cron is a five-field expression evaluated in UTC and may run at most once an hour. An unresolvable container answers 422 `container_not_found`, a schedule more frequent than hourly 422 `cron_too_frequent`, and one that selects neither files nor databases 422 `nothing_to_back_up`.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]

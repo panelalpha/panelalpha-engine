@@ -37,8 +37,8 @@ class WpDatabaseController extends WordPressController
                 new OA\Property(
                     property: 'file',
                     type: 'string',
-                    example: '/home/alice/backup.sql',
-                    description: 'Destination SQL file. On PHP hosting a path inside the project home, read as the file manager reads a path: absolute, or relative to the home; on a project running in its own containers a path below /var/www/html or relative to the WordPress directory. Prefer one outside the document root.',
+                    example: '/home/alice/example.test/backup.sql',
+                    description: 'Destination SQL file. On PHP hosting a path in a folder below the top of the project home, which belongs to root, read as the file manager reads a path: absolute, or relative to the home; on a project running in its own containers a path below /var/www/html or relative to the WordPress directory. Prefer one outside the document root.',
                 ),
                 new OA\Property(
                     property: 'tables',

@@ -39,6 +39,14 @@ engine depends on: use a folder below them. **A store that already sits at one o
 these paths refuses every change, a rename included, until you move it** to a
 folder such as `/opt/panelalpha/backups/`.
 
+A `local` store is also refused inside a project's home (`/home/<project>` and
+anything below it): a restore of that project replaces its home and the store
+with it, and the project could read every backup written there.
+
+A store that holds backups keeps its kind and its folder or bucket: the engine
+moves nothing, so a change of either is refused with a 409
+`container_has_backups`. Delete the backups first, or create another store.
+
 Keep local stores under `/opt/panelalpha/backups/`. Avoid a folder directly in
 `/home`: every project's home is `/home/<project name>`, so `/home/backups`
 would be the home of a project named `backups`.

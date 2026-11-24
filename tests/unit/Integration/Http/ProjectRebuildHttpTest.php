@@ -289,6 +289,25 @@ class ProjectRebuildHttpTest extends TestCase
         Queue::assertNothingPushed();
     }
 
+    /** A push swaps the target's tree and restarts both apps: a rebuild beside it fails on the half-swapped tree. */
+    public function test_a_push_into_or_out_of_the_project_blocks_a_rebuild(): void
+    {
+        $live = $this->dindUser();
+        $staging = $this->dindUser();
+        $staging->staging = $live->id;
+        $staging->save();
+        $live->mergeAsyncStatus(['push' => 'running', 'source' => 'api']);
+        $live->save();
+
+        foreach ([$live, $staging] as $side) {
+            $response = $this->postJson("/api/projects/{$side->username}/rebuild");
+
+            $this->assertSame(409, $response->getStatusCode(), $side->username);
+            $this->assertSame("Project '{$side->username}' is busy: a push is running. Wait for it to finish.", $response->json('message'));
+        }
+        Queue::assertNothingPushed();
+    }
+
     public function test_a_finished_task_does_not_block(): void
     {
         $user = $this->dindUser();

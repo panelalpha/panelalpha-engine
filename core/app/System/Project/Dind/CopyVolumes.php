@@ -314,7 +314,8 @@ final class CopyVolumes
     }
 
     /**
-     * The named volumes of $source this account has too; one it lacks is skipped and logged.
+     * The named volumes of $source, each created in this account when its compose file did not declare it, so a volume
+     * made outside the compose file is copied too.
      *
      * @return list<string>
      */
@@ -322,20 +323,11 @@ final class CopyVolumes
     {
         $named = $source->namedVolumes();
         $present = $named === [] ? [] : $this->project->accountDaemon()->volumeNames();
-        $volumes = [];
-        foreach ($named as $volume) {
-            if (in_array($volume, $present, true)) {
-                $volumes[] = $volume;
-
-                continue;
-            }
-            Log::warning('Skipping volume data copy; dest volume missing', [
-                'volume' => $volume,
-                'dest' => $this->project->username(),
-            ]);
+        foreach (array_diff($named, $present) as $missing) {
+            $this->project->accountDaemon()->createVolume($missing);
         }
 
-        return $volumes;
+        return $named;
     }
 
     /** $volume of $source archived by a tar container of $source's daemon, into this home's staging. */

@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Exceptions\ProblemException;
 use App\Http\Requests\Concerns\ResolvesBackupContainer;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -43,13 +44,20 @@ class BackupScheduleUpdateRequest extends FormRequest
 
     /**
      * @return array{files: bool, databases: bool}
+     *
+     * @throws ProblemException 422 `nothing_to_back_up` when neither is selected, as a manual backup is refused
      */
     public function contents(): array
     {
-        return [
+        $contents = [
             'files' => $this->boolean('files', true),
             'databases' => $this->boolean('databases', true),
         ];
+        if (! $contents['files'] && ! $contents['databases']) {
+            throw ProblemException::one('files', 'nothing_to_back_up', 'Choose files or databases to back up.');
+        }
+
+        return $contents;
     }
 
     public function enabled(): bool

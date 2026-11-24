@@ -267,6 +267,21 @@ class BackupHttpTest extends TestCase
         );
     }
 
+    /** A shared cache in front of the API must not keep one project's archive for the next caller. */
+    public function test_a_downloaded_item_is_never_cached_by_a_shared_cache(): void
+    {
+        $user = $this->classicUser();
+        $backup = $this->completedBackup($user, $this->localContainer());
+
+        $response = $this->get("/api/projects/{$user->username}/backups/{$backup->id}/items/{$backup->items->first()->id}/download");
+
+        $this->assertSame(200, $response->getStatusCode(), (string) $response->getContent());
+        $cacheControl = (string) $response->headers->get('Cache-Control');
+        $this->assertStringContainsString('private', $cacheControl);
+        $this->assertStringContainsString('no-store', $cacheControl);
+        $this->assertStringNotContainsString('public', $cacheControl);
+    }
+
     public function test_downloading_another_projects_item_is_a_404(): void
     {
         $owner = $this->classicUser();
@@ -332,6 +347,24 @@ class BackupHttpTest extends TestCase
         ]);
         $this->assertSame(422, $unknownContainer->getStatusCode(), (string) $unknownContainer->getContent());
         $unknownContainer->assertJsonPath('problems.0.code', 'container_not_found');
+    }
+
+    /** A manual backup refuses the same selection: an empty run would count as completed and rotate a real one out. */
+    public function test_a_schedule_selecting_neither_files_nor_databases_is_refused(): void
+    {
+        $user = $this->classicUser();
+        $container = $this->localContainer();
+
+        $response = $this->putJson("/api/projects/{$user->username}/backup-schedule", [
+            'container' => (string) $container->id,
+            'cron' => '0 3 * * *',
+            'files' => false,
+            'databases' => false,
+        ]);
+
+        $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.code', 'nothing_to_back_up');
+        $this->assertSame(0, BackupSchedule::query()->count());
     }
 
     public function test_a_backup_naming_no_container_goes_to_the_default_one(): void

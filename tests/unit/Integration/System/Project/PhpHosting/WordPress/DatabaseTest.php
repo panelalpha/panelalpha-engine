@@ -45,23 +45,23 @@ class DatabaseTest extends TestCase
             results: [['exit_code' => 0, 'stdout' => "Success: Exported to 'backup.sql'.\n", 'stderr' => '']],
         );
 
-        $body = $op->export('/home/alice/backup.sql');
+        $body = $op->export('/home/alice/example.test/backup.sql');
 
         $this->assertSame(
             [
                 'db',
                 'export',
-                '/home/alice/backup.sql',
+                '/home/alice/example.test/backup.sql',
                 '--single-transaction',
                 '--skip-add-locks',
-                '--exec='.$this->ownerOnlyCodeOf('/home/alice/backup.sql'),
+                '--exec='.$this->ownerOnlyCodeOf('/home/alice/example.test/backup.sql'),
                 '--path=/home/alice/example.test/public_html',
             ],
             $sequence[0]
         );
         $this->assertSame(
             [
-                'file' => '/home/alice/backup.sql',
+                'file' => '/home/alice/example.test/backup.sql',
                 'message' => "Success: Exported to 'backup.sql'.",
             ],
             $body
@@ -77,16 +77,16 @@ class DatabaseTest extends TestCase
             path: '/home/alice/other.test/public_html',
         );
 
-        $op->export('/home/alice/dump.sql');
+        $op->export('/home/alice/example.test/dump.sql');
 
         $this->assertSame(
             [
                 'db',
                 'export',
-                '/home/alice/dump.sql',
+                '/home/alice/example.test/dump.sql',
                 '--single-transaction',
                 '--skip-add-locks',
-                '--exec='.$this->ownerOnlyCodeOf('/home/alice/dump.sql'),
+                '--exec='.$this->ownerOnlyCodeOf('/home/alice/example.test/dump.sql'),
                 '--path=/home/alice/other.test/public_html',
             ],
             $sequence[0]
@@ -195,7 +195,7 @@ class DatabaseTest extends TestCase
         $this->databaseWithFakeRunner(
             $sequence,
             results: [['exit_code' => 0, 'stdout' => '', 'stderr' => '']],
-        )->export('/home/alice/backup.sql');
+        )->export('/home/alice/example.test/backup.sql');
 
         $this->assertContains('--single-transaction', $sequence[0]);
         $this->assertContains('--skip-add-locks', $sequence[0]);
@@ -206,10 +206,10 @@ class DatabaseTest extends TestCase
         $sequence = [];
         $op = $this->databaseWithFakeRunner($sequence);
 
-        $op->export('/home/alice/views.sql', ['wp_view_a', 'wp_view_b']);
+        $op->export('/home/alice/example.test/views.sql', ['wp_view_a', 'wp_view_b']);
 
         $this->assertSame(
-            ['db', 'export', '/home/alice/views.sql', '--single-transaction', '--skip-add-locks', '--tables=wp_view_a,wp_view_b', '--exec='.$this->ownerOnlyCodeOf('/home/alice/views.sql'), '--path=/home/alice/example.test/public_html'],
+            ['db', 'export', '/home/alice/example.test/views.sql', '--single-transaction', '--skip-add-locks', '--tables=wp_view_a,wp_view_b', '--exec='.$this->ownerOnlyCodeOf('/home/alice/example.test/views.sql'), '--path=/home/alice/example.test/public_html'],
             $sequence[0]
         );
     }
@@ -251,7 +251,7 @@ class DatabaseTest extends TestCase
     private function ownerOnlyCodeOf(string $file): string
     {
         $sequence = [];
-        $this->databaseWithFakeRunner($sequence, home: dirname($file))->export($file);
+        $this->databaseWithFakeRunner($sequence, home: dirname($file, 2))->export($file);
         $exec = array_values(array_filter($sequence[0], fn (string $arg): bool => str_starts_with($arg, '--exec=')));
 
         return substr($exec[0], strlen('--exec='));
@@ -293,7 +293,7 @@ class DatabaseTest extends TestCase
         );
 
         try {
-            $op->export('/home/alice/x.sql');
+            $op->export('/home/alice/example.test/x.sql');
             $this->fail('Expected WordPressException');
         } catch (WordPressException $e) {
             $this->assertSame('Error: Failed to export.', $e->getMessage());

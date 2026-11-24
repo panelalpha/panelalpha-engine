@@ -40,6 +40,14 @@ class BackupContainerRequestTest extends TestCase
             $table->longText('credentials')->nullable();
             $table->timestamps();
         });
+        Schema::create('users', function (Blueprint $table) {
+            $table->id();
+            $table->string('username')->unique();
+        });
+        Schema::create('backups', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('container_id');
+        });
     }
 
     /**
@@ -85,6 +93,23 @@ class BackupContainerRequestTest extends TestCase
             $request->assertLocalLocationIsSafe($safe);
         }
         $this->assertTrue(true);
+    }
+
+    /** A restore swaps the project's home, and the project reads what lies in it. */
+    public function test_a_local_location_in_a_projects_home_is_refused(): void
+    {
+        DB::table('users')->insert(['username' => 'alice']);
+        $request = new BackupContainerStoreRequest();
+
+        foreach (['/home/alice', '/home/alice/backups', '//home/alice/./site/public_html/'] as $inside) {
+            try {
+                $request->assertLocalLocationIsSafe($inside);
+                $this->fail("{$inside} was accepted");
+            } catch (ValidationException $e) {
+                $this->assertStringContainsString("must not be inside a project's home (/home/alice)", $e->errors()['location'][0]);
+            }
+        }
+        $request->assertLocalLocationIsSafe('/home/alice-backups');
     }
 
     /** The root broker writes nothing below the engine's directory but the engine's own files, so no backup lands there. */

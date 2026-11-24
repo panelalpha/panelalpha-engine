@@ -76,6 +76,11 @@ class BackupSchedule extends Model
         ];
     }
 
+    public function selectsNothing(): bool
+    {
+        return ! $this->files && ! $this->databases;
+    }
+
     public function advanceNextRun(?Carbon $from = null): void
     {
         $this->next_run_at = self::nextRun($this->cron, $from);

@@ -1266,9 +1266,14 @@ class Projects
         }
     }
 
+    /** A container copy with no app to start serves its document root, as its source does until something is deployed. */
     private function serveCopy(CopyAttempt $copy, DomainModel $domainModel): void
     {
-        $copy->destProject->syncGeneratedProxyRules();
+        if ($copy->isDindDest && ! $copy->destProject->hasUserApp()) {
+            $this->rebaseDocumentRoot($copy->destProject, $copy->source, $copy->dest, $domainModel);
+        } else {
+            $copy->destProject->syncGeneratedProxyRules();
+        }
         $this->system->project($copy->dest)->domain($domainModel)->create();
         if (! $copy->isDindDest) {
             $this->pointCopiedWordPressAtItself($copy);

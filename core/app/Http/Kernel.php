@@ -13,6 +13,7 @@ use App\Http\Middleware\JsonMiddleware;
 use App\Http\Middleware\LogHubCalls;
 use App\Http\Middleware\McpAuthMiddleware;
 use App\Http\Middleware\PreventRequestsDuringMaintenance;
+use App\Http\Middleware\PrivateFileResponses;
 use App\Http\Middleware\RedirectIfAuthenticated;
 use App\Http\Middleware\RefuseMalformedJson;
 use App\Http\Middleware\TrimStrings;
@@ -86,6 +87,7 @@ class Kernel extends HttpKernel
             EnsureSystemProjectHidden::class,
             EnsureProjectNotProtected::class,
             CoverageMiddleware::class,
+            PrivateFileResponses::class,
         ],
     ];
 

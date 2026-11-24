@@ -108,6 +108,24 @@ class RunScheduledCommandTest extends TestCase
         $this->assertFalse($schedule->refresh()->enabled);
     }
 
+    public function test_a_schedule_selecting_nothing_takes_no_backup_and_says_so(): void
+    {
+        $schedule = $this->dueSchedule();
+        $schedule->files = false;
+        $schedule->databases = false;
+        $schedule->save();
+
+        $this->artisan('backups:run-scheduled')
+            ->expectsOutputToContain('alice: the schedule selects neither files nor databases; this run is skipped, the next is at ')
+            ->assertExitCode(0);
+
+        $this->assertSame(0, BackupRecord::query()->count());
+        Queue::assertNothingPushed();
+        $schedule->refresh();
+        $this->assertSame('The schedule selects neither files nor databases; this run was skipped.', $schedule->last_error);
+        $this->assertTrue($schedule->next_run_at->isFuture());
+    }
+
     public function test_a_busy_project_is_retried_next_minute(): void
     {
         $schedule = $this->dueSchedule();

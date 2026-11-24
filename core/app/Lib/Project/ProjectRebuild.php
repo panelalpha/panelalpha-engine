@@ -35,6 +35,7 @@ use App\System\Project as ProjectAggregate;
 use App\System\Project\Deployment\DeploymentWorkflow;
 use App\System\Project\Dind\AppHealth;
 use App\System\Project\FileManager;
+use App\System\Projects;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
@@ -185,7 +186,8 @@ class ProjectRebuild
 
     /**
      * The 409 whileIdle() answers, without its lock, for a check that must not run beside a deploy, made before whileIdle()
-     * checks again. A pending backup or restore counts too: a deploy queued beside it would fail inside its window.
+     * checks again. A pending backup or restore counts too: a deploy queued beside it would fail inside its window, and
+     * so does a push into or out of the project, which swaps its tree.
      *
      * @throws DeployBusyException
      */
@@ -200,6 +202,8 @@ class ProjectRebuild
         if ($task !== null || DeployLogger::isLockedFor($user->username)) {
             throw new DeployBusyException($user->username, $task);
         }
+
+        Projects::assertNoPushInPair($user);
     }
 
     /**

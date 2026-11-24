@@ -4,6 +4,7 @@ namespace App\Http\Requests\Concerns;
 
 use App\Lib\Vault\RequestVault;
 use App\Models\BackupContainer;
+use App\Models\User;
 use App\System\EnginePaths;
 use Illuminate\Validation\ValidationException;
 
@@ -70,6 +71,13 @@ trait NormalizesBackupContainerCredentials
                     .', not one of those paths itself, which the engine depends on.',
             ]);
         }
+        $project = self::projectHomeHolding($normalized);
+        if ($project !== null) {
+            throw ValidationException::withMessages([
+                'location' => 'Local backup location must not be inside a project\'s home ('.EnginePaths::HOMES_DIR.'/'.$project
+                    .'): a restore of that project replaces its home, and the project could read every backup stored there.',
+            ]);
+        }
         if (self::isUnderPersistentRoot($normalized)) {
             return;
         }
@@ -88,6 +96,17 @@ trait NormalizesBackupContainerCredentials
         $parts = array_filter(explode('/', $path), static fn (string $part): bool => $part !== '' && $part !== '.');
 
         return (str_starts_with($path, '/') ? '/' : '').implode('/', $parts);
+    }
+
+    /** The project whose home the path is at or below, if any. */
+    private static function projectHomeHolding(string $path): ?string
+    {
+        if (! self::isAtOrBelow($path, EnginePaths::HOMES_DIR)) {
+            return null;
+        }
+        $first = explode('/', substr($path, strlen(EnginePaths::HOMES_DIR) + 1))[0];
+
+        return $first !== '' && User::query()->where('username', $first)->exists() ? $first : null;
     }
 
     private static function isUnderPersistentRoot(string $path): bool

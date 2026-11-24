@@ -18,6 +18,7 @@ use App\Lib\Project\ProjectDeleter;
 use App\Lib\Project\ProjectRebuild;
 use App\Lib\Task\ProcessTreeKiller;
 use App\Lib\Task\TaskCanceller;
+use App\Models\SecretVaultEntry;
 use App\Models\Task;
 use App\Models\User;
 use Mockery;
@@ -469,6 +470,20 @@ class ProjectDeleterTest extends TestCase
 
         $this->assertSame(['locked' => true, 'deploy' => 'refused'], $seen);
         $this->assertFalse(DeployLogger::isLockedFor($this->name), 'released after the delete');
+    }
+
+    public function test_the_project_vault_entries_bound_to_it_go_with_it(): void
+    {
+        $user = $this->makeUser($this->name);
+        $bound = SecretVaultEntry::create(['ref_hash' => 'h1', 'type' => 'env_vars', 'scope' => 'project', 'project' => $this->name]);
+        $elsewhere = SecretVaultEntry::create(['ref_hash' => 'h2', 'type' => 'env_vars', 'scope' => 'project', 'project' => 'other']);
+        $global = SecretVaultEntry::create(['ref_hash' => 'h3', 'type' => 'env_vars', 'scope' => 'global', 'project' => $this->name]);
+
+        $this->deleter()->delete($user);
+
+        $this->assertNull(SecretVaultEntry::query()->find($bound->id));
+        $this->assertNotNull(SecretVaultEntry::query()->find($elsewhere->id));
+        $this->assertNotNull(SecretVaultEntry::query()->find($global->id));
     }
 
     public function test_a_template_rebuild_arriving_during_the_delete_is_refused_before_it_touches_the_host(): void

@@ -14,6 +14,9 @@ enum ScheduledBackupOutcome
     /** The project stayed busy for an hour; this occurrence is given up and the schedule moved to its next. */
     case Skipped;
 
+    /** The schedule selects neither files nor databases; this occurrence is given up. */
+    case NothingSelected;
+
     /** Its project or container is gone; the schedule is turned off. */
     case Disabled;
 }

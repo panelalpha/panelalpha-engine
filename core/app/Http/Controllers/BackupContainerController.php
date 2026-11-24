@@ -110,7 +110,7 @@ class BackupContainerController extends Controller
             properties: [
                 new OA\Property(property: 'name', type: 'string'),
                 new OA\Property(property: 'driver', type: 'string', enum: ['local', 's3', 'ftp', 'ftps', 'sftp']),
-                new OA\Property(property: 'location', type: 'string'),
+                new OA\Property(property: 'location', type: 'string', description: 'A store that holds backups keeps its driver and location: changing either is refused with 409 `container_has_backups`, as its backups would no longer be found.'),
                 new OA\Property(property: 'credentials', type: 'object', nullable: true),
                 new OA\Property(property: 'default', type: 'boolean', description: 'Make this store the default one the host backs up into; the store that was the default stops being it. Read back as `default`.'),
             ],
@@ -120,6 +120,7 @@ class BackupContainerController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Backup container updated', content: new OA\JsonContent(ref: '#/components/schemas/BackupContainer')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'The store holds backups, so its driver and location stay', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]

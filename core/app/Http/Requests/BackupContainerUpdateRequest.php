@@ -2,7 +2,9 @@
 
 namespace App\Http\Requests;
 
+use App\Exceptions\ProblemException;
 use App\Http\Requests\Concerns\NormalizesBackupContainerCredentials;
+use App\Lib\Backup\ContainerRemoval;
 use App\Models\BackupContainer;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -65,6 +67,8 @@ class BackupContainerUpdateRequest extends FormRequest
                 $this->checkEffectiveLocalLocation($validator, $container);
             }
 
+            $this->refuseRelocatingBackups($container);
+
             if (! is_string($driver) || $driver === 'local' || $this->has('credentials')) {
                 return;
             }
@@ -76,6 +80,18 @@ class BackupContainerUpdateRequest extends FormRequest
                 );
             }
         });
+    }
+
+    /** @throws ProblemException 409 when a store holding backups would move away from them */
+    private function refuseRelocatingBackups(?BackupContainer $container): void
+    {
+        $refusal = $container === null ? null : ContainerRemoval::relocationRefusal($container, [
+            'driver' => $this->input('driver'),
+            'location' => $this->input('location'),
+        ]);
+        if ($refusal !== null) {
+            throw ProblemException::conflict('location', ContainerRemoval::HAS_BACKUPS, $refusal);
+        }
     }
 
     /** The location a local store ends up with, the one sent or the one it keeps, must pass the local rules. */

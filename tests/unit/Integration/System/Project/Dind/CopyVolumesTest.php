@@ -47,19 +47,16 @@ class CopyVolumesTest extends TestCase
     {
         parent::setUp();
         $this->volumes = [
-            'alice' => ['project_db' => 'alice db', 'project_cache' => 'alice cache', str_repeat('ab', 32) => 'image files'],
+            'alice' => ['project_db' => 'alice db', str_repeat('ab', 32) => 'image files'],
             'bob' => ['project_db' => 'bob db'],
         ];
     }
 
     public function test_a_clone_puts_each_named_volume_the_target_has_in_place_through_both_daemons(): void
     {
-        $log = Log::spy();
-
         $this->assertSame(1, $this->account('bob')->copyVolumeDataFrom($this->account('alice')));
 
         $this->assertSame('alice db', $this->volumes['bob']['project_db']);
-        $this->assertArrayNotHasKey('project_cache', $this->volumes['bob']);
         $this->assertSame([], $this->files);
         $this->assertSame([], array_values(array_filter($this->dirs, static fn (string $dir): bool => str_starts_with($dir, '/home/bob/.'))));
         $this->assertSame([
@@ -67,10 +64,19 @@ class CopyVolumesTest extends TestCase
             'account-docker.run bob alpine:3.20 2 project_db /data rw '.self::INCOMING.' /archive ro sh -c '.VolumeArchive::volumeReplaceScript(),
         ], $this->runs());
         $this->assertSame([], preg_grep('~/docker/volumes~', $this->asked));
-        $log->shouldHaveReceived('warning')->once()->with('Skipping volume data copy; dest volume missing', [
-            'volume' => 'project_cache',
-            'dest' => 'bob',
-        ]);
+        $this->assertSame([], preg_grep('~^account-docker\.createVolume~', $this->asked));
+    }
+
+    /** A volume made outside the compose file, which the target's compose create did not make, is created and copied. */
+    public function test_a_clone_creates_a_named_volume_the_target_lacks_and_copies_it(): void
+    {
+        $this->volumes['alice']['project_cache'] = 'alice cache';
+
+        $this->assertSame(2, $this->account('bob')->copyVolumeDataFrom($this->account('alice')));
+
+        $this->assertContains('account-docker.createVolume bob project_cache', $this->asked);
+        $this->assertSame('alice cache', $this->volumes['bob']['project_cache']);
+        $this->assertSame('alice db', $this->volumes['bob']['project_db']);
     }
 
     public function test_a_source_without_named_volumes_copies_nothing_and_asks_the_target_s_daemon_nothing(): void
@@ -85,7 +91,7 @@ class CopyVolumesTest extends TestCase
 
     public function test_the_count_is_the_named_volumes_the_daemon_lists(): void
     {
-        $this->assertSame(2, $this->account('alice')->countVolumeDataDirs());
+        $this->assertSame(1, $this->account('alice')->countVolumeDataDirs());
         $this->assertSame(['account-docker.listVolumes alice'], $this->asked);
     }
 
@@ -361,6 +367,7 @@ class CopyVolumesTest extends TestCase
                 array_keys($this->volumes[$values[0]] ?? []),
             ))),
             'account-docker.run' => $this->ran($values),
+            'account-docker.createVolume' => $this->createdVolume($values[0], $values[1]),
             'files.isDirectory' => in_array($values[0], $this->dirs, true) ? FakeProcess::ok() : FakeProcess::failed(),
             'files.isFile' => array_key_exists($values[0], $this->files) ? FakeProcess::ok() : FakeProcess::failed(),
             'files.exists' => in_array($values[0], $this->dirs, true) || array_key_exists($values[0], $this->files) ? FakeProcess::ok() : FakeProcess::failed(),
@@ -371,6 +378,13 @@ class CopyVolumesTest extends TestCase
             'files.removeTree' => $this->removed($values[0], true),
             default => FakeProcess::ok(),
         };
+    }
+
+    private function createdVolume(string $account, string $volume): Process
+    {
+        $this->volumes[$account][$volume] = '';
+
+        return FakeProcess::ok();
     }
 
     /** @param  list<string>  $values */

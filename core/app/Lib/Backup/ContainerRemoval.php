@@ -5,7 +5,7 @@ namespace App\Lib\Backup;
 use App\Models\BackupContainer;
 use App\Models\BackupSchedule;
 
-/** What keeps a backup store from being deleted, worded the same over REST and the CLI. */
+/** What keeps a backup store from being deleted or moved, worded the same over REST and the CLI. */
 final class ContainerRemoval
 {
     public const IN_USE = 'container_in_use';
@@ -43,6 +43,36 @@ final class ContainerRemoval
     {
         return "Cannot delete backup container while a project's automatic backup schedule uses it: "
             .self::namedProjects($projects).'. Disable or delete those schedules first.';
+    }
+
+    /**
+     * Why the store's driver or location cannot change: its backups stay where they are and are no longer found.
+     *
+     * @param  array{driver?: mixed, location?: mixed}  $changes
+     */
+    public static function relocationRefusal(BackupContainer $container, array $changes): ?string
+    {
+        if (! self::relocates($container, $changes)) {
+            return null;
+        }
+        $count = $container->backups()->count();
+        if ($count === 0) {
+            return null;
+        }
+        $backups = $count === 1 ? '1 backup' : "{$count} backups";
+
+        return "Cannot change the driver or location of a backup container while it holds {$backups}: they would stay "
+            .'where they are and no longer be found. Delete them first, or create another container.';
+    }
+
+    /** @param  array{driver?: mixed, location?: mixed}  $changes */
+    private static function relocates(BackupContainer $container, array $changes): bool
+    {
+        $driver = $changes['driver'] ?? null;
+        $location = $changes['location'] ?? null;
+
+        return (is_string($driver) && $driver !== $container->driver)
+            || (is_string($location) && rtrim($location, '/') !== rtrim($container->location, '/'));
     }
 
     public static function backupsRefusal(int $count, string $deleteFlag): string

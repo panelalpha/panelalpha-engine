@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Backup;
 
+use App\Models\Backup;
 use App\Models\BackupContainer;
 use Illuminate\Testing\PendingCommand;
 use Tests\Support\InMemoryDatabase;
@@ -107,6 +108,19 @@ class BackupContainerCommandsTest extends TestCase
         }
 
         $this->assertSame('/opt/panelalpha/backups/disk', BackupContainer::query()->where('name', 'disk')->firstOrFail()->location);
+    }
+
+    public function test_update_keeps_the_location_of_a_container_with_backups(): void
+    {
+        $box = BackupContainer::create(['name' => 'disk', 'driver' => 'local', 'location' => '/opt/panelalpha/backups/disk', 'credentials' => null]);
+        $user = $this->makeUser('alice');
+        Backup::create(['user_id' => $user->id, 'username' => 'alice', 'container_id' => $box->id]);
+
+        $this->update('disk --force --location=/opt/panelalpha/moved')
+            ->expectsOutputToContain('Cannot change the driver or location of a backup container while it holds 1 backup')
+            ->assertExitCode(1);
+
+        $this->assertSame('/opt/panelalpha/backups/disk', $box->fresh()->location);
     }
 
     public function test_create_and_update_refuse_a_local_location_in_the_engine_directory(): void

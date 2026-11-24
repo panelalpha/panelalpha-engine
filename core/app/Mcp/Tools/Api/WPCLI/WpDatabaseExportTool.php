@@ -72,7 +72,7 @@ class WpDatabaseExportTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'file' => $schema->string()->description('Destination SQL file. On PHP hosting a path inside the project home, read as the file manager reads a path: absolute, or relative to the home; on a project running in its own containers a path below /var/www/html or relative to the WordPress directory. Prefer one outside the document root. Example: /home/alice/backup.sql.')->required(),
+            'file' => $schema->string()->description('Destination SQL file. On PHP hosting a path in a folder below the top of the project home, which belongs to root, read as the file manager reads a path: absolute, or relative to the home; on a project running in its own containers a path below /var/www/html or relative to the WordPress directory. Prefer one outside the document root. Example: /home/alice/example.test/backup.sql.')->required(),
             'tables' => $schema->array()->description('Only these tables. Omitted: every table of the install. Example: ["wp_posts","wp_postmeta"].'),
             'path' => $schema->string()->description('WordPress directory. On PHP hosting it is inside the project home, read as the file manager reads a path: absolute, or relative to the home. Omitted: the main domain document root, or, on a project running in its own containers, the install the engine finds there. On such a project it is the directory as the container sees it, absolute or relative to its working directory.'),
             'service' => $schema->string()->description('Compose service whose container runs WordPress, on a project running in its own containers. Omitted: the first container with both PHP and WordPress.'),

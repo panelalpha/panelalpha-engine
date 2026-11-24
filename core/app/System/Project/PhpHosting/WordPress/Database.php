@@ -33,7 +33,7 @@ final class Database
      */
     public function export(string $file, array $tables = []): array
     {
-        $file = $this->projectFile($file);
+        $file = $this->cli->writableProjectFile(self::FILE_FIELD, WpCli::positional($file));
         $args = ['db', 'export', $file, ...self::LOCK_FREE_DUMP];
         if ($tables !== []) {
             $args[] = '--tables='.implode(',', $tables);

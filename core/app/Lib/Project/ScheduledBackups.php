@@ -40,11 +40,25 @@ class ScheduledBackups
             return ScheduledBackupRun::disabled($schedule);
         }
 
+        if ($schedule->selectsNothing()) {
+            return $this->skipEmpty($schedule);
+        }
+
         if ($this->projectBusy($user)) {
             return $this->recordBusy($schedule);
         }
 
         return $this->startBackup($schedule, $user);
+    }
+
+    /** An empty backup would count as completed and rotate a real one out. */
+    private function skipEmpty(BackupSchedule $schedule): ScheduledBackupRun
+    {
+        $schedule->last_error = 'The schedule selects neither files nor databases; this run was skipped.';
+        $schedule->advanceNextRun();
+        $schedule->save();
+
+        return ScheduledBackupRun::nothingSelected($schedule);
     }
 
     private function recordBusy(BackupSchedule $schedule): ScheduledBackupRun

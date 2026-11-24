@@ -107,8 +107,9 @@ class SecretVaultController extends Controller
                     description: 'What the pasted secret is checked against before it is saved. `git_token`: '
                         .'`repo_url`, the HTTPS repository the token must be able to read. '
                         .'`cloudflare_api_token`: `hostname` (optional), a domain whose zone the token must '
-                        .'see. A refused token is not stored and the form asks again; an unreachable host '
-                        .'saves it unchecked.',
+                        .'see. A refused token is not stored and the form asks again, and so is one for a repository '
+                        .'whose host does not resolve or resolves to an internal address, which this engine does '
+                        .'not contact; a host that resolves but does not answer saves it unchecked.',
                     properties: [
                         new OA\Property(property: 'repo_url', type: 'string', example: 'https://github.com/acme/shop'),
                         new OA\Property(property: 'hostname', type: 'string', example: 'shop.example.com'),

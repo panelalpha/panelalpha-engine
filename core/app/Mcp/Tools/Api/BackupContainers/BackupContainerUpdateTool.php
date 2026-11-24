@@ -64,7 +64,7 @@ class BackupContainerUpdateTool extends ApiTool
             'id' => $schema->integer()->required(),
             'name' => $schema->string(),
             'driver' => $schema->string()->description('One of: local, s3, ftp, ftps, sftp.'),
-            'location' => $schema->string(),
+            'location' => $schema->string()->description('A store that holds backups keeps its driver and location: changing either is refused with 409 `container_has_backups`, as its backups would no longer be found.'),
             'credentials' => $schema->object(),
             'default' => $schema->boolean()->description('Make this store the default one the host backs up into; the store that was the default stops being it. Read back as `default`.'),
         ];
