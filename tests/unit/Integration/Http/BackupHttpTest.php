@@ -201,6 +201,31 @@ class BackupHttpTest extends TestCase
         $this->assertNull($backup->refresh()->restoreStatus());
     }
 
+    public function test_an_id_that_is_not_a_whole_number_is_a_404(): void
+    {
+        $user = $this->classicUser();
+        $container = $this->localContainer();
+        $backup = $this->completedBackup($user, $container);
+        $oversized = '99999999999999999999';
+
+        $requests = [
+            ['GET', "/api/backup-containers/abc"],
+            ['DELETE', "/api/backup-containers/xyz"],
+            ['POST', "/api/backup-containers/1x/test"],
+            ['GET', "/api/backup-containers/{$oversized}"],
+            ['GET', "/api/projects/{$user->username}/backups/abc"],
+            ['GET', "/api/projects/{$user->username}/backups/{$backup->id}.5"],
+            ['GET', "/api/projects/{$user->username}/backups/{$oversized}"],
+            ['GET', "/api/projects/{$user->username}/backups/{$backup->id}/items/nope/download"],
+            ['POST', "/api/projects/{$user->username}/backups/abc/restore", ['confirm' => true]],
+        ];
+        foreach ($requests as $request) {
+            [$method, $uri] = $request;
+            $response = $this->json($method, $uri, $request[2] ?? []);
+            $this->assertSame(404, $response->getStatusCode(), "{$method} {$uri}: " . $response->getContent());
+        }
+    }
+
     public function test_listing_filters_by_kind(): void
     {
         $user = $this->classicUser();
@@ -228,6 +253,23 @@ class BackupHttpTest extends TestCase
 
         $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
         $response->assertJsonPath('problems.0.code', 'volumes_not_applicable');
+    }
+
+    public function test_a_restore_filter_that_selects_no_item_is_refused(): void
+    {
+        $user = $this->classicUser();
+        $container = $this->localContainer();
+        $backup = $this->completedBackup($user, $container);
+
+        $response = $this->postJson("/api/projects/{$user->username}/backups/{$backup->id}/restore", [
+            'confirm' => true,
+            'only' => ['databases' => ['no_such_db']],
+        ]);
+
+        $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.field', 'only');
+        $response->assertJsonPath('problems.0.code', 'no_matching_items');
+        Queue::assertNothingPushed();
     }
 
     public function test_restoring_an_incomplete_backup_is_a_409(): void
@@ -282,6 +324,20 @@ class BackupHttpTest extends TestCase
         $this->assertStringNotContainsString('public', $cacheControl);
     }
 
+    public function test_downloading_an_item_whose_object_is_gone_from_the_store_is_a_404(): void
+    {
+        $user = $this->classicUser();
+        $container = $this->localContainer();
+        $backup = $this->completedBackup($user, $container);
+        $item = $backup->items->first();
+        unlink($this->storageRoot . '/' . $item->remote_path);
+
+        $response = $this->getJson("/api/projects/{$user->username}/backups/{$backup->id}/items/{$item->id}/download");
+
+        $this->assertSame(404, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('message', "Backup object not found: {$item->remote_path}");
+    }
+
     public function test_downloading_another_projects_item_is_a_404(): void
     {
         $owner = $this->classicUser();
@@ -315,6 +371,23 @@ class BackupHttpTest extends TestCase
         $this->assertSame('03:00', \Illuminate\Support\Carbon::parse($response->json('data.next_run_at'))->setTimezone('UTC')->format('H:i'));
     }
 
+    public function test_a_disabled_schedule_reports_no_next_run(): void
+    {
+        $user = $this->classicUser();
+        $container = $this->localContainer();
+
+        $response = $this->putJson("/api/projects/{$user->username}/backup-schedule", [
+            'container' => (string) $container->id,
+            'cron' => '0 3 * * *',
+            'enabled' => false,
+        ]);
+
+        $this->assertSame(200, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('data.enabled', false);
+        $response->assertJsonPath('data.next_run_at', null);
+        $this->getJson("/api/projects/{$user->username}/backup-schedule")->assertJsonPath('data.next_run_at', null);
+    }
+
     public function test_a_cron_more_frequent_than_hourly_is_refused(): void
     {
         $user = $this->classicUser();
@@ -341,6 +414,13 @@ class BackupHttpTest extends TestCase
         $this->assertSame(422, $invalidCron->getStatusCode(), (string) $invalidCron->getContent());
         $invalidCron->assertJsonPath('problems.0.code', 'invalid_cron');
 
+        $impossibleDate = $this->putJson("/api/projects/{$user->username}/backup-schedule", [
+            'container' => (string) $container->id,
+            'cron' => '0 3 31 2 *',
+        ]);
+        $this->assertSame(422, $impossibleDate->getStatusCode(), (string) $impossibleDate->getContent());
+        $impossibleDate->assertJsonPath('problems.0.code', 'invalid_cron');
+
         $unknownContainer = $this->putJson("/api/projects/{$user->username}/backup-schedule", [
             'container' => 'no-such-store',
             'cron' => '0 3 * * *',
@@ -365,6 +445,18 @@ class BackupHttpTest extends TestCase
         $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
         $response->assertJsonPath('problems.0.code', 'nothing_to_back_up');
         $this->assertSame(0, BackupSchedule::query()->count());
+    }
+
+    public function test_a_backup_naming_an_unknown_container_is_refused_like_the_schedule(): void
+    {
+        $user = $this->classicUser();
+
+        $response = $this->postJson("/api/projects/{$user->username}/backups", ['container' => 'no-such-store']);
+
+        $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.field', 'container');
+        $response->assertJsonPath('problems.0.code', 'container_not_found');
+        $this->assertSame(0, BackupRecord::query()->count());
     }
 
     public function test_a_backup_naming_no_container_goes_to_the_default_one(): void

@@ -43,6 +43,17 @@ class ValidationProblemsTest extends TestCase
         });
     }
 
+    /** A key written in capitals, as an environment variable is, stays one word of the code. */
+    public function test_a_capitalised_key_is_not_split_letter_by_letter_in_the_code(): void
+    {
+        $validator = Validator::make(['env_vars' => ['NUM' => 1, 'appName' => 2]], ['env_vars.*' => 'string']);
+        $validator->fails();
+
+        $codes = array_column(RuleExpectation::problems($validator), 'code');
+
+        $this->assertSame(['env_vars.num_string', 'env_vars.app_name_string'], $codes);
+    }
+
     public function test_an_inline_validation_failure_carries_problems_with_expected(): void
     {
         $response = $this->postJson('/api/test-problems/inline', [

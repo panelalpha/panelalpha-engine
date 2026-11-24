@@ -71,9 +71,9 @@ class ProjectCreateTypedTest extends TestCase
                 return $this->host->usernameHolders($username);
             }
 
-            public function templateExists(string $template): bool
+            public function templates(): array
             {
-                return in_array($template, ['default', 'dind'], true);
+                return ['default', 'dind'];
             }
 
             public function domainOrAliasExists(string $domain): bool

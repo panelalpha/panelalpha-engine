@@ -68,8 +68,8 @@ class FileMoveContentsTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'source_path' => $schema->string()->description('Example: /public_html/incoming.')->required(),
-            'dest_path' => $schema->string()->description('Example: /public_html.')->required(),
+            'source_path' => $schema->string()->description('Example: /example.com/public_html/incoming.')->required(),
+            'dest_path' => $schema->string()->description('Example: /example.com/public_html.')->required(),
             'override' => $schema->boolean(),
         ];
     }

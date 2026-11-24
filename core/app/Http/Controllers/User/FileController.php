@@ -142,7 +142,7 @@ class FileController extends Controller
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['path'],
             properties: [
-                new OA\Property(property: 'path', type: 'string', example: '/public_html/newdir'),
+                new OA\Property(property: 'path', type: 'string', example: '/example.com/public_html/newdir'),
                 new OA\Property(property: 'parents', type: 'boolean', example: false),
             ],
         )),
@@ -189,8 +189,8 @@ class FileController extends Controller
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['zip_path', 'path'],
             properties: [
-                new OA\Property(property: 'zip_path', type: 'string', example: '/public_html/backup.zip'),
-                new OA\Property(property: 'path', type: 'string', example: '/public_html/dir'),
+                new OA\Property(property: 'zip_path', type: 'string', example: '/example.com/public_html/backup.zip'),
+                new OA\Property(property: 'path', type: 'string', example: '/example.com/public_html/dir'),
                 new OA\Property(property: 'compression_level', type: 'integer', example: 6),
                 new OA\Property(property: 'from_date', type: 'string', example: '2026-01-01'),
                 new OA\Property(property: 'ignore_empty', type: 'boolean', example: false),
@@ -258,8 +258,8 @@ class FileController extends Controller
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['zip_path', 'path'],
             properties: [
-                new OA\Property(property: 'zip_path', type: 'string', example: '/public_html/backup.zip'),
-                new OA\Property(property: 'path', type: 'string', example: '/public_html'),
+                new OA\Property(property: 'zip_path', type: 'string', example: '/example.com/public_html/backup.zip'),
+                new OA\Property(property: 'path', type: 'string', example: '/example.com/public_html'),
             ],
         )),
         responses: [
@@ -312,8 +312,8 @@ class FileController extends Controller
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['source_path', 'dest_path'],
             properties: [
-                new OA\Property(property: 'source_path', type: 'string', example: '/public_html/incoming'),
-                new OA\Property(property: 'dest_path', type: 'string', example: '/public_html'),
+                new OA\Property(property: 'source_path', type: 'string', example: '/example.com/public_html/incoming'),
+                new OA\Property(property: 'dest_path', type: 'string', example: '/example.com/public_html'),
                 new OA\Property(property: 'override', type: 'boolean', example: true),
             ],
         )),
@@ -370,7 +370,7 @@ class FileController extends Controller
             required: ['url', 'path'],
             properties: [
                 new OA\Property(property: 'url', type: 'string', example: 'https://example.com/plugin.zip'),
-                new OA\Property(property: 'path', type: 'string', example: '/public_html'),
+                new OA\Property(property: 'path', type: 'string', example: '/example.com/public_html'),
                 new OA\Property(property: 'filename', type: 'string', example: 'plugin.zip'),
             ],
         )),
@@ -421,7 +421,7 @@ class FileController extends Controller
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['path', 'mode'],
             properties: [
-                new OA\Property(property: 'path', type: 'string', example: '/public_html/script.sh'),
+                new OA\Property(property: 'path', type: 'string', example: '/example.com/public_html/script.sh'),
                 new OA\Property(property: 'mode', type: 'string', example: '755'),
             ],
         )),
@@ -468,8 +468,8 @@ class FileController extends Controller
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['source_path', 'dest_path'],
             properties: [
-                new OA\Property(property: 'source_path', type: 'string', example: '/public_html/old.txt'),
-                new OA\Property(property: 'dest_path', type: 'string', example: '/public_html/new.txt'),
+                new OA\Property(property: 'source_path', type: 'string', example: '/example.com/public_html/old.txt'),
+                new OA\Property(property: 'dest_path', type: 'string', example: '/example.com/public_html/new.txt'),
             ],
         )),
         responses: [
@@ -699,7 +699,7 @@ class FileController extends Controller
             schema: new OA\Schema(
                 required: ['path', 'file'],
                 properties: [
-                    new OA\Property(property: 'path', type: 'string', example: '/public_html'),
+                    new OA\Property(property: 'path', type: 'string', example: '/example.com/public_html'),
                     new OA\Property(property: 'file', type: 'string', format: 'binary', description: 'The file; its name is stored as sent and must have no folder part.'),
                 ],
             ),
@@ -853,7 +853,7 @@ class FileController extends Controller
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['path', 'contents'],
             properties: [
-                new OA\Property(property: 'path', type: 'string', example: '/public_html/index.php'),
+                new OA\Property(property: 'path', type: 'string', example: '/example.com/public_html/index.php'),
                 new OA\Property(property: 'contents', type: 'string', example: '<?php echo "Hello world";'),
             ],
         )),

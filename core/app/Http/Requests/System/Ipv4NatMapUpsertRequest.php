@@ -4,6 +4,7 @@ namespace App\Http\Requests\System;
 
 use App\System;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
 class Ipv4NatMapUpsertRequest extends FormRequest
@@ -13,12 +14,20 @@ class Ipv4NatMapUpsertRequest extends FormRequest
         return true;
     }
 
-    /** @return array<string, string> */
+    /** @return array<string, mixed> */
     public function rules(): array
     {
         return [
             'local_ip' => 'required|ip|ipv4',
-            'public_ip' => 'required|ip|ipv4',
+            'public_ip' => ['required', 'ip', 'ipv4', Rule::unique('ipv4_nat_maps', 'public_ip')->ignore($this->input('local_ip'), 'local_ip')],
+        ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return [
+            'public_ip.unique' => 'This public IP is already mapped to another local IP; a 1:1 NAT gives it to one only.',
         ];
     }
 

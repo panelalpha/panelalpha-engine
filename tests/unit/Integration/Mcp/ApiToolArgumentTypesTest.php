@@ -6,7 +6,6 @@ use App\Mcp\Tools\Api\Projects\ProjectCreateTool;
 use App\Mcp\Tools\Api\Projects\ProjectGetTool;
 use App\Mcp\Tools\Api\Tasks\TaskGetTool;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Request;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
@@ -34,12 +33,38 @@ class ApiToolArgumentTypesTest extends TestCase
     #[DataProvider('wrongTypes')]
     public function test_a_wrong_typed_argument_is_a_validation_error(string $class, array $arguments, string $field, string $message): void
     {
-        try {
-            (new $class)->handle(new Request($arguments));
-            $this->fail("{$class} accepted an argument of the wrong type");
-        } catch (ValidationException $e) {
-            $this->assertSame($message, $e->validator->errors()->first($field));
-        }
+        $response = (new $class)->handle(new Request($arguments));
+
+        $this->assertTrue($response->isError(), "{$class} accepted an argument of the wrong type");
+        $body = json_decode((string) $response->content(), true);
+        $this->assertSame(422, $body['status']);
+        $this->assertSame([$message], $body['data']['errors'][$field]);
+        $this->assertSame($field, $body['data']['problems'][0]['field']);
+    }
+
+    /** The envelope an API 422 comes in, with a code a client can act on. */
+    public function test_a_wrong_typed_argument_carries_its_problem_code(): void
+    {
+        $response = (new TaskGetTool)->handle(new Request(['id' => 'seven']));
+
+        $body = json_decode((string) $response->content(), true);
+        $this->assertSame('The id must be an integer.', $body['data']['message']);
+        $this->assertSame('id_integer', $body['data']['problems'][0]['code']);
+    }
+
+    /** An argument the tool does not have is refused, not dropped, and the API's name for one points at the tool's. */
+    public function test_an_unknown_argument_is_refused_naming_the_one_to_pass(): void
+    {
+        $response = (new ProjectGetTool)->handle(new Request(['username' => 'shop']));
+
+        $this->assertTrue($response->isError());
+        $body = json_decode((string) $response->content(), true);
+        $this->assertSame(422, $body['status']);
+        $this->assertSame(
+            ['field' => 'username', 'code' => 'unknown_field', 'message' => '`username` is not an argument of this tool. Pass it as `name`.', 'hints' => []],
+            $body['data']['problems'][0]
+        );
+        $this->assertSame('name', $body['data']['problems'][1]['field']);
     }
 
     /**

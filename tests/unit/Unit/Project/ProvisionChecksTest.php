@@ -113,11 +113,12 @@ class ProvisionChecksTest extends TestCase
     public function test_an_unknown_template_is_reported(): void
     {
         $env = new FakeProvisionEnvironment();
-        $env->templates = ['wordpress'];
+        $env->templates = ['wordpress', 'dind'];
 
         $problems = $this->checks($env)->problems($this->request(['template' => 'joomla']));
 
         $this->assertSame('template_not_found', $problems[0]['code']);
+        $this->assertSame("There is no template 'joomla'. Use one of: dind, wordpress.", $problems[0]['message']);
     }
 
     public function test_no_template_is_not_a_problem(): void
@@ -269,9 +270,9 @@ final class FakeProvisionEnvironment implements ProvisionEnvironment
         return $this->holders;
     }
 
-    public function templateExists(string $template): bool
+    public function templates(): array
     {
-        return in_array($template, $this->templates, true);
+        return $this->templates;
     }
 
     public function domainOrAliasExists(string $domain): bool

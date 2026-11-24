@@ -253,11 +253,12 @@ class AppManagerTest extends TestCase
         $dir = $this->appDir('noinfo');
         touch($dir.'/'.EngineArtifacts::RUN_COMPOSE);
         $this->replies[] = [1, '', '{"error":"Unknown action"}'];
+        $this->replies[] = [0, '[{"id":"7","username":"admin","email":"a@b.c","role":"administrator"}]', ''];
         $this->replies[] = [0, '{"success":true}', ''];
 
         $dind->apps()->resetUserPassword('7', 'secret-password');
 
-        $this->assertCount(2, $this->commands);
+        $this->assertCount(3, $this->commands);
     }
 
     public function test_the_scripts_own_error_is_what_the_caller_sees(): void

@@ -69,8 +69,8 @@ class FileUnzipTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'zip_path' => $schema->string()->description('Example: /public_html/backup.zip.')->required(),
-            'path' => $schema->string()->description('Example: /public_html.')->required(),
+            'zip_path' => $schema->string()->description('Example: /example.com/public_html/backup.zip.')->required(),
+            'path' => $schema->string()->description('Example: /example.com/public_html.')->required(),
         ];
     }
 }

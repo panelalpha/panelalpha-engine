@@ -135,7 +135,7 @@ class ProjectCreateCommandTest extends TestCase
         $this->assertSame('', $out);
         $this->assertSame([
             "A project named 'taken' already exists. Choose another name.",
-            'Template directory does not exist.',
+            "There is no template 'nope'.",
         ], $errors);
         $this->assertNothingCreated();
     }
@@ -162,7 +162,7 @@ class ProjectCreateCommandTest extends TestCase
         [$out, $errors] = $this->refused(['--project' => 'fresh', '--domain' => 'fresh.example.test', '--template' => 'nope']);
 
         $this->assertSame('', $out);
-        $this->assertSame(['Template directory does not exist.'], $errors);
+        $this->assertSame(["There is no template 'nope'."], $errors);
         $this->assertNothingCreated();
     }
 

@@ -54,7 +54,7 @@ class IpRefusalFieldsTest extends TestCase
 
         $this->postJson('/api/ip/subnets', ['ip' => TestNetwork::public3(0), 'mask' => 29])
             ->assertStatus(422)
-            ->assertJsonPath('errors', ['ip' => ['Subnet '.TestNetwork::public3(0).'/29 already exist.']]);
+            ->assertJsonPath('errors', ['ip' => ['Subnet '.TestNetwork::public3(0).'/29 already exists.']]);
     }
 
     public function test_an_assignment_without_a_project_is_on_user_id(): void

@@ -78,7 +78,7 @@ class FileUploadTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'path' => $schema->string()->description('Example: /public_html.')->required(),
+            'path' => $schema->string()->description('Example: /example.com/public_html.')->required(),
             'file_name' => $schema->string()->description('File name, no directories. Required with file_contents; defaults to the URL\'s last segment.'),
             'file_contents' => $schema->string()->description('The bytes, base64 unless file_encoding is text. Small files only.'),
             'file_encoding' => $schema->string()->description('Default base64. One of: base64, text.'),

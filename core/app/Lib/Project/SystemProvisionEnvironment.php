@@ -28,9 +28,12 @@ final class SystemProvisionEnvironment implements ProvisionEnvironment
         return $this->system()->usernameHolders($username);
     }
 
-    public function templateExists(string $template): bool
+    /** @return list<string> */
+    public function templates(): array
     {
-        return is_dir($this->system()->projectFilesTemplateDirPath($template));
+        $dirs = glob($this->system()->projectFilesTemplateDirPath('*'), GLOB_ONLYDIR) ?: [];
+
+        return array_map(static fn (string $dir): string => basename(dirname($dir)), $dirs);
     }
 
     public function domainOrAliasExists(string $domain): bool

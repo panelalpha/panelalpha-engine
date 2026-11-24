@@ -151,7 +151,7 @@ class DisconnectedDomainsCleanupCommandTest extends TestCase
         $this->assertSame(['alice configs gone.example.test,old.example.test', 'alice reload'], $this->calls);
         $this->assertStringContainsString('Found 2 disconnected domains:', $this->printed);
         $this->assertStringContainsString('Project `bob`:', $this->printed);
-        $this->assertStringContainsString('Did not found any disconnected domains. Nothing to cleanup.', $this->printed);
+        $this->assertStringContainsString('Found no disconnected domains. Nothing to clean up.', $this->printed);
         $this->assertStringContainsString('Domains cleaned up.', $this->printed);
     }
 
@@ -200,7 +200,7 @@ class DisconnectedDomainsCleanupCommandTest extends TestCase
         $this->assertSame(0, $this->command(SystemCleanup::class, ['--force' => true]));
 
         $this->assertSame([], $this->calls);
-        $this->assertStringContainsString('Did not found any disconnected domains. Nothing to cleanup.', $this->printed);
+        $this->assertStringContainsString('Found no disconnected domains. Nothing to clean up.', $this->printed);
     }
 
     public function test_the_host_cleanup_needs_force_when_nobody_can_confirm(): void

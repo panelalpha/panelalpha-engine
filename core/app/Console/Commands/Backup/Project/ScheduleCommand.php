@@ -5,7 +5,6 @@ namespace App\Console\Commands\Backup\Project;
 use App\Models\BackupContainer;
 use App\Models\BackupSchedule;
 use App\Models\User;
-use Cron\CronExpression;
 use Illuminate\Console\Command;
 
 class ScheduleCommand extends Command
@@ -62,7 +61,7 @@ class ScheduleCommand extends Command
 
             return 1;
         }
-        if (! CronExpression::isValidExpression($cron)) {
+        if (! BackupSchedule::isRunnable($cron)) {
             $this->error('Invalid cron expression.');
 
             return 1;

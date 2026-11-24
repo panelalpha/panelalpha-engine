@@ -19,7 +19,7 @@ class BackupScheduleResource extends JsonResource
             'files' => (bool) $schedule->files,
             'databases' => (bool) $schedule->databases,
             'enabled' => (bool) $schedule->enabled,
-            'next_run_at' => $schedule->next_run_at?->toIso8601String(),
+            'next_run_at' => $schedule->enabled ? $schedule->next_run_at?->toIso8601String() : null,
             'last_run_at' => $schedule->last_run_at?->toIso8601String(),
             'last_backup_id' => $schedule->last_backup_id,
             'last_error' => $schedule->last_error,

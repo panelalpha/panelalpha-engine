@@ -67,7 +67,7 @@ class FileMkdirTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'path' => $schema->string()->description('Example: /public_html/newdir.')->required(),
+            'path' => $schema->string()->description('Example: /example.com/public_html/newdir.')->required(),
             'parents' => $schema->boolean(),
         ];
     }

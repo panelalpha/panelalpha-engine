@@ -29,6 +29,10 @@ class EnvVarsController extends Controller
             .'`reveal=1` returns the values instead, except a value set from a `vault:<key>`, which stays masked. '
             .'What the application actually sees also carries generated '
             .'secrets and the recipe\'s own defaults; this is what the account set.',
+        x: ['mcp-description' => 'Container projects only (`template: dind`, or a git project); a PHP hosting project answers 422. '
+            .'Lists the stored KEY/value pairs with every value masked, and the keys the last deploy applied. '
+            .'This tool never reveals the values. What the application actually sees also carries generated '
+            .'secrets and the recipe\'s own defaults; this is what the account set.'],
         security: [['bearerAuth' => []]],
         tags: ['Projects'],
         parameters: [

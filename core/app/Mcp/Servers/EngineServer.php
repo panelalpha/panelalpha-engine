@@ -49,6 +49,9 @@ use Laravel\Mcp\Transport\JsonRpcRequest;
     `app_health_check`. Report what the engine answered, not what was asked
     for.
 
+    A token may make 60 MCP requests a minute; past that a call answers a
+    JSON-RPC error with `retry_after` seconds to wait.
+
     Never ask for a password or a token in the chat. Create a paste page with
     `vault_secret_create` and give the operator its `url`; pass the returned
     `vault:<key>` wherever the secret goes.

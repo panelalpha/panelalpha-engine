@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Http\Middleware\JsonMiddleware;
+use App\Mcp\McpRateLimit;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Support\Providers\RouteServiceProvider as ServiceProvider;
 use Illuminate\Http\Request;
@@ -83,11 +84,7 @@ class RouteServiceProvider extends ServiceProvider
             return $limit > 0 ? Limit::perMinute($limit)->by($key) : Limit::none();
         });
 
-        RateLimiter::for('mcp', function (Request $request) {
-            return Limit::perMinute(60)->by(
-                optional($request->user()?->currentAccessToken())->id ?: $request->ip()
-            );
-        });
+        RateLimiter::for('mcp', McpRateLimit::for(...));
 
         RateLimiter::for('hub-sso', fn (Request $request) => Limit::perMinute(self::HUB_SSO_ATTEMPTS_PER_MINUTE)->by($request->ip()));
 

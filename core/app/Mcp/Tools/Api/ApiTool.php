@@ -2,10 +2,13 @@
 
 namespace App\Mcp\Tools\Api;
 
+use App\Lib\Findings\Hints\FindingPresenter;
 use App\Mcp\Tools\Concerns\OmitsTitle;
+use App\Rules\RuleExpectation;
 use Illuminate\Http\Request as HttpRequest;
 use Illuminate\JsonSchema\JsonSchema as JsonSchemaFactory;
 use Illuminate\Routing\Router;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Laravel\Mcp\Request;
@@ -178,7 +181,14 @@ abstract class ApiTool extends Tool
      */
     public function handle(Request $request): Response
     {
-        $input = $this->apiInput($request->validate($this->rules()));
+        $arguments = $request->all();
+        $validator = Validator::make($arguments, $this->rules());
+        $problems = [...$this->unknownArgumentProblems($arguments), ...($validator->fails() ? RuleExpectation::problems($validator) : [])];
+        if ($problems !== []) {
+            return $this->argumentRefusal($problems);
+        }
+
+        $input = $this->apiInput($validator->validated());
 
         try {
             $response = $this->dispatch($input);
@@ -191,6 +201,55 @@ abstract class ApiTool extends Tool
         }
 
         return $this->toolResult($response, $input);
+    }
+
+    /**
+     * An argument the tool does not take is refused rather than dropped, naming the
+     * tool's own argument where the caller sent the API's name for it.
+     *
+     * @param  array<string, mixed>  $arguments
+     * @return list<array{field: string, code: string, message: string}>
+     */
+    private function unknownArgumentProblems(array $arguments): array
+    {
+        $unknown = array_diff(array_map('strval', array_keys($arguments)), array_keys($this->rules()));
+
+        return array_values(array_map(fn (string $name): array => [
+            'field' => $name,
+            'code' => 'unknown_field',
+            'message' => $this->unknownArgumentMessage($name),
+        ], $unknown));
+    }
+
+    private function unknownArgumentMessage(string $name): string
+    {
+        $message = "`{$name}` is not an argument of this tool.";
+        $argument = $this->argument($name);
+
+        return $argument === $name ? $message : $message . " Pass it as `{$argument}`.";
+    }
+
+    /**
+     * The same {status, data} envelope an API refusal comes back in, so a client
+     * reads a bad argument the way it reads a 422 from the endpoint.
+     *
+     * @param  list<array<string, mixed>>  $problems
+     */
+    private function argumentRefusal(array $problems): Response
+    {
+        $errors = [];
+        foreach ($problems as $problem) {
+            $errors[(string) $problem['field']][] = (string) $problem['message'];
+        }
+
+        return Response::error($this->encode([
+            'status' => 422,
+            'data' => [
+                'message' => (string) $problems[0]['message'],
+                'errors' => $errors,
+                'problems' => FindingPresenter::problems($problems, null),
+            ],
+        ]));
     }
 
     /**
@@ -320,8 +379,9 @@ abstract class ApiTool extends Tool
 
     /**
      * An error body names fields as the API knows them; the caller sent the
-     * tool's names. Rename `errors` keys, `problems[].field` and the field
-     * prefix of `problems[].code` back (`username_invalid` -> `name_invalid`).
+     * tool's names. Rename `errors` keys, `problems[].field`, the field prefix
+     * of `problems[].code` (`username_invalid` -> `name_invalid`), and the
+     * field where the messages of those entries spell it out.
      *
      * @param array<mixed> $body
      * @return array<mixed>
@@ -333,11 +393,15 @@ abstract class ApiTool extends Tool
             return $body;
         }
 
+        $messages = [];
         if (is_array($body['errors'] ?? null)) {
-            $body['errors'] = self::errorsByToolName($body['errors'], $toTool);
+            $body['errors'] = self::errorsByToolName($body['errors'], $toTool, $messages);
         }
         if (is_array($body['problems'] ?? null)) {
-            $body['problems'] = self::problemsByToolName($body['problems'], $toTool);
+            $body['problems'] = self::problemsByToolName($body['problems'], $toTool, $messages);
+        }
+        if (is_string($body['message'] ?? null)) {
+            $body['message'] = self::leadingMessageRenamed($body['message'], $messages);
         }
 
         return $body;
@@ -346,13 +410,21 @@ abstract class ApiTool extends Tool
     /**
      * @param array<mixed> $errors
      * @param array<string, string> $toTool
+     * @param array<string, string> $messages original message => renamed, filled in
      * @return array<string, mixed>
      */
-    private static function errorsByToolName(array $errors, array $toTool): array
+    private static function errorsByToolName(array $errors, array $toTool, array &$messages): array
     {
         $renamed = [];
-        foreach ($errors as $field => $messages) {
-            $renamed[self::toolField((string) $field, $toTool)] = $messages;
+        foreach ($errors as $field => $fieldMessages) {
+            $to = self::toolField((string) $field, $toTool);
+            if ($to !== (string) $field && is_array($fieldMessages)) {
+                $fieldMessages = array_map(
+                    static fn (mixed $m): mixed => is_string($m) ? $messages[$m] = self::fieldRenamedIn($m, (string) $field, $to) : $m,
+                    $fieldMessages
+                );
+            }
+            $renamed[$to] = $fieldMessages;
         }
 
         return $renamed;
@@ -361,9 +433,10 @@ abstract class ApiTool extends Tool
     /**
      * @param array<mixed> $problems
      * @param array<string, string> $toTool
+     * @param array<string, string> $messages original message => renamed, filled in
      * @return array<mixed>
      */
-    private static function problemsByToolName(array $problems, array $toTool): array
+    private static function problemsByToolName(array $problems, array $toTool, array &$messages): array
     {
         foreach ($problems as $i => $problem) {
             if (!is_array($problem) || !is_string($problem['field'] ?? null)) {
@@ -379,9 +452,46 @@ abstract class ApiTool extends Tool
             if (is_string($problem['code'] ?? null) && str_starts_with($problem['code'], $prefix)) {
                 $problems[$i]['code'] = Str::snake($to) . '_' . substr($problem['code'], strlen($prefix));
             }
+            if (is_string($problem['message'] ?? null)) {
+                $problems[$i]['message'] = $messages[$problem['message']] = self::fieldRenamedIn($problem['message'], $from, $to);
+            }
         }
 
         return $problems;
+    }
+
+    /**
+     * The API field, as a word of the message or as a validation message spells
+     * an attribute (underscores as spaces), under the tool's name.
+     */
+    private static function fieldRenamedIn(string $message, string $from, string $to): string
+    {
+        $from = explode('.', $from, 2)[0];
+        $to = explode('.', $to, 2)[0];
+        $spellings = [$from => $to];
+        if (str_contains($from, '_')) {
+            $spellings[str_replace('_', ' ', $from)] = str_replace('_', ' ', $to);
+        }
+        $pattern = '/(?<![\w])(' . implode('|', array_map(static fn (string $s): string => preg_quote($s, '/'), array_keys($spellings))) . ')(?![\w])/';
+
+        return preg_replace_callback($pattern, static fn (array $m): string => $spellings[$m[1]], $message) ?? $message;
+    }
+
+    /**
+     * The top-level message is the first field message, perhaps followed by a
+     * count of the others, so it is renamed the way that message was.
+     *
+     * @param array<string, string> $messages original message => renamed
+     */
+    private static function leadingMessageRenamed(string $message, array $messages): string
+    {
+        foreach ($messages as $original => $renamed) {
+            if ($original !== '' && str_starts_with($message, $original)) {
+                return $renamed . substr($message, strlen($original));
+            }
+        }
+
+        return $message;
     }
 
     /**

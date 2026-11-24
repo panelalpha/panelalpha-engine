@@ -18,7 +18,8 @@ interface ProvisionEnvironment
     /** @return list<string> what holds the name on the host, as {@see System::usernameHolders()} lists it */
     public function usernameHolders(string $username): array;
 
-    public function templateExists(string $template): bool;
+    /** @return list<string> the templates a project can be created from */
+    public function templates(): array;
 
     public function domainOrAliasExists(string $domain): bool;
 

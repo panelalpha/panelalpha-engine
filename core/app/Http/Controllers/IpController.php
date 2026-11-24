@@ -275,7 +275,7 @@ class IpController extends Controller
             'mask' => $mask,
         ])->exists()) {
             throw ValidationException::withMessages([
-                'ip' => "Subnet {$ip}/{$mask} already exist.",
+                'ip' => "Subnet {$ip}/{$mask} already exists.",
             ]);
         }
     }

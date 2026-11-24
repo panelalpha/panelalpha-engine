@@ -48,6 +48,11 @@ trait NormalizesBackupContainerCredentials
      */
     public function assertLocalLocationIsSafe(string $location): void
     {
+        if (str_contains($location, '\\')) {
+            throw ValidationException::withMessages([
+                'location' => 'Local backup location must not contain a backslash: write the path with / only.',
+            ]);
+        }
         $normalized = self::normalizedLocation($location);
         if ($normalized === '' || $normalized === '/' || $normalized === '/home') {
             throw ValidationException::withMessages([
@@ -79,6 +84,8 @@ trait NormalizesBackupContainerCredentials
             ]);
         }
         if (self::isUnderPersistentRoot($normalized)) {
+            self::assertNotAFile($normalized);
+
             return;
         }
 
@@ -87,6 +94,16 @@ trait NormalizesBackupContainerCredentials
                 .implode(', ', self::PERSISTENT_LOCATION_ROOTS)
                 .'); anywhere else it lives inside the engine container and is lost when that container is recreated.',
         ]);
+    }
+
+    /** A store keeps its backups in a directory; a file there would be listed, and removed, as one. */
+    private static function assertNotAFile(string $location): void
+    {
+        if (file_exists($location) && ! is_dir($location)) {
+            throw ValidationException::withMessages([
+                'location' => "Local backup location {$location} is a file, not a directory.",
+            ]);
+        }
     }
 
     /** The directory a location names: backslashes as slashes, without empty or `.` parts, so a respelling is checked too. */

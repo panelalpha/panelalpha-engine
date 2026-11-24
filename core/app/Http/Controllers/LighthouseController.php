@@ -17,14 +17,16 @@ class LighthouseController extends Controller
     #[OA\Post(
         path: '/lighthouse/generate-report',
         summary: 'Generate a Lighthouse performance report',
+        description: 'Measures a page of a project on this engine: the URL\'s host must be a domain hosted here, '
+            .'and a page that redirects to any other host has its report withheld. Both answer 422.',
         security: [['bearerAuth' => []]],
         tags: ['Lighthouse'],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['url'],
             properties: [
-                new OA\Property(property: 'url', type: 'string', format: 'uri', example: 'https://example.com'),
+                new OA\Property(property: 'url', type: 'string', format: 'uri', example: 'https://shop.panelalpha.online/', description: 'A page on a domain hosted on this engine.'),
                 new OA\Property(property: 'desktop_preset', type: 'boolean', nullable: true),
-                new OA\Property(property: 'no_local_resolve', type: 'boolean', nullable: true),
+                new OA\Property(property: 'no_local_resolve', type: 'boolean', nullable: true, description: 'Look the domain up in public DNS instead of sending it straight to this engine. The domain must still be hosted here.'),
                 new OA\Property(
                     property: 'strip_screenshot',
                     type: 'boolean',
@@ -49,6 +51,7 @@ class LighthouseController extends Controller
                 properties: [new OA\Property(property: 'data', type: 'object')],
             )),
             new OA\Response(response: 409, description: 'The Lighthouse service is disabled on this engine', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'The URL is not on a domain hosted on this engine, or the page redirected off one', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function generateReport(Request $request): JsonResponse

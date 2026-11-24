@@ -7,6 +7,7 @@ use Cron\CronExpression;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
+use RuntimeException;
 
 /**
  * @property int $id
@@ -97,6 +98,22 @@ class BackupSchedule extends Model
         );
 
         return Carbon::instance($date);
+    }
+
+    /** A well-formed expression can still name a date that never comes, such as 31 February. */
+    public static function isRunnable(string $cron): bool
+    {
+        if (! CronExpression::isValidExpression($cron)) {
+            return false;
+        }
+
+        try {
+            self::nextRun($cron);
+        } catch (RuntimeException) {
+            return false;
+        }
+
+        return true;
     }
 
     /** A schedule may run at most once an hour; every gap in the next year of occurrences must be at least that long. */

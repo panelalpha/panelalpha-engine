@@ -20,6 +20,7 @@ use App\Models\Backup as BackupRecord;
 use App\Models\Task;
 use App\Models\User;
 use App\OpenApi\ApiDefinitions;
+use App\System\Project\Backup\ItemFilter;
 use App\System\Projects;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -70,7 +71,7 @@ class BackupController extends Controller
         security: [['bearerAuth' => []]],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             properties: [
-                new OA\Property(property: 'container', description: 'Backup container id or name. Without it the default store is used (`default_backup_container` in GET /system/info); a host with no default answers 422 `no_default_container`.', type: 'string'),
+                new OA\Property(property: 'container', description: 'Backup container id or name; one that does not exist answers 422 `container_not_found`. Without it the default store is used (`default_backup_container` in GET /system/info); a host with no default answers 422 `no_default_container`.', type: 'string'),
                 new OA\Property(property: 'files', description: 'Include the project files (default true).', type: 'boolean'),
                 new OA\Property(property: 'databases', description: 'Include the databases; on DinD this also includes the volumes (default true).', type: 'boolean'),
                 new OA\Property(property: 'note', description: 'Free-form note shown with the backup.', type: 'string', nullable: true, maxLength: 255),
@@ -96,12 +97,8 @@ class BackupController extends Controller
             throw ProblemException::one('files', 'nothing_to_back_up', 'Choose files or databases to back up.');
         }
 
-        $container = $request->backupContainer();
-        if ($container === null) {
-            abort(new JsonResponse([
-                'message' => 'Backup container not found',
-            ], 404));
-        }
+        $container = $request->backupContainer()
+            ?? throw ProblemException::one('container', 'container_not_found', 'Backup container not found');
 
         $backup = BackupRecord::prepare($user, $container, 'api', $contents, $request->note());
         $task = Task::start(
@@ -132,7 +129,7 @@ class BackupController extends Controller
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
-    public function show(string $username, int $id): BackupResource|JsonResponse
+    public function show(string $username, string $id): BackupResource|JsonResponse
     {
         $user = $this->projectOr404($username);
 
@@ -180,7 +177,7 @@ class BackupController extends Controller
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
-    public function restore(string $username, int $id, BackupRestoreRequest $request): JsonResponse
+    public function restore(string $username, string $id, BackupRestoreRequest $request): JsonResponse
     {
         $user = $this->projectOr404($username);
 
@@ -193,6 +190,7 @@ class BackupController extends Controller
         $only = $request->onlyFilter();
         $exclude = $request->excludeFilter();
         $this->assertVolumesApplicable($user, $only, $exclude);
+        $this->assertFilterSelectsItems($backup, $only, $exclude);
         $deleteExistingFiles = $request->deleteExistingFiles();
 
         $this->assertIdle($user);
@@ -261,7 +259,7 @@ class BackupController extends Controller
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
-    public function restoreInto(string $username, int $id, BackupRestoreIntoRequest $request, ProjectRestore $restore): JsonResponse
+    public function restoreInto(string $username, string $id, BackupRestoreIntoRequest $request, ProjectRestore $restore): JsonResponse
     {
         $user = $this->projectOr404($username);
 
@@ -295,7 +293,7 @@ class BackupController extends Controller
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
-    public function destroy(string $username, int $id): JsonResponse
+    public function destroy(string $username, string $id): JsonResponse
     {
         $user = $this->projectOr404($username);
 
@@ -336,7 +334,7 @@ class BackupController extends Controller
             new OA\Response(response: 409, description: 'Backup is not completed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
-    public function download(string $username, int $id, int $item): BinaryFileResponse|StreamedResponse|JsonResponse
+    public function download(string $username, string $id, string $item): BinaryFileResponse|StreamedResponse|JsonResponse
     {
         $user = $this->projectOr404($username);
         $backup = $this->backupOr404($user, $id);
@@ -345,13 +343,16 @@ class BackupController extends Controller
             return $this->notCompleted();
         }
 
-        $backupItem = $backup->items->firstWhere('id', $item);
+        $backupItem = $backup->items->firstWhere('id', self::recordId($item));
         if ($backupItem === null) {
             return new JsonResponse(['message' => 'Backup item not found'], 404);
         }
 
         $storage = $backup->container->storage();
         $remotePath = (string) $backupItem->remote_path;
+        if (! $storage->exists($remotePath)) {
+            return new JsonResponse(['message' => "Backup object not found: {$remotePath}"], 404);
+        }
         $filename = $username.'-backup-'.$backup->id.'-'.basename($remotePath);
         if ($storage instanceof Local) {
             $response = response()->download($storage->path($remotePath), $filename);
@@ -407,6 +408,19 @@ class BackupController extends Controller
         }
     }
 
+    /** Refused now rather than by the restore task, which would fail on the same empty selection. */
+    private function assertFilterSelectsItems(BackupRecord $backup, array $only, array $exclude): void
+    {
+        $filtered = ItemFilter::isNonEmpty($only) || ItemFilter::isNonEmpty($exclude);
+        if ($filtered && ItemFilter::select($backup->items, $only, $exclude)->isEmpty()) {
+            throw ProblemException::one(
+                ItemFilter::isNonEmpty($only) ? 'only' : 'exclude',
+                'no_matching_items',
+                'No backup items match the restore filter.',
+            );
+        }
+    }
+
     /** A 409 now rather than a queued task that fails: backup and restore stop the stack and need the deploy lock. */
     private function assertIdle(User $user): void
     {
@@ -414,9 +428,9 @@ class BackupController extends Controller
     }
 
     /** The project's own backup with its container and items loaded, or a 404. */
-    private function backupOr404(User $user, int $id): BackupRecord
+    private function backupOr404(User $user, string $id): BackupRecord
     {
-        $backup = BackupRecord::query()->find($id);
+        $backup = BackupRecord::query()->find(self::recordId($id));
         if ($backup === null || $backup->user_id !== $user->id) {
             abort(new JsonResponse([
                 'message' => 'Backup not found',

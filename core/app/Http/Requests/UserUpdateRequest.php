@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Http\Requests\Concerns\LowercasesInput;
+use App\Http\Requests\Concerns\RefusesUnknownFields;
 use App\Http\Requests\Concerns\ReportsProblems;
 use App\Models\User;
 use App\Rules\AccountCpuLimit;
@@ -19,6 +20,7 @@ use Illuminate\Foundation\Http\FormRequest;
 class UserUpdateRequest extends FormRequest
 {
     use LowercasesInput;
+    use RefusesUnknownFields;
     use ReportsProblems;
 
     public function authorize(): bool
@@ -28,6 +30,7 @@ class UserUpdateRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
+        $this->refuseUnknownFields();
         $this->lowercaseInput('domain');
     }
 

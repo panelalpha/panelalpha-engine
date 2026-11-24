@@ -16,6 +16,8 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Name('lighthouse_report_create')]
 #[Description(<<<'MARKDOWN'
     Generate a Lighthouse performance report
+
+    Measures a page of a project on this engine: the URL's host must be a domain hosted here, and a page that redirects to any other host has its report withheld. Both answer 422.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]
@@ -62,9 +64,9 @@ class LighthouseReportCreateTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'url' => $schema->string()->description('Example: https://example.com.')->required(),
+            'url' => $schema->string()->description('A page on a domain hosted on this engine. Example: https://shop.panelalpha.online/.')->required(),
             'desktop_preset' => $schema->boolean(),
-            'no_local_resolve' => $schema->boolean(),
+            'no_local_resolve' => $schema->boolean()->description('Look the domain up in public DNS instead of sending it straight to this engine. The domain must still be hosted here.'),
             'strip_screenshot' => $schema->boolean()->description('Drop every embedded data: URI -- the final screenshot, the filmstrip thumbnails, the full-page screenshot -- leaving null and a <key>StrippedBytes count. They dwarf the score/metric data and cannot be rendered inline anyway. This tool sends 1 when it is omitted.'),
             'summary' => $schema->boolean()->description('Return only the scores: the URLs, the category scores and, per audit, its title, score and displayed value. No audit details. This tool sends 1 when it is omitted.'),
         ];

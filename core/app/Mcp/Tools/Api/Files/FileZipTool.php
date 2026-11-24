@@ -70,8 +70,8 @@ class FileZipTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'zip_path' => $schema->string()->description('Example: /public_html/backup.zip.')->required(),
-            'path' => $schema->string()->description('Example: /public_html/dir.')->required(),
+            'zip_path' => $schema->string()->description('Example: /example.com/public_html/backup.zip.')->required(),
+            'path' => $schema->string()->description('Example: /example.com/public_html/dir.')->required(),
             'compression_level' => $schema->integer(),
             'from_date' => $schema->string()->description('Example: 2026-01-01.'),
             'ignore_empty' => $schema->boolean(),

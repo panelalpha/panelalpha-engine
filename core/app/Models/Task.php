@@ -100,6 +100,12 @@ class Task extends Model
         'cancelled_at' => 'datetime',
     ];
 
+    /** Captured process output is not always UTF-8: a byte JSON cannot hold becomes U+FFFD rather than failing the write. */
+    protected function getJsonCastFlags($key)
+    {
+        return parent::getJsonCastFlags($key) | ($key === 'details' ? JSON_INVALID_UTF8_SUBSTITUTE : 0);
+    }
+
     public static function start(
         string $jobType,
         string $queue,

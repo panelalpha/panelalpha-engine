@@ -47,7 +47,7 @@ class ProjectListTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'per_page' => $schema->integer(),
+            'per_page' => $schema->integer()->min(1),
         ];
     }
 }

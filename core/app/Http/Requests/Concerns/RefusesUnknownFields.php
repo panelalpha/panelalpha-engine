@@ -1,0 +1,29 @@
+<?php
+
+namespace App\Http\Requests\Concerns;
+
+use App\Exceptions\ProblemException;
+
+/**
+ * A body key the request has no rule for is refused with `unknown_field`,
+ * naming it, rather than dropped by validated() without a word.
+ */
+trait RefusesUnknownFields
+{
+    protected function refuseUnknownFields(): void
+    {
+        $unknown = array_values(array_diff(array_keys($this->all()), array_keys($this->rules())));
+        if ($unknown === []) {
+            return;
+        }
+
+        throw ProblemException::of(array_map(
+            static fn (string|int $key): array => [
+                'field' => (string) $key,
+                'code' => 'unknown_field',
+                'message' => "`{$key}` is not a field of this body.",
+            ],
+            $unknown
+        ));
+    }
+}

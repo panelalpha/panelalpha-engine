@@ -99,6 +99,13 @@ class AppUserHttpTest extends TestCase
         $this->assertSame(['users:reset-password', '2', 'new-long-password'], array_slice($this->lastScriptCall(), -3));
     }
 
+    public function test_the_password_of_an_unknown_user_is_not_found(): void
+    {
+        $this->putJson('/api/projects/shop/app/users/99/password', ['password' => 'new-long-password'])->assertNotFound();
+
+        $this->assertSame(['users:list'], array_slice($this->lastScriptCall(), -1));
+    }
+
     public function test_a_login_url_from_the_app_is_handed_on(): void
     {
         $this->script('users:sso', json_encode(['url' => 'https://shop.test/wp-login.php?key=abc']));

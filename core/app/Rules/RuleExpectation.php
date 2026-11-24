@@ -51,13 +51,25 @@ final class RuleExpectation
 
                 $problems[] = [
                     'field' => $reported,
-                    'code' => Str::snake($reported).'_'.Str::snake($rule),
+                    'code' => self::fieldCode($reported).'_'.Str::snake($rule),
                     'message' => $message,
                 ] + ($expectation ?? []);
             }
         }
 
         return $problems;
+    }
+
+    /**
+     * The field as a code prefix: snake case per path part, and a part written in capitals,
+     * such as an environment variable's name, lowercased rather than split letter by letter.
+     */
+    private static function fieldCode(string $field): string
+    {
+        return implode('.', array_map(
+            static fn (string $part): string => preg_match('/[a-z]/', $part) === 1 ? Str::snake($part) : strtolower($part),
+            explode('.', $field)
+        ));
     }
 
     /**

@@ -389,6 +389,23 @@ class ProjectDeleterTest extends TestCase
         $this->assertSame([], $this->destroyed);
     }
 
+    public function test_a_deploy_cancelled_while_running_is_told_apart_from_one_still_at_work(): void
+    {
+        $user = $this->makeUser($this->name);
+        $deploy = $this->running($this->task(DeployProject::class, $this->name));
+        $log = DeployLogger::startSafely($this->name);
+        $this->assertNotNull($log);
+        $this->assertTrue(DeployLogger::requestCancel($this->name)['cancelled']);
+
+        $e = $this->refusal(fn () => $this->deleter()->delete($user));
+
+        $this->assertSame(
+            "Project '{$this->name}' is busy: deploy task {$deploy->id} was cancelled and is still stopping. Wait for it to finish.",
+            $e->getMessage(),
+        );
+        $this->assertSame([], $this->destroyed);
+    }
+
     public function test_once_the_cancelled_job_has_left_the_queue_the_delete_goes_ahead(): void
     {
         $user = $this->makeUser($this->name);

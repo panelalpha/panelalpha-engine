@@ -54,7 +54,7 @@ class ApiAccessScopeRulesTest extends TestCase
     public function test_a_scope_that_is_no_scope_is_refused_in_these_words(): void
     {
         $this->assertSame(
-            ['field' => 'scope', 'code' => ApiAccess::SCOPE_INVALID, 'message' => 'A scope is "self", "all", or a non-empty list of project names, not string.'],
+            ['field' => 'scope', 'code' => ApiAccess::SCOPE_INVALID, 'message' => 'A scope is "self", "all", or a non-empty list of project names, not "everyone".'],
             $this->refusal('everyone'),
         );
         $this->assertSame(

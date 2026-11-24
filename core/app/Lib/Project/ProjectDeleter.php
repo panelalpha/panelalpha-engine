@@ -8,6 +8,7 @@ use App\Exceptions\ProjectBusyException;
 use App\Jobs\CopyProject;
 use App\Jobs\CreateStaging;
 use App\Lib\Deploy\DeployLog\DeployLock;
+use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Host\ProjectDisk;
 use App\Lib\Host\ProjectStats;
 use App\Lib\Project\PublicRouting\PublicRoutingGrants;
@@ -200,8 +201,21 @@ class ProjectDeleter
             ->get()
             ->first(static fn (Task $task): bool => self::stillWorking($task, $lockHeldElsewhere));
         if ($running !== null) {
-            throw ProjectBusyException::taskRunning($user->username, $running);
+            throw self::deployCancelRequested($running)
+                ? ProjectBusyException::taskStopping($user->username, $running)
+                : ProjectBusyException::taskRunning($user->username, $running);
         }
+    }
+
+    /** A cancel of a running deploy marks its log at once and leaves the task running until the pipeline stops. */
+    private static function deployCancelRequested(Task $task): bool
+    {
+        if (! $task->isDeploy() || ! is_string($task->username)) {
+            return false;
+        }
+        $logger = DeployLogger::current($task->username);
+
+        return $logger !== null && $logger->isCancelled() && ! $logger->isFinished();
     }
 
     /**

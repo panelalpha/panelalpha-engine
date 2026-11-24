@@ -89,9 +89,10 @@ class ApiToolFileResponseTest extends TestCase
     {
         file_put_contents($this->file, 'x');
 
-        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        $response = $this->tool('/test-mcp/download')->handle(new Request(['length' => DownloadWindow::MAX_BYTES + 1]));
 
-        $this->tool('/test-mcp/download')->handle(new Request(['length' => DownloadWindow::MAX_BYTES + 1]));
+        $this->assertTrue($response->isError());
+        $this->assertSame('length', json_decode((string) $response->content(), true)['data']['problems'][0]['field']);
     }
 
     public function test_a_result_over_the_limit_says_what_to_narrow_instead_of_being_sent(): void

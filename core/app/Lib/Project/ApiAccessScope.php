@@ -81,9 +81,18 @@ final class ApiAccessScope
                 'A scope is "%s", "%s", or a non-empty list of project names, not %s.',
                 ApiAccess::SCOPE_SELF,
                 ApiAccess::SCOPE_ALL,
-                is_array($scope) ? 'an empty list' : gettype($scope)
+                self::described($scope)
             )
         );
+    }
+
+    private static function described(mixed $scope): string
+    {
+        return match (true) {
+            is_array($scope) => 'an empty list',
+            is_string($scope) => '"'.$scope.'"',
+            default => get_debug_type($scope),
+        };
     }
 
     /**

@@ -77,15 +77,25 @@ final class ProvisionChecks
             ];
         }
 
-        if (! $this->env->templateExists($template)) {
+        $templates = $this->env->templates();
+        if (! in_array($template, $templates, true)) {
             return [
                 'field' => 'template',
                 'code' => 'template_not_found',
-                'message' => 'Template directory does not exist.',
+                'message' => self::unknownTemplateMessage($template, $templates),
             ];
         }
 
         return null;
+    }
+
+    /** @param  list<string>  $templates */
+    private static function unknownTemplateMessage(string $template, array $templates): string
+    {
+        sort($templates);
+        $message = "There is no template '{$template}'.";
+
+        return $templates === [] ? $message : $message.' Use one of: '.implode(', ', $templates).'.';
     }
 
     /**

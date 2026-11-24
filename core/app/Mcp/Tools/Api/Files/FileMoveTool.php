@@ -69,8 +69,8 @@ class FileMoveTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'source_path' => $schema->string()->description('Example: /public_html/old.txt.')->required(),
-            'dest_path' => $schema->string()->description('Example: /public_html/new.txt.')->required(),
+            'source_path' => $schema->string()->description('Example: /example.com/public_html/old.txt.')->required(),
+            'dest_path' => $schema->string()->description('Example: /example.com/public_html/new.txt.')->required(),
         ];
     }
 }

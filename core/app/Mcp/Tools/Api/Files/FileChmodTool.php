@@ -69,7 +69,7 @@ class FileChmodTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'path' => $schema->string()->description('Example: /public_html/script.sh.')->required(),
+            'path' => $schema->string()->description('Example: /example.com/public_html/script.sh.')->required(),
             'mode' => $schema->string()->description('Example: 755.')->required(),
         ];
     }

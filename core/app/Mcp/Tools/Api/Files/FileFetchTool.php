@@ -71,7 +71,7 @@ class FileFetchTool extends ApiTool
         return [
             'name' => $schema->string()->required(),
             'url' => $schema->string()->description('Example: https://example.com/plugin.zip.')->required(),
-            'path' => $schema->string()->description('Example: /public_html.')->required(),
+            'path' => $schema->string()->description('Example: /example.com/public_html.')->required(),
             'filename' => $schema->string()->description('Example: plugin.zip.'),
         ];
     }

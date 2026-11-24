@@ -240,6 +240,7 @@ class TaskController extends Controller
                     new OA\Schema(type: 'integer', description: 'Unix timestamp (seconds)'),
                     new OA\Schema(type: 'string', description: 'ISO datetime'),
                 ]),
+                x: ['mcp-description' => 'Unix seconds or an ISO datetime, as a string: "1794523990" or "2026-11-11T10:00:00Z".'],
             ),
             new OA\Parameter(
                 name: 'after_id',

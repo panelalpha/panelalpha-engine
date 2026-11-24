@@ -342,6 +342,21 @@ class SystemSettingsHttpTest extends TestCase
         $this->assertFalse(Ipv4NatMap::isNatModeEnabled());
     }
 
+    public function test_a_public_ip_mapped_to_one_local_ip_is_refused_for_another(): void
+    {
+        $public = TestNetwork::public(5);
+        $this->broker->answer('network.addresses', '2: eth0    inet '.TestNetwork::private(5).'/24 scope global eth0\n'
+            .'2: eth0    inet '.TestNetwork::private(6)."/24 scope global eth0\n");
+        $this->putJson('/api/system/ipv4-nat-maps', ['local_ip' => TestNetwork::private(5), 'public_ip' => $public])->assertOk();
+        $this->putJson('/api/system/ipv4-nat-maps', ['local_ip' => TestNetwork::private(5), 'public_ip' => $public])->assertOk();
+
+        $this->putJson('/api/system/ipv4-nat-maps', ['local_ip' => TestNetwork::private(6), 'public_ip' => $public])
+            ->assertUnprocessable()
+            ->assertJsonPath('problems.0.code', 'public_ip_unique')
+            ->assertJsonPath('errors.public_ip.0', 'This public IP is already mapped to another local IP; a 1:1 NAT gives it to one only.');
+        $this->assertSame(1, Ipv4NatMap::query()->count());
+    }
+
     public function test_a_nat_rebuild_reports_the_default_address_it_kept(): void
     {
         Setting::set('default_ipv4', TestNetwork::public(3));

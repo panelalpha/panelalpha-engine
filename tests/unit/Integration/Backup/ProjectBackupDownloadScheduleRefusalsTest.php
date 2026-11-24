@@ -99,6 +99,7 @@ class ProjectBackupDownloadScheduleRefusalsTest extends TestCase
         $cases = [
             ["--container={$container->id}", 'The --cron option is required.'],
             ["--container={$container->id} --cron='not a cron'", 'Invalid cron expression.'],
+            ["--container={$container->id} --cron='0 0 31 2 *'", 'Invalid cron expression.'],
             ["--container={$container->id} --cron='0 3 * * *' --keep=0", 'The --keep option must be between 1 and 365.'],
             ["--container={$container->id} --cron='0 3 * * *' --keep=366", 'The --keep option must be between 1 and 365.'],
             ["--container={$container->id} --cron='0 3 * * *' --keep=many", 'The --keep option must be between 1 and 365.'],

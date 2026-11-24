@@ -103,11 +103,11 @@ class ProjectCreateHttpTest extends TestCase
                 'message' => "A project named 'taken' already exists. Choose another name. (and 1 more error)",
                 'errors' => [
                     'username' => ["A project named 'taken' already exists. Choose another name."],
-                    'template' => ['Template directory does not exist.'],
+                    'template' => ["There is no template 'nope'."],
                 ],
                 'problems' => [
                     ['field' => 'username', 'code' => 'name_taken', 'message' => "A project named 'taken' already exists. Choose another name.", 'hints' => []],
-                    ['field' => 'template', 'code' => 'template_not_found', 'message' => 'Template directory does not exist.', 'hints' => []],
+                    ['field' => 'template', 'code' => 'template_not_found', 'message' => "There is no template 'nope'.", 'hints' => []],
                 ],
             ]);
         }
@@ -189,6 +189,9 @@ class ProjectCreateHttpTest extends TestCase
         ]);
         // Validation still answers as plain JSON when a stream was asked for.
         $this->assertSame(422, $this->postJson('/api/users', ['name' => 'ab'], ['X-Deploy-Stream' => 'ndjson'])->getStatusCode());
+        $this->assertBody($this->postJson('/api/users', ['name' => 'fresh', 'domain' => 'fresh.example.test'], ['X-Deploy-Stream' => 'ndjson']), 400, [
+            'message' => 'X-Deploy-Stream needs a container project (template dind or a git_repo): classic hosting has no deploy to stream.',
+        ]);
         $this->assertNothingCreated();
     }
 

@@ -69,7 +69,7 @@ class FileWriteTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'path' => $schema->string()->description('Example: /public_html/index.php.')->required(),
+            'path' => $schema->string()->description('Example: /example.com/public_html/index.php.')->required(),
             'contents' => $schema->string()->description('Example: <?php echo "Hello world";.')->required(),
         ];
     }

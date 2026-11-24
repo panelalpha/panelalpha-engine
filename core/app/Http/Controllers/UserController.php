@@ -73,7 +73,7 @@ class UserController extends Controller
         security: [['bearerAuth' => []]],
         tags: ['Projects'],
         parameters: [
-            new OA\Parameter(name: 'per_page', in: 'query', required: false, schema: new OA\Schema(type: 'integer', default: 15)),
+            new OA\Parameter(name: 'per_page', in: 'query', required: false, schema: new OA\Schema(type: 'integer', default: 15, minimum: 1)),
         ],
         responses: [
             new OA\Response(response: 200, description: 'Paginated list of users', content: new OA\JsonContent(
@@ -91,7 +91,7 @@ class UserController extends Controller
     public function index(Request $request)
     {
         $params = $request->validate([
-            'per_page' => 'integer',
+            'per_page' => 'integer|min:1',
         ]);
 
         $query = $this->listedProjects();
@@ -226,8 +226,9 @@ class UserController extends Controller
         path: '/users',
         description: 'Synchronous create: runs the deploy inside the request and returns the finished project, '
             .'for when the caller wants one answer with the result rather than a task to poll. Takes the flat '
-            .'body POST /projects still accepts, so a body of only a name is classic hosting here unless '
-            .'`template` is dind. Supports X-Deploy-Stream: ndjson. '
+            .'body POST /projects still accepts, so over the REST API a body of only a name is classic hosting '
+            .'unless `template` is dind; the MCP tool sends dind when `template` is omitted. Supports X-Deploy-Stream: ndjson '
+            .'for a container project (template dind or a git_repo); with classic hosting the header is refused with 400. '
             .'Unless the caller has a domain of its own, the name to give a project is a free '
             .'label under panelalpha.online: the zone is a wildcard in front of the PanelAlpha Online '
             .'proxy, so any label resolves worldwide, with a trusted certificate, and no DNS to '
@@ -371,12 +372,17 @@ class UserController extends Controller
         tags: ['Projects'],
         responses: [
             new OA\Response(response: 201, description: 'Project created; the User resource plus `inspection`, as described above.', content: new OA\JsonContent(ref: '#/components/schemas/User')),
+            new OA\Response(response: 400, description: 'X-Deploy-Stream with an unsupported value, or for classic hosting'),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function store(UserStoreRequest $request, ProjectCreator $creator): JsonResponse|StreamedResponse
     {
         $streamDeploy = $this->wantsDeployStream($request);
+        if ($streamDeploy && ! $request->createsContainer()) {
+            abort(400, 'X-Deploy-Stream needs a container project (template dind or a git_repo): '
+                .'classic hosting has no deploy to stream.');
+        }
 
         $user = $creator->provisionForDeploy($request->newProjectInput($request->nameField()));
         $deployLogger = $creator->startDeployLog($user);

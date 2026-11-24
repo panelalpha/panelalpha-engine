@@ -72,7 +72,7 @@ class TaskLogListTool extends ApiTool
     {
         return [
             'id' => $schema->integer()->required(),
-            'since' => $schema->string(),
+            'since' => $schema->string()->description('Unix seconds or an ISO datetime, as a string: "1794523990" or "2026-11-11T10:00:00Z".'),
             'after_id' => $schema->integer()->min(0)->description('The offset cursor: only log rows with an id above it are returned. Start at 0, then send the `next_after_id` of the previous page.'),
             'limit' => $schema->integer()->min(1)->max(2000)->description('Log rows in one page, 1 to 2000. 500 rows of typical deploy output are about 100 KB. This tool sends 500 when it is omitted.'),
         ];

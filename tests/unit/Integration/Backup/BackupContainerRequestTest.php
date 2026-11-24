@@ -156,6 +156,38 @@ class BackupContainerRequestTest extends TestCase
         }
     }
 
+    public function test_a_location_that_is_a_file_is_refused(): void
+    {
+        $file = '/opt/panelalpha/backup-location-file-' . bin2hex(random_bytes(4));
+        if (!is_dir(dirname($file)) && !@mkdir(dirname($file), 0755, true) || @file_put_contents($file, 'x') === false) {
+            $this->markTestSkipped('This environment cannot write under /opt/panelalpha.');
+        }
+
+        try {
+            (new BackupContainerStoreRequest())->assertLocalLocationIsSafe($file);
+            $this->fail("{$file} was accepted");
+        } catch (ValidationException $e) {
+            $this->assertSame("Local backup location {$file} is a file, not a directory.", $e->errors()['location'][0]);
+        } finally {
+            @unlink($file);
+        }
+    }
+
+    /** The broker would read a backslash as a slash and create a directory the request never named. */
+    public function test_a_location_with_a_backslash_is_refused(): void
+    {
+        $request = new BackupContainerStoreRequest();
+
+        foreach (['/home\\x', '/opt/panelalpha\\backups'] as $location) {
+            try {
+                $request->assertLocalLocationIsSafe($location);
+                $this->fail("{$location} was accepted");
+            } catch (ValidationException $e) {
+                $this->assertSame('Local backup location must not contain a backslash: write the path with / only.', $e->errors()['location'][0]);
+            }
+        }
+    }
+
     public function test_a_local_location_beside_the_engine_directory_is_kept(): void
     {
         $this->expectNotToPerformAssertions();

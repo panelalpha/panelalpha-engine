@@ -44,7 +44,7 @@ class CleanupDisconnectedDomains extends Command
             }
 
             if (empty($unusedDomains)) {
-                $this->info('Did not found any disconnected domains. Nothing to cleanup.');
+                $this->info('Found no disconnected domains. Nothing to clean up.');
 
                 return 0;
             }

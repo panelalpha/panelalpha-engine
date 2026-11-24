@@ -8,7 +8,6 @@ use App\Http\Requests\BackupScheduleUpdateRequest;
 use App\Http\Resources\BackupScheduleResource;
 use App\Models\BackupContainer;
 use App\Models\BackupSchedule;
-use Cron\CronExpression;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
 use OpenApi\Attributes as OA;
@@ -125,7 +124,7 @@ class BackupScheduleController extends Controller
 
     private function acceptableCron(string $cron): string
     {
-        if (! CronExpression::isValidExpression($cron)) {
+        if (! BackupSchedule::isRunnable($cron)) {
             throw ProblemException::one('cron', 'invalid_cron', 'The cron expression is not valid.');
         }
         if (! BackupSchedule::isAtMostHourly($cron)) {

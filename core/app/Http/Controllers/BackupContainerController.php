@@ -51,10 +51,10 @@ class BackupContainerController extends Controller
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
-    public function show(int $id): BackupContainerResource
+    public function show(string $id): BackupContainerResource
     {
         /** @var BackupContainer $container */
-        $container = BackupContainer::findOrFail($id);
+        $container = BackupContainer::findOrFail(self::recordId($id));
 
         return new BackupContainerResource($container);
     }
@@ -124,9 +124,9 @@ class BackupContainerController extends Controller
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
-    public function update(int $id, BackupContainerUpdateRequest $request): BackupContainerResource
+    public function update(string $id, BackupContainerUpdateRequest $request): BackupContainerResource
     {
-        $container = BackupContainer::findOrFail($id);
+        $container = BackupContainer::findOrFail(self::recordId($id));
 
         /**
          * @var array{
@@ -202,9 +202,9 @@ class BackupContainerController extends Controller
             new OA\Response(response: 409, description: 'Container is in use: an enabled schedule uses it, or it holds backups and delete_backups was not set', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
-    public function destroy(int $id, Request $request): BackupContainerResource|JsonResponse
+    public function destroy(string $id, Request $request): BackupContainerResource|JsonResponse
     {
-        $container = BackupContainer::findOrFail($id);
+        $container = BackupContainer::findOrFail(self::recordId($id));
         $deleteBackups = filter_var($request->query('delete_backups'), FILTER_VALIDATE_BOOL);
 
         $projects = ContainerRemoval::projectsOnSchedule($container);
@@ -263,9 +263,9 @@ class BackupContainerController extends Controller
             new OA\Response(response: 422, description: 'Connection test failed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
-    public function test(int $id): JsonResponse
+    public function test(string $id): JsonResponse
     {
-        $container = BackupContainer::findOrFail($id);
+        $container = BackupContainer::findOrFail(self::recordId($id));
 
         try {
             StorageProbe::check($container);

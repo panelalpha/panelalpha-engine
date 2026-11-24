@@ -55,6 +55,12 @@ class UserStoreRequest extends FormRequest
         return NewProjectRules::rules($this->nameField, $this->input('domain'), NewProjectRules::createsContainer($this->all()));
     }
 
+    /** A container project: template dind or a git_repo; anything else is classic hosting. */
+    public function createsContainer(): bool
+    {
+        return NewProjectRules::createsContainer($this->all());
+    }
+
     /** `name` or `username`, whichever the caller sent. */
     public function nameField(): string
     {

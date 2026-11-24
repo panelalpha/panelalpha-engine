@@ -46,6 +46,18 @@ class ProjectSourceInspectionHttpTest extends TestCase
             ->assertJsonStructure(['data' => ['deployment', 'drift', 'ports', 'application']]);
     }
 
+    public function test_an_app_config_file_path_outside_the_project_is_a_finding_not_a_server_error(): void
+    {
+        mkdir($this->home . '/project/.panelalpha');
+        file_put_contents($this->home . '/project/.panelalpha/panelalpha.yaml', "files:\n  \"../x\": \"x\"\n");
+
+        $response = $this->getJson('/api/projects/shop/inspect');
+
+        $this->assertSame(200, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('data.application.issue.code', 'manifest_invalid');
+        $this->assertStringContainsString("'../x' is not a path inside the project", (string) $response->json('data.application.issue.message'));
+    }
+
     public function test_a_project_named_as_a_source_is_inspected_the_same_way(): void
     {
         $this->postJson('/api/source/inspect', ['source' => 'shop'])

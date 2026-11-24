@@ -58,8 +58,13 @@ class AppManager
         $this->run('users:delete', ...$args);
     }
 
+    /** An app sets the password of an unknown id as if it had, so where it can list users the id is checked first. */
     public function resetUserPassword(string $userId, string $password): void
     {
+        if ($this->advertises('users:list')) {
+            $this->assertUserExists($userId);
+        }
+
         $this->run('users:reset-password', $userId, $password);
     }
 
@@ -234,17 +239,25 @@ class AppManager
     }
 
     /** Refuse a `users:*`, `install` or `roles:list` command the script's `info` does not list. */
+    /** An app whose `info` names nothing is taken to support every command. */
+    private function advertises(string $command): bool
+    {
+        $advertised = $this->advertised();
+
+        return $advertised === [] || in_array($command, $advertised, true);
+    }
+
     private function refuseUnsupported(string $command): void
     {
         if (! str_starts_with($command, 'users:') && $command !== 'install' && $command !== 'roles:list') {
             return;
         }
 
-        $advertised = $this->advertised();
-        if ($advertised === [] || in_array($command, $advertised, true)) {
+        if ($this->advertises($command)) {
             return;
         }
 
+        $advertised = $this->advertised();
         throw new \Exception(
             "The application does not support the '{$command}' command. Its app script lists: "
             .implode(', ', $advertised).'.'
