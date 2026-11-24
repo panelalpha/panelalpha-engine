@@ -6,6 +6,7 @@ use App\Lib\Deploy\Compose\ServiceHardener;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
+use Tests\Support\TestNetwork;
 
 /**
  * What a service from someone else's compose file is allowed to ask for.
@@ -329,6 +330,35 @@ class ServiceHardenerTest extends TestCase
         $service = ServiceHardener::harden('nagios', ['image' => 'manios/nagios:4.5.14']);
 
         $this->assertSame(['net.ipv4.ping_group_range' => '0 65535'], $service['sysctls']);
+    }
+
+    public function test_a_healthcheck_url_on_localhost_asks_the_ipv4_loopback(): void
+    {
+        $service = ServiceHardener::harden('meilisearch', [
+            'image' => 'getmeili/meilisearch:latest',
+            'healthcheck' => ['test' => ['CMD', 'wget', '--no-verbose', '--spider', 'http://localhost:7700/health']],
+        ]);
+        $shell = ServiceHardener::harden('web', [
+            'image' => 'nginx:1.27',
+            'healthcheck' => ['test' => 'curl -f http://localhost/ || exit 1'],
+        ]);
+
+        $loopback = TestNetwork::LOOPBACK;
+        $this->assertSame(['CMD', 'wget', '--no-verbose', '--spider', "http://{$loopback}:7700/health"], $service['healthcheck']['test']);
+        $this->assertSame("curl -f http://{$loopback}/ || exit 1", $shell['healthcheck']['test']);
+    }
+
+    public function test_a_healthcheck_naming_localhost_outside_a_url_is_left_as_written(): void
+    {
+        $test = ['CMD', 'mysqladmin', 'ping', '-h', 'localhost'];
+        $service = ServiceHardener::harden('db', ['image' => 'mysql:8.4', 'healthcheck' => ['test' => $test]]);
+        $domain = ServiceHardener::harden('web', [
+            'image' => 'nginx:1.27',
+            'healthcheck' => ['test' => 'wget -qO- http://localhost.localdomain/'],
+        ]);
+
+        $this->assertSame($test, $service['healthcheck']['test']);
+        $this->assertSame('wget -qO- http://localhost.localdomain/', $domain['healthcheck']['test']);
     }
 
     public function test_only_network_namespaced_sysctls_survive_in_either_form(): void

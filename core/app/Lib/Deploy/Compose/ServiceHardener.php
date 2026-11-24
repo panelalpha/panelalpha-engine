@@ -90,6 +90,9 @@ final class ServiceHardener
     /** Grace a CPU-capped service's own healthcheck gets when its author gave none. */
     private const CAPPED_START_PERIOD = '60s';
 
+    /** `localhost` as the host of a URL: `http://localhost:7700/health`, never `localhost.localdomain`. */
+    private const LOCALHOST_URL_HOST = '#(?<=://)localhost(?=[:/?\s]|$)#i';
+
     /**
      * Enough for a supervisor running several daemons that fork per check,
      * still a cap on a fork bomb. A per-service pids_limit overrides it.
@@ -141,6 +144,7 @@ final class ServiceHardener
         $service = self::withReachablePublishedPorts($service, $keepLoopbackPorts);
         $service = self::withLegacyPostgresDataDir($service);
         $service = self::withPingGroupRange($service);
+        $service = self::withIpv4LoopbackHealthcheck($service);
 
         $service = self::withProcessLimits($name, $service);
 
@@ -320,7 +324,7 @@ final class ServiceHardener
 
             return $keepLoopback ? $port : self::withoutLoopbackHost($port);
         }
-        if (! $keepLoopback && is_array($port) && isset($port['host_ip']) && self::isLoopbackHost((string) $port['host_ip'])) {
+        if (! $keepLoopback && is_array($port) && isset($port['host_ip']) && self::isLoopbackHost(EnvVarDefault::resolve((string) $port['host_ip']))) {
             unset($port['host_ip']);
         }
 
@@ -808,6 +812,33 @@ final class ServiceHardener
         $service['sysctls'] = $sysctls;
 
         return $service;
+    }
+
+    /**
+     * An account's containers resolve `localhost` to `::1` first, where a server bound to 0.0.0.0 refuses, and
+     * busybox wget tries no other address: Sail's meilisearch check never passed.
+     *
+     * @param  array<string, mixed>  $service
+     * @return array<string, mixed>
+     */
+    private static function withIpv4LoopbackHealthcheck(array $service): array
+    {
+        $test = is_array($service['healthcheck'] ?? null) ? ($service['healthcheck']['test'] ?? null) : null;
+        if (is_string($test)) {
+            $service['healthcheck']['test'] = self::withIpv4LoopbackUrl($test);
+        } elseif (is_array($test)) {
+            $service['healthcheck']['test'] = array_map(
+                static fn ($part) => is_string($part) ? self::withIpv4LoopbackUrl($part) : $part,
+                $test
+            );
+        }
+
+        return $service;
+    }
+
+    private static function withIpv4LoopbackUrl(string $command): string
+    {
+        return (string) preg_replace(self::LOCALHOST_URL_HOST, '127.0.0.1', $command);
     }
 
     /** @param array<string, mixed> $service */

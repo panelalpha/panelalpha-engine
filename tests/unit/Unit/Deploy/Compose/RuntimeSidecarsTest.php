@@ -875,6 +875,55 @@ class RuntimeSidecarsTest extends TestCase
         $this->assertSame('mysql://ctfd:ctfd@db:3306/ctfd', $env['DATABASE_URL']);
     }
 
+    public function test_the_apps_own_user_name_spelling_gets_the_user_pinned_on_the_kept_database(): void
+    {
+        $result = RuntimeSidecars::fromYaml(<<<'YAML'
+        services:
+          db:
+            image: mysql:8.0
+            environment:
+              MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
+              MYSQL_DATABASE: ${DB_NAME:-ocean}
+          web:
+            build: .
+            volumes:
+              - .:/opt/ocean_ctf
+            depends_on:
+              - db
+            environment:
+              DB_HOST: ${DB_HOST:-db}
+              DB_USER: ${DB_USER:-root}
+              DB_PASSWORD: ${DB_PASSWORD}
+              DB_NAME: ${DB_NAME:-ocean}
+        YAML, true, null, 'github.com/hexbay/ocean_ctf');
+        $env = (new DindRuntimeSidecars($this->dindForMerger()))->mergeRuntimeSidecars(['env' => []], $result)['env'];
+
+        $this->assertSame('root', $result['app_env']['DB_USER']);
+        $this->assertNotSame('root', $env['DB_USERNAME']);
+        $this->assertSame($env['DB_USERNAME'], $env['DB_USER']);
+    }
+
+    public function test_a_user_name_spelling_the_app_does_not_declare_is_not_added(): void
+    {
+        $result = RuntimeSidecars::fromYaml(<<<'YAML'
+        services:
+          db:
+            image: mysql:8.0
+            environment:
+              MYSQL_ROOT_PASSWORD: secret
+          web:
+            build: .
+            volumes:
+              - .:/srv
+            environment:
+              DB_HOST: db
+        YAML, true, null, 'github.com/acme/shop');
+        $env = (new DindRuntimeSidecars($this->dindForMerger()))->mergeRuntimeSidecars(['env' => []], $result)['env'];
+
+        $this->assertArrayHasKey('DB_USERNAME', $env);
+        $this->assertArrayNotHasKey('DB_USER', $env);
+    }
+
     public function test_ports_the_image_declares_are_consulted(): void
     {
         // A datastore whose compose file publishes nothing is still

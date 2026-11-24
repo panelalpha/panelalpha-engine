@@ -7,6 +7,7 @@ use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\FailureOutput;
 use App\Lib\Deploy\Platform\Strategies;
+use App\Lib\Project\PublicRouting\ProjectPublicRouting;
 use App\Models\ProxyRule;
 use App\Models\User;
 use App\System\Privileged;
@@ -197,7 +198,7 @@ final class ZeroDowntimeRedeploy
     {
         return $config === null
             ? 'its compose file could not be read'
-            : NextGeneration::plan($config, $routed, self::repositoryCompose($project));
+            : NextGeneration::plan($config, $routed, self::repositoryCompose($project), ProjectPublicRouting::declared($project->userModel())->ports);
     }
 
     /**

@@ -109,6 +109,12 @@ class ComposePlaceholders
      */
     private const REFERENCE_PATTERN = '/\$\$|\$\{([A-Za-z_][A-Za-z0-9_]*)(:?[-?+][^}$]*)?\}/';
 
+    /** Names a value is a file or path under (`DB_PASSWORD_FILE`, `TOKEN_PATH`), never a credential itself. */
+    private const PATH_NAME_PATTERN = '/_(FILE|PATH)$/i';
+
+    /** Keys whose value compose reads as a host path: a `secrets:`/`configs:` `file:`, a bind `source:`. */
+    private const PATH_VALUE_KEYS = ['file', 'env_file', 'source', 'context', 'dockerfile', 'device'];
+
     /**
      * The account's address, given to every service that is not a datastore and substituted where a
      * compose file writes `${PA_PUBLIC_URL}`.
@@ -277,7 +283,7 @@ class ComposePlaceholders
         if (preg_match(self::REQUIRED_VAR_PATTERN, trim($value), $m) !== 1) {
             return null;
         }
-        if (! self::isSecretKey($m[1]) && ! self::isSecretKey($key)) {
+        if ((! self::isSecretKey($m[1]) && ! self::isSecretKey($key)) || self::namesAPath($m[1]) || self::namesAPath($key)) {
             return null;
         }
 
@@ -559,11 +565,13 @@ class ComposePlaceholders
     {
         $names = [];
         $urls = [];
-        self::walkStrings($compose, static function (string $key, string $value) use (&$names, &$urls, $publicUrl): string {
+        $paths = self::pathVariables($compose);
+        self::walkStrings($compose, static function (string $key, string $value) use (&$names, &$urls, $publicUrl, $paths): string {
             preg_match_all(self::REFERENCE_PATTERN, $value, $refs, PREG_SET_ORDER);
             foreach ($refs as $ref) {
                 $name = $ref[1] ?? '';
-                if ($name === '' || preg_match('/^:?\?/', $ref[2] ?? '') !== 1) {
+                if ($name === '' || preg_match('/^:?\?/', $ref[2] ?? '') !== 1
+                    || isset($paths[$name]) || self::namesAPath($key)) {
                     continue;
                 }
                 if ($publicUrl !== null && self::isRequiredOwnUrlKey($name)) {
@@ -583,6 +591,46 @@ class ComposePlaceholders
         });
 
         return [$names, $urls];
+    }
+
+    /**
+     * Variables a compose file reads as a host path or a file name, which only the project can set.
+     *
+     * @param  array<string, mixed>  $compose
+     * @return array<string, true>
+     */
+    public static function pathVariables(array $compose): array
+    {
+        $paths = [];
+        self::walkStrings($compose, static function (string $key, string $value) use (&$paths): string {
+            preg_match_all(self::REFERENCE_PATTERN, $value, $refs, PREG_SET_ORDER);
+            foreach ($refs as $ref) {
+                $name = $ref[1] ?? '';
+                if ($name !== '' && (self::namesAPath($name) || self::isPathValue($key, $value, $ref[0]))) {
+                    $paths[$name] = true;
+                }
+            }
+
+            return $value;
+        });
+
+        return $paths;
+    }
+
+    public static function namesAPath(string $name): bool
+    {
+        return preg_match(self::PATH_NAME_PATTERN, $name) === 1;
+    }
+
+    /** A path key's value, or a short `volumes:` entry the reference starts as its source. */
+    private static function isPathValue(string $key, string $value, string $reference): bool
+    {
+        if (in_array($key, self::PATH_VALUE_KEYS, true)) {
+            return true;
+        }
+
+        return $key === 'volumes' && str_starts_with(ltrim($value), $reference)
+            && str_contains(substr(ltrim($value), strlen($reference)), ':');
     }
 
     /**

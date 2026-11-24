@@ -2,6 +2,7 @@
 
 namespace App\System\Project\Dind\Generation;
 
+use App\Lib\Project\PublicRouting\PublicPort;
 use Symfony\Component\Yaml\Tag\TaggedValue;
 use Symfony\Component\Yaml\Yaml;
 
@@ -47,8 +48,9 @@ final class NextGeneration
      * Or why two copies of the service publishing $routedPort cannot run side by side.
      *
      * @param  array<string, mixed>  $config  `docker compose config --format json`
+     * @param  list<PublicPort>  $declaredPorts  `public_ports:` the engine published, which the copy starts without
      */
-    public static function plan(array $config, int $routedPort, bool $repositoryCompose): self|string
+    public static function plan(array $config, int $routedPort, bool $repositoryCompose, array $declaredPorts = []): self|string
     {
         $project = is_string($config['name'] ?? null) ? trim($config['name']) : '';
         $services = is_array($config['services'] ?? null) ? $config['services'] : [];
@@ -62,7 +64,7 @@ final class NextGeneration
         }
 
         $service = $services[$name];
-        $refusal = self::sideBySideRefusal($name, $service);
+        $refusal = self::sideBySideRefusal($name, $service, $declaredPorts);
         if ($refusal !== null) {
             return $refusal;
         }
@@ -88,8 +90,11 @@ final class NextGeneration
         return $name;
     }
 
-    /** @param  array<string, mixed>  $service */
-    private static function sideBySideRefusal(string $name, array $service): ?string
+    /**
+     * @param  array<string, mixed>  $service
+     * @param  list<PublicPort>  $declaredPorts
+     */
+    private static function sideBySideRefusal(string $name, array $service, array $declaredPorts): ?string
     {
         if (! empty($service['network_mode'])) {
             return "{$name} shares another network namespace (network_mode: {$service['network_mode']})";
@@ -98,12 +103,29 @@ final class NextGeneration
             return "{$name} names its container ({$service['container_name']}), and a name exists only once";
         }
         foreach (is_array($service['ports'] ?? null) ? $service['ports'] : [] as $port) {
-            if (is_array($port) && self::singleTcp($port) === null) {
+            if (is_array($port) && self::singleTcp($port) === null && ! self::isDeclared($port, $declaredPorts)) {
                 return "{$name} publishes a port range or a UDP port";
             }
         }
 
         return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $port  one long-syntax entry from `compose config`
+     * @param  list<PublicPort>  $declaredPorts
+     */
+    private static function isDeclared(array $port, array $declaredPorts): bool
+    {
+        $protocol = strtolower((string) ($port['protocol'] ?? PublicPort::TCP));
+        foreach ($declaredPorts as $declared) {
+            if ($declared->transport === $protocol && (string) $declared->to === (string) ($port['published'] ?? '')
+                && $declared->to === ($port['target'] ?? null)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

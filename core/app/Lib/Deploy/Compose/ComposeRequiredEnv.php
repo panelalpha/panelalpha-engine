@@ -167,9 +167,11 @@ final class ComposeRequiredEnv
     private static function requiredSecretNames(string $yaml): array
     {
         preg_match_all(self::REQUIRED_REFERENCE, $yaml, $m, PREG_SET_ORDER);
+        $parsed = ComposeYaml::parse($yaml);
+        $paths = is_array($parsed) ? ComposePlaceholders::pathVariables($parsed) : [];
         $names = [];
         foreach ($m as $ref) {
-            if (ComposePlaceholders::isSecretKey($ref[1])) {
+            if (ComposePlaceholders::isSecretKey($ref[1]) && ! isset($paths[$ref[1]])) {
                 $message = ($ref[3] ?? '') === '}' ? $ref[2] : '';
                 $names[$ref[1]] = [
                     max($names[$ref[1]][0] ?? 0, ComposePlaceholders::hintedLength($message)),

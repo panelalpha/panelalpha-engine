@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\System\Project\Dind\Generation;
 
+use App\Lib\Project\PublicRouting\PublicPort;
 use App\System\Project\Dind\Generation\NextGeneration;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -125,6 +126,28 @@ class NextGenerationTest extends TestCase
 
         $this->assertIsString($plan);
         $this->assertStringContainsString($reason, $plan);
+    }
+
+    public function test_a_udp_port_the_engine_published_for_public_ports_starts_the_copy_without_it(): void
+    {
+        $config = self::MOUNTED_NODE;
+        $config['services']['app']['ports'][] = ['target' => 5000, 'published' => '5000', 'protocol' => 'udp'];
+
+        $next = NextGeneration::plan($config, 3000, false, [new PublicPort(25000, 5000, PublicPort::UDP)]);
+
+        $this->assertInstanceOf(NextGeneration::class, $next);
+        $override = Yaml::parse($next->override(), Yaml::PARSE_CUSTOM_TAGS);
+        $this->assertSame([['target' => 3000, 'protocol' => 'tcp']], $override['services']['app']['ports']->getValue());
+    }
+
+    public function test_a_udp_port_public_ports_does_not_name_still_keeps_the_copy_from_starting(): void
+    {
+        $config = self::MOUNTED_NODE;
+        $config['services']['app']['ports'][] = ['target' => 53, 'published' => '53', 'protocol' => 'udp'];
+
+        $plan = NextGeneration::plan($config, 3000, false, [new PublicPort(25000, 5000, PublicPort::UDP), new PublicPort(53, 53, PublicPort::TCP)]);
+
+        $this->assertSame('app publishes a port range or a UDP port', $plan);
     }
 
     public function test_a_single_service_repository_stack_runs_twice(): void

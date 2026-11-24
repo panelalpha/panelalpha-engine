@@ -21,7 +21,7 @@ services:
         - CMD
         - curl
         - '-f'
-        - 'http://localhost'
+        - 'http://127.0.0.1'
       start_period: 60s
     env_file:
       - .env
@@ -84,7 +84,7 @@ services:
         - CMD
         - curl
         - '-f'
-        - 'http://localhost'
+        - 'http://127.0.0.1'
       start_period: 60s
     env_file:
       - .env

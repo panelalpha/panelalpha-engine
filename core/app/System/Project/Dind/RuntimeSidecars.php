@@ -34,6 +34,9 @@ class RuntimeSidecars
     /** The database words of a variant that needs no database service. */
     private const FILE_DATABASE_WORDS = ['sqlite', 'sqlite3'];
 
+    /** The app's own names for the database user, which a harvested default would otherwise keep. */
+    private const DATABASE_USER_SPELLINGS = ['DB_USER', 'DATABASE_USER', 'DATABASE_USERNAME'];
+
     private DindProject $dind;
 
     private ?SidecarPasswords $passwords = null;
@@ -101,10 +104,31 @@ class RuntimeSidecars
         if ($extracted['services'] !== [] || $suiteOnly) {
             $this->logKeptServices($extracted);
 
-            return $extracted;
+            return $suiteOnly ? $this->withEnvSidecars($projectDir, $extracted) : $extracted;
         }
 
         return null;
+    }
+
+    /**
+     * A file that only ran a test suite says nothing of the database the app uses; .env still does (databasement).
+     *
+     * @param  array<string, mixed>  $extracted
+     * @return array<string, mixed>
+     */
+    private function withEnvSidecars(string $projectDir, array $extracted): array
+    {
+        $fromEnv = $this->fromEnv($projectDir);
+        if ($fromEnv === null) {
+            return $extracted;
+        }
+
+        return [
+            ...$extracted,
+            'services' => $fromEnv['services'],
+            'volumes' => array_merge($extracted['volumes'] ?? [], $fromEnv['volumes']),
+            'env' => array_merge($extracted['env'] ?? [], $fromEnv['env']),
+        ];
     }
 
     /** @param  array<string, mixed>  $extracted */
@@ -485,8 +509,34 @@ class RuntimeSidecars
                 $decision['env'][$key] = $url;
             }
         }
+        $decision['env'] = self::withPinnedDatabaseUser($decision['env'], $sidecars['app_env'] ?? [], $sidecars['env'], $generated);
 
         return $decision;
+    }
+
+    /**
+     * The app's own spelling of the database user follows the user pinned on the kept database, as
+     * DB_PASSWORD already does: a harvested `${DB_USER:-root}` paired with the app user's password is refused.
+     *
+     * @param  array<string, string>  $env
+     * @param  array<string, string>  $appEnv
+     * @param  array<string, string>  $sidecarEnv
+     * @param  array<string, string>  $generated
+     * @return array<string, string>
+     */
+    private static function withPinnedDatabaseUser(array $env, array $appEnv, array $sidecarEnv, array $generated): array
+    {
+        $user = $sidecarEnv['DB_USERNAME'] ?? '';
+        if ($user === '') {
+            return $env;
+        }
+        foreach (self::DATABASE_USER_SPELLINGS as $key) {
+            if (isset($appEnv[$key]) && ! isset($generated[$key])) {
+                $env[$key] = $user;
+            }
+        }
+
+        return $env;
     }
 
     private static function sameCredentials(string $a, string $b): bool

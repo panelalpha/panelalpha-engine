@@ -42,7 +42,7 @@ class RuntimeSidecarsFromProjectTest extends TestCase
         try {
             return (new RuntimeSidecars($this->stubbedDind($this->stubbedSystem($byPath))))->runtimeSidecarsFromProject($dir);
         } finally {
-            array_map('unlink', glob($dir . '/*') ?: []);
+            array_map('unlink', glob($dir . '/{,.}[!.]*', GLOB_BRACE) ?: []);
             rmdir($dir);
         }
     }
@@ -68,6 +68,31 @@ class RuntimeSidecarsFromProjectTest extends TestCase
         $this->assertSame('info', $decision['env']['LOG_LEVEL'], 'what the strategy generates still wins');
         $this->assertArrayHasKey('APP_SECRET', $decision['env']);
         $this->assertArrayNotHasKey('depends_on', $decision);
+    }
+
+    /** databasement: its workstation file is a matrix of four SQL engines, its .env names the one the app uses. */
+    public function test_a_dropped_test_matrix_leaves_the_database_env_names_to_env(): void
+    {
+        $result = $this->sidecarsFromFiles([
+            'docker-compose.yml' => <<<'YAML'
+            services:
+              app:
+                build: .
+                volumes: ['./:/app']
+              mysql:
+                image: mysql:8
+              postgres:
+                image: postgres:16
+              mariadb:
+                image: mariadb:11
+              sqlserver:
+                image: mcr.microsoft.com/mssql/server:2022-latest
+            YAML,
+            '.env.example' => "DB_CONNECTION=mysql\nDB_HOST=mysql\nDB_DATABASE=databasement\nDB_USERNAME=app\nDB_PASSWORD=secret\n",
+        ]);
+
+        $this->assertSame(['db'], array_keys($result['services']));
+        $this->assertSame('db', $result['env']['DB_HOST'] ?? null);
     }
 
     /** LinkAce's shape, reduced: a workstation stack beside a production one. */

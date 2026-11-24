@@ -101,6 +101,16 @@ final class LoopbackPublishedPortTest extends TestCase
         $this->assertSame([['target' => 80, 'published' => '8080']], $hardened['ports']);
     }
 
+    public function testALongFormHostIpDefaultingToLoopbackIsDropped(): void
+    {
+        $hardened = ServiceHardener::harden('jm-web', [
+            'image' => 'app',
+            'ports' => [['target' => '${PORT:-3210}', 'published' => '${JMW_PUBLISH_PORT:-3210}', 'host_ip' => '${JMW_PUBLISH_HOST:-127.0.0.1}', 'protocol' => 'tcp']],
+        ]);
+
+        $this->assertSame([['target' => '${PORT:-3210}', 'published' => '${JMW_PUBLISH_PORT:-3210}', 'protocol' => 'tcp']], $hardened['ports']);
+    }
+
     public function testALongFormHostIpThatIsNotLoopbackStays(): void
     {
         $port = ['target' => 80, 'published' => '8080', 'host_ip' => TestNetwork::private(5)];
