@@ -37,6 +37,11 @@ final class SystemPackages
         // A Jupyter package's sdist builds its frontend during `pip install`, and
         // hatch-jupyter-builder's jlpm needs a Node before it can run yarn.
         'hatch-jupyter-builder' => 'nodejs npm',
+        // PyAV publishes source only for 14.x: pip compiles its FFmpeg bindings and asks
+        // pkg-config for all seven modules at once. The Debian 13 images (python:3.12
+        // and newer) carry FFmpeg 7, the major PyAV 14 builds against.
+        'av' => 'libavformat-dev libavcodec-dev libavdevice-dev libavutil-dev '
+            .'libavfilter-dev libswscale-dev libswresample-dev',
         'pyyaml' => 'libyaml-dev',
         'cryptography' => 'libssl-dev libffi-dev',
         'pycurl' => 'libcurl4-openssl-dev libssl-dev',

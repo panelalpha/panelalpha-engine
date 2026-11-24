@@ -89,6 +89,43 @@ class SystemPackagesTest extends TestCase
     {
         $this->assertNotContains('libcairo2-dev', SystemPackages::for(["flask\n"]));
         $this->assertNotContains('nodejs', SystemPackages::for(["flask\n"]));
+        $this->assertNotContains('libavformat-dev', SystemPackages::for(["flask\n"]));
+    }
+
+    /**
+     * `av` 14.x is published as source only, so pip compiles PyAV's FFmpeg bindings and
+     * pkg-config answers `Package libavformat was not found` for all seven modules on an
+     * image that carries none of them.
+     */
+    public function test_pyav_gets_the_ffmpeg_development_packages(): void
+    {
+        $packages = SystemPackages::for(["fastapi\nuvicorn\nav>=14,<15\n"]);
+
+        foreach (
+            [
+                'libavformat-dev',
+                'libavcodec-dev',
+                'libavdevice-dev',
+                'libavutil-dev',
+                'libavfilter-dev',
+                'libswscale-dev',
+                'libswresample-dev',
+            ] as $library
+        ) {
+            $this->assertContains($library, $packages);
+        }
+        $this->assertContains('pkg-config', $packages);
+    }
+
+    /**
+     * `av` is two letters, so it has to stay bounded: it must not fire inside a name that
+     * merely contains it, or every manifest mentioning such a package carries 7 extra
+     * apt packages.
+     */
+    public function test_pyav_matching_stays_bounded(): void
+    {
+        $this->assertNotContains('libavformat-dev', SystemPackages::for(["pyav\n"]));
+        $this->assertNotContains('libavformat-dev', SystemPackages::for(["numpy\nscavenger\n"]));
     }
 
     /**
