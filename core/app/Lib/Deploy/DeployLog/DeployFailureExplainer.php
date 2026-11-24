@@ -801,6 +801,26 @@ class DeployFailureExplainer
                         .'(`cargo`), which the build image does not carry. The full output is in the deploy log.',
             ],
 
+            // A project's own build backend runs a Node step while pip installs it, and the image
+            // has no Node that satisfies it: omnigent's setup.py builds a pnpm web UI and aborts
+            // with "Node.js not found on PATH" (Monitoring f9a207085901222b8ce2a4be5a09f05e), and
+            // a Jupyter package's hatch-jupyter-builder says "Please install Node.js and npm".
+            // The image only carries a Node for projects whose manifest asks for one, and a
+            // distribution's Node is usually older than such a project's floor.
+            'native-build-needs-node' => [
+                '/(?:Node\.js (?:[\d.]+ or newer is required|not found on PATH)'
+                    .'|Please install Node\.js and npm)/i',
+                static function (array $m, string $output = ''): string {
+                    $floor = preg_match('/([\d.]+) or newer is required/', $output, $v) === 1
+                        ? " {$v[1]} or newer"
+                        : '';
+
+                    return 'The project builds a Node.js part of itself while it is installed — its own setup runs '
+                        ."npm or pnpm — and the build image has no Node.js{$floor}. The full output is in the "
+                        .'deploy log.';
+                },
+            ],
+
             'native-library-headers-missing' => [
                 '/(The pkg-config command could not be found'
                     .'|pkg-config: not found'

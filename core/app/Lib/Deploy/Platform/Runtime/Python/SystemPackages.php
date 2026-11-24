@@ -42,6 +42,12 @@ final class SystemPackages
         // and newer) carry FFmpeg 7, the major PyAV 14 builds against.
         'av' => 'libavformat-dev libavcodec-dev libavdevice-dev libavutil-dev '
             .'libavfilter-dev libswscale-dev libswresample-dev',
+        // PyAudio publishes source distributions; its extension compiles against PortAudio
+        // and stops at `fatal error: portaudio.h: No such file or directory` on an image
+        // that carries the library's headers nowhere. Most robotics projects never name it:
+        // this package is the one their manifest does name that pulls it in.
+        'pyaudio' => 'portaudio19-dev',
+        'unitree-webrtc-connect' => 'portaudio19-dev',
         'pyyaml' => 'libyaml-dev',
         'cryptography' => 'libssl-dev libffi-dev',
         'pycurl' => 'libcurl4-openssl-dev libssl-dev',

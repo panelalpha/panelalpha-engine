@@ -33,6 +33,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'dotnet-windows-only',
             'rust-build-tool-missing',
             'native-build-needs-cargo',
+            'native-build-needs-node',
             'native-library-headers-missing',
             'php-version-mismatch',
             'php-extension-missing',

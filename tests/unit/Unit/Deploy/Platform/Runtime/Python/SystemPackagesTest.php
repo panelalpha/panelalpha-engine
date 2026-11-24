@@ -84,12 +84,49 @@ class SystemPackagesTest extends TestCase
         $this->assertContains('npm', $packages);
     }
 
+    /**
+     * `dimensionalOS/dimos`, 2026-11-23: PyAudio publishes source distributions, so pip
+     * compiles its PortAudio extension and gcc stops at `fatal error: portaudio.h: No such
+     * file or directory` — the image carries neither the header nor the library it wraps.
+     */
+    public function test_pyaudio_gets_the_portaudio_development_package(): void
+    {
+        $packages = SystemPackages::for(["dimos\nunitree-webrtc-connect\npyaudio==0.2.14\n"]);
+
+        $this->assertContains('portaudio19-dev', $packages);
+        $this->assertContains('build-essential', $packages);
+    }
+
+    /**
+     * `dimensionalOS/dimos` never names pyaudio: its `unitree` extra pulls it in through
+     * `unitree-webrtc-connect`, which is the name the manifest and so this catalogue see.
+     */
+    public function test_the_package_that_pulls_pyaudio_in_gets_it_too(): void
+    {
+        $packages = SystemPackages::for([
+            "[project.optional-dependencies]\nunitree = [\n  \"unitree-webrtc-connect>=2.1.2\",\n]\n",
+        ]);
+
+        $this->assertContains('portaudio19-dev', $packages);
+        // The project's own type stub is not the library and must not match.
+        $this->assertNotContains('portaudio19-dev', SystemPackages::for(["types-pyaudio\n"]));
+    }
+
+    /**
+     * PortAudio is for projects that build PyAudio from source, not for every Python app.
+     */
+    public function test_portaudio_is_not_added_to_a_project_that_does_not_ask_for_it(): void
+    {
+        $this->assertNotContains('portaudio19-dev', SystemPackages::for(["flask\n"]));
+    }
+
     /** The base every project shares, whatever it declares. */
     public function test_a_project_naming_no_known_library_gets_no_extra_headers(): void
     {
         $this->assertNotContains('libcairo2-dev', SystemPackages::for(["flask\n"]));
         $this->assertNotContains('nodejs', SystemPackages::for(["flask\n"]));
         $this->assertNotContains('libavformat-dev', SystemPackages::for(["flask\n"]));
+        $this->assertNotContains('portaudio19-dev', SystemPackages::for(["flask\n"]));
     }
 
     /**

@@ -1876,6 +1876,43 @@ OUT;
         $this->assertStringContainsString('`cargo`', (string) ($match['message'] ?? ''));
     }
 
+    /**
+     * omnigent: the project's own setup.py builds a pnpm web UI while pip installs it, and
+     * aborts because the image has no Node — it wants 22.13, which no distribution package
+     * provides either. The log names the dependency and says how to skip the step.
+     */
+    public function test_a_project_build_that_needs_node_is_named(): void
+    {
+        $output = <<<'OUT'
+running build_py
+omnigent build: Node.js not found on PATH, so the web UI cannot be built. Node.js 22.13.0 or newer is required. Install it from https://nodejs.org/en/download and retry, or run with OMNIGENT_SKIP_WEB_UI=true to skip the web UI build.
+error: Failed to build `omnigent @ file:///app`
+[end of output]
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('native-build-needs-node', $match['rule'] ?? null);
+        $this->assertStringContainsString('22.13.0 or newer', (string) ($match['message'] ?? ''));
+    }
+
+    /** hatch-jupyter-builder's jlpm, which is the same cause in a dependency's build. */
+    public function test_jlpms_node_complaint_is_the_same_cause(): void
+    {
+        $output = <<<'OUT'
+INFO:hatch_jupyter_builder.utils:Running jupyter-builder
+  File ".../jupyter_builder/jlpm.py", line 42, in _which_node_js
+    raise ValueError(msg)
+ValueError: Please install Node.js and npm before continuing installation. You may be able to install Node.js from your package manager, from conda, or directly from the Node.js website.
+error: metadata-generation-failed
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('native-build-needs-node', $match['rule'] ?? null);
+        $this->assertStringContainsString('Node.js', (string) ($match['message'] ?? ''));
+    }
+
     /** Ghostfolio: BuildKit's own wording for a step its cgroup starved. */
     public function test_buildkits_resource_exhausted_is_out_of_memory(): void
     {
