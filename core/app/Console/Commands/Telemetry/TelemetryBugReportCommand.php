@@ -32,7 +32,7 @@ class TelemetryBugReportCommand extends Command
     protected $signature = 'telemetry:bug-report
                             {project? : The project the report is about (prompted for when omitted)}
                             {--title= : One-line headline (prompted for when omitted)}
-                            {--description= : What happened; "-" reads it from stdin}
+                            {--description= : What happened; --description=- reads it from stdin}
                             {--severity= : low, normal, high or critical (default: normal)}
                             {--area= : Which part of the engine, e.g. deploy, ssl, mysql}
                             {--no-log : Do not attach the deploy log tail}

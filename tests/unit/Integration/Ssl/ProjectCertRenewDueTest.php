@@ -244,7 +244,8 @@ class ProjectCertRenewDueTest extends TestCase
 
         $this->assertSame([], $this->calls);
         $this->assertStringContainsString('would renew due.example.test (trusted, 10 days left)', $this->printed);
-        $this->assertStringContainsString('1 renewed, 0 failed', $this->printed);
+        $this->assertStringContainsString('would renew 1', $this->printed);
+        $this->assertStringNotContainsString('renewed', $this->printed);
     }
 
     public function test_one_failed_renewal_does_not_stop_the_next_and_fails_the_run(): void

@@ -9,10 +9,10 @@ use Illuminate\Console\Command;
 class TelemetryEmailCommand extends Command
 {
     protected $signature = 'telemetry:email
-                            {action : get|set}
+                            {action : get|set|clear}
                             {address? : Email address when action=set}';
 
-    protected $description = 'Get or set the monitoring notification email and sync to monitoring';
+    protected $description = 'Get, set or clear the monitoring notification email and sync it to monitoring';
 
     public function handle(): int
     {
@@ -25,8 +25,15 @@ class TelemetryEmailCommand extends Command
             return self::SUCCESS;
         }
 
+        if ($action === 'clear') {
+            Setting::forget(NotificationPreferences::SETTING_NOTIFY_EMAIL);
+            $this->info('Notification email cleared');
+
+            return $this->sync();
+        }
+
         if ($action !== 'set') {
-            $this->error('Action must be get or set');
+            $this->error('Action must be get, set or clear');
 
             return self::FAILURE;
         }
@@ -41,6 +48,11 @@ class TelemetryEmailCommand extends Command
         Setting::set(NotificationPreferences::SETTING_NOTIFY_EMAIL, $address);
         $this->info("Notification email set to {$address}");
 
+        return $this->sync();
+    }
+
+    private function sync(): int
+    {
         $sync = NotificationPreferences::sync(force: true);
         $this->line($sync['ok'] ? $sync['message'] : '<error>'.$sync['message'].'</error>');
 

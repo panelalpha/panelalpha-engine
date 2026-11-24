@@ -42,6 +42,8 @@ final class DeployTimings
         'running_start' => '/^Starting stage: running/',
         'detected' => '/^Detected project type/',
         'base_image' => '/^(Building|Preparing) shared .*base image|^(Fetching|Loaded|Pulled) base image|^Using shared base image/',
+        'host_compile_start' => '/^(Compiling (static assets|application|frontend assets) on host|Resolving PHP dependencies on host)$/',
+        'host_compile_end' => '/^(Static assets compiled|Application compiled|Frontend assets compiled on host|PHP dependencies resolved on host)$/',
         'app_start' => '/^Starting application/',
         'answered' => '/^Health check:.*answered/',
         'finished' => '/^Deploy finished/',
@@ -182,8 +184,9 @@ final class DeployTimings
     }
 
     /**
-     * Where the time went, phase by phase. `build` sums BuildKit's layer times, as the compose-up window holds the build and the
-     * boot, fixed by different people; `start_to_answer` is that window minus the build, which would otherwise count twice.
+     * Where the time went, phase by phase. `host_compile` is a compile run on the host, before any image; `build` sums BuildKit's
+     * layer times, as the compose-up window holds the build and the boot, fixed by different people; `start_to_answer` is that
+     * window minus the build, which would otherwise count twice.
      *
      * @param  list<array{ts: int, msg: string}>  $entries
      * @param  list<array{step: string, command: string, seconds: float, cached: bool, cacheable: bool}>  $steps
@@ -210,6 +213,7 @@ final class DeployTimings
             'cloning' => $span($first['cloning_start'] ?? null, $first['cloning_end'] ?? null),
             'detect' => $span($first['running_start'] ?? null, $first['detected'] ?? null),
             'image_transfer' => $span($first['base_image'] ?? null, $last['base_image'] ?? null),
+            'host_compile' => $span($first['host_compile_start'] ?? null, $last['host_compile_end'] ?? null),
             'build' => $steps === [] ? null : round($buildSeconds, 1),
             'start_to_answer' => $startToAnswer,
         ];

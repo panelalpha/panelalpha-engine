@@ -110,6 +110,22 @@ class DeployTimingsCommandTest extends TestCase
         $this->assertStringNotContainsString('What docker compose did:', $out);
     }
 
+    public function test_a_compile_on_the_host_is_not_called_no_build(): void
+    {
+        $logger = DeployLogger::start('hostbuilt');
+        $logger->info('Detected project type: Vite');
+        $logger->info('Compiling static assets on host');
+        $logger->ok('Static assets compiled');
+        $logger->finish(DeployLogger::STATUS_SUCCESS);
+
+        [$code, $out] = $this->timings('hostbuilt');
+
+        $this->assertSame(0, $code);
+        $this->assertMatchesRegularExpression('/\|\s*host_compile\s*\|\s*\d+(\.\d+)?\s*\|/', $out);
+        $this->assertStringContainsString('No image layers: this deploy compiled on the host, in the host_compile phase.', $out);
+        $this->assertStringNotContainsString('this strategy builds no image', $out);
+    }
+
     public function test_json_prints_the_summary(): void
     {
         $this->builtDeploy('jsontimed');
@@ -122,6 +138,31 @@ class DeployTimingsCommandTest extends TestCase
         $this->assertSame(1, $summary['build']['cached_steps']);
         $this->assertSame(0.5, $summary['build']['cache_hit_ratio']);
         $this->assertSame(['#8', '#9'], array_column($summary['build']['steps'], 'step'));
+    }
+
+    public function test_id_selects_an_older_deploy_not_the_latest(): void
+    {
+        $this->builtDeploy('twice');
+        $older = DeployLogger::current('twice')?->getDeployId();
+        $this->staticDeploy('twice');
+
+        [$code, $out] = $this->timings('twice', ['--id' => $older, '--json' => true]);
+        $summary = json_decode($out, true);
+
+        $this->assertSame(0, $code);
+        $this->assertNotSame($older, DeployLogger::current('twice')?->getDeployId());
+        $this->assertSame(2, $summary['build']['step_count']);
+        $this->assertIsInt($summary['total_seconds']);
+    }
+
+    public function test_an_unknown_id_is_refused_by_name(): void
+    {
+        $this->builtDeploy('known');
+
+        [$code, $out] = $this->timings('known', ['--id' => '20200101-000000-dead']);
+
+        $this->assertSame(1, $code);
+        $this->assertStringContainsString("No deploy '20200101-000000-dead' in the deploy logs of 'known'.", $out);
     }
 
     public function test_the_old_spelling_still_answers(): void

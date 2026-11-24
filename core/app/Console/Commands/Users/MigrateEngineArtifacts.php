@@ -47,6 +47,12 @@ class MigrateEngineArtifacts extends Command
                 return 1;
             }
 
+            if (! $user->project()->runtime() instanceof Dind) {
+                $this->info("Nothing to do: '{$username}' is not a container project, so it has no engine files to move.");
+
+                return 0;
+            }
+
             return $this->migrateUsers([$user]);
         }
 

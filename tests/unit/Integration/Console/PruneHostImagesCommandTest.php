@@ -298,6 +298,8 @@ class PruneHostImagesCommandTest extends TestCase
         $this->assertStringContainsString('Not a duration: soon', Artisan::output());
         $this->assertSame(1, Artisan::call('system:image:prune', ['--due-after' => 'later']));
         $this->assertStringContainsString('Not a duration: later', Artisan::output());
+        $this->assertSame(1, Artisan::call('system:image:prune', ['--dry-run' => true, '--until-free' => 'bogus']));
+        $this->assertStringContainsString("--until-free takes a share like 15% or a size like 35G, not 'bogus'.", Artisan::output());
         $this->assertSame([], $this->removed());
     }
 

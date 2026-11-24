@@ -75,12 +75,22 @@ class ProxyRuleCommandPathsTest extends TestCase
             ->assertExitCode(0);
     }
 
+    public function test_a_list_with_an_unknown_scope_is_refused(): void
+    {
+        $this->artisan('proxy:rule:list --scope=bogus')
+            ->expectsOutput('--scope takes one of: all, system, user.')
+            ->assertExitCode(1);
+    }
+
     public function test_an_update_of_an_unknown_rule_or_with_nothing_to_change_is_refused(): void
     {
         $this->artisan('proxy:rule:update 999999 --force --upstream-port=81')
             ->expectsOutput('Rule with ID 999999 not found.')
             ->assertExitCode(1);
         $this->artisan("proxy:rule:update {$this->site->id} --force --enabled=yes")
+            ->expectsOutput('--enabled takes 1 or 0.')
+            ->assertExitCode(1);
+        $this->artisan("proxy:rule:update {$this->site->id} --force")
             ->expectsOutput('No updates provided.')
             ->assertExitCode(1);
 

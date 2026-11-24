@@ -2,16 +2,19 @@
 
 namespace App\Console\Commands\Api;
 
+use App\Console\Commands\Concerns\ReadsWholeNumberOptions;
 use App\Models\McpActivityLog;
 use Illuminate\Console\Command;
 
 class McpActivityLogsListCommand extends Command
 {
+    use ReadsWholeNumberOptions;
+
     /** The old spelling still answers, so nothing scripted against it breaks. */
     protected $aliases = ['mcp-activity-logs:list'];
 
     protected $signature = 'mcp:log:list
-        {--limit=20}
+        {--limit=20 : How many entries, newest first}
         {--token-id=* : Only calls made with this token id; repeat for several}
         {--token-name= : Only calls whose token name contains this text, ignoring case}
         {--project= : Only calls that named this project}';
@@ -27,10 +30,14 @@ class McpActivityLogsListCommand extends Command
 
             return self::FAILURE;
         }
+        $limit = $this->wholeNumberOption('limit', 1);
+        if ($limit === null) {
+            return self::FAILURE;
+        }
 
         $rows = McpActivityLog::matching($tokenIds, (string) $this->option('token-name'), (string) $this->option('project'))
             ->orderByDesc('created_at')
-            ->limit((int) $this->option('limit'))
+            ->limit($limit)
             ->get(['id', 'token_id', 'token_name', 'tool_name', 'status', 'error_message', 'created_at'])
             ->map(fn ($r) => [
                 'id' => $r->id,

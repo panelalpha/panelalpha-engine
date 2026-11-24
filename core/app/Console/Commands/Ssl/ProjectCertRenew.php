@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Ssl;
 
+use App\Console\Commands\Concerns\ReadsWholeNumberOptions;
 use App\Lib\Ssl\CertificateStatus;
 use App\Lib\Ssl\EngineCertificate;
 use App\Lib\Ssl\Issuer;
@@ -30,6 +31,8 @@ use Illuminate\Support\Facades\Log;
  */
 class ProjectCertRenew extends Command
 {
+    use ReadsWholeNumberOptions;
+
     /** Let's Encrypt's own advice: renew with a third of the life left. */
     private const RENEW_BELOW_DAYS = 30;
 
@@ -44,14 +47,21 @@ class ProjectCertRenew extends Command
 
     public function handle(): int
     {
-        $threshold = (int) ($this->option('days') ?: self::RENEW_BELOW_DAYS);
+        $threshold = $this->wholeNumberOption('days', 1, self::RENEW_BELOW_DAYS);
+        if ($threshold === null) {
+            return self::FAILURE;
+        }
         $only = $this->option('domain');
-        $issuer = $this->issuer((bool) $this->option('staging'));
-
         $query = Domain::query();
         if (is_string($only) && $only !== '') {
             $query->where('domain', strtolower(trim($only)));
+            if (! $query->exists()) {
+                $this->error("No domain '{$only}' on this engine.");
+
+                return self::FAILURE;
+            }
         }
+        $issuer = $this->issuer((bool) $this->option('staging'));
 
         $renewed = 0;
         $failed = 0;
@@ -98,7 +108,7 @@ class ProjectCertRenew extends Command
             }
         }
 
-        $this->line("{$renewed} renewed, {$failed} failed");
+        $this->line($this->option('dry-run') ? "would renew {$renewed}" : "{$renewed} renewed, {$failed} failed");
 
         return $failed > 0 ? self::FAILURE : self::SUCCESS;
     }

@@ -11,6 +11,8 @@ class ProxyRuleListCommand extends Command
     /** The old spelling still answers, so nothing scripted against it breaks. */
     protected $aliases = ['proxy-rule:list'];
 
+    private const SCOPES = ['all', 'system', 'user'];
+
     protected $signature = 'proxy:rule:list {--scope=all : Filter by owner_scope (all, system, user)} {--project= : Filter by username (for user-owned rules)}';
 
     protected $description = 'List proxy rules';
@@ -19,6 +21,11 @@ class ProxyRuleListCommand extends Command
     {
         $scope = $this->option('scope');
         $username = $this->option('project');
+        if (! in_array($scope, self::SCOPES, true)) {
+            $this->error('--scope takes one of: '.implode(', ', self::SCOPES).'.');
+
+            return 1;
+        }
 
         $query = ProxyRule::query();
 

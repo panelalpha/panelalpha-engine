@@ -104,6 +104,18 @@ class InstallFingerprintTest extends TestCase
         $this->assertSame($id, InstallFingerprint::readPin($this->pinPath()));
     }
 
+    /** The web server's processes run as another user than root, and must read the id root pinned. */
+    public function test_a_pin_is_readable_by_every_process_of_the_engine(): void
+    {
+        $this->assertTrue(InstallFingerprint::writePin(InstallFingerprint::derive($this->facts()), $this->pinPath()));
+        $this->assertSame(0644, fileperms($this->pinPath()) & 0777);
+
+        chmod($this->pinPath(), 0600);
+        InstallFingerprint::keepReadable($this->pinPath());
+        clearstatcache();
+        $this->assertSame(0644, fileperms($this->pinPath()) & 0777);
+    }
+
     public function test_reading_a_missing_or_corrupt_pin_returns_null(): void
     {
         $this->assertNull(InstallFingerprint::readPin($this->pinPath()));

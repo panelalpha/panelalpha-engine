@@ -349,6 +349,24 @@ class DindRecoveryTest(support.Serving):
             1, b'[recover-sysbox-dind] ERROR: alice is not runtime=sysbox-runc\n',
         ))
 
+    def test_recreate_brings_back_a_named_account_whose_container_is_gone(self):
+        self.exec_works('alice')
+        compose = self.compose_file('alice', COMPOSE.replace(b'restart: always', b'restart: "no"'))
+        result = self.recover('', 'recreate')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'[recover-sysbox-dind] alice has no container; bringing it up from its compose file\n',
+                      result.stdout)
+        self.assertIn(b'[recover-sysbox-dind] done alice (', result.stdout)
+        with open(compose, 'rb') as f:
+            self.assertTrue(f.read().startswith(b'services:\n  dind:\n    restart: always\n'))
+        with open(self.compose_record) as f:
+            self.assertEqual(f.read(), os.path.join(self.users, 'alice') + '\n')
+
+    def test_recreate_of_a_gone_account_without_a_compose_file_exits_1(self):
+        result = self.recover('', 'recreate')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b'ERROR: cannot recreate: missing', result.stderr)
+
     def test_a_named_sysbox_container_that_is_not_the_account_s_exits_1(self):
         self.routes[('GET', '/containers/alice/json')] = (200, self.container('alice', ALICE, Config={'Labels': {
             'com.docker.compose.project': 'alice', 'com.docker.compose.project.working_dir': '/srv/elsewhere/alice',

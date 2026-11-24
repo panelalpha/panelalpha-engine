@@ -36,8 +36,10 @@ class GuardHostDisk extends Command
         $dryRun = $this->dryRun = (bool) $this->option('dry-run');
 
         $cap = self::bytes(config('deploy.host_build_cache_max'));
-        if ($cap !== null) {
-            $this->pruneBuildCache($system, Privileged::docker()->pruneBuildCacheAbove($cap), 'over the '.HostPrewarmPlan::formatBytes($cap).' cap', $dryRun);
+        if ($cap !== null && $dryRun) {
+            $this->line('Would cap host build cache at '.HostPrewarmPlan::formatBytes($cap).': only cache over the cap is pruned, none when it is under.');
+        } elseif ($cap !== null) {
+            $this->pruneBuildCache($system, Privileged::docker()->pruneBuildCacheAbove($cap), 'over the '.HostPrewarmPlan::formatBytes($cap).' cap');
         }
 
         $guard = new HostDiskGuard($system, null);
@@ -61,7 +63,7 @@ class GuardHostDisk extends Command
             return 0;
         }
 
-        $this->pruneBuildCache($system, Privileged::docker()->pruneBuildCacheUntilFree($target), 'to reach the free-space target', false);
+        $this->pruneBuildCache($system, Privileged::docker()->pruneBuildCacheUntilFree($target), 'to reach the free-space target');
         $lowest = $guard->lowest() ?? $lowest;
         if ($lowest['free'] < $target) {
             Artisan::call('system:image:prune', [
@@ -116,13 +118,8 @@ class GuardHostDisk extends Command
     }
 
     /** @param list<string> $prune */
-    private function pruneBuildCache(System $system, array $prune, string $why, bool $dryRun): void
+    private function pruneBuildCache(System $system, array $prune, string $why): void
     {
-        if ($dryRun) {
-            $this->line("Would prune host build cache {$why}.");
-
-            return;
-        }
         try {
             $out = $system->exec($prune, [], 300);
         } catch (\Exception $e) {

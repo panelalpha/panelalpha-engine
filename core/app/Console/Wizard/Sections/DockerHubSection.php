@@ -88,12 +88,11 @@ class DockerHubSection implements Section
             $lines[] = 'registry-proxy: not running — accounts pull straight from Docker Hub';
         } elseif ($current['username'] === '') {
             $lines[] = 'Login:       none — the host IP\'s anonymous limit';
+            $lines[] = 'Rate limit:  '.DockerHubLogin::limitText($this->login->checkAnonymous());
         } else {
             $check = $this->login->check($current['username'], $current['token']);
             $lines[] = "Login:       {$current['username']}";
-            $lines[] = 'Rate limit:  '.($check['ok']
-                ? ($check['remaining'] ?? '?').' left of '.($check['limit'] ?? '?')
-                : (string) $check['error']);
+            $lines[] = 'Rate limit:  '.DockerHubLogin::limitText($check);
         }
         $lines[] = 'Host daemon: '.match ($this->login->hostMirrors()) {
             true => 'pulls through registry-proxy too',

@@ -70,6 +70,10 @@ class ProxyRuleUpdateCommand extends Command
         $enabledOption = $this->option('enabled');
         if ($enabledOption === '0' || $enabledOption === '1') {
             $updates['enabled'] = (bool) $enabledOption;
+        } elseif ($enabledOption !== null) {
+            $this->error('--enabled takes 1 or 0.');
+
+            return 1;
         }
 
         if (empty($updates)) {

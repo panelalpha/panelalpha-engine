@@ -37,7 +37,22 @@ class ApplyCpuLimitCommandTest extends TestCase
         $this->bindRuntime($user, $runtime);
 
         $this->artisan('project:cpu-limit:apply --project=dock')
-            ->expectsOutputToContain('  Applied.')
+            ->expectsOutputToContain('  Applied: 3 CPUs.')
+            ->assertExitCode(0);
+    }
+
+    public function test_an_account_with_no_stored_limit_is_not_reported_as_applied(): void
+    {
+        $user = $this->makeUser('dock', ['template' => 'dind']);
+        /** @var Dind&MockInterface $runtime */
+        $runtime = Mockery::mock(Dind::class);
+        $runtime->shouldReceive('exists')->andReturn(true);
+        $runtime->shouldReceive('applyCpuLimit')->once();
+        $this->bindRuntime($user, $runtime);
+
+        $this->artisan('project:cpu-limit:apply --project=dock')
+            ->expectsOutputToContain('  No CPU limit stored; the account runs uncapped.')
+            ->doesntExpectOutputToContain('Applied')
             ->assertExitCode(0);
     }
 

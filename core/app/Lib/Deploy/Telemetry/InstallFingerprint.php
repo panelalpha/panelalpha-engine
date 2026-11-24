@@ -15,6 +15,9 @@ class InstallFingerprint
 
     public const LENGTH = 32;
 
+    /** A hash every report carries, not a secret: the web server's processes read the same pin as root's. */
+    private const PIN_MODE = 0644;
+
     /**
      * Facts that contribute to the id, in a fixed order. Anything absent
      * contributes an empty string rather than shifting the others along.
@@ -74,6 +77,15 @@ class InstallFingerprint
         return self::isValidId($id) ? $id : null;
     }
 
+    /** A pin written for its owner alone is opened up, so a process that cannot read it does not derive an id of its own. */
+    public static function keepReadable(string $path = self::PIN_FILE): void
+    {
+        $mode = @fileperms($path);
+        if ($mode !== false && ($mode & 0044) !== 0044) {
+            @chmod($path, self::PIN_MODE);
+        }
+    }
+
     /**
      * Pin an id. Best-effort: an unwritable /opt/panelalpha means the id is
      * re-derived next time, which is survivable, so it must not throw.
@@ -93,7 +105,7 @@ class InstallFingerprint
         if (@file_put_contents($tmp, $id."\n", LOCK_EX) === false) {
             return false;
         }
-        @chmod($tmp, 0600);
+        @chmod($tmp, self::PIN_MODE);
         if (! @rename($tmp, $path)) {
             @unlink($tmp);
 

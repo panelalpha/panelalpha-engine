@@ -7,6 +7,7 @@ use App\Console\Commands\ProjectFleetCommand;
 use App\Models\User;
 use App\System;
 use App\System\Project\Dind;
+use App\System\Project\Dind\AccountCpu;
 
 /**
  * A container project's CPU limit changed after it was created reached neither its compose file nor its running
@@ -35,7 +36,10 @@ class ApplyCpuLimit extends ProjectFleetCommand
         }
 
         $runtime->applyCpuLimit();
-        $this->outcome = '  Applied.';
+        $cpus = AccountCpu::limitOf($user->getCpuLimit());
+        $this->outcome = $cpus === null
+            ? '  No CPU limit stored; the account runs uncapped.'
+            : "  Applied: {$cpus} CPUs.";
     }
 
     protected function finished(User $user): string

@@ -14,7 +14,7 @@ trait StreamsFileToOutput
             return 0;
         }
 
-        $handle = fopen($out, 'wb');
+        $handle = @fopen($out, 'wb');
         if ($handle === false) {
             $this->error("Could not open {$out} for writing");
 

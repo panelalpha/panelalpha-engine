@@ -150,6 +150,19 @@ class FpmApacheStackApacheTest extends TestCase
         ], $this->execs);
     }
 
+    public function test_an_essential_module_is_refused_before_a2dismod_runs(): void
+    {
+        $project = $this->project();
+
+        try {
+            $project->disableApacheMod('autoindex');
+            $this->fail('An essential module was handed to a2dismod.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('autoindex is an essential Apache module and cannot be disabled.', $e->getMessage());
+        }
+        $this->assertSame([], $this->execs);
+    }
+
     public function test_an_ssl_domain_gets_its_certificate_files_in_the_vhost(): void
     {
         $project = $this->project();

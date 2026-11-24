@@ -60,6 +60,41 @@ class RecoverDindOutcomesTest extends TestCase
         $this->assertStringContainsString('recoverStuckDind', implode(' ', ScriptedRecoverDind::$argv[1]));
     }
 
+    public function test_detect_for_a_project_shows_only_its_own_line_and_a_stuck_one_is_no_failure(): void
+    {
+        $this->makeUser('bob', ['template' => 'dind']);
+        ScriptedRecoverDind::$answer = [1, "[recover-sysbox-dind] scanning sysbox containers (host D=0)\nOK    bob\nSTUCK alice\n"];
+
+        $this->artisan('project:dind:recover --detect --project=alice')
+            ->expectsOutput('STUCK alice')
+            ->expectsOutput('1 stuck.')
+            ->doesntExpectOutputToContain('bob')
+            ->doesntExpectOutputToContain('Recovery failed')
+            ->assertExitCode(0);
+        $this->artisan('project:dind:recover --detect')
+            ->expectsOutput('OK    bob')
+            ->expectsOutput('1 stuck.')
+            ->assertExitCode(0);
+    }
+
+    public function test_detect_for_a_project_without_a_container_says_how_to_bring_it_back(): void
+    {
+        ScriptedRecoverDind::$answer = [0, "OK    bob\n"];
+
+        $this->artisan('project:dind:recover --detect --project=alice')
+            ->expectsOutput('`alice` has no account container on this host: pae project:dind:recover --project=alice --recreate brings it back.')
+            ->assertExitCode(1);
+    }
+
+    public function test_a_recovery_without_recreate_says_the_account_is_down_and_how_to_bring_it_back(): void
+    {
+        ScriptedRecoverDind::$answer = [0, "[recover-sysbox-dind] done alice (D=0)\n"];
+
+        $this->artisan('project:dind:recover --project=alice')
+            ->expectsOutput("`alice`'s account container was removed, so its sites are down until it is recreated: pae project:dind:recover --project=alice --recreate")
+            ->assertExitCode(0);
+    }
+
     public function test_a_rebuild_that_fails_after_a_recreate_is_only_a_warning(): void
     {
         ScriptedRecoverDind::$answer = [0, "[recover-sysbox-dind] done alice (D=0)\n"];

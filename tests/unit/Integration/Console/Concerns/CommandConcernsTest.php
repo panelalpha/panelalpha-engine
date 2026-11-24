@@ -90,7 +90,7 @@ class CommandConcernsTest extends TestCase
     {
         file_put_contents($this->dir.'/access.log', 'x');
 
-        $code = @$this->streamer()->stream($this->dir.'/access.log', $this->dir.'/missing/copy.log');
+        $code = $this->streamer()->stream($this->dir.'/access.log', $this->dir.'/missing/copy.log');
 
         $this->assertSame(1, $code);
         $this->assertStringContainsString('Could not open '.$this->dir.'/missing/copy.log for writing', $this->output->fetch());

@@ -295,7 +295,7 @@ ensure_webserver_bound() {
     # so it keeps the old config and tenant vhosts 502 with an empty error log.
     # Domain::create() handles this now; this stays as a backstop after install.
     local ip
-    ip=$(docker exec "$NAME" sh -c "cd ${GUEST_DIR} && docker compose exec -T core php artisan settings:get default_ipv4 2>/dev/null" | tr -d '\r\n[:space:]')
+    ip=$(docker exec "$NAME" sh -c "cd ${GUEST_DIR} && docker compose exec -T core php artisan settings:get default_ipv4 2>/dev/null" | tr -d '\r\n[:space:]' || true)
     if [ -z "$ip" ]; then
         warn "Could not read default_ipv4 — skipping the webserver check"
         return 0

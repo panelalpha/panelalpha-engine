@@ -917,6 +917,28 @@ class DeployLogger
         return $this->status->read();
     }
 
+    /**
+     * latest.json when it records this deploy; for an older one, the start and finish its own log holds.
+     *
+     * @return array<string, mixed>
+     */
+    public function recorded(): array
+    {
+        $latest = $this->readLatest();
+        if (($latest['id'] ?? null) === $this->deployId) {
+            return $latest;
+        }
+
+        $reader = $this->reader();
+        $finish = DeployFinishLine::find($reader->last(DeployFinishLine::LOOKBACK));
+
+        return [
+            'id' => $this->deployId,
+            'started_at' => $reader->head(1)[0]['ts'] ?? null,
+            'finished_at' => $finish['ts'] ?? null,
+        ];
+    }
+
     public function __destruct()
     {
         $this->lock->releaseQuietly();

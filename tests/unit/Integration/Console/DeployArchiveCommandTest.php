@@ -307,7 +307,7 @@ class DeployArchiveCommandTest extends TestCase
         return [
             'no project' => [['--file' => '@archive'], '--project is required'],
             'no file' => [['--project' => 'alice'], '--file is required'],
-            'missing file' => [['--project' => 'alice', '--file' => '/nonexistent/app.zip'], 'Archive not found'],
+            'missing file' => [['--project' => 'alice', '--file' => '/nonexistent/app.zip'], 'put it under /opt/panelalpha on the host'],
             'unsupported format' => [['--project' => 'alice', '--file' => __FILE__], 'Unsupported archive format'],
             'malformed env var' => [['--project' => 'alice', '--file' => '@archive', '--env-var' => ['NOEQUALS']], 'expects KEY=VALUE'],
         ];

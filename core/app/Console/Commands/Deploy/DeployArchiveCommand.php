@@ -33,7 +33,7 @@ class DeployArchiveCommand extends Command
 
     protected $signature = 'project:deploy-archive
                             {--project= : Project username}
-                            {--file= : Local .zip or .tar.gz archive to deploy}
+                            {--file= : .zip or .tar.gz archive to deploy, at a path the core container can read: under /opt/panelalpha on the host}
                             {--recipe= : Deploy with this recipe instead of the detected one}
                             {--env-var=* : KEY=VALUE environment override, repeatable}
                             {--no-wait : Queue the deploy, print its task id and return}
@@ -91,7 +91,7 @@ class DeployArchiveCommand extends Command
             return null;
         }
         if (! is_file($file) || ! is_readable($file)) {
-            $this->error("Archive not found or not readable: {$file}");
+            $this->error("Archive not found or not readable: {$file}. The core container reads it, so put it under /opt/panelalpha on the host.");
 
             return null;
         }

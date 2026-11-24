@@ -69,6 +69,7 @@ class DockerHubSectionTest extends TestCase
         $section->run(false);
 
         $this->assertScreenShows('Login: none — the host IP\'s anonymous limit');
+        $this->assertScreenShows('Rate limit: 199 per 6 hours left of 200 per 6 hours');
         $this->assertScreenShows('Host daemon: pulls through registry-proxy too');
         $this->assertScreenShows('A Docker Hub username: lowercase letters, digits, dots, dashes and underscores.');
         $this->assertScreenShows('A Docker Hub access token (dckr_pat_…) or password without spaces or quotes.');

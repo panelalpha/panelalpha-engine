@@ -61,7 +61,7 @@ def recover_all(daemon, output, wipe_inner, recreate):
 
 
 def recover_account(daemon, output, name, wipe_inner, recreate):
-    """The named account's container, recovered only when it looks stuck."""
+    """The named account's container, recovered only when it looks stuck; recreated from its compose file when gone."""
     return Recovery(daemon, output, wipe_inner, recreate).account(name)
 
 
@@ -105,6 +105,9 @@ class Recovery:
         return code
 
     def account(self, name):
+        if self.recreating and self.daemon.json('GET', f'/containers/{quoted(name)}/json') is None:
+            self.log(f'{name} has no container; bringing it up from its compose file')
+            return self.recreate(name)
         container = self.checked(name)
         if container is None:
             return 1

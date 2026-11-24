@@ -60,11 +60,47 @@ final class DockerHubLogin
      */
     public function check(string $username, string $token): array
     {
+        return $this->probe(['Authorization' => 'Basic '.base64_encode("{$username}:{$token}")]);
+    }
+
+    /**
+     * The limit an anonymous pull from this host gets: the host IP's, as registry-proxy without a login pulls.
+     *
+     * @return array{ok: bool, error: ?string, limit: ?string, remaining: ?string, source: ?string}
+     */
+    public function checkAnonymous(): array
+    {
+        return $this->probe([]);
+    }
+
+    /**
+     * What a check found, in a phrase: what is left of the limit, that the account has none, or why it failed. A paid
+     * Docker Hub plan has no hourly pull limit, and Hub then sends no limit headers.
+     *
+     * @param  array{ok: bool, error: ?string, limit: ?string, remaining: ?string}  $check
+     */
+    public static function limitText(array $check): string
+    {
+        if (! $check['ok']) {
+            return (string) $check['error'];
+        }
+
+        return $check['limit'] === null
+            ? 'no hourly pull limit'
+            : ($check['remaining'] ?? '?').' left of '.$check['limit'];
+    }
+
+    /**
+     * @param  array<string, string>  $credentials
+     * @return array{ok: bool, error: ?string, limit: ?string, remaining: ?string, source: ?string}
+     */
+    private function probe(array $credentials): array
+    {
         $none = ['limit' => null, 'remaining' => null, 'source' => null];
         $auth = ($this->http)(
             'GET',
             'https://auth.docker.io/token?service=registry.docker.io&scope=repository:ratelimitpreview/test:pull',
-            ['Authorization' => 'Basic '.base64_encode("{$username}:{$token}")],
+            $credentials,
             null
         );
         if ($auth === null) {

@@ -70,6 +70,12 @@ class PrewarmImages extends Command
         }
 
         $runtimes = $this->requestedRuntimes();
+        $unknown = array_diff(array_map('strtolower', $runtimes), self::knownRuntimes());
+        if ($unknown !== []) {
+            $this->error('Unknown runtime in --runtimes: '.implode(', ', $unknown).'. Known: '.implode(', ', self::knownRuntimes()).'.');
+
+            return 1;
+        }
 
         $available = $this->availableBytes($system);
         if ($available === null) {
@@ -386,6 +392,12 @@ class PrewarmImages extends Command
             ?? HostPrewarmPlan::reserveBytes();
 
         return [$budget, $reserve];
+    }
+
+    /** @return list<string> */
+    private static function knownRuntimes(): array
+    {
+        return array_values(array_unique(array_column([...HostPrewarmPlan::required(), ...HostPrewarmPlan::available()], 'runtime')));
     }
 
     /**

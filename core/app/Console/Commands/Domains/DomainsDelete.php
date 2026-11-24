@@ -22,7 +22,7 @@ class DomainsDelete extends Command
     protected $signature = 'domain:delete
         {domain? : Domain name or alias to delete}
         {--domain= : Domain name (alternative to the positional argument)}
-        {--project= : Project username that owns the domain}
+        {--project= : Project that owns the domain; when given, a domain of another project is refused}
         {--force : Skip confirmation}';
 
     protected $description = 'Delete a domain (nginx vhost, proxy rules, and any attached tunnels); its files are kept';
@@ -44,21 +44,22 @@ class DomainsDelete extends Command
 
             return 1;
         }
-        if ($project === '') {
-            $this->error('--project is required.');
-
-            return 1;
-        }
-
-        $user = User::findByUsername($project);
-        if (! $user) {
+        $user = $project === '' ? null : User::findByUsername($project);
+        if ($project !== '' && ! $user) {
             $this->error("Project '{$project}' not found.");
 
             return 1;
         }
 
         $domain = Domain::findByNameOrAlias($domainName);
-        if (! $domain || (int) $domain->user_id !== (int) $user->id) {
+        if ($user === null) {
+            $user = $domain?->user;
+            if (! $domain || ! $user) {
+                $this->error("Domain '{$domainName}' not found.");
+
+                return 1;
+            }
+        } elseif (! $domain || (int) $domain->user_id !== (int) $user->id) {
             $this->error("Domain '{$domainName}' not found for project '{$project}'.");
 
             return 1;

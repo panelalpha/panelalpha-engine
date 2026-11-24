@@ -83,6 +83,7 @@ class ProjectPasswordAndLifecycleCommandsTest extends TestCase
             ->assertExitCode(1);
         $this->artisan('project:migrate-engine-artifacts nobody')->expectsOutput('Invalid username')->assertExitCode(1);
         $this->artisan('project:migrate-engine-artifacts alice')
+            ->expectsOutput("Nothing to do: 'alice' is not a container project, so it has no engine files to move.")
             ->doesntExpectOutputToContain('Migrating')
             ->assertExitCode(0);
         $this->artisan('project:migrate-engine-artifacts --all')

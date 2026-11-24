@@ -79,13 +79,27 @@ class TelemetryPreferenceCommandsTest extends TestCase
 
         $this->artisan('telemetry:email get')->expectsOutput('(not set)')->assertExitCode(0);
         $this->artisan('telemetry:email set not-an-address')->expectsOutput('Valid email address required')->assertExitCode(1);
-        $this->artisan('telemetry:email delete')->expectsOutput('Action must be get or set')->assertExitCode(1);
+        $this->artisan('telemetry:email delete')->expectsOutput('Action must be get, set or clear')->assertExitCode(1);
 
         $this->artisan('telemetry:email set ops@example.test')
             ->expectsOutput('Notification email set to ops@example.test')
             ->expectsOutput('Preferences synced to monitoring')
             ->assertExitCode(0);
         $this->artisan('telemetry:email GET')->expectsOutput('ops@example.test')->assertExitCode(0);
+    }
+
+    public function test_email_clear_withdraws_the_address_and_syncs_it_away(): void
+    {
+        Http::fake(['*' => Http::response([], 200)]);
+        $this->artisan('telemetry:email set ops@example.test')->assertExitCode(0);
+
+        $this->artisan('telemetry:email clear')
+            ->expectsOutput('Notification email cleared')
+            ->expectsOutput('Preferences synced to monitoring')
+            ->assertExitCode(0);
+
+        $this->artisan('telemetry:email get')->expectsOutput('(not set)')->assertExitCode(0);
+        Http::assertSent(static fn ($request): bool => str_contains($request->body(), '"notify_email":null'));
     }
 
     public function test_email_set_fails_when_the_sync_fails(): void

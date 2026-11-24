@@ -63,6 +63,16 @@ class McpActivityLogsListCommandTest extends TestCase
         $this->assertStringContainsString('--token-id takes a positive whole number.', Artisan::output());
     }
 
+    public function test_a_limit_that_is_not_a_positive_count_is_refused(): void
+    {
+        foreach (['abc', '-5', '0'] as $limit) {
+            $exit = Artisan::call('mcp:log:list', ['--limit' => $limit]);
+
+            $this->assertSame(1, $exit, $limit);
+            $this->assertStringContainsString("--limit takes a whole number of at least 1, not '{$limit}'.", Artisan::output());
+        }
+    }
+
     /** @param list<string> $expected */
     private function assertListsOnly(array $expected, string $output): void
     {

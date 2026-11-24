@@ -586,7 +586,7 @@ request_certificates() {
         return 0
     fi
     [ -n "$CERT_DOMAIN" ] ||
-        CERT_DOMAIN=$(core_artisan settings:get cert_domain 2>/dev/null | tr -d '\r' | tail -n 1)
+        CERT_DOMAIN=$(core_artisan settings:get cert_domain 2>/dev/null | tr -d '\r' | tail -n 1 || true)
     if [ -z "$CERT_DOMAIN" ]; then
         step "Requesting a Let's Encrypt certificate for ${PUBLIC_IP}"
         bash scripts/letsencrypt-request-ip-cert.sh "$PUBLIC_IP" --install ||

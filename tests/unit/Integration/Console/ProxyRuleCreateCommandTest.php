@@ -112,6 +112,14 @@ class ProxyRuleCreateCommandTest extends TestCase
         $this->assertNull(ProxyRule::query()->sole()->server_name);
     }
 
+    public function test_an_empty_server_name_option_is_a_wildcard_without_a_prompt(): void
+    {
+        $this->create('--scope=user --project=alice --transport=http --listen-port=80 --server-name= --upstream-host=alice --upstream-port=8080')
+            ->assertExitCode(0);
+
+        $this->assertNull(ProxyRule::query()->sole()->server_name);
+    }
+
     /** A duplicate is judged per owner: the same listener for another project is a separate rule. */
     public function test_a_duplicate_is_refused_for_the_same_owner_only(): void
     {

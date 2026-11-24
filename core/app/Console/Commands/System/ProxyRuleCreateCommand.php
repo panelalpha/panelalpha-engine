@@ -284,11 +284,14 @@ class ProxyRuleCreateCommand extends Command
         return (int) $value;
     }
 
-    /** The option, else the answer; null for a wildcard. */
+    /** The option, else the answer; null for a wildcard, which an empty --server-name= asks for without a prompt. */
     private function serverName(): ?string
     {
-        return self::filled($this->option('server-name'))
-            ?? self::filled($this->ask('Server name/hostname (or leave blank for wildcard)'));
+        if ($this->input->hasParameterOption('--server-name')) {
+            return self::filled($this->option('server-name'));
+        }
+
+        return self::filled($this->ask('Server name/hostname (or leave blank for wildcard)'));
     }
 
     /** The option, else a non-empty answer, else the option as it was. */

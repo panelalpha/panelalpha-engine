@@ -22,12 +22,11 @@ class DockerHubStatusCommand extends Command
             $this->warn('registry-proxy is not running: account pulls go straight to Docker Hub, anonymously.');
         } elseif ($current['username'] === '') {
             $this->line('registry-proxy pulls anonymously: the host IP\'s limit, shared with everything behind it.');
+            $this->line('  '.DockerHubLogin::limitText($login->checkAnonymous()));
             $this->line('  pae docker-hub:login');
         } else {
             $check = $login->check($current['username'], $current['token']);
-            $this->line("registry-proxy pulls as {$current['username']}: ".($check['ok']
-                ? ($check['remaining'] ?? '?').' left of '.($check['limit'] ?? '?')
-                : (string) $check['error']));
+            $this->line("registry-proxy pulls as {$current['username']}: ".DockerHubLogin::limitText($check));
         }
 
         $mirrors = $login->hostMirrors();

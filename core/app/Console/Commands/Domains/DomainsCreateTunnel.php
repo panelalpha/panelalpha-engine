@@ -147,16 +147,21 @@ class DomainsCreateTunnel extends Command
         }
 
         $this->info("Tunnel '{$tunnel->hostname}' ({$tunnel->provider}) attached to '{$domain->domain}'.");
-        $rulesExist = ProxyRule::query()
-            ->where('transport', 'http')
-            ->where('enabled', true)
-            ->where('server_name', $domain->domain)
-            ->exists();
-        if (! $rulesExist) {
+        if ($this->needsProxyRule($user, $domain)) {
             $this->line('No proxy rules yet — run domains:set-proxy so the tunnel has an upstream.');
         }
         $this->line('');
 
         return 0;
+    }
+
+    /** A container project's domain has an upstream only through a proxy rule; a classic site serves its own. */
+    private function needsProxyRule(User $user, Domain $domain): bool
+    {
+        return $user->getTemplate() === 'dind' && ! ProxyRule::query()
+            ->where('transport', 'http')
+            ->where('enabled', true)
+            ->where('server_name', $domain->domain)
+            ->exists();
     }
 }

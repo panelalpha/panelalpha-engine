@@ -111,6 +111,20 @@ class DomainsTunnelCommandsTest extends TestCase
         $this->assertSame(0, Tunnel::query()->count());
     }
 
+    public function test_a_classic_projects_tunnel_is_not_sent_to_set_a_proxy_rule(): void
+    {
+        Http::fake([
+            'connect.panelalpha.test/api/without-dns/sites' => Http::response(['status' => 'success', 'data' => ['path' => 'blog.panelalpha.online', 'valid_until' => null, 'model' => ['id' => 8]]], 200),
+        ]);
+        $bob = \App\Models\User::findByUsername('bob');
+        Domain::query()->create(['user_id' => $bob->id, 'domain' => 'blog.panelalpha.online', 'type' => 'addon', 'details' => ['document_root' => '/blog.panelalpha.online/public_html']]);
+
+        $this->artisan('domain:tunnel:create blog.panelalpha.online --project=bob --domain=blog.panelalpha.online --provider=panelalpha --force')
+            ->expectsOutput("Tunnel 'blog.panelalpha.online' (panelalpha) attached to 'blog.panelalpha.online'.")
+            ->doesntExpectOutputToContain('domains:set-proxy')
+            ->assertExitCode(0);
+    }
+
     public function test_a_tunnel_the_proxy_refuses_is_reported(): void
     {
         Http::fake(['connect.panelalpha.test/*' => Http::response(['status' => 'error', 'message' => 'Path taken'], 422)]);

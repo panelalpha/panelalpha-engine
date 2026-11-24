@@ -68,11 +68,14 @@ class SslCertificateCommandsTest extends TestCase
             ->assertExitCode(1);
     }
 
-    public function test_renew_with_nothing_matching_renews_nothing(): void
+    public function test_renew_refuses_an_unknown_domain_or_a_days_value_that_is_not_a_count(): void
     {
         $this->artisan('ssl:project-cert:renew --domain=Nowhere.example.com --days=10')
-            ->expectsOutput('0 renewed, 0 failed')
-            ->assertExitCode(0);
+            ->expectsOutput("No domain 'Nowhere.example.com' on this engine.")
+            ->assertExitCode(1);
+        $this->artisan('ssl:project-cert:renew --days=abc')
+            ->expectsOutput("--days takes a whole number of at least 1, not 'abc'.")
+            ->assertExitCode(1);
     }
 
     public function test_remove_refuses_an_unknown_domain_or_one_with_ssl_off(): void

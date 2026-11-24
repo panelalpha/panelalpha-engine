@@ -46,6 +46,14 @@ class StatsUpdateDomainFilterTest extends TestCase
         $this->assertEqualsCanonicalizing(['alice.example.test', 'shop.example.test', 'bob.example.test'], $this->stats->ingested);
     }
 
+    public function test_an_unknown_project_or_domain_is_refused_and_nothing_ingested(): void
+    {
+        $this->artisan('stats:update --project=nosuch')->expectsOutput("Project 'nosuch' not found.")->assertExitCode(1);
+        $this->artisan('stats:update --domain=nosuch.example.test')->expectsOutput("Domain 'nosuch.example.test' not found.")->assertExitCode(1);
+
+        $this->assertSame([], $this->stats->ingested);
+    }
+
     public function test_project_narrows_to_its_domains(): void
     {
         $this->artisan('stats:update --project=alice')->assertExitCode(0);

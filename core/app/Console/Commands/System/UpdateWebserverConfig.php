@@ -10,9 +10,9 @@ class UpdateWebserverConfig extends Command
     /** The old spelling still answers, so nothing scripted against it breaks. */
     protected $aliases = ['system:update-webserver-config'];
 
-    protected $signature = 'system:webserver:update {name} {value}';
+    protected $signature = 'system:webserver:update {name : serial_number, the one entry there is} {value}';
 
-    protected $description = 'Update webserver config entry.';
+    protected $description = 'Set a LiteSpeed config entry (its serial_number); refused on every other webserver';
 
     public function handle(): int
     {
@@ -24,6 +24,11 @@ class UpdateWebserverConfig extends Command
         try {
             $system = new System;
             $webserver = $system->webserver();
+            if (! $webserver->isLiteSpeed()) {
+                $this->error("Only a LiteSpeed webserver has config entries to set; this engine runs {$webserver->getCurrentWebserver()}.");
+
+                return 1;
+            }
             $webserver->updateConfig($name, $value);
             $this->info("`{$name}` set to `{$value}`");
         } catch (\Exception $e) {

@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Vault;
 
+use App\Console\Commands\Concerns\ReadsWholeNumberOptions;
 use App\Models\SecretVaultEntry;
 use Illuminate\Console\Command;
 
@@ -15,13 +16,18 @@ use Illuminate\Console\Command;
  */
 class VaultPurgeCommand extends Command
 {
+    use ReadsWholeNumberOptions;
+
     protected $signature = 'vault:purge {--grace=3600 : Seconds to keep a row after it expires or its link closes unfilled}';
 
     protected $description = 'Delete expired vault secrets and entries whose paste link closed unfilled';
 
     public function handle(): int
     {
-        $grace = max(0, (int) $this->option('grace'));
+        $grace = $this->wholeNumberOption('grace', 0);
+        if ($grace === null) {
+            return self::FAILURE;
+        }
 
         $cutoff = now()->subSeconds($grace);
 

@@ -10,10 +10,17 @@ class Lscache extends Command
 {
     protected $signature = 'system:lscache {--enable} {--disable} {--rebuild-config}';
 
-    protected $description = 'Enable or disable LiteSpeed cache.';
+    protected $description = 'Enable or disable LiteSpeed cache (LiteSpeed and OpenLiteSpeed only)';
 
     public function handle(): int
     {
+        $webserver = (new System)->webserver();
+        if (! $webserver->isLiteSpeed()) {
+            $this->error("LiteSpeed cache needs a LiteSpeed webserver; this engine runs {$webserver->getCurrentWebserver()}, so nothing serves it.");
+
+            return 1;
+        }
+
         $disabled = ! empty(Setting::get('disable-lscache'));
 
         $this->info('LS cache is '.($disabled ? 'disabled' : 'enabled'));

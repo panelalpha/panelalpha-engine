@@ -4,6 +4,7 @@ namespace App\Console\Commands\Stats;
 
 use App\Integrations\Statistics\Statistics;
 use App\Models\Domain;
+use App\Models\User;
 use App\System;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
@@ -19,6 +20,19 @@ class StatsUpdateCommand extends Command
 
     public function handle(System $system, Statistics $stats): int
     {
+        $project = $this->option('project');
+        if (is_string($project) && $project !== '' && User::findByUsername($project) === null) {
+            $this->error("Project '{$project}' not found.");
+
+            return self::FAILURE;
+        }
+        $domain = $this->option('domain');
+        if (is_string($domain) && $domain !== '' && ! Domain::query()->where('domain', $domain)->exists()) {
+            $this->error("Domain '{$domain}' not found.");
+
+            return self::FAILURE;
+        }
+
         $lock = fopen($this->lockPath(), 'c');
         if ($lock === false || ! flock($lock, LOCK_EX | LOCK_NB)) {
             $this->warn('stats:update is already running.');

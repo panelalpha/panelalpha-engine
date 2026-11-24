@@ -59,6 +59,12 @@ class Webserver implements WebserverInterface
         return $webserver;
     }
 
+    /** LiteSpeed or OpenLiteSpeed: the only webservers with a LiteSpeed cache and config entries. */
+    public function isLiteSpeed(): bool
+    {
+        return in_array($this->getCurrentWebserver(), ['litespeed', 'openlitespeed'], true);
+    }
+
     /** The label in docker-compose.yml-webserver, lowercased, or null when there is none. */
     private function webserverFromComposeOverride(): ?string
     {

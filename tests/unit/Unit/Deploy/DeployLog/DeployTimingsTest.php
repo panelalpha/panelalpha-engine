@@ -211,6 +211,40 @@ class DeployTimingsTest extends TestCase
         $this->assertSame(8.0, array_column($phases, 'seconds', 'name')['image_transfer']);
     }
 
+    public function test_a_compile_on_the_host_is_its_own_phase(): void
+    {
+        $phases = DeployTimings::summarize(
+            ['started_at' => 0, 'finished_at' => 54],
+            [
+                ['ts' => 0, 'msg' => 'Starting stage: running'],
+                ['ts' => 1, 'msg' => 'Detected project type: Python'],
+                ['ts' => 2, 'msg' => 'Compiling application on host'],
+                ['ts' => 3, 'level' => 'dim', 'msg' => 'Host build image: panelalpha/python:3.12-slim-pa1'],
+                ['ts' => 20, 'msg' => 'Application compiled'],
+                ['ts' => 30, 'msg' => 'Resolving PHP dependencies on host'],
+                ['ts' => 34, 'msg' => 'PHP dependencies resolved on host'],
+                ['ts' => 40, 'msg' => 'Starting application (docker compose up -d)'],
+            ]
+        )['phases'];
+
+        $byName = array_column($phases, 'seconds', 'name');
+        $this->assertSame(32.0, $byName['host_compile']);
+        $this->assertArrayNotHasKey('build', $byName);
+    }
+
+    public function test_a_host_compile_that_never_finished_is_not_a_phase(): void
+    {
+        $phases = DeployTimings::summarize(
+            ['started_at' => 0, 'finished_at' => 30],
+            [
+                ['ts' => 2, 'msg' => 'Compiling static assets on host'],
+                ['ts' => 30, 'msg' => 'Deploy failed: the build exited with code 1'],
+            ]
+        )['phases'];
+
+        $this->assertNotContains('host_compile', array_column($phases, 'name'));
+    }
+
     public function test_phases_absent_from_a_log_are_omitted_not_zeroed(): void
     {
         // A compose deploy pulls no base images and builds nothing. Reporting

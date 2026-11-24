@@ -58,6 +58,15 @@ class TokenCommandsTest extends TestCase
         $this->assertTrue(TokenAbilities::of($token)->mayUseMcp());
     }
 
+    public function test_create_refuses_a_token_without_a_name(): void
+    {
+        $this->artisan('api:token:create', ['name' => ' '])
+            ->expectsOutput('A token needs a name: say what it is for, e.g. api:token:create billing.')
+            ->assertExitCode(1);
+
+        $this->assertSame(0, Admin::rootAccount()->tokens()->count());
+    }
+
     public function test_create_reads_every_unit_and_refuses_an_unreadable_expiry(): void
     {
         foreach (['30s' => '2026-03-01 12:00:30', '5m' => '2026-03-01 12:05:00', '12h' => '2026-03-02 00:00:00', '3d' => '2026-03-04 12:00:00'] as $given => $expected) {

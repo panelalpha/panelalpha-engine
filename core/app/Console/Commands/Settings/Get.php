@@ -9,7 +9,7 @@ class Get extends Command
 {
     protected $signature = 'settings:get {name}';
 
-    protected $description = 'Get system setting';
+    protected $description = 'Print a system setting; exits 1 when it is not set';
 
     public function handle(): int
     {
@@ -17,8 +17,13 @@ class Get extends Command
         $name = $this->argument('name');
 
         try {
-            $value = (string) Setting::get($name);
-            $this->output->writeln($value);
+            $value = Setting::get($name);
+            if ($value === null && ! Setting::exists($name)) {
+                $this->output->getErrorStyle()->writeln("Setting '{$name}' is not set.");
+
+                return 1;
+            }
+            $this->output->writeln((string) $value);
         } catch (\Exception $e) {
             $this->error('[ERROR] '.$e->getMessage());
 

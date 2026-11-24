@@ -417,7 +417,7 @@ allowed_placeholder() {
         && grep -q 'PanelAlpha — Project not configured' "$body_file" 2>/dev/null
 }
 if [[ "$SKIP_HTTP_VERIFY" -eq 0 ]]; then
-    engine_ip="$("$PAE" settings:get default_ipv4 2>/dev/null | tr -d '\r\n[:space:]')"
+    engine_ip="$("$PAE" settings:get default_ipv4 2>/dev/null | tr -d '\r\n[:space:]' || true)"
     if [[ -z "$engine_ip" ]]; then
         log_warn "Could not determine engine IPv4 from 'settings:get default_ipv4'; skipping HTTP verification."
     else

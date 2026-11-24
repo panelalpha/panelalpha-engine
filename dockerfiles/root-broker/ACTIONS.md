@@ -329,7 +329,7 @@ Work in the host's own namespaces: the engine's host scripts, caches, the stuck-
 | `host.projectStats` | `RootHost::projectStats` | broker | host | Every account's CPU, memory and I/O from the kernel's cgroups, its containers named by its own daemon, then `L` once every running container was checked. |
 | `host.pruneProjectCaches` | `RootHost::pruneProjectCaches` | command | host | `sh /opt/panelalpha/shared-hosting/scripts/prune-project-caches.sh 86400` |
 | `host.recordEngineUpdateRefusal` | `RootHost::recordEngineUpdateRefusal` | command | host | `bash -c 'printf %s "$1" > /opt/panelalpha/log/engine-updates/tmp/stderr && echo "$2" > /opt/panelalpha/log/engine-updates/tmp/exit_code' bash 'Can'"'"'t open /v …` |
-| `host.recoverDindAccount` | `RootHost::recoverDindAccount` | Engine API, the host's daemon | host | The named account's container, recovered only when it looks stuck. |
+| `host.recoverDindAccount` | `RootHost::recoverDindAccount` | Engine API, the host's daemon | host | The named account's container, recovered only when it looks stuck; recreated from its compose file when gone. |
 | `host.recoverStuckDind` | `RootHost::recoverStuckDind` | Engine API, the host's daemon | host | Every account container that looks stuck is recovered, its last failure the exit code. |
 | `host.refreshPublicImage` | `RootHost::refreshPublicImage` | Engine API, the host's daemon | host | A public image pulled again through the host's registry mirror. |
 | `host.removeAccountDockerFiles` | `RootHost::removeAccountDockerFiles` | command | host | `rm -rf -- /var/cache/panelalpha/projects/alice /var/cache/panelalpha/js/alice /var/cache/pa-composer/alice /home/alice/docker` |

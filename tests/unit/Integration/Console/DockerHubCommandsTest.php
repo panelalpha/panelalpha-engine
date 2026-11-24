@@ -104,6 +104,7 @@ class DockerHubCommandsTest extends TestCase
 
     public function test_status_of_an_anonymous_proxy_behind_the_host_mirror(): void
     {
+        $this->cutOffDockerHub();
         $this->answer('runningEnvironment', "PATH=/usr/bin\n" . DockerHubLogin::ENV_USERNAME . "=\n" . DockerHubLogin::ENV_PASSWORD . "=\n");
         $this->answer('registryMirrors', '["http://' . TestNetwork::LOOPBACK . ":5001/\"]\n");
 
@@ -111,6 +112,7 @@ class DockerHubCommandsTest extends TestCase
 
         $this->assertSame(0, $code);
         $this->assertStringContainsString("registry-proxy pulls anonymously: the host IP's limit, shared with everything behind it.", $out);
+        $this->assertStringContainsString('  Docker Hub could not be reached from this server.', $out);
         $this->assertStringContainsString('  pae docker-hub:login', $out);
         $this->assertStringContainsString('Host daemon: mirrors Docker Hub through registry-proxy', $out);
     }

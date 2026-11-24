@@ -88,11 +88,12 @@ class DomainWpCliCommandTest extends TestCase
         return $code;
     }
 
+    /** WP-CLI's exit status is the command's own, so a script sees a failed WP-CLI command as a failure. */
     public function test_a_classic_project_runs_in_the_domains_document_root_and_prints_every_stream(): void
     {
         $this->makeMainDomain($this->makeUser('alice'), 'alice.example.test');
 
-        $this->assertSame(0, $this->wpCli(['domain' => 'alice.example.test', 'arg' => ['core', 'version']]));
+        $this->assertSame(3, $this->wpCli(['domain' => 'alice.example.test', 'arg' => ['core', 'version']]));
 
         $this->assertSame([['core', 'version', '--path=/home/alice/alice.example.test/public_html']], $this->runs);
         $this->assertSame("stdout:\n6.8.1\nstderr:\nWarning: no cache\nexit_code: 3\n", $this->printed);

@@ -26,8 +26,8 @@ class ApiTokensCreateCommand extends Command
     {
         $root = Admin::rootAccount();
         $name = $this->argument('name');
-        if (! is_string($name)) {
-            $this->error("Invalid 'name' argument");
+        if (! is_string($name) || trim($name) === '') {
+            $this->error('A token needs a name: say what it is for, e.g. api:token:create billing.');
 
             return 1;
         }

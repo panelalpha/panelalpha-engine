@@ -49,6 +49,16 @@ class VaultPurgeCommandTest extends VaultTestCase
         $this->assertNull(SecretVaultEntry::query()->find($abandoned->id));
     }
 
+    public function test_a_grace_that_is_not_a_count_is_refused_and_nothing_deleted(): void
+    {
+        [$abandoned] = $this->projectEntry();
+        $abandoned->forceFill(['link_expires_at' => now()->subMinute()])->save();
+
+        $this->assertSame(1, Artisan::call('vault:purge', ['--grace' => 'abc']));
+        $this->assertStringContainsString("--grace takes a whole number of at least 0, not 'abc'.", Artisan::output());
+        $this->assertNotNull(SecretVaultEntry::query()->find($abandoned->id));
+    }
+
     public function test_an_engine_wide_secret_is_never_swept(): void
     {
         [$global] = $this->globalEntry(SecretVaultEntry::TYPE_GIT_TOKEN, 'ghp_engine');

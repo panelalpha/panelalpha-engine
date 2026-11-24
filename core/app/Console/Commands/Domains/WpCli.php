@@ -10,7 +10,7 @@ use Illuminate\Support\Str;
 
 class WpCli extends Command
 {
-    protected $signature = 'domain:wp-cli {domain} {arg*}';
+    protected $signature = 'domain:wp-cli {domain} {arg* : WP-CLI arguments, and after -- its options}';
 
     protected $description = 'Deprecated: prefer wordpress:command {username}. Runs WP-CLI as the domain\'s project, using that domain\'s document root as --path if not provided.';
 
@@ -53,7 +53,7 @@ class WpCli extends Command
         $this->warn(trim($result['stderr']));
         $this->line('exit_code: '.$result['exit_code']);
 
-        return 0;
+        return (int) $result['exit_code'];
     }
 
     /** A container project's install is found in its containers, not under a domain's document root. */

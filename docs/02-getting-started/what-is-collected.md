@@ -99,6 +99,14 @@ pae telemetry:email get
 
 What you should see: the address, or `(not set)`. `pae telemetry:status` shows the same value as `Notify email`. Turning telemetry off tells monitoring to stop those emails: [How to turn telemetry off](how-to-turn-it-off.md).
 
+To withdraw the address, so monitoring stops writing to it:
+
+```bash
+pae telemetry:email clear
+```
+
+What you should see: `Notification email cleared`, then a line that preferences were synced.
+
 To see whether sending is on, and what is queued:
 
 ```bash

@@ -157,6 +157,8 @@ class Telemetry
 
         $pinned = InstallFingerprint::readPin($pinPath);
         if ($pinned !== null) {
+            InstallFingerprint::keepReadable($pinPath);
+
             return self::$installId = $pinned;
         }
 

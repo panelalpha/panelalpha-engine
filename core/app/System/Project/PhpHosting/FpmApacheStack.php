@@ -16,6 +16,12 @@ final class FpmApacheStack implements PhpStack
 {
     use FpmPoolSettings;
 
+    /** a2dismod's own @essential_module_list: it disables none of these without a typed confirmation. */
+    public const ESSENTIAL_APACHE_MODULES = [
+        'alias', 'auth_basic', 'authn_file', 'authz_host', 'authz_user', 'autoindex', 'deflate', 'dir', 'env',
+        'filter', 'logio', 'mime', 'negotiation', 'setenvif', 'unixd', 'version', 'watchdog',
+    ];
+
     public function __construct(
         private System $system,
         private ModelsUser $model,
@@ -203,6 +209,9 @@ final class FpmApacheStack implements PhpStack
 
     public function disableApacheMod(PhpHosting $project, string $mod): void
     {
+        if (in_array(strtolower(trim($mod)), self::ESSENTIAL_APACHE_MODULES, true)) {
+            throw new \RuntimeException("{$mod} is an essential Apache module and cannot be disabled.");
+        }
         $project->system()->exec($project->execArgv(['a2dismod', Arguments::apacheModule($mod)]));
     }
 

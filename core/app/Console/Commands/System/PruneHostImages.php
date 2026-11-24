@@ -50,6 +50,13 @@ class PruneHostImages extends Command
 
     public function handle(): int
     {
+        $untilFree = $this->option('until-free');
+        if (is_string($untilFree) && trim($untilFree) !== '' && ! self::isFreeTarget($untilFree)) {
+            $this->error("--until-free takes a share like 15% or a size like 35G, not '{$untilFree}'.");
+
+            return 1;
+        }
+
         try {
             $imageWindow = self::window(
                 $this->option('older-than') ?? config('deploy.host_image_retention'),
@@ -81,7 +88,6 @@ class PruneHostImages extends Command
             return 0;
         }
 
-        $untilFree = $this->option('until-free');
         if (is_string($untilFree) && trim($untilFree) !== '') {
             $this->pruneUntilFree($system, $imageWindow, $untilFree, $dryRun);
 
@@ -162,6 +168,19 @@ class PruneHostImages extends Command
      * Halves the image window, down to any age, until the Docker root has $wanted
      * free or only what a deploy, container, prewarm or family holds is left.
      */
+    private static function isFreeTarget(string $value): bool
+    {
+        $value = trim($value);
+        if (preg_match('/^\d+(\.\d+)?\s*%$/', $value) === 1) {
+            return true;
+        }
+        try {
+            return HostPrewarmPlan::parseBytes($value) !== null;
+        } catch (\InvalidArgumentException $e) {
+            return false;
+        }
+    }
+
     private function pruneUntilFree(System $system, int $window, string $wanted, bool $dryRun): void
     {
         $guard = new HostDiskGuard($system, null);

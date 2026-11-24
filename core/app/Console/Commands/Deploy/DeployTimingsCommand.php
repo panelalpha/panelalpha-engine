@@ -28,14 +28,12 @@ class DeployTimingsCommand extends Command
     public function handle(): int
     {
         $username = (string) $this->argument('project');
-        $logger = DeployLogger::current($username);
+        $logger = $this->logger($username);
         if ($logger === null) {
-            $this->error("No deploy log for '{$username}'.");
-
             return self::FAILURE;
         }
 
-        $summary = DeployTimings::summarize($logger->readLatest() ?? [], $logger->entries());
+        $summary = DeployTimings::summarize($logger->recorded(), $logger->entries());
 
         if ($this->option('json')) {
             $this->line((string) json_encode($summary, JSON_PRETTY_PRINT));
@@ -83,7 +81,9 @@ class DeployTimingsCommand extends Command
 
         $build = $summary['build'];
         if ($build['step_count'] === 0) {
-            $this->line('No build layers — this strategy builds no image.');
+            $this->line(in_array('host_compile', array_column($summary['phases'], 'name'), true)
+                ? 'No image layers: this deploy compiled on the host, in the host_compile phase.'
+                : 'No build layers — this strategy builds no image.');
 
             return self::SUCCESS;
         }
@@ -110,5 +110,34 @@ class DeployTimingsCommand extends Command
         ));
 
         return self::SUCCESS;
+    }
+
+    /** The deploy --id names, else the latest; null, said, when there is no such log. */
+    private function logger(string $username): ?DeployLogger
+    {
+        $id = trim((string) $this->option('id'));
+        if ($id === '') {
+            $logger = DeployLogger::current($username);
+            if ($logger === null) {
+                $this->error("No deploy log for '{$username}'.");
+            }
+
+            return $logger;
+        }
+
+        try {
+            $logger = DeployLogger::forDeploy($username, $id);
+        } catch (\InvalidArgumentException $e) {
+            $this->error($e->getMessage());
+
+            return null;
+        }
+        if (! is_file($logger->getLogPath())) {
+            $this->error("No deploy '{$id}' in the deploy logs of '{$username}'.");
+
+            return null;
+        }
+
+        return $logger;
     }
 }

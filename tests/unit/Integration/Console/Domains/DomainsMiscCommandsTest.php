@@ -11,6 +11,7 @@ use App\Models\Task;
 use Illuminate\Support\Facades\Bus;
 use Mockery;
 use Tests\Support\InMemoryDatabase;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /** `sites:base-domain`, the refusals of `domain:wp-cli`, and what the address commands print for each answer of DomainAddressChange. */
@@ -39,7 +40,8 @@ class DomainsMiscCommandsTest extends TestCase
         Bus::fake();
 
         $this->artisan('sites:base-domain')
-            ->expectsOutput('No base domain set; new projects fall back to <name>.local.')
+            ->expectsOutput('No base domain set; a new project is named under the first of these that works:')
+            ->expectsOutput('  <name>.local')
             ->assertExitCode(0);
 
         $this->artisan('sites:base-domain Sites.Example.COM.')
@@ -54,6 +56,19 @@ class DomainsMiscCommandsTest extends TestCase
         $this->artisan('sites:base-domain')
             ->expectsOutput('Sites are named under: sites.example.com')
             ->expectsOutput('  a domain of your own — certificates here have their own budget')
+            ->assertExitCode(0);
+    }
+
+    public function test_base_domain_unset_lists_the_names_the_allocator_tries_in_order(): void
+    {
+        Setting::set('default_ipv4', TestNetwork::routable(7));
+        $dashed = str_replace('.', '-', TestNetwork::routable(7));
+
+        $this->artisan('sites:base-domain')
+            ->expectsOutput('  <name>-<suffix>.panelalpha.online')
+            ->expectsOutput("  <name>.{$dashed}.panelalpha.direct")
+            ->expectsOutput('  <name>.local')
+            ->doesntExpectOutputToContain('fall back to')
             ->assertExitCode(0);
     }
 

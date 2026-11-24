@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Domains;
 
+use App\Lib\Domains\DomainAllocator;
 use App\Lib\Domains\NamingBaseSetting;
 use App\Lib\Helper;
 use App\Lib\Ssl\SharedZones;
@@ -80,7 +81,10 @@ class SitesBaseDomain extends Command
     private function show(string $current): int
     {
         if ($current === '') {
-            $this->line('No base domain set; new projects fall back to <name>.local.');
+            $this->line('No base domain set; a new project is named under the first of these that works:');
+            foreach (DomainAllocator::projectDomainBases() as $base) {
+                $this->line('  <name>'.($base['suffixed'] ? '-<suffix>' : '').'.'.$base['base']);
+            }
 
             return self::SUCCESS;
         }

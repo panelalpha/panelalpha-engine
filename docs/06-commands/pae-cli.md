@@ -139,7 +139,7 @@ More project commands:
 | `pae projects:domain-config:refresh` | On traditional PHP hosting behind nginx-proxy, writes the Apache config of each domain inside the project again from the current template and reloads that Apache, so a fix to the template reaches domains created before it. Certificates, PHP handlers and container projects are not touched. `--project={project}` does one, `--all` every project; an update runs it for every project. Safe to run again. |
 | `pae projects:wp-config:restrict` | On traditional PHP hosting, makes the `wp-config.php` in each domain's document root, and in the folder above it, readable by the project's own user only, as the engine writes new ones: one written before this version is readable by every other project. A link at that name is left alone. `--project={project}` does one, `--all` every project; an update runs it for every project. Safe to run again. |
 | `pae projects:config-mounts:restrict` | On traditional PHP hosting, mounts the engine's own configuration read-only inside existing projects, so a project cannot change it. Each project picks it up when its container is next recreated. `--recreate` does that now for running projects, which restarts their sites. `--project={project}` does one, `--all` every project. Safe to run again. |
-| `pae project:dind:recover --project={project}` | Brings back a container project whose account stopped answering. `--detect` only lists the stuck ones and `--all-stuck` recovers every one. `--recreate` recreates the account only when it was stuck: a healthy account is left alone and the command says so. |
+| `pae project:dind:recover --project={project}` | Brings back a container project whose account stopped answering. `--detect` only lists the stuck ones and `--all-stuck` recovers every one. `--recreate` recreates the account only when it was stuck or its container is gone: a healthy account is left alone and the command says so. A recovery without `--recreate` leaves the account down, and says so. |
 | `pae system:nat:prune` | Removes stored IPv4 address maps that a project could never use. The installer runs it on an update, so you rarely need it. |
 
 ## Environment variables and settings
@@ -211,7 +211,7 @@ A remote store needs its own connection details. `pae backup:container:create --
 | `pae domain:list --project={project}` | Lists a project's hostnames. |
 | `pae domain:show {domain}` | Shows how that hostname is routed. |
 | `pae domain:create {domain} --project={project}` | Adds a domain to a project. |
-| `pae domain:delete {domain} --project={project}` | Removes a hostname. Its folder and document root stay in the project home. |
+| `pae domain:delete {domain}` | Removes a hostname from the project that owns it; `--project={project}` refuses a domain of any other project. Its folder and document root stay in the project home. |
 | `pae project:domain:main {domain} --project={project}` | Makes an addon domain of a container project its main domain; the old main domain stays as an addon. Redeploys the project so its application is told the new address. |
 | `pae project:domain:https-ports {domain} --project={project} --ports=443,8443 --main=8443` | Shows or changes the ports a container project's domain answers HTTPS on, and the one its address names. A port other than 443 needs `system:public-routing:allow --ports`. |
 | `pae ssl:project-cert:request {domain}` | Requests a Let's Encrypt certificate for a site. |
@@ -378,6 +378,7 @@ Context: [Security](../05-capabilities/security.md), [Limits on outbound connect
 | `pae telemetry:enable` | Turns sending back on and syncs preferences to monitoring. |
 | `pae telemetry:email get` | Prints the notification email, or `(not set)`. |
 | `pae telemetry:email set {address}` | Stores a notification email and sends it to monitoring. |
+| `pae telemetry:email clear` | Removes the notification email and tells monitoring to stop mailing it. |
 | `pae telemetry:show` | Prints one queued report exactly as it would be sent. |
 | `pae telemetry:ship` | Sends queued reports now. `--dry-run` shows the batch without sending it. |
 | `pae telemetry:bug-report {project}` | Files a bug about one deployed application. |

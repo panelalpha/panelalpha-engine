@@ -54,8 +54,12 @@ class RecoverDind extends Command
             }
         }
 
+        if ($detect) {
+            return $this->detect($username ? (string) $username : null);
+        }
+
         $this->warn('Running host recovery in the host\'s namespaces...');
-        $process = $this->recoveryProcess($this->recoveryCommand($username, $detect, $allStuck, $wipeInner, $recreate));
+        $process = $this->recoveryProcess($this->recoveryCommand($username, $allStuck, $wipeInner, $recreate));
         $process->setTimeout(300);
         $process->run(function ($type, $buffer) {
             $this->output->write($buffer);
@@ -67,7 +71,7 @@ class RecoverDind extends Command
             return (int) $process->getExitCode();
         }
 
-        if ($detect || ! $username) {
+        if (! $username) {
             return 0;
         }
 
@@ -79,9 +83,61 @@ class RecoverDind extends Command
 
         if ($recreate) {
             $this->refreshComposeTemplate($username);
+        } else {
+            $this->warn("`{$username}`'s account container was removed, so its sites are down until it is recreated: "
+                ."pae project:dind:recover --project={$username} --recreate");
         }
 
         return 0;
+    }
+
+    /**
+     * The broker scans every account and exits 1 when one looks stuck; that is a finding, not a failure. With a project,
+     * only its own line is shown.
+     */
+    private function detect(?string $username): int
+    {
+        $process = $this->recoveryProcess(Privileged::host()->detectStuckDind());
+        $process->setTimeout(300);
+        $errors = '';
+        $process->run(static function (string $type, string $buffer) use (&$errors): void {
+            $errors .= $type === Process::ERR ? $buffer : '';
+        });
+        if (! in_array($process->getExitCode(), [0, 1], true)) {
+            $this->output->write($errors);
+            $this->error('Detection failed with exit code '.(string) $process->getExitCode());
+
+            return (int) $process->getExitCode();
+        }
+
+        $verdicts = self::verdicts($process->getOutput(), $username);
+        if ($username !== null && $verdicts === []) {
+            $this->error("`{$username}` has no account container on this host: pae project:dind:recover --project={$username} --recreate brings it back.");
+
+            return 1;
+        }
+        foreach ($verdicts as $line) {
+            $this->line($line);
+        }
+        $stuck = count(array_filter($verdicts, static fn (string $line): bool => str_starts_with($line, 'STUCK')));
+        $this->info("{$stuck} stuck.");
+
+        return 0;
+    }
+
+    /**
+     * The broker's `STUCK <name>` and `OK <name>` lines, only $username's when one is named.
+     *
+     * @return list<string>
+     */
+    private static function verdicts(string $output, ?string $username): array
+    {
+        preg_match_all('/^(?:STUCK|OK)\s+(\S+)\s*$/m', $output, $matches, PREG_SET_ORDER);
+
+        return array_values(array_map(
+            static fn (array $m): string => rtrim($m[0]),
+            array_filter($matches, static fn (array $m): bool => $username === null || $m[1] === $username)
+        ));
     }
 
     /** @param  list<string>  $argv */
@@ -129,11 +185,8 @@ class RecoverDind extends Command
     }
 
     /** @return list<string> */
-    private function recoveryCommand(?string $username, bool $detect, bool $allStuck, bool $wipeInner, bool $recreate): array
+    private function recoveryCommand(?string $username, bool $allStuck, bool $wipeInner, bool $recreate): array
     {
-        if ($detect) {
-            return Privileged::host()->detectStuckDind();
-        }
         if ($allStuck) {
             return Privileged::host()->recoverStuckDind($wipeInner, $recreate);
         }

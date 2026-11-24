@@ -43,6 +43,38 @@ class DockerHubLoginTest extends TestCase
         return json_encode(['token' => "e30.{$payload}.sig"]);
     }
 
+    public function test_an_anonymous_check_sends_no_credentials_and_reads_the_host_ips_limit(): void
+    {
+        $sent = [];
+        $login = new DockerHubLogin(
+            $this->createStub(System::class),
+            static function (string $method, string $url, array $headers) use (&$sent): array {
+                $sent[] = $headers;
+
+                return $method === 'GET'
+                    ? ['status' => 200, 'headers' => [], 'body' => '{"token":"t"}']
+                    : ['status' => 200, 'headers' => ['ratelimit-limit' => '100;w=21600', 'ratelimit-remaining' => '87;w=21600'], 'body' => ''];
+            }
+        );
+
+        $check = $login->checkAnonymous();
+
+        $this->assertSame([], $sent[0]);
+        $this->assertSame('87 per 6 hours left of 100 per 6 hours', DockerHubLogin::limitText($check));
+    }
+
+    /** A paid plan has no hourly cap, and Hub then sends no limit headers. */
+    public function test_a_login_without_limit_headers_has_no_hourly_pull_limit(): void
+    {
+        $check = $this->login([
+            'GET https://auth.docker.io/token' => ['status' => 200, 'body' => '{"token":"t"}'],
+            'HEAD https://registry-1.docker.io/' => ['status' => 200, 'headers' => ['docker-ratelimit-source' => 'me']],
+        ])->check('me', 'dckr_pat_abcdefgh');
+
+        $this->assertSame('no hourly pull limit', DockerHubLogin::limitText($check));
+        $this->assertSame('Docker Hub answered HTTP 500.', DockerHubLogin::limitText(['ok' => false, 'error' => 'Docker Hub answered HTTP 500.', 'limit' => null, 'remaining' => null]));
+    }
+
     public function test_a_login_hub_accepts_reports_its_limit(): void
     {
         $check = $this->login([

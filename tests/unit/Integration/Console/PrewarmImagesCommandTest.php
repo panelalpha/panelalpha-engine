@@ -75,6 +75,14 @@ class PrewarmImagesCommandTest extends TestCase
         $this->assertSame([], $this->calls());
     }
 
+    public function test_an_unknown_runtime_is_refused(): void
+    {
+        $this->assertSame(1, Artisan::call('system:image:prewarm', ['--dry-run' => true, '--runtimes' => 'php,nosuch']));
+
+        $this->assertStringContainsString('Unknown runtime in --runtimes: nosuch. Known: ', Artisan::output());
+        $this->assertSame([], $this->calls());
+    }
+
     public function test_with_nothing_selected_it_only_keeps_the_account_image_and_publishes_nothing(): void
     {
         $this->answer('isRunning', ['out' => 'Cannot connect to the Docker daemon', 'code' => 1]);

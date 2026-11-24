@@ -96,6 +96,19 @@ class GuardHostDiskCommandTest extends TestCase
         Log::shouldNotHaveReceived('log');
     }
 
+    public function test_dry_run_on_a_healthy_host_never_says_the_cache_is_over_its_cap(): void
+    {
+        $host = $this->host(free: 50 * self::G, frees: []);
+
+        Artisan::call('system:disk:guard', ['--dry-run' => true]);
+        $output = Artisan::output();
+
+        $this->assertSame([], $host->calls);
+        $this->assertStringNotContainsString('Would prune host build cache over the', $output);
+        $this->assertStringContainsString('only cache over the cap is pruned, none when it is under', $output);
+        $this->assertStringContainsString('nothing to do', $output);
+    }
+
     public function test_off_skips_both_halves(): void
     {
         config(['deploy.host_build_cache_max' => 'off', 'deploy.disk_pressure_free' => 'off']);
