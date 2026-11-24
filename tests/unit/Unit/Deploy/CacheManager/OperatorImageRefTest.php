@@ -45,6 +45,8 @@ class OperatorImageRefTest extends TestCase
             'a digest' => ['debian@sha256:'.str_repeat('a', 64), OperatorImage::SOURCE_PULL, OperatorImageRef::INVALID],
             'upper case' => ['Whmcs:1', OperatorImage::SOURCE_BUILD, OperatorImageRef::INVALID],
             'an option' => ['--privileged:1', OperatorImage::SOURCE_BUILD, OperatorImageRef::INVALID],
+            'a path that climbs' => ['x/../etc:1', OperatorImage::SOURCE_BUILD, OperatorImageRef::INVALID],
+            'an empty path segment' => ['x//base:1', OperatorImage::SOURCE_BUILD, OperatorImageRef::INVALID],
             'our cache registry' => ['panelalpha-cache-registry:5000/x:1', OperatorImage::SOURCE_PULL, OperatorImageRef::RESERVED],
             'the host loopback registry' => [TestNetwork::LOOPBACK.':5000/x:1', OperatorImage::SOURCE_PULL, OperatorImageRef::RESERVED],
             'our own images' => ['panelalpha/php:8.3-x', OperatorImage::SOURCE_BUILD, OperatorImageRef::RESERVED],

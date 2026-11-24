@@ -6,6 +6,7 @@ use App\Lib\Deploy\Source\GitRepoInput;
 use App\Lib\Deploy\Source\GitTokenInput;
 use App\Lib\Domains\DomainPlan;
 use App\Lib\Host\ProjectMemory;
+use App\Rules\AccountCpuLimit;
 use App\Rules\AccountMemoryLimit;
 use App\Rules\DomainName;
 use App\Rules\EnvVarKeysNotReserved;
@@ -111,7 +112,7 @@ final class NewProjectRules
             'email' => 'email',
             'disk_space_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'memory_limit' => ['integer', new AccountMemoryLimit(container: $container)],
-            'cpu_limit' => ['numeric', 'nullable', new UnlimitedOrAtLeastZero],
+            'cpu_limit' => ['numeric', 'nullable', new UnlimitedOrAtLeastZero, new AccountCpuLimit],
             'device_read_bps' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'device_write_bps' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'bandwidth_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],

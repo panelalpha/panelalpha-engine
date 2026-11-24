@@ -5,6 +5,7 @@ namespace Tests\Integration\Http;
 use App\Exceptions\ProblemException;
 use App\Http\Middleware\Authenticate;
 use App\Lib\Domains\MainDomainRename;
+use App\Lib\Host\HostCpus;
 use App\Models\Domain;
 use App\Models\ProxyRule;
 use App\Models\Tunnel;
@@ -74,6 +75,22 @@ class ProjectUpdateTest extends TestCase
             ->assertJsonPath('problems.0.field', 'cpu_limit')
             ->assertJsonPath('problems.0.code', 'cpu_limit_min')
             ->assertJsonPath('problems.0.expected', '-1 for unlimited, or 0 or more');
+
+        $this->assertSame(2.0, User::findByUsernameOrFail('alice')->getCpuLimit());
+    }
+
+    public function test_more_cpus_than_the_server_has_is_refused_and_not_stored(): void
+    {
+        $this->makeUser('alice', ['template' => 'wordpress', 'cpu_limit' => 2.0]);
+        HostCpus::fake(8);
+        try {
+            $this->putJson('/api/projects/alice', ['cpu_limit' => 99])
+                ->assertStatus(422)
+                ->assertJsonPath('problems.0.field', 'cpu_limit')
+                ->assertJsonPath('problems.0.code', 'cpu_limit_max');
+        } finally {
+            HostCpus::fake(null);
+        }
 
         $this->assertSame(2.0, User::findByUsernameOrFail('alice')->getCpuLimit());
     }
@@ -356,7 +373,7 @@ class ProjectUpdateTest extends TestCase
             ->assertOk()
             ->assertJsonPath('warnings', [
                 'The CPU limit is saved, but the running account keeps its current one until its container is next '
-                    . "recreated: the root broker refused it (there is no action 'docker.limitCpu').",
+                    ."recreated: the root broker refused it (there is no action 'docker.limitCpu').",
             ]);
 
         $this->assertNull(User::findByUsernameOrFail('dock')->getCpuLimit());
@@ -364,7 +381,8 @@ class ProjectUpdateTest extends TestCase
 
     private function bindRuntime(User $user, Dind $runtime): void
     {
-        $project = new class (new System(), $user, $runtime) extends ProjectAggregate {
+        $project = new class(new System, $user, $runtime) extends ProjectAggregate
+        {
             public function __construct(System $system, User $model, private Runtime $fake)
             {
                 parent::__construct($system, $model);
@@ -375,10 +393,9 @@ class ProjectUpdateTest extends TestCase
                 return $this->fake;
             }
         };
-        $this->app->instance(System::class, new class ($project) extends System {
-            public function __construct(private ProjectAggregate $project)
-            {
-            }
+        $this->app->instance(System::class, new class($project) extends System
+        {
+            public function __construct(private ProjectAggregate $project) {}
 
             public function project(User $model): ProjectAggregate
             {

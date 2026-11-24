@@ -42,6 +42,13 @@ class RegistryImageConfigCachedSizeTest extends TestCase
         $this->assertSame([self::CACHE.'/v2/node/manifests/22'], $asked);
     }
 
+    public function test_an_image_with_no_layers_is_zero_bytes(): void
+    {
+        $this->assertSame(0, $this->config([
+            self::CACHE.'/v2/base/manifests/scratch' => (string) json_encode(['layers' => []]),
+        ])->cachedDownloadBytes('base:scratch'));
+    }
+
     public function test_an_image_only_the_proxy_holds_has_no_cached_size(): void
     {
         $this->assertNull($this->config([

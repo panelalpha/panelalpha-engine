@@ -80,7 +80,8 @@ arriving, never as a failed request, so a fast action is not reported as `pa-roo
 
 Every request is one `pa-root-audit {...}` line on the broker's stdout: peer pid and uid, action, values (secrets as
 `<secret>`, and so is the value of any `--…pass…=`, `--…secret…=` or `--…token…=` option), the variables passed, the exit code and the seconds it took, and `via` for one `pa-broker` ran. Never what
-came on stdin.
+came on stdin. Docker keeps the newest 10 log files of 100 MB (`logging:` in `docker-compose.yml`), so the audit
+cannot fill the disk.
 
 ```
 docker compose logs root-broker | grep pa-root-audit

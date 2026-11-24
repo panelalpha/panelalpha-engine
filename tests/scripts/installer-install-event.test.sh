@@ -12,7 +12,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-for fn in normalize_ref redact_repo_url installer_error_message install_event_deploy_result send_update_status; do
+for fn in normalize_ref redact_repo_url installer_error_message installer_signal_name install_event_deploy_result send_update_status; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null

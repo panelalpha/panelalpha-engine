@@ -4,6 +4,7 @@ namespace Tests\Integration\Deploy;
 
 use App\Jobs\ApplyEnvVars;
 use App\Lib\Deploy\DeployLog\DeployLock;
+use App\Lib\Deploy\DeployLog\DeployLogPaths;
 use App\Lib\Project\ApiAccess;
 use App\Models\Admin;
 use App\Models\PersonalAccessToken;
@@ -19,6 +20,7 @@ use Illuminate\Support\Facades\Crypt;
 use Laravel\Sanctum\NewAccessToken;
 use Mockery;
 use RuntimeException;
+use Symfony\Component\Process\Process;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\RecordingSystem;
 use Tests\TestCase;
@@ -35,7 +37,7 @@ class ApplyEnvVarsJobTest extends TestCase
     {
         parent::setUp();
         $this->bootInMemoryDatabase();
-        config(['app.key' => 'base64:' . base64_encode(str_repeat('k', 32))]);
+        config(['app.key' => 'base64:'.base64_encode(str_repeat('k', 32))]);
         $this->app->forgetInstance('encrypter');
     }
 
@@ -78,7 +80,7 @@ class ApplyEnvVarsJobTest extends TestCase
             $this->assertSame(DeployLock::HOLDER_ENV_VARS, DeployLock::heldBy($user->username));
         });
         $runtime->shouldReceive('composeWriter')->twice()->andReturn($writer);
-        $runtime->shouldReceive('system')->andReturn(new RecordingSystem());
+        $runtime->shouldReceive('system')->andReturn(new RecordingSystem);
         $runtime->shouldReceive('projectAction')->once()->with('up')->andReturn([
             'stdout' => '',
             'stderr' => '',
@@ -139,7 +141,7 @@ class ApplyEnvVarsJobTest extends TestCase
         $this->assertGone($left, 'the tracked token is removed');
         $this->assertGone($untracked, 'and so is the one no entry tracked');
         $this->assertNull($this->refreshed($current)->revoked_at, 'the token handed over stays');
-        $this->assertNull((new ApiAccess(new RecordingSystem()))->entryFor($user)['pending_revoke_token_id'], 'and nothing is left tracked');
+        $this->assertNull((new ApiAccess(new RecordingSystem))->entryFor($user)['pending_revoke_token_id'], 'and nothing is left tracked');
     }
 
     /**
@@ -156,7 +158,7 @@ class ApplyEnvVarsJobTest extends TestCase
         $values = (new ApplyEnvVars($user->username, [], (int) $user->getKey()))->attachTask($task)->__serialize()
             + ['revokeTokenId' => (int) $replaced->accessToken->getKey()];
 
-        $job = unserialize('O:' . strlen(ApplyEnvVars::class) . ':"' . ApplyEnvVars::class . '"' . substr(serialize($values), 1));
+        $job = unserialize('O:'.strlen(ApplyEnvVars::class).':"'.ApplyEnvVars::class.'"'.substr(serialize($values), 1));
         $this->assertInstanceOf(ApplyEnvVars::class, $job);
         $job->handle();
 
@@ -167,7 +169,7 @@ class ApplyEnvVarsJobTest extends TestCase
 
     private function mintedToken(User $user): NewAccessToken
     {
-        return Admin::rootAccount()->createToken('api-access:' . $user->username, ['api']);
+        return Admin::rootAccount()->createToken('api-access:'.$user->username, ['api']);
     }
 
     private function assertGone(NewAccessToken $token, string $message = 'the token is no longer on the list'): void
@@ -215,12 +217,46 @@ class ApplyEnvVarsJobTest extends TestCase
         $this->assertSame('deploy_already_running', $task->details['problems'][0]['code'] ?? null);
     }
 
+    /** A rotate right after an allow: its apply waits for the allow's, then delivers the newest token. */
+    public function test_it_waits_for_an_earlier_apply_of_the_same_project_and_then_applies(): void
+    {
+        $user = $this->dindUser(['FOO' => 'bar']);
+        $runtime = $this->runtimeExpecting(['FOO' => 'bar'], [], 0);
+        $earlier = $this->holdLockElsewhere($user->username, DeployLock::HOLDER_ENV_VARS, 2);
+
+        try {
+            $task = $this->runJob($user, $runtime, []);
+        } finally {
+            $earlier->stop();
+        }
+
+        $this->assertSame(Task::STATUS_COMPLETED, $task->status);
+        $this->assertFalse($earlier->isRunning());
+    }
+
+    /** The account lock held by another process for $seconds, as a running apply or deploy holds it. */
+    private function holdLockElsewhere(string $username, string $holder, int $seconds): Process
+    {
+        $path = (new DeployLogPaths($username))->lock();
+        $ready = $path.'.held';
+        $process = new Process([PHP_BINARY, '-r', '@mkdir(dirname($argv[1]), 0777, true); $h = fopen($argv[1], "c"); flock($h, LOCK_EX); ftruncate($h, 0); '
+            .'fwrite($h, $argv[2]); fflush($h); touch($argv[3]); sleep((int) $argv[4]);', $path, $holder, $ready, (string) $seconds]);
+        $process->start();
+        $deadline = microtime(true) + 10;
+        while (! is_file($ready) && microtime(true) < $deadline) {
+            usleep(20000);
+        }
+        @unlink($ready);
+
+        return $process;
+    }
+
     /**
-     * @param array<string, string> $details
+     * @param  array<string, string>  $details
      */
     private function dindUser(array $envVars): User
     {
-        return $this->makeUser('ap' . bin2hex(random_bytes(4)), [
+        return $this->makeUser('ap'.bin2hex(random_bytes(4)), [
             'template' => 'dind',
             'env_vars' => $envVars,
         ]);
@@ -239,7 +275,7 @@ class ApplyEnvVarsJobTest extends TestCase
         try {
             $job->handle();
         } catch (RuntimeException $e) {
-            $this->assertNotNull($expectedError, 'unexpected job failure: ' . $e->getMessage());
+            $this->assertNotNull($expectedError, 'unexpected job failure: '.$e->getMessage());
             $this->assertStringContainsString($expectedError, $e->getMessage());
         }
 
@@ -247,8 +283,8 @@ class ApplyEnvVarsJobTest extends TestCase
     }
 
     /**
-     * @param array<string, string> $vars
-     * @param list<string> $replaced
+     * @param  array<string, string>  $vars
+     * @param  list<string>  $replaced
      */
     private function runtimeExpecting(array $vars, array $replaced, int $exitCode): Dind
     {
@@ -259,7 +295,7 @@ class ApplyEnvVarsJobTest extends TestCase
         $runtime = Mockery::mock(Dind::class);
         $runtime->shouldReceive('applyProjectEnvVars')->once();
         $runtime->shouldReceive('composeWriter')->twice()->andReturn($writer);
-        $runtime->shouldReceive('system')->andReturn(new RecordingSystem());
+        $runtime->shouldReceive('system')->andReturn(new RecordingSystem);
         $runtime->shouldReceive('projectAction')->once()->with('up')->andReturn([
             'stdout' => '',
             'stderr' => $exitCode === 0 ? '' : 'compose up boom',
@@ -271,7 +307,8 @@ class ApplyEnvVarsJobTest extends TestCase
 
     private function bindRuntime(User $user, Dind $runtime): void
     {
-        $project = new class (new System(), $user, $runtime) extends ProjectAggregate {
+        $project = new class(new System, $user, $runtime) extends ProjectAggregate
+        {
             public function __construct(System $system, User $model, private Runtime $fake)
             {
                 parent::__construct($system, $model);
@@ -282,10 +319,9 @@ class ApplyEnvVarsJobTest extends TestCase
                 return $this->fake;
             }
         };
-        $system = new class ($project) extends System {
-            public function __construct(private ProjectAggregate $project)
-            {
-            }
+        $system = new class($project) extends System
+        {
+            public function __construct(private ProjectAggregate $project) {}
 
             public function project(User $model): ProjectAggregate
             {

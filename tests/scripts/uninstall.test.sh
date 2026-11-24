@@ -45,7 +45,7 @@ DOCKER_NETWORK_NAME="pash-default-network"
 TENANT_NETWORK_NAME="pash-tenants"
 BUILD_NETWORK_NAME="panelalpha-build"
 REGISTRY_MIRROR_URL="http://$TN_LOOPBACK:5001"
-ENGINE_IMAGE_PATTERN='^(ghcr\.io/panelalpha/|panelalpha/|'"${TN_LOOPBACK//./\\.}"':5000/panelalpha/|moby/buildkit:|ghcr\.io/regclient/regctl:|certbot/certbot:)'
+eval "$(grep '^ENGINE_IMAGE_PATTERN=' "$SCRIPT_DIR/uninstall.sh")"
 ENGINE_IMAGES=()
 # shellcheck source=/dev/null
 source "$TMP/funcs.sh"
@@ -237,6 +237,8 @@ ghcr.io/panelalpha/engine-core:v2.3.0
 panelalpha/php:8.3-apache-bookworm-pa20261007
 panelalpha/ruby:3.3-slim-bookworm-pa0c53db49
 $TN_LOOPBACK:5000/panelalpha/php:8.3-apache-bookworm-pa20261007
+$TN_LOOPBACK:5000/ghcr.io/railwayapp/railpack-builder:v0.15.1
+ghcr.io/railwayapp/railpack-frontend:latest
 moby/buildkit:v0.34.1
 ghcr.io/regclient/regctl:v0.11.7
 certbot/certbot:latest
@@ -247,7 +249,7 @@ ENGINE_IMAGES=(registry:3.1.1)
 PURGE_IMAGES=1
 purge_engine_images_if_requested >/dev/null
 check "with --purge-images every image the engine built, cached or pulled goes" \
-    "$(printf '%s\n' "$TN_LOOPBACK":5000/panelalpha/php:8.3-apache-bookworm-pa20261007 certbot/certbot:latest ghcr.io/panelalpha/engine-core:v2.3.0 ghcr.io/regclient/regctl:v0.11.7 moby/buildkit:v0.34.1 panelalpha/php:8.3-apache-bookworm-pa20261007 panelalpha/ruby:3.3-slim-bookworm-pa0c53db49 registry:3.1.1 | LC_ALL=C sort | paste -sd' ')" \
+    "$(printf '%s\n' "$TN_LOOPBACK":5000/panelalpha/php:8.3-apache-bookworm-pa20261007 "$TN_LOOPBACK":5000/ghcr.io/railwayapp/railpack-builder:v0.15.1 ghcr.io/railwayapp/railpack-frontend:latest certbot/certbot:latest ghcr.io/panelalpha/engine-core:v2.3.0 ghcr.io/regclient/regctl:v0.11.7 moby/buildkit:v0.34.1 panelalpha/php:8.3-apache-bookworm-pa20261007 panelalpha/ruby:3.3-slim-bookworm-pa0c53db49 registry:3.1.1 | LC_ALL=C sort | paste -sd' ')" \
     "$(sed -n 's/^docker rmi -f //p' "$STUB_DIR/calls" | tr ' ' '\n' | LC_ALL=C sort | paste -sd' ')"
 check "images from elsewhere on the host stay" "no no" \
     "$(grep -q nginx:alpine "$STUB_DIR/calls" && echo yes || echo no) $(grep -q python:3.13-slim "$STUB_DIR/calls" && echo yes || echo no)"

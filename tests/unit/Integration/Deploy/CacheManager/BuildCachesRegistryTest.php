@@ -110,6 +110,17 @@ class BuildCachesRegistryTest extends TestCase
         $this->assertNotContains('DELETE '.self::BASE.'/v2/buildcache/github.com/acme/web/manifests/sha256:d', $this->sent);
     }
 
+    public function test_the_repository_the_list_answers_removes_its_caches(): void
+    {
+        $main = (string) BuildCache::ref('https://github.com/acme/web', 'main');
+        $caches = $this->caches([$main => 'sha256:m']);
+
+        $listed = $caches->all()[0]['repository'];
+
+        $this->assertSame('github.com/acme/web', $listed);
+        $this->assertSame([$main], $caches->remove($listed, null));
+    }
+
     public function test_removing_every_branch_reports_only_what_the_registry_let_go(): void
     {
         $main = (string) BuildCache::ref('https://github.com/acme/web', 'main');

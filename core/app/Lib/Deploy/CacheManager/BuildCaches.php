@@ -75,8 +75,8 @@ final class BuildCaches
     }
 
     /**
-     * Remove $repository's caches, of one branch or of all of them. The
-     * layers go at the next garbage-collect.
+     * Remove $repository's caches, of one branch or of all of them: its clone URL, or the `repository` {@see all()}
+     * lists, which is that URL without its scheme. The layers go at the next garbage-collect.
      *
      * @return list<string> the refs removed
      *
@@ -85,7 +85,7 @@ final class BuildCaches
      */
     public function remove(string $repository, ?string $branch): array
     {
-        $path = self::publicPath($repository);
+        $path = self::publicPath(self::withScheme($repository));
         $branch = self::branch($branch);
         $mine = array_values(array_filter($this->refs(), static fn (string $ref): bool => self::belongs($ref, $path, $branch)));
         if ($mine === []) {
@@ -137,6 +137,13 @@ final class BuildCaches
         }
 
         return $path;
+    }
+
+    private static function withScheme(string $repository): string
+    {
+        $repository = trim($repository);
+
+        return $repository === '' || str_contains($repository, '://') ? $repository : 'https://'.$repository;
     }
 
     private static function branch(?string $branch): ?string

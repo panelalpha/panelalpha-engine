@@ -2,10 +2,12 @@
 
 namespace App\Http\Requests\Concerns;
 
+use App\Lib\Mail\MailDnsRecords;
 use App\Lib\Vault\RequestVault;
 use App\Rules\EximSecret;
 use App\Rules\EximUsername;
 use App\Rules\UpstreamHost;
+use Illuminate\Validation\Rule;
 
 /**
  * The Exim config, saved by PUT /system/exim-config and by a test email's `config`.
@@ -63,7 +65,7 @@ trait ValidatesEximConfig
         $secret = ['string', 'nullable', new EximSecret];
         $username = [...$secret, new EximUsername];
         $rules = [
-            'smarthost_provider' => 'string|nullable',
+            'smarthost_provider' => ['string', 'nullable', Rule::in(MailDnsRecords::RELAYS)],
             'sendgrid_api_token' => $secret,
             'mailchannels_username' => $username,
             'mailchannels_password' => $secret,

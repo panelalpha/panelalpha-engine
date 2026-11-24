@@ -301,6 +301,31 @@ class EximRebuildTest extends TestCase
         $this->assertFileExists($this->tmpRoot . '/config/exim/panelalpha/senders');
     }
 
+    /** An update re-reads the networks every time: Exim is restarted only when what it was given changed. */
+    public function test_rebuild_networks_with_nothing_changed_leaves_exim_running(): void
+    {
+        file_put_contents($this->tmpRoot . '/config/exim/update-exim4.conf.conf', "dc_readhost='panelalpha.engine'\n");
+        $this->eximWithConfig($this->recordingSystem(), [])->rebuildNetworks();
+        $system = $this->recordingSystem();
+
+        $this->eximWithConfig($system, [])->rebuildNetworks();
+
+        $this->assertSame([], $system->journal);
+        $this->assertFileExists($this->tmpRoot . '/config/exim/panelalpha/senders');
+    }
+
+    public function test_rebuild_networks_restarts_exim_for_a_changed_rule_alone(): void
+    {
+        file_put_contents($this->tmpRoot . '/config/exim/update-exim4.conf.conf', "dc_readhost='panelalpha.engine'\n");
+        $this->eximWithConfig($this->recordingSystem(), [])->rebuildNetworks();
+        file_put_contents($this->tmpRoot . '/config/exim/rewrite.conf', "* \${address:\$header_from:} F\n");
+        $system = $this->recordingSystem();
+
+        $this->eximWithConfig($system, [])->rebuildNetworks();
+
+        $this->assertSame(['update-exim4.conf', 'exim4-restart'], $system->journal);
+    }
+
     /** The map alone: a changed domain or a restarted account never needs Exim restarted. */
     public function test_refreshing_the_senders_writes_the_map_and_applies_nothing(): void
     {

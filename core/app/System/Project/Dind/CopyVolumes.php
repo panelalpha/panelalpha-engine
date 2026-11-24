@@ -29,14 +29,7 @@ final class CopyVolumes
 
     public function pauseForCopy(): void
     {
-        try {
-            $this->containers->projectAction('stop');
-        } catch (\Throwable $e) {
-            Log::warning('Could not stop inner app before copy', [
-                'username' => $this->project->username(),
-                'exception' => $e->getMessage(),
-            ]);
-        }
+        $this->runAroundCopy('stop', 'Could not stop inner app before copy');
     }
 
     public function resumeAfterCopy(): void
@@ -55,12 +48,24 @@ final class CopyVolumes
 
     private function resumeWith(string $action): void
     {
+        $this->runAroundCopy($action, 'Could not start inner app after copy');
+    }
+
+    /** Best effort: a failure is logged, whether the action threw or answered a non-zero exit. */
+    private function runAroundCopy(string $action, string $warning): void
+    {
         try {
-            $this->containers->projectAction($action);
+            $result = $this->containers->projectAction($action);
         } catch (\Throwable $e) {
-            Log::warning('Could not start inner app after copy', [
+            Log::warning($warning, ['username' => $this->project->username(), 'exception' => $e->getMessage()]);
+
+            return;
+        }
+        if ($result['exit_code'] !== 0) {
+            Log::warning($warning, [
                 'username' => $this->project->username(),
-                'exception' => $e->getMessage(),
+                'exit_code' => $result['exit_code'],
+                'stderr' => $result['stderr'],
             ]);
         }
     }

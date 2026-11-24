@@ -13,7 +13,7 @@ use Illuminate\Console\Command;
 class BuildCacheRemove extends Command
 {
     protected $signature = 'system:build-cache:remove
-        {repository : The clone URL the cache was built from}
+        {repository : The clone URL the cache was built from, or the repository system:build-cache:list shows}
         {--branch= : Only this branch; every branch when omitted}';
 
     protected $description = 'Remove a repository\'s BuildKit caches from the cache registry';

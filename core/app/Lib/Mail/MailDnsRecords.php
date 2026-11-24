@@ -28,6 +28,9 @@ final class MailDnsRecords
         'amazon_ses' => 'amazonses.com',
     ];
 
+    /** The smarthost providers Exim relays through; any other value would send directly from this host. */
+    public const RELAYS = ['sendgrid', 'mailchannels', 'amazon_ses', 'smtp'];
+
     public const DMARC_START = 'v=DMARC1; p=none';
 
     /**
@@ -43,7 +46,7 @@ final class MailDnsRecords
     /** The relay as Exim is configured for it: '' when mail leaves this host directly. */
     public static function relay(string $smarthostProvider): string
     {
-        return in_array($smarthostProvider, ['sendgrid', 'mailchannels', 'amazon_ses', 'smtp'], true)
+        return in_array($smarthostProvider, self::RELAYS, true)
             ? $smarthostProvider
             : '';
     }

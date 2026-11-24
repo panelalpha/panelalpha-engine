@@ -425,11 +425,42 @@ class Exim
         foreach ([...$this->networkSettings(), 'dc_readhost' => $this->eximConfig()['sender_domain']] as $key => $value) {
             $lines[] = "{$key}='{$value}'";
         }
-        $this->writeConfigFile($path, implode("\n", $lines)."\n");
-        $this->writeRewriteConf();
+        $updateConf = implode("\n", $lines)."\n";
+        $changed = $this->writeConfigFileIfChanged($path, $current, $updateConf);
+        $changed = $this->writeRewriteConfIfChanged() || $changed;
         $this->refreshSenderMap();
 
-        $this->applyConfig();
+        if ($changed) {
+            $this->applyConfig();
+        }
+    }
+
+    /** Exim restarts only for a changed file: the sender map it reads as it goes needs no restart. */
+    private function writeConfigFileIfChanged(string $path, ?string $current, string $contents): bool
+    {
+        if ($current === $contents) {
+            return false;
+        }
+        $this->writeConfigFile($path, $contents);
+
+        return true;
+    }
+
+    private function writeRewriteConfIfChanged(): bool
+    {
+        $path = $this->system->engineDirPath().'/config/exim/rewrite.conf';
+
+        return $this->writeConfigFileIfChanged($path, $this->currentContents($path), $this->rewriteConf());
+    }
+
+    /** A file that cannot be read, such as one an install has not written yet, is written afresh. */
+    private function currentContents(string $path): ?string
+    {
+        try {
+            return $this->system->filesystem()->fileGetContents($path);
+        } catch (\Exception) {
+            return null;
+        }
     }
 
     /**

@@ -4,6 +4,8 @@ namespace App\Lib\Deploy\CacheManager;
 
 use App\Lib\Deploy\Dind\DindImageStore;
 use App\Models\OperatorImage;
+use App\System\Privileged\Arguments;
+use App\System\Privileged\InvalidArgument;
 
 /**
  * Which names an operator image may take. Projects pull from the cache registry before Docker Hub, so a name
@@ -72,13 +74,25 @@ final class OperatorImageRef
 
     private static function isTagged(string $ref): bool
     {
-        if (! ImageTransfer::isSafeImageRef($ref) || str_contains($ref, '@') || $ref !== strtolower($ref)) {
+        if (! ImageTransfer::isSafeImageRef($ref) || ! self::takenByRootCommands($ref) || str_contains($ref, '@') || $ref !== strtolower($ref)) {
             return false;
         }
         $slash = strrpos($ref, '/');
         $colon = strrpos($ref, ':');
 
         return $colon !== false && ($slash === false || $colon > $slash);
+    }
+
+    /** The image grammar the root broker's commands hold a name to, which refuses such as `x/../etc:1`. */
+    private static function takenByRootCommands(string $ref): bool
+    {
+        try {
+            Arguments::image($ref);
+        } catch (InvalidArgument) {
+            return false;
+        }
+
+        return true;
     }
 
     private static function isOwnRegistry(string $ref): bool

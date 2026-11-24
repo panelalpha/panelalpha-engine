@@ -124,7 +124,7 @@ final class RegistryImageConfig
                 $size = is_array($layer) ? ($layer['size'] ?? null) : null;
                 $total += is_int($size) && $size > 0 ? $size : 0;
             }
-            if ($total > 0) {
+            if ($total > 0 || $layers === []) {
                 return $total;
             }
         }

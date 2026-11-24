@@ -2,7 +2,9 @@
 
 namespace Tests\Integration\Http;
 
+use App\Http\Controllers\SystemController;
 use App\Http\Middleware\Authenticate;
+use App\Lib\Mail\MailDnsRecords;
 use App\Mcp\Tools\Api\System\SystemEximConfigSetTool;
 use App\Mcp\Tools\Api\System\SystemTestEmailSendTool;
 use App\Models\Setting;
@@ -72,6 +74,8 @@ class EximConfigInputTest extends TestCase
             'smtp_username with a newline' => ['smtp_username', "user\n*:evil:evil"],
             'sendgrid token with a newline' => ['sendgrid_api_token', "sg-token\nx"],
             'smtp_password with a null byte' => ['smtp_password', "secret\0x"],
+            // Exim sends directly from the host for a provider it does not know.
+            'a misspelt smarthost provider' => ['smarthost_provider', 'sendgird'],
         ];
     }
 
@@ -85,12 +89,12 @@ class EximConfigInputTest extends TestCase
         foreach (["p&ss'1<>\"x", 'a&b', 'a<b>c', "a'b\"c", 'plain-secret'] as $value) {
             $validator = Validator::make(
                 ['smtp_password' => $value],
-                ['smtp_password' => ['string', 'nullable', new EximSecret()]],
+                ['smtp_password' => ['string', 'nullable', new EximSecret]],
             );
 
             $this->assertFalse(
                 $validator->fails(),
-                "refused " . json_encode($value) . ': ' . json_encode($validator->errors()->all()),
+                'refused '.json_encode($value).': '.json_encode($validator->errors()->all()),
             );
         }
     }
@@ -116,6 +120,17 @@ class EximConfigInputTest extends TestCase
             ->assertJsonValidationErrors(["config.{$field}"]);
 
         $this->assertSame(self::SAVED, $this->saved());
+    }
+
+    public function test_every_relay_and_direct_sending_is_accepted_as_the_provider(): void
+    {
+        foreach ([...MailDnsRecords::RELAYS, '', null] as $provider) {
+            $errors = $this->putJson('/api/system/exim-config', ['smarthost_provider' => $provider, 'smtp_implicit_tls' => 'not a boolean'])
+                ->assertStatus(422)
+                ->json('errors');
+
+            $this->assertSame(['smtp_implicit_tls'], array_keys($errors), json_encode($provider));
+        }
     }
 
     public function test_what_an_operator_types_passes(): void
@@ -174,7 +189,7 @@ class EximConfigInputTest extends TestCase
      */
     public function test_a_save_answers_a_vault_credential_as_the_reference_sent(): void
     {
-        $answer = new \ReflectionMethod(\App\Http\Controllers\SystemController::class, 'eximConfigAnswer');
+        $answer = new \ReflectionMethod(SystemController::class, 'eximConfigAnswer');
 
         $data = $answer->invoke(null, [
             'smarthost_provider' => 'smtp',
@@ -224,7 +239,7 @@ class EximConfigInputTest extends TestCase
     /** Exim::sendTestEmail() refuses what FILTER_VALIDATE_EMAIL refuses; that used to be its exception, a 500. */
     public function test_a_recipient_the_mail_code_would_refuse_is_a_422(): void
     {
-        $this->postJson('/api/system/exim-send-test-email', ['email' => str_repeat('x', 200) . '@example.test'])
+        $this->postJson('/api/system/exim-send-test-email', ['email' => str_repeat('x', 200).'@example.test'])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['email']);
     }
@@ -253,13 +268,13 @@ class EximConfigInputTest extends TestCase
      * middleware, so TrimStrings never runs: whitespace has to be refused by
      * the rules themselves.
      *
-     * @param array<string, mixed> $arguments
+     * @param  array<string, mixed>  $arguments
      */
     #[DataProvider('untrimmedOverMcp')]
     public function test_untrimmed_values_from_mcp_are_refused(string $tool, array $arguments, string $field): void
     {
         $this->withoutMiddleware();
-        $tool = $tool === 'config' ? new SystemEximConfigSetTool() : new SystemTestEmailSendTool();
+        $tool = $tool === 'config' ? new SystemEximConfigSetTool : new SystemTestEmailSendTool;
 
         $result = json_decode((string) $tool->handle(new McpRequest($arguments))->content(), true);
 

@@ -792,8 +792,8 @@ class SystemController extends Controller
     }
 
     /**
-     * The saved fields with each credential as the caller sent it, so a
-     * `vault:<key>` is answered as the reference and never as its secret.
+     * The saved fields as stored, which is what GET answers, with each credential as the caller sent it,
+     * so a `vault:<key>` is answered as the reference and never as its secret.
      *
      * @param  array<string, mixed>  $saved
      * @param  array<string, mixed>  $sent
@@ -801,7 +801,9 @@ class SystemController extends Controller
      */
     private static function eximConfigAnswer(array $saved, array $sent): array
     {
-        return array_replace($saved, array_intersect_key($sent, $saved));
+        $stored = array_intersect_key(EximConfigSecrets::masked(Setting::getEximConfig()), $saved);
+
+        return array_replace($stored, array_intersect_key($sent, $saved));
     }
 
     #[OA\Post(

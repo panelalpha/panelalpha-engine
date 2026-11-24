@@ -108,6 +108,27 @@ class EximConfigReadTest extends TestCase
         $this->assertSame('smtp.example.com', Setting::getEximConfig()['smtp_host']);
     }
 
+    public function test_the_save_answers_fields_sent_empty_as_the_read_does(): void
+    {
+        $this->withoutRebuildingExim();
+        $sent = ['smarthost_provider' => '', 'smtp_host' => '', 'smtp_port' => '', 'smtp_implicit_tls' => '', 'sender_domain' => ''];
+
+        $saved = $this->putJson('/api/system/exim-config', $sent)->assertOk()->json('data');
+        $read = $this->getJson('/api/system/exim-config')->json('data');
+
+        $this->assertSame(array_intersect_key($read, $sent), $saved);
+        $this->assertSame('', $saved['smarthost_provider']);
+    }
+
+    public function test_the_save_answers_a_cleared_secret_as_the_read_does(): void
+    {
+        $this->withoutRebuildingExim();
+
+        $saved = $this->putJson('/api/system/exim-config', ['clear_secrets' => ['smtp_password']])->assertOk()->json('data');
+
+        $this->assertSame(['smtp_password' => null], $saved);
+    }
+
     private function withoutRebuildingExim(): void
     {
         $system = $this->createStub(System::class);

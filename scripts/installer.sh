@@ -620,20 +620,30 @@ persist_app_uid() {
     fi
 }
 
-# Human-readable failure for monitoring. Prefer echo_error text over DEBUG
-# last_command / apt stderr noise.
+# Human-readable failure for monitoring. Prefer echo_error text over the
+# DEBUG trap's current_command: the top-level command that was running, since
+# the trap does not fire inside functions.
 installer_error_message() { # exit_code
     local exit_code=${1:-1}
     if [ -n "${INSTALLER_ERROR:-}" ]; then
         printf '%s' "$INSTALLER_ERROR"
         return 0
     fi
-    local last_cmd="${last_command:-${current_command:-}}"
-    if [ -n "$last_cmd" ]; then
-        printf 'command failed (exit %s): %s' "$exit_code" "$last_cmd"
+    local failed_cmd="${current_command:-${last_command:-}}"
+    if [ -n "$failed_cmd" ]; then
+        printf 'command failed (exit %s%s): %s' "$exit_code" "$(installer_signal_name "$exit_code")" "$failed_cmd"
         return 0
     fi
     printf 'installer failed with exit_code=%s' "$exit_code"
+}
+
+# The signal behind an exit status the HUP/INT/TERM traps set, as ", <name>".
+installer_signal_name() { # exit_code
+    case "$1" in
+    129) printf ', hangup: the session running the installer closed' ;;
+    130) printf ', interrupted' ;;
+    143) printf ', terminated' ;;
+    esac
 }
 
 normalize_ref() {
@@ -814,6 +824,8 @@ define_variables() {
     LOG_DIR="/opt/panelalpha/log"
     mkdir -p $LOG_DIR
     PANELALPHA_DIR="/opt/panelalpha"
+    # A downloader run under umask 077 may have made it 0700, which www-data cannot enter.
+    chmod go+rx "$PANELALPHA_DIR"
     INSTALL_DIR='/opt/panelalpha/tmp/engine'
     ENGINE_SNAPSHOT_DIR='/opt/panelalpha/tmp/engine-previous'
 }
@@ -1067,10 +1079,11 @@ download_engine_from_repository() {
 }
 
 # What a release package used to ship prebuilt and a git clone does not.
+# Production only: bootstrap-from-source.sh installs the dev packages.
 install_composer_dependencies() {
     resolve_composer_image "$PANELALPHA_DIR/shared-hosting/core" "$PANELALPHA_DIR/shared-hosting"
     docker run --rm -v "$PANELALPHA_DIR/shared-hosting/core:/app" -w /app \
-        "$COMPOSER_IMAGE" composer install --no-interaction --no-progress
+        "$COMPOSER_IMAGE" composer install --no-interaction --no-progress --no-dev --optimize-autoloader
 }
 
 download_panelalpha_engine() {
@@ -1520,10 +1533,26 @@ set_default_ip() {
     fi
 }
 
+# Copies what dst lacks from src (a file or a tree), keeping every path dst
+# already has. Not cp -n: coreutils changed its exit status and deprecated it,
+# and uutils cp differs again.
+copy_missing() { # src dst
+    local src=$1 dst=$2 rel
+    if [ ! -d "$src" ]; then
+        [ -e "$dst" ] || [ -L "$dst" ] || cp -P "$src" "$dst"
+        return
+    fi
+    mkdir -p "$dst"
+    while IFS= read -r -d '' rel; do
+        rel=${rel#./}
+        [ -e "$dst/$rel" ] || [ -L "$dst/$rel" ] || cp -RP "$src/$rel" "$dst/$rel"
+    done < <(cd "$src" && find . -mindepth 1 -print0)
+}
+
 prepare_config_files() {
     # copy config files from templates if not exist
     mkdir -p /opt/panelalpha/shared-hosting/webserver-config
-    cp -Rn /opt/panelalpha/shared-hosting/templates/webserver-config/. /opt/panelalpha/shared-hosting/webserver-config/.
+    copy_missing /opt/panelalpha/shared-hosting/templates/webserver-config /opt/panelalpha/shared-hosting/webserver-config
     mkdir -p /opt/panelalpha/shared-hosting/webserver-config/litespeed-admin
     mkdir -p /opt/panelalpha/shared-hosting/webserver-config/openlitespeed-admin
     mkdir -p /opt/panelalpha/shared-hosting/webserver-config/apache/vhosts
@@ -1535,11 +1564,11 @@ prepare_config_files() {
     mkdir -p /opt/panelalpha/shared-hosting/webserver-logs/apache
     mkdir -p /opt/panelalpha/shared-hosting/webserver-logs/nginx
     mkdir -p /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy
-    cp -n /opt/panelalpha/shared-hosting/docker-compose.yml-nginx-proxy /opt/panelalpha/shared-hosting/docker-compose.yml-webserver
+    copy_missing /opt/panelalpha/shared-hosting/docker-compose.yml-nginx-proxy /opt/panelalpha/shared-hosting/docker-compose.yml-webserver
     bash /opt/panelalpha/shared-hosting/scripts/refresh-webserver-image.sh /opt/panelalpha/shared-hosting ||
         echo_warning "Could not bring the webserver image tag up to date"
     mkdir -p /opt/panelalpha/shared-hosting/config/pure-ftpd
-    cp -Rn /opt/panelalpha/shared-hosting/templates/config/pure-ftpd/. /opt/panelalpha/shared-hosting/config/pure-ftpd/.
+    copy_missing /opt/panelalpha/shared-hosting/templates/config/pure-ftpd /opt/panelalpha/shared-hosting/config/pure-ftpd
     chmod +x /opt/panelalpha/shared-hosting/config/pure-ftpd/entrypoint.sh
     # Until the first FTP account there is no password database, and pure-ftpd
     # answers every login 421 without logging it, so fail2ban's ftp jail sees
@@ -1547,8 +1576,8 @@ prepare_config_files() {
     mkdir -p /opt/panelalpha/shared-hosting/pureftpd
     touch /opt/panelalpha/shared-hosting/pureftpd/pureftpd.passwd
     mkdir -p /opt/panelalpha/shared-hosting/config/sftp
-    cp -Rn /opt/panelalpha/shared-hosting/templates/config/sftp/. /opt/panelalpha/shared-hosting/config/sftp/.
-    # Scripts are engine code, not host state: -n would keep the installed copy.
+    copy_missing /opt/panelalpha/shared-hosting/templates/config/sftp /opt/panelalpha/shared-hosting/config/sftp
+    # Scripts are engine code, not host state: copy_missing would keep the installed copy.
     cp /opt/panelalpha/shared-hosting/templates/config/sftp/{entrypoint.sh,sync-logins.sh} /opt/panelalpha/shared-hosting/config/sftp/
     bash /opt/panelalpha/shared-hosting/scripts/refresh-sftp-entrypoint.sh /opt/panelalpha/shared-hosting ||
         echo_warning "Could not recreate the sftp container for a changed entry point; SFTP keeps serving the old one"
@@ -1559,12 +1588,12 @@ prepare_config_files() {
         ssh-keygen -t rsa -b 4096 -N "" -f /opt/panelalpha/shared-hosting/config/sftp/ssh_host_rsa_key < /dev/null
     fi
     mkdir -p /opt/panelalpha/shared-hosting/config/logrotate
-    cp -Rn /opt/panelalpha/shared-hosting/templates/config/logrotate/. /opt/panelalpha/shared-hosting/config/logrotate/.
+    copy_missing /opt/panelalpha/shared-hosting/templates/config/logrotate /opt/panelalpha/shared-hosting/config/logrotate
     # Their postrotate reopens the webserver's logs: engine code, not host state.
     cp /opt/panelalpha/shared-hosting/templates/config/logrotate/{apache,apache-users,nginx,nginx-proxy,php}.conf /opt/panelalpha/shared-hosting/config/logrotate/
     mkdir -p /opt/panelalpha/shared-hosting/config/exim
     mkdir -p /opt/panelalpha/shared-hosting/logs/exim
-    cp -Rn /opt/panelalpha/shared-hosting/templates/config/exim/. /opt/panelalpha/shared-hosting/config/exim/.
+    copy_missing /opt/panelalpha/shared-hosting/templates/config/exim /opt/panelalpha/shared-hosting/config/exim
     bash /opt/panelalpha/shared-hosting/scripts/seed-modsecurity.sh /opt/panelalpha/shared-hosting "$INSTALL_DIR/modsecurity-shipped"
 }
 
@@ -1909,7 +1938,7 @@ install_panelalpha_engine() {
     MCP_URL="${CORE_URL}/mcp"
 
     # create .env file based on example, only if not exists
-    cp -n /opt/panelalpha/shared-hosting/.env.example /opt/panelalpha/shared-hosting/.env
+    copy_missing /opt/panelalpha/shared-hosting/.env.example /opt/panelalpha/shared-hosting/.env
 
     # Optional services sit behind compose profiles, so an .env without
     # COMPOSE_PROFILES would bring up the control plane alone. Backfill 'full'
@@ -1965,7 +1994,7 @@ EOF
     fi
 
     # create .env-core files based on example, only if not exists
-    cp -n /opt/panelalpha/shared-hosting/.env-core.example /opt/panelalpha/shared-hosting/.env-core
+    copy_missing /opt/panelalpha/shared-hosting/.env-core.example /opt/panelalpha/shared-hosting/.env-core
     # 0640 root:www-data before any secret goes in; sed -i keeps both.
     bash /opt/panelalpha/shared-hosting/scripts/secure-env-core.sh /opt/panelalpha/shared-hosting/.env-core
     # retired settings

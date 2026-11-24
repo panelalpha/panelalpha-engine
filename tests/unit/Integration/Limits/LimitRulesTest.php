@@ -3,6 +3,7 @@
 namespace Tests\Integration\Limits;
 
 use App\Http\Requests\UserUpdateRequest;
+use App\Lib\Host\HostCpus;
 use App\Lib\Host\HostMemory;
 use App\Lib\Host\HostMemoryProbe;
 use App\Lib\Limits\ResourceLimit;
@@ -19,11 +20,13 @@ class LimitRulesTest extends TestCase
     {
         parent::setUp();
         HostMemoryProbe::fake(new HostMemory(3809));
+        HostCpus::fake(4);
     }
 
     protected function tearDown(): void
     {
         HostMemoryProbe::fake(null);
+        HostCpus::fake(null);
         parent::tearDown();
     }
 
@@ -57,12 +60,28 @@ class LimitRulesTest extends TestCase
     public function test_zero_and_a_real_value_are_accepted(string $ruleSet): void
     {
         foreach (self::limitsBut('memory_limit') as $key) {
+            $real = $key === 'cpu_limit' ? 1 : 1000;
             $this->assertTrue($this->passes($ruleSet, $key, 0), "{$ruleSet} {$key} refused 0");
-            $this->assertTrue($this->passes($ruleSet, $key, 1000), "{$ruleSet} {$key} refused 1000");
+            $this->assertTrue($this->passes($ruleSet, $key, $real), "{$ruleSet} {$key} refused {$real}");
             $this->assertTrue($this->passes($ruleSet, $key, '-1'), "{$ruleSet} {$key} refused '-1'");
         }
         $this->assertTrue($this->passes($ruleSet, 'cpu_limit', 0.5));
         $this->assertTrue($this->passes($ruleSet, 'cpu_limit', -1.0));
+    }
+
+    /** Docker refuses a container more CPUs than the host has, or less than 0.01: the limit was stored all the same. */
+    #[DataProvider('everyRuleSet')]
+    public function test_a_cpu_limit_docker_cannot_apply_is_refused(string $ruleSet): void
+    {
+        $rules = $this->rules($ruleSet);
+
+        $this->assertTrue($this->passes($ruleSet, 'cpu_limit', 4));
+        $this->assertTrue($this->passes($ruleSet, 'cpu_limit', 0.01));
+        $this->assertSame(
+            ['The CPU limit must be -1 for unlimited, or at most 4, the CPUs this server has.'],
+            Validator::make(['cpu_limit' => 4.5], ['cpu_limit' => $rules['cpu_limit']])->errors()->get('cpu_limit'),
+        );
+        $this->assertFalse($this->passes($ruleSet, 'cpu_limit', 0.005));
     }
 
     #[DataProvider('everyRuleSet')]

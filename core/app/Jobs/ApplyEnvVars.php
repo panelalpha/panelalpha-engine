@@ -38,6 +38,9 @@ class ApplyEnvVars implements ShouldQueue
 
     public int $timeout = JobBudget::SECONDS;
 
+    /** An apply queued behind another of the same project's waits this long for it. */
+    private const WAIT_FOR_EARLIER_APPLY_SECONDS = 600;
+
     /** The project's row; null on a job queued before it was recorded. */
     public ?int $userId = null;
 
@@ -122,16 +125,24 @@ class ApplyEnvVars implements ShouldQueue
 
     /**
      * The account lock a deploy holds. A deploy that took it since this was
-     * queued fails this task rather than starting a second `compose up`.
+     * queued fails this task rather than starting a second `compose up`; an
+     * earlier apply is waited for, since this one delivers what is newer.
      */
     private function lockDeploy(User $user): DeployLock
     {
-        try {
-            return DeployLock::acquireFor($user->username, DeployLock::HOLDER_ENV_VARS);
-        } catch (DeployAlreadyRunningException $e) {
-            $this->recordProblem($e->getMessage());
+        $deadline = time() + self::WAIT_FOR_EARLIER_APPLY_SECONDS;
+        while (true) {
+            try {
+                return DeployLock::acquireFor($user->username, DeployLock::HOLDER_ENV_VARS);
+            } catch (DeployAlreadyRunningException $e) {
+                if (DeployLock::heldBy($user->username) !== DeployLock::HOLDER_ENV_VARS || time() >= $deadline) {
+                    $this->recordProblem($e->getMessage());
 
-            throw new RuntimeException($e->getMessage(), 0, $e);
+                    throw new RuntimeException($e->getMessage(), 0, $e);
+                }
+                $this->throwIfCancelled();
+                sleep(1);
+            }
         }
     }
 

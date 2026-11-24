@@ -3,6 +3,7 @@
 namespace App\Lib\Deploy\Telemetry;
 
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Detect\PlaceholderPage;
 use App\Lib\Deploy\Platform\Metadata\AppPackage;
 use App\Lib\Deploy\Platform\Metadata\MetadataRegistry;
 use App\Lib\Deploy\Platform\PlatformCandidates;
@@ -242,8 +243,23 @@ final class TelemetryFields
         return self::safely(function (): array {
             $context = ProjectContext::at($this->projectDir(), $this->repoUrl());
 
-            return array_column(PlatformCandidates::forContext($context), 'id');
+            return array_column(PlatformCandidates::forContext(self::withoutEnginePlaceholder($context)), 'id');
         }, []);
+    }
+
+    /** The tree as the user shipped it: the placeholder a deploy that runs nothing writes is not their index. */
+    private static function withoutEnginePlaceholder(ProjectContext $context): ProjectContext
+    {
+        $files = array_filter(
+            $context->files,
+            static fn (string $name): bool => ! in_array($name, ['index.html', 'index.htm'], true)
+                || ! PlaceholderPage::isOneOf($context->path($name)),
+            ARRAY_FILTER_USE_KEY,
+        );
+
+        return count($files) === count($context->files)
+            ? $context
+            : ProjectContext::make($context->projectDir, $files, $context->sourceUrl);
     }
 
     /**

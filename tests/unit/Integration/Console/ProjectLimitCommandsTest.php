@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Console;
 
+use App\Lib\Host\HostCpus;
 use App\Lib\Host\HostMemory;
 use App\Lib\Host\HostMemoryProbe;
 use App\Lib\Limits\ResourceLimit;
@@ -29,6 +30,13 @@ class ProjectLimitCommandsTest extends TestCase
     {
         parent::setUp();
         $this->bootInMemoryDatabase();
+        HostCpus::fake(4);
+    }
+
+    protected function tearDown(): void
+    {
+        HostCpus::fake(null);
+        parent::tearDown();
     }
 
     public function test_set_requires_a_project_or_all(): void
@@ -125,6 +133,22 @@ class ProjectLimitCommandsTest extends TestCase
         $this->assertSame(-1, $user->getBandwidthLimit());
         $this->assertSame(-1, $user->getDiskSpaceLimit());
         $this->assertSame(-1.0, $user->getCpuLimit());
+    }
+
+    public function test_set_refuses_more_cpus_than_the_server_has_and_stores_nothing(): void
+    {
+        $this->makeUser('alice', ['cpu_limit' => 1.5]);
+
+        $this->assertSame(1, Artisan::call('project:limit:set', [
+            '--project' => 'alice',
+            '--cpu-limit' => '99',
+            '--force' => true,
+        ]));
+        $this->assertStringContainsString(
+            'The CPU limit must be -1 for unlimited, or at most 4, the CPUs this server has.',
+            Artisan::output()
+        );
+        $this->assertSame(1.5, User::findByUsername('alice')->getCpuLimit());
     }
 
     public function test_set_refuses_a_negative_other_than_minus_one(): void
@@ -377,7 +401,7 @@ class ProjectLimitCommandsTest extends TestCase
         $this->artisan('project:limit:set --project=dock --cpu-limit=-1 --force')
             ->expectsOutputToContain(
                 'dock: The CPU limit is saved, but the running account keeps its current one until its container is '
-                    . "next recreated: the root broker refused it (there is no action 'docker.limitCpu')."
+                    ."next recreated: the root broker refused it (there is no action 'docker.limitCpu')."
             )
             ->doesntExpectOutputToContain('CPU limit applied')
             ->doesntExpectOutputToContain('Changes will take effect after rebuild')
@@ -388,7 +412,8 @@ class ProjectLimitCommandsTest extends TestCase
 
     private function bindRuntime(User $user, Dind $runtime): void
     {
-        $project = new class (new System(), $user, $runtime) extends ProjectAggregate {
+        $project = new class(new System, $user, $runtime) extends ProjectAggregate
+        {
             public function __construct(System $system, User $model, private Runtime $fake)
             {
                 parent::__construct($system, $model);
@@ -399,10 +424,9 @@ class ProjectLimitCommandsTest extends TestCase
                 return $this->fake;
             }
         };
-        $this->app->instance(System::class, new class ($project) extends System {
-            public function __construct(private ProjectAggregate $project)
-            {
-            }
+        $this->app->instance(System::class, new class($project) extends System
+        {
+            public function __construct(private ProjectAggregate $project) {}
 
             public function project(User $model): ProjectAggregate
             {

@@ -15,6 +15,7 @@ STREAMING = {
     'test.cat': Action((), lambda: ['cat']),
     'test.exit': Action((Param(values.integer),), lambda code: ['sh', '-c', f'echo out; echo err >&2; exit {code}']),
     'test.killed': Action((), lambda: ['sh', '-c', 'kill -TERM $$']),
+    'test.broken': Action((), lambda: {}['no such key']),
     'test.sleep': Action(
         (Param(values.path),), lambda pidfile: ['sh', '-c', 'echo $$ > "$0.new" && mv "$0.new" "$0" && exec sleep 600', pidfile],
     ),
@@ -73,6 +74,15 @@ class StreamingTest(support.Serving):
         self.assertEqual(entry['exit'], 0)
         self.assertIn('seconds', entry)
         self.assertNotIn('password', self.audit_lines()[-1])
+
+    def test_an_action_that_raises_is_answered_and_audited_with_an_exit_and_the_error(self):
+        result = self.pa_root('test.broken')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"'no such key'", result.stderr)
+        entry = self.audited()
+        self.assertEqual((entry['action'], entry['exit']), ('test.broken', 1))
+        self.assertEqual(entry['error'], "KeyError: 'no such key'")
+        self.assertTrue(self.broker_alive())
 
     def wait_for_pid(self, pidfile):
         deadline = time.monotonic() + support.SECONDS

@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use App\Http\Requests\Concerns\LowercasesInput;
 use App\Http\Requests\Concerns\ReportsProblems;
 use App\Models\User;
+use App\Rules\AccountCpuLimit;
 use App\Rules\AccountMemoryLimit;
 use App\Rules\DomainName;
 use App\Rules\FreeMainDomain;
@@ -47,7 +48,7 @@ class UserUpdateRequest extends FormRequest
             'email' => 'nullable|email',
             'disk_space_limit' => ['nullable', 'integer', new UnlimitedOrAtLeastZero],
             'memory_limit' => ['sometimes', 'integer', new AccountMemoryLimit(container: $this->updatesContainerProject())],
-            'cpu_limit' => ['nullable', 'numeric', new UnlimitedOrAtLeastZero],
+            'cpu_limit' => ['nullable', 'numeric', new UnlimitedOrAtLeastZero, new AccountCpuLimit],
             'device_read_bps' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'device_write_bps' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'bandwidth_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],

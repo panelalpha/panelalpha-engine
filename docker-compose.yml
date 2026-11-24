@@ -100,6 +100,12 @@ services:
     command: bash /entrypoint.sh
     mem_limit: ${MEM_LIMIT_ROOT_BROKER:-4G}
     memswap_limit: ${MEMSWAP_LIMIT_ROOT_BROKER:-0}
+    # The audit stream, one line per request: capped so it cannot fill the disk the broker must keep working on.
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: "10"
   mail:
     profiles: ["mail", "full"]
     build:

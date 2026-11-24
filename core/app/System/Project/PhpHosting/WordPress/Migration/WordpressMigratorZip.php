@@ -87,7 +87,7 @@ class WordpressMigratorZip
         try {
             self::writeToken($installZip, $token);
             $package = tempnam(sys_get_temp_dir(), 'wp-migrator-package-');
-            if ($package === false || ! copy($installZip, $package)) {
+            if ($package === false || ! @copy($installZip, $package)) {
                 throw new RuntimeException('Could not write the migrator plugin package');
             }
 
@@ -132,7 +132,7 @@ class WordpressMigratorZip
         $url = $releaseUrl ?? (string) config('services.wordpress_migrator.release_url');
 
         $tmpDir = sys_get_temp_dir().'/wp-migrator-'.bin2hex(random_bytes(8));
-        if (! mkdir($tmpDir, 0700, true) && ! is_dir($tmpDir)) {
+        if (! @mkdir($tmpDir, 0700, true) && ! is_dir($tmpDir)) {
             throw new RuntimeException('Could not create temporary directory for migrator zip');
         }
 
@@ -217,12 +217,12 @@ class WordpressMigratorZip
 
         $ownWorkDir = $workDir === null;
         $workDir ??= sys_get_temp_dir().'/wp-migrator-repack-'.bin2hex(random_bytes(8));
-        if ($ownWorkDir && ! mkdir($workDir, 0700, true) && ! is_dir($workDir)) {
+        if ($ownWorkDir && ! @mkdir($workDir, 0700, true) && ! is_dir($workDir)) {
             throw new RuntimeException('Could not create temporary directory for migrator repack');
         }
 
         $extractDir = $workDir.'/extracted';
-        if (! mkdir($extractDir, 0700, true) && ! is_dir($extractDir)) {
+        if (! @mkdir($extractDir, 0700, true) && ! is_dir($extractDir)) {
             self::abandonRepack($workDir, $ownWorkDir, 'Could not create extract directory for migrator archive');
         }
 
@@ -322,7 +322,7 @@ class WordpressMigratorZip
         $relative = self::safeRelativeEntry($name);
         $target = $rootPrefix.str_replace('/', DIRECTORY_SEPARATOR, $relative);
         if ($relative === '' || str_ends_with($name, '/') || str_ends_with($name, '\\')) {
-            if (! is_dir($target) && ! mkdir($target, 0700, true) && ! is_dir($target)) {
+            if (! is_dir($target) && ! @mkdir($target, 0700, true) && ! is_dir($target)) {
                 throw new RuntimeException('Could not create directory from migrator archive');
             }
 
@@ -336,15 +336,15 @@ class WordpressMigratorZip
     private static function writeEntry(ZipArchive $zip, int $i, string $target, string $rootPrefix): void
     {
         $parent = dirname($target);
-        if (! is_dir($parent) && ! mkdir($parent, 0700, true) && ! is_dir($parent)) {
+        if (! is_dir($parent) && ! @mkdir($parent, 0700, true) && ! is_dir($parent)) {
             throw new RuntimeException('Could not create directory from migrator archive');
         }
 
-        $contents = $zip->getFromIndex($i);
+        $contents = @$zip->getFromIndex($i);
         if ($contents === false) {
             throw new RuntimeException('Could not read migrator archive entry');
         }
-        if (file_put_contents($target, $contents) === false) {
+        if (@file_put_contents($target, $contents) === false) {
             throw new RuntimeException('Could not write migrator archive entry');
         }
 
@@ -384,7 +384,7 @@ class WordpressMigratorZip
             return $extractDir;
         }
 
-        $entries = scandir($extractDir);
+        $entries = @scandir($extractDir);
         if ($entries === false) {
             throw new RuntimeException('Could not list extracted migrator archive');
         }

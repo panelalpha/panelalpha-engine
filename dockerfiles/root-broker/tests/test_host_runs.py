@@ -224,6 +224,11 @@ class CreateTest(HostRunsTest):
             },
         })
 
+    def test_a_finished_run_is_removed_with_its_anonymous_volumes(self):
+        result = self.ask('build-cache.buildKit', *self.build_kit())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(('DELETE', f'/containers/{CONTAINER_ID}?force=1&v=1'), self.asked)
+
     def test_railpack_prepares_its_plan_in_the_checkout(self):
         image = 'ghcr.io/panelalpha/engine-user-dind:v2.2.0'
         result = self.ask('build-cache.railpackPrepare', 'panelalpha-build', '4g', '4096', image,

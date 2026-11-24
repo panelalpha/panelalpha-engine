@@ -5,6 +5,7 @@ namespace App\Console\Commands\Users;
 use App\Console\Commands\Concerns\ConfirmsChanges;
 use App\Console\Commands\Concerns\ProjectOptions;
 use App\Console\Commands\Concerns\SelectsProjects;
+use App\Lib\Host\HostCpus;
 use App\Lib\Host\ProjectMemory;
 use App\Lib\Limits\LimitSelection;
 use App\Lib\Limits\ResourceLimit;
@@ -72,6 +73,15 @@ class SetLimits extends Command
 
                 return 1;
             }
+        }
+
+        $cpuProblem = $selection->has('cpu_limit')
+            ? HostCpus::problem((float) $selection->all()['cpu_limit'], HostCpus::count())
+            : null;
+        if ($cpuProblem !== null) {
+            $this->error($cpuProblem);
+
+            return 1;
         }
 
         $projects = $this->selectedProjects();

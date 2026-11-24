@@ -50,8 +50,9 @@ TENANT_NETWORK_NAME="pash-tenants"
 BUILD_NETWORK_NAME="panelalpha-build"
 REGISTRY_MIRROR_URL="http://127.0.0.1:5001"
 # Images the engine builds, caches or pulls for itself, beside the ones its
-# compose files name. Anything else on the host is left alone.
-ENGINE_IMAGE_PATTERN='^(ghcr\.io/panelalpha/|panelalpha/|127\.0\.0\.1:5000/panelalpha/|moby/buildkit:|ghcr\.io/regclient/regctl:|certbot/certbot:)'
+# compose files name: every copy tagged for its own registry on 127.0.0.1:5000,
+# and Railpack's, which only its deploys run. Anything else on the host is left alone.
+ENGINE_IMAGE_PATTERN='^(ghcr\.io/panelalpha/|panelalpha/|127\.0\.0\.1:5000/|moby/buildkit:|ghcr\.io/regclient/regctl:|certbot/certbot:|ghcr\.io/railwayapp/railpack-)'
 ENGINE_IMAGES=()
 
 DEBUG_MODE=0

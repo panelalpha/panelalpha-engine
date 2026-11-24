@@ -43,6 +43,11 @@ def fail(conn, fields, code, message, **why):
         pass
 
 
+def interrupted_exit(e):
+    """SystemExit's own code when it carries one, as the forked request process exits with it."""
+    return e.code if isinstance(e, SystemExit) and isinstance(e.code, int) else 1
+
+
 class Broker:
     program = 'pa-root'
     via = None
@@ -71,6 +76,11 @@ class Broker:
             fail(conn, audited.fields, protocol.EXIT_PROTOCOL, f'{self.program}: {e}\n', refused=str(e))
         except OSError as e:
             fail(conn, audited.fields, 1, f'{self.program}: {e.strerror or e}\n', error=str(e))
+        except Exception as e:
+            fail(conn, audited.fields, 1, f'{self.program}: {e}\n', error=f'{type(e).__name__}: {e}')
+        except BaseException as e:
+            audited.fields.update(exit=interrupted_exit(e), error=f'interrupted: {type(e).__name__}')
+            raise
         finally:
             audited.finish()
 

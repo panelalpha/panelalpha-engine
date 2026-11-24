@@ -15,7 +15,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../scripts" && pwd)"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-sed -n '/^installer_error_message() {/,/^}$/p' "${SCRIPT_DIR}/installer.sh" >"${WORK_DIR}/funcs.sh"
+for fn in installer_error_message installer_signal_name; do
+    sed -n "/^${fn}() {/,/^}\$/p" "${SCRIPT_DIR}/installer.sh" >>"${WORK_DIR}/funcs.sh"
+done
 sed -n '/^repo_label() {/,/^finish_installation() {/p' "${SCRIPT_DIR}/installer.sh" \
     | head -n -1 >>"${WORK_DIR}/funcs.sh"
 # shellcheck source=/dev/null
@@ -49,6 +51,14 @@ INSTALLER_ERROR=''
 expect 'error falls back to last_command' \
     'command failed (exit 101): [ "$NO_DISK_SPACE_CHECK" = 0 ]' \
     "$(installer_error_message 101)"
+last_command='echo_info "Installing composer dependencies"'
+current_command='install_composer_dependencies'
+expect 'error names the command that failed, not the one before it' \
+    'command failed (exit 1): install_composer_dependencies' \
+    "$(installer_error_message 1)"
+expect 'error names the signal behind exit 129' \
+    'command failed (exit 129, hangup: the session running the installer closed): install_composer_dependencies' \
+    "$(installer_error_message 129)"
 last_command=''
 current_command=''
 expect 'error generic fallback' 'installer failed with exit_code=7' \

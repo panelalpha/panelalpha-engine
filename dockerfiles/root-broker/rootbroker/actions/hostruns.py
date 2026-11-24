@@ -152,9 +152,10 @@ class HostRun:
             raise RefusedRun(daemon_error(status, answer))
 
     def remove(self, container):
-        """The `--rm` the daemon does not do: a container left behind is a container a cancelled build keeps running."""
+        """The `--rm` the daemon does not do, anonymous volumes and all: a container left behind is a container a cancelled
+        build keeps running, and BuildKit's state volume is gigabytes no prune reclaims."""
         try:
-            self.daemon.containers.delete(container, 'force=1')
+            self.daemon.containers.delete(container, 'force=1&v=1')
         except (Failed, Unavailable, OSError, http.client.HTTPException):
             pass
 
