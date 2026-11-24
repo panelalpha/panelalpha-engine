@@ -827,6 +827,9 @@ class DeployFailureExplainer
                     .'|Package \\S+ was not found in the pkg-config search path'
                     .'|Could not find \\S+ using pkg-config'
                     .'|Dependency \\S+ not found \\(tried pkg-config\\)'
+                    // The compiler's own sentence, which pkg-config never gets to print when a
+                    // setup.py includes the header directly (PyAudio: `portaudio.h`).
+                    .'|fatal error: [^:\\n]+\\.h: No such file or directory'
                     .'|make sure the \\S+ (?:and \\S+ )?development packages are installed)/i',
                 static fn (): string => 'A dependency has to be compiled and needs development headers that the build '
                         .'image does not carry (pkg-config, or a library it queries). The full '

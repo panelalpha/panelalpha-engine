@@ -1825,6 +1825,27 @@ OUT;
     }
 
     /**
+     * `dimensionalOS/dimos`, from Monitoring: PyAudio's setup.py includes PortAudio's header
+     * directly, so pkg-config never speaks and the compiler's sentence is all there is.
+     */
+    public function test_a_source_build_missing_a_header_the_compiler_names_is_a_headers_problem(): void
+    {
+        $output = <<<'OUT'
+running build_ext
+building 'pyaudio._portaudio' extension
+gcc -fno-strict-overflow -Wsign-compare -DNDEBUG -g -O3 -Wall -fPIC -I/usr/local/include -I/usr/include -c src/pyaudio/device_api.c -o build/temp.linux-x86_64-cpython-312/src/pyaudio/device_api.o
+src/pyaudio/device_api.c:9:10: fatal error: portaudio.h: No such file or directory
+    9 | #include "portaudio.h"
+      |          ^~~~~~~~~~~~~
+compilation terminated.
+error: Command '['gcc', ...]' returned non-zero exit status 1.
+[end of output]
+OUT;
+
+        $this->assertSame('native-library-headers-missing', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
+    /**
      * PowerDNS-Admin: the deploy ran on the stock `python:3.12-slim` — no
      * pkg-config there — because the project's package set did not fit the
      * image budget, and mysqlclient's setup.py reports every pkg-config probe
