@@ -275,6 +275,23 @@ class SourceRecipeTest extends TestCase
         }
     }
 
+    /** A recipe is an app config, so the schema its editor line names is the app-config one, not the manifest one. */
+    public function test_every_shipped_recipe_names_the_app_config_schema(): void
+    {
+        $sources = dirname(__DIR__, 5) . '/core/resources/sources';
+        $wrong = [];
+        foreach (glob($sources . '/*/*/*/panelalpha.yaml') ?: [] as $file) {
+            if (preg_match('/^# yaml-language-server: \$schema=(\S+)/m', (string) file_get_contents($file), $m) !== 1) {
+                continue;
+            }
+            if (realpath(dirname($file) . '/' . $m[1]) !== realpath($sources . '/_schema.json')) {
+                $wrong[] = substr($file, strlen($sources) + 1) . ' -> ' . $m[1];
+            }
+        }
+
+        $this->assertSame([], $wrong);
+    }
+
     /**
      * An app config is a manifest with extra keys, and the schema an editor
      * validates it against has to say so: every manifest property, spelled the

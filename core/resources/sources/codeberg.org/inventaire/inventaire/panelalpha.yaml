@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../../../platforms/_schema.json
+# yaml-language-server: $schema=../../../_schema.json
 description: >-
   Inventaire is a collaborative books/resources mapper (Node.js/tsx server on
   :3016 that also serves its bundled client). Its data lives in CouchDB and it

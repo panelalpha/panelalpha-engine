@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../../../platforms/_schema.json
+# yaml-language-server: $schema=../../../_schema.json
 description: >-
   Endurain is a self-hosted fitness activity tracker: a FastAPI (uvicorn) backend
   that also serves its built Vue frontend on :8080, with PostgreSQL for data and

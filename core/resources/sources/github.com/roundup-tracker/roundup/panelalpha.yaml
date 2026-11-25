@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../../../platforms/_schema.json
+# yaml-language-server: $schema=../../../_schema.json
 description: >-
   Roundup is a Python issue tracker served over WSGI. It has no web installer
   and no first-visitor-wins page: a tracker is created on the command line with

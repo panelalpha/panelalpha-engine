@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../../../platforms/_schema.json
+# yaml-language-server: $schema=../../../_schema.json
 description: >-
   PieFed is a Flask link aggregator for the fediverse (a Lemmy/Mbin
   alternative): gunicorn on :5000, PostgreSQL for data, Redis for cache and the
