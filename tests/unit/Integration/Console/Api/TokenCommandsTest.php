@@ -9,7 +9,7 @@ use Illuminate\Support\Carbon;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
-/** api:token:create and :delete, and mcp:token:list, :revoke and :delete, on the root admin's tokens. */
+/** api:token:create, :list and :delete, and mcp:token:list, :revoke and :delete, on the root admin's tokens. */
 class TokenCommandsTest extends TestCase
 {
     use InMemoryDatabase;
@@ -98,6 +98,23 @@ class TokenCommandsTest extends TestCase
             ->assertExitCode(0);
 
         $this->assertSame(0, Admin::rootAccount()->tokens()->count());
+    }
+
+    public function test_api_list_shows_when_a_token_was_revoked(): void
+    {
+        $this->token('live-key', false);
+        $revoked = $this->token('rotated-key', false);
+        $revoked->forceFill(['revoked_at' => Carbon::now()])->save();
+
+        $this->artisan('api:token:list')
+            ->expectsTable(
+                ['ID', 'Name', 'Last Used', 'Revoked At', 'Created'],
+                [
+                    [1, 'live-key', 'never', '-', '2026-03-01 12:00:00'],
+                    [2, 'rotated-key', 'never', '2026-03-01 12:00:00', '2026-03-01 12:00:00'],
+                ]
+            )
+            ->assertExitCode(0);
     }
 
     public function test_mcp_list_shows_only_tokens_that_may_speak_mcp(): void

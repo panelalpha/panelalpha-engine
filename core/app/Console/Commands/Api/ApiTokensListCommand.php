@@ -4,6 +4,7 @@ namespace App\Console\Commands\Api;
 
 use App\Models\Admin;
 use Illuminate\Console\Command;
+use Laravel\Sanctum\PersonalAccessToken;
 
 class ApiTokensListCommand extends Command
 {
@@ -16,10 +17,21 @@ class ApiTokensListCommand extends Command
 
     public function handle(): int
     {
-        $root = Admin::rootAccount();
-        $tokens = $root->tokens()->get(['id', 'name', 'last_used_at', 'created_at'])->toArray();
+        $tokens = Admin::rootAccount()
+            ->tokens()
+            ->orderBy('id')
+            ->get(['id', 'name', 'last_used_at', 'revoked_at', 'created_at'])
+            ->map(fn (PersonalAccessToken $t) => [
+                'id' => $t->id,
+                'name' => $t->name,
+                'last_used_at' => $t->last_used_at ?? 'never',
+                'revoked_at' => $t->revoked_at ?? '-',
+                'created_at' => $t->created_at,
+            ])
+            ->toArray();
+
         $this->table(
-            ['ID', 'Name', 'Last Used', 'Created'],
+            ['ID', 'Name', 'Last Used', 'Revoked At', 'Created'],
             $tokens
         );
 
