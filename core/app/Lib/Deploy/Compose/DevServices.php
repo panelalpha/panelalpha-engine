@@ -67,6 +67,11 @@ final class DevServices
 
     private const DEV_COMMAND_PATTERN = '/\b(vite|webpack-dev-server|storybook)\s+(dev|serve)\b/';
 
+    /** A package script or a framework CLI that starts the project's own development server. */
+    private const PROJECT_DEV_SERVER_PATTERN = '/\b(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|develop)'
+        .'|(?:astro|vite|next|nuxt|nuxi|gatsby|vitepress|remix)\s+(?:dev|develop)'
+        .'|docusaurus\s+start|hugo\s+server|jekyll\s+serve|ng\s+serve|webpack\s+serve|webpack-dev-server)\b/';
+
     /**
      * @param  array<string, mixed>  $service
      */
@@ -79,6 +84,19 @@ final class DevServices
         $command = ComposeCommand::asString($service['command'] ?? null);
 
         return $command !== '' && preg_match(self::DEV_COMMAND_PATTERN, $command) === 1;
+    }
+
+    /**
+     * The part of the service's command that starts the project's own development server, or null: what a
+     * workstation runs against its working tree, not what serves the site.
+     *
+     * @param  array<string, mixed>  $service
+     */
+    public static function projectDevServerCommand(array $service): ?string
+    {
+        $command = ComposeCommand::asString($service['entrypoint'] ?? null).' '.ComposeCommand::asString($service['command'] ?? null);
+
+        return preg_match(self::PROJECT_DEV_SERVER_PATTERN, $command, $match) === 1 ? $match[0] : null;
     }
 
     /** Any path segment of the image repository names a tool: `ghcr.io/buggregator/server`. */

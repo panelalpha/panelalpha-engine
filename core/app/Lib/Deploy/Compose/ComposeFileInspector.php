@@ -252,7 +252,23 @@ class ComposeFileInspector
             return 'service `'.$name.'` mounts '.$where;
         }
 
-        return null;
+        return self::devServerReason($name, $service);
+    }
+
+    /**
+     * An image-only service running the project's dev server on the checkout it mounts (astro-paper's `pnpm run dev`
+     * on `./:/app`): a laptop's live preview, which the site's own host blocks by name.
+     *
+     * @param  array<string, mixed>  $service
+     */
+    private static function devServerReason(string $name, array $service): ?string
+    {
+        $devServer = DevServices::projectDevServerCommand($service);
+        if ($devServer === null || ! self::mountsWholeProjectRoot($service)) {
+            return null;
+        }
+
+        return 'service `'.$name.'` runs `'.$devServer.'` on the project root it mounts';
     }
 
     /**
