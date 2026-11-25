@@ -60,7 +60,11 @@ docker() {
                 printf '"%s":{"image":"%s","build":{"context":"%s","dockerfile":"%s"}}\n' "$s" "$(image_of "$s")" "$SRC/dockerfiles" "$f"
             done <<<"$SERVICES" | paste -sd, | sed 's/^/{"name":"shared-hosting","services":{"sites-dns-plain":{"image":"x"},/; s/$/}}/'
             ;;
-        *" pull "*) [ -f "$TMP/registry/$image" ] && cp "$TMP/registry/$image" "$TMP/local/$image"; true ;;
+        *" pull "*)
+            [ -f "$TMP/local/$image" ] && [[ " ${args[*]} " != *" --policy always "* ]] && return 0
+            [ -f "$TMP/registry/$image" ] && cp "$TMP/registry/$image" "$TMP/local/$image"
+            true
+            ;;
         *" build "*)
             grep -qx "$service" "$TMP/unbuildable" && return 1
             printf '%s' "${args[*]}" | sed -n 's/.* --build-arg PANELALPHA_SOURCES=\([^ ]*\) .*/\1/p' >"$TMP/local/$image"
@@ -119,7 +123,7 @@ old_tag() { printf '%s' "$3" >"$TMP/old/$(image_of "$1"):$2"; }
 label() { cat "$TMP/local/$(image_of "$1")" 2>/dev/null; }
 tags() { grep -o '^tag .*' "$TMP/calls" | tr '\n' ' ' | sed 's/ $//'; }
 builds() { grep -o ' build .*' "$TMP/calls" | sed 's/ --build-arg [^ ]*//; s/^ build //' | tr '\n' ' ' | sed 's/ $//'; }
-pulls() { grep -o ' pull .*' "$TMP/calls" | sed 's/^ pull --quiet --ignore-pull-failures //' | tr '\n' ' ' | sed 's/ $//'; }
+pulls() { grep -o ' pull .*' "$TMP/calls" | sed -E 's/^ pull (--policy [a-z]+ |--[a-z-]+ )*//' | tr '\n' ' ' | sed 's/ $//'; }
 
 check "the images hash differently" "yes" \
     "$([ -n "$CORE" ] && [ "$CORE" != "$BROKER" ] && [ "$MAIL" != "$CORE" ] && [ "$DB" != "$MAIL" ] && echo yes)"
@@ -143,6 +147,14 @@ all_published
 out=$(prepare_engine_images)
 check "published images from these sources are pulled even when the host has them, to take a rebuild" \
     "0|core sites-db mail root-broker|" "$?|$(pulls)|$(builds)"
+
+host
+all_published
+local_image core 'a local build of the same tag'
+local_image root-broker "$BROKER"; local_image mail "$MAIL"; local_image sites-db "$DB"
+out=$(prepare_engine_images)
+check "a local copy of the tag from other sources is pulled over, as the services only pull what is missing" \
+    "0||$CORE" "$?|$(builds)|$(label core)"
 
 host
 all_local

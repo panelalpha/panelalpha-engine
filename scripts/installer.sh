@@ -1890,14 +1890,15 @@ engine_retag_built_from() { # <image> <sources hash>
     [ -n "$other" ] && docker tag "$other" "$1"
 }
 
-# A published image built from these sources is pulled, so a rebuild of them reaches the host; one built from other
-# sources is never pulled; then the host's image counts only when built from these sources, else it is built here.
+# A published image built from these sources is pulled, over a local copy of that tag too, so a rebuild of them reaches the
+# host; one built from other sources is never pulled; then the host's image counts only when built from these sources, else
+# it is built here.
 ensure_engine_image() { # <service> <image> <sources> <compose command...>
     local service="$1" image="$2" sources="$3" published
     shift 3
     published=$(engine_published_sources "$image")
     if [ "$published" = "$sources" ] || { [ -z "$published" ] && ! engine_image_built_from "$image" "$sources"; }; then
-        "$@" pull --quiet --ignore-pull-failures "$service" >/dev/null 2>&1 || true
+        "$@" pull --policy always --quiet --ignore-pull-failures "$service" >/dev/null 2>&1 || true
     fi
     engine_image_built_from "$image" "$sources" && return 0
     engine_retag_built_from "$image" "$sources" && return 0
