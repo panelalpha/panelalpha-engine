@@ -8,6 +8,7 @@ use App\Lib\Deploy\CacheManager\BuildCacheBuilder;
 use App\Lib\Deploy\CacheManager\BuildCacheProducer;
 use App\Lib\Deploy\CacheManager\BuildCacheRefused;
 use App\Lib\Deploy\DeployLog\StepWatchdog;
+use App\Lib\Deploy\Dind\AccountImage;
 use App\Models\OperatorImage;
 use App\System;
 use App\System\Filesystem;
@@ -244,6 +245,20 @@ class BuildCacheProducerBuildsTest extends TestCase
         $this->assertSame('clone', $git[0][3]);
         $this->assertSame(['symbolic-ref', '--short', 'HEAD'], array_slice($git[1], 3));
         $this->assertSame('files.removeTree', Root::askedAction(end($host->calls)));
+    }
+
+    public function test_a_railpack_repository_is_prepared_in_the_image_every_account_runs(): void
+    {
+        $host = new ProducerHost;
+        $producer = $this->producer($host);
+
+        $ref = (new \ReflectionMethod($producer, 'railpack'))->invoke($producer, self::REPOSITORY, 'main', $this->work);
+
+        $this->assertSame((string) BuildCache::ref(self::REPOSITORY, 'main', BuildCache::RAILPACK), $ref);
+        $prepare = array_values(array_filter($host->calls, static fn (array $argv): bool => Root::askedAction($argv) === 'build-cache.railpackPrepare'));
+        $this->assertCount(1, $prepare);
+        $this->assertContains(AccountImage::REF, Root::askedValues($prepare[0]));
+        $this->assertContains('scripts.publishBuildCache', $host->actions());
     }
 
     public function test_make_wires_the_configured_build_network(): void

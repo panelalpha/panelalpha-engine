@@ -9,6 +9,7 @@ use App\Lib\Deploy\Compose\ComposeInclude;
 use App\Lib\Deploy\Compose\ComposeYaml;
 use App\Lib\Deploy\Compose\NestedCompose;
 use App\Lib\Deploy\DetectProjectStrategy;
+use App\Lib\Deploy\Dind\AccountImage;
 use App\Lib\Deploy\Dind\BuildNetwork;
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Platform\Dockerfile\BuildContextIgnore;
@@ -158,13 +159,9 @@ final class BuildCacheProducer
 
     private function railpack(string $repository, ?string $branch, string $work): ?string
     {
-        $image = $this->accountImage();
-        if ($image === null) {
-            throw new BuildCacheRefused('The account image that carries railpack could not be read from the account template.');
-        }
         $this->system->exec(['mkdir', '-p', '--', $work.'/plan'], [], 30);
         try {
-            $this->system->exec($this->builder->railpackPrepareArgv($image, $work.'/src', $work.'/plan'), [], 900);
+            $this->system->exec($this->builder->railpackPrepareArgv(AccountImage::REF, $work.'/src', $work.'/plan'), [], 900);
         } catch (\Exception $e) {
             throw new BuildCacheRefused('railpack prepare found no way to build this repository: '.self::lastLines($e->getMessage()));
         }
@@ -368,19 +365,6 @@ final class BuildCacheProducer
         @unlink($temporary);
 
         return false;
-    }
-
-    /** The image the account template runs, which carries the railpack binary. */
-    private function accountImage(): ?string
-    {
-        $dir = rtrim($this->system->projectFilesTemplateDirPath('dind'), '/');
-        foreach ([$dir.'/project/docker-compose.yml.blade.php', $dir.'/docker-compose.yml.blade.php'] as $template) {
-            if (is_file($template) && preg_match('/^\s*image:\s*(\S+)\s*$/m', (string) file_get_contents($template), $m) === 1) {
-                return $m[1];
-            }
-        }
-
-        return null;
     }
 
     private function say(string $line): void
