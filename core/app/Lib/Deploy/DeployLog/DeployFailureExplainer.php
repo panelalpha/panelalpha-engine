@@ -6,6 +6,7 @@ use App\Lib\Deploy\CacheManager\BuiltImage;
 use App\Lib\Deploy\Dind\RegistryAuth;
 use App\Lib\Findings\Finding;
 use App\Lib\Findings\FindingException;
+use App\Support\DockerHubLogin;
 use App\System\Privileged;
 use App\System\Project\Dind\SysboxDaemons;
 
@@ -36,6 +37,8 @@ class DeployFailureExplainer
     private const REGISTRY_ERROR = '/(?:manifest unknown|manifest for \S+ not found|pull access denied'
         .'|failed to resolve source metadata|failed to do request|failed to fetch anonymous token'
         .'|failed to resolve reference (?:"([^"\n]+)"|(\S+)))/i';
+
+    private const MIRROR_SERVER_ERROR = '#unexpected status from (?:HEAD|GET) request to https?://(panelalpha-(?:registry|ghcr)-proxy)(?::\d+)?/\S*:\s*(5\d\d(?: [A-Za-z][A-Za-z ]*[A-Za-z])?)#i';
 
     private const REGISTRY_REFUSAL = '/unauthorized|authentication required|authorization failed'
         .'|no basic auth credentials|denied: requested access|\b40[13]\b/i';
@@ -259,7 +262,7 @@ class DeployFailureExplainer
     /**
      * The most telling cause among the registry errors in $output, with the image it names.
      *
-     * @return array{0: string, 1: string}|null
+     * @return array{0: string, 1: string, 2: string}|null
      */
     private static function baseImageCause(string $output): ?array
     {
@@ -273,14 +276,14 @@ class DeployFailureExplainer
                 continue;
             }
             $cause = self::registryErrorCause($line);
-            if (($found[$cause] ?? '') === '') {
-                $found[$cause] = (string) preg_replace('#^docker\.io/(?:library/)?#', '', $ref);
+            if (($found[$cause][0] ?? '') === '') {
+                $found[$cause] = [(string) preg_replace('#^docker\.io/(?:library/)?#', '', $ref), $line];
             }
         }
 
-        foreach (['missing', 'missing-or-private', 'private', 'unreachable', 'unknown'] as $cause) {
+        foreach (['missing', 'missing-or-private', 'private', 'mirror-failed', 'unreachable', 'unknown'] as $cause) {
             if (array_key_exists($cause, $found)) {
-                return [$cause, $found[$cause]];
+                return [$cause, ...$found[$cause]];
             }
         }
 
@@ -327,6 +330,7 @@ class DeployFailureExplainer
     private static function registryErrorCause(string $line): string
     {
         return match (true) {
+            preg_match(self::MIRROR_SERVER_ERROR, $line) === 1 => 'mirror-failed',
             preg_match('/:\s*not found\b|manifest unknown|manifest for \S+ not found|name unknown/i', $line) === 1 => 'missing',
             preg_match('/repository does not exist or may require/i', $line) === 1 => 'missing-or-private',
             preg_match('/unauthorized|denied|authentication required|\b40[13]\b/i', $line) === 1 => 'private',
@@ -336,8 +340,8 @@ class DeployFailureExplainer
         };
     }
 
-    /** The sentence for one kind of base-image failure, naming $ref when the daemon did. */
-    private static function baseImageMessage(string $cause, ?string $ref): string
+    /** The sentence for one kind of base-image failure, naming $ref when the daemon did; $line is the error that said so. */
+    private static function baseImageMessage(string $cause, ?string $ref, string $line = ''): string
     {
         $image = $ref === '' ? 'A base image this project asks for' : "The base image {$ref}";
 
@@ -351,11 +355,32 @@ class DeployFailureExplainer
                 .'image cannot be pulled from here.',
             'private' => "{$image} could not be downloaded: its registry refused access, so it is private or needs "
                 .'credentials this server does not have.',
+            'mirror-failed' => self::mirrorFailure($image, $line),
             'unreachable' => "{$image} could not be downloaded: its registry could not be reached from this server. "
                 .'A registry that only exists on the project\'s own network or CI cannot be used here.',
             default => "{$image} could not be downloaded — it may not exist, may be private, or its registry may be "
                 .'unreachable from here.',
         };
+    }
+
+    /**
+     * BuildKit reports a Docker Hub mirror's error only once the direct fetch it falls back to has failed too, and the
+     * anonymous Docker Hub limit counts both against the same server address.
+     */
+    private static function mirrorFailure(string $image, string $line): string
+    {
+        preg_match(self::MIRROR_SERVER_ERROR, $line, $m);
+        [$mirror, $status] = [$m[1] ?? 'registry mirror', $m[2] ?? '5xx'];
+        $sentence = "{$image} could not be downloaded: this server's registry mirror {$mirror} answered \"{$status}\". "
+            .'This is a fault on the server, not in the project, and says nothing about whether the image exists.';
+
+        if (strcasecmp($mirror, DockerHubLogin::CONTAINER) !== 0) {
+            return $sentence." Deploy again later; if it repeats, the server administrator should read `docker logs {$mirror}`.";
+        }
+
+        return $sentence.' Fetching it from Docker Hub directly failed as well, most often because Docker Hub refused both '
+            .'on its rate limit for anonymous downloads. Deploy again later; if it repeats, the server administrator can '
+            .'raise the limit by giving the mirror a Docker Hub login, and should read `docker logs '.DockerHubLogin::CONTAINER.'`.';
     }
 
     /**
