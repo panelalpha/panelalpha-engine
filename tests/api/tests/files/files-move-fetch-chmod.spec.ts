@@ -1,6 +1,10 @@
 import { expect, test } from '@/fixtures/test-options';
 import { CleanupSteps } from '@/helpers/cleanup-step';
-import { getDomainBasePath, removeFileIfPresent } from '@/helpers/file-path-helpers';
+import {
+  fetchCouldNotDownload,
+  getDomainBasePath,
+  removeFileIfPresent,
+} from '@/helpers/file-path-helpers';
 import { uniqueId } from '@/helpers/random';
 import { expectStatus } from '@/helpers/expect-status';
 import { testNetwork } from '@/helpers/test-network';
@@ -162,13 +166,13 @@ test.describe('move contents, fetch and chmod', () => {
       attempts.push(
         await api.fetchFileRaw(user.username, { url, path: dir, filename: 'redirected.txt' })
       );
-      if (attempts[attempts.length - 1].status !== 400) {
+      if (!fetchCouldNotDownload(attempts[attempts.length - 1])) {
         break;
       }
     }
     const redirected = attempts[attempts.length - 1];
     test.skip(
-      redirected.status === 400,
+      fetchCouldNotDownload(redirected),
       'The engine could not download from any public redirector this case knows.'
     );
 

@@ -36,3 +36,9 @@ export async function removeFileIfPresent(
     await api.removeFile(username, path, recursive);
   }
 }
+
+/** files/fetch's answer when the engine got nothing from the URL: 422 `download_failed`. */
+export function fetchCouldNotDownload(response: { status: number; body: unknown }): boolean {
+  const problems = (response.body as { problems?: { code?: string }[] } | null)?.problems;
+  return response.status === 422 && problems?.[0]?.code === 'download_failed';
+}
