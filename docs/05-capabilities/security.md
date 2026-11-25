@@ -210,10 +210,11 @@ An update brings a shipped rule file up to date when the server's copy is exactl
 
 You can read the mode, switch rulesets on and off, write your own rules, and read the audit log. If the assistant cannot, those tools have been turned off: [Decide what the assistant may do](../04-connecting-your-ai/your-assistant.md#decide-what-the-assistant-may-do).
 
-**When a legitimate request gets blocked**, that is a false positive and it is a tuning problem, not a broken deploy. The audit log names the specific rule that fired. Turn off that rule, not the whole firewall. Ask the assistant to find it:
+**When a legitimate request gets blocked**, that is a false positive and it is a tuning problem, not a broken deploy. The OWASP set scores a request: each rule that matches adds to the score, and rule 949110 ("Inbound Anomaly Score Exceeded") is the one that denies it once the score is too high, or 959100 for a response. The audit log entry lists 949110 together with the rules that added to the score. Exclude those rules, for the path or the parameter that triggered them where you can, not the whole firewall. Never turn off 949110, 959100 or the 980xxx reporting rules: with 949110 off, the OWASP set blocks no request on any site. Ask the assistant to find them:
 
 ```text
-Read the ModSecurity audit log and tell me which rule blocked this request.
+Read the ModSecurity audit log and tell me which rules added to the score
+that blocked this request.
 ```
 
 The assistant reads the 10 newest entries unless you ask for more, up to 500 at a time.
@@ -335,7 +336,7 @@ A legitimate form submission was blocked. Read the ModSecurity audit log and
 tell me which rule fired.
 ```
 
-Mode: read. Tools: `modsec_audit_log_list`, `modsec_audit_log_tail`, `modsec_audit_log_download`. Check: the answer names one rule id and suggests turning off that rule, not ModSecurity as a whole. A large log is read in pieces with `offset`, and an older rotated (compressed) log can be read too.
+Mode: read. Tools: `modsec_audit_log_list`, `modsec_audit_log_tail`, `modsec_audit_log_download`. Check: the answer names the rules that added to the anomaly score, not only 949110, and suggests excluding those for the affected path or parameter, never 949110 itself or ModSecurity as a whole. A large log is read in pieces with `offset`, and an older rotated (compressed) log can be read too.
 
 **Check that the engine's files and firewall scripts are in order**
 
