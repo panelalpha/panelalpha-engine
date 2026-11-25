@@ -66,6 +66,15 @@ class LighthouseRunnerTest extends TestCase
         $this->assertTrue($this->lockIsFree(false));
     }
 
+    public function test_no_run_leaves_its_lock_file_behind(): void
+    {
+        (new LighthouseRunner($this->system((string) json_encode(['ok' => true]))))->report('https://a.test/', true, LighthouseTarget::resolverRules(null, null));
+        $this->assertFailure('service "lighthouse" is not running', $this->system(null, 'service "lighthouse" is not running'));
+
+        $this->assertFileDoesNotExist($this->lockPath(true));
+        $this->assertFileDoesNotExist($this->lockPath(false));
+    }
+
     public function test_no_report_is_report_file_not_found_and_nothing_is_removed(): void
     {
         $system = $this->system(null);
@@ -106,12 +115,17 @@ class LighthouseRunnerTest extends TestCase
 
     private function lockIsFree(bool $desktop): bool
     {
-        return self::freeLock(substr($this->reportPath($desktop), 0, -strlen('.json')) . '.lock');
+        return self::freeLock($this->lockPath($desktop));
+    }
+
+    private function lockPath(bool $desktop): string
+    {
+        return substr($this->reportPath($desktop), 0, -strlen('.json')) . '.lock';
     }
 
     public static function freeLock(string $path): bool
     {
-        $probe = @fopen($path, 'c');
+        $probe = @fopen($path, 'r');
         if ($probe === false) {
             return true;
         }

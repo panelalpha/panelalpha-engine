@@ -32,27 +32,57 @@ final class LighthouseRunner
     }
 
     /**
-     * Nowhere to put the lock is not a reason to refuse the audit.
+     * Nowhere to put the lock is not a reason to refuse the audit. The lock file is removed by its holder, so no audit
+     * leaves one behind.
      *
      * @param  callable(): array<array-key, mixed>  $audit
      * @return array<array-key, mixed>
      */
     private function oneAtATime(string $lockPath, callable $audit): array
     {
-        $lock = @fopen($lockPath, 'c');
-        if ($lock === false) {
+        $lock = self::acquire($lockPath);
+        if ($lock === null) {
             Log::warning("Lighthouse report lock {$lockPath} unavailable; auditing without it.");
 
             return $audit();
         }
         try {
-            flock($lock, LOCK_EX);
-
             return $audit();
         } finally {
+            @unlink($lockPath);
             flock($lock, LOCK_UN);
             fclose($lock);
         }
+    }
+
+    /**
+     * A lock taken on a file its holder has since removed guards nothing, so it is taken again on the file at the path.
+     *
+     * @return resource|null
+     */
+    private static function acquire(string $lockPath)
+    {
+        while (true) {
+            $lock = @fopen($lockPath, 'c');
+            if ($lock === false) {
+                return null;
+            }
+            flock($lock, LOCK_EX);
+            if (self::stillAt($lock, $lockPath)) {
+                return $lock;
+            }
+            fclose($lock);
+        }
+    }
+
+    /** @param  resource  $lock */
+    private static function stillAt($lock, string $lockPath): bool
+    {
+        clearstatcache(true, $lockPath);
+        $atPath = @stat($lockPath);
+        $held = fstat($lock);
+
+        return $atPath !== false && $held !== false && $atPath['ino'] === $held['ino'] && $atPath['dev'] === $held['dev'];
     }
 
     /** @param  list<string>  $args */
