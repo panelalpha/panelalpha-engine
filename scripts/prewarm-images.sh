@@ -50,9 +50,11 @@ if [[ "$FOREGROUND" -eq 1 ]]; then
     exit "${PIPESTATUS[0]}"
 fi
 
+# Every descriptor past stderr is closed in the child: one the caller holds (the
+# installer lock, its log tee) would otherwise stay held until the warm ends.
 nohup bash -c \
-    'exec 200>&- 2>/dev/null || true
+    'for fd in /proc/self/fd/*; do n=${fd##*/}; [[ $n -gt 2 ]] && eval "exec $n>&-" 2>/dev/null; done
      docker compose -f "$1" exec -T core php artisan system:image:prewarm "${@:2}"' \
-    _ "$COMPOSE_FILE" "${args[@]+"${args[@]}"}" >"$log_file" 2>&1 &
+    _ "$COMPOSE_FILE" "${args[@]+"${args[@]}"}" </dev/null >"$log_file" 2>&1 &
 
 echo "[INFO] Prewarming base images in the background, log: $LOG_DIR/latest"
