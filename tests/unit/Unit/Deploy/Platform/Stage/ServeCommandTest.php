@@ -95,6 +95,33 @@ class ServeCommandTest extends TestCase
         $this->assertSame("exec sh -c 'echo exec me'", end($lines));
     }
 
+    public function test_an_escaped_quote_beside_an_operator_in_a_path_keeps_exec(): void
+    {
+        $run = '/opt/venv/bin/python ' . escapeshellarg("it's;a&b|c/manage.py") . ' runserver ' . TestNetwork::ANY . ':8000';
+
+        $lines = $this->lines(['id' => 'serve', 'run' => $run]);
+
+        $this->assertSame('exec ' . $run, end($lines));
+    }
+
+    public function test_an_escaped_quote_in_a_workdir_keeps_exec(): void
+    {
+        $lines = $this->lines([
+            'id' => 'serve',
+            'run' => 'gunicorn app:app',
+            'workdir' => "it's;here",
+        ]);
+
+        $this->assertStringStartsWith('exec ', $lines[1]);
+    }
+
+    public function test_an_escaped_operator_outside_quotes_is_not_a_chain(): void
+    {
+        $lines = $this->lines(['id' => 'serve', 'run' => 'python it\\;s.py']);
+
+        $this->assertSame('exec python it\\;s.py', end($lines));
+    }
+
     public function test_a_workdir_keeps_exec_in_front_of_the_server(): void
     {
         // sh -c, not a subshell: a subshell would leave a shell between init

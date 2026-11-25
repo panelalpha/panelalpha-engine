@@ -74,11 +74,12 @@ final class ServeCommand
     }
 
     /**
-     * The command without its quoted text: the workdir wrapper's `sh -c 'cd … && exec node server.js'` exec belongs
-     * to the inner shell, and the outer `sh` still has to be exec'd.
+     * The command without its quoted or escaped text: the workdir wrapper's `sh -c 'cd … && exec node server.js'` exec
+     * belongs to the inner shell, and the outer `sh` still has to be exec'd. A `\'` between quoted parts, as
+     * escapeshellarg() writes a quote, is text too.
      */
     private static function outerCommand(string $run): string
     {
-        return (string) preg_replace('/\'[^\']*\'|"[^"]*"/', '', $run);
+        return (string) preg_replace('/\\\\.|\'[^\']*\'|"(?:[^"\\\\]|\\\\.)*"/s', '', $run);
     }
 }
