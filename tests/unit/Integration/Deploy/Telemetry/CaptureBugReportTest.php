@@ -193,6 +193,24 @@ class CaptureBugReportTest extends TestCase
         $this->assertSame($result['report'], Telemetry::spool()->pending(25, PHP_INT_MAX)[0]['report']);
     }
 
+    public function test_a_php_hosting_report_has_no_inspection_of_the_container_checkout_it_does_not_have(): void
+    {
+        $this->makeUser('blog', ['template' => 'default']);
+
+        $result = $this->file(['project' => 'blog', 'dry_run' => true]);
+
+        $this->assertArrayNotHasKey('inspect', $result['report']['app'] ?? []);
+    }
+
+    public function test_a_container_report_carries_the_inspection(): void
+    {
+        $this->makeUser('cargo', ['template' => 'dind']);
+
+        $result = $this->file(['project' => 'cargo', 'dry_run' => true]);
+
+        $this->assertIsArray($result['report']['app']['inspect'] ?? null);
+    }
+
     public function test_a_spool_that_cannot_be_written_is_a_failure_naming_its_directory(): void
     {
         $this->useSpool('/proc/pa-no-such-spool/outbox');

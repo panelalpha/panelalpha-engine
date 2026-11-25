@@ -871,7 +871,8 @@ class Telemetry
 
     /**
      * What the next deploy would decide about the application on disk, as `project_inspect` reports it, with the
-     * two sections it adds for an account: what the last deploy froze, and the drift since.
+     * two sections it adds for an account: what the last deploy froze, and the drift since. Null for the classic template,
+     * whose site is not in the container checkout this reads.
      *
      * @return ?array<string, mixed>
      */
@@ -879,7 +880,7 @@ class Telemetry
     {
         return TelemetryFields::safely(function () use ($fields): ?array {
             $user = $fields->user();
-            if ($user === null) {
+            if ($user === null || ! $fields->isDindAccount()) {
                 return null;
             }
 

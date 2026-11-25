@@ -144,7 +144,7 @@ Or from the server:
 pae telemetry:bug-report <project>
 ```
 
-What this does: asks you for a title and a description, then gathers the evidence itself: what it identified your application as, what your site is actually returning and the end of the last deploy log.
+What this does: asks you for a title and a description, then gathers the evidence itself: what it identified your application as, what your site is actually returning and the end of the last deploy log. A project on traditional PHP hosting has no container, so its report says nothing about what the application was identified as or returns. A project with no deploy log, such as PHP hosting without git or a project never deployed, has no log in its report.
 
 What you should see: `Bug report queued.` It is not sent immediately. It goes out with the next delivery, within five minutes.
 
@@ -152,7 +152,7 @@ Two options are worth knowing:
 
 | Option | What it does |
 |---|---|
-| `--dry-run` | Shows exactly what would be sent, and files nothing. **Do this once before your first real report.** |
+| `--dry-run` | Shows exactly what would be sent, and files nothing. **Do this once before your first real report.** Only this command can do it: a report filed through the assistant or the API is sent as soon as it is asked for, and the answer shows what was queued. |
 | `--contact you@example.com` | An address support can reply to. Nothing else in a report identifies anyone. |
 
 **Filing is refused entirely if telemetry is switched off**, because nothing would ever deliver it. Turn it back on with `pae telemetry:enable`, or contact PanelAlpha at [manage.panelalpha.com/contact](https://manage.panelalpha.com/contact).
