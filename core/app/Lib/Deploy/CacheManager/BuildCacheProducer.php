@@ -15,6 +15,7 @@ use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Platform\Dockerfile\BuildContextIgnore;
 use App\Lib\Deploy\Platform\Dockerfile\DockerIgnore;
 use App\Lib\Deploy\Platform\Dockerfile\GitHistoryUse;
+use App\Lib\Deploy\Platform\ManifestException;
 use App\Lib\Deploy\Platform\Strategies;
 use App\Models\OperatorImage;
 use App\System;
@@ -55,14 +56,14 @@ final class BuildCacheProducer
     }
 
     /**
-     * Build and publish every cache a deploy of $repository on $branch (the default branch when null) imports.
-     * The work root is www-data's, so only the containers and their output need root.
+     * Build and publish every cache a deploy of $repository on $branch (the default branch when null) imports, a deploy
+     * that names $recipe as its request does. The work root is www-data's, so only the containers and their output need root.
      *
      * @return list<string> the refs published
      *
      * @throws BuildCacheRefused when the repository can have no shared build cache
      */
-    public function build(string $repository, ?string $branch): array
+    public function build(string $repository, ?string $branch, ?string $recipe = null): array
     {
         if (BuildCache::repositoryPath($repository) === null) {
             throw new BuildCacheRefused('Only a public https clone URL can have a shared build cache.');
@@ -74,7 +75,7 @@ final class BuildCacheProducer
             $this->system->exec($clone, $this->builder->cloneEnv(), 900);
             $branch ??= trim((string) $this->system->exec($this->builder->headBranchArgv($work.'/src'), [], 60)) ?: null;
 
-            return AccountHomeRead::confinedTo($work.'/src', fn (): array => $this->buildAll($repository, $branch, $work));
+            return AccountHomeRead::confinedTo($work.'/src', fn (): array => $this->buildAll($repository, $branch, $work, $recipe));
         } finally {
             $this->removeWork($work);
         }
@@ -107,14 +108,14 @@ final class BuildCacheProducer
     /**
      * @return list<string>
      */
-    private function buildAll(string $repository, ?string $branch, string $work): array
+    private function buildAll(string $repository, ?string $branch, string $work, ?string $recipe = null): array
     {
         $source = $work.'/src';
         if (AppConfig::load(new SystemAppConfigSource($this->system), $source, $repository) !== null) {
             throw new BuildCacheRefused('This repository deploys through an app config (a shipped recipe or its own '
                 .'panelalpha.yaml), which changes what a deploy builds; it has no build cache yet.');
         }
-        $decision = DetectProjectStrategy::detect($source);
+        $decision = self::detect($source, $repository, $recipe);
         $strategy = $decision['strategy'];
 
         if ($strategy === Strategies::RAILPACK) {
@@ -136,7 +137,8 @@ final class BuildCacheProducer
             default => [],
         };
         if ($builds === []) {
-            throw new BuildCacheRefused('Deploys of this repository build nothing a cache can hold (strategy: '.$strategy.').');
+            throw new BuildCacheRefused('Deploys of this repository build nothing a cache can hold (strategy: '.$strategy.').'
+                .($strategy === Strategies::FALLBACK ? ' A deploy builds it with Railpack only when it names the railpack recipe.' : ''));
         }
 
         $published = [];
@@ -152,6 +154,20 @@ final class BuildCacheProducer
         }
 
         return $published;
+    }
+
+    /**
+     * @return array<string, mixed>
+     *
+     * @throws BuildCacheRefused when $recipe names no recipe
+     */
+    private static function detect(string $source, string $repository, ?string $recipe): array
+    {
+        try {
+            return DetectProjectStrategy::detect($source, $repository, $recipe);
+        } catch (ManifestException $e) {
+            throw new BuildCacheRefused($e->getMessage());
+        }
     }
 
     /**

@@ -74,12 +74,12 @@ class BuildCacheProducerBuildsTest extends TestCase
     }
 
     /** @return list<string> */
-    private function buildAll(ProducerHost $host, ?string $branch = 'main'): array
+    private function buildAll(ProducerHost $host, ?string $branch = 'main', ?string $recipe = null): array
     {
         $producer = $this->producer($host);
         $buildAll = new \ReflectionMethod($producer, 'buildAll');
 
-        return AccountHomeRead::confinedTo($this->src, fn (): array => $buildAll->invoke($producer, self::REPOSITORY, $branch, $this->work));
+        return AccountHomeRead::confinedTo($this->src, fn (): array => $buildAll->invoke($producer, self::REPOSITORY, $branch, $this->work, $recipe));
     }
 
     public function test_a_repository_with_a_dockerfile_publishes_one_cache_under_its_branch(): void
@@ -263,6 +263,41 @@ class BuildCacheProducerBuildsTest extends TestCase
         $this->assertCount(1, $prepare);
         $this->assertContains(AccountImage::REF, Root::askedValues($prepare[0]));
         $this->assertContains('scripts.publishBuildCache', $host->actions());
+    }
+
+    public function test_a_repository_deployed_with_the_railpack_recipe_gets_its_railpack_cache(): void
+    {
+        $this->clone(['package.json' => '{"name":"chat","scripts":{"start":"node server.js"}}', 'server.js' => '']);
+        $host = new ProducerHost;
+
+        $refs = $this->buildAll($host, 'main', 'railpack');
+
+        $this->assertSame([(string) BuildCache::ref(self::REPOSITORY, 'main', BuildCache::RAILPACK)], $refs);
+        $this->assertContains('build-cache.railpackPrepare', $host->actions());
+    }
+
+    public function test_a_repository_left_to_the_placeholder_says_railpack_is_a_recipe_a_deploy_names(): void
+    {
+        $this->clone(['README.md' => "# chat\n"]);
+
+        $this->expectException(BuildCacheRefused::class);
+        $this->expectExceptionMessage('strategy: fallback). A deploy builds it with Railpack only when it names the railpack recipe.');
+
+        $this->buildAll(new ProducerHost);
+    }
+
+    public function test_a_recipe_that_does_not_exist_is_refused_before_anything_runs(): void
+    {
+        $this->clone(['Dockerfile' => "FROM alpine\n"]);
+        $host = new ProducerHost;
+
+        try {
+            $this->buildAll($host, 'main', 'no-such-recipe');
+            $this->fail('an unknown recipe should refuse the cache');
+        } catch (BuildCacheRefused $e) {
+            $this->assertStringContainsString('no-such-recipe', $e->getMessage());
+        }
+        $this->assertSame([], $host->actions());
     }
 
     public function test_make_wires_the_configured_build_network(): void
