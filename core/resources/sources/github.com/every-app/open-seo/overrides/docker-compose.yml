@@ -27,9 +27,19 @@ services:
     volumes:
       # Local D1 (SQLite) and KV state.
       - open_seo_data:/app/.wrangler
+    # The image's own probe, with room for the vite build every start runs
+    # first. Its HEALTHCHECK allows 300 s plus three 30 s retries of a 10 s
+    # probe; a first start took 330 s on an idle 8-CPU host, so a slower one
+    # went unhealthy mid-build ("Health check exceeded timeout (10s)").
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:'+(process.env.PORT||3001)+'/api/health').then(function(r){process.exit(r.ok?0:1)}).catch(function(){process.exit(1)})\""]
+      interval: 15s
+      timeout: 30s
+      retries: 20
+      start_period: 900s
 
   # The container runs the vite build at every start (~4 min, ~2.5 GB peak);
-  # hold the deploy until the image's own health check answers.
+  # hold the deploy until its health check answers.
   ready:
     image: docker.io/library/alpine:3
     entrypoint: ["/bin/sh", "-c", "exit 0"]
