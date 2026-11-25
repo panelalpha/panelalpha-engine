@@ -699,7 +699,27 @@ final class NodeRuntime implements Runtime
             }
         }
 
-        return [$raw, $source, $major];
+        return self::heldToPackageManager($context, $package, [$raw, $source, $major]);
+    }
+
+    /**
+     * Lowered to the newest major an old pnpm runs on, unless the project declared a Node that rules it out.
+     *
+     * @param  array<string, mixed>  $package
+     * @param  array{0: string, 1: string, 2: ?string}  $selected
+     * @return array{0: string, 1: string, 2: ?string}
+     */
+    private static function heldToPackageManager(ProjectContext $context, array $package, array $selected): array
+    {
+        [$raw, , $major] = $selected;
+        $ceiling = PnpmNodeCeiling::for($context, $package);
+        if ($ceiling === null || (int) ($major ?? self::defaultMajor()) <= (int) $ceiling[0]
+            || ($raw !== '' && ! self::alternativeAllows($raw, (int) $ceiling[0]))
+        ) {
+            return $selected;
+        }
+
+        return [$ceiling[0], $ceiling[1], self::resolveMajor($ceiling[0])];
     }
 
     /**
