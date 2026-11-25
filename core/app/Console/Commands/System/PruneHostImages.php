@@ -3,6 +3,7 @@
 namespace App\Console\Commands\System;
 
 use App\Lib\Deploy\CacheManager\CacheRegistry;
+use App\Lib\Deploy\CacheManager\CacheRegistryLock;
 use App\Lib\Deploy\CacheManager\HostImageRetention;
 use App\Lib\Deploy\CacheManager\HostPrewarmPlan;
 use App\Lib\Deploy\CacheManager\ImageCatalog;
@@ -404,37 +405,19 @@ class PruneHostImages extends Command
 
     /**
      * Holds {@see DindImageStore::PUSH_LOCK} exclusive, as a garbage-collect deletes an unfinished upload's
-     * layers. A host that never frees it within five minutes is left alone.
+     * layers. A host that never frees it within {@see CacheRegistryLock::WAIT_SECONDS} is left alone.
      */
     private function withPushLock(callable $fn): void
     {
-        $path = DindImageStore::pushLock();
-        if (! file_exists($path)) {
-            @touch($path);
-        }
-        $lock = @fopen($path, 'r');
-        $deadline = time() + 300;
-        while ($lock !== false && ! flock($lock, LOCK_EX | LOCK_NB)) {
-            if (time() >= $deadline) {
-                fclose($lock);
-                $lock = false;
-                break;
+        $locked = CacheRegistryLock::exclusive(function () use ($fn): void {
+            try {
+                $fn();
+            } catch (\Exception $e) {
+                $this->report('warning', 'Cache registry garbage-collect failed: '.trim($e->getMessage()));
             }
-            sleep(1);
-        }
-        if ($lock === false) {
-            $this->report('warning', "Could not lock {$path}; leaving the cache registry as it is.");
-
-            return;
-        }
-
-        try {
-            $fn();
-        } catch (\Exception $e) {
-            $this->report('warning', 'Cache registry garbage-collect failed: '.trim($e->getMessage()));
-        } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
+        });
+        if (! $locked) {
+            $this->report('warning', 'Could not lock '.DindImageStore::pushLock().'; leaving the cache registry as it is.');
         }
     }
 
