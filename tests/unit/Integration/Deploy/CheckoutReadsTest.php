@@ -23,6 +23,7 @@ class CheckoutReadsTest extends TestCase
         'DeployLog/DeployLock.php',
         'DeployLog/DeployLogReader.php',
         'DeployLog/DeployStatus.php',
+        'DeployLog/LogStorage.php',
         'DeployLog/ProcessIdentity.php',
         'DeployLog/StepWatchdog.php',
         'Dind/DindHostBuilder.php',
