@@ -3,9 +3,11 @@
 namespace Tests\Support;
 
 use App\Models\Domain as DomainModel;
+use App\Models\Setting;
 use App\Models\User;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\After;
 
 /**
  * A throwaway sqlite database with the real schema.
@@ -28,6 +30,13 @@ trait InMemoryDatabase
         DB::setDefaultConnection('sqlite');
 
         Artisan::call('migrate', ['--force' => true]);
+    }
+
+    /** Settings read from the throwaway database are cached in a static and would answer the next test's reads. */
+    #[After]
+    protected function forgetSettingsReadFromInMemoryDatabase(): void
+    {
+        Setting::flushCache();
     }
 
     /**
