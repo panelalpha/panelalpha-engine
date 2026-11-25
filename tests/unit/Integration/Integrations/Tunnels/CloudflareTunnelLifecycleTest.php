@@ -88,7 +88,7 @@ class CloudflareTunnelLifecycleTest extends TestCase
 
         $result = Cloudflare::ensureTunnel($user);
 
-        $this->assertSame(['tunnel_id' => 'tun-1', 'tunnel_token' => 'tok-1', 'account_id' => 'acc-9'], $result);
+        $this->assertSame(['tunnel_id' => 'tun-1', 'tunnel_token' => 'tok-1', 'account_id' => 'acc-9', 'created' => false], $result);
         $stored = User::query()->findOrFail($user->id);
         $this->assertSame('acc-9', $stored->getCloudflareAccountId());
         $this->assertSame('tun-1', $stored->getCloudflareTunnelId());
@@ -107,10 +107,61 @@ class CloudflareTunnelLifecycleTest extends TestCase
 
         $result = Cloudflare::ensureTunnel($this->user(self::CREDENTIALS));
 
-        $this->assertSame(['tunnel_id' => 'tun-2', 'tunnel_token' => 'tok-2', 'account_id' => 'acc'], $result);
+        $this->assertSame(['tunnel_id' => 'tun-2', 'tunnel_token' => 'tok-2', 'account_id' => 'acc', 'created' => true], $result);
         Http::assertSent(fn (Request $request): bool => $request->method() === 'POST'
             && $request['name'] === 'panelalpha-shop'
             && $request['config_src'] === 'cloudflare');
+    }
+
+    public function test_a_tunnel_made_for_a_hostname_whose_dns_record_is_refused_is_withdrawn(): void
+    {
+        $this->answers = [
+            'GET /zones' => [['id' => 'zone-id', 'name' => 'example.test']],
+            'GET /accounts/acc/cfd_tunnel' => [],
+            'POST /accounts/acc/cfd_tunnel' => ['id' => 'tun-new', 'token' => 'tok-new'],
+            'DELETE /accounts/acc/cfd_tunnel/tun-new' => [],
+            'GET /zones/zone-id/dns_records' => self::refusal(403, 'Authentication error'),
+        ];
+        $this->services->shouldReceive('configure')->once()->with('cloudflared', true, ['TUNNEL_TOKEN' => 'tok-new']);
+        $this->services->shouldReceive('configure')->once()->with('cloudflared', false, []);
+        $this->services->shouldReceive('apply')->twice()->with('cloudflared');
+        $user = $this->user(self::CREDENTIALS);
+        $domain = $this->makeMainDomain($user, 'shop.example.test');
+
+        try {
+            Cloudflare::createHostname($user, $domain, self::HOSTNAME);
+            $this->fail('a refused DNS record must fail the attach');
+        } catch (\Throwable $e) {
+            $this->assertStringContainsString('Zone · DNS · Edit', $e->getMessage());
+        }
+
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'DELETE'
+            && str_ends_with($request->url(), '/accounts/acc/cfd_tunnel/tun-new'));
+        $stored = User::query()->findOrFail($user->id);
+        $this->assertNull($stored->getCloudflareTunnelId());
+        $this->assertNull($stored->getCloudflareTunnelToken());
+        $this->assertSame('cf-token-not-real', $stored->getCloudflareApiToken());
+        $this->assertSame(0, Tunnel::query()->count());
+    }
+
+    public function test_a_tunnel_the_project_already_had_stays_when_a_dns_record_is_refused(): void
+    {
+        $this->answers = [
+            'GET /zones' => [['id' => 'zone-id', 'name' => 'example.test']],
+            'GET /zones/zone-id/dns_records' => self::refusal(403, 'Authentication error'),
+        ];
+        $this->services->shouldReceive('configure', 'apply');
+        $user = $this->user(self::CREDENTIALS + self::EXISTING_TUNNEL);
+        $domain = $this->makeMainDomain($user, 'shop.example.test');
+
+        try {
+            Cloudflare::createHostname($user, $domain, self::HOSTNAME);
+            $this->fail('a refused DNS record must fail the attach');
+        } catch (\Throwable) {
+        }
+
+        Http::assertNotSent(fn (Request $request): bool => $request->method() === 'DELETE');
+        $this->assertSame('tun', User::query()->findOrFail($user->id)->getCloudflareTunnelId());
     }
 
     public function test_attaching_a_hostname_records_its_zone_and_record_and_routes_it_to_the_upstream(): void

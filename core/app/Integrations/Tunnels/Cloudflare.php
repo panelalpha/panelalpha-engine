@@ -86,7 +86,7 @@ class Cloudflare
     /**
      * Ensure a remotely-managed tunnel exists and cloudflared is running in DinD.
      *
-     * @return array{tunnel_id: string, tunnel_token: string, account_id: string}
+     * @return array{tunnel_id: string, tunnel_token: string, account_id: string, created: bool}
      */
     public static function ensureTunnel(User $user): array
     {
@@ -108,6 +108,7 @@ class Cloudflare
         $name = self::tunnelName($user->username);
         $tunnelId = $user->getCloudflareTunnelId();
         $tunnelToken = $user->getCloudflareTunnelToken();
+        $created = false;
 
         if ($tunnelId === null || $tunnelToken === null) {
             $existing = $client->findTunnelByName($accountId, $name);
@@ -115,9 +116,10 @@ class Cloudflare
                 $tunnelId = $existing['id'];
                 $tunnelToken = $existing['token'];
             } else {
-                $created = $client->createTunnel($accountId, $name);
-                $tunnelId = $created['id'];
-                $tunnelToken = $created['token'];
+                $new = $client->createTunnel($accountId, $name);
+                $tunnelId = $new['id'];
+                $tunnelToken = $new['token'];
+                $created = true;
             }
             $user->setDetails([
                 'cloudflare_tunnel_id' => $tunnelId,
@@ -133,6 +135,7 @@ class Cloudflare
             'tunnel_id' => $tunnelId,
             'tunnel_token' => $tunnelToken,
             'account_id' => $accountId,
+            'created' => $created,
         ];
     }
 
@@ -154,9 +157,16 @@ class Cloudflare
         $client = self::clientFor($user);
         $zone = self::zoneFor($client, $hostname);
         $cfTunnel = self::onTunnel(fn (): array => self::ensureTunnel($user));
-        $record = self::onDns(
-            fn (): array => $client->ensureDnsCname($zone['id'], $hostname, $cfTunnel['tunnel_id'])
-        );
+        try {
+            $record = self::onDns(
+                fn (): array => $client->ensureDnsCname($zone['id'], $hostname, $cfTunnel['tunnel_id'])
+            );
+        } catch (\Throwable $refused) {
+            if ($cfTunnel['created']) {
+                self::withdrawNewTunnel($user, $client, $cfTunnel['account_id'], $cfTunnel['tunnel_id']);
+            }
+            throw $refused;
+        }
 
         $tunnel = Tunnel::create([
             'domain_id' => $domain->id,
@@ -172,6 +182,29 @@ class Cloudflare
         self::syncFromProxyRules($user, $domain);
 
         return $tunnel;
+    }
+
+    /**
+     * The tunnel this create made, which no hostname can reach once its DNS record is refused: stopped, deleted from the
+     * account and forgotten by the project, which keeps its API token for the next attempt.
+     */
+    private static function withdrawNewTunnel(User $user, CloudflareApi $client, string $accountId, string $tunnelId): void
+    {
+        try {
+            self::disableConnector($user);
+        } catch (\Throwable $e) {
+            Log::warning("Could not stop cloudflared for {$user->username}: ".$e->getMessage());
+        }
+        try {
+            $client->deleteTunnel($accountId, $tunnelId);
+        } catch (\Throwable $e) {
+            Log::warning("Could not delete the new Cloudflare tunnel of {$user->username}: ".$e->getMessage());
+        }
+
+        $details = $user->getDetails();
+        unset($details['cloudflare_tunnel_id'], $details['cloudflare_tunnel_token']);
+        $user->details = $details;
+        $user->save();
     }
 
     /**
