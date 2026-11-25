@@ -29,7 +29,9 @@ Two more things are removed only when you ask, because both go beyond the engine
 bash /opt/panelalpha/shared-hosting/uninstall.sh --remove-sysbox --purge-images
 ```
 
-The first flag removes the container runtime the engine starts projects with, and with it the containers that run on it, its service user and the `daemon.json` settings only it needs. Containers on any other runtime are left alone. `--purge-images` removes the Docker images of the engine: the ones its stack runs, the base images it builds for projects and the ones it pulls for itself. Without that flag they stay, and the uninstaller lists them so you can remove them yourself.
+The first flag removes the container runtime the engine starts projects with, and with it the containers that run on it, its service user and the `daemon.json` settings only it needs. Containers on any other runtime are left alone. `--purge-images` removes the Docker images of the engine: the ones its stack runs, everything under `ghcr.io/panelalpha/` and `panelalpha/` (which includes the base images it builds for projects), the copies tagged for its own registry `127.0.0.1:5000/`, and the images only the engine runs: `moby/buildkit`, `ghcr.io/regclient/regctl`, `certbot/certbot` and Railpack's `ghcr.io/railwayapp/railpack-*`. Without that flag they stay, and the uninstaller lists them so you can remove them yourself.
+
+The flag keeps the public images that project builds pulled onto the VPS, such as `node`, `golang`, `maven`, `rust`, `oven/bun`, `composer` and `nginx`. Anything else on the VPS can use the same tags, so the uninstaller cannot tell the engine's copy from yours. `docker image ls` shows them and `docker image rm <image>` removes one.
 
 ## What stays on the VPS afterwards
 
@@ -39,7 +41,8 @@ A few things are left behind on purpose:
 - **Docker and the firewall.** Installed by the installer, but other things on the VPS may now depend on them. Remove them yourself if you want the machine completely clean, or pass `--remove-docker` and `--remove-firewall`. The firewall flag turns `ufw` off and drops the engine's fail2ban jail. `--restore-systemd-resolved` puts back the machine's own handling of domain name lookups.
 - **A panel** installed on the same VPS (`app` or `app-lite`). The uninstaller does not touch it and warns that removing the engine breaks a panel that depends on this host.
 - **Project files**, but only if something went wrong partway through. After a clean run they are gone.
-- **Docker images** and other images from elsewhere, unless you pass `--purge-images`. Nothing that was not installed by the engine is removed in any case.
+- **Docker images**: the engine's own unless you pass `--purge-images`, and the public images project builds pulled in any case (see above). Nothing that was not installed by the engine is removed.
+- **Docker volumes nothing uses any more.** The uninstaller lists them and leaves them; `docker volume prune` removes them.
 - **Backups**, if there are any in `/opt/panelalpha/backups`: the engine's own update backups and the projects' backups in the default local store. They are listed when they are there; delete them yourself when you no longer need them. Empty store directories go.
 
 ## Troubleshooting

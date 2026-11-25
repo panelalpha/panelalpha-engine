@@ -90,7 +90,8 @@ Optional flags (off by default):
                                (without it ufw stays on, minus the engine's hooks)
   --restore-systemd-resolved   Restore /etc/resolv.conf and systemd-resolved
   --purge-images               Remove the engine's Docker images (without it they
-                               are listed and left in place)
+                               are listed and left in place); the public images
+                               project builds pulled (node, golang, ...) stay
   -y, --yes                    Skip confirmation prompt
   --debug                      Enable bash trace mode
   --help                       Show this help

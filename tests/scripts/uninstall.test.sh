@@ -244,6 +244,9 @@ ghcr.io/regclient/regctl:v0.11.7
 certbot/certbot:latest
 nginx:alpine
 python:3.13-slim
+node:22-bookworm
+maven:3.9-eclipse-temurin-21
+oven/bun:1
 EOF
 ENGINE_IMAGES=(registry:3.1.1)
 PURGE_IMAGES=1
@@ -253,6 +256,8 @@ check "with --purge-images every image the engine built, cached or pulled goes" 
     "$(sed -n 's/^docker rmi -f //p' "$STUB_DIR/calls" | tr ' ' '\n' | LC_ALL=C sort | paste -sd' ')"
 check "images from elsewhere on the host stay" "no no" \
     "$(grep -q nginx:alpine "$STUB_DIR/calls" && echo yes || echo no) $(grep -q python:3.13-slim "$STUB_DIR/calls" && echo yes || echo no)"
+check "and so do the public images project builds pulled, as uninstall.md says" "0" \
+    "$(grep -cE 'node:22-bookworm|maven:3\.9-eclipse-temurin-21|oven/bun:1' "$STUB_DIR/calls")"
 
 if command -v jq >/dev/null 2>&1; then
     reset
