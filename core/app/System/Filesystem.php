@@ -204,9 +204,8 @@ class Filesystem
     /** Stage $contents in a local temp file and copy it to $target as root; the temp file is removed either way. */
     private function copyContents(string $contents, string $target): void
     {
-        $local = Exchange::file('tmp_');
+        $local = Exchange::fileHolding('tmp_', $contents);
         try {
-            file_put_contents($local, $contents);
             $this->system->exec(Privileged::files()->copy($local, $target));
         } finally {
             @unlink($local);
@@ -458,9 +457,7 @@ class Filesystem
 
     public function filePutContents(string $path, string $contents, ?string $chown = null, ?string $chmod = null): void
     {
-        $tmpFile = Exchange::file('tmp_');
-        file_put_contents($tmpFile, $contents);
-
+        $tmpFile = Exchange::fileHolding('tmp_', $contents);
         try {
             $this->copyFile($tmpFile, $path, $chown, $chmod);
         } finally {

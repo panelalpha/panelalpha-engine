@@ -495,10 +495,12 @@ class Domain implements IssuableDomain
     /** Stages the contents in a temp file the engine can write, then copies it in as root. */
     private function installCertFile(string $contents, string $target): void
     {
-        $tmpFile = Exchange::file('tmp_');
-        file_put_contents($tmpFile, $contents);
-        $this->system()->exec(Privileged::files()->copy($tmpFile, $target));
-        unlink($tmpFile);
+        $tmpFile = Exchange::fileHolding('tmp_', $contents);
+        try {
+            $this->system()->exec(Privileged::files()->copy($tmpFile, $target));
+        } finally {
+            @unlink($tmpFile);
+        }
     }
 
     /**

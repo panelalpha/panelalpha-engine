@@ -131,9 +131,8 @@ class FileManager
     public function putContents(string $path, string $contents): void
     {
         $path = $this->resolvePath($path);
-        $staged = Exchange::file('pa-put-');
+        $staged = Exchange::fileHolding('pa-put-', $contents);
         try {
-            file_put_contents($staged, $contents);
             $this->writeAsUser($staged, $path);
         } finally {
             @unlink($staged);

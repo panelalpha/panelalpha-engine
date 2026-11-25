@@ -38,9 +38,10 @@ class ArchiveDrop
     {
         $folder = $dir.'/'.self::DROP_PREFIX.Str::lower(Str::random(12));
         $copy = Exchange::file('pa-archive-');
-        copy($file, $copy);
-
         try {
+            if (! @copy($file, $copy)) {
+                throw new \RuntimeException('Cannot stage the archive');
+            }
             $archive = new UploadedFile($copy, self::fileName($name), null, null, true);
             ProjectFiles::upload($user, $folder, $archive);
 
