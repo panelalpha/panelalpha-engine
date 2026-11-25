@@ -4,19 +4,24 @@ import { expectStatus } from '@/helpers/expect-status';
 import { testSslCertificateFor } from '@/test-data/factories/ssl-cert.factory';
 import { TEST_SSL_CERT_CN } from '@/test-data/static/test-ssl-cert';
 
-/** A primary-domain switch keeps the certificate installed on the domain it moves away. */
+/**
+ * A primary-domain switch keeps the certificate installed on the domain it moves away. The addon
+ * sits under the test domain, not under the main one: on a public host that is a panelalpha.online
+ * name, which a main domain is never renamed to.
+ */
 test.describe('a primary-domain switch', () => {
   test('keeps the certificate installed on the old main domain', async ({
     api,
     authedRequest,
     domainFactory,
+    settings,
     userFactory,
   }) => {
     test.setTimeout(Timeouts.deploy);
 
     const user = await userFactory.createSimpleUser();
     const main = user.domain;
-    const addon = await domainFactory.createAddonDomain(user.username, main);
+    const addon = await domainFactory.createAddonDomain(user.username, settings.requireDomain());
 
     await test.step('install a custom certificate on the main domain', async () => {
       const { cert, key } = testSslCertificateFor(main);
