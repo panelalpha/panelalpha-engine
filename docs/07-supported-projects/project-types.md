@@ -81,7 +81,7 @@ No known framework, no `start` script, and no server file: the engine does not r
 
 Laravel and other Composer-based PHP need `composer.json` at the top of the repository. The PHP version comes from that file.
 
-Plain PHP needs only its source files. It does not need Composer.
+Plain PHP needs only its source files. It does not need Composer. PHP files in test, fixture, sample and example folders, such as `tests/` or `fixtures/`, do not make a repository a PHP site.
 
 Ready-made PHP apps are covered under [WordPress and ready-made apps](#wordpress-and-ready-made-apps).
 

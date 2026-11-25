@@ -13,6 +13,12 @@ final class PhpSources
     /** Directories that hold someone else's PHP, or a copy of the project's. */
     private const SKIPPED = ['vendor', 'node_modules', 'cache', 'tmp', 'temp', 'backup', 'backups'];
 
+    /** Directories whose PHP is a test's input or a sample, never what the project serves: jekyll's test/source/. */
+    private const NOT_SERVED = [
+        'test', 'tests', '_test', 'spec', 'specs', 'fixture', 'fixtures', '__fixtures__', '__tests__',
+        'features', 'example', 'examples', 'sample', 'samples', 'testdata',
+    ];
+
     /** Root is depth 0: root, its children and their children. */
     private const MAX_DEPTH = 2;
 
@@ -62,14 +68,18 @@ final class PhpSources
                 continue;
             }
 
-            if ($depth < self::MAX_DEPTH
-                && is_dir($path)
-                && ! in_array(strtolower($entry), self::SKIPPED, true)
-            ) {
+            if ($depth < self::MAX_DEPTH && is_dir($path) && self::mayServe($entry)) {
                 $queue[] = [$path, $depth + 1];
             }
         }
 
         return false;
+    }
+
+    private static function mayServe(string $directory): bool
+    {
+        $name = strtolower($directory);
+
+        return ! in_array($name, self::SKIPPED, true) && ! in_array($name, self::NOT_SERVED, true);
     }
 }
