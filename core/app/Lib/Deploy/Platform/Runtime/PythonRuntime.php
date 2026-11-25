@@ -96,7 +96,7 @@ final class PythonRuntime implements Runtime
 
         $toml = $context->contents('pyproject.toml');
         if ($toml === null
-            || preg_match('/requires-python\s*=\s*[\'"]([^\'"]+)[\'"]/', $toml, $matches) !== 1
+            || preg_match('/requires-python\s*=\s*[\'"]([^\'"]+)[\'"]/', self::withoutComments($toml), $matches) !== 1
         ) {
             return new Requirement('python', self::defaultVersion(), '', 'engine default');
         }
@@ -663,9 +663,15 @@ final class PythonRuntime implements Runtime
     /** @param  list<string>  $manifests */
     private static function declares(array $manifests, string $server): bool
     {
-        $text = strtolower(implode("\n", array_filter($manifests, 'is_string')));
+        $text = strtolower(self::withoutComments(implode("\n", array_filter($manifests, 'is_string'))));
 
         return preg_match('/(?<![a-z0-9_.-])'.$server.'(?![a-z0-9_.-])/', $text) === 1;
+    }
+
+    /** A requirements.txt or TOML text without its `#` comments, which start a line or follow whitespace. */
+    private static function withoutComments(string $text): string
+    {
+        return (string) preg_replace('/(?:^|[ \t])#[^\n]*/m', '', $text);
     }
 
     /**

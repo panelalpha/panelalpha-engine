@@ -95,6 +95,16 @@ class WsgiHandoffTest extends TestCase
         $this->assertStringContainsString('app:app', PythonRuntime::startCommand($this->dir, ["gunicorn\n"]));
     }
 
+    /** A server named only in a comment is not declared; one after a comment on its own line is. */
+    public function test_a_commented_out_server_is_not_declared(): void
+    {
+        $this->write('app.py', "app = Flask(__name__)\nif __name__ == '__main__':\n    app.run()\n");
+
+        $this->assertStringContainsString('python app.py', PythonRuntime::startCommand($this->dir, ["flask\n# gunicorn\n"]));
+        $this->assertStringContainsString('python app.py', PythonRuntime::startCommand($this->dir, ["flask  # served by gunicorn in prod\n"]));
+        $this->assertStringContainsString('gunicorn', PythonRuntime::startCommand($this->dir, ["# servers\ngunicorn==21.2.0\n"]));
+    }
+
     /** An ordinary script with no declared server is still just run. */
     public function test_a_plain_entry_point_is_untouched(): void
     {

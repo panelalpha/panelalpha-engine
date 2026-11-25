@@ -51,6 +51,14 @@ class RequiresPythonResolutionTest extends TestCase
         );
     }
 
+    public function test_a_commented_out_constraint_is_not_read(): void
+    {
+        $this->assertSame(
+            ['3.12', '>=3.12', 'pyproject.toml requires-python'],
+            $this->resolve("[project]\nname = \"app\"\n# requires-python = \">=3.8\"\nrequires-python = \">=3.12\"  # was >=3.8\n")
+        );
+    }
+
     public function test_a_constraint_resolves_to_the_oldest_known_version_it_allows(): void
     {
         $this->assertSame(
