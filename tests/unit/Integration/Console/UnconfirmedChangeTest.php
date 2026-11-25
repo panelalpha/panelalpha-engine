@@ -9,6 +9,7 @@ use App\Models\ProxyRule;
 use App\Models\Setting;
 use App\Models\Tunnel;
 use App\Models\User;
+use App\System\Project\SitePasswordProtection;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -66,6 +67,9 @@ class UnconfirmedChangeTest extends TestCase
             'backup container delete' => ['backup:container:delete', ['container' => 'spare']],
             'project backup delete' => ['project:backup:delete', ['project' => 'alice', 'backup' => '1']],
             'project backup restore' => ['project:backup:restore', ['project' => 'alice', 'backup' => '1']],
+            'project backup restore into' => ['project:backup:restore-into', ['project' => 'alice', 'backup' => '1', '--as' => 'copy']],
+            'project site password set' => ['project:set-password', ['--project' => 'alice', '--password' => 'a-site-password']],
+            'project site password unset' => ['project:unset-password', ['--project' => 'carol']],
             'example domain delete' => ['system:example:delete', []],
         ];
     }
@@ -157,6 +161,11 @@ class UnconfirmedChangeTest extends TestCase
         $domain = $this->makeMainDomain($alice, 'alice.test');
         Domain::query()->create(['user_id' => $alice->id, 'domain' => 'shop.test', 'type' => 'addon']);
         $this->makeUser('bob', ['template' => 'dind', User::DETAIL_PROTECTED => User::PROTECTED_ON]);
+        $this->makeUser('carol', [
+            'template' => 'dind',
+            SitePasswordProtection::DETAIL_ENABLED => true,
+            SitePasswordProtection::DETAIL_HASH => password_hash('a-site-password', PASSWORD_BCRYPT),
+        ]);
 
         ProxyRule::query()->create([
             'owner_scope' => 'user',

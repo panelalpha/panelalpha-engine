@@ -2,12 +2,15 @@
 
 namespace App\Console\Commands\Users;
 
+use App\Console\Commands\Concerns\ConfirmsChanges;
 use App\Models\User;
 use App\System\Project\SitePasswordProtection;
 use Illuminate\Console\Command;
 
 class ProjectSetPassword extends Command
 {
+    use ConfirmsChanges;
+
     protected $aliases = ['projects:set-password'];
 
     protected $signature = 'project:set-password
@@ -30,6 +33,10 @@ class ProjectSetPassword extends Command
         if (! $user) {
             $this->error("Project '{$username}' not found.");
 
+            return 1;
+        }
+
+        if ($this->refusedWithoutConfirmation()) {
             return 1;
         }
 

@@ -2,12 +2,15 @@
 
 namespace App\Console\Commands\Users;
 
+use App\Console\Commands\Concerns\ConfirmsChanges;
 use App\Models\User;
 use App\System\Project\SitePasswordProtection;
 use Illuminate\Console\Command;
 
 class ProjectUnsetPassword extends Command
 {
+    use ConfirmsChanges;
+
     protected $aliases = ['projects:unset-password'];
 
     protected $signature = 'project:unset-password
@@ -36,6 +39,10 @@ class ProjectUnsetPassword extends Command
             $this->info("Project '{$user->username}' has no site password set.");
 
             return 0;
+        }
+
+        if ($this->refusedWithoutConfirmation()) {
+            return 1;
         }
 
         if (! $this->option('force')

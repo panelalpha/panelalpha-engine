@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Backup\Project;
 
+use App\Console\Commands\Concerns\ConfirmsChanges;
 use App\Exceptions\ProblemException;
 use App\Lib\Project\NewProjectInput;
 use App\Lib\Project\ProjectRestore;
@@ -13,6 +14,8 @@ use Throwable;
 
 class RestoreIntoCommand extends Command
 {
+    use ConfirmsChanges;
+
     protected $signature = 'project:backup:restore-into
         {project : The project whose backup this is}
         {backup : Backup ID}
@@ -34,6 +37,10 @@ class RestoreIntoCommand extends Command
         $user = $this->sourceProject();
         $record = $user === null ? null : $this->sourceBackup($user);
         if ($user === null || $record === null) {
+            return 1;
+        }
+
+        if ($this->refusedWithoutConfirmation()) {
             return 1;
         }
 
