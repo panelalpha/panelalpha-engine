@@ -29,7 +29,9 @@ check() {
     fi
 }
 
+refuse_folders_at_shipped_files() { :; }
 remove_dropped_engine_files() { :; }
+remove_empty_folders_at_shipped_files() { :; }
 replace_links_shipped_as_files() { :; }
 # installer-root-scripts.test.sh runs it.
 hand_engine_files_to_root() { :; }

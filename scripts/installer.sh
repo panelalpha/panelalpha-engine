@@ -1226,6 +1226,47 @@ place_mounted_engine_files() { # <src> <engine dir>
 # one an operator wrote or changed at that path stays, and so does host state,
 # anything whose folder is reached through a link, and a file a running
 # container mounts.
+# Docker makes an empty folder where a file it bind-mounts is missing, and cp cannot put a file over a folder.
+folders_at_shipped_files() { # <src> <engine dir>
+    local rel
+    [ -d "$1" ] && [ -d "$2" ] || return 0
+    while IFS= read -r -d '' rel; do
+        rel=${rel#./}
+        engine_host_state "$rel" && continue
+        [ -d "$2/$rel" ] && [ ! -L "$2/$rel" ] && printf '%s\0' "$rel"
+    done < <(cd "$1" && find . ! -type d -print0)
+}
+
+# Before anything is changed: a folder there holding more than files earlier releases shipped stops the update.
+refuse_folders_at_shipped_files() { # <src> <engine dir> <dropped list>
+    local rel rec path
+    local -a full=()
+    local -A dropped=()
+    if [ -s "$3" ]; then
+        while IFS= read -r -d '' rec; do
+            path=${rec#* } path=${path#* }
+            dropped[$path]=1
+        done <"$3"
+    fi
+    while IFS= read -r -d '' rel; do
+        while IFS= read -r -d '' path; do
+            path=${path#./}
+            [ -n "${dropped[$rel/$path]+x}" ] && continue
+            full+=("$rel")
+            break
+        done < <(cd "$2/$rel" && find . ! -type d -print0)
+    done < <(folders_at_shipped_files "$1" "$2")
+    [ "${#full[@]}" = 0 ] ||
+        echo_error "This release ships a file where the engine has a folder that is not empty: ${full[*]}. Move it out of ${2} and run the update again; nothing was changed"
+}
+
+remove_empty_folders_at_shipped_files() { # <src> <engine dir>
+    local rel
+    while IFS= read -r -d '' rel; do
+        rmdir -- "${2:?}/$rel" 2>/dev/null && echo "Removed the empty folder $rel, where this release ships a file"
+    done < <(folders_at_shipped_files "$1" "$2")
+}
+
 # cp writes a file through a link at its place, into whatever the link names.
 replace_links_shipped_as_files() { # <src> <engine dir>
     local rel
@@ -1315,6 +1356,7 @@ unzip_panelalpha_engine() {
     # a host, and a .claude/skills folder an older release left cannot take the
     # link this one has. The host's own .claude is host state and stays.
     rm -rf "$INSTALL_DIR/src/.claude"
+    refuse_folders_at_shipped_files "$INSTALL_DIR/src" "$PANELALPHA_DIR/shared-hosting" "$INSTALL_DIR/dropped-files"
     if [ "${ENGINE_OP:-}" = update ]; then
         snapshot_engine_tree "$INSTALL_DIR/src" "$PANELALPHA_DIR/shared-hosting" "$INSTALL_DIR/dropped-files" "$ENGINE_SNAPSHOT_DIR" ||
             echo_error "Could not save the files the update replaces; the engine was not changed"
@@ -1323,6 +1365,7 @@ unzip_panelalpha_engine() {
     # Before the copy: a file that became a folder, or the other way round,
     # would stop cp.
     remove_dropped_engine_files "$INSTALL_DIR/dropped-files" "$PANELALPHA_DIR/shared-hosting"
+    remove_empty_folders_at_shipped_files "$INSTALL_DIR/src" "$PANELALPHA_DIR/shared-hosting"
     replace_links_shipped_as_files "$INSTALL_DIR/src" "$PANELALPHA_DIR/shared-hosting"
     replace_running_updaters "$INSTALL_DIR/src" "$PANELALPHA_DIR/shared-hosting"
     place_mounted_engine_files "$INSTALL_DIR/src" "$PANELALPHA_DIR/shared-hosting"

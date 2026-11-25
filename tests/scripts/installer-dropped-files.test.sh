@@ -15,9 +15,9 @@ trap 'rm -rf "$W"' EXIT
 # installer.sh installs an engine when sourced, so cut out what the update's
 # download and unzip steps run.
 sed -n '/^ENGINE_HOST_STATE=(/,/^)$/p' "$SCRIPT_DIR/installer.sh" >"$W/funcs.sh"
-for fn in download_engine_from_repository engine_host_state list_dropped_engine_files list_shipped_modsecurity_rules \
-    running_bind_sources place_mounted_engine_files remove_dropped_engine_files replace_links_shipped_as_files replace_running_updaters \
-    unzip_panelalpha_engine; do
+for fn in download_engine_from_repository engine_host_state folders_at_shipped_files list_dropped_engine_files list_shipped_modsecurity_rules \
+    running_bind_sources place_mounted_engine_files remove_dropped_engine_files refuse_folders_at_shipped_files remove_empty_folders_at_shipped_files replace_links_shipped_as_files \
+    replace_running_updaters unzip_panelalpha_engine; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -176,6 +176,20 @@ check "nor its .claude: the skills folder an older release left is not replaced 
 out=$(download_engine_from_repository && unzip_panelalpha_engine)
 check "a second update removes nothing" "0|0" "$?|$(grep -c 'Removed' <<<"$out")"
 check "host state still byte for byte" "$before" "$(sums)"
+
+# Docker made an empty folder where a bind-mounted file was missing.
+rm -f "$ROOT/core/app/New.php" && mkdir -p "$ROOT/core/app/New.php"
+out=$(download_engine_from_repository && unzip_panelalpha_engine)
+check "an empty folder where the release ships a file becomes the file" "0|core/app/New.php|1" \
+    "$?|$(cat "$ROOT/core/app/New.php" 2>/dev/null)|$(grep -cxF 'Removed the empty folder core/app/New.php, where this release ships a file' <<<"$out")"
+git -C "$REPO" show side:core/app/Side.php >"$ROOT/core/app/Side.php"
+rm -f "$ROOT/core/app/New.php" && mkdir -p "$ROOT/core/app/New.php" && echo mine >"$ROOT/core/app/New.php/notes.txt"
+out=$(download_engine_from_repository && unzip_panelalpha_engine)
+check "a folder with content there stops the update" "101|1" \
+    "$?|$(grep -cF 'error:This release ships a file where the engine has a folder that is not empty: core/app/New.php.' <<<"$out")"
+check "before anything is removed" "yes|mine" "$(there "$ROOT/core/app/Side.php")|$(cat "$ROOT/core/app/New.php/notes.txt")"
+rm -rf "$ROOT/core/app/New.php" "$ROOT/core/app/Side.php"
+out=$(download_engine_from_repository && unzip_panelalpha_engine)
 
 # The history is read from commits and trees alone: no old file contents, and
 # nothing fetched while reading it.
