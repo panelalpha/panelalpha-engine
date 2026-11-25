@@ -2851,4 +2851,89 @@ OUT;
     {
         $this->assertSame('git-binary-missing', DeployFailureExplainer::match('error: Executable not found in $PATH: "git"')['rule'] ?? null);
     }
+
+    /**
+     * PanelAlpha Monitoring problem group 0065926dc25056e1: `npm ci` for a Nuxt project could not read a tarball from
+     * the mirror the repository's own package-lock.json pins, and the log quoted npm's block with no cause.
+     */
+    public function test_a_dependency_the_mirror_would_not_serve_names_the_registry_the_project_pins(): void
+    {
+        $output = <<<'OUT'
+Host build image: node:22-bookworm-slim
+npm error code ECONNRESET
+npm error syscall read
+npm error errno ECONNRESET
+npm error network request to https://registry.npmmirror.com/@parcel/watcher-wasm/-/watcher-wasm-2.5.6.tgz failed, reason: read ECONNRESET
+npm error network This is a problem related to network connectivity.
+npm error network In most cases you are behind a proxy or have bad network settings.
+npm error A complete log of this run can be found in: /var/cache/pa-js/npm/_logs/2026-11-25T19_52_18_054Z-debug-0.log
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('dependency-download-failed', $match['rule']);
+        $this->assertStringContainsString('The dependency `@parcel/watcher-wasm` from registry.npmmirror.com', $match['message']);
+        $this->assertStringContainsString('(read ECONNRESET)', $match['message']);
+        $this->assertStringContainsString("the project's own lockfile", $match['message']);
+        $this->assertStringContainsString('point the lockfile at a registry the server can reach', $match['message']);
+    }
+
+    /** npm's own registry is nobody's setting, so the sentence must not send the reader to their lockfile. */
+    public function test_a_dropped_connection_to_the_default_registry_is_a_network_failure(): void
+    {
+        $output = "npm error code EAI_AGAIN\n"
+            ."npm error network request to https://registry.npmjs.org/next/-/next-15.0.3.tgz failed, reason: getaddrinfo EAI_AGAIN registry.npmjs.org\n"
+            .'npm error network This is a problem related to network connectivity.';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('dependency-download-failed', $match['rule']);
+        $this->assertStringContainsString('The dependency `next` from registry.npmjs.org', $match['message']);
+        $this->assertStringContainsString('(getaddrinfo EAI_AGAIN registry.npmjs.org)', $match['message']);
+        $this->assertStringContainsString('the server cannot reach that address', $match['message']);
+        $this->assertStringNotContainsString('lockfile', $match['message']);
+    }
+
+    #[DataProvider('packageManagerDownloadFailureProvider')]
+    public function test_each_package_manager_words_a_failed_download_differently(string $output, string $package, string $host): void
+    {
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('dependency-download-failed', $match['rule'] ?? null);
+        $this->assertStringContainsString("The dependency `{$package}` from {$host}", $match['message']);
+    }
+
+    /**
+     * @return array<string, array{string, string, string}>
+     */
+    public static function packageManagerDownloadFailureProvider(): array
+    {
+        return [
+            'pnpm metadata' => [
+                'ERR_PNPM_META_FETCH_FAIL GET https://registry.npmjs.org/vite: request to https://registry.npmjs.org/vite failed, reason: read ECONNRESET',
+                'vite',
+                'registry.npmjs.org',
+            ],
+            'pnpm tarball' => [
+                'ERR_PNPM_FETCH_ECONNRESET GET https://registry.npmjs.org/typescript/-/typescript-5.9.2.tgz: request to https://registry.npmjs.org/typescript/-/typescript-5.9.2.tgz failed, reason: read ECONNRESET',
+                'typescript',
+                'registry.npmjs.org',
+            ],
+            'yarn 1' => [
+                'error An unexpected error occurred: "https://registry.yarnpkg.com/rxjs/-/rxjs-6.5.5.tgz: ESOCKETTIMEDOUT".',
+                'rxjs',
+                'registry.yarnpkg.com',
+            ],
+        ];
+    }
+
+    /** A refusal is not a download that failed: a 404 keeps the rule it already had. */
+    public function test_a_package_the_registry_does_not_have_is_not_a_network_failure(): void
+    {
+        $output = "npm error code E404\n"
+            ."npm error network request to https://registry.npmjs.org/gone/-/gone-1.0.0.tgz failed, reason: 404 Not Found\n"
+            .'npm error A complete log of this run can be found in: /var/cache/pa-js/npm/_logs/x-debug-0.log';
+
+        $this->assertNotSame('dependency-download-failed', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
 }

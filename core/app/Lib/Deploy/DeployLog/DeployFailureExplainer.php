@@ -46,6 +46,16 @@ class DeployFailureExplainer
     private const REGISTRY_REFUSAL = '/unauthorized|authentication required|authorization failed'
         .'|no basic auth credentials|denied: requested access|\b40[13]\b/i';
 
+    /**
+     * A package manager reporting a download that failed on the network: npm 8+ spells it `request to <url> failed,
+     * reason: <code>`, which pnpm repeats, and yarn 1 quotes the address with the code after it. The code in the reason
+     * keeps a refusal (a 404, a 401) out.
+     */
+    private const DEPENDENCY_DOWNLOAD_FAILURE = '/request to \S+ failed, reason: [^\n]*?\b(?:ECONNRESET|EPIPE'
+        .'|ETIMEDOUT|ESOCKETTIMEDOUT|EAI_AGAIN|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|socket hang up)\b'
+        .'|error An unexpected error occurred: "https?:\/\/[^"\n]*:\s*(?:ECONNRESET|ETIMEDOUT|ESOCKETTIMEDOUT'
+        .'|EAI_AGAIN|ECONNREFUSED)\b/i';
+
     /** Go's resolver failing a lookup; `no such host` is an answer, a name that does not exist, and is left out. */
     private const DNS_LOOKUP_FAILURE = '/\blookup ([A-Za-z0-9][A-Za-z0-9.-]*) on (\[[0-9A-Fa-f:]+\]|\d{1,3}(?:\.\d{1,3}){3}):53: (?!no such host)([^\n]+)/';
 
@@ -1476,8 +1486,9 @@ class DeployFailureExplainer
     }
 
     /**
-     * An end-of-life release whose archive dropped its packages, which the generic exit code never named, and node-gyp failing
-     * to fetch the Node headers, ahead of the toolchain rule whose `gyp ERR!` it also prints.
+     * An end-of-life release whose archive dropped its packages, which the generic exit code never named, node-gyp failing
+     * to fetch the Node headers ahead of the toolchain rule whose `gyp ERR!` it also prints, and a JS package manager that
+     * could not download a dependency at all — after the headers rule, which owns the same codes under `gyp ERR!`.
      *
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
      */
@@ -1502,7 +1513,66 @@ class DeployFailureExplainer
                         .'keeps failing, the server cannot reach that address.';
                 },
             ],
+
+            'dependency-download-failed' => [
+                self::DEPENDENCY_DOWNLOAD_FAILURE,
+                static fn (array $m, string $output = ''): string => self::dependencyDownloadFailure($output),
+            ],
         ];
+    }
+
+    /**
+     * A dependency the install could not download. The address is the project's own — a lockfile writes every `resolved`
+     * URL and `.npmrc` may set a registry — so the sentence names it, because a mirror this server cannot reach is the
+     * one thing the project can change.
+     */
+    private static function dependencyDownloadFailure(string $output): string
+    {
+        $url = null;
+        $reason = '';
+        if (preg_match('/request to (https?:\/\/\S+?) failed, reason: ([^\n]*)/i', $output, $m) === 1
+            || preg_match('/error An unexpected error occurred: "(https?:\/\/[^"\n]+?):\s*([A-Z_]+)"/i', $output, $m) === 1) {
+            $url = rawurldecode($m[1]);
+            $reason = trim($m[2], " \t.\"'");
+        }
+
+        $host = $url === null ? '' : (string) parse_url($url, PHP_URL_HOST);
+        $package = $url === null ? null : self::downloadedPackage($url);
+        $what = $package === null ? 'A dependency' : "The dependency {$package}";
+        $from = $host === '' ? '' : " from {$host}";
+        $failed = $reason === '' ? 'could not be downloaded' : "could not be downloaded ({$reason})";
+
+        if ($host === '' || $host === 'registry.npmjs.org') {
+            return "{$what}{$from} {$failed}. This is a network failure during the install, not a statement about the "
+                .'project: deploy again, and if it keeps failing the server cannot reach that address.';
+        }
+
+        return "{$what}{$from} {$failed}. That registry is the one the project's own lockfile (or `.npmrc`) names, "
+            .'not one the engine picked, and the install reads its addresses as written — so a mirror this server cannot '
+            .'reach fails every deploy. Deploy again if the connection dropped once; if it keeps failing, point the '
+            .'lockfile at a registry the server can reach (delete `package-lock.json`, run `npm install`, commit the result).';
+    }
+
+    /**
+     * The package a failed download addressed: a tarball path (`@scope/name/-/name-1.2.3.tgz` is `@scope/name`), or the
+     * metadata path that is the package itself (one segment, or two when scoped); null when the path says neither.
+     */
+    private static function downloadedPackage(string $url): ?string
+    {
+        $path = trim((string) parse_url($url, PHP_URL_PATH), '/');
+        $marker = strpos($path, '/-/');
+        if ($marker !== false) {
+            $path = substr($path, 0, $marker);
+        }
+
+        $segments = array_values(array_filter(explode('/', $path), static fn (string $part): bool => $part !== ''));
+        $package = match (count($segments)) {
+            1 => $segments[0],
+            2 => str_starts_with($segments[0], '@') ? $segments[0].'/'.$segments[1] : null,
+            default => null,
+        };
+
+        return $package === null ? null : "`{$package}`";
     }
 
     /**
