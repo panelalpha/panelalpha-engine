@@ -31,6 +31,13 @@ class ViteOutputDirCallsTest extends TestCase
             'non-literal root' => ["export default { root: someDir(), build: { outDir: 'out' } }", null, null],
             'absolute' => ["export default { build: { outDir: '/srv/out' } }", null, null],
             'root outside a build block only' => ["export default { build: { outDir: 'out', root: 'ignored' } }", null, 'out'],
+            'a commented outDir' => ["export default {\n  build: {\n    // outDir: 'old',\n    outDir: 'out',\n  },\n}", null, 'out'],
+            'a commented build block' => ["export default {\n  /* build: { outDir: 'old' }, */\n  build: { outDir: 'out' },\n}", null, 'out'],
+            'a plugin\'s build block' => ["export default { plugins: [x({ build: { outDir: 'plugin' } })], build: { outDir: 'out' } }", null, 'out'],
+            'a build block under a condition' => ["export default { ...(lib ? { build: { outDir: 'lib' } } : {}) }", null, null],
+            'an outDir under a condition' => ["export default defineConfig(({ mode }) => {\n  if (mode === 'lib') { return { build: { outDir: 'lib' } } }\n  return { build: { outDir: 'site' } }\n})", null, 'site'],
+            'Vitest\'s root' => ["export default { test: { root: 'tests' }, build: { outDir: 'out' } }", null, 'out'],
+            'a commented root' => ["export default {\n  // root: 'src',\n  build: { outDir: 'out' },\n}", null, 'out'],
         ];
     }
 

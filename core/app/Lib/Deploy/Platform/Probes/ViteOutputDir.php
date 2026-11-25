@@ -52,7 +52,8 @@ final class ViteOutputDir
 
     /**
      * The output directory relative to the project, or null when the config does not say so in literals; without an
-     * `outDir` it is $defaultOutDir under `root`, or null when that is not given either.
+     * `outDir` it is $defaultOutDir under `root`, or null when that is not given either. Only the config's own
+     * `build.outDir` and `root` for every build count ({@see JsConfigText}), not a plugin's, Vitest's or a commented one.
      */
     public static function resolve(
         string $config,
@@ -60,10 +61,11 @@ final class ViteOutputDir
         string $configDir = '',
         ?string $defaultOutDir = null
     ): ?string {
-        [$build, $rest] = self::splitBuildBlock($config);
+        $text = JsConfigText::of($config);
         $outDir = null;
-        if (preg_match('/\boutDir\s*:\s*'.self::EXPR.'/', $build, $o) === 1) {
-            $outDir = self::evaluate(trim($o[1]), $config, $configDir);
+        $outDirExpression = $text->ownMatches('/\boutDir\s*:\s*'.self::EXPR.'/', ['build'])[0][1] ?? null;
+        if ($outDirExpression !== null) {
+            $outDir = self::evaluate(trim($outDirExpression), $text->code, $configDir);
             if ($outDir === null) {
                 return null;
             }
@@ -77,31 +79,19 @@ final class ViteOutputDir
         }
 
         [$path, $base] = $outDir;
-        $base ??= self::root($rest, $config, $configDir);
+        $base ??= self::root($text, $configDir);
 
         return $base === null ? null : self::normalize(self::join($base, $path));
     }
 
-    /**
-     * The config's `build` block, and the config without it or Vitest's `test` block, where a `root` is not Vite's.
-     *
-     * @return array{0: string, 1: string}
-     */
-    private static function splitBuildBlock(string $config): array
+    /** The project-relative `root` the config itself sets: '' when it sets none, null when it is not a literal. */
+    private static function root(JsConfigText $text, string $configDir): ?string
     {
-        $build = ConfigBlock::of($config, 'build');
-        $rest = str_replace([$build, ConfigBlock::of($config, 'test')], '', $config);
-
-        return [$build, $rest];
-    }
-
-    /** The project-relative `root`: '' when the config sets none, null when it is not a literal. */
-    private static function root(string $rest, string $config, string $configDir): ?string
-    {
-        if (preg_match('/\broot\s*:\s*'.self::EXPR.'/', $rest, $r) !== 1) {
+        $expression = $text->ownMatches('/\broot\s*:\s*'.self::EXPR.'/')[0][1] ?? null;
+        if ($expression === null) {
             return '';
         }
-        $root = self::evaluate(trim($r[1]), $config, $configDir);
+        $root = self::evaluate(trim($expression), $text->code, $configDir);
 
         return $root === null ? null : self::join($root[1] ?? '', $root[0]);
     }
