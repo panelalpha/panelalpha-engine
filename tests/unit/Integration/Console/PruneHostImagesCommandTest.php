@@ -228,6 +228,45 @@ class PruneHostImagesCommandTest extends TestCase
         $this->assertNull(PruneHostImages::lastCompleted());
     }
 
+    public function test_a_deferral_is_remembered_from_the_first_one(): void
+    {
+        PruneHostImages::recordCompleted(time() - 30 * 3600);
+        $this->deployLog('carol', '20260924-000000-eeeeee', 'Cloning repository', 60, latest: true);
+        $lock = $this->deployInFlight('carol');
+        PruneHostImages::recordDeferred(time() - 3600);
+
+        try {
+            Artisan::call('system:image:prune', ['--due-after' => '20h']);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+
+        $this->assertEqualsWithDelta(time() - 3600, PruneHostImages::deferredSince(), 5);
+        $this->assertEqualsWithDelta(time() - 30 * 3600, PruneHostImages::lastCompleted(), 5);
+        $this->assertSame([], $this->removed());
+    }
+
+    public function test_after_a_day_of_deferrals_it_runs_alongside_the_deploy_and_keeps_what_it_names(): void
+    {
+        $this->deployLog('carol', '20260924-000000-eeeeee', 'Host build image: ' . $this->plain . '-x0123abcd', 60, latest: true);
+        $lock = $this->deployInFlight('carol');
+        PruneHostImages::recordDeferred(time() - PruneHostImages::MAX_DEFERRAL - 60);
+
+        try {
+            Artisan::call('system:image:prune', ['--due-after' => '20h']);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+
+        $this->assertStringContainsString('keeping what the deploy in flight names for carol', Artisan::output());
+        $this->assertNotContains($this->plain . '-x0123abcd', $this->removed());
+        $this->assertContains('golang:1.99-alpine', $this->removed());
+        $this->assertEqualsWithDelta(time(), PruneHostImages::lastCompleted(), 5);
+        $this->assertNull(PruneHostImages::deferredSince());
+    }
+
     public function test_due_after_skips_images_until_the_window_passes(): void
     {
         Artisan::call('system:image:prune', ['--due-after' => '20h']);
@@ -596,6 +635,15 @@ class PruneHostImagesCommandTest extends TestCase
         $this->host->free = $free * 1073741824;
         $this->host->forget = true;
         $this->app->instance(System::class, $this->host);
+    }
+
+    /** @return resource the held deploy lock, to be released by the caller */
+    private function deployInFlight(string $user)
+    {
+        $lock = fopen($this->storage . '/logs/deploy/' . $user . '/.deploy.lock', 'c');
+        $this->assertTrue(flock($lock, LOCK_EX | LOCK_NB));
+
+        return $lock;
     }
 
     private function deployLog(string $user, string $id, string $message, int $age, bool $latest = false): void

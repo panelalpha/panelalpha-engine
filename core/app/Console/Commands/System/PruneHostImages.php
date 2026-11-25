@@ -30,7 +30,9 @@ use Illuminate\Support\Facades\Log;
  * deploy is in flight, and a deploy that starts mid-run stops the removals:
  * pulling an image out from under a deploy that is about to load it is the
  * kind of interruption this must never cause. A deferred run is retried by
- * the next hourly one (`--due-after`).
+ * the next hourly one (`--due-after`); once deferred for {@see MAX_DEFERRAL},
+ * it runs alongside the deploys and keeps only what their logs name, as on a
+ * host that always has one in flight it would otherwise never run at all.
  *
  * `--until-free` is the disk guard's: a deploy in flight keeps only what its log
  * names, and the window halves until enough is free ({@see pruneUntilFree()}).
@@ -48,6 +50,9 @@ class PruneHostImages extends Command
 
     /** Under this a pressure pass takes every image nothing holds, whatever its age. */
     public const MIN_PRESSURE_WINDOW = 900;
+
+    /** How long deploys in flight may keep deferring the image half before it runs alongside them. */
+    public const MAX_DEFERRAL = 86400;
 
     public function handle(): int
     {
@@ -110,13 +115,20 @@ class PruneHostImages extends Command
         }
 
         $busy = $this->deploysInFlight();
-        if ($busy !== []) {
+        $alongsideDeploys = $busy !== [] && self::deferredTooLong(time());
+        if ($busy !== [] && ! $alongsideDeploys) {
+            if (! $dryRun) {
+                self::recordDeferred(time());
+            }
             $this->report('warning', 'Deferred: deploy in flight for '.implode(', ', $busy));
 
             return 0;
         }
+        if ($alongsideDeploys) {
+            $this->report('warning', 'Deferred for over '.self::describe(self::MAX_DEFERRAL).'; keeping what the deploy in flight names for '.implode(', ', $busy));
+        }
 
-        if ($this->pruneImages($system, $imageWindow, $dryRun) && ! $dryRun) {
+        if ($this->pruneImages($system, $imageWindow, $dryRun, $alongsideDeploys) && ! $dryRun) {
             self::recordCompleted(time());
         }
 
@@ -126,15 +138,49 @@ class PruneHostImages extends Command
     /** When the image half last ran to the end, from the state file. */
     public static function lastCompleted(): ?int
     {
-        $state = json_decode((string) @file_get_contents(self::statePath()), true);
-        $at = is_array($state) ? ($state['completed_at'] ?? null) : null;
+        return self::stateTime('completed_at');
+    }
 
-        return is_int($at) ? $at : null;
+    /** When deploys in flight first deferred the image half since it last ran to the end. */
+    public static function deferredSince(): ?int
+    {
+        return self::stateTime('deferred_since');
     }
 
     public static function recordCompleted(int $at): void
     {
-        @file_put_contents(self::statePath(), (string) json_encode(['completed_at' => $at]));
+        self::writeState(['completed_at' => $at]);
+    }
+
+    /** Keeps the first deferral: the time counts from there. */
+    public static function recordDeferred(int $at): void
+    {
+        $completed = self::lastCompleted();
+        self::writeState(array_filter(
+            ['completed_at' => $completed, 'deferred_since' => self::deferredSince() ?? $at],
+            static fn (?int $time): bool => $time !== null
+        ));
+    }
+
+    private static function deferredTooLong(int $now): bool
+    {
+        $since = self::deferredSince();
+
+        return $since !== null && $now - $since >= self::MAX_DEFERRAL;
+    }
+
+    private static function stateTime(string $key): ?int
+    {
+        $state = json_decode((string) @file_get_contents(self::statePath()), true);
+        $at = is_array($state) ? ($state[$key] ?? null) : null;
+
+        return is_int($at) ? $at : null;
+    }
+
+    /** @param array<string, int> $state */
+    private static function writeState(array $state): void
+    {
+        @file_put_contents(self::statePath(), (string) json_encode($state));
     }
 
     private static function statePath(): string
@@ -231,9 +277,9 @@ class PruneHostImages extends Command
 
     /**
      * True when it ran to the end; false when it could not list or a deploy stopped it.
-     * Under $pressure a deploy in flight stops nothing: what its log names is kept.
+     * $alongsideDeploys: a deploy in flight stops nothing, what its log names is kept.
      */
-    private function pruneImages(System $system, int $window, bool $dryRun, bool $pressure = false): bool
+    private function pruneImages(System $system, int $window, bool $dryRun, bool $alongsideDeploys = false): bool
     {
         try {
             $listed = HostImageRetention::parseImageList($system->exec(
@@ -281,7 +327,7 @@ class PruneHostImages extends Command
         $remove = array_diff_key($candidates, array_flip($named));
         if ($remove === []) {
             $this->report('info', 'No host base image is unused for longer than '.self::describe($window).'.');
-            $this->pruneRegistry($system, $prewarmed, $catalog, $containers, $now, $window, $dryRun, $pressure);
+            $this->pruneRegistry($system, $prewarmed, $catalog, $containers, $now, $window, $dryRun, $alongsideDeploys);
 
             return true;
         }
@@ -292,7 +338,7 @@ class PruneHostImages extends Command
         foreach ($remove as $ref => $image) {
             $action = $dryRun ? 'would remove' : 'removed';
             if (! $dryRun) {
-                if ($pressure) {
+                if ($alongsideDeploys) {
                     if ($this->namedByDeploysInFlight([$ref]) !== []) {
                         continue;
                     }
@@ -323,7 +369,7 @@ class PruneHostImages extends Command
         $this->table(['Image', 'Last pulled or built', 'Size', ''], $table);
         $this->report('info', sprintf('%s about %s of base images', $dryRun ? 'Would free' : 'Freed', HostPrewarmPlan::formatBytes($freed)));
         if ($completed) {
-            $this->pruneRegistry($system, $prewarmed, $catalog, $containers, $now, $window, $dryRun, $pressure);
+            $this->pruneRegistry($system, $prewarmed, $catalog, $containers, $now, $window, $dryRun, $alongsideDeploys);
         }
 
         return $completed;
@@ -345,7 +391,7 @@ class PruneHostImages extends Command
         int $now,
         int $window,
         bool $dryRun,
-        bool $pressure
+        bool $alongsideDeploys
     ): void {
         try {
             $tags = CacheRegistry::parseTagListing($system->exec(CacheRegistry::tagListingArgv(), [], 120));
@@ -375,17 +421,17 @@ class PruneHostImages extends Command
 
             return;
         }
-        if (! $pressure && ($busy = $this->deploysInFlight()) !== []) {
+        if (! $alongsideDeploys && ($busy = $this->deploysInFlight()) !== []) {
             $this->report('warning', 'Cache registry left as it is: a deploy started for '.implode(', ', $busy));
 
             return;
         }
 
-        $this->withPushLock(function () use ($system, $remove, $digests, $pressure): void {
+        $this->withPushLock(function () use ($system, $remove, $digests, $alongsideDeploys): void {
             $registry = app(CacheRegistry::class);
             $deleted = 0;
             foreach ($remove as $ref) {
-                if ($pressure && $this->namedByDeploysInFlight([$ref]) !== []) {
+                if ($alongsideDeploys && $this->namedByDeploysInFlight([$ref]) !== []) {
                     continue;
                 }
                 if ($registry->delete($ref, $digests[$ref])) {
@@ -490,7 +536,7 @@ class PruneHostImages extends Command
 
     /**
      * Which of $refs a deploy in flight has named so far. Read again right
-     * before each removal under pressure, so one that started mid-run counts.
+     * before each removal alongside deploys, so one that started mid-run counts.
      *
      * @param  list<string>  $refs
      * @return list<string>
