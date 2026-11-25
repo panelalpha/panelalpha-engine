@@ -26,6 +26,7 @@ class NextExportConfigTest extends TestCase
             'url before it' => ['const c = { assetPrefix: "https://cdn.example.com", output: "export" };'],
             'quoted key' => ['module.exports = { "output": "export" };'],
             'single-quoted key' => ["module.exports = { 'output': 'export' };"],
+            'slashes in a string before it' => ["module.exports = { title: 'a // b', output: 'export' };"],
         ];
     }
 
@@ -50,6 +51,8 @@ class NextExportConfigTest extends TestCase
             'line comment' => ["module.exports = {\n  // output: 'export',\n  reactStrictMode: true,\n};"],
             'block comment' => ['module.exports = { /* output: "export", */ reactStrictMode: true };'],
             'nested key' => ['module.exports = { experimental: { output: "export" } };'],
+            'if block' => ["module.exports = (phase) => {\n  if (phase === PHASE_EXPORT) { return { output: 'export' } }\n  return {};\n};"],
+            'wrapped under a condition' => ['module.exports = pages ? withMDX({ output: "export" }) : withMDX({});'],
             'no export' => ['module.exports = { output: "standalone" };'],
         ];
     }
