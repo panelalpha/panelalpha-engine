@@ -1905,11 +1905,13 @@ ensure_engine_image() { # <service> <image> <sources> <compose command...>
     "$@" build --build-arg "PANELALPHA_SOURCES=${sources}" "$service"
 }
 
-# Before the copy: every image the release builds counts only when its label holds this release's source hash.
+# Before the copy: every image the release builds counts only when its label holds this release's source hash. A fresh
+# install reads the .env it is about to start from.
 prepare_engine_images() {
     local src="$INSTALL_DIR/src" host="$PANELALPHA_DIR/shared-hosting" images service image context dockerfile sources webserver
-    local compose=(docker compose --project-directory "$src" -f "$src/docker-compose.yml")
-    [ -f "$host/.env" ] && compose+=(--env-file "$host/.env")
+    local compose=(docker compose --project-directory "$src" -f "$src/docker-compose.yml") env="$host/.env"
+    [ -f "$env" ] || env="$src/.env.example"
+    [ -f "$env" ] && compose+=(--env-file "$env")
     # docker-compose.yml includes it, and it is host state, not in the clone.
     webserver="$host/docker-compose.yml-webserver"
     [ -f "$webserver" ] || webserver="$src/docker-compose.yml-nginx-proxy"
@@ -3239,10 +3241,10 @@ download_panelalpha_engine
 warn_old_host_git
 check_update_target
 
+update_progress 30 "Preparing PanelAlpha engine images"
+echo_info "Preparing PanelAlpha engine images"
+prepare_engine_images
 if [ "$ENGINE_OP" = update ]; then
-    update_progress 30 "Preparing PanelAlpha engine images"
-    echo_info "Preparing PanelAlpha engine images"
-    prepare_engine_images
     pause_core_background
     stop_core_tenant_network
     pause_broker_rotation

@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# installer.sh's update counts every image the release builds only when built from the clone's sources.
+# installer.sh's install and update count every image the release builds only when built from the clone's sources.
 #
 #   bash tests/scripts/installer-engine-images.test.sh
 
@@ -210,6 +210,15 @@ check "a failed build stops the update" "101" "$?"
 check "and says which" "error:Could not build the mail image; the engine was not changed" "$out"
 
 host
+rm "$PANELALPHA_DIR/shared-hosting/.env"
+echo 'COMPOSE_PROFILES=full' >"$SRC/.env.example"
+out=$(prepare_engine_images)
+check "a fresh install, with no .env yet, reads the release's .env.example it will start from" \
+    "0|compose --project-directory $SRC -f $SRC/docker-compose.yml --env-file $SRC/.env.example build --build-arg PANELALPHA_SOURCES=$BROKER root-broker" \
+    "$?|$(grep ' build ' "$TMP/calls" | tail -n1)"
+rm "$SRC/.env.example"
+
+host
 all_published
 rm "$PANELALPHA_DIR/shared-hosting/docker-compose.yml-webserver"
 out=$(prepare_engine_images)
@@ -267,9 +276,9 @@ check "and both build from dockerfiles/" "2" \
 check "the update's up recreates a container whose image changed" "0" \
     "$(grep -c 'up -d.*--no-recreate' "$SCRIPT_DIR/installer.sh")"
 
-check "only an update prepares images first" \
-    "$(printf '%s\n' 'if [ "$ENGINE_OP" = update ]; then' '    update_progress 30 "Preparing PanelAlpha engine images"' '    echo_info "Preparing PanelAlpha engine images"' '    prepare_engine_images' '    pause_core_background' '    stop_core_tenant_network' '    pause_broker_rotation' 'fi')" \
-    "$(grep -B4 -A4 '^    prepare_engine_images$' "$SCRIPT_DIR/installer.sh" | sed -n '2,9p')"
+check "an install prepares images first as an update does, so each carries its sources label" \
+    "$(printf '%s\n' 'update_progress 30 "Preparing PanelAlpha engine images"' 'echo_info "Preparing PanelAlpha engine images"' 'prepare_engine_images' 'if [ "$ENGINE_OP" = update ]; then' '    pause_core_background' '    stop_core_tenant_network' '    pause_broker_rotation' 'fi')" \
+    "$(grep -B2 -A5 '^prepare_engine_images$' "$SCRIPT_DIR/installer.sh")"
 check "before the copy" "prepare_engine_images unzip_panelalpha_engine" \
     "$(grep -oE '^ *(prepare_engine_images|unzip_panelalpha_engine)$' "$SCRIPT_DIR/installer.sh" | tr -d ' ' | tr '\n' ' ' | sed 's/ $//')"
 
