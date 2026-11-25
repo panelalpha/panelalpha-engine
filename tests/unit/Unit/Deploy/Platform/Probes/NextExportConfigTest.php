@@ -84,4 +84,26 @@ class NextExportConfigTest extends TestCase
     {
         $this->assertSame($expected, NextExportConfig::basePath($config));
     }
+
+    /** @return array<string, array{string, string}> */
+    public static function exportDirectories(): array
+    {
+        return [
+            'ai-to-pptx' => ["module.exports = withTM({\n  output: 'export',\n  distDir: 'webroot',\n  trailingSlash: true,\n})", 'webroot'],
+            'quoted key, dot slash' => ['export default { "output": "export", "distDir": "./build/" };', 'build'],
+            'the default dist dir' => ['export default { output: "export", distDir: ".next" };', 'out'],
+            'no dist dir' => ['export default { output: "export" };', 'out'],
+            'a server build' => ['export default { distDir: "build" };', 'out'],
+            'a dist dir under a condition' => ['export default { output: "export", ...(ci ? { distDir: "ci" } : {}) };', 'out'],
+            'a nested dist dir' => ['export default { output: "export", distDir: "dist/web" };', 'out'],
+            'commented out' => ["export default {\n  output: 'export',\n  // distDir: 'webroot',\n};", 'out'],
+        ];
+    }
+
+    /** Next.js 13.4+ writes an `output: "export"` build to a custom `distDir` instead of `out`. */
+    #[DataProvider('exportDirectories')]
+    public function test_the_export_goes_to_the_dist_dir(string $config, string $expected): void
+    {
+        $this->assertSame($expected, NextExportConfig::exportDirectory($config, 'out'));
+    }
 }

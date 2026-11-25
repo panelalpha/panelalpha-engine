@@ -31,6 +31,25 @@ class NextExportProbeTest extends ProbeTestCase
         $this->assertSame('nextjs-export', DetectProjectStrategy::detect($this->dir)['platform']);
     }
 
+    /** SmartSchoolAI/ai-to-pptx exports with `distDir: 'webroot'`, where Next.js 13.4+ writes the pages instead of out/. */
+    public function test_an_export_with_a_dist_dir_is_served_from_it(): void
+    {
+        $this->nextApp(['build' => 'next build'], "module.exports = withTM({ output: 'export', distDir: 'webroot' });");
+
+        $decision = DetectProjectStrategy::detect($this->dir);
+        $this->assertSame('nextjs-export', $decision['platform']);
+        $this->assertSame('webroot', $decision['output_directory']);
+    }
+
+    public function test_an_export_in_a_workspace_with_a_dist_dir_is_served_from_it(): void
+    {
+        $this->writeJson('package.json', ['workspaces' => ['apps/*'], 'scripts' => ['build' => 'turbo build']]);
+        $this->writeJson('apps/web/package.json', ['name' => 'web', 'scripts' => ['build' => 'next build'], 'dependencies' => ['next' => '15.0.0']]);
+        $this->write('apps/web/next.config.mjs', 'export default { output: "export", distDir: "build" };');
+
+        $this->assertSame('apps/web/build', DetectProjectStrategy::detect($this->dir)['output_directory']);
+    }
+
     public function test_an_export_under_a_condition_is_a_server(): void
     {
         $this->nextApp(

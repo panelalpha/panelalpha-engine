@@ -12,6 +12,11 @@ final class NextExportConfig
 {
     private const EXPORT = '/(?:\boutput|([\'"])output\1)\s*:\s*[\'"]export[\'"]/';
 
+    /** A literal one-segment `distDir`, which Next.js 13.4+ writes an `output: "export"` build to instead of `out`. */
+    private const DIST_DIR = '/(?:\bdistDir|([\'"])distDir\1)\s*:\s*[\'"](?:\.\/)?([A-Za-z0-9_][A-Za-z0-9._-]*)\/?[\'"]/';
+
+    private const DEFAULT_DIST_DIR = '.next';
+
     private const BASE_PATH = '/(?:\bbasePath|([\'"])basePath\1)\s*:\s*[\'"](\/[A-Za-z0-9._~\/-]*)[\'"]/';
 
     /** The names Next.js loads, in its order; `next.config.example.js` and the like are not the config. */
@@ -33,6 +38,18 @@ final class NextExportConfig
     public static function exportsUnconditionally(string $config): bool
     {
         return JsConfigText::of($config)->ownMatches(self::EXPORT) !== [];
+    }
+
+    /** Where the build writes the export: the config's own `distDir` when it exports for every build, else $default. */
+    public static function exportDirectory(string $config, string $default): string
+    {
+        $text = JsConfigText::of($config);
+        if ($text->ownMatches(self::EXPORT) === []) {
+            return $default;
+        }
+        $distDir = $text->ownMatches(self::DIST_DIR)[0][2] ?? self::DEFAULT_DIST_DIR;
+
+        return $distDir === self::DEFAULT_DIST_DIR ? $default : $distDir;
     }
 
     /** A literal `basePath` that applies to every build, without its trailing slash; null for none or `/`. */

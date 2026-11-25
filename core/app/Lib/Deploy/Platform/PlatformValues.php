@@ -7,6 +7,7 @@ use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Platform\Probes\AngularOutputProbe;
 use App\Lib\Deploy\Platform\Probes\AstroOutputDir;
 use App\Lib\Deploy\Platform\Probes\BundlerSpaProbe;
+use App\Lib\Deploy\Platform\Probes\NextExportConfig;
 use App\Lib\Deploy\Platform\Probes\NextWorkspaceProbe;
 use App\Lib\Deploy\Platform\Probes\SvelteKitOutputDir;
 use App\Lib\Deploy\Platform\Probes\ViteOutputDir;
@@ -421,12 +422,28 @@ final class PlatformValues
             'vite' => ViteOutputDir::outputDir($context->projectDir, $manifest->outputDirectory ?? 'dist'),
             'next-workspace' => self::prefixWorkspace(
                 (string) ($decision['workspace_relative'] ?? ''),
-                $manifest->outputDirectory ?? '.next'
+                self::nextOutputDirectory($manifest, $context->projectDir, (string) ($decision['workspace_relative'] ?? ''))
             ),
             default => throw new ManifestException(
                 "{$manifest->id}: unknown output resolver '{$manifest->outputFrom}'"
             ),
         };
+    }
+
+    /**
+     * A static export goes where its next.config sends it ({@see NextExportConfig::exportDirectory()}), a server build
+     * to the recipe's directory.
+     */
+    private static function nextOutputDirectory(PlatformManifest $manifest, string $projectDir, string $workspace): string
+    {
+        $default = $manifest->outputDirectory ?? '.next';
+        if ($manifest->runtime !== PlatformManifest::RUNTIME_NGINX) {
+            return $default;
+        }
+        $workspace = trim($workspace, '/');
+        $config = NextExportConfig::read($workspace === '' ? $projectDir : rtrim($projectDir, '/').'/'.$workspace);
+
+        return $config === null ? $default : NextExportConfig::exportDirectory($config, $default);
     }
 
     private static function prefixWorkspace(string $relative, string $output): string
