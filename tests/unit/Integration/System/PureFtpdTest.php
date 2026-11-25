@@ -168,6 +168,21 @@ class PureFtpdTest extends TestCase
         );
     }
 
+    public function test_every_command_that_rewrites_the_passwd_file_runs_alone(): void
+    {
+        $system = $this->recordingSystem();
+        $ftp = $system->ftp();
+
+        $ftp->useradd('ftp@example.com', 'secret', 1001, 1001, '/home/ftpuser/alice/public_html');
+        $ftp->passwd('ftp@example.com', 'other');
+        $ftp->usermodQuota('ftp@example.com', 128);
+        $ftp->deleteUser('ftp@example.com');
+        $ftp->reload();
+
+        $this->assertCount(7, $system->lockFreeJournal);
+        $this->assertSame([false], array_values(array_unique($system->lockFreeJournal)));
+    }
+
     public function test_passwd_keeps_the_password_off_the_command_line(): void
     {
         $system = $this->recordingSystem();
@@ -197,6 +212,9 @@ class PureFtpdTest extends TestCase
             /** @var list<array<string, string>> */
             public array $envJournal = [];
 
+            /** @var list<bool> whether another process could have taken the pure-pw lock while each command ran */
+            public array $lockFreeJournal = [];
+
             public function __construct(
                 private string $engineRoot,
                 private int $processExitCode,
@@ -219,6 +237,13 @@ class PureFtpdTest extends TestCase
                 $this->requestJournal[] = (array) $cmd;
                 $this->execJournal[] = is_array($cmd) ? implode(' ', $cmd) : $cmd;
                 $this->envJournal[] = $env;
+                $probe = @fopen('/tmp/panelalpha-pureftpd.lock', 'r');
+                $free = $probe === false || flock($probe, LOCK_EX | LOCK_NB);
+                if ($probe !== false) {
+                    flock($probe, LOCK_UN);
+                    fclose($probe);
+                }
+                $this->lockFreeJournal[] = $free;
 
                 return '';
             }

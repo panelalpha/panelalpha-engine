@@ -13,6 +13,9 @@ class PureFtpd
     /** Carries the password from core to the ftp container's shell, never on a command line. */
     public const PASSWORD_ENV = 'PA_FTP_PASSWORD';
 
+    /** Held while a command rewrites the passwd file or its database; read-only, so root and www-data share it. */
+    private const LOCK_FILE = '/tmp/panelalpha-pureftpd.lock';
+
     public function __construct(
         private EngineSystem $system,
     ) {}
@@ -22,7 +25,7 @@ class PureFtpd
      */
     public function reload(): void
     {
-        $this->system->exec($this->services()->ftpTouchPasswordFile());
+        $this->rewrite($this->services()->ftpTouchPasswordFile());
         $this->makeDatabase();
     }
 
@@ -31,7 +34,7 @@ class PureFtpd
      */
     public function makeDatabase(): void
     {
-        $this->system->exec($this->services()->ftpMakeDatabase());
+        $this->rewrite($this->services()->ftpMakeDatabase());
     }
 
     public function userExists(string $username): bool
@@ -98,7 +101,7 @@ class PureFtpd
     public function usermodQuota(string $ftpUser, ?int $quota): void
     {
         $enforcedQuota = $this->enforcedQuota($quota);
-        $this->system->exec($this->services()->ftpSetQuota($ftpUser, $enforcedQuota === null ? '' : (string) $enforcedQuota));
+        $this->rewrite($this->services()->ftpSetQuota($ftpUser, $enforcedQuota === null ? '' : (string) $enforcedQuota));
     }
 
     /**
@@ -106,7 +109,7 @@ class PureFtpd
      */
     public function deleteUser(string $username): void
     {
-        $this->system->exec($this->services()->ftpDeleteUser($username));
+        $this->rewrite($this->services()->ftpDeleteUser($username));
     }
 
     /** Only a positive quota is set: 0 and unlimited (any negative) set none. */
@@ -124,7 +127,36 @@ class PureFtpd
      */
     private function withPassword(string $password, array $argv): void
     {
-        $this->system->exec($argv, [self::PASSWORD_ENV => $password]);
+        $this->rewrite($argv, [self::PASSWORD_ENV => $password]);
+    }
+
+    /**
+     * pure-pw rewrites one host-wide passwd file through one temporary file, and mkdb one database, so two at once fail
+     * each other ("Unable to close the database"); every command that writes them runs alone.
+     *
+     * @param  list<string>  $argv
+     * @param  array<string, string>  $env
+     *
+     * @throws DockerErrorException
+     */
+    private function rewrite(array $argv, array $env = []): void
+    {
+        if (! file_exists(self::LOCK_FILE)) {
+            @touch(self::LOCK_FILE);
+        }
+        $lock = @fopen(self::LOCK_FILE, 'r');
+        if ($lock === false) {
+            $this->system->exec($argv, $env);
+
+            return;
+        }
+        try {
+            flock($lock, LOCK_EX);
+            $this->system->exec($argv, $env);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
     }
 
     private function services(): RootEngineServices
