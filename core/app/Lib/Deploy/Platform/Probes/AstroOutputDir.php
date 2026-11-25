@@ -17,6 +17,11 @@ final class AstroOutputDir
     /** Astro's default `build.client`, where an adapter build puts the pages. */
     private const ADAPTER_CLIENT = 'client';
 
+    /** Astro's own keys, not a `vite.build.outDir` or an integration's option ({@see JsConfigText}). */
+    private const OUT_DIR = '/\boutDir\s*:\s*([\'"`])([^\'"`$]+)\1/';
+
+    private const ADAPTER = '/\badapter\s*:(?!\s*(?:undefined|null)\b)/';
+
     /** `pnpm --filter x`, `pnpm -F x`, `npm -w x`, `npm --workspace=x`, `yarn workspace x`. */
     private const WORKSPACE_FILTER = '/(?:--filter|-F|--workspace|-w)(?:=|\s+)[\'"]?([^\s\'"&|;]+)|\byarn\s+workspace\s+([^\s&|;]+)/';
 
@@ -27,7 +32,7 @@ final class AstroOutputDir
             return $default;
         }
         $site = self::siteDirectory($root);
-        $config = self::astroOwnPart((string) ProjectContext::firstConfigContents(self::under($root, $site), self::CONFIG));
+        $config = JsConfigText::of((string) ProjectContext::firstConfigContents(self::under($root, $site), self::CONFIG));
         $output = self::under($site, self::outDir($config) ?? $default);
 
         return NodeRuntime::safeOutputDir(self::hasAdapter($config) ? $output.'/'.self::ADAPTER_CLIENT : $output, $default);
@@ -76,28 +81,21 @@ final class AstroOutputDir
         return is_string($name) ? $name : '';
     }
 
-    /** The config without comments and without its `vite` block, whose `build.outDir` is Vite's, not Astro's. */
-    private static function astroOwnPart(string $config): string
+    /** A literal, project-relative `outDir` the config itself sets for every build, or null. */
+    private static function outDir(JsConfigText $config): ?string
     {
-        $config = (string) preg_replace(['~/\*.*?\*/~s', '~^\s*//.*$~m'], '', $config);
-
-        return str_replace(ConfigBlock::of($config, 'vite'), '', $config);
-    }
-
-    /** A literal, project-relative `outDir`, or null. */
-    private static function outDir(string $config): ?string
-    {
-        if (preg_match('/\boutDir\s*:\s*([\'"`])([^\'"`$]+)\1/', $config, $m) !== 1 || str_starts_with($m[2], '/')) {
+        $dir = $config->ownMatches(self::OUT_DIR)[0][2] ?? null;
+        if ($dir === null || str_starts_with($dir, '/')) {
             return null;
         }
-        $dir = trim((string) preg_replace('#^(?:\./)+#', '', $m[2]), '/');
+        $dir = trim((string) preg_replace('#^(?:\./)+#', '', $dir), '/');
 
         return $dir === '' || $dir === '.' ? null : $dir;
     }
 
-    private static function hasAdapter(string $config): bool
+    private static function hasAdapter(JsConfigText $config): bool
     {
-        return preg_match('/\badapter\s*:(?!\s*(?:undefined|null)\b)/', $config) === 1;
+        return $config->ownMatches(self::ADAPTER) !== [];
     }
 
     private static function under(string $base, string $path): string

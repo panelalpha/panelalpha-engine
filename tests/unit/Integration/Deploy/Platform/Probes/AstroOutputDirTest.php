@@ -4,6 +4,7 @@ namespace Tests\Integration\Deploy\Platform\Probes;
 
 use App\Lib\Deploy\DetectProjectStrategy;
 use App\Lib\Deploy\Platform\Probes\AstroOutputDir;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * The directory nginx serves a static Astro build from. InBrowserApp builds its site in the apps/web workspace and
@@ -46,6 +47,27 @@ class AstroOutputDirTest extends ProbeTestCase
 
         $this->site('', "export default defineConfig({\n  vite: { build: { outDir: 'ignored' } },\n});\n");
         $this->assertSame('dist', AstroOutputDir::outputDir($this->dir));
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function otherKeys(): array
+    {
+        return [
+            'an integration\'s outDir' => ["export default defineConfig({\n  integrations: [pagefind({ outDir: 'pagefind' })],\n});\n", 'dist'],
+            'an adapter\'s option' => ["export default defineConfig({\n  outDir: 'site',\n  integrations: [x({ adapter: 'vercel' })],\n});\n", 'site'],
+            'an outDir under a condition' => ["export default defineConfig({\n  ...(process.env.DOCS ? { outDir: 'docs-out' } : {}),\n});\n", 'dist'],
+            'an adapter under a condition' => ["export default defineConfig({\n  ...(process.env.SSR && { adapter: node({ mode: 'standalone' }) }),\n});\n", 'dist'],
+            'the config\'s own beside an integration\'s' => ["export default defineConfig({\n  integrations: [x({ outDir: 'x' })],\n  outDir: 'www',\n});\n", 'www'],
+        ];
+    }
+
+    /** An `outDir` or `adapter` of another integration, or under a condition, is not where every build writes. */
+    #[DataProvider('otherKeys')]
+    public function test_only_the_configs_own_keys_for_every_build_count(string $config, string $expected): void
+    {
+        $this->site('', $config);
+
+        $this->assertSame($expected, AstroOutputDir::outputDir($this->dir));
     }
 
     public function test_a_workspace_site_builds_into_its_own_dist(): void
