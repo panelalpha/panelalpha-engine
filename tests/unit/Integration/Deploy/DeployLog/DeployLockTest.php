@@ -7,6 +7,7 @@ use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\DeployLogPaths;
 use App\Lib\Deploy\DeployLog\DeployStatus;
+use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
 /**
@@ -218,5 +219,29 @@ class DeployLockTest extends TestCase
         $lock->release();
 
         $this->addToAssertionCount(1);
+    }
+
+    public function test_a_lock_file_it_cannot_open_is_handed_to_www_data_and_opened_again(): void
+    {
+        $broker = sys_get_temp_dir().'/pa-lock-broker-'.bin2hex(random_bytes(6));
+        $requests = $broker.'.requests';
+        mkdir($this->paths->lock());
+        file_put_contents($broker, "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> ".escapeshellarg($requests)."\nrmdir ".escapeshellarg($this->paths->lock())."\n");
+        chmod($broker, 0755);
+        LocalRoot::answerWith($broker);
+
+        try {
+            $lock = new DeployLock($this->paths);
+            $lock->acquire();
+            $lock->release();
+        } finally {
+            LocalRoot::answerByBroker();
+            $recorded = is_file($requests) ? file($requests, FILE_IGNORE_NEW_LINES) : [];
+            @unlink($broker);
+            @unlink($requests);
+        }
+
+        $this->assertSame(['files.changeOwnerRecursively -- www-data:www-data '.$this->paths->directory()], $recorded);
+        $this->assertFileExists($this->paths->lock());
     }
 }

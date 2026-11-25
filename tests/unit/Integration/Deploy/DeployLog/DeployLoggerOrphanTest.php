@@ -4,8 +4,10 @@ namespace Tests\Integration\Deploy\DeployLog;
 
 use App\Lib\Deploy\DeployLog\DeployFinishLine;
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\DeployLog\DeployLogPaths;
 use App\Lib\Deploy\DeployLog\DeployStartLine;
 use App\System\Project\Dind\InnerBuildGuard;
+use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
 /**
@@ -218,5 +220,26 @@ class DeployLoggerOrphanTest extends TestCase
         $this->assertNotContains($done, $settled);
         $this->assertSame(DeployLogger::STATUS_RUNNING, DeployLogger::readLatestFor($live)['status']);
         $logger->finish(DeployLogger::STATUS_SUCCESS);
+    }
+
+    public function test_an_account_whose_lock_cannot_be_opened_leaves_the_others_to_the_sweep(): void
+    {
+        $unopenable = $this->diedMidBuild();
+        $lock = (new DeployLogPaths($unopenable))->lock();
+        unlink($lock);
+        mkdir($lock);
+        $orphan = $this->diedMidBuild();
+        LocalRoot::answerWith('/bin/true');
+
+        try {
+            $settled = DeployLogger::settleOrphanedDeploys();
+        } finally {
+            LocalRoot::answerByBroker();
+            rmdir($lock);
+        }
+
+        $this->assertContains($orphan, $settled);
+        $this->assertNotContains($unopenable, $settled);
+        $this->assertSame(DeployLogger::STATUS_RUNNING, DeployLogger::readLatestFor($unopenable)['status']);
     }
 }

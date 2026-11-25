@@ -7,6 +7,7 @@ use App\Exceptions\DeployCancelledException;
 use App\Lib\Deploy\Telemetry\Telemetry;
 use App\Lib\Findings\Finding;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 
 /**
  * A DinD deploy's structured log: a poller reads it while the deploy writes, so the status is replaced whole and the log is
@@ -313,12 +314,24 @@ class DeployLogger
         foreach (self::listUsers() as $row) {
             $username = $row['username'] ?? null;
             if (($row['status'] ?? null) === self::STATUS_RUNNING && is_string($username)
-                && self::settleOrphaned($username, $dryRun) !== null) {
+                && self::settleOrphanedOrWarn($username, $dryRun) !== null) {
                 $settled[] = $username;
             }
         }
 
         return $settled;
+    }
+
+    /** One account whose lock or log cannot be opened leaves every other account's orphan to be settled. */
+    private static function settleOrphanedOrWarn(string $username, bool $dryRun): ?string
+    {
+        try {
+            return self::settleOrphaned($username, $dryRun);
+        } catch (RuntimeException $e) {
+            Log::warning("Could not settle the deploy left running for {$username}: {$e->getMessage()}");
+
+            return null;
+        }
     }
 
     /**

@@ -59,7 +59,7 @@ final class DeployLock
      */
     public function acquire(?string $holder = null): void
     {
-        $handle = @fopen($this->paths->lock(), 'c');
+        $handle = LogStorage::open($this->paths->lock(), 'c');
         if ($handle === false) {
             throw new RuntimeException('Could not open deploy lock file.');
         }

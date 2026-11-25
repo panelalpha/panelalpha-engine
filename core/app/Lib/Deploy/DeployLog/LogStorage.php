@@ -42,6 +42,23 @@ final class LogStorage
         }
     }
 
+    /**
+     * A file a root CLI run created is root's 0644 and the www-data scheduler cannot open it for writing.
+     *
+     * @return resource|false
+     */
+    public static function open(string $path, string $mode)
+    {
+        $handle = @fopen($path, $mode);
+        if ($handle !== false) {
+            return $handle;
+        }
+
+        self::fixOwnership(dirname($path));
+
+        return @fopen($path, $mode);
+    }
+
     /** Replace $path atomically, so a reader never sees a half-written file. */
     public static function replace(string $path, string $contents): void
     {
