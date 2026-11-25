@@ -1,0 +1,46 @@
+# Layers over the repository's docker-compose.yml. `./cmd install` runs composer,
+# the migrations and the seeders in the php container before it starts the rest,
+# and the checkout has no vendor/: without them LaravelS cannot start, the php
+# health check never passes and nginx (the routed service) never starts.
+services:
+  # One-shot: composer, `migrate --seed` and the engine's login for the seeded
+  # admin (files/panelalpha/dootask-install.sh), before php starts.
+  install:
+    image: "kuaifan/php:swoole-8.4.27"
+    restart: "no"
+    working_dir: /var/www
+    entrypoint: ["/bin/sh", "/var/www/panelalpha/dootask-install.sh"]
+    environment:
+      LANG: "C.UTF-8"
+      MODE: "production"
+      COMPOSER_CACHE_DIR: /composer-cache
+    env_file:
+      # DOOTASK_ADMIN_EMAIL / DOOTASK_ADMIN_PASSWORD, generated and kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - ./:/var/www
+      - ./docker/php/php.ini:/usr/local/etc/php/php.ini
+      # A redeploy finds the packages it already downloaded.
+      - composer_cache:/composer-cache
+    depends_on:
+      mariadb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - extnetwork
+
+  php:
+    depends_on:
+      install:
+        condition: service_completed_successfully
+
+  mariadb:
+    volumes:
+      # Upstream keeps the database in ./docker/mysql/data, inside ~/project,
+      # which every redeploy empties.
+      - mysql_data:/var/lib/mysql
+
+volumes:
+  mysql_data: {}
+  composer_cache: {}

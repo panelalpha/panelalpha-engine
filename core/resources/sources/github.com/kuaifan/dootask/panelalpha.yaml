@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  DooTask, a task and project manager with chat (Laravel on LaravelS/Swoole).
+  The repository's docker-compose.yml runs php (kuaifan/php:swoole), nginx
+  (the routed service, APP_PORT 2222), mariadb, redis and the appstore, but it
+  is meant to be started by `./cmd install`, which the engine does not run.
+  That script starts from .env.docker, fills DB_ROOT_PASSWORD and APP_ID, runs
+  composer, key:generate and `migrate --seed` in the php container, and resets
+  the admin's password. A plain deploy seeded .env from .env.example instead
+  (DB_HOST and REDIS_HOST 127.0.0.1, DB_USERNAME root, APP_DEBUG true, no
+  LARAVELS_LISTEN_PORT or APP_ID), and with no vendor/ LaravelS never started:
+  php's health check (curl localhost:${LARAVELS_LISTEN_PORT}/health) failed on
+  port 80 and nginx never came up.
+
+  hooks/prepare.sh writes .env from .env.docker with database passwords,
+  APP_ID and APP_KEY generated once into ~/.panelalpha/dootask.
+  overrides/docker-compose.override.yml adds a one-shot `install` service in
+  the php image that php waits for (files/panelalpha/dootask-install.sh):
+  composer install, tried 3 times with its cache on a named volume as
+  GitHub's zipball API sometimes fails a package with a 500 or 504, then
+  `migrate --seed` and files/panelalpha/dootask-login.php, which gives the seeded admin the
+  engine's login and the seeded test user a random password, each only while
+  it still has its public seeded password. The database moves to a named
+  volume, as ./docker/mysql/data sits in ~/project, which every redeploy
+  empties. The appstore keeps running without the host's docker socket (the
+  engine removes that mount), so installing DooTask plugins from it does not
+  work.
+credentials:
+  login_path: /login
+  fields:
+    DOOTASK_ADMIN_EMAIL: {kind: email, value: admin@dootask.com}
+    DOOTASK_ADMIN_PASSWORD: {kind: password}
