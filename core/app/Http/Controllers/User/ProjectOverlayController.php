@@ -43,7 +43,7 @@ class ProjectOverlayController extends Controller
         parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             properties: [
-                new OA\Property(property: 'html', type: 'string', nullable: true, description: 'The project\'s own overlay HTML; null for none.'),
+                new OA\Property(property: 'html', type: 'string', nullable: true, description: 'The project\'s own overlay HTML; null for none.', x: ['mcp-nullable' => true]),
                 new OA\Property(property: 'position', type: 'string', enum: ['body_end', 'head_end'], nullable: true, description: 'Defaults to body_end.'),
                 new OA\Property(property: 'show_global', type: 'boolean', nullable: true, description: 'Whether the global overlay shows on this project. Defaults to true.'),
             ],

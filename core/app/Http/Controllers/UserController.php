@@ -898,6 +898,7 @@ class UserController extends Controller
                     additionalProperties: new OA\AdditionalProperties(type: 'string'),
                     description: 'Optional KEY=value overrides, merged onto the ones the project already carries. '
                         .'An empty value removes that key; null clears them all.',
+                    x: ['mcp-nullable' => true],
                 ),
                 new OA\Property(
                     property: 'recipe',

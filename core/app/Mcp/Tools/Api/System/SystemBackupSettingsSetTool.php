@@ -50,8 +50,8 @@ class SystemBackupSettingsSetTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'nice' => $schema->integer()->min(0)->max(19),
-            'ionice_class' => $schema->integer()->description('One of: 2, 3.'),
+            'nice' => $schema->integer()->min(0)->max(19)->description('null switches it off.')->nullable(),
+            'ionice_class' => $schema->integer()->description('null switches it off. One of: 2, 3.')->nullable(),
         ];
     }
 }

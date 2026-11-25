@@ -72,7 +72,7 @@ class ProjectOverlaySetTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'html' => $schema->string()->description('The project\'s own overlay HTML; null for none.'),
+            'html' => $schema->string()->description('The project\'s own overlay HTML; null for none.')->nullable(),
             'position' => $schema->string()->description('Defaults to body_end. One of: body_end, head_end.'),
             'show_global' => $schema->boolean()->description('Whether the global overlay shows on this project. Defaults to true.'),
         ];

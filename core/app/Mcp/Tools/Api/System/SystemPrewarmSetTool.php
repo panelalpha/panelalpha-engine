@@ -51,9 +51,9 @@ class SystemPrewarmSetTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'images' => $schema->array()->description('Every image to keep ready; [] for none, null for what .env-core says. Example: ["php:8.3","composer"].'),
-            'budget' => $schema->string()->description('A size like 6G or 512M, or none for anything down to the reserve; null for .env-core or the default. Example: 6G.'),
-            'reserve' => $schema->string()->description('A size like 10G; null for .env-core or the default. Example: 10G.'),
+            'images' => $schema->array()->description('Every image to keep ready; [] for none, null for what .env-core says. Example: ["php:8.3","composer"].')->nullable(),
+            'budget' => $schema->string()->description('A size like 6G or 512M, or none for anything down to the reserve; null for .env-core or the default. Example: 6G.')->nullable(),
+            'reserve' => $schema->string()->description('A size like 10G; null for .env-core or the default. Example: 10G.')->nullable(),
         ];
     }
 }

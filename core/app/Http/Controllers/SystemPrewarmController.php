@@ -53,9 +53,9 @@ class SystemPrewarmController extends Controller
         x: ['mcp-description' => 'Sets which catalogue base images the host prewarms (images: the whole selection, ids from system_prewarm_get), the disk one prewarm may spend (budget, e.g. 6G or none) and the free disk it keeps (reserve, e.g. 10G); null puts .env-core back in charge. Applies at the next prewarm. Refused 403 for a project-scoped token.'],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             properties: [
-                new OA\Property(property: 'images', type: 'array', nullable: true, items: new OA\Items(type: 'string'), example: ['php:8.3', 'composer'], description: 'Every image to keep ready; [] for none, null for what .env-core says.'),
-                new OA\Property(property: 'budget', type: 'string', nullable: true, example: '6G', description: 'A size like 6G or 512M, or none for anything down to the reserve; null for .env-core or the default.'),
-                new OA\Property(property: 'reserve', type: 'string', nullable: true, example: '10G', description: 'A size like 10G; null for .env-core or the default.'),
+                new OA\Property(property: 'images', type: 'array', nullable: true, items: new OA\Items(type: 'string'), example: ['php:8.3', 'composer'], description: 'Every image to keep ready; [] for none, null for what .env-core says.', x: ['mcp-nullable' => true]),
+                new OA\Property(property: 'budget', type: 'string', nullable: true, example: '6G', description: 'A size like 6G or 512M, or none for anything down to the reserve; null for .env-core or the default.', x: ['mcp-nullable' => true]),
+                new OA\Property(property: 'reserve', type: 'string', nullable: true, example: '10G', description: 'A size like 10G; null for .env-core or the default.', x: ['mcp-nullable' => true]),
             ],
         )),
         responses: [

@@ -54,9 +54,9 @@ class SystemEngineAddressController extends Controller
         x: ['mcp-description' => 'Changes the certificate name new project sites are named under (cert_domain; empty restores the default), the Let\'s Encrypt email, or the default tunnel for new projects (panelalpha or none). Nothing is issued: system_engine_cert_request does that. Refused 403 for a project-scoped token.'],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             properties: [
-                new OA\Property(property: 'cert_domain', type: 'string', nullable: true, example: 'panel.example.com', description: 'A hostname that already points at this server; empty or null for the default.'),
-                new OA\Property(property: 'cert_email', type: 'string', nullable: true, example: 'ops@example.com', description: 'Where Let\'s Encrypt sends expiry warnings; empty or null for none.'),
-                new OA\Property(property: 'default_tunnel', type: 'string', enum: ['panelalpha', 'none'], nullable: true, example: 'panelalpha', description: 'null removes the setting, which behaves as panelalpha.'),
+                new OA\Property(property: 'cert_domain', type: 'string', nullable: true, example: 'panel.example.com', description: 'A hostname that already points at this server; empty or null for the default.', x: ['mcp-nullable' => true]),
+                new OA\Property(property: 'cert_email', type: 'string', nullable: true, example: 'ops@example.com', description: 'Where Let\'s Encrypt sends expiry warnings; empty or null for none.', x: ['mcp-nullable' => true]),
+                new OA\Property(property: 'default_tunnel', type: 'string', enum: ['panelalpha', 'none'], nullable: true, example: 'panelalpha', description: 'null removes the setting, which behaves as panelalpha.', x: ['mcp-nullable' => true]),
             ],
         )),
         responses: [

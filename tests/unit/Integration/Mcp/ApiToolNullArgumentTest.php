@@ -6,6 +6,10 @@ use App\Mcp\Tools\Api\ApiTool;
 use App\Mcp\Tools\Api\Firewall\FirewallRuleUpdateTool;
 use App\Mcp\Tools\Api\Projects\ProjectDeployArchiveTool;
 use App\Mcp\Tools\Api\Projects\ProjectRebuildTool;
+use App\Mcp\Tools\Api\Projects\ProjectSourceAttachTool;
+use App\Mcp\Tools\Api\System\SystemBackupSettingsSetTool;
+use App\Mcp\Tools\Api\System\SystemEngineAddressSetTool;
+use App\Mcp\Tools\Api\System\SystemPrewarmSetTool;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Http\Request as HttpRequest;
 use Illuminate\JsonSchema\JsonSchema as JsonSchemaFactory;
@@ -22,13 +26,15 @@ use Tests\TestCase;
  */
 class ApiToolNullArgumentTest extends TestCase
 {
+    private const NULL_PROMISE = '/\bnull (for|clears|removes|switches|puts|restores)\b/i';
+
     protected function setUp(): void
     {
         parent::setUp();
 
         Route::post('/api/test-mcp/null-echo', fn (HttpRequest $r) => response()->json([
             'keys' => array_keys($r->all()),
-            'json_keys' => array_keys((array)$r->json()->all()),
+            'json_keys' => array_keys((array) $r->json()->all()),
             'values' => $r->all(),
         ]));
     }
@@ -66,21 +72,46 @@ class ApiToolNullArgumentTest extends TestCase
 
     public function test_the_tools_whose_api_gives_null_a_meaning_admit_it(): void
     {
-        $this->assertSame(['env_vars'], $this->nullable(new ProjectRebuildTool()));
-        $this->assertSame(['env_vars'], $this->nullable(new ProjectDeployArchiveTool()));
+        $this->assertSame(['env_vars'], $this->nullable(new ProjectRebuildTool));
+        $this->assertSame(['env_vars'], $this->nullable(new ProjectDeployArchiveTool));
         // A null scope puts the rule back on its default (host, or both for an inbound deny), as a null direction does.
         $this->assertSame(
             ['scope', 'direction', 'protocol', 'port', 'source', 'destination', 'comment'],
-            $this->nullable(new FirewallRuleUpdateTool())
+            $this->nullable(new FirewallRuleUpdateTool)
         );
+    }
+
+    public function test_a_setting_that_null_switches_off_admits_null(): void
+    {
+        $this->assertSame(['nice', 'ionice_class'], $this->nullable(new SystemBackupSettingsSetTool));
+        $this->assertSame(['cert_domain', 'cert_email', 'default_tunnel'], $this->nullable(new SystemEngineAddressSetTool));
+        $this->assertSame(['images', 'budget', 'reserve'], $this->nullable(new SystemPrewarmSetTool));
+        $this->assertContains('env_vars', $this->nullable(new ProjectSourceAttachTool));
+    }
+
+    public function test_every_argument_whose_description_says_what_null_does_admits_null(): void
+    {
+        $promised = [];
+        foreach (require app_path('Mcp/Tools/Api/generated-tools.php') as $class) {
+            $tool = new $class;
+            $properties = (array) (JsonSchemaFactory::object($tool->schema(...))->toArray()['properties'] ?? []);
+            foreach ($properties as $name => $property) {
+                if (preg_match(self::NULL_PROMISE, (string) ($property['description'] ?? '')) === 1
+                    && ! in_array($name, $this->nullable($tool), true)) {
+                    $promised[] = $tool->name().'.'.$name;
+                }
+            }
+        }
+
+        $this->assertSame([], $promised, 'These describe a null the tool drops; mark the OpenAPI property x-mcp-nullable.');
     }
 
     public function test_the_generator_marks_only_x_mcp_nullable_properties(): void
     {
-        $dir = 'storage/framework/testing/mcp-null-' . bin2hex(random_bytes(4));
-        File::makeDirectory(base_path($dir . '/out'), 0755, true);
+        $dir = 'storage/framework/testing/mcp-null-'.bin2hex(random_bytes(4));
+        File::makeDirectory(base_path($dir.'/out'), 0755, true);
         try {
-            file_put_contents(base_path($dir . '/spec.json'), json_encode(['paths' => [
+            file_put_contents(base_path($dir.'/spec.json'), json_encode(['paths' => [
                 '/things' => ['post' => [
                     'summary' => 'Create a thing',
                     'tags' => ['Things'],
@@ -90,15 +121,15 @@ class ApiToolNullArgumentTest extends TestCase
                     ]]]]],
                 ]],
             ]]));
-            file_put_contents(base_path($dir . '/names.php'), "<?php return ['POST /things' => 'thing_create'];");
+            file_put_contents(base_path($dir.'/names.php'), "<?php return ['POST /things' => 'thing_create'];");
 
             $this->artisan('mcp:tool:generate', [
-                '--spec' => $dir . '/spec.json',
-                '--out' => $dir . '/out',
-                '--names' => $dir . '/names.php',
+                '--spec' => $dir.'/spec.json',
+                '--out' => $dir.'/out',
+                '--names' => $dir.'/names.php',
             ])->assertExitCode(0);
 
-            $tool = (string)file_get_contents(base_path($dir . '/out/Things/ThingCreateTool.php'));
+            $tool = (string) file_get_contents(base_path($dir.'/out/Things/ThingCreateTool.php'));
             $this->assertStringContainsString("'cleared' => \$schema->object()->nullable(),", $tool);
             $this->assertStringContainsString("'plain' => \$schema->string(),", $tool);
         } finally {
@@ -109,7 +140,8 @@ class ApiToolNullArgumentTest extends TestCase
     /** @param array<string, mixed> $arguments */
     private function callTool(array $arguments): array
     {
-        $tool = new class extends ApiTool {
+        $tool = new class extends ApiTool
+        {
             protected function method(): string
             {
                 return 'POST';
@@ -137,13 +169,14 @@ class ApiToolNullArgumentTest extends TestCase
         /** @var Response $response */
         $response = $tool->handle(new Request($arguments));
 
-        return json_decode((string)$response->content(), true)['data'];
+        return json_decode((string) $response->content(), true)['data'];
     }
 
     /** A tool with a default on a non-nullable argument and a nullable one beside it. */
     private function callToolWithDefaults(array $arguments): array
     {
-        $tool = new class extends ApiTool {
+        $tool = new class extends ApiTool
+        {
             protected function method(): string
             {
                 return 'POST';
@@ -176,7 +209,7 @@ class ApiToolNullArgumentTest extends TestCase
         /** @var Response $response */
         $response = $tool->handle(new Request($arguments));
 
-        return json_decode((string)$response->content(), true)['data'];
+        return json_decode((string) $response->content(), true)['data'];
     }
 
     /** @return list<string> */
@@ -185,8 +218,8 @@ class ApiToolNullArgumentTest extends TestCase
         $properties = JsonSchemaFactory::object($tool->schema(...))->toArray()['properties'] ?? [];
 
         return array_keys(array_filter(
-            (array)$properties,
-            fn (array $p): bool => in_array('null', (array)($p['type'] ?? []), true)
+            (array) $properties,
+            fn (array $p): bool => in_array('null', (array) ($p['type'] ?? []), true)
         ));
     }
 }
