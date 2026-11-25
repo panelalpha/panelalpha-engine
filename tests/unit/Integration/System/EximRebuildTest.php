@@ -108,6 +108,31 @@ class EximRebuildTest extends TestCase
         $this->assertStringNotContainsString('&quot;', $passwd);
     }
 
+    /** Saving the settings GET answered, unchanged, writes nothing new and leaves the running Exim alone. */
+    public function test_rebuilding_with_the_same_settings_leaves_exim_running(): void
+    {
+        $config = ['smarthost_provider' => 'sendgrid', 'sendgrid_api_token' => 'sg-token-123', 'sender_domain' => 'example.com'];
+        $this->eximWithConfig($this->recordingSystem(), $config)->rebuildEximConfig();
+        $system = $this->recordingSystem();
+
+        $this->eximWithConfig($system, $config)->rebuildEximConfig();
+
+        $this->assertSame([], $system->journal);
+        $this->assertSame([], $system->requests);
+    }
+
+    public function test_rebuilding_with_a_changed_secret_alone_restarts_exim(): void
+    {
+        $config = ['smarthost_provider' => 'sendgrid', 'sendgrid_api_token' => 'sg-token-123', 'sender_domain' => 'example.com'];
+        $this->eximWithConfig($this->recordingSystem(), $config)->rebuildEximConfig();
+        $system = $this->recordingSystem();
+
+        $this->eximWithConfig($system, ['sendgrid_api_token' => 'sg-token-456'] + $config)->rebuildEximConfig();
+
+        $this->assertSame("*:apikey:sg-token-456\n", file_get_contents($this->tmpRoot . '/config/exim/passwd.client'));
+        $this->assertSame(['update-exim4.conf', 'exim4-restart'], $system->journal);
+    }
+
     /** Docker leaves a directory where a bind-mounted file was missing; writing into it is not a rebuild. */
     public function test_a_config_path_that_is_a_directory_fails_the_rebuild(): void
     {

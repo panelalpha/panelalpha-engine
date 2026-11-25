@@ -121,12 +121,16 @@ class EximRebuildOutputTest extends TestCase
         $templates = $this->root . '/templates/config';
         $this->assertSame([
             "read {$templates}/exim-update-conf.blade.php",
+            "read {$exim}/update-exim4.conf.conf",
             "write {$exim}/update-exim4.conf.conf",
             "read {$templates}/exim-passwd.blade.php",
+            "read {$exim}/passwd.client",
             "write {$exim}/passwd.client",
             "read {$templates}/exim/rewrite.conf",
+            "read {$exim}/rewrite.conf",
             "write {$exim}/rewrite.conf",
             "read {$templates}/exim-transport.blade.php",
+            "read {$exim}/transport.conf",
             "write {$exim}/transport.conf",
             "write {$exim}/panelalpha/senders",
             'exec compose.eximUpdateConfig',
@@ -181,6 +185,7 @@ class EximRebuildOutputTest extends TestCase
 
         $this->assertSame([
             'read ' . $this->root . '/templates/config/exim-update-conf.blade.php',
+            'read ' . $this->root . '/config/exim/update-exim4.conf.conf',
             'write ' . $this->root . '/config/exim/update-exim4.conf.conf',
             'read ' . $this->root . '/templates/config/exim-passwd.blade.php',
         ], $system->journal);

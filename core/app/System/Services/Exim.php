@@ -57,23 +57,26 @@ class Exim
         private EngineSystem $system,
     ) {}
 
+    /** Writes the files Exim reads from the stored settings and restarts it only when one of them changed. */
     public function rebuildEximConfig(): void
     {
         $config = $this->eximConfig();
 
-        $this->writeUpdateConf($config);
-        $this->writePasswdClient($config);
-        $this->writeRewriteConf();
-        $this->writeTransportConf($config);
+        $changed = $this->writeUpdateConf($config);
+        $changed = $this->writePasswdClient($config) || $changed;
+        $changed = $this->writeRewriteConfIfChanged() || $changed;
+        $changed = $this->writeTransportConf($config) || $changed;
         $this->refreshSenderMap();
 
-        $this->applyConfig();
+        if ($changed) {
+            $this->applyConfig();
+        }
     }
 
     /**
      * @param  array<string, string>  $config
      */
-    private function writeUpdateConf(array $config): void
+    private function writeUpdateConf(array $config): bool
     {
         $updateConfPath = $this->system->engineDirPath().'/config/exim/update-exim4.conf.conf';
         $updateConfTemplatePath = $this->system->engineDirPath().'/templates/config/exim-update-conf.blade.php';
@@ -88,7 +91,8 @@ class Exim
             ...$this->networkSettings(),
         ];
         $updateConf = Blade::render($updateConfTemplate, $templateVars);
-        $this->writeConfigFile($updateConfPath, $updateConf);
+
+        return $this->installIfChanged($updateConfPath, $updateConf);
     }
 
     /**
@@ -124,7 +128,7 @@ class Exim
     /**
      * @param  array<string, string>  $config
      */
-    private function writePasswdClient(array $config): void
+    private function writePasswdClient(array $config): bool
     {
         $passwdPath = $this->system->engineDirPath().'/config/exim/passwd.client';
         $passwdTemplatePath = $this->system->engineDirPath().'/templates/config/exim-passwd.blade.php';
@@ -137,7 +141,8 @@ class Exim
             'password' => $password,
         ];
         $passwd = Blade::render($passwdTemplate, $templateVars);
-        $this->writeConfigFile($passwdPath, $passwd);
+
+        return $this->installIfChanged($passwdPath, $passwd);
     }
 
     /**
@@ -172,16 +177,9 @@ class Exim
 
     /**
      * The rewrite rule reads the sender map instead of carrying its values, so the shipped rule is the whole of it and
-     * an install that still carries an earlier one is given this one here. It names the server only as its fallback, for
+     * an install that still carries an earlier one is given this one. It names the server only as its fallback, for
      * a map that is missing or names no one.
      */
-    private function writeRewriteConf(): void
-    {
-        $rewritePath = $this->system->engineDirPath().'/config/exim/rewrite.conf';
-
-        $this->writeConfigFile($rewritePath, $this->rewriteConf());
-    }
-
     private function rewriteConf(): string
     {
         $shipped = $this->system->filesystem()->fileGetContents($this->system->engineDirPath().'/templates/config/exim/rewrite.conf');
@@ -205,7 +203,7 @@ class Exim
     /**
      * @param  array<string, string>  $config
      */
-    private function writeTransportConf(array $config): void
+    private function writeTransportConf(array $config): bool
     {
         $transportPath = $this->system->engineDirPath().'/config/exim/transport.conf';
         $transportTemplatePath = $this->system->engineDirPath().'/templates/config/exim-transport.blade.php';
@@ -215,7 +213,8 @@ class Exim
             'smtp_implicit_tls' => ! empty($config['smtp_implicit_tls']),
         ];
         $transport = Blade::render($transportTemplate, $templateVars);
-        $this->writeConfigFile($transportPath, $transport);
+
+        return $this->installIfChanged($transportPath, $transport);
     }
 
     /** Writes the sender map, which the rewrite rule reads per message: no restart follows. */
@@ -448,9 +447,12 @@ class Exim
 
     private function writeRewriteConfIfChanged(): bool
     {
-        $path = $this->system->engineDirPath().'/config/exim/rewrite.conf';
+        return $this->installIfChanged($this->system->engineDirPath().'/config/exim/rewrite.conf', $this->rewriteConf());
+    }
 
-        return $this->writeConfigFileIfChanged($path, $this->currentContents($path), $this->rewriteConf());
+    private function installIfChanged(string $path, string $contents): bool
+    {
+        return $this->writeConfigFileIfChanged($path, $this->currentContents($path), $contents);
     }
 
     /** A file that cannot be read, such as one an install has not written yet, is written afresh. */
