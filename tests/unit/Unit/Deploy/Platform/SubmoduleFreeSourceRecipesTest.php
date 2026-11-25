@@ -22,6 +22,7 @@ class SubmoduleFreeSourceRecipesTest extends TestCase
             'OneDev' => ['github.com/theonedev/onedev'],
             'OpenEMR' => ['github.com/openemr/openemr'],
             'Keeper.sh' => ['github.com/ridafkih/keeper.sh'],
+            'ChronoFrame' => ['github.com/hoshinosuzumi/chronoframe'],
         ];
     }
 

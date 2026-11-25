@@ -24,6 +24,11 @@ description: >-
   carry no session check, and GET /api/wizard/schema?namespace=admin returns
   CFRAME_ADMIN_PASSWORD in its response (server/api/wizard/schema.get.ts at
   upstream HEAD).
+
+  The repository's apps/admin submodule points at a private repository, and
+  the image carries the app, so the deploy fetches no submodules.
+git:
+  submodules: []
 credentials:
   login_path: /signin
   adopt_from: .panelalpha/chronoframe/chronoframe.env
