@@ -48,7 +48,7 @@ final class EleventyOutputDir
                 continue;
             }
 
-            return preg_match(self::CONFIG_OUTPUT, ConfigBlock::of($config, 'dir'), $m) === 1 ? $m[2] : null;
+            return JsConfigText::of($config)->ownMatches(self::CONFIG_OUTPUT, ['dir'])[0][2] ?? null;
         }
 
         return null;

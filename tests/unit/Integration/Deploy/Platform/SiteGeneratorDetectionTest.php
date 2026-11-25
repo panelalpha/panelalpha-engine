@@ -125,6 +125,14 @@ class SiteGeneratorDetectionTest extends TestCase
         $this->assertBuilt('eleventy', 'dist', 'npm run build');
     }
 
+    public function test_eleventys_commented_out_output_is_not_the_output_directory(): void
+    {
+        $this->node(['build' => 'eleventy'], ['@11ty/eleventy' => '^3.1.2']);
+        $this->write('eleventy.config.js', "export default function () {\n  return { dir: {\n    input: 'src',\n    // output: 'public',\n  } };\n}\n");
+
+        $this->assertSame('_site', $this->detect()['output_directory']);
+    }
+
     public function test_eleventy_without_an_output_writes_site(): void
     {
         $this->node(['start' => 'eleventy --serve'], ['@11ty/eleventy' => '^3.0.0']);
