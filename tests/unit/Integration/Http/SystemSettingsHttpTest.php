@@ -274,6 +274,7 @@ class SystemSettingsHttpTest extends TestCase
     {
         $this->broker->answer('compose.eximSendTestEmail', "accepted\n");
         $this->broker->answer('files.isDirectory', exit: 1, match: '/config/exim/');
+        $this->broker->hostFile('/config/exim/update-exim4.conf.conf', "dc_eximconfig_configtype='internet'\n");
 
         $response = $this->postJson('/api/system/exim-send-test-email', [
             'email' => 'ops@example.com',
