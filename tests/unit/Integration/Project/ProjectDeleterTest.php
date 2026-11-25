@@ -21,6 +21,8 @@ use App\Lib\Task\TaskCanceller;
 use App\Models\SecretVaultEntry;
 use App\Models\Task;
 use App\Models\User;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 use Mockery;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
 use Tests\Support\InMemoryDatabase;
@@ -437,6 +439,32 @@ class ProjectDeleterTest extends TestCase
         $this->assertStringContainsString("deploy task {$task->id} is running", $e->getMessage());
         $this->assertSame(Task::STATUS_RUNNING, $task->refresh()->status);
         $this->assertSame([], $this->destroyed);
+    }
+
+    public function test_a_task_a_worker_takes_after_the_idle_check_refuses_the_delete(): void
+    {
+        $user = $this->makeUser($this->name);
+        $task = $this->task(DeployProject::class, $this->name);
+        $this->takeOnceTheIdleCheckHasRun($task);
+
+        $e = $this->refusal(fn () => $this->deleter()->delete($user));
+
+        $this->assertStringContainsString("deploy task {$task->id} is running", $e->getMessage());
+        $this->assertSame(Task::STATUS_RUNNING, $task->refresh()->status);
+        $this->assertSame([], $this->destroyed);
+    }
+
+    /** A worker's write landing after the delete looked for running and stopping tasks, before it lists the queued ones. */
+    private function takeOnceTheIdleCheckHasRun(Task $task): void
+    {
+        $taken = false;
+        DB::listen(static function (QueryExecuted $query) use ($task, &$taken): void {
+            if ($taken || ! str_contains($query->sql, 'tasks') || ! in_array(Task::STATUS_CANCELLED, $query->bindings, true)) {
+                return;
+            }
+            $taken = true;
+            Task::query()->whereKey($task->id)->first()->markRunning('job-raced');
+        });
     }
 
     public function test_a_deploy_holding_the_lock_without_a_task_refuses_the_delete(): void

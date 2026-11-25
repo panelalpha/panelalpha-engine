@@ -78,6 +78,7 @@ class ProjectDeleter
             $this->assertIdle($user);
             $user->project()->assertDeletable();
             $this->cancelQueued($user);
+            $this->assertIdle($user);
             $this->releaseApiAccess($user);
             $this->removeFromApiAccessScopes($user);
             $this->publicRouting->forget($user->username);
@@ -248,7 +249,8 @@ class ProjectDeleter
     }
 
     /**
-     * A task that cannot be cancelled was taken by a worker since the idle check, so it is re-run.
+     * A task that cannot be cancelled was taken by a worker since the idle check, so it is re-run; the caller runs it once
+     * more after, for a task a worker took before this listed the queued ones.
      *
      * @throws ProjectBusyException
      */
