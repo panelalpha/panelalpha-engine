@@ -81,9 +81,30 @@ They start from the `start` script when there is one.
 
 ### Apps that build into files
 
-Vite, Angular, Create React App, Astro when it builds a static site and Next.js when it exports static files. The engine builds the files, then shows them as a website.
+Vite, Angular, Create React App, Astro when it builds a static site, SvelteKit with adapter-static, Nuxt with `nuxt generate`, React Router with `ssr: false`, and Next.js when it exports static files. The engine builds the files, then shows them as a website, from the folder the build wrote them to.
 
-Next.js counts as a static export when `next.config` sets `output: "export"` for every build, or when the `build` script runs `next export`. A setting that applies only under a condition, such as `GITHUB_PAGES=1`, does not count: the app runs as a Next.js server. The build has the last word. A build expected to export that makes a server build (`.next/BUILD_ID` and no `out/index.html`) is served with `next start`. A build expected to run as a server that writes `out/index.html` is served as static files. Either way the engine keeps that build and does not build again. An export whose `next.config` also sets `distDir` is served from that directory, where Next.js 13.4 and later write it, instead of `out/`.
+### Static or server: the build decides
+
+Next.js, SvelteKit, Astro, Nuxt, React Router and Remix build either a static site or a server from the same commands. The engine builds once, then looks at what the build wrote and serves that:
+
+| Framework | Served as files when the build wrote | Run as a server when the build wrote |
+|---|---|---|
+| Next.js | `out/index.html` (or the export's `distDir`) | `.next/standalone/server.js`, or `.next/BUILD_ID` for `next start` |
+| SvelteKit | `index.html` in adapter-static's folder | `build/index.js` (adapter-node) |
+| Astro | `dist/index.html` | `dist/server/entry.mjs` (the Node adapter) |
+| Nuxt, TanStack Start | only `.output/public/index.html` | `.output/server/index.mjs` |
+| React Router, Remix | only `build/client/index.html` | `build/server/index.js` |
+
+The deploy log says which, and why:
+
+```text
+Serving out/ as a static site: the build wrote out/index.html, a static export
+Running node build/index.js: the build wrote build/index.js, a Node server
+```
+
+Before the build, the engine reads the project's config to guess: `output: "export"` in `next.config` for every build, or a `build` script that runs `next export`; the adapter `svelte.config` imports; Astro's adapter and `output`; `ssr: false` in `react-router.config`; a `build` script that runs `nuxt generate`. Inspecting a repository shows that guess, with `serving: predicted`. The guess picks the build command, so a static site's `astro check` or `svelte-check` before the build is left out. A guess the build proves wrong costs nothing: what the build wrote is served, with no second build. Either way the site keeps the same port.
+
+Any other app that builds into files is served from the one folder its build wrote an `index.html` into, the expected one first. A build that wrote pages into several folders fails and names them.
 
 ### If package.json is almost empty
 
@@ -150,11 +171,11 @@ These are the short names the engine uses when you inspect a repository and in d
 | `rust` | Rust |
 | `java` | Java |
 | `dotnet` | .NET |
-| `nextjs` | Next.js, including a static export |
+| `nextjs` | Next.js, as a server or a static export |
 | `nuxt` | Nuxt |
-| `sveltekit` | SvelteKit, including static |
-| `remix` | Remix and React Router (framework mode) |
-| `astro` | Astro, including when it runs on the server |
+| `sveltekit` | SvelteKit, as a server or a static site |
+| `remix` | Remix and React Router (framework mode), as a server or a single-page app |
+| `astro` | Astro, as a static site or a server |
 | `nestjs` | NestJS |
 | `tanstack-start` | TanStack Start |
 | `angular` | Angular |

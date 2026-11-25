@@ -37,6 +37,10 @@ Deploy https://github.com/org/app as php
 
 The project keeps that choice. A later deploy that names no recipe, such as a rebuild or a push, uses it again; name another one to change it.
 
+The recipe ids `nextjs-export`, `sveltekit-static` and `astro-ssr` name `nextjs`, `sveltekit` and `astro`: a request, an `extends` or a project that names one gets that recipe.
+
+For a framework that builds either a static site or a server, the answer's `runtime` and `output_directory` are a guess from the project's config, and `serving` says `predicted`: the build decides, [Static or server: the build decides](project-types.md#static-or-server-the-build-decides).
+
 ### What it looks at
 
 It tries the most specific match first.
@@ -65,12 +69,7 @@ The deploy log names every attempt:
 Recipe php failed (composer-unresolvable); trying express
 ```
 
-A Next.js build that made the other kind of output goes straight to the recipe that serves it, which keeps that build:
-
-```text
-The build wrote .next/BUILD_ID: it is a nextjs build, not a nextjs-export one; serving it with nextjs
-Keeping the build the previous recipe made from the same sources and commands
-```
+A framework that builds either a static site or a server, such as Next.js or SvelteKit, is one recipe, not two: its build is served as what it wrote, with no second attempt: [Static or server: the build decides](project-types.md#static-or-server-the-build-decides).
 
 What started is remembered, and the next deploy starts with it. If nothing starts, the deploy fails with the error of the first match.
 
