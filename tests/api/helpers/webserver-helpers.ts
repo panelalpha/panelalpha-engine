@@ -107,6 +107,22 @@ export function switchingDisabledReason(refusal: unknown): string | null {
   return sentence ? `This engine refuses every webserver switch: ${sentence[0].trim()}` : null;
 }
 
+/**
+ * The LiteSpeed serial to apply: the operator's own, else the one the engine reports
+ * under `webserver.metadata` in /system/info.
+ */
+export function litespeedSerial(
+  webserver: SystemInfo['webserver'] | undefined,
+  env: Record<string, string | undefined>
+): string | undefined {
+  const reported = typeof webserver === 'object' ? webserver.metadata?.serial_number : undefined;
+  return (
+    env.LITESPEED_SERIAL_NUMBER ??
+    env.LITESPEED_SERIAL ??
+    (typeof reported === 'string' && reported !== '' ? reported : undefined)
+  );
+}
+
 export interface WebserverInfo {
   slug: string;
   raw: SystemInfo['webserver'];

@@ -2,15 +2,10 @@ import { expect, test } from '@/fixtures/test-options';
 import {
   VALID_SLUGS,
   getWebserverInfo,
+  litespeedSerial,
   switchingDisabledReason,
 } from '@/helpers/webserver-helpers';
 import { expectStatus } from '@/helpers/expect-status';
-
-function litespeedSerial(webserver: { serial_number?: string } | undefined): string | undefined {
-  return (
-    process.env.LITESPEED_SERIAL_NUMBER ?? process.env.LITESPEED_SERIAL ?? webserver?.serial_number
-  );
-}
 
 test.describe('webserver information', () => {
   test('system info names the active webserver', async ({ api }) => {
@@ -213,7 +208,7 @@ test.describe('webserver configuration', () => {
     );
 
     const { data: info } = await api.getSystemInfo();
-    const serial = litespeedSerial(info.webserver as { serial_number?: string } | undefined);
+    const serial = litespeedSerial(info.webserver, process.env);
     test.skip(!serial, 'No LiteSpeed serial available — set LITESPEED_SERIAL_NUMBER.');
 
     expect((await api.updateWebserverConfig({ serial_number: serial! })).data).toBeDefined();
