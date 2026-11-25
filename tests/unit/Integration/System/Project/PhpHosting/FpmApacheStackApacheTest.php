@@ -368,6 +368,9 @@ class FpmApacheStackApacheTest extends TestCase
 
                     return '';
                 }
+                if (is_array($cmd) && LocalRoot::action($cmd) === 'compose.runningServices') {
+                    return "php\n";
+                }
                 if (is_array($cmd) && LocalRoot::action($cmd) !== 'account-container.exec' && ! in_array(LocalRoot::action($cmd), ['files.removeIfExists', 'compose.build', 'compose.up'], true)) {
                     return '';
                 }

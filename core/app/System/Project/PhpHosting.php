@@ -135,9 +135,43 @@ class PhpHosting implements Runtime
         }
     }
 
+    /** The php service first, which every exec into the account needs, then what the stack serves through it. */
     public function awaitReady(int $tries = 12, int $intervalSeconds = 5): void
     {
+        $this->awaitServiceRunning($tries, $intervalSeconds);
         $this->stack()->waitForAllRunning($this, $tries, $intervalSeconds);
+    }
+
+    /** @throws \RuntimeException when compose still lists no running php container after the last try */
+    private function awaitServiceRunning(int $tries, int $intervalSeconds): void
+    {
+        $tries = max(1, $tries);
+        for ($try = 1; $try <= $tries; $try++) {
+            if ($this->serviceRunning()) {
+                return;
+            }
+            if ($try < $tries) {
+                sleep(max(0, $intervalSeconds));
+            }
+        }
+
+        throw new \RuntimeException(sprintf(
+            'The %s service of %s is not running %d seconds after it was started; its container is still starting, restarting or has stopped.',
+            $this->defaultServiceName(),
+            $this->username(),
+            ($tries - 1) * max(0, $intervalSeconds),
+        ));
+    }
+
+    private function serviceRunning(): bool
+    {
+        try {
+            $running = $this->system()->exec(Privileged::compose($this->composeFilePath())->runningServices());
+        } catch (\Exception) {
+            return false;
+        }
+
+        return in_array($this->defaultServiceName(), preg_split('/\R/', trim($running)) ?: [], true);
     }
 
     public function isRunning(): bool

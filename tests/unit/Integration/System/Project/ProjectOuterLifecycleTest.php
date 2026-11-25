@@ -380,6 +380,9 @@ class ProjectOuterLifecycleTest extends TestCase
                     }
                     $this->journal[] = 'compose-up';
                 }
+                if (is_array($cmd) && LocalRoot::action($cmd) === 'compose.up' && $this->defaultTemplate !== 'dind') {
+                    $this->running = true;
+                }
                 if (is_array($cmd) && LocalRoot::action($cmd) === 'compose.runningServices') {
                     return $this->running ? "php\n" : '';
                 }

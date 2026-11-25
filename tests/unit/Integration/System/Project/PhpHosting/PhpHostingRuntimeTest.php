@@ -62,6 +62,34 @@ class PhpHostingRuntimeTest extends TestCase
         $this->assertSame('php-hosting', $project->kind());
     }
 
+    public function test_await_ready_waits_until_compose_lists_the_php_service_running(): void
+    {
+        $model = $this->userModel('frank');
+        $system = $this->recordingSystem($this->tmpRoot);
+        $system->runningServices = ['', "cron\n"];
+        $project = $this->phpHosting($system, $model);
+
+        $project->awaitReady(5, 0);
+
+        $this->assertSame(['running-services', 'running-services', 'running-services'], $system->journal);
+    }
+
+    public function test_await_ready_fails_when_the_php_service_never_runs(): void
+    {
+        $model = $this->userModel('grace');
+        $system = $this->recordingSystem($this->tmpRoot);
+        $system->runningServices = ['', '', ''];
+        $project = $this->phpHosting($system, $model);
+
+        try {
+            $project->awaitReady(3, 0);
+            $this->fail('A php service that never ran was reported ready.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('The php service of grace is not running', $e->getMessage());
+        }
+        $this->assertCount(3, $system->journal);
+    }
+
     public function test_prepare_user_app_from_sources_is_noop_for_php_hosting(): void
     {
         $model = $this->userModel('dave');
@@ -158,6 +186,9 @@ class PhpHostingRuntimeTest extends TestCase
             /** @var list<string> */
             public array $journal = [];
 
+            /** @var list<string> what each compose ps of the running services answers, in turn; then php */
+            public array $runningServices = [];
+
             public function __construct(
                 private string $engineRoot,
                 private bool $failOnComposeUp,
@@ -181,6 +212,11 @@ class PhpHostingRuntimeTest extends TestCase
                 }
                 $action = is_array($cmd) ? LocalRoot::action($cmd) : null;
                 $values = $action === null ? [] : LocalRoot::values($cmd);
+                if ($action === 'compose.runningServices') {
+                    $this->journal[] = 'running-services';
+
+                    return array_shift($this->runningServices) ?? "php\n";
+                }
                 if ($action === 'compose.up') {
                     $this->journal[] = 'compose-up';
                     if ($this->failOnComposeUp) {
