@@ -8,10 +8,14 @@ use App\Lib\Deploy\Template\TemplateLoader;
 /**
  * The nginx configs the static recipes ship: a single-page app rewrites every path that is not a file to index.html, while a
  * site of documents must not, as rewriting a typo to the front page turns a 404 into a page that says the wrong thing.
+ * Each one carries the same browser cache policy, {@see self::CACHE_CONTROL}.
  */
 final class NginxConfig
 {
     public const FILENAME = 'panelalpha.nginx.conf';
+
+    /** The Cache-Control map, written at http level ahead of the server block: conf.d files are included there. */
+    private const CACHE_CONTROL = 'nginx-cache-control.conf';
 
     /**
      * A path nginx can be handed inside double quotes: relative, no traversal, and none of the characters that would end the
@@ -25,7 +29,7 @@ final class NginxConfig
     /** The single-page-app config: same contents for every account. */
     public static function contents(): string
     {
-        return TemplateLoader::asset('nginx.conf');
+        return self::withCacheControl(TemplateLoader::asset('nginx.conf'));
     }
 
     /** The engine's "Project not configured" page as the answer to every path, with a 404. */
@@ -40,7 +44,7 @@ final class NginxConfig
      */
     public static function site(?string $entry = null): string
     {
-        return Template::named('nginx-site')->render(['entry' => self::safeEntry($entry)]);
+        return self::withCacheControl(Template::named('nginx-site')->render(['entry' => self::safeEntry($entry)]));
     }
 
     /** A Next.js export: a page per route, its own 404.html, and `$basePath` stripped when set. */
@@ -48,7 +52,12 @@ final class NginxConfig
     {
         $basePath = $basePath !== null && preg_match(self::SAFE_BASE_PATH, $basePath) === 1 ? $basePath : null;
 
-        return Template::named('nginx-next-export')->render(['base_path' => $basePath]);
+        return self::withCacheControl(Template::named('nginx-next-export')->render(['base_path' => $basePath]));
+    }
+
+    private static function withCacheControl(string $server): string
+    {
+        return TemplateLoader::asset(self::CACHE_CONTROL).$server;
     }
 
     /** A site generator's pages: the same shape as a Next.js export, at the root. */
