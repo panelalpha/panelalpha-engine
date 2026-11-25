@@ -37,9 +37,10 @@ class AppLauncherDiskFullRetryTest extends TestCase
         );
     }
 
+    /** The site the build turned out to be is recorded on the account, and nginx is put back for it. */
     public function test_the_host_compile_is_not_run_again(): void
     {
-        $launcher = $this->launcher();
+        $launcher = $this->launcher(['deploy_runtime' => 'nginx']);
         $failed = new Process(['sh', '-c', 'echo "ENOSPC: no space left on device" >&2; exit 1']);
         $failed->run();
 
@@ -71,7 +72,8 @@ class AppLauncherDiskFullRetryTest extends TestCase
         );
     }
 
-    private function launcher(): AppLauncher
+    /** @param  array<string, mixed>  $details */
+    private function launcher(array $details = []): AppLauncher
     {
         $calls = &$this->calls;
         $inner = $this->createStub(InnerDocker::class);
@@ -100,6 +102,7 @@ class AppLauncherDiskFullRetryTest extends TestCase
 
         $user = new User();
         $user->username = 'enospc-' . bin2hex(random_bytes(4));
+        $user->details = $details;
 
         $project = $this->createStub(Dind::class);
         $project->method('innerDocker')->willReturn($inner);

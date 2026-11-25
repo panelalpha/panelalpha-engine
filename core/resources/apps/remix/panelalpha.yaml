@@ -29,3 +29,6 @@ commands:
     serve: true
     run: '{{js.start:npx remix-serve ./build/server/index.js}}'
     description: "The project's own start script wins over this default when package.json defines one."
+# build/server/index.js is a server, which Node runs; a build that wrote only
+# build/client/index.html (`ssr: false`) is a single-page app nginx serves.
+serve_from: react-router

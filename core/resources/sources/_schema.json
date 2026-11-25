@@ -201,24 +201,12 @@
         }
       ]
     },
-    "hand_over": {
-      "description": "A file a host compile leaves when it made what another recipe serves, and that recipe: a build with no index.html in the output directory but a fresh `marker` (relative to the output directory's parent) is served by `recipe`, which keeps the build. `next build` writes `.next/BUILD_ID` without `output: \"export\"` and `out/index.html` with it. `runtime: nginx` or `node`.",
+    "serve_from": {
+      "description": "The framework whose resolver decides, after a host build, how what the build wrote is served: nginx over the folder holding its pages, or the Node server it wrote. `nextjs`: an export's `out/` (or its distDir), a standalone server, or `.next/BUILD_ID` for `next start`. `sveltekit`: `build/index.js` (adapter-node) or adapter-static's pages. `astro`: `dist/server/entry.mjs` or the pages. `nitro`: `.output/server` or only `.output/public` (`nuxt generate`). `react-router`: `build/server/index.js` or only `build/client/index.html`. The framework's config predicts which, before the build. A recipe naming none is served from the one folder the build wrote an index.html into, or as its start command says. `runtime: nginx` or `node`.",
       "anyOf": [
         {
-          "type": "object",
-          "required": ["marker", "recipe"],
-          "additionalProperties": false,
-          "properties": {
-            "marker": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$)).+$"
-            },
-            "recipe": {
-              "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9-]*$"
-            }
-          }
+          "type": "string",
+          "enum": ["nextjs", "sveltekit", "astro", "nitro", "react-router"]
         },
         {
           "type": "null"

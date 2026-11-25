@@ -2,12 +2,11 @@
 id: astro
 label: Astro
 priority: 900
-runtime: nginx
+runtime: node
 port: 8080
 output_directory: dist
 requires:
-  node:
-    role: build
+  node: runtime
 detect:
   any:
     - glob: astro.config
@@ -22,6 +21,12 @@ commands:
     stage: build
     run: '{{js.build:npx astro build}}'
     description: "The project's own build script wins over this default when package.json defines one."
-# astro.config's literal outDir under the workspace member holding it, and
-# its client/ half when an adapter is set; `dist` otherwise.
-output_from: astro
+  - id: serve
+    stage: start
+    serve: true
+    run: '{{js.start:node ./dist/server/entry.mjs}}'
+    description: "The project's own start script wins over this default when package.json defines one."
+# The Node adapter writes dist/server/entry.mjs, which Node runs; a static
+# build its pages, which nginx serves from astro.config's literal outDir (its
+# client/ half when an adapter is set). The adapter and `output` predict which.
+serve_from: astro

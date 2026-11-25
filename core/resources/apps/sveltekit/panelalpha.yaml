@@ -30,3 +30,7 @@ commands:
     serve: true
     run: '{{js.start:node build/index.js}}'
     description: "The project's own start script wins over this default when package.json defines one."
+# adapter-node writes build/index.js, which Node runs; adapter-static the
+# site's index.html into its `pages` folder, which nginx serves. The adapter
+# svelte.config imports predicts which.
+serve_from: sveltekit

@@ -16,6 +16,7 @@ use App\Lib\Deploy\Platform\Runtime\Images;
 use App\Lib\Deploy\Platform\Runtime\JsPackageManager;
 use App\Lib\Deploy\Platform\Runtime\SpaApiServe;
 use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
+use App\Lib\Deploy\Platform\Serve\ServePlan;
 use App\Lib\Deploy\Platform\StageScript;
 use App\Lib\Deploy\Platform\Strategies;
 use App\System;
@@ -33,6 +34,9 @@ class FrameworkStrategy
     private const NODE_PORT = 3000;
 
     private DindProject $dind;
+
+    /** What the serving side of a host build is written from once the build has run, {@see serveBuilt()}. */
+    private ?HostBuiltServing $awaitingBuild = null;
 
     public function __construct(DindProject $dind)
     {
@@ -57,7 +61,7 @@ class FrameworkStrategy
         );
 
         if ($isNginx || DeployCompose::isHostCompiled($decision)) {
-            $this->applyHostCompiled($decision, $projectDir, $chown, $isNginx, $appConfig);
+            $this->awaitHostBuild($decision, $projectDir, $chown, $isNginx, $appConfig);
 
             return;
         }
@@ -66,44 +70,96 @@ class FrameworkStrategy
     }
 
     /**
-     * nginx-static and standalone-Node recipes are compiled on the host and served from a stock image, which has
-     * nothing baked in, so the staged entrypoint runs as the command or the recipe's migrate never runs.
+     * nginx-static and standalone-Node recipes are compiled on the host and served from a stock image. How is decided
+     * from what the build wrote ({@see serveBuilt()}); until then only the compose is written, from detection's prediction,
+     * since the routing reads its port and the env its services before anything runs.
      *
      * @param  array<string, mixed>  $decision
      */
-    private function applyHostCompiled(
+    private function awaitHostBuild(
         array $decision,
         string $projectDir,
         ?string $chown,
         bool $isNginx,
-        ?AppConfig $appConfig = null
+        ?AppConfig $appConfig
     ): void {
-        $system = $this->dind->system();
-
-        if ($isNginx) {
-            $system->filesystem()->writeFileReplacingPath(
-                $projectDir.'/'.NginxConfig::FILENAME,
-                self::staticSiteConfig($decision, $projectDir),
-                $chown,
-                '644'
-            );
-        }
-        $port = (int) ($decision['port_hint'] ?? ($isNginx ? self::NGINX_PORT : self::NODE_PORT));
-
         $decision['image'] = $this->runtimeImage($decision, $projectDir, $isNginx);
+        $serving = new HostBuiltServing(
+            $decision,
+            $this->stackDecision($decision, $projectDir),
+            $projectDir,
+            $chown,
+            (int) ($decision['port_hint'] ?? ($isNginx ? self::NGINX_PORT : self::NODE_PORT)),
+            $appConfig
+        );
+        $this->writeComposeFrom($serving->stack, $serving);
+        $this->awaitingBuild = $serving;
+    }
+
+    /**
+     * The serving side of the host build that just ran, for the build it made: nginx's config, the serve scripts, the
+     * staged entrypoint a stock image runs as its command (or the recipe's migrate never runs) and the compose. Null keeps
+     * detection's prediction; with nothing prepared to serve (a restore starting what it copied), nothing is written.
+     */
+    public function serveBuilt(?ServePlan $plan): void
+    {
+        $serving = $this->awaitingBuild;
+        $this->awaitingBuild = null;
+        if ($serving === null) {
+            return;
+        }
+        $decision = $plan?->applyTo($serving->decision) ?? $serving->decision;
+        $stack = $plan?->applyTo($serving->stack) ?? $serving->stack;
+        if (($decision['runtime'] ?? null) === PlatformManifest::RUNTIME_NGINX) {
+            $this->writeStaticSiteConfig($decision, $plan, $serving);
+        } elseif ($this->writeProcessFiles($decision, $serving)) {
+            $stack['entrypoint'] = StageScript::FILENAME;
+        }
+        $this->writeComposeFrom($stack, $serving);
+        $this->dind->freezeDeploySnapshot(self::servedSnapshot($decision));
+    }
+
+    /**
+     * What the project list, the health checks and the next start read of how it is served: nginx needs no Node image.
+     *
+     * @param  array<string, mixed>  $decision
+     * @return array<string, mixed>
+     */
+    private static function servedSnapshot(array $decision): array
+    {
+        $runtime = $decision['runtime'] ?? null;
+
+        return ['deploy_runtime' => $runtime] + ($runtime === PlatformManifest::RUNTIME_NGINX ? ['deploy_image' => null] : []);
+    }
+
+    /** @param  array<string, mixed>  $decision */
+    private function writeStaticSiteConfig(array $decision, ?ServePlan $plan, HostBuiltServing $serving): void
+    {
+        $this->dind->system()->filesystem()->writeFileReplacingPath(
+            $serving->projectDir.'/'.NginxConfig::FILENAME,
+            $plan?->nginxConfig() ?? self::predictedSiteConfig($decision, $serving->projectDir),
+            $serving->chown,
+            '644'
+        );
+    }
+
+    /**
+     * The serve scripts and the staged entrypoint of a process; whether the entrypoint was written.
+     *
+     * @param  array<string, mixed>  $decision
+     */
+    private function writeProcessFiles(array $decision, HostBuiltServing $serving): bool
+    {
+        $system = $this->dind->system();
         if (DeployCompose::isStandaloneNodeOutput($decision)) {
-            $this->writeStandaloneServe($system, $projectDir, $chown);
+            $this->writeStandaloneServe($system, $serving->projectDir, $serving->chown);
         }
         $spaApi = SpaApiServe::fromDecision($decision);
         if ($spaApi !== null) {
-            $this->writeSpaApiServe($system, AppRoot::path($projectDir, $decision), $spaApi, $decision, $chown);
+            $this->writeSpaApiServe($system, AppRoot::path($serving->projectDir, $decision), $spaApi, $decision, $serving->chown);
         }
 
-        if ($this->dind->strategy()->entrypoint()->write($decision, $projectDir, $chown, [], $appConfig)) {
-            $decision['entrypoint'] = StageScript::FILENAME;
-        }
-
-        $this->writeCompose($decision, $projectDir, $chown, $port);
+        return $this->dind->strategy()->entrypoint()->write($decision, $serving->projectDir, $serving->chown, [], $serving->appConfig);
     }
 
     /**
@@ -112,7 +168,7 @@ class FrameworkStrategy
      *
      * @param  array<string, mixed>  $decision
      */
-    private static function staticSiteConfig(array $decision, string $projectDir): string
+    private static function predictedSiteConfig(array $decision, string $projectDir): string
     {
         $strategy = (string) ($decision['strategy'] ?? '');
         if (Strategies::isSiteGenerator($strategy)) {
@@ -221,20 +277,39 @@ class FrameworkStrategy
      */
     private function writeCompose(array $decision, string $projectDir, ?string $chown, int $port): void
     {
+        $this->dind->composeWriter()->writeGeneratedCompose(
+            $projectDir,
+            DeployCompose::framework($this->stackDecision($decision, $projectDir), $port, $this->dind->publicAppUrl()),
+            $chown
+        );
+    }
+
+    /** @param  array<string, mixed>  $stack  {@see stackDecision()} */
+    private function writeComposeFrom(array $stack, HostBuiltServing $serving): void
+    {
+        $this->dind->composeWriter()->writeGeneratedCompose(
+            $serving->projectDir,
+            DeployCompose::framework($stack, $serving->port, $this->dind->publicAppUrl()),
+            $serving->chown
+        );
+    }
+
+    /**
+     * The decision with the project's sidecars, its database and the account's env layered in, which the compose is
+     * rendered from; worked out once, as the database is provisioned here.
+     *
+     * @param  array<string, mixed>  $decision
+     * @return array<string, mixed>
+     */
+    private function stackDecision(array $decision, string $projectDir): array
+    {
         $strategy = $this->dind->strategy();
         $sidecars = $strategy->sidecars()->runtimeSidecarsFromProject($projectDir);
         $database = $strategy->database()->forService($decision, $sidecars['services']);
         $decision = $this->withDatabase($decision, $database);
         $decision = $strategy->sidecars()->mergeRuntimeSidecars($decision, $sidecars);
-        $this->dind->composeWriter()->writeGeneratedCompose(
-            $projectDir,
-            DeployCompose::framework(
-                $strategy->composeDecision($strategy->withPathPrefixKeys($decision, $projectDir)),
-                $port,
-                $this->dind->publicAppUrl()
-            ),
-            $chown
-        );
+
+        return $strategy->composeDecision($strategy->withPathPrefixKeys($decision, $projectDir));
     }
 
     /**

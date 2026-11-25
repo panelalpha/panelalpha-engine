@@ -1,0 +1,112 @@
+<?php
+
+namespace App\Lib\Deploy\Platform\Serve;
+
+use App\Lib\Deploy\Platform\Dockerfile\NginxConfig;
+use App\Lib\Deploy\Platform\PlatformManifest;
+
+/**
+ * How a host build is served, decided from what it wrote ({@see ServeResolver}): nginx over one of its folders, or the
+ * process the recipe runs. The serving side is written from it, after the build.
+ */
+final class ServePlan
+{
+    /** A single-page app: a path that is no file answers with index.html. */
+    public const SITE_SPA = 'spa';
+
+    /** A page per route and its own 404.html, as a site generator writes. */
+    public const SITE_PAGES = 'pages';
+
+    /** A Next.js export: pages per route under its `basePath`. */
+    public const SITE_NEXT_EXPORT = 'next-export';
+
+    /** The decision's start for a build predicted to write a site that wrote a server instead. */
+    public const SERVER_START_KEY = 'server_start_command';
+
+    private function __construct(
+        public readonly string $runtime,
+        public readonly ?string $root,
+        public readonly string $reason,
+        public readonly string $site = self::SITE_SPA,
+        public readonly ?string $basePath = null,
+        public readonly ?string $startCommand = null,
+    ) {}
+
+    /** nginx over $root, a folder of the checkout. */
+    public static function staticSite(string $root, string $reason, string $site = self::SITE_SPA, ?string $basePath = null): self
+    {
+        return new self(PlatformManifest::RUNTIME_NGINX, $root, $reason, $site, $basePath);
+    }
+
+    /** A Node server the build wrote under $root; a null $startCommand keeps the recipe's. */
+    public static function node(string $root, ?string $startCommand, string $reason): self
+    {
+        return new self(PlatformManifest::RUNTIME_NODE, $root, $reason, startCommand: $startCommand);
+    }
+
+    /**
+     * Served as the recipe declares, by its own runtime, from what it names.
+     *
+     * @param  array<string, mixed>  $decision
+     */
+    public static function declared(array $decision, string $reason): self
+    {
+        return new self((string) ($decision['runtime'] ?? PlatformManifest::RUNTIME_NODE), null, $reason);
+    }
+
+    public function isStatic(): bool
+    {
+        return $this->runtime === PlatformManifest::RUNTIME_NGINX;
+    }
+
+    /**
+     * The deploy log's line: what is served and why.
+     *
+     * @param  array<string, mixed>  $decision
+     */
+    public function describe(array $decision): string
+    {
+        if ($this->isStatic()) {
+            $what = $this->site === self::SITE_SPA ? 'a single-page app' : 'a static site';
+
+            return "Serving {$this->root}/ as {$what}: {$this->reason}";
+        }
+        $start = trim((string) $this->start($decision));
+
+        return ($start === '' ? 'Running the recipe\'s process' : "Running {$start}").": {$this->reason}";
+    }
+
+    /**
+     * $decision as the serving side is written from.
+     *
+     * @param  array<string, mixed>  $decision
+     * @return array<string, mixed>
+     */
+    public function applyTo(array $decision): array
+    {
+        $decision['runtime'] = $this->runtime;
+        if ($this->root !== null) {
+            $decision['output_directory'] = $this->root;
+        }
+        if (! $this->isStatic()) {
+            $decision['start_command'] = $this->start($decision);
+        }
+
+        return $decision;
+    }
+
+    /** @param  array<string, mixed>  $decision */
+    private function start(array $decision): ?string
+    {
+        return $this->startCommand ?? $decision[self::SERVER_START_KEY] ?? $decision['start_command'] ?? null;
+    }
+
+    public function nginxConfig(): string
+    {
+        return match ($this->site) {
+            self::SITE_NEXT_EXPORT => NginxConfig::nextExport($this->basePath),
+            self::SITE_PAGES => NginxConfig::generatedSite(),
+            default => NginxConfig::contents(),
+        };
+    }
+}

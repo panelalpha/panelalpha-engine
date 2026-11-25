@@ -3,6 +3,7 @@
 namespace App\Lib\Deploy\Inspect\Report;
 
 use App\Lib\Deploy\Compose\AppRoot;
+use App\Lib\Deploy\Compose\DeployCompose;
 use App\Lib\Deploy\Detect\DeployabilityCheck;
 use App\Lib\Deploy\Detect\DeployRefusal;
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
@@ -15,6 +16,7 @@ use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Runtime\JsPackageManager;
 use App\Lib\Deploy\Platform\Runtime\PythonRuntime;
 use App\Lib\Deploy\Platform\Runtime\Requirement;
+use App\Lib\Deploy\Platform\Serve\ServeResolver;
 use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Findings\Finding;
 use InvalidArgumentException;
@@ -87,6 +89,7 @@ final class ApplicationReport
             'platform' => $this->declared('platform'),
             'label' => (string) $this->decision['label'],
             'runtime' => $this->decision['runtime'] ?? null,
+            'serving' => $this->serving(),
             'image' => $this->declared('image'),
             'package_manager' => $this->packageManager(),
             'output_directory' => $this->decision['output_directory'] ?? null,
@@ -106,6 +109,18 @@ final class ApplicationReport
             'commands' => $this->commands(),
             'stages' => $this->stages(),
         ];
+    }
+
+    /**
+     * `predicted` when `runtime` and `output_directory` are detection's guess for a build made on the host, which is served
+     * as what that build writes decides ({@see ServeResolver}); `declared` when the recipe fixes them.
+     */
+    private function serving(): string
+    {
+        $strategy = (string) $this->decision['strategy'];
+        $runtime = is_string($this->decision['runtime'] ?? null) ? $this->decision['runtime'] : null;
+
+        return $strategy !== Strategies::STATIC && DeployCompose::servedFromHostBuild($strategy, $runtime) ? 'predicted' : 'declared';
     }
 
     /**

@@ -8,8 +8,11 @@ port: 3000
 output_directory: build
 requires:
   node: runtime
+# Framework mode, with a server or with `ssr: false` for every build.
 detect:
-  probe: react-router-server
+  any:
+    - glob: react-router.config
+    - dep: '@react-router/dev'
 commands:
   - id: npm-install
     stage: build
@@ -25,3 +28,7 @@ commands:
     serve: true
     run: '{{js.start:npx react-router-serve ./build/server/index.js}}'
     description: "The project's own start script wins over this default when package.json defines one."
+# build/server/index.js is a server, which Node runs; `ssr: false` in
+# react-router.config predicts, and a build that wrote only
+# build/client/index.html makes, a single-page app nginx serves.
+serve_from: react-router

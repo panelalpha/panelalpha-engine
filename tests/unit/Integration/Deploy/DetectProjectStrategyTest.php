@@ -556,10 +556,10 @@ class DetectProjectStrategyTest extends TestCase
         $result = $this->detect();
 
         $this->assertSame(Strategies::NEXTJS, $result['strategy']);
-        $this->assertSame('Next.js (export)', $result['label']);
+        $this->assertSame('Next.js', $result['label']);
         $this->assertSame(PlatformManifest::RUNTIME_NGINX, $result['runtime']);
         $this->assertSame('out', $result['output_directory']);
-        $this->assertSame(8080, $result['port_hint']);
+        $this->assertSame(3000, $result['port_hint']);
         $this->assertSame('', $result['start_command']);
     }
 
@@ -569,10 +569,10 @@ class DetectProjectStrategyTest extends TestCase
     public static function nextExportScripts(): array
     {
         return [
-            'export in a script the build never runs' => [['build' => 'yarn fetch && yarn build:next', 'build:next' => 'next build', 'export' => 'yarn build && next export'], 'Next.js'],
-            'export in the build itself' => [['build' => 'next build && next export'], 'Next.js (export)'],
-            'export in a script the build runs' => [['build' => 'npm run build:site', 'build:site' => 'next build && next export'], 'Next.js (export)'],
-            'export after the build' => [['build' => 'next build', 'postbuild' => 'next export'], 'Next.js (export)'],
+            'export in a script the build never runs' => [['build' => 'yarn fetch && yarn build:next', 'build:next' => 'next build', 'export' => 'yarn build && next export'], PlatformManifest::RUNTIME_NODE],
+            'export in the build itself' => [['build' => 'next build && next export'], PlatformManifest::RUNTIME_NGINX],
+            'export in a script the build runs' => [['build' => 'npm run build:site', 'build:site' => 'next build && next export'], PlatformManifest::RUNTIME_NGINX],
+            'export after the build' => [['build' => 'next build', 'postbuild' => 'next export'], PlatformManifest::RUNTIME_NGINX],
         ];
     }
 
@@ -583,12 +583,12 @@ class DetectProjectStrategyTest extends TestCase
      * @param  array<string, string>  $scripts
      */
     #[DataProvider('nextExportScripts')]
-    public function test_nextjs_export_is_read_from_what_the_build_runs(array $scripts, string $label): void
+    public function test_nextjs_export_is_read_from_what_the_build_runs(array $scripts, string $predictedRuntime): void
     {
         $this->writeFile('package.json', json_encode(['dependencies' => ['next' => '13.0.0'], 'scripts' => $scripts]));
         $this->writeFile('pages/index.js', 'export default () => null');
 
-        $this->assertSame($label, $this->detect()['label']);
+        $this->assertSame($predictedRuntime, $this->detect()['runtime']);
     }
 
     public function test_nextjs_export_in_a_workspace_serves_the_workspace_out(): void
@@ -610,7 +610,7 @@ class DetectProjectStrategyTest extends TestCase
 
         $result = $this->detect();
 
-        $this->assertSame('Next.js (export)', $result['label']);
+        $this->assertSame('Next.js', $result['label']);
         $this->assertSame(PlatformManifest::RUNTIME_NGINX, $result['runtime']);
         $this->assertSame('apps/www/out', $result['output_directory']);
         $this->assertSame('pnpm run build:www', $result['build_command']);
@@ -708,9 +708,9 @@ class DetectProjectStrategyTest extends TestCase
         $result = $this->detect();
 
         $this->assertSame(Strategies::ASTRO, $result['strategy']);
-        $this->assertSame('Astro (SSR)', $result['label']);
+        $this->assertSame('Astro', $result['label']);
         $this->assertSame(PlatformManifest::RUNTIME_NODE, $result['runtime']);
-        $this->assertSame(4321, $result['port_hint']);
+        $this->assertSame(8080, $result['port_hint']);
         $this->assertSame('node ./dist/server/entry.mjs', $result['start_command']);
     }
 
@@ -754,7 +754,7 @@ class DetectProjectStrategyTest extends TestCase
 
         $result = $this->detect();
 
-        $this->assertSame('Astro (SSR)', $result['label']);
+        $this->assertSame('Astro', $result['label']);
         $this->assertSame(PlatformManifest::RUNTIME_NODE, $result['runtime']);
         $this->assertSame('npm start', $result['start_command']);
     }
@@ -1188,7 +1188,7 @@ YAML
         $result = $this->detect();
 
         $this->assertSame(Strategies::SVELTEKIT, $result['strategy']);
-        $this->assertSame('SvelteKit (static)', $result['label']);
+        $this->assertSame('SvelteKit', $result['label']);
         $this->assertSame(PlatformManifest::RUNTIME_NGINX, $result['runtime']);
         $this->assertSame('build', $result['output_directory']);
     }

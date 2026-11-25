@@ -252,21 +252,20 @@ class HostCompileFallbacksTest extends TestCase
         $this->compile([]);
     }
 
-    public function test_a_static_astro_page_written_elsewhere_is_moved_to_the_served_directory(): void
+    public function test_a_static_astro_page_written_where_ssr_was_predicted_is_served_from_there(): void
     {
         $this->deploy = DeployLogger::start($this->username);
         $this->astroProject("export default { adapter: node({ mode: 'standalone' }), output: 'static' };\n");
 
         $this->compile(['onBuild' => fn (): mixed => $this->write('dist/index.html', '<!doctype html>')]);
 
-        $this->assertContains('The build wrote index.html to dist/, not to dist/client/; moved it to dist/client/, where it is served from', $this->lines());
+        $this->assertContains('Serving dist/ as a single-page app: the build wrote dist/index.html', $this->lines());
         $this->assertContains('Static assets compiled', $this->lines());
     }
 
-    public function test_a_nitro_output_the_last_deploy_moved_up_is_cleared_before_the_build(): void
+    public function test_a_nitro_build_that_wrote_no_server_entry_fails(): void
     {
         $this->nuxtProject();
-        $this->write('.output/'.StandaloneNodeServe::RELOCATED_MARKER, '');
         $execs = [];
 
         try {
@@ -280,8 +279,6 @@ class HostCompileFallbacksTest extends TestCase
             $this->assertSame(StandaloneNodeServe::missingEntryMessage(), $e->getMessage());
         }
 
-        $output = $this->home.'/project/.output';
-        $this->assertContains(Privileged::files()->removeTree($output), $execs);
         $this->assertContains(StandaloneNodeServe::nestedEntriesArgv($this->home.'/project'), $execs);
     }
 
@@ -301,26 +298,25 @@ class HostCompileFallbacksTest extends TestCase
         }]);
     }
 
-    public function test_a_workspace_apps_nitro_output_is_moved_up_and_served(): void
+    public function test_a_workspace_apps_nitro_output_is_served_where_it_was_built(): void
     {
         $this->deploy = DeployLogger::start($this->username);
         $this->nuxtProject();
         $root = $this->home.'/project';
         $listing = StandaloneNodeServe::nestedEntriesArgv($root);
-        $rename = Privileged::files()->rename($root.'/apps/web/.output', $root.'/.output');
 
-        $system = $this->compile(['onExec' => function (array $argv) use ($listing, $rename, $root): string {
-            if ($argv === $rename) {
-                $this->write('.output/server/index.mjs', 'export {}');
+        $system = $this->compile(['onExec' => function (array $argv) use ($listing, $root): string {
+            if ($argv !== $listing) {
+                return '';
             }
+            $this->write('apps/web/.output/server/index.mjs', 'export {}');
 
-            return $argv === $listing ? $root."/apps/web/.output/server/index.mjs\n" : '';
+            return $root."/apps/web/.output/server/index.mjs\n";
         }]);
 
-        $this->assertContains($rename, $system->execs);
-        $this->assertContains(Privileged::files()->changeOwnerRecursively('1001:1001', $root.'/.output'), $system->execs);
-        $this->assertContains(Privileged::accountFiles(1001, 1001)->touch($root.'/.output/'.StandaloneNodeServe::RELOCATED_MARKER), $system->execs);
-        $this->assertContains('The build wrote its server to apps/web/.output; moved it to .output, where it is served from', $this->lines());
+        $this->assertNotContains(Privileged::files()->rename($root.'/apps/web/.output', $root.'/.output'), $system->execs);
+        $this->assertContains(Privileged::files()->changeOwnerRecursively('1001:1001', $root.'/apps/web/.output'), $system->execs);
+        $this->assertContains('Running node panelalpha.serve.mjs: the build wrote apps/web/.output/server/index.mjs, a Nitro server', $this->lines());
         $this->assertContains('Application compiled', $this->lines());
     }
 

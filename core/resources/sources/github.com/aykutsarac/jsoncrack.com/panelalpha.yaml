@@ -6,14 +6,11 @@ description: >-
   there is no server side and nothing stored. Upstream's own container is that
   export behind nginx.
 
-  A plain deploy detects the workspace as a Node-served Next app, because the
-  static-export rule only reads a next.config at the repository root; the
-  runtime then has nothing to `next start`. This recipe uses the Next.js
-  export platform with the commands spelled out for the workspace: pnpm
-  install at the root and upstream's own `build:www` script (turbo, www and
-  the jsoncrack-react package it uses). nginx serves apps/www/out.
-extends: nextjs-export
-output_directory: apps/www/out
+  This recipe spells out the commands for the workspace: pnpm install at the
+  root and upstream's own `build:www` script (turbo, www and the
+  jsoncrack-react package it uses). The build writes apps/www/out/index.html,
+  which nginx serves.
+extends: nextjs
 commands:
   - id: npm-install
     stage: build

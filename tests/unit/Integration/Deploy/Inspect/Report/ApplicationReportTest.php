@@ -48,6 +48,15 @@ class ApplicationReportTest extends ReportTestCase
         $this->assertNull($decision['runtime']);
     }
 
+    /** A host build's runtime and folder are detection's guess until the build's own files decide them. */
+    public function test_a_host_built_site_is_reported_as_a_prediction(): void
+    {
+        $predicted = $this->report(['strategy' => Strategies::NEXTJS, 'label' => 'Next.js', 'runtime' => 'nginx', 'output_directory' => 'out']);
+        $declared = $this->report(['strategy' => Strategies::DOCKERFILE, 'label' => 'Dockerfile', 'runtime' => null]);
+
+        $this->assertSame(['predicted', 'declared'], [$predicted['serving'], $declared['serving']]);
+    }
+
     /**
      * An absolute host path in an API response tells the caller about the
      * server rather than about their project.

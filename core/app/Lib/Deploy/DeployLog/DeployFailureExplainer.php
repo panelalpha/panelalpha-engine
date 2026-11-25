@@ -1247,20 +1247,14 @@ class DeployFailureExplainer
                 static fn (): string => 'The project\'s dependencies conflict with each other and could not be installed.',
             ],
 
-            // A workspace whose root build compiles every package leaves one page per app; HostCompile refuses to
-            // guess which one is served (relocateStaticOutput), so the failure has to say what the build did.
+            // A workspace whose root build compiles every package leaves one page per app; GenericServe refuses to
+            // guess which one is served, so the failure has to say what the build did.
             'static-build-several-sites' => [
                 '/Static build finished but (\S+)\/index\.html is missing; the build wrote index\.html in several directories: ([^\n]+)/',
                 static fn (array $m): string => 'The build succeeded but wrote a page into several directories ('
                         .self::clip($m[2]).'), so there is no single site to serve: the repository builds several '
-                        ."applications at once. Build only the one that is the site and have it write {$m[1]}/index.html, "
-                        .'or deploy the project with a strategy that runs its own server.',
-            ],
-
-            'build-for-another-recipe' => [
-                '/The build wrote (\S+): it is an? (\S+) build, not an? (\S+) one/',
-                static fn (array $m): string => "The build succeeded but wrote {$m[1]}, which the {$m[2]} recipe serves, not "
-                        ."the {$m[3]} recipe this deploy asked for. Deploy it without naming a recipe, or with {$m[2]}.",
+                        .'applications at once. Build only the one that is the site, or deploy the project with a '
+                        .'strategy that runs its own server.',
             ],
         ];
     }

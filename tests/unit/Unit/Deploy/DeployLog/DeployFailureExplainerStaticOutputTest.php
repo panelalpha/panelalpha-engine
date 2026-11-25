@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * A static build that wrote its page into several directories (cloudflare/cloudflare-os: a workspace whose root
- * `build` compiles every package) has no single site to serve, which HostCompile refuses to guess; the failure said
+ * `build` compiles every package) has no single site to serve, which GenericServe refuses to guess; the failure said
  * only that dist/index.html was missing. A build that wrote none is left alone, since the deploy log names what it
  * did write.
  */
@@ -23,8 +23,8 @@ class DeployFailureExplainerStaticOutputTest extends TestCase
             'rule' => 'static-build-several-sites',
             'message' => 'The build succeeded but wrote a page into several directories (packages/gatekeeper-context/dist-app/app, '
                 .'packages/gatekeeper-scheduler/dist-app/app, packages/workshop-frontend/dist), so there is no single site '
-                .'to serve: the repository builds several applications at once. Build only the one that is the site and '
-                .'have it write dist/index.html, or deploy the project with a strategy that runs its own server.',
+                .'to serve: the repository builds several applications at once. Build only the one that is the site, or '
+                .'deploy the project with a strategy that runs its own server.',
         ], DeployFailureExplainer::match($message));
     }
 

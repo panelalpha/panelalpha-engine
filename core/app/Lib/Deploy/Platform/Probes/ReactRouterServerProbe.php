@@ -20,11 +20,16 @@ final class ReactRouterServerProbe implements PlatformProbe
 
     public function evaluate(ProjectContext $context): bool
     {
-        $config = $context->configContents('react-router.config');
-        if ($config === null && ! $context->hasDep('@react-router/dev')) {
+        if ($context->configContents('react-router.config') === null && ! $context->hasDep('@react-router/dev')) {
             return false;
         }
 
-        return JsConfigText::of($config ?? '')->ownMatches(self::SSR_OFF) === [];
+        return ! self::buildsOnlyTheClient($context);
+    }
+
+    /** Whether react-router.config turns `ssr` off for every build. */
+    public static function buildsOnlyTheClient(ProjectContext $context): bool
+    {
+        return JsConfigText::of($context->configContents('react-router.config') ?? '')->ownMatches(self::SSR_OFF) !== [];
     }
 }

@@ -1,0 +1,121 @@
+<?php
+
+namespace App\Lib\Deploy\Platform\Serve;
+
+use App\Lib\Deploy\AccountHomeRead;
+use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
+use App\Lib\Deploy\Platform\Runtime\StaticBuildOutput;
+
+/**
+ * What a host build wrote: the files under the application's directory modified since it started, which is the evidence a
+ * {@see ServeResolver} decides from. Paths are relative to the application's directory; a plan's folder is the checkout's.
+ */
+final class BuildOutput
+{
+    /**
+     * @param  array<string, mixed>  $decision  the decision the build ran from
+     * @param  ?\Closure(): list<string>  $nitroOutputs  the `.output` folders below the root holding a Nitro server
+     */
+    public function __construct(
+        public readonly string $projectDir,
+        public readonly string $appRoot,
+        public readonly int $startedAt,
+        public readonly array $decision,
+        private readonly ?\Closure $nitroOutputs = null,
+    ) {}
+
+    public function appDir(): string
+    {
+        $root = rtrim($this->projectDir, '/');
+
+        return $this->appRoot === '' ? $root : $root.'/'.$this->appRoot;
+    }
+
+    /** Whether the build wrote the file at $relative. */
+    public function wrote(string $relative): bool
+    {
+        return StaticBuildOutput::fileWrittenSince($this->path($relative), $this->startedAt);
+    }
+
+    /** Whether a regular file is at $relative, whoever wrote it. */
+    public function has(string $relative): bool
+    {
+        $path = $this->path($relative);
+        clearstatcache(true, $path);
+
+        return is_file($path) && ! is_link($path);
+    }
+
+    public function hasDirectory(string $relative): bool
+    {
+        $path = $this->path($relative);
+        clearstatcache(true, $path);
+
+        return is_dir($path) && ! is_link($path);
+    }
+
+    /**
+     * The folders this build wrote an index.html into, {@see StaticBuildOutput::writtenSince()}.
+     *
+     * @return list<string>
+     */
+    public function pagesWritten(): array
+    {
+        return StaticBuildOutput::writtenSince($this->appDir(), $this->startedAt);
+    }
+
+    /**
+     * {@see $nitroOutputs}, relative to the application's directory.
+     *
+     * @return list<string>
+     */
+    public function nitroOutputs(): array
+    {
+        return $this->nitroOutputs === null ? [] : ($this->nitroOutputs)();
+    }
+
+    /** $relative, a path under the application's directory, as the checkout names it. */
+    public function inCheckout(string $relative): string
+    {
+        $relative = trim($relative, '/');
+        if ($this->appRoot === '') {
+            return $relative === '' ? '.' : $relative;
+        }
+
+        return $relative === '' || $relative === '.' ? $this->appRoot : $this->appRoot.'/'.$relative;
+    }
+
+    /** Where detection expected the build's output. */
+    public function predictedOutput(string $fallback = 'dist'): string
+    {
+        return NodeRuntime::safeOutputDir($this->decision['output_directory'] ?? null, $fallback);
+    }
+
+    /** The workspace a Next.js app sits in, '' for the root. */
+    public function workspace(): string
+    {
+        return trim((string) ($this->decision['workspace_relative'] ?? ''), '/');
+    }
+
+    /** The package.json script $name in $dir, '' when it has none. */
+    public function script(string $name, string $dir = ''): string
+    {
+        $package = json_decode((string) AccountHomeRead::contents($this->path(self::under($dir, 'package.json'))), true);
+        $script = is_array($package) && is_array($package['scripts'] ?? null) ? ($package['scripts'][$name] ?? null) : null;
+
+        return is_string($script) ? trim($script) : '';
+    }
+
+    /** $path below $dir, both relative; '' is the application's directory. */
+    public static function under(string $dir, string $path): string
+    {
+        $dir = trim($dir, '/');
+
+        return $dir === '' || $dir === '.' ? $path : $dir.'/'.$path;
+    }
+
+    private function path(string $relative): string
+    {
+        return $this->appDir().'/'.ltrim($relative, '/');
+    }
+}

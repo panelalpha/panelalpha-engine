@@ -27,7 +27,7 @@ class SvelteKitOutputDirTest extends ProbeTestCase
 
         $decision = DetectProjectStrategy::detect($this->dir);
 
-        $this->assertSame('SvelteKit (static)', $decision['label']);
+        $this->assertSame('nginx', $decision['runtime']);
         $this->assertSame('dist', $decision['output_directory']);
     }
 

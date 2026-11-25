@@ -9,8 +9,9 @@ use App\System\Project\Dind\Strategy\FrameworkStrategy;
 use Tests\TestCase;
 
 /**
- * Pins what {@see FrameworkStrategy::apply()} writes for the host-compiled recipes: nginx static output,
- * a standalone Node server, a mounted Node project and a Python command runtime.
+ * Pins what {@see FrameworkStrategy::apply()} and {@see FrameworkStrategy::serveBuilt()} write for the host-compiled
+ * recipes, as detection predicted them: nginx static output, a standalone Node server, a mounted Node project and a
+ * Python command runtime. The prepare writes the compose; the rest follows the build.
  */
 class FrameworkStrategyApplyTest extends TestCase
 {
@@ -28,7 +29,7 @@ class FrameworkStrategyApplyTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_an_nginx_recipe_gets_its_config_a_lockfile_node_image_and_the_entrypoint(): void
+    public function test_an_nginx_recipe_gets_its_config_and_no_entrypoint_once_built(): void
     {
         $this->putFile('package.json', '{"name":"v","scripts":{"build":"vite build"},"devDependencies":{"vite":"^5"}}');
         $this->putFile('pnpm-lock.yaml', "lockfileVersion: '9.0'\n");
@@ -113,7 +114,9 @@ class FrameworkStrategyApplyTest extends TestCase
             return $pythonBase;
         });
 
-        (new FrameworkStrategy($this->harnessDind(['UID' => 1001, 'GID' => 1001], null, $entrypoint, $inner)))
-            ->apply($decision, $this->dir, '1001:1001');
+        $framework = new FrameworkStrategy($this->harnessDind(['UID' => 1001, 'GID' => 1001], null, $entrypoint, $inner));
+        $framework->apply($decision, $this->dir, '1001:1001');
+        $this->record('build', '');
+        $framework->serveBuilt(null);
     }
 }

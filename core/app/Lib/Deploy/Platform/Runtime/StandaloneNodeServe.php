@@ -42,9 +42,6 @@ class StandaloneNodeServe
      */
     private const VOLUME_SOURCES = ['.output', 'dist'];
 
-    /** Left in a `.output` moved up from a workspace app, so the next build clears it first. */
-    public const RELOCATED_MARKER = '.panelalpha-relocated';
-
     /** Deep enough for `apps/web/.output/server/index.mjs`. */
     private const NESTED_MAX_DEPTH = 5;
 
@@ -102,11 +99,30 @@ class StandaloneNodeServe
     }
 
     /**
+     * Below $prefix, the folder of the workspace app that built them, '' for the checkout's root.
+     *
      * @return list<string>
      */
-    public static function volumeSources(): array
+    public static function volumeSources(string $prefix = ''): array
     {
-        return self::VOLUME_SOURCES;
+        $prefix = trim($prefix, '/');
+
+        return array_map(
+            static fn (string $dir): string => $prefix === '' ? $dir : $prefix.'/'.$dir,
+            self::VOLUME_SOURCES
+        );
+    }
+
+    /** The folder holding $outputDirectory, a served Nitro output such as `apps/web/.output`; '' for the root's. */
+    public static function outputPrefix(?string $outputDirectory): string
+    {
+        $dir = trim((string) $outputDirectory, '/');
+        if (! in_array(basename($dir), self::VOLUME_SOURCES, true)) {
+            return '';
+        }
+        $parent = dirname($dir);
+
+        return $parent === '.' ? '' : $parent;
     }
 
     public static function missingEntryMessage(): string

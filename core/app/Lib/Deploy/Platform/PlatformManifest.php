@@ -8,6 +8,9 @@ use App\Lib\Deploy\Health\CheckRegistry;
 use App\Lib\Deploy\Health\HealthCheck;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpDocroot;
 use App\Lib\Deploy\Platform\Runtime\Requirement;
+use App\Lib\Deploy\Platform\Serve\GenericServe;
+use App\Lib\Deploy\Platform\Serve\ServeResolver;
+use App\Lib\Deploy\Platform\Serve\ServeResolvers;
 
 /**
  * One platform or app, declared in `resources/platforms/` or `resources/apps/<id>/panelalpha.yaml`: how to recognise it, its image,
@@ -53,7 +56,7 @@ final class PlatformManifest
         'system_packages',
         'frontend_build',
         'credentials',
-        'hand_over',
+        'serve_from',
     ];
 
     /** Databases a manifest can ask the engine to provision. */
@@ -136,7 +139,11 @@ final class PlatformManifest
         public readonly array $env,
         public readonly array $extra,
         public readonly string $source,
-        public readonly ?HandOver $handOver = null
+        /**
+         * The framework whose {@see ServeResolver} decides, after a host build, how what it wrote is served: a static site or
+         * a Node server from the same commands. Null serves as {@see GenericServe} does.
+         */
+        public readonly ?string $serveFrom = null
     ) {}
 
     /** Is this a runtime the engine knows how to build for? */
@@ -203,7 +210,7 @@ final class PlatformManifest
             self::readEnv($reader),
             $reader->passthrough('extra'),
             $source,
-            HandOver::read($reader, $runtime)
+            self::readServeFrom($reader, $runtime)
         );
     }
 
@@ -424,6 +431,27 @@ final class PlatformManifest
                 );
             }
         }
+    }
+
+    /**
+     * `serve_from`: a resolver {@see ServeResolvers} names, for a recipe built on the host, whose output nginx or Node serves.
+     *
+     * @throws ManifestException
+     */
+    private static function readServeFrom(ManifestReader $reader, string $runtime): ?string
+    {
+        $name = $reader->optionalText('serve_from', 'must be a serve resolver name when present');
+        if ($name === null) {
+            return null;
+        }
+        if (! ServeResolvers::isName($name)) {
+            throw $reader->fail("serve_from '{$name}' is not one of: ".implode(', ', ServeResolvers::names()));
+        }
+        if (! in_array($runtime, [self::RUNTIME_NODE, self::RUNTIME_NGINX], true)) {
+            throw $reader->fail("serve_from is only supported for runtime 'nginx' or 'node'");
+        }
+
+        return $name;
     }
 
     /**

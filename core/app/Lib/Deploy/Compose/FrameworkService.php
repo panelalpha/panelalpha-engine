@@ -19,7 +19,8 @@ use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
  */
 final class FrameworkService
 {
-    private const NGINX_HOST_PORT = '8080:80';
+    /** Where the stock nginx listens inside its container. */
+    private const NGINX_PORT = 80;
 
     private const WORKDIR = '/app';
 
@@ -103,6 +104,8 @@ final class FrameworkService
     }
 
     /**
+     * Published on the recipe's port, so a recipe whose build is served by nginx or by Node is routed the same either way.
+     *
      * @return array<string, mixed>
      */
     private function staticSite(): array
@@ -112,7 +115,7 @@ final class FrameworkService
 
         return [
             'image' => Images::NGINX_IMAGE,
-            'ports' => [self::NGINX_HOST_PORT],
+            'ports' => ["{$this->port}:".self::NGINX_PORT],
             'volumes' => [
                 './'.($root === '' ? '' : $root.'/').$output.':/usr/share/nginx/html:ro',
                 './'.NginxConfig::FILENAME.':/etc/nginx/conf.d/default.conf:ro',
@@ -137,13 +140,16 @@ final class FrameworkService
     }
 
     /**
+     * The output folders where the build wrote them, a workspace app's own included, at the paths the serve script reads.
+     *
      * @return list<string>
      */
     private function standaloneVolumes(): array
     {
         $volumes = ['./'.StandaloneNodeServe::FILENAME.':/app/'.StandaloneNodeServe::FILENAME.':ro'];
-        foreach (StandaloneNodeServe::volumeSources() as $dir) {
-            $volumes[] = './'.$dir.':/app/'.$dir.':ro';
+        $prefix = StandaloneNodeServe::outputPrefix(is_string($this->decision['output_directory'] ?? null) ? $this->decision['output_directory'] : null);
+        foreach (array_combine(StandaloneNodeServe::volumeSources(), StandaloneNodeServe::volumeSources($prefix)) as $dir => $source) {
+            $volumes[] = './'.$source.':/app/'.$dir.':ro';
         }
         $volumes[] = './node_modules:/app/node_modules:ro';
 

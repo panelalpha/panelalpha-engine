@@ -70,7 +70,7 @@ class SvelteKitAdapterTest extends ProbeTestCase
             ."import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter() } };\n");
 
         $this->assertSame('static', SvelteKitAdapter::configured($this->context()));
-        $this->assertSame('SvelteKit (static)', DetectProjectStrategy::detect($this->dir)['label']);
+        $this->assertSame('nginx', DetectProjectStrategy::detect($this->dir)['runtime']);
     }
 
     public function test_golty_adapter_auto_with_adapter_static_installed_is_refused(): void
@@ -78,7 +78,7 @@ class SvelteKitAdapterTest extends ProbeTestCase
         $this->project('@sveltejs/adapter-auto', ['@sveltejs/adapter-auto' => '^3.0.0', '@sveltejs/adapter-static' => '^3.0.0']);
 
         $decision = DetectProjectStrategy::detect($this->dir);
-        $this->assertNotSame('SvelteKit (static)', $decision['label']);
+        $this->assertNotSame('nginx', $decision['runtime']);
         $this->assertStringContainsString('adapter-auto', (string) $this->refusal());
     }
 
@@ -96,7 +96,7 @@ class SvelteKitAdapterTest extends ProbeTestCase
         $this->project('@sveltejs/adapter-static', ['@sveltejs/adapter-static' => '^3.0.0', '@sveltejs/adapter-node' => '^5.0.0']);
 
         $decision = DetectProjectStrategy::detect($this->dir);
-        $this->assertSame('SvelteKit (static)', $decision['label']);
+        $this->assertSame('nginx', $decision['runtime']);
         $this->assertNull($this->refusal());
     }
 
@@ -113,7 +113,7 @@ class SvelteKitAdapterTest extends ProbeTestCase
     public function test_without_a_configured_adapter_the_dependencies_decide(): void
     {
         $this->project('', ['@sveltejs/adapter-static' => '^3.0.0']);
-        $this->assertSame('SvelteKit (static)', DetectProjectStrategy::detect($this->dir)['label']);
+        $this->assertSame('nginx', DetectProjectStrategy::detect($this->dir)['runtime']);
         $this->assertNull($this->refusal());
 
         $this->project('', ['@sveltejs/adapter-static' => '^3.0.0', '@sveltejs/adapter-node' => '^5.0.0']);
@@ -151,7 +151,7 @@ class SvelteKitAdapterTest extends ProbeTestCase
     {
         $this->viteConfiguredProject('static', ['@sveltejs/adapter-static' => '^3.0.0', '@sveltejs/adapter-node' => '^5.0.0']);
 
-        $this->assertSame('SvelteKit (static)', DetectProjectStrategy::detect($this->dir)['label']);
+        $this->assertSame('nginx', DetectProjectStrategy::detect($this->dir)['runtime']);
         $this->assertNull($this->refusal());
     }
 

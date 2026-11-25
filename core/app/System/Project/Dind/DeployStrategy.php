@@ -10,6 +10,7 @@ use App\Lib\Deploy\Compose\DeployCompose;
 use App\Lib\Deploy\Compose\FrameworkService;
 use App\Lib\Deploy\Compose\PublicUrlEnvironment;
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
+use App\Lib\Deploy\Platform\Serve\ServePlan;
 use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Project\ApiAccess;
 use App\System\Project\Dind as DindProject;
@@ -263,6 +264,12 @@ class DeployStrategy
     private function framework(): FrameworkStrategy
     {
         return $this->framework ??= new FrameworkStrategy($this->dind);
+    }
+
+    /** {@see FrameworkStrategy::serveBuilt()}: the serving side of the host build that just ran. */
+    public function serveBuilt(?ServePlan $plan): void
+    {
+        $this->framework()->serveBuilt($plan);
     }
 
     public function railpack(): RailpackStrategy

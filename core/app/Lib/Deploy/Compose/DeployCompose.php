@@ -44,6 +44,17 @@ class DeployCompose
     }
 
     /**
+     * Compiled on the host, then served by nginx or a stock Node image as what the build wrote decides: a static build,
+     * a standalone Nitro server or a host-run project.
+     */
+    public static function servedFromHostBuild(?string $strategy, ?string $runtime): bool
+    {
+        return $runtime === PlatformManifest::RUNTIME_NGINX
+            || StandaloneNodeServe::isStandaloneStrategy($strategy)
+            || HostRunProject::isStrategy($strategy);
+    }
+
+    /**
      * `up -d` recreates a service only when its definition changes, and for a mounted
      * project nothing does, so the old container would keep serving the previous
      * build (Nitro's `.output` is even deleted under it) or nginx config.

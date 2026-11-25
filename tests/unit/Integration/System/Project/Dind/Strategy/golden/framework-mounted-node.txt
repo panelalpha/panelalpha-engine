@@ -1,3 +1,54 @@
+[1 log lines] process /usr/local/lib/panelalpha/pa-root docker.networkSubnetsAndGateways -- pash-tenants
+
+
+[1 log lines] compose {dir} chown=1001:1001
+services:
+  app:
+    restart: unless-stopped
+    labels:
+      panelalpha.generated: framework-recipe
+    image: 'oven/bun:1'
+    working_dir: /app
+    volumes:
+      - './web:/app'
+    ports:
+      - '3000:3000'
+    command:
+      - sh
+      - '-c'
+      - 'exec bun run start'
+    env_file:
+      - .env
+    environment:
+      HOST: 0.0.0.0
+      HOSTNAME: 0.0.0.0
+      PORT: '3000'
+      URL: 'https://acme.example.test'
+      PUBLIC_URL: 'https://acme.example.test'
+      BASE_URL: 'https://acme.example.test'
+      APP_URL: 'https://acme.example.test'
+      ASSET_URL: 'https://acme.example.test'
+      SITE_URL: 'https://acme.example.test'
+      ENDURAIN_HOST: 'https://acme.example.test'
+      ORIGIN: 'https://acme.example.test'
+      SERVERNAME: acme.example.test
+      SERVER_NAME: acme.example.test
+      DEFAULT_DOMAIN: acme.example.test
+      HTTPS: 'on'
+      SSL: 'true'
+      FORCE_SSL: 'true'
+      HUSKY: '0'
+      CI: '1'
+      PA_DEPLOY_PHASE: install
+      PA_INSTANCE_SECRET: '0000000000000000000000000000000000000000000000000000000000000000'
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: '3' }
+
+
+[1 log lines] build
+
+
 [1 log lines] entrypoint
 [
     {
@@ -53,9 +104,6 @@
     [],
     false
 ]
-
-[1 log lines] process /usr/local/lib/panelalpha/pa-root docker.networkSubnetsAndGateways -- pash-tenants
-
 
 [1 log lines] compose {dir} chown=1001:1001
 services:

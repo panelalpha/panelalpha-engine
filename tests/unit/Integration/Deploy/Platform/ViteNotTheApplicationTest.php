@@ -46,12 +46,14 @@ class ViteNotTheApplicationTest extends TestCase
         $this->assertSame('React Router', DetectProjectStrategy::detect($this->dir)['label']);
     }
 
-    /** `ssr: false` builds only build/client, a static site. */
-    public function test_a_react_router_spa_stays_a_static_vite_site(): void
+    /** `ssr: false` builds only build/client, a static site the React Router recipe predicts. */
+    public function test_a_react_router_spa_is_predicted_to_be_a_static_site(): void
     {
         $this->reactRouterApp("export default { ssr: false };\n");
 
-        $this->assertSame(Strategies::VITE, DetectProjectStrategy::detect($this->dir)['strategy']);
+        $decision = DetectProjectStrategy::detect($this->dir);
+
+        $this->assertSame([Strategies::REMIX, 'nginx', 'build/client'], [$decision['strategy'], $decision['runtime'], $decision['output_directory']]);
     }
 
     /** @return array<string, array{string}> */

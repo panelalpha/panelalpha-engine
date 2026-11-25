@@ -3,7 +3,6 @@
 namespace App\System\Project\Dind;
 
 use App\Exceptions\BuildFailedAfterInstallException;
-use App\Exceptions\BuildHandedOverException;
 use App\Exceptions\DeployCancelledException;
 use App\Lib\Deploy\CacheManager\BuiltImage;
 use App\Lib\Deploy\Compose\AppRoot;
@@ -20,7 +19,6 @@ use App\Lib\Deploy\Engine\HostBuilder;
 use App\Lib\Deploy\EnvFile;
 use App\Lib\Deploy\Platform\DeployPlanContext;
 use App\Lib\Deploy\Platform\PlatformManifest;
-use App\Lib\Deploy\Platform\PlatformRegistry;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\RecipeChoiceContext;
 use App\Lib\Deploy\Platform\Runtime\GoEmbeddedFrontends;
@@ -45,8 +43,10 @@ use App\Lib\Deploy\Platform\Runtime\RustRuntimeLibraries;
 use App\Lib\Deploy\Platform\Runtime\SiteGeneratorBuild;
 use App\Lib\Deploy\Platform\Runtime\StaleLockfile;
 use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
-use App\Lib\Deploy\Platform\Runtime\StaticBuildOutput;
 use App\Lib\Deploy\Platform\Runtime\ViteOwnUrlEnv;
+use App\Lib\Deploy\Platform\Serve\BuildOutput;
+use App\Lib\Deploy\Platform\Serve\ServePlan;
+use App\Lib\Deploy\Platform\Serve\ServeResolvers;
 use App\Lib\Deploy\Platform\Strategies;
 use App\System\Privileged;
 use App\System\Project\Dind as DindProject;
@@ -66,12 +66,6 @@ class HostCompile
 
     private const NODE_BUILD_TIMEOUT_SECONDS = 3600;
 
-    /** Where a static output found elsewhere waits while the predicted directory is cleared for it. */
-    private const STATIC_OUTPUT_STAGING = '.panelalpha-static-output';
-
-    /** Where a recipe's app listens, which differs between recipes that build alike. */
-    private const SERVING_ENV = ['HOST', 'HOSTNAME', 'PORT'];
-
     private DindProject $project;
 
     /** The deploy and figure last announced, so each is said once per deploy. */
@@ -89,15 +83,6 @@ class HostCompile
     /** @var array<string, true> our images put on the host this deploy */
     private array $providedOnHost = [];
 
-    /** When this deploy's compile started; a static output found elsewhere must be newer. */
-    private ?int $buildStartedAt = null;
-
-    /** What the last compile was built from, {@see buildInputs()}. */
-    private ?string $lastBuildInputs = null;
-
-    /** A build handed to another recipe, which its compile from the same inputs keeps instead of redoing. */
-    private ?string $reusableBuildInputs = null;
-
     public function __construct(DindProject $project)
     {
         $this->project = $project;
@@ -114,9 +99,10 @@ class HostCompile
 
     /**
      * Compile a recipe whose output a stock image serves from the account's directory (nginx static,
-     * standalone Nitro, a host-run project, built in its app_root), since nothing downstream builds it.
+     * standalone Nitro, a host-run project, built in its app_root), since nothing downstream builds it,
+     * then decide from what it wrote how it is served. Null when there was nothing to compile.
      */
-    public function run(): void
+    public function run(): ?ServePlan
     {
         $projectDir = $this->project->userAppDirPath();
         $decision = $this->detectDecision($projectDir);
@@ -126,7 +112,7 @@ class HostCompile
         $install = trim((string) ($decision['install_command'] ?? ''));
         $build = trim((string) ($decision['build_command'] ?? ''));
         if ((! $isNginx && ! $isNitro && ! $isMounted) || ($install === '' && $build === '')) {
-            return;
+            return null;
         }
 
         $logger = $this->project->shell()->logger();
@@ -140,24 +126,27 @@ class HostCompile
         $shipsNodeModules = $isNitro || $isMounted;
         $appRoot = $isMounted || $isNginx ? AppRoot::relative($decision) : '';
         $appDir = self::mountedAppDir($projectDir, $appRoot);
-        $output = self::outputDir($decision, $isNitro);
-        if ($isNginx) {
-            $this->clearRelocatedStaticOutput($appDir, $output);
-        }
-        $this->buildStartedAt = time();
+        $startedAt = time();
         $image = $siteImage !== null
             ? $this->compileSite($decision, $siteImage, $install, $build, $appRoot)
             : $this->compileIn(
-                $logger, $decision, $projectDir, $appDir, $appRoot, $install, $build, $isNode, $shipsNodeModules, $isNitro, $cached
+                $logger, $decision, $projectDir, $appDir, $appRoot, $install, $build, $isNode, $shipsNodeModules, $cached
             );
         if (($decision['strategy'] ?? null) === Strategies::RUST) {
             $this->bundleRustRuntimeLibraries($projectDir, $image, trim((string) ($decision['image'] ?? '')));
         }
 
-        $this->handOverToOtherRecipe($decision, $appDir, $output);
-        $this->assertBuildProduced($appDir, $output, $isNitro, $isMounted && ! $isNginx, $isNode);
-        $this->chownCompiled($appDir, $output, $isMounted, $isNitro, $isNode);
+        $plan = ServeResolvers::forDecision($decision)->resolve(new BuildOutput(
+            $projectDir, $appRoot, $startedAt, $decision, fn (): array => $this->nitroOutputs($appDir)
+        ));
+        if ($isMounted && $isNode && ! $plan->isStatic()) {
+            $this->assertNodeModules($appDir);
+        }
+        $this->chownCompiled($projectDir, $this->servedDirectories($plan, $decision, $appRoot, $isMounted, $isNitro, $isNode));
         $logger?->ok($isNginx ? 'Static assets compiled' : 'Application compiled');
+        $logger?->info($plan->describe($decision));
+
+        return $plan;
     }
 
     /**
@@ -175,21 +164,15 @@ class HostCompile
         string $build,
         bool $isNode,
         bool $shipsNodeModules,
-        bool $isNitro,
         bool $cached
     ): string {
         $nodeImage = Images::nodeImage($appDir);
         $image = $this->compileImage($decision, $projectDir, $appDir, $install, $nodeImage, $isNode, $shipsNodeModules);
         $decision = $this->withOwnAddressBuildEnv($logger, $decision, $appDir);
         $mayRetryOnNode = $isNode && ! $shipsNodeModules && $image !== $nodeImage;
-        $inputs = self::buildInputs($appDir, $image, $install, $build, $decision);
-        if ($this->reusesBuild($inputs)) {
-            $logger?->info('Keeping the build the previous recipe made from the same sources and commands');
-
-            return $image;
+        if (($decision['strategy'] ?? null) === Strategies::GO) {
+            $this->buildGoEmbeddedFrontends($projectDir, $cached);
         }
-        $this->lastBuildInputs = $inputs;
-        $this->prepareSources($decision, $projectDir, $appDir, $isNitro, $cached);
         $this->compileWithFallbacks(
             $logger,
             $decision,
@@ -227,54 +210,6 @@ class HostCompile
         }
 
         return $image;
-    }
-
-    /**
-     * The directory, image, commands and recipe env a compile ran with, less the serving address; the same inputs build
-     * the same tree.
-     *
-     * @param  array<string, mixed>  $decision
-     */
-    private static function buildInputs(string $appDir, string $image, string $install, string $build, array $decision): string
-    {
-        $env = is_array($decision['env'] ?? null) ? array_diff_key($decision['env'], array_flip(self::SERVING_ENV)) : [];
-        ksort($env);
-
-        return (string) json_encode([$appDir, $image, $install, $build, $env]);
-    }
-
-    /** Only the compile right after the refusal, so a later deploy never trusts a tree it did not see built. */
-    private function reusesBuild(string $inputs): bool
-    {
-        $reusable = $this->reusableBuildInputs;
-        $this->reusableBuildInputs = null;
-
-        return $reusable !== null && $reusable === $inputs;
-    }
-
-    /**
-     * A build that left no page in the output directory but this build's `hand_over` marker made what the recipe the
-     * manifest names serves; that recipe keeps it.
-     *
-     * @param  array<string, mixed>  $decision
-     *
-     * @throws BuildHandedOverException
-     */
-    private function handOverToOtherRecipe(array $decision, string $appDir, string $output): void
-    {
-        $manifest = PlatformRegistry::forDecision($decision);
-        $handOver = $manifest?->handOver;
-        if ($handOver === null || $this->buildStartedAt === null
-            || $this->project->system()->filesystem()->fileExists($appDir.'/'.$output.'/index.html')) {
-            return;
-        }
-        $marker = $handOver->markerBeside($output);
-        if (! StaticBuildOutput::fileWrittenSince($appDir.'/'.$marker, $this->buildStartedAt)) {
-            return;
-        }
-        $this->reusableBuildInputs = $this->lastBuildInputs;
-
-        throw new BuildHandedOverException($handOver->recipe, $manifest->id, $marker);
     }
 
     /**
@@ -364,21 +299,6 @@ class HostCompile
         }
 
         return HostNodeBuild::compilerImage($install, $nodeImage, $this->projectPackageManager($appDir));
-    }
-
-    /**
-     * Build the frontends a Go program embeds, and drop a Nitro `.output` the last deploy moved up.
-     *
-     * @param  array<string, mixed>  $decision
-     */
-    private function prepareSources(array $decision, string $projectDir, string $appDir, bool $isNitro, bool $cached): void
-    {
-        if (($decision['strategy'] ?? null) === Strategies::GO) {
-            $this->buildGoEmbeddedFrontends($projectDir, $cached);
-        }
-        if ($isNitro) {
-            $this->clearRelocatedNitroOutput($appDir);
-        }
     }
 
     /**
@@ -528,32 +448,36 @@ class HostCompile
     }
 
     /**
-     * Where the build output must be; the static strategy mounts the checkout itself, so its index is at the root.
+     * What the account is given of the build, relative to the checkout: the folder served; a host-run project's whole
+     * mount, which it writes to at runtime; with node_modules where it ships.
      *
      * @param  array<string, mixed>  $decision
+     * @return list<string>
      */
-    private static function outputDir(array $decision, bool $isNitro): string
+    private function servedDirectories(ServePlan $plan, array $decision, string $appRoot, bool $isMounted, bool $isNitro, bool $isNode): array
     {
-        return ($decision['strategy'] ?? null) === Strategies::STATIC
-            ? '.'
-            : NodeRuntime::safeOutputDir($decision['output_directory'] ?? null, $isNitro ? '.output' : 'dist');
+        $nodeModules = BuildOutput::under($appRoot, 'node_modules');
+        if ($isMounted && ! $isNode) {
+            return [$appRoot === '' ? '.' : $appRoot];
+        }
+        if ($isNitro && ! $plan->isStatic()) {
+            return [...StandaloneNodeServe::volumeSources(StandaloneNodeServe::outputPrefix($plan->root)), $nodeModules];
+        }
+        $served = $plan->root ?? BuildOutput::under($appRoot, NodeRuntime::safeOutputDir($decision['output_directory'] ?? null));
+
+        return $isMounted || $isNitro ? [$served, $nodeModules] : [$served];
     }
 
-    /** Give the compile's output to the account; a host-run project writes to its whole mount at runtime. */
-    private function chownCompiled(string $appDir, string $output, bool $isMounted, bool $isNitro, bool $isNode): void
+    /** @param  list<string>  $dirs  relative to the checkout */
+    private function chownCompiled(string $projectDir, array $dirs): void
     {
         $chown = $this->project->userModel()->getChownString();
         if (! is_string($chown) || $chown === '') {
             return;
         }
-        $dirs = match (true) {
-            $isMounted => $isNode ? [$output, 'node_modules'] : ['.'],
-            $isNitro => array_merge(StandaloneNodeServe::volumeSources(), ['node_modules']),
-            default => [$output],
-        };
         $system = $this->project->system();
-        foreach ($dirs as $dir) {
-            $path = $appDir.'/'.$dir;
+        foreach (array_unique($dirs) as $dir) {
+            $path = rtrim($projectDir, '/').'/'.$dir;
             if ($system->filesystem()->directoryExists($path)) {
                 $system->exec(Privileged::files()->changeOwnerRecursively($chown, $path), [], 60);
             }
@@ -792,106 +716,11 @@ class HostCompile
         );
     }
 
-    /**
-     * Catch a build that reported success but left nothing runnable; a host-run app is checked for
-     * node_modules instead, since its build may legitimately produce no output directory.
-     */
-    private function assertBuildProduced(
-        string $projectDir,
-        string $output,
-        bool $isNitro,
-        bool $isMounted = false,
-        bool $isNode = true
-    ): void {
-        $system = $this->project->system();
-        if ($isMounted) {
-            if ($isNode && ! $system->filesystem()->directoryExists($projectDir.'/node_modules')) {
-                throw new \Exception('Install finished but node_modules is missing');
-            }
-
-            return;
-        }
-        if ($isNitro) {
-            $this->assertNitroEntry($projectDir);
-
-            return;
-        }
-
-        $index = $projectDir.'/'.$output.'/index.html';
-        if (! $system->filesystem()->fileExists($index) && ! $this->relocateStaticOutput($projectDir, $output)) {
-            throw new \Exception(self::missingIndexMessage($output));
-        }
-    }
-
-    private static function missingIndexMessage(string $output): string
+    /** A host-run Node app runs from the node_modules its install left in the checkout. */
+    private function assertNodeModules(string $appDir): void
     {
-        return 'Static build finished but '.$output.'/index.html is missing';
-    }
-
-    /**
-     * A build that wrote its page elsewhere (a workspace member's `build`, a script that builds in a subdirectory) is
-     * served from the predicted directory when exactly one directory got a new index.html; several are refused by name.
-     */
-    private function relocateStaticOutput(string $projectDir, string $output): bool
-    {
-        if ($output === '.' || $this->buildStartedAt === null) {
-            return false;
-        }
-        $dirs = StaticBuildOutput::writtenSince($projectDir, $this->buildStartedAt);
-        if (count($dirs) > 1) {
-            throw new \Exception(self::missingIndexMessage($output)
-                .'; the build wrote index.html in several directories: '.implode(', ', $dirs));
-        }
-        if ($dirs === []) {
-            return false;
-        }
-        $this->moveStaticOutput(rtrim($projectDir, '/'), $dirs[0], $output);
-
-        return true;
-    }
-
-    /**
-     * Through a staging name, so an output inside the predicted directory (`dist/web` for `dist`) or around it
-     * moves too; handed to the account before the account writes the marker, as {@see moveNitroOutputUp()}.
-     */
-    private function moveStaticOutput(string $root, string $found, string $output): void
-    {
-        [$uid, $gid] = $this->project->userModel()->linuxIds();
-        $staging = $root.'/'.self::STATIC_OUTPUT_STAGING;
-        $target = $root.'/'.$output;
-        $system = $this->project->system();
-        $system->exec(Privileged::files()->removeTree($staging), [], 60);
-        $system->exec(Privileged::files()->rename($root.'/'.$found, $staging), [], 60);
-        $system->exec(Privileged::files()->removeTree($target), [], 60);
-        if (dirname($target) !== $root) {
-            $system->exec(Privileged::accountFiles($uid, $gid)->makeDirectories(dirname($target)), [], 60);
-        }
-        $system->exec(Privileged::files()->rename($staging, $target), [], 60);
-        $system->exec(Privileged::files()->changeOwnerRecursively($uid.':'.$gid, $target), [], 60);
-        $system->exec(Privileged::accountFiles($uid, $gid)->touch(StaticBuildOutput::markerIn($target)), [], 60);
-        $this->project->shell()->logger()?->info(
-            "The build wrote index.html to {$found}/, not to {$output}/; moved it to {$output}/, where it is served from"
-        );
-    }
-
-    /** An output moved by the last deploy would outlive a build that writes elsewhere again. */
-    private function clearRelocatedStaticOutput(string $appDir, string $output): void
-    {
-        $target = rtrim($appDir, '/').'/'.$output;
-        if ($output !== '.' && $this->project->system()->filesystem()->fileExists(StaticBuildOutput::markerIn($target))) {
-            $this->project->system()->exec(Privileged::files()->removeTree($target), [], 60);
-        }
-    }
-
-    private function assertNitroEntry(string $projectDir): void
-    {
-        $system = $this->project->system();
-        $exists = static fn (string $path): bool => $system->filesystem()->fileExists($path);
-        if (StandaloneNodeServe::firstEntry($projectDir, $exists) === null) {
-            $this->relocateNestedNitroOutput($projectDir);
-        }
-        if (StandaloneNodeServe::firstEntry($projectDir, $exists) === null) {
-            throw new \Exception(StandaloneNodeServe::missingEntryMessage());
+        if (! $this->project->system()->filesystem()->directoryExists($appDir.'/node_modules')) {
+            throw new \Exception('Install finished but node_modules is missing');
         }
     }
 
@@ -917,53 +746,21 @@ class HostCompile
     }
 
     /**
-     * A workspace's Nitro build writes `.output` beside its Vite root (wemux: apps/web/.output), served from
-     * the project's: exactly one is moved up, several are refused by name.
+     * The `.output` folders below $appDir holding a Nitro server, as a workspace's build writes beside its Vite root
+     * (wemux: apps/web/.output); none when they cannot be listed.
+     *
+     * @return list<string>
      */
-    private function relocateNestedNitroOutput(string $projectDir): void
+    private function nitroOutputs(string $appDir): array
     {
-        $root = rtrim($projectDir, '/');
+        $root = rtrim($appDir, '/');
         try {
             $listing = $this->project->system()->exec(StandaloneNodeServe::nestedEntriesArgv($root), [], 60);
         } catch (\Exception) {
-            return;
+            return [];
         }
-        $dirs = StandaloneNodeServe::nestedOutputDirs($root, $listing);
-        if ($dirs === []) {
-            return;
-        }
-        if (count($dirs) > 1) {
-            throw new \Exception(StandaloneNodeServe::missingEntryMessage()
-                .'; several workspace apps built one: '.implode(', ', $dirs));
-        }
-        $this->moveNitroOutputUp($root, $dirs[0]);
-    }
 
-    /**
-     * Hands the root-built output to the account before the account writes the marker,
-     * so a link left at the marker reaches only the account's files.
-     */
-    private function moveNitroOutputUp(string $root, string $dir): void
-    {
-        [$uid, $gid] = $this->project->userModel()->linuxIds();
-        $output = $root.'/.output';
-        $system = $this->project->system();
-        $system->exec(Privileged::files()->removeTree($output), [], 60);
-        $system->exec(Privileged::files()->rename($root.'/'.$dir, $output), [], 60);
-        $system->exec(Privileged::files()->changeOwnerRecursively($uid.':'.$gid, $output), [], 60);
-        $system->exec(Privileged::accountFiles($uid, $gid)->touch($output.'/'.StandaloneNodeServe::RELOCATED_MARKER), [], 60);
-        $this->project->shell()->logger()?->info(
-            "The build wrote its server to {$dir}; moved it to .output, where it is served from"
-        );
-    }
-
-    /** A `.output` moved up by the last deploy would outlive a build that writes the nested one again. */
-    private function clearRelocatedNitroOutput(string $appDir): void
-    {
-        $output = rtrim($appDir, '/').'/.output';
-        if ($this->project->system()->filesystem()->fileExists($output.'/'.StandaloneNodeServe::RELOCATED_MARKER)) {
-            $this->project->system()->exec(Privileged::files()->removeTree($output), [], 60);
-        }
+        return StandaloneNodeServe::nestedOutputDirs($root, $listing);
     }
 
     /**

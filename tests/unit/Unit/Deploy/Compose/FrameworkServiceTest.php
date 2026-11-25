@@ -42,7 +42,7 @@ class FrameworkServiceTest extends TestCase
 
     public function test_a_static_build_is_served_by_nginx(): void
     {
-        $service = $this->service(['runtime' => 'nginx', 'output_directory' => 'dist']);
+        $service = $this->service(['runtime' => 'nginx', 'output_directory' => 'dist'], 8080);
 
         $this->assertSame('nginx:alpine', $service['image']);
         $this->assertSame(['8080:80'], $service['ports']);
@@ -51,6 +51,16 @@ class FrameworkServiceTest extends TestCase
             './panelalpha.nginx.conf:/etc/nginx/conf.d/default.conf:ro',
             $service['volumes']
         );
+    }
+
+    /** Next.js builds a server or an export from the same commands: the site is routed to the recipe's port either way. */
+    public function test_a_static_build_of_a_node_recipe_is_published_on_its_port(): void
+    {
+        $service = $this->service(['strategy' => 'nextjs', 'runtime' => 'nginx', 'output_directory' => 'out'], 3000);
+
+        $this->assertSame('nginx:alpine', $service['image']);
+        $this->assertSame(['3000:80'], $service['ports']);
+        $this->assertContains('./out:/usr/share/nginx/html:ro', $service['volumes']);
     }
 
     public function test_a_static_build_mounts_its_own_output_directory(): void
@@ -126,6 +136,16 @@ class FrameworkServiceTest extends TestCase
         foreach ($service['volumes'] as $volume) {
             $this->assertStringEndsWith(':ro', $volume);
         }
+    }
+
+    /** wemux's build writes apps/web/.output, served where it is at the paths the serve script reads. */
+    public function test_a_workspace_apps_nitro_output_is_mounted_where_the_build_wrote_it(): void
+    {
+        $service = $this->service(['strategy' => 'nuxt', 'output_directory' => 'apps/web/.output']);
+
+        $this->assertContains('./apps/web/.output:/app/.output:ro', $service['volumes']);
+        $this->assertContains('./apps/web/dist:/app/dist:ro', $service['volumes']);
+        $this->assertContains('./node_modules:/app/node_modules:ro', $service['volumes']);
     }
 
     public function test_anything_else_is_built_from_the_generated_dockerfile(): void

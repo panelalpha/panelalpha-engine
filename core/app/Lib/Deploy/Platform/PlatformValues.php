@@ -9,7 +9,6 @@ use App\Lib\Deploy\Platform\Probes\AstroOutputDir;
 use App\Lib\Deploy\Platform\Probes\BundlerSpaProbe;
 use App\Lib\Deploy\Platform\Probes\EleventyOutputDir;
 use App\Lib\Deploy\Platform\Probes\MkDocsConfig;
-use App\Lib\Deploy\Platform\Probes\NextExportConfig;
 use App\Lib\Deploy\Platform\Probes\NextWorkspaceProbe;
 use App\Lib\Deploy\Platform\Probes\SvelteKitOutputDir;
 use App\Lib\Deploy\Platform\Probes\ViteOutputDir;
@@ -26,6 +25,10 @@ use App\Lib\Deploy\Platform\Runtime\Requirement;
 use App\Lib\Deploy\Platform\Runtime\RuntimeRegistry;
 use App\Lib\Deploy\Platform\Runtime\RustRuntime;
 use App\Lib\Deploy\Platform\Runtime\SiteGeneratorBuild;
+use App\Lib\Deploy\Platform\Serve\FrameworkServe;
+use App\Lib\Deploy\Platform\Serve\NextjsServe;
+use App\Lib\Deploy\Platform\Serve\ServePlan;
+use App\Lib\Deploy\Platform\Serve\ServeResolvers;
 
 /**
  * Fills in the parts of a decision that depend on the project, not the platform: base images from `requires`,
@@ -97,6 +100,7 @@ final class PlatformValues
         $decision = self::withImages($manifest, $runtimeContext, $decision);
         $decision = self::withRecipeNextWorkspace($manifest, $runtimeContext, $decision);
         $decision['output_directory'] = self::outputDirectory($manifest, $context, $decision);
+        $decision = self::withServePrediction($manifest, $context, $decision);
         $decision['runtime_image'] = self::runtimeImage($manifest, $runtimeContext);
         $decision = self::withDotnetNodeImage($manifest, $runtimeContext, $decision);
         $decision['resolved_commands'] = self::resolvedCommands($manifest, $appContext);
@@ -117,6 +121,30 @@ final class PlatformValues
         $decision['app_root'] = $standalone;
         $decision['workspace_relative'] = '';
         unset($decision['workspace_package'], $decision['workspace_slug']);
+
+        return $decision;
+    }
+
+    /**
+     * Whether a recipe that builds a static site or a Node server is expected to build the site, from its config: the build's
+     * commands and the inspection follow it, and the build's own files settle how it is served ({@see FrameworkServe}). A
+     * site has no runtime image of its own: an nginx decision naming one is a site generator's build image.
+     *
+     * @param  array<string, mixed>  $decision
+     * @return array<string, mixed>
+     */
+    private static function withServePrediction(PlatformManifest $manifest, ProjectContext $context, array $decision): array
+    {
+        if ($manifest->serveFrom === null) {
+            return $decision;
+        }
+        $decision[ServeResolvers::DECISION_KEY] = $manifest->serveFrom;
+        $resolver = ServeResolvers::named($manifest->serveFrom);
+        if ($manifest->runtime === PlatformManifest::RUNTIME_NODE && $resolver->predictsStatic($context, $decision)) {
+            $decision['runtime'] = PlatformManifest::RUNTIME_NGINX;
+            $decision['output_directory'] = $resolver->predictedStaticOutput($context, $decision);
+            $decision['image'] = null;
+        }
 
         return $decision;
     }
@@ -432,7 +460,7 @@ final class PlatformValues
             'mkdocs' => MkDocsConfig::siteDir($context->projectDir),
             'next-workspace' => self::prefixWorkspace(
                 (string) ($decision['workspace_relative'] ?? ''),
-                self::nextOutputDirectory($manifest, $context->projectDir, (string) ($decision['workspace_relative'] ?? ''))
+                self::nextOutputDirectory($manifest)
             ),
             default => throw new ManifestException(
                 "{$manifest->id}: unknown output resolver '{$manifest->outputFrom}'"
@@ -440,20 +468,10 @@ final class PlatformValues
         };
     }
 
-    /**
-     * A static export goes where its next.config sends it ({@see NextExportConfig::exportDirectory()}), a server build
-     * to the recipe's directory.
-     */
-    private static function nextOutputDirectory(PlatformManifest $manifest, string $projectDir, string $workspace): string
+    /** A Next.js app builds where the recipe says; where an export goes is {@see NextjsServe}'s to predict. */
+    private static function nextOutputDirectory(PlatformManifest $manifest): string
     {
-        $default = $manifest->outputDirectory ?? '.next';
-        if ($manifest->runtime !== PlatformManifest::RUNTIME_NGINX) {
-            return $default;
-        }
-        $workspace = trim($workspace, '/');
-        $config = NextExportConfig::read($workspace === '' ? $projectDir : rtrim($projectDir, '/').'/'.$workspace);
-
-        return $config === null ? $default : NextExportConfig::exportDirectory($config, $default);
+        return $manifest->outputDirectory ?? '.next';
     }
 
     private static function prefixWorkspace(string $relative, string $output): string
@@ -490,7 +508,7 @@ final class PlatformValues
         $partial = [
             'strategy' => $manifest->strategy,
             'label' => $manifest->label,
-            'runtime' => $manifest->runtime,
+            'runtime' => $decision['runtime'] ?? $manifest->runtime,
             'port_hint' => $manifest->port ?? 3000,
             'output_directory' => $decision['output_directory'],
             'default_build' => self::defaultBuild($manifest, $context, $decision),
@@ -499,12 +517,35 @@ final class PlatformValues
         ];
         $partial = self::withWorkspace($partial, $decision);
 
-        $resolved = NodeRuntime::finalizeProject($partial, $context->projectDir, $context->files);
+        $resolved = self::withServerStart(
+            $manifest,
+            $partial,
+            NodeRuntime::finalizeProject($partial, $context->projectDir, $context->files),
+            $context
+        );
 
         return array_merge($decision, $resolved, [
             'strategy' => $manifest->strategy,
             'label' => $manifest->label,
         ]);
+    }
+
+    /**
+     * A recipe predicted to build a static site keeps the start its server form runs, for a build that writes a server.
+     *
+     * @param  array<string, mixed>  $partial
+     * @param  array<string, mixed>  $resolved
+     * @return array<string, mixed>
+     */
+    private static function withServerStart(PlatformManifest $manifest, array $partial, array $resolved, ProjectContext $context): array
+    {
+        if ($manifest->serveFrom === null || $partial['runtime'] === PlatformManifest::RUNTIME_NODE) {
+            return $resolved;
+        }
+        $server = NodeRuntime::finalizeProject(['runtime' => PlatformManifest::RUNTIME_NODE] + $partial, $context->projectDir, $context->files);
+        $resolved[ServePlan::SERVER_START_KEY] = $server['start_command'];
+
+        return $resolved;
     }
 
     /**

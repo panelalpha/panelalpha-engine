@@ -30,3 +30,5 @@ commands:
     serve: true
     run: '{{js.start:node panelalpha.serve.mjs}}'
     description: 'panelalpha.serve.mjs is the Nitro entry shim the engine writes into the project; StandaloneNodeServe::FILENAME is the source of that name.'
+# .output/server is a Nitro server, which Node runs.
+serve_from: nitro

@@ -3,15 +3,12 @@
 namespace App\Lib\Deploy\Platform\Runtime;
 
 /**
- * Where a static build wrote its page when the recipe's predicted output has no index.html: the directories of the
- * index.html files written since the build started, outside dependencies, `public/` and hidden directories, so a
- * source template, a copied public page or a cache is never taken for the site.
+ * Where a static build wrote its page: the directories of the index.html files written since the build started, outside
+ * dependencies, `public/` and hidden directories, so a source template, a copied public page or a cache is never taken
+ * for the site.
  */
 final class StaticBuildOutput
 {
-    /** Left in an output moved to the predicted directory, so the next build clears it first; nginx denies dotfiles. */
-    public const RELOCATED_MARKER = StandaloneNodeServe::RELOCATED_MARKER;
-
     /** Deep enough for `packages/app/build/index.html`, `apps/web/dist/index.html`. */
     private const MAX_DEPTH = 5;
 
@@ -45,12 +42,6 @@ final class StaticBuildOutput
         clearstatcache(true, $path);
 
         return is_file($path) && ! is_link($path) && filemtime($path) >= $since;
-    }
-
-    /** The marker's path in a relocated output. */
-    public static function markerIn(string $outputDir): string
-    {
-        return rtrim($outputDir, '/').'/'.self::RELOCATED_MARKER;
     }
 
     /** @return \Iterator<\SplFileInfo> */

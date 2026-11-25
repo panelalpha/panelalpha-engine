@@ -28,7 +28,8 @@ class NextExportProbeTest extends ProbeTestCase
         $this->nextApp(['build' => 'next build'], 'export default { output: "export" };');
 
         $this->assertSame(['workspace_relative' => ''], $this->evaluate());
-        $this->assertSame('nextjs-export', DetectProjectStrategy::detect($this->dir)['platform']);
+        $decision = DetectProjectStrategy::detect($this->dir);
+        $this->assertSame(['nextjs', 'nginx', 'out'], [$decision['platform'], $decision['runtime'], $decision['output_directory']]);
     }
 
     /** SmartSchoolAI/ai-to-pptx exports with `distDir: 'webroot'`, where Next.js 13.4+ writes the pages instead of out/. */
@@ -37,7 +38,7 @@ class NextExportProbeTest extends ProbeTestCase
         $this->nextApp(['build' => 'next build'], "module.exports = withTM({ output: 'export', distDir: 'webroot' });");
 
         $decision = DetectProjectStrategy::detect($this->dir);
-        $this->assertSame('nextjs-export', $decision['platform']);
+        $this->assertSame(['nextjs', 'nginx'], [$decision['platform'], $decision['runtime']]);
         $this->assertSame('webroot', $decision['output_directory']);
     }
 
@@ -59,7 +60,8 @@ class NextExportProbeTest extends ProbeTestCase
         );
 
         $this->assertFalse($this->evaluate());
-        $this->assertSame('nextjs', DetectProjectStrategy::detect($this->dir)['platform']);
+        $decision = DetectProjectStrategy::detect($this->dir);
+        $this->assertSame(['nextjs', 'node'], [$decision['platform'], $decision['runtime']]);
     }
 
     public function test_next_export_outside_the_build_is_a_server(): void
@@ -112,12 +114,8 @@ class NextExportProbeTest extends ProbeTestCase
         $this->assertFalse($this->evaluate());
     }
 
-    public function test_each_nextjs_recipe_hands_the_others_build_over(): void
+    public function test_the_nextjs_recipe_decides_its_serving_from_the_build(): void
     {
-        $export = PlatformRegistry::find('nextjs-export')?->handOver;
-        $server = PlatformRegistry::find('nextjs')?->handOver;
-
-        $this->assertSame(['.next/BUILD_ID', 'nextjs'], [$export?->marker, $export?->recipe]);
-        $this->assertSame(['out/index.html', 'nextjs-export'], [$server?->marker, $server?->recipe]);
+        $this->assertSame('nextjs', PlatformRegistry::find('nextjs')?->serveFrom);
     }
 }

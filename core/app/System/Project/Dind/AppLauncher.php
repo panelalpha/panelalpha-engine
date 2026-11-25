@@ -848,39 +848,48 @@ final class AppLauncher
             $innerDocker->reclaimStorageIfNeeded();
         }
 
-        if ($resolvedImage !== null && $resolvedImage !== '') {
-            $innerDocker->ensureImage($resolvedImage);
+        if (DeployCompose::servedFromHostBuild($strategy, $runtime)) {
+            $this->compileOnHost($afterReclaim);
+            $this->ensureServingImages($innerDocker, $strategy);
+        } else {
+            $this->ensureResolvedImage($innerDocker, $resolvedImage);
+            if (! $skipBuild) {
+                $innerDocker->preloadFrameworkBaseImages($strategy, $runtime);
+            }
         }
-
-        $this->preloadRuntimeImages($innerDocker, $strategy, $runtime, $skipBuild, $afterReclaim);
         $innerDocker->preloadComposeImages($this->project->userAppComposeFileToRun());
     }
 
-    private function preloadRuntimeImages(
-        InnerDocker $innerDocker,
-        ?string $strategy,
-        ?string $runtime,
-        bool $skipBuild,
-        bool $afterReclaim
-    ): void {
-        if ($runtime === PlatformManifest::RUNTIME_NGINX) {
-            $this->compileOnHost($afterReclaim);
-            $innerDocker->ensureCurrentImage(Images::NGINX_IMAGE);
-        } elseif (StandaloneNodeServe::isStandaloneStrategy($strategy) || HostRunProject::isStrategy($strategy)) {
-            $this->compileOnHost($afterReclaim);
-            if (HostRunProject::isNode($strategy) || StandaloneNodeServe::isStandaloneStrategy($strategy)) {
-                $innerDocker->ensureCurrentImage(Images::nodeImage($this->project->userAppDirPath()));
-            }
-        } elseif (! $skipBuild) {
-            $innerDocker->preloadFrameworkBaseImages($strategy, $runtime);
+    private function ensureResolvedImage(InnerDocker $innerDocker, ?string $image): void
+    {
+        if ($image !== null && $image !== '') {
+            $innerDocker->ensureImage($image);
         }
     }
 
-    /** Not again after the ENOSPC reclaim: only images are gone, and the compile's output lives in the account's files. */
+    /**
+     * The images what the build turned out to be runs on, read once the serving side is written: nginx for a static
+     * site, the Node image for a Node process, and the recipe's own.
+     */
+    private function ensureServingImages(InnerDocker $innerDocker, ?string $strategy): void
+    {
+        $model = $this->project->userModel();
+        $this->ensureResolvedImage($innerDocker, $model->getDeployImage());
+        if ($model->getDeployRuntime() === PlatformManifest::RUNTIME_NGINX) {
+            $innerDocker->ensureCurrentImage(Images::NGINX_IMAGE);
+        } elseif (HostRunProject::isNode($strategy) || StandaloneNodeServe::isStandaloneStrategy($strategy)) {
+            $innerDocker->ensureCurrentImage(Images::nodeImage($this->project->userAppDirPath()));
+        }
+    }
+
+    /**
+     * The build, then its serving side from what it wrote. Not again after the ENOSPC reclaim: only images are gone, and
+     * the compile's output and serving files live in the account's files.
+     */
     private function compileOnHost(bool $afterReclaim): void
     {
         if (! $afterReclaim) {
-            $this->project->hostCompile()->run();
+            $this->project->strategy()->serveBuilt($this->project->hostCompile()->run());
         }
     }
 

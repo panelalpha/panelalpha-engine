@@ -178,6 +178,7 @@ class PlatformValuesApplyTest extends TestCase
             'toolchain' => ['node 24 (from package.json engines.node)'],
             'build_images' => [],
             'output_directory' => '.next',
+            'serve_from' => 'nextjs',
             'runtime_image' => null,
             'resolved_commands' => [],
             'label' => 'Next.js',

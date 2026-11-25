@@ -3,6 +3,7 @@
 namespace Tests\Integration\System\Project\Dind;
 
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Platform\Serve\ServePlan;
 use App\Models\Domain;
 use App\Models\ProxyRule;
 use App\Models\User;
@@ -13,9 +14,11 @@ use App\System\Project\Dind\AccountDaemon;
 use App\System\Project\Dind\AppCertificate;
 use App\System\Project\Dind\AppHealth;
 use App\System\Project\Dind\AppLauncher;
+use App\System\Project\Dind\DeployStrategy;
 use App\System\Project\Dind\Generation\GenerationState;
 use App\System\Project\Dind\Generation\GenerationSweep;
 use App\System\Project\Dind\Generation\ZeroDowntimeRedeploy;
+use App\System\Project\Dind\HostCompile;
 use App\System\Project\Dind\InnerBuildGuard;
 use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\Networking;
@@ -184,6 +187,48 @@ class AppLauncherSwapTest extends TestCase
         $this->assertNotEmpty($this->ranMatching('account-docker.removeContainers'), 'the copy is removed');
     }
 
+    /**
+     * A host build's serving side is written for the new release once it is built, before the swap reads the run file
+     * to start it beside the running version, which serves until the new one answers.
+     */
+    public function test_a_host_build_is_served_as_it_was_built_beside_the_running_version(): void
+    {
+        $rule = $this->redeploying();
+        $plan = ServePlan::staticSite('out', 'the build wrote out/index.html, a static export', ServePlan::SITE_NEXT_EXPORT);
+        $compile = $this->createStub(HostCompile::class);
+        $compile->method('run')->willReturnCallback(function () use ($plan): ServePlan {
+            $this->ran[] = 'host build';
+
+            return $plan;
+        });
+        $strategy = $this->createStub(DeployStrategy::class);
+        $strategy->method('serveBuilt')->willReturnCallback(function (?ServePlan $served) use ($plan): void {
+            $this->ran[] = $served === $plan ? 'serving side of the build' : 'serving side of something else';
+        });
+
+        $result = $this->launcher(['deploy_strategy' => 'nextjs', 'deploy_runtime' => 'node'], $compile, $strategy)->start();
+
+        $this->assertSame(0, $result['exit_code']);
+        $served = array_search('serving side of the build', $this->ran, true);
+        $this->assertSame(array_search('host build', $this->ran, true) + 1, $served);
+        $this->assertLessThan($this->firstIndexOf("'config' '--format' 'json'"), $served);
+        $this->assertLessThan($this->firstIndexOf(self::COPY_UP), $served);
+        $this->assertCount(1, $this->ranMatching(self::COPY_UP));
+        $this->assertSame(8080, ProxyRule::find($rule)->upstream_port);
+        $this->assertContains("Traffic is back on the app's own port 8080; the second copy was removed", $this->logged());
+    }
+
+    private function firstIndexOf(string $needle): int
+    {
+        foreach ($this->ran as $i => $line) {
+            if (str_contains($line, $needle)) {
+                return $i;
+            }
+        }
+
+        return PHP_INT_MAX;
+    }
+
     /** The message start() threw with; '' when it returned. */
     private function thrownByStart(): string
     {
@@ -218,7 +263,8 @@ class AppLauncherSwapTest extends TestCase
         return $rule;
     }
 
-    private function launcher(): AppLauncher
+    /** @param  array<string, mixed>  $details */
+    private function launcher(array $details = [], ?HostCompile $hostCompile = null, ?DeployStrategy $strategy = null): AppLauncher
     {
         $filesystem = $this->createStub(Filesystem::class);
         $filesystem->method('fileGetContents')->willReturnCallback(
@@ -246,7 +292,7 @@ class AppLauncherSwapTest extends TestCase
                 }
             };
             $this->user->username = $this->username;
-            $this->user->details = ['app_port' => 8080, 'deploy_strategy' => 'dockerfile', AppHealth::DETAIL_START_PERIOD => 30, 'git_commit' => 'bbbbbbb2222'];
+            $this->user->details = [...['app_port' => 8080, 'deploy_strategy' => 'dockerfile', AppHealth::DETAIL_START_PERIOD => 30, 'git_commit' => 'bbbbbbb2222'], ...$details];
         }
 
         $project = $this->createStub(Dind::class);
@@ -269,6 +315,8 @@ class AppLauncherSwapTest extends TestCase
         $project->method('registryLogin')->willReturn(new RegistryLogin($project));
         $project->method('innerBuildGuard')->willReturn(new InnerBuildGuard($project));
         $project->method('appCertificate')->willReturnCallback(static fn (): AppCertificate => new AppCertificate($project));
+        $project->method('hostCompile')->willReturn($hostCompile ?? $this->createStub(HostCompile::class));
+        $project->method('strategy')->willReturn($strategy ?? $this->createStub(DeployStrategy::class));
 
         return new AppLauncher($project);
     }
