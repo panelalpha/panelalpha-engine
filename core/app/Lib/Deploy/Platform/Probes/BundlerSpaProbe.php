@@ -24,6 +24,9 @@ final class BundlerSpaProbe implements PlatformProbe
 
     private const ENV_PREFIX = '/^(?:cross-env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/';
 
+    /** The key whose `path` webpack writes to. */
+    private const OUTPUT = ['output'];
+
     private const SCRIPT_CALL = '/^(?:npm\s+run|pnpm(?:\s+run)?|yarn(?:\s+run)?)\s+([\w:.-]+)$/';
 
     /** Any of these means the project has a real server; leave it to Node. */
@@ -97,48 +100,27 @@ final class BundlerSpaProbe implements PlatformProbe
         return $default;
     }
 
-    /** Read only inside `output: {...}`: `context` and `devServer.static` are paths too. */
+    /**
+     * Read only from the config's own `output.path` for every build ({@see JsConfigText}): `context` and
+     * `devServer.static` are paths too, and a commented-out `output` is none.
+     */
     private static function webpackOutputPath(string $config): ?string
     {
-        if (preg_match('/\boutput\s*:\s*\{/', $config, $m, PREG_OFFSET_CAPTURE) !== 1) {
-            return null;
-        }
-        $block = self::braceBlock($config, $m[0][1] + strlen($m[0][0]) - 1);
+        $text = JsConfigText::of($config);
         $base = '(?:__dirname|import\.meta\.dirname|process\.cwd\(\))';
-
-        if (preg_match('/\bpath\s*:\s*(?:path\.)?(?:resolve|join)\(\s*'.$base.'\s*,([^()]*)\)/', $block, $m) === 1
-            && preg_match('/^\s*(?:[\'"`][^\'"`$]*[\'"`]\s*,?\s*)+$/', $m[1]) === 1
-        ) {
-            preg_match_all('/[\'"`]([^\'"`$]*)[\'"`]/', $m[1], $parts);
+        $joined = $text->ownMatches('/\bpath\s*:\s*(?:path\.)?(?:resolve|join)\(\s*'.$base.'\s*,([^()]*)\)/', self::OUTPUT)[0][1] ?? null;
+        if ($joined !== null && preg_match('/^\s*(?:[\'"`][^\'"`$]*[\'"`]\s*,?\s*)+$/', $joined) === 1) {
+            preg_match_all('/[\'"`]([^\'"`$]*)[\'"`]/', $joined, $parts);
 
             return self::relative(implode('/', $parts[1]));
         }
-        if (preg_match('/\bpath\s*:\s*'.$base.'\s*\+\s*[\'"`]([^\'"`$]+)[\'"`]/', $block, $m) === 1) {
-            return self::relative($m[1]);
+        $appended = $text->ownMatches('/\bpath\s*:\s*'.$base.'\s*\+\s*[\'"`]([^\'"`$]+)[\'"`]/', self::OUTPUT)[0][1] ?? null;
+        if ($appended !== null) {
+            return self::relative($appended);
         }
-        if (preg_match('/\bpath\s*:\s*[\'"`]([^\'"`$]+)[\'"`]/', $block, $m) === 1
-            && ! str_starts_with($m[1], '/')
-        ) {
-            return self::relative($m[1]);
-        }
+        $literal = $text->ownMatches('/\bpath\s*:\s*[\'"`]([^\'"`$]+)[\'"`]/', self::OUTPUT)[0][1] ?? null;
 
-        return null;
-    }
-
-    /** The text from the `{` at $open to its matching `}`; strings are not special-cased. */
-    private static function braceBlock(string $text, int $open): string
-    {
-        $depth = 0;
-        $end = min(strlen($text), $open + 8000);
-        for ($i = $open; $i < $end; $i++) {
-            if ($text[$i] === '{') {
-                $depth++;
-            } elseif ($text[$i] === '}' && --$depth === 0) {
-                return substr($text, $open, $i - $open + 1);
-            }
-        }
-
-        return substr($text, $open, $end - $open);
+        return $literal === null || str_starts_with($literal, '/') ? null : self::relative($literal);
     }
 
     private static function relative(string $dir): ?string
