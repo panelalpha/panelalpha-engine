@@ -124,6 +124,42 @@ final class ComposeEnvFiles
     }
 
     /**
+     * Every `env_file:` entry naming $from made to name $to, in the same place and with the same `required:`.
+     *
+     * @param  array<string, mixed>  $compose  a decoded compose file
+     * @return array{0: array<string, mixed>, 1: bool} the compose file, and whether an entry changed
+     */
+    public static function renamed(array $compose, string $from, string $to): array
+    {
+        if (! is_array($compose['services'] ?? null)) {
+            return [$compose, false];
+        }
+
+        $changed = false;
+        foreach ($compose['services'] as &$service) {
+            if (! is_array($service) || ! isset($service['env_file'])) {
+                continue;
+            }
+            $entries = is_array($service['env_file']) ? array_values($service['env_file']) : [$service['env_file']];
+            $renamed = array_map(static function (mixed $entry) use ($from, $to): mixed {
+                $path = is_array($entry) ? ($entry['path'] ?? null) : $entry;
+                if (! is_string($path) || self::projectRelative($path) !== $from) {
+                    return $entry;
+                }
+
+                return is_array($entry) ? array_merge($entry, ['path' => $to]) : $to;
+            }, $entries);
+            if ($renamed !== $entries) {
+                $service['env_file'] = is_array($service['env_file']) ? $renamed : $renamed[0];
+                $changed = true;
+            }
+        }
+        unset($service);
+
+        return [$compose, $changed];
+    }
+
+    /**
      * Add $envFile to the `env_file:` of $services: after the files the project ships, so a value there wins over
      * them, and before the first file from outside the project, a recipe's stored values, which a template's blank
      * must not replace.

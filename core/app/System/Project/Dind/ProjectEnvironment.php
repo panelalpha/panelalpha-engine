@@ -72,6 +72,7 @@ class ProjectEnvironment
         $overrides = self::nonEmptyValues($user->getEnvVars());
         $declared = array_diff_key($this->appConfigValues(), $overrides);
         $values = array_merge($declared, $overrides);
+        $this->syncRunFileEnvSource(false);
 
         [$baseContents, $source, $removed] = $this->baseEnv($user, $projectDir, $exampleName, $values, $logger);
         [$baseContents, $keyAdded] = $this->withLaravelAppKey($user, $baseContents, $source, $values, $logger);
@@ -91,6 +92,78 @@ class ProjectEnvironment
             $this->mergeOverridesIntoEnv($user, $baseContents, $overrides, $declared, $projectDir, $composePath, $chown, $logger);
         } else {
             $this->useDefaultEnv($user, $baseContents, $source, $removed, $keyAdded, $requiredUrls, $envPath, $projectDir, $composePath, $chown, $logger);
+        }
+        $this->keepEnvReadableByCompose($projectDir, $chown, $logger);
+    }
+
+    /**
+     * Compose refuses an env file with a line that is not KEY=VALUE (an INI `; comment`, a shell `unset A`) and starts
+     * nothing, whatever the stack. Those lines are commented out: in `.env` itself when the repository does not track it,
+     * else in {@see EngineArtifacts::ENV_COMPOSE}, which Compose reads in its place, so the committed `.env` stays as it
+     * is for the app and for git.
+     */
+    private function keepEnvReadableByCompose(string $projectDir, ?string $chown, ?DeployLogger $logger): void
+    {
+        $fs = $this->dind->system()->filesystem();
+        $envPath = "{$projectDir}/.env";
+        $contents = $fs->fileExists($envPath) ? EnvFile::asUtf8((string) $fs->fileGetContents($envPath)) : null;
+        [$readable, $lines] = $contents === null ? ['', []] : EnvFile::withoutComposeRejectedLines($contents);
+        $tracked = $lines !== [] && $this->envIsTracked();
+        if ($lines !== [] && ! $tracked) {
+            $this->writeEnv($envPath, $readable, $chown);
+            self::logComposeRejectedLines('.env', $lines, '', $logger);
+        }
+        $copyPath = $projectDir.'/'.EngineArtifacts::ENV_COMPOSE;
+        if (! $tracked) {
+            if ($fs->fileExists($copyPath)) {
+                $this->dind->system()->exec(Privileged::files()->removeIfExists($copyPath));
+            }
+
+            return;
+        }
+        $fs->writeFileReplacingPath($copyPath, $readable, $chown, self::OWNER_ONLY);
+        $this->syncRunFileEnvSource(true);
+        self::logComposeRejectedLines(
+            '.env',
+            $lines,
+            ' in '.EngineArtifacts::ENV_COMPOSE.', which Compose reads in its place; the repository tracks .env, so it is left as committed',
+            $logger
+        );
+    }
+
+    /**
+     * Point the run files' `env_file:` entries at {@see EngineArtifacts::ENV_COMPOSE} in place of `.env`, or back.
+     * Back first on every apply, so what reads the run file for `.env` finds it.
+     */
+    private function syncRunFileEnvSource(bool $readCopy): void
+    {
+        $fs = $this->dind->system()->filesystem();
+        $paths = array_unique([
+            $this->dind->userAppComposeFilePath(),
+            $this->dind->userAppComposeOverridePath(),
+            $this->dind->userAppDirPath().'/'.EngineArtifacts::RUN_CLIENT_OVERRIDE,
+        ]);
+        foreach ($paths as $path) {
+            if (! $fs->fileExists($path)) {
+                continue;
+            }
+            $fs->assertNotSymlink($path);
+            $raw = (string) $fs->fileGetContents($path);
+            $compose = ComposeYaml::parse($raw);
+            if ($compose === null) {
+                continue;
+            }
+            [$updated, $changed] = $readCopy
+                ? ComposeEnvFiles::renamed($compose, '.env', EngineArtifacts::ENV_COMPOSE)
+                : ComposeEnvFiles::renamed($compose, EngineArtifacts::ENV_COMPOSE, '.env');
+            if ($changed) {
+                $fs->writeFileReplacingPath(
+                    $path,
+                    ComposeYaml::dump($updated, $raw, 6, 2),
+                    $this->dind->userModel()->getChownString(),
+                    EngineArtifacts::RUN_COMPOSE_MODE
+                );
+            }
         }
     }
 
@@ -1083,14 +1156,20 @@ class ProjectEnvironment
     private static function withoutComposeRejectedLines(string $contents, string $name, ?DeployLogger $logger): string
     {
         [$contents, $lines] = EnvFile::withoutComposeRejectedLines($contents);
+        self::logComposeRejectedLines($name, $lines, '', $logger);
+
+        return $contents;
+    }
+
+    /** @param list<int> $lines */
+    private static function logComposeRejectedLines(string $name, array $lines, string $where, ?DeployLogger $logger): void
+    {
         if ($lines !== []) {
             $logger?->info(
-                "Commented out {$name} line(s) ".implode(', ', $lines)
+                "Commented out {$name} line(s) ".implode(', ', $lines).$where
                 .': they are not KEY=VALUE, and Docker Compose refuses to read an env file that has them'
             );
         }
-
-        return $contents;
     }
 
     /**

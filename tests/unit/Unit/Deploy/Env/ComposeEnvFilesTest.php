@@ -405,4 +405,41 @@ class ComposeEnvFilesTest extends TestCase
         $this->assertFalse($changed);
         $this->assertSame($compose, $updated);
     }
+
+    public function test_renamed_points_every_entry_naming_a_file_at_another_in_place(): void
+    {
+        $compose = Yaml::parse(<<<'YAML'
+        services:
+          app:
+            image: acme/app
+            env_file: ./.env
+          worker:
+            image: acme/app
+            env_file:
+              - path: .env
+                required: false
+              - .env.panelalpha
+          db:
+            image: mariadb
+            env_file: [.env.db, nested/.env]
+          cache:
+            image: valkey/valkey
+        YAML);
+
+        [$renamed, $changed] = ComposeEnvFiles::renamed($compose, '.env', EngineArtifacts::ENV_COMPOSE);
+
+        $this->assertTrue($changed);
+        $this->assertSame(EngineArtifacts::ENV_COMPOSE, $renamed['services']['app']['env_file']);
+        $this->assertSame(
+            [['path' => EngineArtifacts::ENV_COMPOSE, 'required' => false], '.env.panelalpha'],
+            $renamed['services']['worker']['env_file']
+        );
+        $this->assertSame($compose['services']['db'], $renamed['services']['db']);
+        $this->assertSame($compose['services']['cache'], $renamed['services']['cache']);
+
+        [$back, $changedBack] = ComposeEnvFiles::renamed($renamed, EngineArtifacts::ENV_COMPOSE, '.env');
+        $this->assertTrue($changedBack);
+        $this->assertSame('.env', $back['services']['app']['env_file']);
+        $this->assertSame([false, $back], array_reverse(ComposeEnvFiles::renamed($back, EngineArtifacts::ENV_COMPOSE, '.env')));
+    }
 }

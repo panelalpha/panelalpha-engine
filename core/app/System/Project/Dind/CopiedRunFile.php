@@ -18,7 +18,7 @@ use App\System\Project\Dind\Strategy\ManifestDatabase;
 final class CopiedRunFile
 {
     /** The env files a deploy writes beside the run file. */
-    private const ENV_FILES = ['.env', '.env.default', EngineArtifacts::ENV_OVERRIDES];
+    private const ENV_FILES = ['.env', '.env.default', EngineArtifacts::ENV_OVERRIDES, EngineArtifacts::ENV_COMPOSE];
 
     /** The widest mode an env file is written back with, as the deploy writes them. */
     private const ENV_MODE_CEILING = 0644;

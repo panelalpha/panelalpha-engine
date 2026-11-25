@@ -44,6 +44,12 @@ final class EngineArtifacts
     /** The base `.env` the project shipped, before `env_vars` were merged. */
     public const ENV_DEFAULT = '.env.default';
 
+    /**
+     * A tracked `.env` with the lines Compose refuses commented out, read by Compose in its place; the committed
+     * file stays as it is.
+     */
+    public const ENV_COMPOSE = '.env.panelalpha-compose';
+
     /** passwd/group with the account uid, mounted over a PHP base image's own. */
     public const RUN_PASSWD = 'panelalpha.passwd';
 
@@ -85,6 +91,7 @@ final class EngineArtifacts
             PhpHostBuild::RUNTIME_LOCK_FILE,
             self::ENV_DEFAULT,
             self::ENV_OVERRIDES,
+            self::ENV_COMPOSE,
             self::RUN_COMPOSE,
             self::RUN_COMPOSE_OVERRIDE,
             self::RUN_CLIENT_OVERRIDE,

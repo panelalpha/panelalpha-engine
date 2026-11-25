@@ -121,6 +121,7 @@ class BuildContextIgnoreTest extends TestCase
             'docker-compose.panelalpha.app-config.yml',
             '.env.panelalpha',
             '.env.default',
+            '.env.panelalpha-compose',
             'panelalpha.passwd',
             'panelalpha.group',
             'panelalpha.Dockerfile',

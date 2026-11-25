@@ -256,6 +256,7 @@ final class Paths
     /**
      * With a `.env.panelalpha`, the existing files compose interpolates from, `.env` named too since naming
      * any replaces it (compose refuses a missing one); empty without, so compose's default applies.
+     * {@see EngineArtifacts::ENV_COMPOSE} stands in for a `.env` Compose cannot read.
      *
      * @return list<string>
      */
@@ -263,12 +264,13 @@ final class Paths
     {
         $appDir = rtrim($appDir ?? $this->appDir(), '/');
         $fs = $this->project->system()->filesystem();
-        if (! $fs->fileExists($appDir.'/'.EngineArtifacts::ENV_OVERRIDES)) {
+        $readable = $fs->fileExists($appDir.'/'.EngineArtifacts::ENV_COMPOSE);
+        if (! $readable && ! $fs->fileExists($appDir.'/'.EngineArtifacts::ENV_OVERRIDES)) {
             return [];
         }
 
         $files = [];
-        foreach (['.env', EngineArtifacts::ENV_OVERRIDES] as $name) {
+        foreach ([$readable ? EngineArtifacts::ENV_COMPOSE : '.env', EngineArtifacts::ENV_OVERRIDES] as $name) {
             if ($fs->fileExists($appDir.'/'.$name)) {
                 $files[] = $appDir.'/'.$name;
             }

@@ -183,6 +183,101 @@ class DindProjectEnvironmentTest extends TestCase
         $this->assertSame('1', $env['EXTRA']);
     }
 
+    /**
+     * SmartSchoolAI/ai-to-pptx commits a `.env` with INI `;` comments. Compose refuses the file ("unexpected character
+     * \";\" in variable name") and no recipe starts; Next.js, which reads it at build time, skips those lines.
+     */
+    private const INI_COMMENTED_ENV = "; \u{53D1}\u{5E03}\u{7248}\u{672C}\n; APP_URL = '/api/'\n\n; local\nAPP_URL = \"http://localhost:80/api/\"\nlogoUrl = '/images/logo.png'\n";
+
+    public function test_a_tracked_env_compose_refuses_is_read_through_a_copy_and_left_as_committed(): void
+    {
+        file_put_contents($this->projectDir . '/.env', self::INI_COMMENTED_ENV);
+        file_put_contents($this->projectDir . '/' . EngineArtifacts::RUN_COMPOSE, <<<'YAML'
+        services:
+          app:
+            image: acme/app
+            env_file: .env
+          worker:
+            image: acme/app
+            env_file:
+              - path: ./.env
+                required: false
+          db:
+            image: mariadb
+            env_file: .env.db
+        YAML);
+
+        $model = $this->dindModel(['env_vars' => ['EXTRA' => '1']]);
+        $environment = $this->forcedEnvironment($model, tracked: true);
+        $logger = DeployLogger::start('alice');
+        try {
+            $environment->apply();
+            $lines = array_column($logger->read()['lines'], 'msg');
+        } finally {
+            $logger->finish(DeployLogger::STATUS_SUCCESS);
+            DeployLogger::deleteUserLogs('alice');
+        }
+
+        $this->assertSame(self::INI_COMMENTED_ENV, file_get_contents($this->projectDir . '/.env'));
+        $copyPath = $this->projectDir . '/' . EngineArtifacts::ENV_COMPOSE;
+        $copy = (string) file_get_contents($copyPath);
+        $this->assertSame([], EnvFile::withoutComposeRejectedLines($copy)[1]);
+        $this->assertStringStartsWith("# ; ", $copy);
+        $this->assertSame('http://localhost:80/api/', $this->vars($copy)['APP_URL']);
+        $this->assertSame('600', sprintf('%o', fileperms($copyPath) & 0777));
+
+        $compose = Yaml::parseFile($this->projectDir . '/' . EngineArtifacts::RUN_COMPOSE);
+        $this->assertSame([EngineArtifacts::ENV_COMPOSE, EngineArtifacts::ENV_OVERRIDES], $compose['services']['app']['env_file']);
+        $this->assertSame(
+            [['path' => EngineArtifacts::ENV_COMPOSE, 'required' => false], EngineArtifacts::ENV_OVERRIDES],
+            $compose['services']['worker']['env_file']
+        );
+        $this->assertSame('.env.db', $compose['services']['db']['env_file']);
+        $this->assertSame(
+            [$copyPath, $this->projectDir . '/' . EngineArtifacts::ENV_OVERRIDES],
+            (new Dind\Paths($this->dind($model)))->envFiles()
+        );
+        $this->assertStringContainsString(
+            'Commented out .env line(s) 1, 2, 4 in ' . EngineArtifacts::ENV_COMPOSE,
+            implode("\n", $lines)
+        );
+
+        // Applied again, as on an env var change: the run file is not renamed twice and the overrides stay attached.
+        $environment->apply();
+        $compose = Yaml::parseFile($this->projectDir . '/' . EngineArtifacts::RUN_COMPOSE);
+        $this->assertSame([EngineArtifacts::ENV_COMPOSE, EngineArtifacts::ENV_OVERRIDES], $compose['services']['app']['env_file']);
+
+        // A later commit fixes .env: Compose reads it again and the copy goes.
+        file_put_contents($this->projectDir . '/.env', "APP_URL=http://localhost/api/\n");
+        $environment->apply();
+        $this->assertFileDoesNotExist($copyPath);
+        $compose = Yaml::parseFile($this->projectDir . '/' . EngineArtifacts::RUN_COMPOSE);
+        $this->assertSame(['.env', EngineArtifacts::ENV_OVERRIDES], $compose['services']['app']['env_file']);
+        $this->assertSame([['path' => '.env', 'required' => false], EngineArtifacts::ENV_OVERRIDES], $compose['services']['worker']['env_file']);
+    }
+
+    public function test_an_untracked_env_compose_refuses_has_those_lines_commented_out(): void
+    {
+        file_put_contents($this->projectDir . '/.env', self::INI_COMMENTED_ENV);
+        file_put_contents($this->projectDir . '/' . EngineArtifacts::RUN_COMPOSE, <<<'YAML'
+        services:
+          app:
+            image: acme/app
+            env_file: .env
+        YAML);
+
+        $model = $this->dindModel();
+        $this->dind($model)->applyProjectEnvVars();
+
+        $env = (string) file_get_contents($this->projectDir . '/.env');
+        $this->assertSame([], EnvFile::withoutComposeRejectedLines($env)[1]);
+        $this->assertStringContainsString("# ; APP_URL = '/api/'\n", $env);
+        $this->assertSame('http://localhost:80/api/', $this->vars($env)['APP_URL']);
+        $this->assertFileDoesNotExist($this->projectDir . '/' . EngineArtifacts::ENV_COMPOSE);
+        $compose = Yaml::parseFile($this->projectDir . '/' . EngineArtifacts::RUN_COMPOSE);
+        $this->assertSame('.env', $compose['services']['app']['env_file']);
+    }
+
     public function test_apply_merges_non_empty_overrides_onto_example_base(): void
     {
         file_put_contents($this->projectDir . '/.env.example', "APP_NAME=Demo\nAPP_KEY=\n");

@@ -181,6 +181,25 @@ class PathsTest extends TestCase
         );
     }
 
+    /** A `.env` Compose refuses is read through the engine's copy, with or without `.env.panelalpha`. */
+    public function test_compose_interpolates_from_the_readable_copy_in_place_of_env(): void
+    {
+        $dind = $this->dindProject('lena', Strategies::NEXTJS);
+        $this->writeRunFile('lena');
+        $app = $this->appDir('lena');
+        file_put_contents($app.'/.env', "; comment\nSITE=demo\n");
+        file_put_contents($app.'/'.EngineArtifacts::ENV_COMPOSE, "# ; comment\nSITE=demo\n");
+
+        $this->assertSame([$app.'/'.EngineArtifacts::ENV_COMPOSE], (new Paths($dind))->envFiles());
+        $this->assertSame(['--env-file', $app.'/'.EngineArtifacts::ENV_COMPOSE], array_slice($dind->userAppComposeCommand(['up']), 6, 2));
+
+        file_put_contents($app.'/'.EngineArtifacts::ENV_OVERRIDES, "DB_PASSWORD=x\n");
+        $this->assertSame(
+            [$app.'/'.EngineArtifacts::ENV_COMPOSE, $app.'/'.EngineArtifacts::ENV_OVERRIDES],
+            (new Paths($dind))->envFiles()
+        );
+    }
+
     /** A recipe hook that runs a stack of its own with `docker compose --file` keeps the name compose derives for it. */
     public function test_the_script_env_leaves_the_compose_project_name_to_compose(): void
     {

@@ -97,6 +97,7 @@ final class BuildContextIgnore
             EngineArtifacts::APP_CONFIG_COMPOSE,
             EngineArtifacts::ENV_OVERRIDES,
             EngineArtifacts::ENV_DEFAULT,
+            EngineArtifacts::ENV_COMPOSE,
             EngineArtifacts::RUN_PASSWD,
             EngineArtifacts::RUN_GROUP,
             DockerfileBuilder::FILENAME,
