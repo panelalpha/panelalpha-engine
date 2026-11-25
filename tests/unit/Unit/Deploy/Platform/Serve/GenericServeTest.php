@@ -139,6 +139,17 @@ class GenericServeTest extends TestCase
         $this->assertSame('web/dist', (new GenericServe)->resolve($this->buildOf(self::VITE, 'web'))->root);
     }
 
+    public function test_an_app_roots_folder_is_recorded_below_the_app_root(): void
+    {
+        $this->built('docs/_site/index.html');
+        $decision = ['app_root' => 'docs', 'output_directory' => '_site'] + self::VITE;
+
+        $plan = (new GenericServe)->resolve($this->buildOf($decision, 'docs'));
+
+        $this->assertSame('_site', $plan->applyTo($decision)['output_directory']);
+        $this->assertStringStartsWith('Serving docs/_site/ as', $plan->describe($decision));
+    }
+
     /** @param  array<string, mixed>  $decision */
     private function resolve(array $decision): ServePlan
     {

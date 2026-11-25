@@ -2,6 +2,7 @@
 
 namespace App\Lib\Deploy\Platform\Serve;
 
+use App\Lib\Deploy\Compose\AppRoot;
 use App\Lib\Deploy\Platform\Dockerfile\NginxConfig;
 use App\Lib\Deploy\Platform\PlatformManifest;
 
@@ -86,13 +87,23 @@ final class ServePlan
     {
         $decision['runtime'] = $this->runtime;
         if ($this->root !== null) {
-            $decision['output_directory'] = $this->root;
+            $decision['output_directory'] = self::underAppRoot($this->root, AppRoot::relative($decision));
         }
         if (! $this->isStatic()) {
             $decision['start_command'] = $this->start($decision);
         }
 
         return $decision;
+    }
+
+    /** The decision names its output below the app root, as the compose and the host build read it. */
+    private static function underAppRoot(string $root, string $appRoot): string
+    {
+        if ($appRoot === '' || ! str_starts_with($root.'/', $appRoot.'/')) {
+            return $root;
+        }
+
+        return ltrim(substr($root, strlen($appRoot)), '/') ?: '.';
     }
 
     /** @param  array<string, mixed>  $decision */
