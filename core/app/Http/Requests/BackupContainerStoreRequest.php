@@ -21,7 +21,7 @@ class BackupContainerStoreRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => ['required', 'string', Rule::unique('backup_containers', 'name')],
+            'name' => ['required', 'string', 'max:255', Rule::unique('backup_containers', 'name')],
             'driver' => ['required', Rule::in(['local', 's3', 'ftp', 'ftps', 'sftp'])],
             'location' => ['required', 'string', 'max:1024'],
             'credentials' => ['nullable', 'array'],

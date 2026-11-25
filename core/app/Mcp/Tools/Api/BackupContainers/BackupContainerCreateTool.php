@@ -48,7 +48,7 @@ class BackupContainerCreateTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'name' => $schema->string()->required(),
+            'name' => $schema->string()->max(255)->required(),
             'driver' => $schema->string()->description('One of: local, s3, ftp, ftps, sftp.')->required(),
             'location' => $schema->string()->required(),
             'credentials' => $schema->object()->description('The keys the driver takes; any other key is refused. s3: access_key_id and secret_access_key (required), region, endpoint, use_path_style_endpoint, prefix. ftp and ftps: host and username (required), password, port. sftp: host and username (required), password, private_key, passphrase, port. secret_access_key, password, private_key and passphrase also take a `vault:<key>` reference to a global vault entry in place of the secret. Not used by local.'),

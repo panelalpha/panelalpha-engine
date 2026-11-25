@@ -62,7 +62,7 @@ class BackupContainerUpdateTool extends ApiTool
     {
         return [
             'id' => $schema->integer()->required(),
-            'name' => $schema->string(),
+            'name' => $schema->string()->max(255),
             'driver' => $schema->string()->description('One of: local, s3, ftp, ftps, sftp.'),
             'location' => $schema->string()->description('A store that holds backups keeps its driver and location: changing either is refused with 409 `container_has_backups`, as its backups would no longer be found.'),
             'credentials' => $schema->object()->description('The keys the driver takes; any other key is refused. s3: access_key_id and secret_access_key (required), region, endpoint, use_path_style_endpoint, prefix. ftp and ftps: host and username (required), password, port. sftp: host and username (required), password, private_key, passphrase, port. secret_access_key, password, private_key and passphrase also take a `vault:<key>` reference to a global vault entry in place of the secret. Not used by local.'),

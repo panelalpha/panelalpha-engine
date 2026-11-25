@@ -73,7 +73,7 @@ class BackupContainerController extends Controller
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['name', 'driver', 'location'],
             properties: [
-                new OA\Property(property: 'name', type: 'string'),
+                new OA\Property(property: 'name', type: 'string', maxLength: 255),
                 new OA\Property(property: 'driver', type: 'string', enum: ['local', 's3', 'ftp', 'ftps', 'sftp']),
                 new OA\Property(property: 'location', type: 'string'),
                 new OA\Property(property: 'credentials', description: self::CREDENTIALS_DESCRIPTION, type: 'object', nullable: true),
@@ -115,7 +115,7 @@ class BackupContainerController extends Controller
         security: [['bearerAuth' => []]],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             properties: [
-                new OA\Property(property: 'name', type: 'string'),
+                new OA\Property(property: 'name', type: 'string', maxLength: 255),
                 new OA\Property(property: 'driver', type: 'string', enum: ['local', 's3', 'ftp', 'ftps', 'sftp']),
                 new OA\Property(property: 'location', type: 'string', description: 'A store that holds backups keeps its driver and location: changing either is refused with 409 `container_has_backups`, as its backups would no longer be found.'),
                 new OA\Property(property: 'credentials', description: self::CREDENTIALS_DESCRIPTION, type: 'object', nullable: true),

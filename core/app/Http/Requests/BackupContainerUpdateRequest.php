@@ -31,7 +31,7 @@ class BackupContainerUpdateRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => ['sometimes', 'string', Rule::unique('backup_containers', 'name')->ignore($this->route('id'))],
+            'name' => ['sometimes', 'string', 'max:255', Rule::unique('backup_containers', 'name')->ignore($this->route('id'))],
             'driver' => ['sometimes', Rule::in(['local', 's3', 'ftp', 'ftps', 'sftp'])],
             'location' => ['sometimes', 'string', 'max:1024'],
             'credentials' => ['nullable', 'array'],

@@ -333,6 +333,17 @@ class BackupContainerRequestTest extends TestCase
         $this->assertFalse($validator->fails());
     }
 
+    public function test_a_name_longer_than_its_column_is_refused_on_create_and_update(): void
+    {
+        $store = new BackupContainerStoreRequest();
+        $long = ['name' => str_repeat('n', 256), 'driver' => 'local', 'location' => '/opt/panelalpha/backups'];
+        $update = $this->updateRequest($this->makeContainer()->id, ['name' => str_repeat('n', 256)]);
+
+        $this->assertSame(['name'], Validator::make($long, $store->rules())->errors()->keys());
+        $this->assertSame(['name'], Validator::make($update->all(), $update->rules())->errors()->keys());
+        $this->assertFalse(Validator::make(['name' => 'My store #3'] + $long, $store->rules())->fails());
+    }
+
     public function test_a_persistent_root_itself_is_refused(): void
     {
         $request = new BackupContainerStoreRequest();
