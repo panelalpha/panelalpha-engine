@@ -351,10 +351,11 @@ class UserController extends Controller
                     description: 'Deploy with this recipe instead of the one detection picks. Takes an id '
                         .'from `application.candidates` on POST /source/inspect, and inspecting with the '
                         .'same id previews exactly what this deploys. An id this engine does not ship '
-                        .'fails the deploy rather than falling back to detection. Applies to this deploy '
-                        .'only - nothing is stored, so the next deploy without it detects again.',
+                        .'fails the deploy rather than falling back to detection. The recipe is stored on the '
+                        .'project: a later deploy that names none, such as a plain rebuild or a push, uses it '
+                        .'again, and naming another replaces it.',
                     example: 'php',
-                    x: ['mcp-description' => 'Recipe id to use instead of the detected one, from source_inspect\'s application.candidates. This deploy only.']
+                    x: ['mcp-description' => 'Recipe id to use instead of the detected one, from source_inspect\'s application.candidates. Stored: a later deploy without one uses it again.']
                 ),
                 new OA\Property(
                     property: 'stages',
@@ -564,7 +565,8 @@ class UserController extends Controller
             .'deploy are discarded. Keep such changes in the repository, and data the application writes in '
             .'its volumes or a database, which a rebuild keeps. Any other project is built from the files '
             .'already in ~/project, after importing `zip_path` into it when given (refused on a project '
-            .'deployed from git). The request is '
+            .'deployed from git). Without `recipe` it builds with the recipe the project was created or last '
+            .'deployed with when one was named, and detects otherwise. The request is '
             .'checked and `env_vars` applied at once; the deploy itself runs in a queue job, and the answer '
             .'is 202 with a task (`details.action: rebuild`). Poll GET /tasks/{id} until it is completed, '
             .'failed or cancelled: a failure is on the task as `details.error`, and `details.problems` '
@@ -577,7 +579,8 @@ class UserController extends Controller
         x: ['mcp-description' => 'Detects, builds and starts the app again. A git project is cloned again '
             .'from its branch tip first, so files written into ~/project since the last deploy are lost: '
             .'commit them to the repository instead. Any other project builds from the files in ~/project, '
-            .'importing `zip_path` first when given (refused on a git project). Answers at once with a task `id`: '
+            .'importing `zip_path` first when given (refused on a git project). Without `recipe` the recipe it was '
+            .'created or last deployed with is used again. Answers at once with a task `id`: '
             .'follow it with task_get until completed, failed or cancelled; a failure is in details.error '
             .'and details.problems. A 409 means a deploy is already running: follow the task_id it names '
             .'with task_get (task_cancel if it is stuck), or deploy_log_get when task_id is null, instead '
@@ -612,10 +615,11 @@ class UserController extends Controller
                     description: 'Deploy with this recipe instead of the one detection picks. Takes an id '
                         .'from `application.candidates` on POST /source/inspect, and inspecting with the '
                         .'same id previews exactly what this deploys. An id this engine does not ship '
-                        .'fails the deploy rather than falling back to detection. Applies to this deploy '
-                        .'only - nothing is stored, so the next deploy without it detects again.',
+                        .'fails the deploy rather than falling back to detection. The recipe is stored on the '
+                        .'project: a later deploy that names none, such as a plain rebuild or a push, uses it '
+                        .'again, and naming another replaces it.',
                     example: 'php',
-                    x: ['mcp-description' => 'Recipe id to use instead of the detected one, from source_inspect\'s application.candidates. This deploy only.']
+                    x: ['mcp-description' => 'Recipe id to use instead of the detected one, from source_inspect\'s application.candidates. Stored: a later deploy without one uses it again.']
                 ),
                 new OA\Property(
                     property: 'stages',
@@ -785,10 +789,11 @@ class UserController extends Controller
                     description: 'Deploy with this recipe instead of the one detection picks. Takes an id '
                         .'from `application.candidates` on POST /source/inspect, and inspecting with the '
                         .'same id previews exactly what this deploys. An id this engine does not ship '
-                        .'fails the deploy rather than falling back to detection. Applies to this deploy '
-                        .'only - nothing is stored, so the next deploy without it detects again.',
+                        .'fails the deploy rather than falling back to detection. The recipe is stored on the '
+                        .'project: a later deploy that names none, such as a plain rebuild or a push, uses it '
+                        .'again, and naming another replaces it.',
                     example: 'php',
-                    x: ['mcp-description' => 'Recipe id to use instead of the detected one, from source_inspect\'s application.candidates. This deploy only.']
+                    x: ['mcp-description' => 'Recipe id to use instead of the detected one, from source_inspect\'s application.candidates. Stored: a later deploy without one uses it again.']
                 ),
                 new OA\Property(
                     property: 'stages',
@@ -898,7 +903,7 @@ class UserController extends Controller
                     property: 'recipe',
                     type: 'string',
                     nullable: true,
-                    description: 'Deploy with this recipe instead of the one detection picks. This deploy only.',
+                    description: 'Deploy with this recipe instead of the one detection picks. Stored on the project, so a later deploy that names none uses it again.',
                     example: 'php',
                 ),
                 new OA\Property(

@@ -26,8 +26,8 @@ class ProjectSourceController extends Controller
             .'anything is stored, as on create. **archive**: `upload_id` (POST /uploads), `url` (downloaded by the '
             .'deploy) or `path` (a file already in the project home, e.g. /project/app.zip). It replaces the files '
             .'in ~/project and deploys them; refused with 409 on a php_hosting project and on one that deploys from '
-            .'git. `build.env_vars` are merged onto the project\'s own (null clears them); `build.recipe` and '
-            .'`build.stages` apply to this deploy only. Answers 202 with the deploy task, followed like a create '
+            .'git. `build.env_vars` are merged onto the project\'s own (null clears them); `build.recipe` is '
+            .'stored for later deploys that name none, and `build.stages` apply to this deploy only. Answers 202 with the deploy task, followed like a create '
             .'(`details.action` `attach_source` or `deploy_archive`); 409 with `task_id` while another deploy of '
             .'the project is queued or running. Refusals name the field as sent (`source.url`, `build.env_vars`).',
         security: [['bearerAuth' => []]],

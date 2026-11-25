@@ -112,7 +112,7 @@ class ProjectCreateSyncTool extends ApiTool
             'git_branch' => $schema->string(),
             'git_token' => $schema->string()->description('Token for a private repository. Prefer a `vault:<key>` from vault_secret_create over the token itself.'),
             'env_vars' => $schema->object()->description('KEY=value applied to the app\'s .env and container on every deploy.'),
-            'recipe' => $schema->string()->description('Recipe id to use instead of the detected one, from source_inspect\'s application.candidates. This deploy only. Example: php.'),
+            'recipe' => $schema->string()->description('Recipe id to use instead of the detected one, from source_inspect\'s application.candidates. Stored: a later deploy without one uses it again. Example: php.'),
             'stages' => $schema->object()->description('Replace a stage\'s commands for this deploy only: {stage: [{id, run, ...}]} for precheck, prepare, build, install, upgrade, start; [] skips a stage.'),
         ];
     }

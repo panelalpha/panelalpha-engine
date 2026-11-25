@@ -93,9 +93,10 @@ class PrepareFromSource
     private function detectDecision(string $projectDir, ?string $gitRepo, ?DeployLogger $logger): array
     {
         $choice = app(RecipeChoiceContext::class);
+        $stored = $this->startWithStoredRecipe($choice, $logger);
         $this->startWithRememberedFallback($choice, $projectDir, $gitRepo, $logger);
         $decision = DetectProjectStrategy::detect($projectDir, $gitRepo, $choice->get());
-        if ($choice->requested() !== null) {
+        if ($choice->requested() !== null && ! $stored) {
             $logger?->info("Deploy request pinned the recipe: {$choice->requested()}");
         }
 
@@ -108,6 +109,27 @@ class PrepareFromSource
         }
 
         return $decision;
+    }
+
+    /**
+     * The recipe a deploy request last named, for a deploy that names none, so a plain rebuild or push keeps the
+     * recipe the project was created with. Only the first prepare of a deploy reads it: a later one is a fallback's own.
+     */
+    private function startWithStoredRecipe(RecipeChoiceContext $choice, ?DeployLogger $logger): bool
+    {
+        $user = $this->dind->userModel();
+        $choice->forgetStoredUnlessFor($user->username);
+        if ($choice->isStoredFor($user->username)) {
+            return true;
+        }
+        $stored = $user->getDeployRecipe();
+        if ($stored === null || $choice->get() !== null || $choice->packageManager() !== null) {
+            return false;
+        }
+        $choice->useStored($stored, $user->username);
+        $logger?->info("Using recipe {$stored}, which an earlier deploy of this project was asked for");
+
+        return true;
     }
 
     /**
@@ -165,6 +187,7 @@ class PrepareFromSource
             'deploy_port' => $decision['port_hint'],
             'deploy_runtime' => $decision['runtime'] ?? null,
             'deploy_platform' => is_string($decision['platform'] ?? null) ? $decision['platform'] : null,
+            ModelsUser::DETAIL_DEPLOY_RECIPE => app(RecipeChoiceContext::class)->requested(),
             RecipeFallback::DETAIL_DEPLOYED_PACKAGE_MANAGER => is_string($decision['package_manager'] ?? null) ? $decision['package_manager'] : null,
             RecipeFallback::DETAIL_REPORT => null,
             'deploy_checks_dir' => $this->recipeChecksDirectory($gitRepo),

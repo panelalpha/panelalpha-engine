@@ -35,7 +35,7 @@ If it lists more than one way to run the project, you can choose:
 Deploy https://github.com/org/app as php
 ```
 
-That choice is for this deploy only. The next one without it goes back to what the files say.
+The project keeps that choice. A later deploy that names no recipe, such as a rebuild or a push, uses it again; name another one to change it.
 
 ### What it looks at
 
@@ -45,7 +45,7 @@ It tries the most specific match first.
 2. A Docker Compose file in a `docker`, `.docker`, `deploy`, `deployment`, `docker-compose` or `compose` folder, if nothing else matched. It is run from the top of the repository, with its paths adjusted to match.
 3. Unknown, if nothing matched. The deploy shows the "Project not configured" page, with HTTP status 404 on every address.
 
-A general build (Railpack) is never picked by itself. Ask for it, for example `Deploy https://github.com/org/app as railpack`. **That choice is not saved.** A rebuild, a pull, a revert, a branch change, a deployed archive and a push webhook each have to ask again, or the deploy ends on the "Project not configured" page. To stop asking, give the repository a Dockerfile, a Compose file or a `panelalpha.yaml`. Inspect still lists Railpack as a candidate when the repository has a language file, and says "the recipe railpack may build it".
+A general build (Railpack) is never picked by itself. Ask for it, for example `Deploy https://github.com/org/app as railpack`. The project keeps that choice: a rebuild, a pull, a revert, a branch change, a deployed archive and a push webhook that name no recipe build with Railpack again. To move off it, name another recipe on a deploy; that one is kept instead. Inspect still lists Railpack as a candidate when the repository has a language file, and says "the recipe railpack may build it".
 
 Some stacks that Railpack would have built, such as Deno and Elixir, are therefore unknown unless you ask for the general build.
 

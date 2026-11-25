@@ -110,7 +110,7 @@ class ProjectCreateTool extends ApiTool
             ])->description('Where a project\'s code comes from. `type` decides which other keys apply; a key of another type is refused (`unknown_field`). none: an empty project (a container project waits for files). git: `url`, `branch`, `auth`. archive: exactly one of `upload_id`, `url` (or `path`, on PUT /projects/{username}/source only). project: `from`, `copy_databases`. wordpress: `title`, `admin`, `locale`, `version`.'),
             'build' => $schema->object(fn ($schema): array => [
                 'env_vars' => $schema->object()->description('KEY=value applied to the app\'s .env and container on every deploy, outranking what the platform generates. A value may be a vault:<key> of type env_vars. At most 200; an empty value is not stored. Example: {"APP_ENV":"production"}.'),
-                'recipe' => $schema->string()->description('Recipe id to deploy with instead of the detected one, from POST /source/inspect application.candidates. This deploy only. Example: php.'),
+                'recipe' => $schema->string()->description('Recipe id to deploy with instead of the detected one, from POST /source/inspect application.candidates. Stored on the project: a later deploy that names none, such as a plain rebuild, uses it again. Example: php.'),
                 'stages' => $schema->object()->description('Commands this deploy runs, per stage (precheck, prepare, build, install, upgrade, start): {stage: [{id, run, optional, serve, timeout, workdir, role}]}; [] skips a stage. This deploy only.'),
             ])->description('How a container project builds. Not taken by a php_hosting project or a copy; an empty project takes `env_vars` only.'),
         ];

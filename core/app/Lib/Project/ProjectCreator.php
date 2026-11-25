@@ -68,7 +68,7 @@ class ProjectCreator
 
     /**
      * Arm this process's deploy with its plan and recipe, then provision: armed first, so a malformed one is a 422 with no
-     * account behind it. Neither is stored, so the next deploy is back on detection.
+     * account behind it. The plan is not stored; the recipe is, once a deploy detects with it.
      *
      * @throws ValidationException
      */

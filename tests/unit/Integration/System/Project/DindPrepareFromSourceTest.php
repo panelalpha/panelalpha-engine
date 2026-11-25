@@ -166,6 +166,67 @@ class DindPrepareFromSourceTest extends TestCase
         $this->assertSame('node', $model->getDetails()['deploy_platform']);
     }
 
+    /** The recipe a create or deploy request named is stored, so a later deploy can use it again. */
+    public function test_a_requested_recipe_is_stored_on_the_project(): void
+    {
+        $this->writeExpressBesideComposer();
+        app(RecipeChoiceContext::class)->set('node');
+        $model = $this->dindModel();
+
+        $this->dind($model)->prepareFromSources();
+
+        $this->assertSame('node', $model->getDeployRecipe());
+    }
+
+    /** A rebuild that names no recipe uses the stored one, and says so, rather than detecting again. */
+    public function test_a_deploy_naming_no_recipe_uses_the_stored_one(): void
+    {
+        $this->writeExpressBesideComposer();
+        $model = $this->dindModel([ModelsUser::DETAIL_DEPLOY_RECIPE => 'node']);
+
+        $logger = DeployLogger::start('alice');
+        try {
+            $this->dind($model)->prepareFromSources();
+            $messages = array_column($logger->tail(), 'msg');
+        } finally {
+            $logger->finish(DeployLogger::STATUS_SUCCESS);
+        }
+
+        $this->assertSame('node', $model->getDetails()['deploy_platform']);
+        $this->assertSame('node', app(RecipeChoiceContext::class)->requested());
+        $this->assertSame('node', $model->getDeployRecipe());
+        $this->assertContains('Using recipe node, which an earlier deploy of this project was asked for', $messages);
+        $this->assertNotContains('Deploy request pinned the recipe: node', $messages);
+    }
+
+    /** A recipe the request names wins over the stored one and replaces it. */
+    public function test_a_requested_recipe_replaces_the_stored_one(): void
+    {
+        $this->writeExpressBesideComposer();
+        app(RecipeChoiceContext::class)->set('express');
+        $model = $this->dindModel([ModelsUser::DETAIL_DEPLOY_RECIPE => 'node']);
+
+        $this->dind($model)->prepareFromSources();
+
+        $this->assertSame('express', $model->getDetails()['deploy_platform']);
+        $this->assertSame('express', $model->getDeployRecipe());
+    }
+
+    /** A process deploying several projects does not carry one project's stored recipe into the next. */
+    public function test_another_projects_stored_recipe_is_not_carried_over(): void
+    {
+        $this->writeExpressBesideComposer();
+        unlink($this->projectDir . '/composer.json');
+        app(RecipeChoiceContext::class)->useStored('node', 'bob');
+        $model = $this->dindModel();
+
+        $this->dind($model)->prepareFromSources();
+
+        $this->assertNull(app(RecipeChoiceContext::class)->get());
+        $this->assertNull($model->getDeployRecipe());
+        $this->assertSame('express', $model->getDetails()['deploy_platform']);
+    }
+
     private function writeExpressBesideComposer(): void
     {
         file_put_contents($this->projectDir . '/composer.json', '{"require":{"php":">=8.1","monolog/monolog":"^3"}}');

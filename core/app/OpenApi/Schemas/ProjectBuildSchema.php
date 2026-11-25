@@ -13,7 +13,7 @@ use OpenApi\Attributes as OA;
                 .'A value may be a vault:<key> of type env_vars. At most 200; an empty value is not stored.',
             example: ['APP_ENV' => 'production']),
         new OA\Property(property: 'recipe', type: 'string', nullable: true, example: 'php',
-            description: 'Recipe id to deploy with instead of the detected one, from POST /source/inspect application.candidates. This deploy only.'),
+            description: 'Recipe id to deploy with instead of the detected one, from POST /source/inspect application.candidates. Stored on the project: a later deploy that names none, such as a plain rebuild, uses it again.'),
         new OA\Property(property: 'stages', type: 'object', nullable: true,
             description: 'Commands this deploy runs, per stage (precheck, prepare, build, install, upgrade, start): {stage: [{id, run, optional, serve, timeout, workdir, role}]}; [] skips a stage. This deploy only.'),
     ],

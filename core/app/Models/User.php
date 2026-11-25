@@ -98,6 +98,7 @@ class User extends Authenticatable
         'deploy_port',
         'deploy_runtime',
         'deploy_platform',
+        self::DETAIL_DEPLOY_RECIPE,
         'deploy_checks_dir',
         'deploy_image',
         'deploy_start_period',
@@ -129,6 +130,9 @@ class User extends Authenticatable
 
     /** The only value that key stores; absent means an ordinary project. */
     public const string SYSTEM_ON = 'on';
+
+    /** The `details` key of the recipe a deploy request last named, which a deploy naming none uses again. */
+    public const string DETAIL_DEPLOY_RECIPE = 'deploy_recipe';
 
     /** The `details` key listing the env vars a vault reference set. */
     public const string DETAIL_VAULT_ENV_KEYS = 'env_vault_keys';
@@ -1497,6 +1501,12 @@ class User extends Authenticatable
     public function getDeployStrategy(): ?string
     {
         return $this->stringDetail('deploy_strategy');
+    }
+
+    /** The recipe a deploy request last named; null while every deploy has been left to detection. */
+    public function getDeployRecipe(): ?string
+    {
+        return $this->stringDetail(self::DETAIL_DEPLOY_RECIPE);
     }
 
     /**

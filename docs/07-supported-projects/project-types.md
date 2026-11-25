@@ -121,7 +121,7 @@ A `Gemfile` on its own, with none of those, is not recognised. A [general build]
 
 A **general build** (Railpack) runs only when you ask for it, for example `Deploy https://github.com/org/app as railpack`. Inspect offers it among the candidates when the repository has a language file (`package.json`, `composer.json`, `go.mod`, `requirements.txt`, `Gemfile`, and similar), and says "the recipe `railpack` may build it". It is not picked by itself, because most repositories that reach it are libraries or tools with no website to start.
 
-**The choice is for one deploy.** It is not saved. Every later deploy of the project has to ask for it again: a rebuild, a pull, a revert, a branch change, a deployed archive and a push webhook. Without it, that deploy ends on the "Project not configured" page. To stop asking, give the repository a `Dockerfile`, a Compose file or a [panelalpha.yaml](panelalpha-yaml.md).
+**The project keeps the choice.** Every later deploy that names no recipe builds with Railpack again: a rebuild, a pull, a revert, a branch change, a deployed archive and a push webhook. To move off it, name another recipe on a deploy; that one is kept instead.
 
 ## Names you might see in a log
 
