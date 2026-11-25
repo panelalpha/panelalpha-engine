@@ -2,6 +2,7 @@
 
 namespace App\System\Project\Dind;
 
+use App\Lib\Deploy\AccountHomeRead;
 use App\Lib\Deploy\Compose\ComposeFileInspector;
 use App\Lib\Deploy\Compose\ComposeYaml;
 use App\Lib\Deploy\Compose\DeployCompose;
@@ -236,19 +237,8 @@ final class BindSourceOwners
      */
     private function builtImageUser(?string $image, array|string $build): array
     {
-        $projectDir = rtrim($this->project->userAppDirPath(), '/');
-        $path = ComposeFileInspector::composeBuildDockerfileAbsolute($projectDir, $build);
-        if ($path !== null && ! str_starts_with($path, '/')) {
-            $path = $projectDir.'/'.$path;
-        }
-        $fs = $this->project->system()->filesystem();
-        $from = ['user' => null, 'base' => null];
-        try {
-            if ($path !== null && $fs->fileExists($path)) {
-                $from = WritableProjectBinds::dockerfileUser((string) $fs->fileGetContents($path));
-            }
-        } catch (\Throwable) {
-        }
+        $dockerfile = $this->checkoutDockerfile($build);
+        $from = $dockerfile === null ? ['user' => null, 'base' => null] : WritableProjectBinds::dockerfileUser($dockerfile);
         $present = $image !== null && $this->hasLocalImage($image);
         if ($from['user'] !== null) {
             return [$from['user'], $present ? $image : null];
@@ -262,6 +252,24 @@ final class BindSourceOwners
         }
 
         return [$this->imageUser($base), $base];
+    }
+
+    /**
+     * The text of the Dockerfile a `build:` names, read as www-data and only from the checkout: an absolute
+     * path elsewhere or a link leading out of it is never opened.
+     *
+     * @param  array<string, mixed>|string  $build
+     */
+    private function checkoutDockerfile(array|string $build): ?string
+    {
+        $projectDir = rtrim($this->project->userAppDirPath(), '/');
+        $path = ComposeFileInspector::composeBuildDockerfileAbsolute($projectDir, $build);
+        if ($path === null || ! str_starts_with($path, $projectDir.'/')) {
+            return null;
+        }
+        $contents = AccountHomeRead::confinedTo($projectDir, static fn (): string|false => AccountHomeRead::contents($path));
+
+        return is_string($contents) ? $contents : null;
     }
 
     private function hasLocalImage(string $image): bool

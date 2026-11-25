@@ -33,8 +33,7 @@ class BindSourceOwnersBuiltImagesTest extends TestCase
     /** @var array<string, array<string, mixed>> image => what the account's daemon holds */
     private array $held = [];
 
-    /** @var list<string> */
-    private array $unreadable = [];
+    private string $outside = '';
 
     private bool $pullFails = false;
 
@@ -47,11 +46,13 @@ class BindSourceOwnersBuiltImagesTest extends TestCase
         $this->project = sys_get_temp_dir().'/pa-bind-img-'.bin2hex(random_bytes(4));
         mkdir($this->project.'/data', 0777, true);
         mkdir($this->project.'/app', 0777, true);
+        $this->outside = sys_get_temp_dir().'/pa-bind-img-outside-'.bin2hex(random_bytes(4));
+        mkdir($this->outside, 0777, true);
     }
 
     protected function tearDown(): void
     {
-        exec('rm -rf '.escapeshellarg($this->project));
+        exec('rm -rf '.escapeshellarg($this->project).' '.escapeshellarg($this->outside));
         parent::tearDown();
     }
 
@@ -81,15 +82,25 @@ class BindSourceOwnersBuiltImagesTest extends TestCase
         $this->assertSame(['1001:'.self::ACCOUNT_UID], $this->handedTo);
     }
 
-    public function test_an_unreadable_dockerfile_falls_back_to_the_image_already_held(): void
+    public function test_a_dockerfile_linked_out_of_the_checkout_is_not_read_and_the_held_image_decides(): void
     {
-        file_put_contents($this->project.'/app/Dockerfile', "FROM node:22\n");
-        $this->unreadable[] = $this->project.'/app/Dockerfile';
+        file_put_contents($this->outside.'/Dockerfile', "FROM node:22\nUSER 1234\n");
+        symlink($this->outside.'/Dockerfile', $this->project.'/app/Dockerfile');
         $this->held['acme/web:latest'] = ['Config' => ['User' => 'node']];
 
         $this->apply("services:\n  web:\n    build: ./app\n    image: acme/web:latest\n    volumes:\n      - ./data:/data\n");
 
         $this->assertSame(['1000:'.self::ACCOUNT_UID], $this->handedTo);
+    }
+
+    public function test_an_absolute_dockerfile_outside_the_checkout_is_never_read(): void
+    {
+        file_put_contents($this->outside.'/Dockerfile', "FROM node:22\nUSER 1234\n");
+
+        $this->apply("services:\n  web:\n    build:\n      context: ./app\n      dockerfile: {$this->outside}/Dockerfile\n"
+            ."    image: acme/web:latest\n    volumes:\n      - ./data:/data\n");
+
+        $this->assertSame([], $this->handedTo);
     }
 
     public function test_an_image_not_built_yet_runs_as_its_dockerfile_s_base(): void
@@ -132,11 +143,7 @@ class BindSourceOwnersBuiltImagesTest extends TestCase
         $filesystem = $this->createStub(SystemFilesystem::class);
         $filesystem->method('fileExists')->willReturnCallback(static fn (string $path): bool => is_file($path));
         $filesystem->method('directoryExists')->willReturnCallback(static fn (string $path): bool => is_dir($path));
-        $filesystem->method('fileGetContents')->willReturnCallback(function (string $path): string {
-            if (in_array($path, $this->unreadable, true)) {
-                throw new \RuntimeException('Permission denied');
-            }
-
+        $filesystem->method('fileGetContents')->willReturnCallback(static function (string $path): string {
             return (string) file_get_contents($path);
         });
         $system = $this->createStub(System::class);
