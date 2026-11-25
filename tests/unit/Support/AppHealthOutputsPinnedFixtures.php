@@ -352,6 +352,16 @@ trait AppHealthOutputsPinnedFixtures
                     'evidence' => null,
                 ],
                 [
+                    'id' => 'no-fatal-error',
+                    'group' => '_baseline',
+                    'status' => 'pass',
+                    'severity' => 'error',
+                    'title' => null,
+                    'detail' => null,
+                    'fix' => null,
+                    'evidence' => null,
+                ],
+                [
                     'id' => 'no-server-error',
                     'group' => '_baseline',
                     'status' => 'pass',

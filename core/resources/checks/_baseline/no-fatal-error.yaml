@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=../_schema.json
+#
+# A fatal that reached the visitor rather than the log.
+#
+# With display_errors on -- which many of these applications ship with, and
+# every one of them can be configured into -- PHP prints the fatal into the
+# response body and the status stays 200. So the port probe passes it, the
+# reachability comparison passes it, and the page says "Fatal error" to
+# everybody who visits.
+#
+# A baseline check, not php's: a PHP application in its own Compose file or
+# Dockerfile runs as `compose` or `dockerfile`, and a Composer project whose
+# compose never installs its dependencies fails exactly like this, on every
+# request, with `php -S` answering 200.
+#
+# Matched on PHP's own wording rather than the words: `<b>Fatal error</b>:` is
+# the interpreter's HTML markup, `Fatal error: Uncaught` its plain-text form
+# (the CLI server prints errors without HTML), and `Failed opening required '`
+# is the message for a `require` of a file that is not there -- most often
+# `vendor/autoload.php` before `composer install` has run. A page that merely
+# discusses fatal errors contains none of them.
+id: no-fatal-error
+severity: error
+serving: php_error
+expect:
+  body_not:
+    - '<b>Fatal error</b>:'
+    - '<b>Parse error</b>:'
+    - 'PHP Fatal error:'
+    - 'Fatal error: Uncaught '
+    - "Failed opening required '"
+message: 'The application answered with a PHP fatal error.'
+fix: 'The message in the page names the file and line. A fatal on every request usually means a missing extension or an incomplete install: a missing vendor/autoload.php means composer install never ran.'

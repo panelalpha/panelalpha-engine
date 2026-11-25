@@ -145,6 +145,48 @@ class PhpAndNodeChecksTest extends TestCase
     }
 
     /**
+     * A Composer project whose compose never ran composer install: `php -S` prints the fatal as plain text and
+     * answers 200. The check is the baseline's, so a compose or Dockerfile deploy is asked it too.
+     */
+    public function test_a_missing_autoloader_is_a_fatal_error_whatever_runs_it(): void
+    {
+        $body = "<br />\nWarning: require(/var/www/public/../vendor/autoload.php): Failed to open stream: No such file or directory\n"
+            . "Fatal error: Uncaught Error: Failed opening required '/var/www/public/../vendor/autoload.php' "
+            . "(include_path='.:/usr/local/lib/php') in /var/www/public/index.php:12";
+
+        foreach ([PlatformManifest::RUNTIME_COMPOSE, PlatformManifest::RUNTIME_DOCKERFILE, PlatformManifest::RUNTIME_PHP] as $runtime) {
+            $report = $this->probe($runtime, 200, $body);
+
+            $this->assertSame('php_error', $report['serving'], $runtime);
+            $this->assertSame(CheckResult::STATUS_FAIL, $this->check($report, 'no-fatal-error')['status'], $runtime);
+        }
+    }
+
+    /** The require failure alone, as an older PHP words it, is caught by its own message. */
+    public function test_a_failed_require_is_caught_by_its_message(): void
+    {
+        $report = $this->probe(
+            PlatformManifest::RUNTIME_COMPOSE,
+            200,
+            "Fatal error: require(): Failed opening required 'vendor/autoload.php' (include_path='.:/usr/share/php') in /app/index.php on line 3"
+        );
+
+        $this->assertSame('php_error', $report['serving']);
+    }
+
+    /** A page that only talks about errors is not one. */
+    public function test_a_page_about_fatal_errors_is_not_a_fatal_error(): void
+    {
+        $report = $this->probe(
+            PlatformManifest::RUNTIME_COMPOSE,
+            200,
+            '<html><title>Docs</title><body><h1>Handling a fatal error</h1><p>A required file that fails to open stops the script.</p></body></html>'
+        );
+
+        $this->assertSame(CheckResult::STATUS_PASS, $this->check($report, 'no-fatal-error')['status']);
+    }
+
+    /**
      * Leaked diagnostics are the group's warning: the site works, it is just
      * telling visitors things they were never meant to see.
      */
