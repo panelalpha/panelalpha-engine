@@ -86,4 +86,37 @@ class StaticEntryExplainerTest extends TestCase
 
         $this->assertStringStartsWith('a.html, b.html, c.html and 2 more pages are still in ~/project', $this->explain()['detail']);
     }
+
+    public function test_a_built_site_without_a_front_page_is_told_the_build_is_the_problem(): void
+    {
+        $this->viteProject();
+
+        $this->assertSame([
+            'detail' => 'The site is built into dist/ in ~/project, and the build left no index.html there.',
+            'fix' => 'The build is the problem, not the files in ~/project: read its output in the deploy log, make it '
+                .'write the front page to dist/index.html, and redeploy.',
+        ], $this->explain());
+    }
+
+    public function test_a_built_front_page_on_disk_means_the_deployed_configuration_is_stale(): void
+    {
+        $this->viteProject();
+        mkdir($this->dir.'/dist');
+        $this->write('dist/index.html');
+
+        $this->assertSame([
+            'detail' => 'The build wrote dist/index.html, so the deployed configuration is pointing somewhere else.',
+            'fix' => 'Redeploy the project: the running nginx configuration predates the build on disk.',
+        ], $this->explain());
+    }
+
+    /** Vite's source index.html at the root is the template the build reads, not the page that is served. */
+    private function viteProject(): void
+    {
+        file_put_contents($this->dir.'/package.json', json_encode([
+            'scripts' => ['build' => 'vite build'],
+            'devDependencies' => ['vite' => '^7.0.0'],
+        ]));
+        $this->write('index.html');
+    }
 }

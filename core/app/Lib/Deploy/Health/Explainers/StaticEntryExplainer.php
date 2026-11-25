@@ -4,13 +4,17 @@ namespace App\Lib\Deploy\Health\Explainers;
 
 use App\Lib\Deploy\Detect\HtmlSite;
 use App\Lib\Deploy\Detect\StaticEntry;
+use App\Lib\Deploy\DetectProjectStrategy;
 use App\Lib\Deploy\Health\Explainer;
 use App\Lib\Deploy\Health\ProbedResponse;
+use App\Lib\Deploy\Platform\PlatformManifest;
 use App\Lib\Deploy\Platform\ProjectContext;
+use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
+use App\Lib\Deploy\Platform\Strategies;
 
 /**
- * Why a static site's `/` did not answer with a page: no documents, an entry the deploy is not pointed at, or an entry
- * that is gone. Uses detection's own finders ({@see StaticEntry}, {@see HtmlSite}), so it names the file the next deploy would pick.
+ * Why a static site's `/` did not answer with a page: a build that wrote no front page, no documents, an entry the
+ * deploy is not pointed at, or an entry that is gone. Uses detection's own finders ({@see StaticEntry}, {@see HtmlSite}), so it names the file the next deploy would pick.
  */
 final class StaticEntryExplainer implements Explainer
 {
@@ -24,6 +28,11 @@ final class StaticEntryExplainer implements Explainer
 
     public function explain(ProjectContext $context, ProbedResponse $response): array
     {
+        $output = self::builtOutput($context->projectDir);
+        if ($output !== null) {
+            return self::explainBuild($context->projectDir, $output);
+        }
+
         $documents = self::documents($context->projectDir);
 
         if ($documents === []) {
@@ -48,6 +57,37 @@ final class StaticEntryExplainer implements Explainer
             'detail' => self::listing($documents).' still in ~/project, but the document the '
                 .'deployed site is served from is not.',
             'fix' => 'Restore that file, or rename one of the pages above to index.html and redeploy.',
+        ];
+    }
+
+    /** The directory a build writes the site to, or null when the site is served from ~/project as committed. */
+    private static function builtOutput(string $projectDir): ?string
+    {
+        $decision = DetectProjectStrategy::detect($projectDir);
+        if (($decision['runtime'] ?? null) !== PlatformManifest::RUNTIME_NGINX
+            || $decision['strategy'] === Strategies::STATIC
+            || trim((string) ($decision['build_command'] ?? '')) === ''
+        ) {
+            return null;
+        }
+
+        return NodeRuntime::safeOutputDir($decision['output_directory'] ?? null);
+    }
+
+    /** @return array{detail: string, fix: string} */
+    private static function explainBuild(string $projectDir, string $output): array
+    {
+        if (is_file($projectDir.'/'.$output.'/index.html')) {
+            return [
+                'detail' => 'The build wrote '.$output.'/index.html, so the deployed configuration is pointing somewhere else.',
+                'fix' => 'Redeploy the project: the running nginx configuration predates the build on disk.',
+            ];
+        }
+
+        return [
+            'detail' => 'The site is built into '.$output.'/ in ~/project, and the build left no index.html there.',
+            'fix' => 'The build is the problem, not the files in ~/project: read its output in the deploy log, make it '
+                .'write the front page to '.$output.'/index.html, and redeploy.',
         ];
     }
 
