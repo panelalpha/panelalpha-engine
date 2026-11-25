@@ -3,6 +3,7 @@
 namespace App\Lib\Deploy\Platform\Metadata;
 
 use App\Lib\Deploy\Platform\ProjectContext;
+use App\Lib\Deploy\Platform\TomlTable;
 
 /**
  * The coercions every reader repeats over hand-written package files (a `license` string or list,
@@ -119,15 +120,10 @@ trait ReadsPackageFiles
         return $found;
     }
 
-    /**
-     * The body of a TOML table, without the tables that follow it: enough TOML for `[package]`
-     * and `[project]`, answering null on anything else rather than adding a parser dependency.
-     */
+    /** The body of a TOML table, without the tables that follow it. */
     protected static function tomlSection(string $toml, string $name): ?string
     {
-        $pattern = '/^[ \t]*\['.preg_quote($name, '/').'\][ \t]*\r?$(.*?)(?=^[ \t]*\[|\z)/ms';
-
-        return preg_match($pattern, $toml, $matches) === 1 ? $matches[1] : null;
+        return TomlTable::body($toml, $name);
     }
 
     /** A `key = "value"` out of a TOML table body. */

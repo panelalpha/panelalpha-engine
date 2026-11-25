@@ -8,6 +8,7 @@ use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Runtime\Python\ApplicationObject;
 use App\Lib\Deploy\Platform\Runtime\Python\StreamlitScript;
 use App\Lib\Deploy\Platform\SampleDirectory;
+use App\Lib\Deploy\Platform\TomlTable;
 
 /**
  * Python, versioned by `.python-version` when it pins one, else by `requires-python` in pyproject.toml; requirements.txt pins
@@ -262,7 +263,7 @@ final class PythonRuntime implements Runtime
     private static function uvGroupOption(?string $pyproject): string
     {
         if ($pyproject === null || ! self::declaresNoDependencies($pyproject)
-            || preg_match('/^[ \t]*default-groups[ \t]*=/m', (string) self::tableBody($pyproject, 'tool.uv')) === 1) {
+            || preg_match('/^[ \t]*default-groups[ \t]*=/m', (string) TomlTable::body($pyproject, 'tool.uv')) === 1) {
             return '';
         }
         $groups = array_values(array_diff(self::dependencyGroups($pyproject), ['dev']));
@@ -280,7 +281,7 @@ final class PythonRuntime implements Runtime
 
     private static function declaresNoDependencies(string $pyproject): bool
     {
-        $project = (string) self::tableBody($pyproject, 'project');
+        $project = (string) TomlTable::body($pyproject, 'project');
 
         return preg_match('/^[ \t]*dependencies[ \t]*=/m', $project) !== 1
             || preg_match('/^[ \t]*dependencies[ \t]*=[ \t]*\[\s*\]/m', $project) === 1;
@@ -291,7 +292,7 @@ final class PythonRuntime implements Runtime
     {
         preg_match_all(
             '/^[ \t]*"?([A-Za-z0-9][A-Za-z0-9._-]*)"?[ \t]*=[ \t]*\[/m',
-            (string) self::tableBody($pyproject, 'dependency-groups'),
+            (string) TomlTable::body($pyproject, 'dependency-groups'),
             $m
         );
 
@@ -302,8 +303,8 @@ final class PythonRuntime implements Runtime
     private static function isUvPackage(?string $pyproject): bool
     {
         return $pyproject !== null
-            && self::hasTable($pyproject, 'project')
-            && self::hasTable($pyproject, 'build-system');
+            && TomlTable::has($pyproject, 'project')
+            && TomlTable::has($pyproject, 'build-system');
     }
 
     /**
@@ -350,22 +351,7 @@ final class PythonRuntime implements Runtime
     public static function declaresProject(?string $pyproject): bool
     {
         return $pyproject !== null
-            && (self::hasTable($pyproject, 'project') || self::hasTable($pyproject, 'tool.poetry'));
-    }
-
-    /**
-     * Whether a TOML document has exactly this table, not one whose name merely starts with it (`[project.scripts]` is not
-     * `[project]`); a comment may follow the header, as in `[project]  # the app`.
-     */
-    private static function hasTable(string $toml, string $table): bool
-    {
-        return preg_match('/'.self::tableHeader($table).'/m', $toml) === 1;
-    }
-
-    /** The header line of a TOML table, indented or not, a `# comment` allowed after it. */
-    private static function tableHeader(string $table): string
-    {
-        return '^[ \t]*\['.preg_quote($table, '/').'\][ \t]*(?:#[^\n]*)?\r?$';
+            && (TomlTable::has($pyproject, 'project') || TomlTable::has($pyproject, 'tool.poetry'));
     }
 
     /**
@@ -377,7 +363,7 @@ final class PythonRuntime implements Runtime
         if ($pyproject === null) {
             return false;
         }
-        $section = self::tableBody($pyproject, 'tool.poetry');
+        $section = TomlTable::body($pyproject, 'tool.poetry');
 
         return $section !== null && preg_match('/^\s*package-mode\s*=\s*false\s*(?:#.*)?$/mi', $section) === 1;
     }
@@ -541,7 +527,7 @@ final class PythonRuntime implements Runtime
         ) {
             return null;
         }
-        $table = self::tableBody($pyproject, 'project.scripts') ?? '';
+        $table = TomlTable::body($pyproject, 'project.scripts') ?? '';
         preg_match_all('/^[ \t]*["\']?([A-Za-z0-9._-]+)["\']?[ \t]*=/m', $table, $matches);
         $scripts = array_values(array_unique($matches[1]));
         if (count($scripts) <= 1) {
@@ -549,7 +535,7 @@ final class PythonRuntime implements Runtime
         }
 
         $normalise = static fn (string $name): string => strtolower((string) preg_replace('/[-_.]+/', '-', $name));
-        $project = self::tableBody($pyproject, 'project') ?? '';
+        $project = TomlTable::body($pyproject, 'project') ?? '';
         if (preg_match('/^[ \t]*name[ \t]*=[ \t]*["\']([^"\']+)["\']/m', $project, $name) !== 1) {
             return null;
         }
@@ -559,14 +545,6 @@ final class PythonRuntime implements Runtime
         );
 
         return count($own) === 1 ? reset($own) : null;
-    }
-
-    /** The lines of one TOML table, up to the next table header. */
-    private static function tableBody(string $toml, string $table): ?string
-    {
-        $header = '/'.self::tableHeader($table).'(.*?)(?=^[ \t]*\[|\z)/ms';
-
-        return preg_match($header, $toml, $matches) === 1 ? $matches[1] : null;
     }
 
     /**

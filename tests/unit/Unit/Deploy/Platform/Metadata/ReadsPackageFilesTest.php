@@ -176,6 +176,14 @@ class ReadsPackageFilesTest extends TestCase
         $this->assertStringNotContainsString('serde', $section);
     }
 
+    public function test_a_comment_after_a_table_header_still_reads_the_table(): void
+    {
+        $toml = "[project]  # app\nname = \"shop\"\n\n[tool.poetry.dependencies]\t# runtime\r\ndjango = \"^5\"\n";
+
+        $this->assertSame('shop', $this->reader::tomlString((string) $this->reader::tomlSection($toml, 'project'), 'name'));
+        $this->assertStringContainsString('django', (string) $this->reader::tomlSection($toml, 'tool.poetry.dependencies'));
+    }
+
     public function test_a_table_that_is_not_there_reads_as_nothing(): void
     {
         $this->assertNull($this->reader::tomlSection("[package]\nname = \"shop\"\n", 'project'));
