@@ -150,13 +150,15 @@ description: >-
   Cosmetic -- the module is optional billing integration, not a boot
   requirement -- but a module in vendor/ is a module the practice cannot see.
 
-  Two things in the deploy log are noise, not faults. The `ci/inferno`
-  submodules fail to clone because `openemr/inferno-files` is not a public
-  repository; they are ONC certification test fixtures and nothing outside
-  `ci/` reads them. And `php-http/discovery` reports "plugin was not loaded" --
+  The `ci/inferno` submodules are not fetched: `openemr/inferno-files` is
+  not a public repository, they are ONC certification test fixtures, and
+  nothing outside `ci/` reads them. One thing in the deploy log is noise, not
+  a fault: `php-http/discovery` reports "plugin was not loaded" --
   OpenEMR's own composer.json already sets that plugin to `false` in
   `allow-plugins`, so `--no-plugins` changed nothing.
 extends: php
+git:
+  submodules: []
 # No `docroot:` here, deliberately. OpenEMR serves from its own root --
 # index.php, setup.php and .htaccess.example are all at the top of the
 # checkout, as upstream's openemr.conf has it -- but this key cannot express

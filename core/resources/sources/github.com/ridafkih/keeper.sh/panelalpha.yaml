@@ -12,3 +12,5 @@ description: >-
   hooks/prepare.sh into ~/.panelalpha/keeper (0600 file in a 0700 dir);
   BETTER_AUTH_URL and TRUSTED_ORIGINS are the site's address. Google and
   Microsoft OAuth client ids/secrets are optional project env vars.
+git:
+  submodules: []

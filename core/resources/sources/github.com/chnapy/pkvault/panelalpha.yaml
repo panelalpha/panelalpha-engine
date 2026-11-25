@@ -14,6 +14,8 @@ description: >-
   (settings, database, backups, logs) and /data/saves (the save files to
   manage; enter /data/saves/ as a save location in PKVault's settings) are on
   named volumes. The project's env vars (LOG_FILE_COUNT_LIMIT,
-  BACKUP_FILE_COUNT_LIMIT) reach the container. The clone still pulls the
-  repository's PokeAPI submodules, so the first deploy spends most of its
-  time cloning.
+  BACKUP_FILE_COUNT_LIMIT) reach the container. The repository's PokeAPI
+  submodules (api-data and several GB of sprites) are not fetched: the
+  published image carries what it needs.
+git:
+  submodules: []

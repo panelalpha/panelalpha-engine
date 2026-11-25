@@ -16,3 +16,5 @@ description: >-
 
   First run is upstream's: the first visitor creates the administrator
   account on OneDev's own server setup page.
+git:
+  submodules: []

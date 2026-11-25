@@ -14,3 +14,5 @@ description: >-
   password and PGRST_DB_URI) once into ~/.panelalpha/tooljet/tooljet.env.
   TOOLJET_HOST is the account's public URL. First run is upstream's: the
   first visitor creates the admin account on the setup page.
+git:
+  submodules: []
