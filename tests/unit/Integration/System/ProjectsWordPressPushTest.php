@@ -74,6 +74,7 @@ class ProjectsWordPressPushTest extends TestCase
     public function test_a_table_push_rewrites_only_the_pushed_wordpress_tables_under_the_targets_names(): void
     {
         $this->stagingPair(withWordPress: true);
+        User::findByUsernameOrFail('stg')->mysqlDatabases()->create(['database' => 'stg_wp']);
         User::findByUsernameOrFail('live')->mysqlDatabases()->create(['database' => 'live_wp']);
         $live = new FakeWordPressSite(
             ['DB_NAME' => 'live_wp', 'table_prefix' => 'wp_'],
