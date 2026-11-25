@@ -8,12 +8,15 @@ use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Runtime\ScriptChain;
 
 /**
- * A Next.js static export (`output: "export"` for every build, or `next export` run by `build` or `postbuild`), read
- * from the workspace `next-workspace` found, since a monorepo keeps its next.config there; yields the same fields.
+ * A Next.js static export (`output: "export"` for every build, or `next export` run by the `build` script or its
+ * hooks), read from the workspace `next-workspace` found, since a monorepo keeps its next.config there; yields the
+ * same fields.
  */
 final class NextExportProbe implements PlatformProbe
 {
     private const NEXT_EXPORT = '/\bnext\s+export\b/';
+
+    private const BUILD_SCRIPTS = ['prebuild', 'build', 'postbuild'];
 
     public function id(): string
     {
@@ -40,14 +43,17 @@ final class NextExportProbe implements PlatformProbe
         return $config !== null && NextExportConfig::exportsUnconditionally($config);
     }
 
+    /** `npm run build` runs `prebuild` and `postbuild` around it. */
     private static function buildRunsNextExport(string $dir): bool
     {
         $package = json_decode((string) AccountHomeRead::contents($dir.'/package.json'), true);
         $scripts = is_array($package['scripts'] ?? null) ? $package['scripts'] : [];
         $script = static fn (string $name): string => is_string($scripts[$name] ?? null) ? trim($scripts[$name]) : '';
-        foreach (['build', 'postbuild'] as $name) {
-            $body = $script($name);
-            if ($body !== '' && ScriptChain::mentions($body, self::NEXT_EXPORT, $script)) {
+        if ($script('build') === '') {
+            return false;
+        }
+        foreach (self::BUILD_SCRIPTS as $name) {
+            if ($script($name) !== '' && ScriptChain::mentions($script($name), self::NEXT_EXPORT, $script)) {
                 return true;
             }
         }

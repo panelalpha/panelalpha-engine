@@ -61,6 +61,21 @@ class NextExportProbeTest extends ProbeTestCase
         $this->assertSame(['workspace_relative' => ''], $this->evaluate());
     }
 
+    public function test_next_export_in_a_build_hook_is_static(): void
+    {
+        $this->nextApp(['build' => 'next build', 'postbuild' => 'next export']);
+
+        $this->assertSame(['workspace_relative' => ''], $this->evaluate());
+    }
+
+    /** DTStack/UED keeps `next export` in an `export` script its `next build` never runs. */
+    public function test_next_export_in_a_script_of_its_own_is_a_server(): void
+    {
+        $this->nextApp(['build' => 'next build', 'export' => 'next export', 'start' => 'PORT=3004 next start']);
+
+        $this->assertFalse($this->evaluate());
+    }
+
     public function test_a_workspace_apps_own_export_is_static(): void
     {
         $this->writeJson('package.json', ['workspaces' => ['apps/*'], 'scripts' => ['build' => 'turbo build']]);
