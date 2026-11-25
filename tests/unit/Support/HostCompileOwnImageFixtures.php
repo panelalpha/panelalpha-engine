@@ -13,6 +13,9 @@ use App\System\Project\Dind\HostCompile;
 use App\System\Project\Dind\Inner\SharedBaseImages;
 use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\ShellOperations;
+use Illuminate\Container\Container;
+use Illuminate\Support\Facades\Facade;
+use PHPUnit\Framework\Attributes\Before;
 use Symfony\Component\Process\Process;
 
 trait HostCompileOwnImageFixtures
@@ -24,6 +27,15 @@ trait HostCompileOwnImageFixtures
 
     /** @var list<string> images a host build container ran */
     private array $containers = [];
+
+    /** A Laravel test run before this one leaves its flushed application behind storage_path() and the facades. */
+    #[Before]
+    protected function forgetAnEarlierTestsApplication(): void
+    {
+        Facade::clearResolvedInstances();
+        Facade::setFacadeApplication(null);
+        Container::setInstance(null);
+    }
 
     /**
      * Run host build containers in $images, in order, with ensureOnHost() answering $hostGetsIt.
