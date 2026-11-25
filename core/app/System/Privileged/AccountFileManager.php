@@ -116,7 +116,11 @@ final class AccountFileManager
         return $this->asAccount(__FUNCTION__, [$unpacked, $home, $destination]);
     }
 
-    /** @return list<string> */
+    /**
+     * Refused, exit 6 with the folder printed, when the account cannot write to the folder the entry is in.
+     *
+     * @return list<string>
+     */
     public function removeEntry(string $path, bool $recursive): array
     {
         return $this->asAccount(__FUNCTION__, [$path, self::flag($recursive)]);

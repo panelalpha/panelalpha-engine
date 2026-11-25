@@ -242,6 +242,7 @@ class FileManagerAsksAsTheAccountTest extends TestCase
             return match (true) {
                 in_array(BrokerScripts::confine(), $argv, true) => 'confine',
                 in_array(BrokerScripts::entryType(), $argv, true) => 'entry-type',
+                in_array(BrokerScripts::removeEntry(), $argv, true) => 'rm',
                 default => $argv[0],
             };
         }, $this->commands);

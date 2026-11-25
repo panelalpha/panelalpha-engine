@@ -128,7 +128,7 @@ Work in an account's home, run as that account once its uid and gid are checked 
 | `account.readRegularFile` | `AccountCommands::readRegularFile` | command | the account | `sh -c '[ -f "$1" ] \|\| { echo "Not a regular file: $1" >&2; exit 1; }; exec cat -- "$1"' sh '/home/u/.panelalpha/archives/my app.zip'` |
 | `account.readZipMember` | `AccountCommands::readZipMember` | command |  | `env LC_ALL=C.UTF-8 unzip -p '/var/lib/panelalpha/archive-stage/ab/my archive.zip' 'dir/my link'` |
 | `account.redirectLocation` | `AccountFileManager::redirectLocation` | command | the account | `curl -sS -o /dev/null -w '%{redirect_url}' https://example.com/x` |
-| `account.removeEntry` | `AccountFileManager::removeEntry` | command | the account | `rm -f -r '/home/u/my dir'` |
+| `account.removeEntry` | `AccountFileManager::removeEntry` | command | the account | `sh -c 'd=$(dirname -- "${1%/}"); shift; [ -w "$d" ] \|\| { printf %s "$d"; exit 6; }; exec rm "$@"' sh '/home/u/my dir' -f -r '/home/u/my dir'` |
 | `account.removeFile` | `AccountFileManager::removeFile` | command | the account | `rm -f -- '/home/u/my dir/.pa-fetch-ab.part'` |
 | `account.removeFileBelow` | `AccountCommands::removeFileBelow` | command | the account | `sh -c 'set -euf\ncd -P -- "$1"\nIFS=/\nfor part in $2; do\n    if [ -L "$part" ]; then\n        echo "Refusing to use '"'"'$1/$2'"'"': '"'"'$part'"'"' is a symlink." …` |
 | `account.removeIfExists` | `AccountFiles::removeIfExists` | command | the account | `rm -f -- /home/u/.panelalpha/cloudflared.env '/home/u/my site/.user.ini'` |

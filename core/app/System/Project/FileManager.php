@@ -43,7 +43,7 @@ class FileManager
     /** The confinement and move scripts' exit code for a path that resolves outside the home. */
     private const CONFINE_OUTSIDE_EXIT_CODE = 3;
 
-    /** The write and mkdir scripts' exit code for a folder the account cannot write to. */
+    /** The write, mkdir and remove scripts' exit code for a folder the account cannot write to. */
     private const WRITE_UNWRITABLE_EXIT_CODE = 6;
 
     /** The move script's exit code for entries the destination already holds. */
@@ -730,7 +730,8 @@ class FileManager
 
     /**
      * The entry itself may be a link pointing anywhere: rm removes the link, and a link
-     * whose target is gone is still there to remove.
+     * whose target is gone is still there to remove. An entry in a folder the account cannot
+     * write to is refused before rm runs, so nothing inside a directory is removed either.
      */
     public function remove(string $path, bool $recursive = false): void
     {
@@ -739,6 +740,9 @@ class FileManager
         $this->assertRemovable($path, $recursive);
 
         $process = $this->runAsAccount($this->commands()->removeEntry($path, $recursive));
+        if ($process->getExitCode() === self::WRITE_UNWRITABLE_EXIT_CODE) {
+            throw $this->unwritableFolder($process->getOutput());
+        }
         $unwritable = self::folderRmCouldNotUnlinkFrom($process->getErrorOutput());
         if (! $process->isSuccessful() && $unwritable !== null) {
             throw $this->unwritableFolder($unwritable);

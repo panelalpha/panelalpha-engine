@@ -151,8 +151,22 @@ class FileRemoveHttpTest extends TestCase
             ->assertJsonValidationErrors('recursive');
     }
 
-    /** The home itself is root's: the account cannot unlink what sits directly in it. */
-    public function test_an_entry_the_account_may_not_unlink_is_the_not_writable_422_mkdir_gives(): void
+    /** The home itself is root's: the account cannot unlink what sits directly in it, so rm never starts on it. */
+    public function test_a_directory_the_account_may_not_unlink_is_refused_before_anything_in_it_is_removed(): void
+    {
+        $this->system->unlinkDenied = true;
+
+        $this->deleteJson('/api/projects/alice/files/remove?path=dir&recursive=true')
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.code', 'not_writable')
+            ->assertJsonPath('message', "/ is not a folder the project's account can write to: choose a folder inside the project.");
+
+        $this->assertSame(['confine', 'entry-type', 'rm'], $this->ran());
+        $this->assertDirectoryExists($this->tmpRoot . '/home/alice/dir/sub');
+    }
+
+    /** rm still names an entry deeper down that it could not unlink. */
+    public function test_an_entry_deeper_down_the_account_may_not_unlink_is_the_not_writable_422_mkdir_gives(): void
     {
         $this->system->rmDenied = true;
 
@@ -181,8 +195,10 @@ class FileRemoveHttpTest extends TestCase
         $this->assertSame(['confine', 'entry-type', 'rm'], $this->ran());
         $request = $this->system->processJournal[2];
         $this->assertSame('account.removeEntry', LocalRoot::action($request));
+        $plain = LocalRoot::plain($request);
+        $this->assertSame(BrokerScripts::removeEntry(), $plain[2]);
 
-        return LocalRoot::plain($request);
+        return ['rm', ...array_slice($plain, 5)];
     }
 
     /** @return list<string> */
@@ -191,6 +207,7 @@ class FileRemoveHttpTest extends TestCase
         return array_map(fn (array $request): string => match (true) {
             in_array(BrokerScripts::confine(), LocalRoot::plain($request), true) => 'confine',
             in_array(BrokerScripts::entryType(), LocalRoot::plain($request), true) => 'entry-type',
+            in_array(BrokerScripts::removeEntry(), LocalRoot::plain($request), true) => 'rm',
             default => (string) LocalRoot::plain($request)[0],
         }, $this->system->processJournal);
     }
@@ -207,6 +224,9 @@ class FileRemoveHttpTest extends TestCase
             /** rm answers as it does for an entry in a folder the account cannot write to */
             public bool $rmDenied = false;
 
+            /** the remove script answers as it does for an entry directly in a folder the account cannot write to */
+            public bool $unlinkDenied = false;
+
             public function __construct(private string $root)
             {
             }
@@ -221,7 +241,7 @@ class FileRemoveHttpTest extends TestCase
                 return $this->root . '/home';
             }
 
-            /** Runs what the broker would, as this process; rm is only recorded. */
+            /** Runs what the broker would, as this process; the remove script is only recorded. */
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
             {
                 $this->processJournal[] = is_array($cmd) ? $cmd : [$cmd];
@@ -229,15 +249,23 @@ class FileRemoveHttpTest extends TestCase
                 $seen = $this->accountSees[rtrim((string) end($argv), '/')] ?? null;
                 if ($seen !== null && in_array(BrokerScripts::entryType(), $argv, true)) {
                     $argv = ['echo', $seen];
-                } elseif (($argv[0] ?? '') === 'rm') {
-                    $argv = $this->rmDenied
-                        ? ['sh', '-c', 'echo "rm: cannot remove \'$0\': Permission denied" >&2; exit 1', (string) end($argv)]
-                        : ['true'];
+                } elseif (in_array(BrokerScripts::removeEntry(), $argv, true)) {
+                    $argv = $this->removeAnswer((string) end($argv));
                 }
                 $process = new Process($argv);
                 $process->run();
 
                 return $process;
+            }
+
+            /** @return list<string> */
+            private function removeAnswer(string $path): array
+            {
+                return match (true) {
+                    $this->unlinkDenied => ['sh', '-c', 'printf %s "$0"; exit 6', dirname(rtrim($path, '/'))],
+                    $this->rmDenied => ['sh', '-c', 'echo "rm: cannot remove \'$0\': Permission denied" >&2; exit 1', $path],
+                    default => ['true'],
+                };
             }
         };
     }

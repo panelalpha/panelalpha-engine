@@ -93,7 +93,7 @@ class FileController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Deleted', content: new OA\JsonContent(ref: '#/components/schemas/SuccessResponse')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'A directory without recursive', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'A directory without recursive; or `not_writable`, an entry in a folder the project\'s account cannot write to, refused before anything is deleted', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function remove(string $username, FileRemoveRequest $request, EngineSystem $system): JsonResponse

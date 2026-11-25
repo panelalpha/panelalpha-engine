@@ -231,6 +231,23 @@ class FileManagerTest(support.Serving):
             with self.subTest(action=action, values=values):
                 self.same(action, values, argv)
 
+    def test_a_folder_in_a_parent_the_account_may_not_write_is_refused_with_its_contents_kept(self):
+        if os.geteuid() == 0:
+            self.skipTest('root writes any directory')
+        folder = self.home + '/my dir'
+        os.chmod(self.home, 0o555)
+        try:
+            result = self.pa_root('account.removeEntry', U, G, folder + '/', '1')
+        finally:
+            os.chmod(self.home, 0o755)
+        self.assertEqual((result.returncode, result.stdout), (6, self.home.encode()), result.stderr)
+        self.assertEqual(sorted(os.listdir(folder)), ['a.txt', 'sub'])
+
+    def test_a_folder_in_a_parent_the_account_may_write_is_removed_whole(self):
+        result = self.pa_root('account.removeEntry', U, G, self.home + '/my dir', '1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(os.path.lexists(self.home + '/my dir'))
+
 
 class WalkAsTheAccountTest(support.Serving):
     def setUp(self):

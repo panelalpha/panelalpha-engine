@@ -18,6 +18,11 @@ final class BrokerScripts
         return LocalRoot::script(self::files()->entryType('/home/u/x'));
     }
 
+    public static function removeEntry(): string
+    {
+        return LocalRoot::script(self::files()->removeEntry('/home/u/x', true));
+    }
+
     public static function resolvedFile(): string
     {
         return LocalRoot::script(self::files()->resolvedFile('/home/u/x'));

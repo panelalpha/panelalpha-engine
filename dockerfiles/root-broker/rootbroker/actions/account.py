@@ -261,7 +261,8 @@ ACCOUNT_FILE_MANAGER = {
         (given(UNZIP_STAGE), path(ROOT_ITSELF, HOME), given(HOME)), script(scripts.MOVE_UNPACKED_SCRIPT),
     ),
     'removeEntry': as_account(
-        (given(HOME), plain(values.flag)), lambda p, recursive: ['rm', '-f', *(['-r'] if recursive == '1' else []), p],
+        (given(HOME), plain(values.flag)),
+        lambda p, recursive: script(scripts.REMOVE_ENTRY_SCRIPT)(p, ['-f', *(['-r'] if recursive == '1' else []), p]),
     ),
     'diskUsageExcluding': as_account(
         (given(HOME), plain(values.path)), lambda p, ex: ['du', '-shm', '--exclude=' + ex, p],

@@ -132,6 +132,9 @@ MKDIR_SCRIPT = (
     r'''exec mkdir "$@"'''
 )
 
+# the folder the entry is unlinked from, when the account cannot write to it, is printed with exit 6 before rm runs
+REMOVE_ENTRY_SCRIPT = r'''d=$(dirname -- "${1%/}"); shift; [ -w "$d" ] || { printf %s "$d"; exit 6; }; exec rm "$@"'''
+
 STAGE_COPY_SCRIPT = r'''[ -f "$1" ] || { echo "Not a regular file: $1" >&2; exit 1; }; cat -- "$1" > "$2"'''
 
 GUNZIP_SCRIPT = r'''gzip -dc -- "$1" > "$2"'''
