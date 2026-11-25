@@ -75,12 +75,12 @@ final class SvelteKitAdapter
         return [null, ''];
     }
 
-    /** @return list<string> */
+    /** @return list<string> the adapters imported outside comments; a commented-out import is not the config's */
     private static function importedAdapters(string $text): array
     {
         preg_match_all(
             '~(?:\bfrom|\bimport|\brequire\s*\()\s*[\'"]@sveltejs/adapter-([a-z0-9-]+)[\'"]~',
-            $text,
+            JsConfigText::withoutComments($text),
             $m
         );
 

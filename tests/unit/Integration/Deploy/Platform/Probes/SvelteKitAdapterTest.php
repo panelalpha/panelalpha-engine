@@ -62,6 +62,17 @@ class SvelteKitAdapterTest extends ProbeTestCase
         $this->assertNull(SvelteKitAdapter::configured($this->context()));
     }
 
+    /** A commented-out adapter-node import beside adapter-static, with both installed, is still a static site. */
+    public function test_a_commented_out_adapter_is_not_imported(): void
+    {
+        $this->project('@sveltejs/adapter-static', ['@sveltejs/adapter-static' => '^3.0.0', '@sveltejs/adapter-node' => '^5.0.0']);
+        $this->write('svelte.config.js', "// import adapter from '@sveltejs/adapter-node';\n/* import adapter from \"@sveltejs/adapter-node\"; */\n"
+            ."import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter() } };\n");
+
+        $this->assertSame('static', SvelteKitAdapter::configured($this->context()));
+        $this->assertSame('SvelteKit (static)', DetectProjectStrategy::detect($this->dir)['label']);
+    }
+
     public function test_golty_adapter_auto_with_adapter_static_installed_is_refused(): void
     {
         $this->project('@sveltejs/adapter-auto', ['@sveltejs/adapter-auto' => '^3.0.0', '@sveltejs/adapter-static' => '^3.0.0']);
