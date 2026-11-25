@@ -4,6 +4,7 @@ namespace App\System\Project\Git;
 
 use App\Exceptions\DeployCancelledException;
 use App\Exceptions\DockerErrorException;
+use App\Exceptions\ProblemException;
 use App\Lib\Deploy\Checkout\InstallLockfiles;
 use App\Lib\Deploy\Source\GitRemoteProbe;
 use App\Lib\Deploy\Source\GitRepoInput;
@@ -57,6 +58,11 @@ abstract class WorkTree
         .'|repository not found|not found: did you run git update-server-info|does not appear to be a git repository/i';
 
     private const array REMOTE_SUBCOMMANDS = ['clone', 'fetch', 'pull', 'push', 'ls-remote', 'submodule'];
+
+    /** What a remote the credentials cannot read leaves of a connect, and of a credentials update. */
+    private const string NOTHING_CONNECTED = 'Nothing was connected.';
+
+    private const string STORED_TOKEN_KEPT = 'The token was not stored; the one stored before is kept.';
 
     protected string $absolutePath;
 
@@ -985,7 +991,7 @@ abstract class WorkTree
      * host key and a branch the remote does not have are all refused with nothing connected. No -C: the checkout
      * may not exist yet.
      */
-    private function assertRemoteReadable(string $repoUrl, string $branch, ?string $token): void
+    private function assertRemoteReadable(string $repoUrl, string $branch, ?string $token, string $nothingDone = self::NOTHING_CONNECTED): void
     {
         $this->assertUrlSafeForToken($repoUrl, $token);
 
@@ -996,7 +1002,7 @@ abstract class WorkTree
                 return;
             }
 
-            throw $this->unreadableRemote($e, $repoUrl, $token !== null && $token !== '');
+            throw $this->unreadableRemote($e, $repoUrl, $token !== null && $token !== '', $nothingDone);
         }
 
         if ($branch === '' || $heads === [] || in_array($branch, $heads, true)) {
@@ -1025,7 +1031,7 @@ abstract class WorkTree
     /**
      * The remote did not hand over its heads: a 422 saying what to change, in place of git's own words.
      */
-    private function unreadableRemote(GitException $e, string $repoUrl, bool $withToken): GitException
+    private function unreadableRemote(GitException $e, string $repoUrl, bool $withToken, string $nothingDone): GitException
     {
         if ($e->httpStatus !== 400) {
             return $e;
@@ -1034,8 +1040,8 @@ abstract class WorkTree
         $host = GitUrl::hostOf($repoUrl) ?? 'the repository host';
 
         if (preg_match(self::UNREACHABLE_OUTPUT, $e->getMessage()) === 1) {
-            return new GitException("Could not reach {$host}, so the repository cannot be read and nothing was "
-                .'connected. Check the address, and that this server can reach it.', 422, 'git_repository_unreachable');
+            return new GitException("Could not reach {$host}, so the repository cannot be read. {$nothingDone} "
+                .'Check the address, and that this server can reach it.', 422, 'git_repository_unreachable');
         }
 
         if (preg_match(self::UNREADABLE_OUTPUT, $e->getMessage()) === 0) {
@@ -1044,9 +1050,9 @@ abstract class WorkTree
 
         return $withToken
             ? new GitException("The repository could not be read: {$host} refused the token, or it cannot see "
-                .'this repository. Nothing was connected.', 422, 'git_token_refused')
+                ."this repository. {$nothingDone}", 422, 'git_token_refused')
             : new GitException("The repository could not be read: {$host} has no repository at this address, or it "
-                .'is private and needs a read token. Nothing was connected.', 422, 'git_repository_not_found');
+                ."is private and needs a read token. {$nothingDone}", 422, 'git_repository_not_found');
     }
 
     /**
@@ -1260,9 +1266,31 @@ abstract class WorkTree
             return $this->status();
         }
 
-        $this->saveConnection($siteGit['repo_url'], $siteGit['branch'], $this->normalizeToken($token));
+        $token = $this->normalizeToken($token);
+        if ($token !== null) {
+            $this->assertTokenReadsRemote($siteGit['repo_url'], $token);
+        }
+        $this->saveConnection($siteGit['repo_url'], $siteGit['branch'], $token);
 
         return $this->statusAfterStoringCredentials();
+    }
+
+    /**
+     * The remote read with the new token, as a connect reads it, before the token replaces the stored one.
+     *
+     * @throws ProblemException on `token` when the remote cannot be read with it
+     */
+    private function assertTokenReadsRemote(string $repoUrl, string $token): void
+    {
+        try {
+            $this->assertRemoteReadable($repoUrl, '', $token, self::STORED_TOKEN_KEPT);
+        } catch (GitException $e) {
+            if ($e->httpStatus !== 422 || $e->problemCode === null) {
+                throw $e;
+            }
+
+            throw ProblemException::one('token', $e->problemCode, $e->getMessage());
+        }
     }
 
     /**

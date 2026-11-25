@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'MARKDOWN'
     Update git credentials for a directory
 
-    Update git credentials for a directory. Optional `path` defaults to `project` on DinD and the document root of the main domain on FPM/LiteSpeed. Sending `token` (including empty) updates stored credentials. Omitting `token` is a no-op that returns status. When git cannot run in the project's container (it is stopped, or refuses the exec), a sent token is stored all the same and `warning` says the checkout could not be read, in place of its status.
+    Update git credentials for a directory. Optional `path` defaults to `project` on DinD and the document root of the main domain on FPM/LiteSpeed. Sending `token` (including empty) updates stored credentials. A non-empty token is first used to read the remote's branches, as connect does: when the remote refuses it, or cannot be reached, the answer is 422 on `token` (git_token_refused, git_repository_unreachable or git_repository_unreadable) and the stored token is kept. A public repository answers any token, so this does not tell whether the token may manage webhooks. An empty token clears the stored one without reading the remote. Omitting `token` is a no-op that returns status. When git cannot run in the project's container (it is stopped, or refuses the exec), a sent token is stored all the same and `warning` says the checkout could not be read, in place of its status.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]

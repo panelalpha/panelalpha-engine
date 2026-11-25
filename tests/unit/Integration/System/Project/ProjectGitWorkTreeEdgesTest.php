@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Project;
 
+use App\Exceptions\ProblemException;
 use App\Models\User as ModelsUser;
 use App\System;
 use App\System\Project;
@@ -160,6 +161,53 @@ class ProjectGitWorkTreeEdgesTest extends TestCase
             $this->assertSame('git_token_refused', $e->problemCode);
             $this->assertStringContainsString('github.com refused the token', $e->getMessage());
         }
+    }
+
+    public function test_an_updated_token_the_host_turns_down_is_refused_and_the_stored_one_kept(): void
+    {
+        $model = $this->connectedUser();
+        $tokens = [];
+        $git = $this->git($model, 'public_html', [
+            ['ls-remote', new GitException("remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/org/repo.git/'", 400)],
+        ], $tokens);
+
+        try {
+            $git->updateCredentials('pat-wrong');
+            $this->fail('A refused token was stored.');
+        } catch (ProblemException $e) {
+            $this->assertSame([[
+                'field' => 'token',
+                'code' => 'git_token_refused',
+                'message' => 'The repository could not be read: github.com refused the token, or it cannot see this '
+                    .'repository. The token was not stored; the one stored before is kept.',
+            ]], $e->problems);
+        }
+        $this->assertSame('pat-wrong', $tokens['ls-remote']);
+        $this->assertSame('pat-secret', $model->getSiteGit('public_html')['token']);
+    }
+
+    public function test_an_updated_token_that_reads_the_remote_is_stored(): void
+    {
+        $model = $this->connectedUser();
+        $tokens = [];
+        $git = $this->git($model, 'public_html', [['rev-parse --is-inside-work-tree', "true\n"]], $tokens);
+
+        $git->updateCredentials('pat-new');
+
+        $this->assertSame('pat-new', $tokens['ls-remote']);
+        $this->assertSame('pat-new', $model->getSiteGit('public_html')['token']);
+    }
+
+    public function test_an_empty_token_clears_the_stored_one_without_reading_the_remote(): void
+    {
+        $model = $this->connectedUser();
+        $tokens = [];
+        $git = $this->git($model, 'public_html', [['rev-parse --is-inside-work-tree', "true\n"]], $tokens);
+
+        $git->updateCredentials('');
+
+        $this->assertArrayNotHasKey('ls-remote', $tokens);
+        $this->assertNull($model->getSiteGit('public_html')['token']);
     }
 
     public function test_a_status_fetch_with_no_stored_branch_fetches_origin_as_configured(): void
