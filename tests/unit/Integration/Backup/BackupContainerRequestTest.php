@@ -248,8 +248,27 @@ class BackupContainerRequestTest extends TestCase
             'region' => 'eu-central-1',
             'endpoint' => '',
             'prefix' => null,
-            'unknown' => 'ignored',
         ]));
+    }
+
+    public function test_a_key_the_driver_does_not_take_is_refused_naming_the_keys_it_takes(): void
+    {
+        $request = new BackupContainerStoreRequest();
+
+        try {
+            $request->normalizeCredentials('s3', [
+                'access_key_id' => 'id',
+                'secret_access_key' => 'secret',
+                'endpoint_url' => 'https://s3.example.test',
+            ]);
+            $this->fail('Expected ValidationException');
+        } catch (ValidationException $e) {
+            $this->assertSame([
+                'credentials.endpoint_url' => [
+                    'The s3 driver takes no endpoint_url credential; it takes access_key_id, secret_access_key, region, endpoint, use_path_style_endpoint, prefix.',
+                ],
+            ], $e->errors());
+        }
     }
 
     public function test_ftp_requires_host_and_username(): void

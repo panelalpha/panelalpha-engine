@@ -19,6 +19,13 @@ use RuntimeException;
 
 class BackupContainerController extends Controller
 {
+    private const CREDENTIALS_DESCRIPTION = 'The keys the driver takes; any other key is refused. '
+        .'s3: access_key_id and secret_access_key (required), region, endpoint, use_path_style_endpoint, prefix. '
+        .'ftp and ftps: host and username (required), password, port. '
+        .'sftp: host and username (required), password, private_key, passphrase, port. '
+        .'secret_access_key, password, private_key and passphrase also take a `vault:<key>` reference to a global vault '
+        .'entry in place of the secret. Not used by local.';
+
     #[OA\Get(
         path: '/backup-containers',
         summary: 'List backup containers',
@@ -69,7 +76,7 @@ class BackupContainerController extends Controller
                 new OA\Property(property: 'name', type: 'string'),
                 new OA\Property(property: 'driver', type: 'string', enum: ['local', 's3', 'ftp', 'ftps', 'sftp']),
                 new OA\Property(property: 'location', type: 'string'),
-                new OA\Property(property: 'credentials', type: 'object', nullable: true),
+                new OA\Property(property: 'credentials', description: self::CREDENTIALS_DESCRIPTION, type: 'object', nullable: true),
             ],
         )),
         tags: ['Backup Containers'],
@@ -111,7 +118,7 @@ class BackupContainerController extends Controller
                 new OA\Property(property: 'name', type: 'string'),
                 new OA\Property(property: 'driver', type: 'string', enum: ['local', 's3', 'ftp', 'ftps', 'sftp']),
                 new OA\Property(property: 'location', type: 'string', description: 'A store that holds backups keeps its driver and location: changing either is refused with 409 `container_has_backups`, as its backups would no longer be found.'),
-                new OA\Property(property: 'credentials', type: 'object', nullable: true),
+                new OA\Property(property: 'credentials', description: self::CREDENTIALS_DESCRIPTION, type: 'object', nullable: true),
                 new OA\Property(property: 'default', type: 'boolean', description: 'Make this store the default one the host backs up into; the store that was the default stops being it. Read back as `default`.'),
             ],
         )),

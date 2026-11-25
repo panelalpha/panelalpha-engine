@@ -162,6 +162,7 @@ trait NormalizesBackupContainerCredentials
             'driver' => 'Unsupported backup storage driver.',
         ]);
 
+        $this->refuseUnknownCredentialKeys($credentials, $keys['kept'], $driver);
         $this->requireCredentialKeys($credentials, $keys['required'], 'credentials');
         $credentials = $this->resolveCredentialSecrets($credentials, $keys['secrets']);
 
@@ -183,6 +184,25 @@ trait NormalizesBackupContainerCredentials
         }
 
         return array_filter($kept, static fn ($value) => $value !== null && $value !== '');
+    }
+
+    /**
+     * A key the driver does not take would be lost without a word, and a misspelt optional one (`endpoint_url`) shows only
+     * when the first backup fails.
+     *
+     * @param  array<string, mixed>  $credentials
+     * @param  list<string>  $known
+     */
+    private function refuseUnknownCredentialKeys(array $credentials, array $known, string $driver): void
+    {
+        $messages = [];
+        foreach (array_diff(array_map('strval', array_keys($credentials)), $known) as $key) {
+            $messages["credentials.{$key}"] = "The {$driver} driver takes no {$key} credential; it takes ".implode(', ', $known).'.';
+        }
+
+        if ($messages !== []) {
+            throw ValidationException::withMessages($messages);
+        }
     }
 
     /**
