@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  VenusFactory2, an AI agent platform for protein engineering (FastAPI backend,
+  React frontend, MCP tools) on port 7861.
+
+  The repository has no root Dockerfile; its production build is
+  docker/Dockerfile, a two-stage file whose runtime stage starts
+  `FROM ${BASE_IMAGE}`. The default is written, but in the wrong scope: the
+  `ARG BASE_IMAGE=nvidia/cuda:12.8.0-runtime-ubuntu24.04` line sits between the
+  frontend stage and the runtime one, where Docker scopes it to the frontend
+  stage. An ARG a FROM interpolates has to be declared before the first FROM,
+  so the runtime stage reads an empty name and the build stops with "base name
+  (${BASE_IMAGE}) should not be blank" (rule build-arg-unset) — and passing the
+  argument does not help: BuildKit does not let a build argument fill a FROM
+  variable that no global ARG declares. Upstream only ever builds through
+  docker-compose.yaml, whose build args are passed on top of its own
+  declarations.
+
+  Two pieces then:
+  - hooks/prepare.sh hoists every `ARG NAME=default` a FROM interpolates into
+    the global scope, so the checkout's own Dockerfile builds. It runs on every
+    deploy, changes nothing when upstream fixes the file, and does not patch
+    anything but that. The same hook caps `fastmcp` at 3.x: pyproject.toml asks
+    for `>=3.4.11`, 4.x renamed `fastmcp.tools.tool.ToolResult`, and without the
+    cap the built image's MCP service dies at once and the app crash-loops.
+  - build_args chooses the CPU variant of upstream's own compose profiles
+    (`docker compose --profile cpu`): ubuntu:24.04 instead of the CUDA runtime
+    image, and the CPU wheel indexes for PyTorch and PyG. Upstream documents
+    exactly this build. The CUDA variant is not offered: a PanelAlpha project
+    has no GPU, and the CUDA base alone is several gigabytes.
+id: venusfactory
+extends: dockerfile
+strategy: dockerfile
+runtime: dockerfile
+label: VenusFactory2
+port: 7861
+build_args:
+  # The `cpu` profile of docker-compose.yaml at the repository root.
+  BASE_IMAGE: ubuntu:24.04
+  TORCH_INDEX_URL: https://download.pytorch.org/whl/cpu
+  PYG_INDEX_URL: https://data.pyg.org/whl/torch-2.8.0+cpu.html
