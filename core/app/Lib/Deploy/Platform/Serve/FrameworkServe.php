@@ -10,6 +10,8 @@ use App\Lib\Deploy\Platform\ProjectContext;
  */
 abstract class FrameworkServe implements ServeResolver
 {
+    private const SPA_FALLBACK = '200.html';
+
     /**
      * Whether detection expects a static site, before anything is built.
      *
@@ -43,5 +45,15 @@ abstract class FrameworkServe implements ServeResolver
         }
 
         return null;
+    }
+
+    /** $dir as a site: prerendered routes are pages of their own, unless a `200.html` fallback routes in the browser. */
+    protected static function prerenderedSite(BuildOutput $build, string $dir, string $reason): ServePlan
+    {
+        if ($build->wrotePagesBesideIndex($dir) && ! $build->wrote($dir.'/'.self::SPA_FALLBACK)) {
+            return ServePlan::staticSite($build->inCheckout($dir), "{$reason}, with a page per route", ServePlan::SITE_PAGES);
+        }
+
+        return ServePlan::staticSite($build->inCheckout($dir), $reason);
     }
 }

@@ -46,7 +46,7 @@ final class NitroServe extends FrameworkServe
             }
         }
         if ($build->wrote(self::PUBLIC_DIR.'/index.html')) {
-            return ServePlan::staticSite($build->inCheckout(self::PUBLIC_DIR), 'the build wrote '.self::PUBLIC_DIR.'/index.html and no server');
+            return self::prerenderedSite($build, self::PUBLIC_DIR, 'the build wrote '.self::PUBLIC_DIR.'/index.html and no server');
         }
 
         return $this->workspaceServer($build);

@@ -45,7 +45,7 @@ class SvelteKitServeTest extends TestCase
         $plan = $this->resolve(self::STATIC);
 
         $this->assertSame(ServePlan::SITE_PAGES, $plan->site);
-        $this->assertSame('Serving build/ as a static site: the build wrote build/index.html and a page per route', $plan->describe(self::STATIC));
+        $this->assertSame('Serving build/ as a static site: the build wrote build/index.html, with a page per route', $plan->describe(self::STATIC));
     }
 
     public function test_prerendered_routes_beside_a_200_fallback_route_in_the_browser(): void

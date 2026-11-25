@@ -27,14 +27,26 @@ class NitroServeTest extends TestCase
         $this->assertSame('Running node panelalpha.serve.mjs: the build wrote .output/server/index.mjs, a Nitro server', $plan->describe(self::NUXT));
     }
 
-    public function test_a_generated_site_is_served_by_nginx(): void
+    public function test_a_generated_site_is_served_by_nginx_as_pages(): void
     {
         $this->built('.output/public/index.html');
-        $this->built('.output/public/about/index.html');
+        $this->built('.output/public/about.html');
+        $this->built('.output/public/about/_payload.json');
 
         $plan = $this->resolve(self::NUXT);
 
-        $this->assertSame(['nginx', '.output/public', ServePlan::SITE_SPA], [$plan->runtime, $plan->root, $plan->site]);
+        $this->assertSame(['nginx', '.output/public', ServePlan::SITE_PAGES], [$plan->runtime, $plan->root, $plan->site]);
+        $this->assertSame('the build wrote .output/public/index.html and no server, with a page per route', $plan->reason);
+    }
+
+    /** `ssr: false` generates one page and a `200.html` every other route falls back to. */
+    public function test_a_generated_single_page_app_falls_back_to_its_front_page(): void
+    {
+        $this->built('.output/public/index.html');
+        $this->built('.output/public/200.html');
+        $this->built('.output/public/404.html');
+
+        $this->assertSame(ServePlan::SITE_SPA, $this->resolve(self::NUXT)->site);
     }
 
     public function test_a_workspace_apps_server_is_served_where_it_was_written(): void
