@@ -45,6 +45,32 @@ final class SilentPort
     }
 
     /**
+     * The host ports the running containers publish other than $hostPorts, as `<service> on <port>`: what the stack
+     * serves on when the project is routed to a port none of them publishes.
+     *
+     * @param  list<int>  $hostPorts
+     * @return list<string>
+     */
+    public static function publishedElsewhere(string $psJson, array $hostPorts): array
+    {
+        $found = [];
+        foreach (self::rows($psJson) as $row) {
+            if (strtolower((string) ($row['State'] ?? '')) !== 'running') {
+                continue;
+            }
+            $service = (string) ($row['Service'] ?? $row['Name'] ?? '');
+            foreach ((array) ($row['Publishers'] ?? []) as $publisher) {
+                $published = (int) ($publisher['PublishedPort'] ?? 0);
+                if ($service !== '' && $published > 0 && ! in_array($published, $hostPorts, true)) {
+                    $found[] = "{$service} on {$published}";
+                }
+            }
+        }
+
+        return array_values(array_unique($found));
+    }
+
+    /**
      * One sentence for one container, from what it is listening on.
      *
      * @param  list<array{addr: string, port: int}>  $sockets

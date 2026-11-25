@@ -17,6 +17,8 @@ final class SilentPortCheck
 {
     public const ID = 'app-port-silent';
 
+    public const UNPUBLISHED_ID = 'app-port-unpublished';
+
     private const TIMEOUT_SECONDS = 30;
 
     public function __construct(
@@ -37,7 +39,11 @@ final class SilentPortCheck
         }
 
         try {
-            [$findings, $starting] = $this->diagnose($silent);
+            $ps = $this->project->accountDaemon()->stackPs(false, self::TIMEOUT_SECONDS);
+            if (SilentPort::publishers($ps, $silent) === []) {
+                return self::unpublished($silent, SilentPort::publishedElsewhere($ps, $silent));
+            }
+            [$findings, $starting] = $this->diagnose($ps, $silent);
         } catch (\Throwable $e) {
             Log::debug('Silent-port check could not run: '.AppHealth::trimReason($e->getMessage()));
 
@@ -83,12 +89,39 @@ final class SilentPortCheck
     }
 
     /**
+     * The project is routed to a port no running container publishes, while others publish one: nothing can answer
+     * there, and no check said so.
+     *
+     * @param  list<int>  $silent
+     * @param  list<string>  $elsewhere
+     * @return array<string, mixed>|null
+     */
+    private static function unpublished(array $silent, array $elsewhere): ?array
+    {
+        if ($elsewhere === []) {
+            return null;
+        }
+        $ports = implode(', ', $silent);
+
+        return [
+            'id' => self::UNPUBLISHED_ID,
+            'group' => 'runtime',
+            'status' => CheckResult::STATUS_FAIL,
+            'severity' => HealthCheck::SEVERITY_ERROR,
+            'title' => 'No container publishes the port the project is routed to.',
+            'detail' => "The project is routed to port {$ports}, which no running container publishes; the stack publishes "
+                .implode(', ', $elsewhere).'.',
+            'fix' => 'Publish the application on the routed port in the compose file, or redeploy so the engine detects the port it serves on.',
+            'evidence' => ['routed' => $silent, 'published' => $elsewhere],
+        ];
+    }
+
+    /**
      * @param  list<int>  $silent
      * @return array{0: list<string>, 1: list<string>} the findings, and the services bound to nothing
      */
-    private function diagnose(array $silent): array
+    private function diagnose(string $ps, array $silent): array
     {
-        $ps = $this->project->accountDaemon()->stackPs(false, self::TIMEOUT_SECONDS);
         $findings = [];
         $starting = [];
         foreach (SilentPort::publishers($ps, $silent) as $publisher) {

@@ -44,6 +44,31 @@ class SilentPortCheckResultTest extends TestCase
         ], $check);
     }
 
+    public function test_a_routed_port_no_container_publishes_names_what_the_stack_publishes(): void
+    {
+        $ps = '{"Name":"project-web-1","Service":"web","State":"running","Publishers":[{"TargetPort":3000,"PublishedPort":3000}]}';
+
+        $check = $this->check([['port' => 8080, 'status' => AppHealth::STATUS_FAIL, 'http_code' => null]], '', null, $ps);
+
+        $this->assertSame([
+            'id' => SilentPortCheck::UNPUBLISHED_ID,
+            'group' => 'runtime',
+            'status' => 'fail',
+            'severity' => 'error',
+            'title' => 'No container publishes the port the project is routed to.',
+            'detail' => 'The project is routed to port 8080, which no running container publishes; the stack publishes web on 3000.',
+            'fix' => 'Publish the application on the routed port in the compose file, or redeploy so the engine detects the port it serves on.',
+            'evidence' => ['routed' => [8080], 'published' => ['web on 3000']],
+        ], $check);
+    }
+
+    public function test_a_stack_that_publishes_nothing_gives_no_verdict(): void
+    {
+        $ps = '{"Name":"project-worker-1","Service":"worker","State":"running","Publishers":[]}';
+
+        $this->assertNull($this->check([['port' => 8080, 'status' => AppHealth::STATUS_FAIL, 'http_code' => null]], '', null, $ps));
+    }
+
     public function test_containers_that_cannot_be_asked_give_no_verdict(): void
     {
         Log::spy();
@@ -62,15 +87,15 @@ class SilentPortCheckResultTest extends TestCase
     }
 
     /** @param list<array<string, mixed>> $results */
-    private function check(array $results, ?string $procNet, ?string $socketsRefused = null): ?array
+    private function check(array $results, ?string $procNet, ?string $socketsRefused = null, string $ps = self::PS): ?array
     {
         $system = $this->createStub(System::class);
-        $system->method('exec')->willReturnCallback(function (array $cmd) use ($procNet, $socketsRefused): string {
+        $system->method('exec')->willReturnCallback(function (array $cmd) use ($procNet, $socketsRefused, $ps): string {
             if ($procNet === null) {
                 throw new \RuntimeException('Cannot connect to the Docker daemon');
             }
             if (! str_contains(implode(' ', $cmd), 'account-docker.listeningSockets')) {
-                return ComposePsFixture::answer($cmd, self::PS) ?? self::PS;
+                return ComposePsFixture::answer($cmd, $ps) ?? $ps;
             }
             if ($socketsRefused !== null) {
                 throw new DockerErrorException($socketsRefused);
