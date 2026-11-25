@@ -134,6 +134,8 @@ class ProjectsPushIncomingOwnerTest extends TestCase
     {
         return new class($record, $this->root, $afterRsync) extends System
         {
+            private const int NOT_ROOT_UID = 65534;
+
             public function __construct(private \ArrayObject $record, private string $root, private ?\Closure $afterRsync) {}
 
             public function pushRollbacksDirPath(): string
@@ -197,13 +199,29 @@ class ProjectsPushIncomingOwnerTest extends TestCase
                     ['test', '-d'] => new PushIncomingProcess(is_dir($path) ? 0 : 1),
                     ['test', '-e'] => new PushIncomingProcess(file_exists($path) ? 0 : 1),
                     ['test', '-L'] => new PushIncomingProcess(is_link($path) ? 0 : 1),
-                    ['mkdir', '-p'] => new PushIncomingProcess((is_dir($path) || mkdir($path, 0777, true)) ? 0 : 1),
+                    ['mkdir', '-p'] => new PushIncomingProcess($this->makeDirectory($path)),
                     ['rm', '-rf'] => new PushIncomingProcess($this->remove(array_slice($argv, 2))),
                     ['rmdir', $path] => new PushIncomingProcess(rmdir($path) ? 0 : 1),
                     ['find', $argv[1] ?? null] => new PushIncomingProcess(0, $this->topLevelLinks($argv[1])),
                     ['df', '-P'] => new PushIncomingProcess(0, "Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/sda1 1 1 999999999 1% /"),
                     default => new PushIncomingProcess(0),
                 };
+            }
+
+            /** Under root the directory would already be root-owned, so it is made as a tenant's would be. */
+            private function makeDirectory(string $path): int
+            {
+                if (is_dir($path)) {
+                    return 0;
+                }
+                if (! mkdir($path, 0777, true)) {
+                    return 1;
+                }
+                if (posix_geteuid() === 0) {
+                    chown($path, self::NOT_ROOT_UID);
+                }
+
+                return 0;
             }
 
             private function topLevelLinks(string $dir): string

@@ -31,6 +31,16 @@ class UsernameOccupancyTest extends TestCase
             {
                 return false;
             }
+
+            public function projectHomeDirPath(string $username): string
+            {
+                return '/nonexistent/panelalpha-test-homes/' . $username;
+            }
+
+            public function projectDirPath(string $username): string
+            {
+                return '/nonexistent/panelalpha-test-projects/' . $username;
+            }
         };
 
         $this->assertTrue($system->isUsernameAvailable('alice'));
