@@ -798,6 +798,7 @@ final class AppConfig
     /**
      * $path without a leading `./` and nothing else (never `ltrim($path, './')`, which turns `../x` into `x`), refused
      * when it climbs out of the project or holds a NUL: a snippet written there could land anywhere the account can reach.
+     * `.` and `a/.` name a directory, which no snippet can be written to.
      */
     private static function snippetPath(string $path, string $subject): string
     {
@@ -806,6 +807,8 @@ final class AppConfig
             $clean = substr($clean, 2);
         }
         if ($clean === ''
+            || $clean === '.'
+            || str_ends_with($clean, '/.')
             || str_contains($clean, "\0")
             || str_starts_with($clean, '/')
             || $clean === '..'
