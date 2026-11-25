@@ -8,7 +8,7 @@ use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Runtime\ScriptChain;
 
 /**
- * A Next.js static export (`output: "export"` for every build, or `next export` run by the `build` script), read
+ * A Next.js static export (`output: "export"` for every build, or `next export` run by `build` or `postbuild`), read
  * from the workspace `next-workspace` found, since a monorepo keeps its next.config there; yields the same fields.
  */
 final class NextExportProbe implements PlatformProbe
@@ -45,8 +45,13 @@ final class NextExportProbe implements PlatformProbe
         $package = json_decode((string) AccountHomeRead::contents($dir.'/package.json'), true);
         $scripts = is_array($package['scripts'] ?? null) ? $package['scripts'] : [];
         $script = static fn (string $name): string => is_string($scripts[$name] ?? null) ? trim($scripts[$name]) : '';
-        $build = $script('build');
+        foreach (['build', 'postbuild'] as $name) {
+            $body = $script($name);
+            if ($body !== '' && ScriptChain::mentions($body, self::NEXT_EXPORT, $script)) {
+                return true;
+            }
+        }
 
-        return $build !== '' && ScriptChain::mentions($build, self::NEXT_EXPORT, $script);
+        return false;
     }
 }
