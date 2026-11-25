@@ -29,6 +29,18 @@ class AstroSsrProbeTest extends ProbeTestCase
         $this->assertFalse($this->probe()->evaluate($this->context()));
     }
 
+    public function test_a_commented_out_output_says_nothing(): void
+    {
+        $this->write('astro.config.mjs', "export default defineConfig({\n  // output: 'static',\n  output: 'server',\n});");
+        $this->assertTrue($this->probe()->evaluate($this->context()));
+
+        $this->write('astro.config.mjs', "export default defineConfig({\n  /* output: 'server', */\n  output: 'static',\n});");
+        $this->assertFalse($this->probe()->evaluate($this->context()));
+
+        $this->write('astro.config.mjs', "export default defineConfig({\n  // output: 'server',\n});");
+        $this->assertFalse($this->probe()->evaluate($this->context()));
+    }
+
     public function test_the_node_adapter_means_a_server(): void
     {
         $this->write('astro.config.mjs', 'export default defineConfig({});');

@@ -11,23 +11,28 @@ use App\Lib\Deploy\Platform\ProjectContext;
  */
 final class AstroSsrProbe implements PlatformProbe
 {
+    private const STATIC_OUTPUT = '/\boutput\s*:\s*[\'"]static[\'"]/';
+
+    private const SERVER_OUTPUT = '/\boutput\s*:\s*[\'"](server|hybrid)[\'"]/';
+
     public function id(): string
     {
         return 'astro-ssr';
     }
 
-    /** An explicit `output: 'static'` settles it whatever else is present; `start: astro dev` is only the preview. */
+    /**
+     * An explicit `output: 'static'` of the config's own, for every build, settles it whatever else is present;
+     * `start: astro dev` is only the preview.
+     */
     public function evaluate(ProjectContext $context): bool|array
     {
-        $config = $context->configContents('astro.config') ?? '';
+        $config = JsConfigText::of($context->configContents('astro.config') ?? '');
 
-        if (preg_match('/output\s*:\s*[\'"]static[\'"]/', $config) === 1) {
+        if ($config->ownMatches(self::STATIC_OUTPUT) !== []) {
             return false;
         }
 
-        if ($context->hasDep('@astrojs/node')
-            || preg_match('/output\s*:\s*[\'"](server|hybrid)[\'"]/', $config) === 1
-        ) {
+        if ($context->hasDep('@astrojs/node') || $config->ownMatches(self::SERVER_OUTPUT) !== []) {
             return true;
         }
 
