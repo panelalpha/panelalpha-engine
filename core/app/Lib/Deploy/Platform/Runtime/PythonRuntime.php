@@ -290,13 +290,28 @@ final class PythonRuntime implements Runtime
     /** @return list<string> the group names `[dependency-groups]` declares */
     private static function dependencyGroups(string $pyproject): array
     {
-        preg_match_all(
-            '/^[ \t]*"?([A-Za-z0-9][A-Za-z0-9._-]*)"?[ \t]*=[ \t]*\[/m',
-            (string) TomlTable::body($pyproject, 'dependency-groups'),
-            $m
-        );
+        return self::listNames((string) TomlTable::body($pyproject, 'dependency-groups'));
+    }
+
+    /** @return list<string> the names a table assigns a list to, as `docs = [` */
+    private static function listNames(string $table): array
+    {
+        preg_match_all('/^[ \t]*"?([A-Za-z0-9][A-Za-z0-9._-]*)"?[ \t]*=[ \t]*\[/m', $table, $m);
 
         return $m[1];
+    }
+
+    /** Whether `[dependency-groups]` declares $group (PEP 735), installed with `pip install --group`. */
+    public static function declaresDependencyGroup(?string $pyproject, string $group): bool
+    {
+        return $pyproject !== null && in_array($group, self::dependencyGroups($pyproject), true);
+    }
+
+    /** Whether `[project.optional-dependencies]` declares the extra $extra, installed with `pip install '.[extra]'`. */
+    public static function declaresExtra(?string $pyproject, string $extra): bool
+    {
+        return $pyproject !== null
+            && in_array($extra, self::listNames((string) TomlTable::body($pyproject, 'project.optional-dependencies')), true);
     }
 
     /** uv builds and installs a project only when it names a build backend. */
@@ -403,6 +418,54 @@ final class PythonRuntime implements Runtime
     public static function startCommand(string $projectDir, array $manifests = []): string
     {
         $projectDir = rtrim($projectDir, '/');
+
+        return self::entryPointCommand($projectDir, $manifests)
+            ?? self::declaredScriptCommand($projectDir)
+            ?? self::applicationObjectCommand($projectDir, $manifests)
+            ?? self::lastResortServer();
+    }
+
+    /**
+     * The manifests {@see startCommand()} reads for a declared server, as their contents.
+     *
+     * @return list<string>
+     */
+    public static function manifestContents(ProjectContext $context): array
+    {
+        $contents = [];
+        foreach (['requirements.txt', 'pyproject.toml', 'Pipfile'] as $name) {
+            $body = $context->contents($name);
+            if (is_string($body) && $body !== '') {
+                $contents[] = $body;
+            }
+        }
+
+        return $contents;
+    }
+
+    /**
+     * Whether nothing in the project serves: no entry point, root program or application object, only the placeholder or
+     * a `[project.scripts]` entry, which is a package's command line (mkdocs, flask) rather than a server.
+     *
+     * @param  list<string>  $manifests  contents of requirements.txt and friends
+     */
+    public static function servesNothing(string $projectDir, array $manifests = []): bool
+    {
+        $projectDir = rtrim($projectDir, '/');
+
+        return self::entryPointCommand($projectDir, $manifests) === null
+            && self::soleMainScript($projectDir) === null
+            && self::applicationObjectCommand($projectDir, $manifests) === null;
+    }
+
+    /**
+     * A declared server over a root application module, a Streamlit app, a root entry script, then a declared server over
+     * a nested module: what the project states it runs, before its scripts.
+     *
+     * @param  list<string>  $manifests
+     */
+    private static function entryPointCommand(string $projectDir, array $manifests): ?string
+    {
         $server = self::declaredServer($manifests);
 
         $root = self::applicationModule($projectDir, self::ENTRYPOINTS);
@@ -411,20 +474,13 @@ final class PythonRuntime implements Runtime
         }
 
         $script = self::streamlitCommand($projectDir, $manifests) ?? self::rootScriptCommand($projectDir);
-        if ($script !== null) {
+        if ($script !== null || $server === null) {
             return $script;
         }
 
-        if ($server !== null) {
-            $nested = self::nestedServableModule($projectDir);
-            if ($nested !== null) {
-                return self::serverCommand($server, $nested[0], $nested[1], $nested[2]);
-            }
-        }
+        $nested = self::nestedServableModule($projectDir);
 
-        return self::declaredScriptCommand($projectDir)
-            ?? self::applicationObjectCommand($projectDir, $manifests)
-            ?? self::lastResortServer();
+        return $nested === null ? null : self::serverCommand($server, $nested[0], $nested[1], $nested[2]);
     }
 
     /**

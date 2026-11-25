@@ -49,7 +49,7 @@ final class DetectionFiles
         'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml',
         'pnpm-workspace.yaml', '.yarnrc.yml', '.npmrc',
         '.nvmrc', '.node-version', '.python-version', '.ruby-version', '.tool-versions',
-        'runtime.txt', '.java-version', 'procfile', '_config.yml', '.eleventy.js',
+        'runtime.txt', '.java-version', 'procfile', '_config.yml', '.eleventy.js', 'mkdocs.yml', 'mkdocs.yaml',
     ];
 
     /** fnmatch() patterns that belong with MANIFESTS. */

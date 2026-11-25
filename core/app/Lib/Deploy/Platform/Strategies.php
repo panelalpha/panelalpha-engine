@@ -83,6 +83,8 @@ final class Strategies
 
     public const VITEPRESS = 'vitepress';
 
+    public const MKDOCS = 'mkdocs';
+
     /** Dispatched by name, with STATIC and FALLBACK: terminal outcomes no manifest is required to produce. */
     public const RAILPACK = 'railpack';
 
@@ -137,6 +139,7 @@ final class Strategies
         self::DOCUSAURUS,
         self::ELEVENTY,
         self::VITEPRESS,
+        self::MKDOCS,
     ];
 
     /** @var list<string> */
@@ -147,7 +150,7 @@ final class Strategies
         self::NEXTJS, self::NUXT, self::SVELTEKIT, self::REMIX, self::ASTRO,
         self::NESTJS, self::TANSTACK, self::ANGULAR, self::CRA, self::VITE,
         self::EXPRESS, self::FASTIFY, self::NODE,
-        self::HUGO, self::JEKYLL, self::GATSBY, self::DOCUSAURUS, self::ELEVENTY, self::VITEPRESS,
+        self::HUGO, self::JEKYLL, self::GATSBY, self::DOCUSAURUS, self::ELEVENTY, self::VITEPRESS, self::MKDOCS,
         self::RAILPACK, self::STATIC, self::FALLBACK,
     ];
 

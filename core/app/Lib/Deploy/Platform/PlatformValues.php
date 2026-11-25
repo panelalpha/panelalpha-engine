@@ -8,6 +8,7 @@ use App\Lib\Deploy\Platform\Probes\AngularOutputProbe;
 use App\Lib\Deploy\Platform\Probes\AstroOutputDir;
 use App\Lib\Deploy\Platform\Probes\BundlerSpaProbe;
 use App\Lib\Deploy\Platform\Probes\EleventyOutputDir;
+use App\Lib\Deploy\Platform\Probes\MkDocsConfig;
 use App\Lib\Deploy\Platform\Probes\NextExportConfig;
 use App\Lib\Deploy\Platform\Probes\NextWorkspaceProbe;
 use App\Lib\Deploy\Platform\Probes\SvelteKitOutputDir;
@@ -19,6 +20,7 @@ use App\Lib\Deploy\Platform\Runtime\ImageResolver;
 use App\Lib\Deploy\Platform\Runtime\JavaRuntime;
 use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 use App\Lib\Deploy\Platform\Runtime\Php\AssetPublish;
+use App\Lib\Deploy\Platform\Runtime\Python\MkDocsBuild;
 use App\Lib\Deploy\Platform\Runtime\PythonRuntime;
 use App\Lib\Deploy\Platform\Runtime\Requirement;
 use App\Lib\Deploy\Platform\Runtime\RuntimeRegistry;
@@ -208,6 +210,8 @@ final class PlatformValues
                 'java.start' => JavaRuntime::startCommand(false),
                 'java.start-gradle' => JavaRuntime::startCommand(true),
                 'laravel.assets' => AssetPublish::buildCommand($context->composer()),
+                'mkdocs.install' => MkDocsBuild::installCommand($context),
+                'mkdocs.build' => MkDocsBuild::buildCommand($context),
                 default => throw new ManifestException(
                     "{$manifest->id}: unknown command resolver '{$resolver}' for '{$commandId}'"
                 ),
@@ -425,6 +429,7 @@ final class PlatformValues
             'vite' => ViteOutputDir::outputDir($context->projectDir, $manifest->outputDirectory ?? 'dist'),
             'eleventy' => EleventyOutputDir::outputDir($context->projectDir, $manifest->outputDirectory ?? EleventyOutputDir::DEFAULT),
             'vitepress' => VitePressOutputDir::outputDir($context->projectDir),
+            'mkdocs' => MkDocsConfig::siteDir($context->projectDir),
             'next-workspace' => self::prefixWorkspace(
                 (string) ($decision['workspace_relative'] ?? ''),
                 self::nextOutputDirectory($manifest, $context->projectDir, (string) ($decision['workspace_relative'] ?? ''))

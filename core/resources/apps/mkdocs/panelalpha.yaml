@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=../../platforms/_schema.json
+#
+# An MkDocs site, built into its `site_dir` (`site/` unless mkdocs.yml says
+# otherwise) in Python's image and served by nginx: a docs-only repository,
+# or a library whose site is its mkdocs.yml. The Python recipe served httpx
+# and pydantic the "did not start" placeholder and ran mkdocs' own CLI, and
+# node started pi-hole/docs' `mkdocs serve` in an image without MkDocs.
+#
+# Priority sits below django and above python, and the probe hands a Python
+# web app, or a Go, Rust, Java, .NET, PHP or Ruby program with an mkdocs.yml,
+# back to its own recipe: the site is their documentation, not the product.
+id: mkdocs
+label: MkDocs
+priority: 790
+runtime: nginx
+port: 8080
+image: 'python:3.12-bookworm'
+output_directory: site
+output_from: mkdocs
+env:
+  UV_CACHE_DIR: /var/cache/pa-js/pip/uv
+detect:
+  all:
+    - file: [mkdocs.yml, mkdocs.yaml]
+    - probe: mkdocs-site
+commands:
+  - id: mkdocs-install
+    stage: build
+    role: dependencies
+    run: 'python -m venv /tmp/mkdocs && /tmp/mkdocs/bin/pip install mkdocs'
+    description: "The site's docs requirements, its pyproject `docs` group or extra, and the project itself when the site imports or themes it; else what `mkdocs get-deps` reads off mkdocs.yml."
+  - id: mkdocs-build
+    stage: build
+    run: '/tmp/mkdocs/bin/mkdocs build'
+    description: 'Zensical instead, for a site whose docs dependencies name it and not MkDocs.'
+commands_from:
+  mkdocs-install: mkdocs.install
+  mkdocs-build: mkdocs.build

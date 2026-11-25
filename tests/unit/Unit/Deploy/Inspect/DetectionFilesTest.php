@@ -34,6 +34,7 @@ class DetectionFilesTest extends TestCase
         'dockerfile-named' => ['php.dockerfile', 'app.dockerfile'],
         'dotnet-project' => ['App.sln', 'App.csproj', 'src/App/App.csproj', 'global.json', 'Directory.Build.props'],
         'html-site' => [],
+        'mkdocs-site' => ['mkdocs.yml', 'mkdocs.yaml', 'requirements.txt', 'pyproject.toml', 'Pipfile', 'package.json', 'app.py'],
         'next-export' => ['next.config.mjs', 'package.json'],
         'next-workspace' => ['next.config.js', 'apps/web/package.json', 'apps/web/next.config.ts', 'web/package.json'],
         'not-a-web-app' => ['package.json'],

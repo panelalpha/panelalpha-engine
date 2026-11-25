@@ -26,7 +26,7 @@ A hand-written site of pages such as `home.html` and `about.html`, with no `inde
 
 ### Sites made with a site generator
 
-Hugo, Jekyll, VitePress, Eleventy, Docusaurus and Gatsby turn your source files into a folder of finished pages. The engine runs the generator, then shows the folder it wrote as a website. A path that has no page answers with the site's own `404.html`.
+Hugo, Jekyll, VitePress, Eleventy, Docusaurus, Gatsby and MkDocs turn your source files into a folder of finished pages. The engine runs the generator, then shows the folder it wrote as a website. A path that has no page answers with the site's own `404.html`.
 
 | Generator | Recognised by | Built with | Shown from |
 |---|---|---|---|
@@ -36,12 +36,18 @@ Hugo, Jekyll, VitePress, Eleventy, Docusaurus and Gatsby turn your source files 
 | Eleventy | `@11ty/eleventy` in `package.json` | your `build` script, else `npx @11ty/eleventy` | the `dir.output` your config names, else `_site/` |
 | Docusaurus | `@docusaurus/core` and `docusaurus.config.*` | your `build` script, else `docusaurus build` | `build/` |
 | Gatsby | `gatsby` and `gatsby-config.*` | your `build` script, else `gatsby build` | `public/` |
+| MkDocs | `mkdocs.yml`, in a repository with nothing else to run | `mkdocs build`, or `zensical build` when the docs dependencies name Zensical | the `site_dir` your config names, else `site/` |
 
 Your `start` script is not used: for these generators it starts a preview server on your own computer.
 
 Links are built for the root of the domain that shows the site, so a `baseURL`, `url` or `baseurl` written for another address does not break it. Hugo runs as version 0.170.1, and Jekyll on Ruby 3.3.
 
-MkDocs is not built. Build the site on your computer or in your CI (`mkdocs build` writes `site/`), then deploy that folder as a zip: [How a deploy works](../02-getting-started/how-a-deploy-works.md). Or **add a Dockerfile** that builds the site and serves the result: [If you already pack the app in Docker](#if-you-already-pack-the-app-in-docker).
+An `mkdocs.yml` is built when it is the site of the repository: a repository of docs only, or a Python library with nothing of its own to serve. Next to a Python web app, or to a Go, Rust, Java, .NET, PHP or Ruby program, it is that program's documentation, and the program is deployed instead. MkDocs runs on Python 3.12 and installs what the site needs:
+
+- the docs requirement files: `docs/requirements.txt`, `requirements-docs.txt` or `requirements/docs.txt`, else every `requirements*.txt` at the top,
+- a `docs` dependency group in `pyproject.toml` (from `uv.lock` when there is one), or a `docs` extra,
+- the project itself, when the site uses `mkdocstrings` or the project is its own theme or plugin,
+- with none of those, MkDocs and what `mkdocs get-deps` reads from your `mkdocs.yml`.
 
 ## WordPress and ready-made apps
 
@@ -156,6 +162,7 @@ These are the short names the engine uses when you inspect a repository and in d
 | `eleventy` | Eleventy |
 | `docusaurus` | Docusaurus |
 | `gatsby` | Gatsby |
+| `mkdocs` | MkDocs |
 | `node` | A Node app that is not one of the frameworks above |
 | `static` | Files including an `index.html`. Pages with no `index.html` use the same serving and are labelled HTML site |
 | `railpack` | The general build, used only when you ask for it |
