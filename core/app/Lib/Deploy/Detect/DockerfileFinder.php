@@ -127,10 +127,13 @@ final class DockerfileFinder
         return null;
     }
 
-    /** The stage the deploy builds ({@see DockerfileStages}) when it declares a port of its own, else the whole file. */
+    /**
+     * The stage the deploy builds ({@see DockerfileStages::builtStageText()}) when it declares a port of its own, else
+     * the whole file: a build stage's `EXPOSE 3000` is not the port of a final nginx stage exposing 80.
+     */
     private static function servedStage(string $contents): string
     {
-        $stage = DockerfileStages::stageText($contents, DockerfileStages::productionTarget($contents));
+        $stage = DockerfileStages::builtStageText($contents);
 
         return $stage !== $contents && self::exposedDeclarations($stage) !== [] ? $stage : $contents;
     }

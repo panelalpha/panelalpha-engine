@@ -69,6 +69,16 @@ class DockerfileStagesTest extends TestCase
         ));
     }
 
+    public function test_a_build_stages_port_does_not_outrank_the_final_stages(): void
+    {
+        $this->assertSame(80, DockerfileFinder::exposedPortIn(
+            "FROM node:22 AS build\nEXPOSE 3000\nRUN npm run build\nFROM nginx:alpine\nCOPY --from=build /app/dist /usr/share/nginx/html\nEXPOSE 80\n"
+        ));
+        $this->assertSame(3000, DockerfileFinder::exposedPortIn(
+            "FROM node:22 AS build\nEXPOSE 3000\nRUN npm run build\nFROM build AS app\nCMD node server.js\n"
+        ));
+    }
+
     public function test_the_generated_compose_builds_that_stage(): void
     {
         $build = Yaml::parse(DeployCompose::dockerfile('Dockerfile', 8080, ['build_target' => 'prod']))['services']['app']['build'];

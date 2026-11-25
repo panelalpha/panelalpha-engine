@@ -36,6 +36,18 @@ final class DockerfileStages
         return null;
     }
 
+    /** The text of the stage the deploy builds: {@see productionTarget()}, else the last of several, else the whole file. */
+    public static function builtStageText(string $contents): string
+    {
+        $target = self::productionTarget($contents);
+        if ($target !== null) {
+            return self::stageText($contents, $target);
+        }
+        $stages = self::stages($contents);
+
+        return count($stages) > 1 ? $stages[count($stages) - 1]['text'] : $contents;
+    }
+
     /** The text of the stage a build to $target produces, or the whole file when there is no such stage. */
     public static function stageText(string $contents, ?string $target): string
     {
