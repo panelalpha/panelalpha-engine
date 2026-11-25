@@ -786,6 +786,38 @@ OUT;
     }
 
     /**
+     * alphagov/whitehall builds `FROM ghcr.io/alphagov/govuk-ruby-base:4.0`, which that repository publishes for
+     * linux/arm64 only (4.0.1 adds amd64). BuildKit words it `no match for platform in manifest: not found`, whose
+     * `not found` read as "its registry says it does not exist" -- telling the reader to hunt for a tag that is
+     * there and to look for a removal that never happened.
+     */
+    public function test_an_image_published_for_another_architecture_is_not_a_missing_one(): void
+    {
+        $output = "#4 [worker internal] load metadata for ghcr.io/alphagov/govuk-ruby-base:4.0\n"
+            ."#4 ERROR: no match for platform in manifest: not found\n"
+            ."target worker: failed to solve: ghcr.io/alphagov/govuk-ruby-base:4.0: failed to resolve source "
+            ."metadata for ghcr.io/alphagov/govuk-ruby-base:4.0: no match for platform in manifest: not found";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('base-image-unavailable', $match['rule'] ?? null);
+        $this->assertStringContainsString(
+            'The base image ghcr.io/alphagov/govuk-ruby-base:4.0 could not be downloaded: its registry publishes it only for another CPU architecture',
+            (string) $match['message']
+        );
+        $this->assertStringNotContainsString('does not exist', (string) $match['message']);
+    }
+
+    /** containerd's wording, which reaches the rule through a reference error rather than a source-metadata one. */
+    public function test_the_reference_wording_of_a_platform_mismatch_is_recognised_too(): void
+    {
+        $output = 'Error response from daemon: failed to resolve reference "docker.io/acme/app:1": '
+            .'docker.io/acme/app:1: does not match the specified platform: wanted linux/amd64, actual linux/arm64';
+
+        $this->assertStringContainsString('another CPU architecture', (string) DeployFailureExplainer::explain($output));
+    }
+
+    /**
      * The registry rules are worded for BuildKit, not for the phrase alone --
      * an application failing to reach its own database says "Connection
      * refused" too, and must not be reported as a missing base image.

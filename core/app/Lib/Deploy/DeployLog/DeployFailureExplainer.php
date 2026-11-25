@@ -449,7 +449,7 @@ class DeployFailureExplainer
     }
 
     /**
-     * Which of the three a failed base-image pull was, from the daemon's own words, naming the image. Null when every
+     * Which kind of failed base-image pull this was, from the daemon's own words, naming the image. Null when every
      * registry error in $output is the benign pull of a tag this same log builds; a later line may name the image an earlier one did not.
      */
     private static function baseImageFailure(string $output): ?string
@@ -492,7 +492,7 @@ class DeployFailureExplainer
             }
         }
 
-        foreach (['missing', 'missing-or-private', 'private', 'mirror-failed', 'unreachable', 'unknown'] as $cause) {
+        foreach (['no-platform', 'missing', 'missing-or-private', 'private', 'mirror-failed', 'unreachable', 'unknown'] as $cause) {
             if (array_key_exists($cause, $found)) {
                 return [$cause, ...$found[$cause]];
             }
@@ -543,6 +543,7 @@ class DeployFailureExplainer
     private static function registryErrorCause(string $line): string
     {
         return match (true) {
+            preg_match('/no match for platform in manifest|does not match the specified platform/i', $line) === 1 => 'no-platform',
             preg_match(self::MIRROR_SERVER_ERROR, $line) === 1 => 'mirror-failed',
             preg_match('/:\s*not found\b|manifest unknown|manifest for \S+ not found|name unknown/i', $line) === 1 => 'missing',
             preg_match('/repository does not exist or may require|error from registry:\s*denied\b/i', $line) === 1 => 'missing-or-private',
@@ -563,6 +564,11 @@ class DeployFailureExplainer
                 ? self::prunedBaseImage($ref)
                 : "{$image} could not be downloaded: its registry says it does not exist. That tag or "
                     .'repository was never published or has been removed, so the project has to name one that exists.',
+            'no-platform' => "{$image} could not be downloaded: its registry publishes it only for another CPU "
+                .'architecture, so this server has no image it can run. The reference exists — a repository that adds '
+                .'an architecture later publishes the same name again, so a newer tag may work — but an image built '
+                .'for a different CPU cannot be. Name a tag published for this server\'s architecture, or build the '
+                .'image from source in the project.',
             'missing-or-private' => $ref !== '' && RegistryAuth::registryFor($ref) !== 'docker.io'
                 ? self::deniedImage($image, RegistryAuth::registryFor($ref))
                 : "{$image} could not be downloaded: Docker Hub refused it, which it does both for a "
