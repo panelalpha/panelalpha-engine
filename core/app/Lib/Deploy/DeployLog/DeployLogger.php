@@ -931,6 +931,29 @@ class DeployLogger
     }
 
     /**
+     * latest.json while it records this deploy; once a deploy started after it (a coalesced push) has replaced it, the
+     * verdict this deploy's own log finished with.
+     *
+     * @return array<string, mixed>
+     */
+    public function ownStatus(): array
+    {
+        $own = $this->ownLatest();
+        if ($own !== null) {
+            return $own;
+        }
+        $finish = $this->finishLine();
+
+        return [
+            'id' => $this->deployId,
+            'status' => $finish['status'] ?? null,
+            'error' => $finish['error'] ?? null,
+            'warnings' => $finish['warnings'] ?? [],
+            'finished_at' => $finish['ts'] ?? null,
+        ];
+    }
+
+    /**
      * latest.json when it records this deploy; for an older one, the start and finish its own log holds.
      *
      * @return array<string, mixed>

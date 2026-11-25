@@ -460,7 +460,7 @@ class UserController extends Controller
         return self::ndjsonResponse(function () use ($pipeline, $deployLogger, $userFrame) {
             self::dropOutputBuffers();
             $this->runStreamedPipeline($pipeline, $deployLogger);
-            self::emitFrame(self::closingFrame($deployLogger?->readLatest(), $deployLogger?->getUsername(), $userFrame));
+            self::emitFrame(self::closingFrame($deployLogger?->ownStatus(), $deployLogger?->getUsername(), $userFrame));
         }, ['X-Deploy-Stream-Accepted' => 'ndjson']);
     }
 
