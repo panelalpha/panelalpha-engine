@@ -28,7 +28,7 @@ deploy key for it first and show me the public half.
 Create a WordPress site called tblog titled "My blog", with admin you@example.com.
 ```
 
-A project created with nothing to deploy is an empty container project, unless you ask for traditional PHP hosting: "Create it on traditional PHP hosting." A request with a field the engine does not know, or one that does not fit the source (a build recipe for an empty project, say), is refused with the field named, and nothing is created.
+A project created with nothing to deploy is an empty container project, unless you ask for traditional PHP hosting: "Create it on traditional PHP hosting." That is how the assistant creates one. Over the REST API, `POST /projects` with neither a `template` nor a repository creates a traditional PHP hosting project. A request with a field the engine does not know, or one that does not fit the source (a build recipe for an empty project, say), is refused with the field named, and nothing is created.
 
 An empty container project can be given its code later. Ask for a git repository or an archive as its source, and the engine deploys it. An archive replaces the files in `~/project`. It is refused on a traditional PHP project, and on a project that deploys from a git repository: push the change to the repository and rebuild instead.
 
@@ -53,7 +53,7 @@ Inspect this project. Tell me the stack, and whether it still matches the last
 deploy.
 ```
 
-**That last part is the interesting one.** The inspection compares how the app would be run now (strategy, platform, runtime, port) and the commit with what the last deploy recorded. A difference means the files changed after the deploy, for example over FTP, or a different commit is checked out. It does not compare file contents. When a site is behaving unexpectedly and nobody deployed recently, that is the first thing to check.
+**That last part is the interesting one.** The inspection compares how the app would be run now (strategy, runtime, port) and the commit with what the last deploy recorded. The platform is reported next to them, but not compared. A difference means the files changed after the deploy, for example over FTP, or a different commit is checked out. It does not compare file contents. When a site is behaving unexpectedly and nobody deployed recently, that is the first thing to check.
 
 ## The application's login
 

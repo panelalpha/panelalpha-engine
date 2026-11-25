@@ -166,8 +166,11 @@ Open these inbound ports in the provider's firewall:
 | 22 | You, over SSH | Your own addresses |
 | 2222 | SFTP clients | Whoever uploads files over SFTP |
 | 21 and 30000-30009 | FTP clients | Whoever uploads files over FTP |
+| Each `listen_port` of a proxy rule | Whatever the rule serves, such as a port an application publishes | Whoever should reach it |
 
 Port 80 needs the most care. Let's Encrypt checks a domain from several places on the internet and does not publish their addresses, so it cannot be allowed one address at a time. The engine also renews every certificate on its own before it expires, and each renewal is checked the same way. Keep port 80 open to everyone for as long as you use Let's Encrypt certificates, not only for the first request. If you cannot, install your own certificate instead (see [Domains and SSL](../05-capabilities/domains-and-ssl.md)), or publish the site through a [Cloudflare tunnel](../05-capabilities/cloudflare.md), which needs no inbound port at all.
+
+A `panelalpha.online` name reaches the VPS through PanelAlpha Online's proxy, which connects to ports 80 and 443 like any visitor. Keep those ports open to it too, or those sites stop answering.
 
 Port 2011 can stay closed to the rest of the internet. For push-to-deploy, allow only the addresses your git host sends webhooks from. GitHub lists them under `hooks` at `https://api.github.com/meta`. GitLab.com and Bitbucket publish theirs in their own documentation. These lists change from time to time, so check them again if deliveries start to fail.
 

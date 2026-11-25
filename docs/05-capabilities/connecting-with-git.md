@@ -339,7 +339,7 @@ Mode: modify. Tools: `project_rebuild` twice. Check: the second answer is a conf
 Inspect tmemos. Is it still set up the way the last deploy left it?
 ```
 
-Mode: read. Tools: `project_inspect`. Check: `drift` is empty when the strategy, platform, runtime, port and commit match the last deploy, and lists each one that differs. It does not compare file contents.
+Mode: read. Tools: `project_inspect`. Check: `drift` is empty when the strategy, runtime, port and commit match the last deploy, and lists each one that differs. The platform is shown under `deployment` and is not compared. It does not compare file contents.
 
 **Pull, branch, history**
 
