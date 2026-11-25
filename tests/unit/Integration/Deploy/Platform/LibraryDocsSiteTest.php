@@ -65,6 +65,64 @@ class LibraryDocsSiteTest extends TestCase
         );
     }
 
+    /** vitejs/vite: docs/ is a member of the pnpm workspace and has no lockfile, so `npm install` there misses what it imports. */
+    public function test_a_workspace_members_site_without_a_lockfile_installs_the_workspace_at_the_root(): void
+    {
+        $this->pnpmWorkspaceWithDocs("lockfileVersion: '9.0'\n");
+
+        $decision = $this->detect();
+
+        $this->assertStringContainsString('pnpm install --frozen-lockfile', $decision['install_command']);
+        $this->assertSame(
+            ['docs', "cd 'docs' && npx vitepress build", 'pnpm', true],
+            [$decision['app_root'], $decision['build_command'], $decision['package_manager'], $decision['installs_workspace']]
+        );
+        $this->assertSame(['1', '1'], [$decision['env']['PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD'], $decision['env']['PUPPETEER_SKIP_DOWNLOAD']]);
+        $this->assertSame($decision['install_command'], AppInspector::inspect($this->dir)['application']['stages']['build'][0]['run']);
+    }
+
+    /** vite's docs run vite itself: the root's overrides link it to packages/vite, which only the root's build builds. */
+    public function test_a_site_the_lockfile_resolves_to_a_workspace_package_builds_the_workspace_first(): void
+    {
+        $this->pnpmWorkspaceWithDocs(
+            "lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    devDependencies:\n      typescript:\n        specifier: ~6.0.3\n        version: 6.0.3\n\n"
+            ."  docs:\n    devDependencies:\n      vitepress-plugin-group-icons:\n        specifier: ^1.8.2\n        version: 1.8.2(vite@packages+vite)\n\n"
+            ."  packages/vite:\n    dependencies:\n      esbuild:\n        specifier: ^0.25.0\n        version: 0.25.0\n"
+        );
+        $this->write('packages/vite/package.json', '{"name":"vite","version":"8.0.0"}');
+
+        $this->assertSame("pnpm run build && cd 'docs' && npx vitepress build", $this->detect()['build_command']);
+    }
+
+    /** jestjs/jest: website/ is a Yarn workspace whose dependencies only the root's yarn.lock pins. */
+    public function test_a_yarn_workspace_website_installs_from_the_roots_lockfile(): void
+    {
+        $this->write('package.json', '{"private":true,"workspaces":["packages/*","website"],"packageManager":"yarn@4.18.0","scripts":{"build":"node scripts/build.mjs"}}');
+        $this->write('yarn.lock', "__metadata:\n  version: 8\n");
+        $this->docusaurusSite('website');
+
+        $decision = $this->detect();
+
+        $this->assertStringEndsWith('yarn install --immutable', $decision['install_command']);
+        $this->assertSame(['website', "cd 'website' && npm run build"], [$decision['app_root'], $decision['build_command']]);
+    }
+
+    public function test_a_workspace_site_with_its_own_lockfile_installs_and_builds_in_its_folder(): void
+    {
+        $this->write('package.json', '{"private":true,"workspaces":["packages/*","website"]}');
+        $this->write('package-lock.json', '{}');
+        $this->docusaurusSite('website');
+        $this->write('website/package-lock.json', '{}');
+
+        $decision = $this->detect();
+
+        $this->assertSame(
+            ['website', 'HUSKY=0 LEFTHOOK=0 CI=1 npm ci --no-audit --no-fund', 'npm run build'],
+            [$decision['app_root'], $decision['install_command'], $decision['build_command']]
+        );
+        $this->assertArrayNotHasKey('installs_workspace', $decision);
+    }
+
     public function test_a_python_package_with_nothing_to_start_is_deployed_as_its_docs_folder_site(): void
     {
         $this->write('pyproject.toml', "[project]\nname = 'lib'\n");
@@ -163,6 +221,15 @@ class LibraryDocsSiteTest extends TestCase
     {
         $this->write($folder.'/_config.yml', "title: Jekyll\n");
         $this->write($folder.'/_layouts/default.html', '{{ content }}');
+    }
+
+    private function pnpmWorkspaceWithDocs(string $lockfile): void
+    {
+        $this->write('package.json', '{"name":"@vitejs/vite-monorepo","private":true,"scripts":{"build":"pnpm -r --filter=./packages/* run build"}}');
+        $this->write('pnpm-workspace.yaml', "packages:\n  - 'packages/*'\n  - docs\n");
+        $this->write('pnpm-lock.yaml', $lockfile);
+        $this->write('docs/package.json', '{"name":"docs","private":true,"devDependencies":{"vitepress":"^2.0.0"}}');
+        $this->write('docs/.vitepress/config.ts', "export default {};\n");
     }
 
     private function docusaurusSite(string $folder): void

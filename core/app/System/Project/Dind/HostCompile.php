@@ -48,6 +48,7 @@ use App\Lib\Deploy\Platform\Serve\BuildOutput;
 use App\Lib\Deploy\Platform\Serve\ServePlan;
 use App\Lib\Deploy\Platform\Serve\ServeResolvers;
 use App\Lib\Deploy\Platform\Strategies;
+use App\Lib\Deploy\Platform\WorkspaceDocsSite;
 use App\System\Privileged;
 use App\System\Project\Dind as DindProject;
 use App\System\Project\Dind\Strategy\PythonBase;
@@ -125,12 +126,13 @@ class HostCompile
         $isNode = ($isNginx && $siteImage === null) || $isNitro || HostRunProject::isNode($decision['strategy'] ?? null);
         $shipsNodeModules = $isNitro || $isMounted;
         $appRoot = $isMounted || $isNginx ? AppRoot::relative($decision) : '';
+        $compileRoot = WorkspaceDocsSite::installsWorkspace($decision) ? '' : $appRoot;
         $appDir = self::mountedAppDir($projectDir, $appRoot);
         $startedAt = time();
         $image = $siteImage !== null
             ? $this->compileSite($decision, $siteImage, $install, $build, $appRoot)
             : $this->compileIn(
-                $logger, $decision, $projectDir, $appDir, $appRoot, $install, $build, $isNode, $shipsNodeModules, $cached
+                $logger, $decision, $projectDir, self::mountedAppDir($projectDir, $compileRoot), $compileRoot, $install, $build, $isNode, $shipsNodeModules, $cached
             );
         if (($decision['strategy'] ?? null) === Strategies::RUST) {
             $this->bundleRustRuntimeLibraries($projectDir, $image, trim((string) ($decision['image'] ?? '')));
@@ -181,7 +183,7 @@ class HostCompile
             $nodeImage,
             $install,
             $build,
-            ! $shipsNodeModules && $cached,
+            ! $shipsNodeModules && $cached && ! WorkspaceDocsSite::installsWorkspace($decision),
             $isNode,
             $appRoot,
             $mayRetryOnNode

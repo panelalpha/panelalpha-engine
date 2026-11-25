@@ -30,7 +30,7 @@ final class LibraryDocsSite
     {
         $found = self::found($context, $root, $directory);
         if (count($found) === 1) {
-            return self::served($found);
+            return self::served($context, $found);
         }
         if ($found === [] || $root === null) {
             return $root;
@@ -159,10 +159,11 @@ final class LibraryDocsSite
      * @param  array<string, array{manifest: PlatformManifest, decision: array<string, mixed>}>  $found
      * @return array{manifest: PlatformManifest, decision: array<string, mixed>}
      */
-    private static function served(array $found): array
+    private static function served(ProjectContext $context, array $found): array
     {
         $folder = (string) array_key_first($found);
         $hit = $found[$folder];
+        $hit['decision'] = WorkspaceDocsSite::adapt($context, $folder, $hit['decision']);
         $hit['decision']['app_root'] = $folder;
         $hit['decision'][self::SITES] = self::described($found);
 

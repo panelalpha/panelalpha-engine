@@ -53,6 +53,8 @@ An `mkdocs.yml` is built when it is the site of the repository: a repository of 
 
 A repository whose top is a library, with nothing there to run, is deployed as its documentation site: a gem (a `*.gemspec` and `lib/`, with no `config.ru` and no Rails), a published npm package that starts no server, a workspace of packages whose top runs nothing, or a Python package that serves nothing. The engine looks in `docs/`, `website/`, `site/`, `documentation/` and `www/` for a site one of the generators above builds, and deploys that folder, as though it were the top of the repository. The deploy log names the folder.
 
+A site folder that is a package of the repository's workspace and has no lockfile of its own is installed with the whole workspace, from the top of the repository, with the lockfile and package manager found there. Browser downloads that test tools make on install (Playwright, Puppeteer, Cypress) are skipped. Then only the site is built. When the site uses one of the workspace's own packages, such as vite's documentation running vite, the workspace's `build` script runs first.
+
 When more than one of those folders holds a site, none is chosen: the repository deploys as it would without them, and the log and the inspection name the sites. A repository with its own Dockerfile or Compose file keeps it.
 
 ## WordPress and ready-made apps

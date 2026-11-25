@@ -490,6 +490,23 @@ class HostCompileFallbacksTest extends TestCase
         $this->assertContains(Privileged::files()->changeOwnerRecursively('1001:1001', $this->home.'/project/docs/.vitepress/dist'), $system->execs);
     }
 
+    /** vitejs/vite: docs/ without a lockfile of its own installs the pnpm workspace at the root, outside the per-folder node_modules cache. */
+    public function test_a_workspace_members_site_is_installed_at_the_root_and_served_from_its_folder(): void
+    {
+        $this->write('package.json', '{"name":"monorepo","private":true}');
+        $this->write('pnpm-workspace.yaml', "packages:\n  - 'packages/*'\n  - docs\n");
+        $this->write('pnpm-lock.yaml', "lockfileVersion: '9.0'\n");
+        $this->write('docs/package.json', '{"name":"docs","private":true,"devDependencies":{"vitepress":"^1.6.0"}}');
+        $this->write('docs/.vitepress/config.ts', "export default {};\n");
+
+        $system = $this->compile(['onBuild' => fn (): mixed => $this->write('docs/.vitepress/dist/index.html', '<!doctype html>')]);
+
+        $this->assertStringContainsString('pnpm install --frozen-lockfile', $system->builds[0][3]);
+        $this->assertSame(["cd 'docs' && npx vitepress build", 'shared', ''], [$system->builds[0][4], $system->builds[0][6], $system->builds[0][8]]);
+        $this->assertStringContainsString('"PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD":"1"', $system->builds[0][5]);
+        $this->assertContains(Privileged::files()->changeOwnerRecursively('1001:1001', $this->home.'/project/docs/.vitepress/dist'), $system->execs);
+    }
+
     private function astroProject(string $config): void
     {
         $this->write('package.json', '{"name":"site","private":true,"scripts":{"build":"astro build"},"dependencies":{"astro":"^5.0.0"}}');
