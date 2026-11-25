@@ -4,6 +4,9 @@ namespace App\Lib\Deploy\CacheManager;
 
 use App\Lib\Deploy\Dind\BuildNetwork;
 use App\Lib\Deploy\Dind\DindHostBuilder;
+use App\Lib\Deploy\Source\GitTransport;
+use App\Lib\Deploy\Source\GitUrl;
+use App\Lib\Http\OutboundUrl;
 use App\System\Privileged;
 use App\System\Privileged\RootScripts;
 
@@ -17,6 +20,9 @@ final class BuildCacheBuilder
     /** The file name the account's Railpack build reads its plan from. */
     public const RAILPACK_PLAN = 'railpack-plan-tmp.json';
 
+    /** {@see BuildCache::repositoryPath()} takes a public https URL only. */
+    private const CLONE_SCHEMES = ['https'];
+
     public function __construct(
         private readonly ?string $network,
         private readonly string $memory = '4g',
@@ -24,19 +30,34 @@ final class BuildCacheBuilder
     ) {}
 
     /**
-     * A shallow clone of one branch, or of the default branch without one.
+     * A shallow clone of one branch, or of the default branch without one, run unattended like every clone core
+     * starts: no credential helper, askpass or redirect, and connected to the address {@see OutboundUrl} accepted.
      *
      * @return list<string>
+     *
+     * @throws \InvalidArgumentException when the repository's host is one the engine does not fetch from
      */
     public function cloneArgv(string $repository, ?string $branch, string $into): array
     {
         $branch = trim((string) $branch);
 
-        return [
-            'git', '-c', 'core.hooksPath=/dev/null', 'clone', '--quiet', '--depth', '1', '--single-branch',
+        return GitUrl::withResolve([
+            'git', '-c', 'core.hooksPath=/dev/null', '-c', 'credential.helper=', '-c', 'core.askpass=',
+            '-c', 'http.followRedirects=false',
+            'clone', '--quiet', '--depth', '1', '--single-branch',
             ...($branch === '' ? [] : ['--branch', $branch]),
             '--', $repository, $into,
-        ];
+        ], OutboundUrl::pin($repository, self::CLONE_SCHEMES));
+    }
+
+    /**
+     * The environment {@see cloneArgv()} runs in, which its submodules and redirects inherit too.
+     *
+     * @return array<string, string>
+     */
+    public function cloneEnv(): array
+    {
+        return [...GitTransport::env(self::CLONE_SCHEMES), 'GIT_TERMINAL_PROMPT' => '0'];
     }
 
     /**

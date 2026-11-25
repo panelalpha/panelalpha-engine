@@ -7,10 +7,12 @@ use App\Lib\Deploy\CacheManager\BuildCacheBuilder;
 use App\Lib\Deploy\CacheManager\BuildCacheProducer;
 use App\Lib\Deploy\CacheManager\BuildCacheRefused;
 use App\Lib\Deploy\Platform\Dockerfile\BuildContextIgnore;
+use App\Lib\Http\OutboundUrl;
 use App\System;
 use App\System\Privileged;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\TestNetwork;
 
 class BuildCacheProducerTest extends TestCase
 {
@@ -34,10 +36,12 @@ class BuildCacheProducerTest extends TestCase
         $this->outside = $this->root.'/outside';
         mkdir($this->src, 0777, true);
         mkdir($this->outside, 0777, true);
+        OutboundUrl::setResolverForTests(static fn (string $host): array => [TestNetwork::routable(4)]);
     }
 
     protected function tearDown(): void
     {
+        OutboundUrl::setResolverForTests(null);
         exec('rm -rf '.escapeshellarg($this->root));
         parent::tearDown();
     }
@@ -50,12 +54,16 @@ class BuildCacheProducerTest extends TestCase
             /** @var list<list<string>> */
             public array $calls = [];
 
+            /** @var list<array<string, string>> */
+            public array $envs = [];
+
             public function __construct(private readonly bool $removalFails) {}
 
             public function exec(string|array $cmd, array $env = [], int $timeout = 600): string
             {
                 $argv = array_values((array) $cmd);
                 $this->calls[] = $argv;
+                $this->envs[] = $env;
                 if (($argv[0] ?? '') === 'git') {
                     throw new \RuntimeException('fatal: repository not found');
                 }
@@ -145,6 +153,32 @@ class BuildCacheProducerTest extends TestCase
         } finally {
             $this->assertSame([], $host->calls);
         }
+    }
+
+    public function test_a_host_resolving_to_an_internal_address_runs_nothing(): void
+    {
+        OutboundUrl::setResolverForTests(static fn (string $host): array => [TestNetwork::METADATA]);
+        $host = $this->host();
+
+        $this->expectException(BuildCacheRefused::class);
+        try {
+            $this->producer($host)->build('https://github.com/acme/app', null);
+        } finally {
+            $this->assertSame([], $host->calls);
+        }
+    }
+
+    public function test_the_clone_runs_with_https_alone_and_no_prompt(): void
+    {
+        $host = $this->host();
+
+        try {
+            $this->producer($host)->build('https://github.com/acme/app', null);
+        } catch (\RuntimeException) {
+        }
+
+        $this->assertSame(['GIT_ALLOW_PROTOCOL' => 'https', 'GIT_TERMINAL_PROMPT' => '0'], $host->envs[1]);
+        $this->assertContains('http.followRedirects=false', $host->calls[1]);
     }
 
     public function test_the_deploys_ignore_file_is_written_into_the_clone_and_built_with(): void

@@ -68,14 +68,29 @@ final class BuildCacheProducer
             throw new BuildCacheRefused('Only a public https clone URL can have a shared build cache.');
         }
         $work = self::WORK_ROOT.'/'.bin2hex(random_bytes(6));
+        $clone = $this->cloneArgv($repository, $branch, $work.'/src');
         try {
             $this->system->exec(['mkdir', '-p', '--', $work], [], 30);
-            $this->system->exec($this->builder->cloneArgv($repository, $branch, $work.'/src'), [], 900);
+            $this->system->exec($clone, $this->builder->cloneEnv(), 900);
             $branch ??= trim((string) $this->system->exec($this->builder->headBranchArgv($work.'/src'), [], 60)) ?: null;
 
             return AccountHomeRead::confinedTo($work.'/src', fn (): array => $this->buildAll($repository, $branch, $work));
         } finally {
             $this->removeWork($work);
+        }
+    }
+
+    /**
+     * @return list<string>
+     *
+     * @throws BuildCacheRefused when the repository's host is one the engine does not fetch from
+     */
+    private function cloneArgv(string $repository, ?string $branch, string $into): array
+    {
+        try {
+            return $this->builder->cloneArgv($repository, $branch, $into);
+        } catch (\InvalidArgumentException $e) {
+            throw new BuildCacheRefused($e->getMessage());
         }
     }
 

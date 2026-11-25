@@ -4,6 +4,7 @@ namespace Tests\Unit\Deploy\CacheManager;
 
 use App\Lib\Deploy\CacheManager\BuildCache;
 use App\Lib\Deploy\CacheManager\BuildCacheBuilder;
+use App\Lib\Http\OutboundUrl;
 use App\System\Project\Dind\Strategy\ProjectBuildCache;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -14,6 +15,13 @@ use Tests\Support\TestNetwork;
 class BuildCacheTest extends TestCase
 {
     use BuildCacheFixtures;
+
+    protected function tearDown(): void
+    {
+        OutboundUrl::setResolverForTests(null);
+        OutboundUrl::setPolicyForTests(null, null);
+        parent::tearDown();
+    }
 
     public function test_a_public_clone_url_names_its_cache_by_host_path_and_branch(): void
     {
@@ -153,13 +161,39 @@ class BuildCacheTest extends TestCase
         $this->assertNull(ProjectBuildCache::checkedOutBranch(null));
     }
 
-    public function test_the_clone_is_shallow_and_runs_no_hooks(): void
+    public function test_the_clone_is_shallow_unattended_and_pinned_to_the_checked_address(): void
     {
+        OutboundUrl::setResolverForTests(static fn (string $host): array => [TestNetwork::routable(4)]);
+
         $argv = (new BuildCacheBuilder(null))->cloneArgv('https://github.com/acme/app', 'main', '/w/src');
 
         $this->assertSame(
-            ['git', '-c', 'core.hooksPath=/dev/null', 'clone', '--quiet', '--depth', '1', '--single-branch', '--branch', 'main', '--', 'https://github.com/acme/app', '/w/src'],
+            [
+                'git', '-c', 'http.curloptResolve=github.com:443:'.TestNetwork::routable(4),
+                '-c', 'core.hooksPath=/dev/null', '-c', 'credential.helper=', '-c', 'core.askpass=', '-c', 'http.followRedirects=false',
+                'clone', '--quiet', '--depth', '1', '--single-branch', '--branch', 'main', '--', 'https://github.com/acme/app', '/w/src',
+            ],
             $argv
         );
+        $this->assertSame(['GIT_ALLOW_PROTOCOL' => 'https', 'GIT_TERMINAL_PROMPT' => '0'], (new BuildCacheBuilder(null))->cloneEnv());
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function internalAddresses(): iterable
+    {
+        yield 'loopback' => [TestNetwork::LOOPBACK];
+        yield 'private' => [TestNetwork::private(5)];
+        yield 'metadata' => [TestNetwork::METADATA];
+    }
+
+    #[DataProvider('internalAddresses')]
+    public function test_a_host_resolving_to_an_internal_address_is_never_cloned(string $address): void
+    {
+        OutboundUrl::setResolverForTests(static fn (string $host): array => [$address]);
+        OutboundUrl::setPolicyForTests(false, []);
+
+        $this->expectException(\InvalidArgumentException::class);
+
+        (new BuildCacheBuilder(null))->cloneArgv('https://github.com/acme/app', 'main', '/w/src');
     }
 }

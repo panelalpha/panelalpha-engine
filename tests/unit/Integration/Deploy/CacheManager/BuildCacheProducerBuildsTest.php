@@ -9,6 +9,7 @@ use App\Lib\Deploy\CacheManager\BuildCacheProducer;
 use App\Lib\Deploy\CacheManager\BuildCacheRefused;
 use App\Lib\Deploy\DeployLog\StepWatchdog;
 use App\Lib\Deploy\Dind\AccountImage;
+use App\Lib\Http\OutboundUrl;
 use App\Models\OperatorImage;
 use App\System;
 use App\System\Filesystem;
@@ -16,6 +17,7 @@ use App\System\Privileged\Root;
 use Symfony\Component\Process\Process;
 use Tests\Support\FakeProcess;
 use Tests\Support\InMemoryDatabase;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
@@ -38,6 +40,7 @@ class BuildCacheProducerBuildsTest extends TestCase
     {
         parent::setUp();
         $this->bootInMemoryDatabase();
+        OutboundUrl::setResolverForTests(static fn (string $host): array => [TestNetwork::routable(4)]);
         $this->work = sys_get_temp_dir().'/pa-build-cache-builds-'.bin2hex(random_bytes(4));
         $this->src = $this->work.'/src';
         mkdir($this->src, 0777, true);
@@ -45,6 +48,7 @@ class BuildCacheProducerBuildsTest extends TestCase
 
     protected function tearDown(): void
     {
+        OutboundUrl::setResolverForTests(null);
         exec('rm -rf '.escapeshellarg($this->work));
         parent::tearDown();
     }
@@ -242,7 +246,7 @@ class BuildCacheProducerBuildsTest extends TestCase
         }
 
         $git = array_values(array_filter($host->calls, static fn (array $argv): bool => $argv[0] === 'git'));
-        $this->assertSame('clone', $git[0][3]);
+        $this->assertContains('clone', $git[0]);
         $this->assertSame(['symbolic-ref', '--short', 'HEAD'], array_slice($git[1], 3));
         $this->assertSame('files.removeTree', Root::askedAction(end($host->calls)));
     }
