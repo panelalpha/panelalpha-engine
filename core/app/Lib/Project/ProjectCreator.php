@@ -29,6 +29,7 @@ use App\Lib\Project\Create\CreateFollowUp;
 use App\Lib\Project\PublicRouting\HostDomain;
 use App\Lib\Task\TaskTrigger;
 use App\Lib\Vault\RequestVault;
+use App\Lib\Vault\UnclaimedVaultEntries;
 use App\Lib\Vault\VaultDeployKeys;
 use App\Models\Domain;
 use App\Models\Task;
@@ -209,6 +210,18 @@ class ProjectCreator
         $params = self::namedParams($input);
         self::assertRequestChecksPass($params, $input->nameField);
         $followUp?->assertUsable();
+        $unclaimed = UnclaimedVaultEntries::among(self::sentSecrets($input), $params['username']);
+        try {
+            return $this->provisionFromSource($params, $input, $followUp);
+        } catch (\Throwable $refused) {
+            self::releaseUnlessCreated($unclaimed, $params['username']);
+            throw $refused;
+        }
+    }
+
+    /** @param  array<string, mixed>  $params */
+    private function provisionFromSource(array $params, NewProjectInput $input, ?CreateFollowUp $followUp): User
+    {
         $params = self::resolvedSource($params, $input);
 
         if (! empty($params['git_repo'])) {
@@ -216,6 +229,23 @@ class ProjectCreator
         }
 
         return self::saveUnderAllocatedDomain($params, $input->nameField, $input->envVars, $followUp);
+    }
+
+    /** @return list<mixed> the secret fields as sent, before their vault references were read */
+    private static function sentSecrets(NewProjectInput $input): array
+    {
+        return [
+            $input->gitToken,
+            $input->deployKey,
+            ...(is_array($input->envVars) ? array_values($input->envVars) : []),
+        ];
+    }
+
+    private static function releaseUnlessCreated(UnclaimedVaultEntries $unclaimed, string $username): void
+    {
+        if (User::findByUsername($username) === null) {
+            $unclaimed->release();
+        }
     }
 
     /**
