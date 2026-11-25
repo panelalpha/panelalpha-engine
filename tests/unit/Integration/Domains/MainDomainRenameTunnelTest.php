@@ -80,6 +80,32 @@ class MainDomainRenameTunnelTest extends TestCase
         $this->assertSame('shop.panelalpha.online', User::findByUsernameOrFail('alice')->getMainDomain()?->domain);
     }
 
+    public function test_a_tunnel_past_its_lifetime_does_not_refuse_the_rename_and_goes_with_it(): void
+    {
+        $alice = $this->makeUser('alice', ['template' => 'wordpress'], 'shop.example.com');
+        $main = $this->makeMainDomain($alice, 'shop.example.com');
+        $this->tunnel($main, 'preview-a1b2c3d4.panelalpha.online', details: ['expires_at' => now()->subMinute()->toIso8601String()]);
+        $this->hostWorkSucceeds($alice);
+
+        $this->assertNull(MainDomainRename::refusal($alice, 'shop.example.org'));
+
+        MainDomainRename::apply($alice, 'shop.example.org');
+
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'DELETE'
+            && $request->url() === 'https://connect.panelalpha.com/api/without-dns/sites/preview-a1b2c3d4.panelalpha.online');
+        $this->assertSame(0, Tunnel::query()->count());
+        $this->assertSame(['shop.example.org'], Domain::query()->pluck('domain')->all());
+    }
+
+    public function test_a_tunnel_still_within_its_lifetime_refuses_the_rename(): void
+    {
+        $alice = $this->makeUser('alice', ['template' => 'wordpress'], 'shop.example.com');
+        $main = $this->makeMainDomain($alice, 'shop.example.com');
+        $this->tunnel($main, 'preview-a1b2c3d4.panelalpha.online', details: ['expires_at' => now()->addMinutes(5)->toIso8601String()]);
+
+        $this->assertSame('domain_has_tunnels', MainDomainRename::refusal($alice, 'shop.example.org')['code'] ?? null);
+    }
+
     public function test_the_tunnel_that_is_the_old_name_does_not_refuse_the_rename(): void
     {
         $alice = $this->makeUser('alice', ['template' => 'wordpress'], 'shop.panelalpha.online');
@@ -124,13 +150,15 @@ class MainDomainRenameTunnelTest extends TestCase
         );
     }
 
-    private function tunnel(Domain $domain, string $hostname, string $provider = Tunnel::PROVIDER_PANELALPHA): Tunnel
+    /** @param  array<string, mixed>  $details */
+    private function tunnel(Domain $domain, string $hostname, string $provider = Tunnel::PROVIDER_PANELALPHA, array $details = []): Tunnel
     {
         return Tunnel::create([
             'domain_id' => $domain->id,
             'user_id' => $domain->user_id,
             'provider' => $provider,
             'hostname' => $hostname,
+            'details' => $details,
         ]);
     }
 

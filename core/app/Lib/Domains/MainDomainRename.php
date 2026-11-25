@@ -4,6 +4,7 @@ namespace App\Lib\Domains;
 
 use App\Exceptions\ProblemException;
 use App\Integrations\Tunnels\PanelAlphaConnect;
+use App\Integrations\Tunnels\TunnelManager;
 use App\Lib\Project\PublicRouting\HostDomain;
 use App\Lib\Ssl\KeptCertificate;
 use App\Models\Domain;
@@ -90,6 +91,7 @@ final class MainDomainRename
     private static function moveDomain(User $user, Domain $domain, Domain $newDomain, array $routing, string $oldFqdn, string $newFqdn): void
     {
         $oldNameTunnels = self::oldNameTunnels($domain, $oldFqdn);
+        $expiredTunnels = self::expiredTunnels($domain, $oldFqdn);
         $newVhost = self::projectVhost($newDomain);
         try {
             self::retargetRouting($user, $oldFqdn, $newFqdn);
@@ -109,6 +111,7 @@ final class MainDomainRename
             throw $e;
         }
         self::releaseTunnels($oldNameTunnels);
+        self::expireTunnels($user, $expiredTunnels);
     }
 
     private static function projectVhost(Domain $domain): ProjectDomain
@@ -324,10 +327,26 @@ final class MainDomainRename
         return array_values(array_filter(self::tunnelsOf($domain), static fn (Tunnel $tunnel): bool => self::isOldName($tunnel, $oldFqdn)));
     }
 
-    /** @return list<Tunnel> */
+    /**
+     * The tunnels that still forward to the domain: one past its lifetime forwards nothing and is not listed either.
+     *
+     * @return list<Tunnel>
+     */
     private static function forwardingTunnels(?Domain $domain, string $oldFqdn): array
     {
-        return array_values(array_filter(self::tunnelsOf($domain), static fn (Tunnel $tunnel): bool => ! self::isOldName($tunnel, $oldFqdn)));
+        return array_values(array_filter(
+            self::tunnelsOf($domain),
+            static fn (Tunnel $tunnel): bool => ! self::isOldName($tunnel, $oldFqdn) && ! $tunnel->isExpired(),
+        ));
+    }
+
+    /** @return list<Tunnel> */
+    private static function expiredTunnels(?Domain $domain, string $oldFqdn): array
+    {
+        return array_values(array_filter(
+            self::tunnelsOf($domain),
+            static fn (Tunnel $tunnel): bool => ! self::isOldName($tunnel, $oldFqdn) && $tunnel->isExpired(),
+        ));
     }
 
     /** @return list<Tunnel> */
@@ -352,6 +371,24 @@ final class MainDomainRename
         foreach ($tunnels as $tunnel) {
             self::deleteSiteIgnoringFailure($tunnel);
             $tunnel->delete();
+        }
+    }
+
+    /**
+     * Removed as the expiry job would have removed them, before it got to them; the rename has gone through, so a
+     * provider that refuses is logged and the row goes anyway.
+     *
+     * @param  list<Tunnel>  $tunnels
+     */
+    private static function expireTunnels(User $user, array $tunnels): void
+    {
+        foreach ($tunnels as $tunnel) {
+            try {
+                TunnelManager::removeTunnel($user, $tunnel);
+            } catch (\Throwable $e) {
+                Log::warning("Could not remove the expired tunnel {$tunnel->hostname} after a rename: ".$e->getMessage());
+                $tunnel->delete();
+            }
         }
     }
 
