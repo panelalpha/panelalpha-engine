@@ -12,6 +12,9 @@ use App\Lib\Deploy\Platform\Runtime\StaticBuildOutput;
  */
 final class BuildOutput
 {
+    /** Pages a site serves for every route or for none: its own front page and its fallbacks. */
+    private const NOT_ROUTES = ['index.html', '200.html', '404.html'];
+
     /**
      * @param  array<string, mixed>  $decision  the decision the build ran from
      * @param  ?\Closure(): list<string>  $nitroOutputs  the `.output` folders below the root holding a Nitro server
@@ -64,6 +67,23 @@ final class BuildOutput
         return StaticBuildOutput::writtenSince($this->appDir(), $this->startedAt);
     }
 
+    /** Whether the build wrote a page under $dir besides its index.html: a page per route, not one page that routes. */
+    public function wrotePagesBesideIndex(string $dir): bool
+    {
+        $root = $this->path($dir);
+        if (! is_dir($root) || is_link($root)) {
+            return false;
+        }
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS));
+        foreach ($files as $file) {
+            if (self::isRoutePage($file, $root) && StaticBuildOutput::fileWrittenSince($file->getPathname(), $this->startedAt)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * {@see $nitroOutputs}, relative to the application's directory.
      *
@@ -112,6 +132,12 @@ final class BuildOutput
         $dir = trim($dir, '/');
 
         return $dir === '' || $dir === '.' ? $path : $dir.'/'.$path;
+    }
+
+    private static function isRoutePage(\SplFileInfo $file, string $root): bool
+    {
+        return $file->isFile() && ! $file->isLink() && $file->getExtension() === 'html'
+            && ! in_array(substr($file->getPathname(), strlen($root) + 1), self::NOT_ROUTES, true);
     }
 
     private function path(string $relative): string

@@ -104,6 +104,8 @@ Running node build/index.js: the build wrote build/index.js, a Node server
 
 Before the build, the engine reads the project's config to guess: `output: "export"` in `next.config` for every build, or a `build` script that runs `next export`; the adapter `svelte.config` imports; Astro's adapter and `output`; `ssr: false` in `react-router.config`; a `build` script that runs `nuxt generate`. Inspecting a repository shows that guess, with `serving: predicted`. The guess picks the build command, so a static site's `astro check` or `svelte-check` before the build is left out. A guess the build proves wrong costs nothing: what the build wrote is served, with no second build. Either way the site keeps the same port.
 
+Files are served as a site of pages, where a wrong URL is a 404, when the build wrote a page per route: a Next.js export, an Astro site, and a prerendered SvelteKit site without a `200.html` fallback. Otherwise every path that is no file answers with `index.html`, as a single-page app needs.
+
 Any other app that builds into files is served from the one folder its build wrote an `index.html` into, the expected one first. A build that wrote pages into several folders fails and names them.
 
 ### If package.json is almost empty

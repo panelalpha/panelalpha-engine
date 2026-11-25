@@ -36,6 +36,35 @@ class SvelteKitServeTest extends TestCase
         $this->assertSame(['nginx', 'build', ServePlan::SITE_SPA], [$plan->runtime, $plan->root, $plan->site]);
     }
 
+    public function test_prerendered_routes_are_served_as_pages_of_their_own(): void
+    {
+        $this->built('build/index.html');
+        $this->built('build/about.html');
+        $this->built('build/blog/first-post.html');
+
+        $plan = $this->resolve(self::STATIC);
+
+        $this->assertSame(ServePlan::SITE_PAGES, $plan->site);
+        $this->assertSame('Serving build/ as a static site: the build wrote build/index.html and a page per route', $plan->describe(self::STATIC));
+    }
+
+    public function test_prerendered_routes_beside_a_200_fallback_route_in_the_browser(): void
+    {
+        $this->built('build/index.html');
+        $this->built('build/about.html');
+        $this->built('build/200.html');
+
+        $this->assertSame(ServePlan::SITE_SPA, $this->resolve(self::STATIC)->site);
+    }
+
+    public function test_a_page_an_earlier_build_left_is_no_route_of_this_one(): void
+    {
+        $this->built('build/index.html');
+        $this->put('build/about.html');
+
+        $this->assertSame(ServePlan::SITE_SPA, $this->resolve(self::STATIC)->site);
+    }
+
     public function test_adapter_statics_pages_option_is_read(): void
     {
         $this->put('svelte.config.js', "import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter({ pages: 'site' }) } };\n");

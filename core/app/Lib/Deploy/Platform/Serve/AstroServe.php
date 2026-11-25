@@ -38,7 +38,7 @@ final class AstroServe extends FrameworkServe
         }
         $site = self::firstWrittenSite($build, $pages, $outDir, $outDir.self::CLIENT);
 
-        return $site === null ? null : ServePlan::staticSite($build->inCheckout($site), "the build wrote {$site}/index.html");
+        return $site === null ? null : ServePlan::staticSite($build->inCheckout($site), "the build wrote {$site}/index.html", ServePlan::SITE_PAGES);
     }
 
     /** The project's own start, unless it is Astro's dev server or preview, which serve no build. */

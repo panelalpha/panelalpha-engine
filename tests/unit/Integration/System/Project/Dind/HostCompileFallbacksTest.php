@@ -259,7 +259,7 @@ class HostCompileFallbacksTest extends TestCase
 
         $this->compile(['onBuild' => fn (): mixed => $this->write('dist/index.html', '<!doctype html>')]);
 
-        $this->assertContains('Serving dist/ as a single-page app: the build wrote dist/index.html', $this->lines());
+        $this->assertContains('Serving dist/ as a static site: the build wrote dist/index.html', $this->lines());
         $this->assertContains('Static assets compiled', $this->lines());
     }
 

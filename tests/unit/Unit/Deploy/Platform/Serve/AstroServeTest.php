@@ -33,7 +33,7 @@ class AstroServeTest extends TestCase
 
         $plan = $this->resolve(self::SERVER);
 
-        $this->assertSame(['nginx', 'dist'], [$plan->runtime, $plan->root]);
+        $this->assertSame(['nginx', 'dist', ServePlan::SITE_PAGES], [$plan->runtime, $plan->root, $plan->site]);
     }
 
     public function test_an_adapters_pages_are_served_from_its_client_half(): void
