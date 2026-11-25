@@ -32,6 +32,22 @@ final class PortMapping
     }
 
     /**
+     * Whether the entry carries TCP, as one without a protocol does; `4000/udp` or `protocol: udp` never serves HTTP.
+     *
+     * @param  mixed  $mapping  one entry as Compose wrote it
+     */
+    public static function isTcp($mapping): bool
+    {
+        $protocol = match (true) {
+            is_array($mapping) => $mapping['protocol'] ?? null,
+            is_string($mapping) && str_contains($mapping, '/') => substr($mapping, strrpos($mapping, '/') + 1),
+            default => null,
+        };
+
+        return ! is_string($protocol) || in_array(strtolower(trim($protocol)), ['', 'tcp'], true);
+    }
+
+    /**
      * `{target: 25000, published: "25000", host_ip: 127.0.0.1}`. Without
      * `published` it reads like a bare `25000`.
      *

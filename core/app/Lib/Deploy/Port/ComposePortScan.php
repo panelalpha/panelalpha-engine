@@ -324,7 +324,7 @@ final class ComposePortScan
         $scan = ['ranks' => [], 'healthy' => [], 'ports' => [], 'exposed' => [], 'refused' => [], 'guessed' => []];
         foreach (['ports', 'expose'] as $key) {
             foreach (self::entries($service[$key] ?? null) as $entry) {
-                $mapping = PortMapping::parse($entry);
+                $mapping = PortMapping::isTcp($entry) ? PortMapping::parse($entry) : null;
                 if ($mapping === null) {
                     continue;
                 }
