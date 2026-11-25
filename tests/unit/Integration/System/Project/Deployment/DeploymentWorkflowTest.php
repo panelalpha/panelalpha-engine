@@ -12,6 +12,7 @@ use App\Models\User as ModelsUser;
 use App\System\Project\Deployment\DeployableDindProject;
 use App\System\Project\Deployment\DeployMechanics;
 use App\System\Project\Deployment\DeploymentWorkflow;
+use App\System\Project\Dind\HostBuildFailedException;
 use App\System\Project\Deployment\FailureRetention;
 use App\System\Project\Deployment\RetainProject;
 use App\System\Project\Dind\AppHealth;
@@ -117,6 +118,78 @@ class DeploymentWorkflowTest extends TestCase
 
         $this->assertSame('failed', $model->getDetails()['deployment_status'] ?? null);
         $this->assertFalse($mechanics->deletedProject);
+    }
+
+    /** A dependency that does not build is a failed build, not an app that did not start. */
+    public function test_a_failed_image_build_is_reported_as_a_failed_build(): void
+    {
+        $model = $this->dindModel(['deploy_strategy' => 'python']);
+        $domain = new DomainModel();
+        $domain->domain = 'alice.example.test';
+        $mechanics = new RecordingDeployMechanics($model, $domain);
+        $mechanics->startResult = ['exit_code' => 1, 'stdout' => '', 'stderr' => "  error: subprocess-exited-with-error\n"
+            . "  × Building wheel for rrdtool-bindings (pyproject.toml) did not run successfully.\n"
+            . "failed to solve: process \"/bin/sh -c pip install -r requirements.txt\" did not complete successfully: exit code: 1"];
+
+        try {
+            (new DeploymentWorkflow(new StubDindProject($model), $mechanics))->run();
+            $this->fail('Expected ProblemException');
+        } catch (ProblemException $e) {
+            $this->assertStringStartsWith(DeploymentWorkflow::BUILD_FAILED, $e->getMessage());
+        }
+
+        $this->assertStringStartsWith(DeploymentWorkflow::BUILD_FAILED, (string) ($model->getDetails()['error'] ?? ''));
+    }
+
+    /** The engine's own compile on the host is the build too. */
+    public function test_a_failed_host_build_is_reported_as_a_failed_build(): void
+    {
+        $model = $this->dindModel(['deploy_strategy' => 'vite']);
+        $domain = new DomainModel();
+        $domain->domain = 'alice.example.test';
+        $mechanics = new RecordingDeployMechanics($model, $domain);
+        $mechanics->startException = new HostBuildFailedException("npm error code 1\nnpm error path /app");
+
+        try {
+            (new DeploymentWorkflow(new StubDindProject($model), $mechanics))->run();
+            $this->fail('Expected ProblemException');
+        } catch (ProblemException $e) {
+            $this->assertStringStartsWith(DeploymentWorkflow::BUILD_FAILED, $e->getMessage());
+        }
+    }
+
+    /** A rebuild whose image did not build says so as the first deploy does. */
+    public function test_a_rebuild_whose_image_did_not_build_is_reported_as_a_failed_build(): void
+    {
+        $model = $this->dindModel(['deploy_strategy' => 'dockerfile']);
+        $domain = new DomainModel();
+        $domain->domain = 'alice.example.test';
+        $mechanics = new RecordingDeployMechanics($model, $domain);
+        $mechanics->startResult = ['exit_code' => 1, 'stdout' => '', 'stderr' => 'failed to solve: process "/bin/sh -c make" did not complete successfully: exit code: 2'];
+
+        try {
+            (new DeploymentWorkflow(new StubDindProject($model), $mechanics))->rebuildFromSource($this->silentDeployLogger(), null);
+            $this->fail('Expected ProblemException');
+        } catch (ProblemException $e) {
+            $this->assertStringStartsWith(DeploymentWorkflow::BUILD_FAILED, $e->getMessage());
+        }
+    }
+
+    /** An app that built and then exited did not start. */
+    public function test_an_app_that_built_and_exited_did_not_start(): void
+    {
+        $model = $this->dindModel(['deploy_strategy' => 'express']);
+        $domain = new DomainModel();
+        $domain->domain = 'alice.example.test';
+        $mechanics = new RecordingDeployMechanics($model, $domain);
+        $mechanics->startResult = ['exit_code' => 1, 'stdout' => '', 'stderr' => 'container project-app-1 exited (1)'];
+
+        try {
+            (new DeploymentWorkflow(new StubDindProject($model), $mechanics))->run();
+            $this->fail('Expected ProblemException');
+        } catch (ProblemException $e) {
+            $this->assertStringStartsWith(DeploymentWorkflow::START_FAILED, $e->getMessage());
+        }
     }
 
     public function test_run_stops_after_prepare_when_dind_waits_for_files(): void
@@ -1096,6 +1169,8 @@ final class RecordingDeployMechanics implements DeployMechanics
     /** @var array{exit_code: int, stdout: string, stderr: string} */
     public array $startResult = ['exit_code' => 0, 'stdout' => '', 'stderr' => ''];
 
+    public ?\Throwable $startException = null;
+
     /** @var list<bool> whether each sync for a checkout rebuild reused the running account */
     public array $checkoutSyncs = [];
 
@@ -1235,6 +1310,9 @@ final class RecordingDeployMechanics implements DeployMechanics
     public function startApplication(): array
     {
         $this->startedApplication = true;
+        if ($this->startException !== null) {
+            throw $this->startException;
+        }
 
         return $this->startResult;
     }

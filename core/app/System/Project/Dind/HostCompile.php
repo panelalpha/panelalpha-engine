@@ -1559,7 +1559,7 @@ class HostCompile
     /**
      * Why a host build container failed; an OOM kill is named outright, since it may leave no text of its own.
      */
-    private function hostBuildFailure(Process $process, string $fallback): \Exception
+    private function hostBuildFailure(Process $process, string $fallback): HostBuildFailedException
     {
         $message = FailureOutput::fromStreams($process->getErrorOutput(), $process->getOutput());
         if ($process->getExitCode() === 137 || str_contains($process->getErrorOutput(), DindHostBuilder::OOM_REPORT)) {
@@ -1569,7 +1569,7 @@ class HostCompile
                 .($message === '' ? '' : "\n".$message);
         }
 
-        return new \Exception($message !== '' ? $message : $fallback);
+        return new HostBuildFailedException($message !== '' ? $message : $fallback);
     }
 
     /**

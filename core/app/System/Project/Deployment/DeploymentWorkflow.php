@@ -18,6 +18,7 @@ use App\Models\User as ModelsUser;
 use App\System\Project\Dind\AppLauncher;
 use App\System\Project\Dind as DindRuntime;
 use App\System\Project\Dind\Generation\ZeroDowntimeRedeploy;
+use App\System\Project\Dind\HostBuildFailedException;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -26,6 +27,12 @@ use Illuminate\Support\Facades\Log;
  */
 final class DeploymentWorkflow
 {
+    /** How a deploy whose app was built but did not start is reported. */
+    public const START_FAILED = 'Failed to start app: ';
+
+    /** How a deploy whose build (an image build, or the engine's install or compile on the host) failed is reported. */
+    public const BUILD_FAILED = 'Failed to build app: ';
+
     public function __construct(
         private ?DeployableDindProject $project = null,
         private ?DeployMechanics $mechanics = null,
@@ -165,7 +172,7 @@ final class DeploymentWorkflow
             throw ProblemException::deploy('deploy_cancelled', $e->getMessage(), $stage);
         } catch (\Exception $e) {
             $failureOutputs[] = $e->getMessage();
-            $failures[] = $this->startFailureMessage($e->getMessage(), $deployLogger);
+            $failures[] = $this->startFailureMessage($e->getMessage(), $deployLogger, $e instanceof HostBuildFailedException);
         }
     }
 
@@ -523,7 +530,7 @@ final class DeploymentWorkflow
             if ($hint !== null) {
                 $deployLogger?->info($hint);
             }
-            $full = self::startFailure($message).($hint !== null ? " | {$hint}" : '');
+            $full = self::startFailure($message, DeployFailureExplainer::imageBuildFailed($raw)).($hint !== null ? " | {$hint}" : '');
             $region = trim(FailureOutput::select($raw));
             $match = ($region !== '' ? DeployFailureExplainer::match($region) : null) ?? DeployFailureExplainer::match($raw);
             $failure = DeployFailureExplainer::failure($raw, $match, DeployFailureExplainer::APP_DID_NOT_START, $full);
@@ -583,17 +590,21 @@ final class DeploymentWorkflow
      * A build writes a layer banner per step and megabytes of log, and the explainer matches anywhere in it: narrow to
      * the failing region first, or the sentence names the banner printed before anything broke.
      */
-    private function startFailureMessage(string $output, ?DeployLogger $logger = null): string
+    private function startFailureMessage(string $output, ?DeployLogger $logger = null, bool $hostBuildFailed = false): string
     {
         $logger?->recordFailureOutput($output);
 
-        return self::startFailure($this->failureSentence($output));
+        return self::startFailure($this->failureSentence($output), $hostBuildFailed || DeployFailureExplainer::imageBuildFailed($output));
     }
 
-    /** A new version the switch refused for an empty page did start: only the sentence is said. */
-    private static function startFailure(string $sentence): string
+    /** A new version the switch refused for an empty page did start: only the sentence is said. One never built says so. */
+    private static function startFailure(string $sentence, bool $buildFailed = false): string
     {
-        return str_starts_with($sentence, DeployFailureExplainer::EMPTY_NEW_VERSION) ? $sentence : "Failed to start app: {$sentence}";
+        if (str_starts_with($sentence, DeployFailureExplainer::EMPTY_NEW_VERSION)) {
+            return $sentence;
+        }
+
+        return ($buildFailed ? self::BUILD_FAILED : self::START_FAILED).$sentence;
     }
 
     /**

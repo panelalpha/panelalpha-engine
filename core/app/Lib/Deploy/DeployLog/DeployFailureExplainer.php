@@ -1392,7 +1392,7 @@ class DeployFailureExplainer
     }
 
     /** A failed image build never got as far as starting a container. */
-    private static function imageBuildFailed(string $output): bool
+    public static function imageBuildFailed(string $output): bool
     {
         return preg_match('/^failed to solve:|did not complete successfully: exit code/im', $output) === 1;
     }

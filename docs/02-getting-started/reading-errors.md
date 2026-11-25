@@ -104,7 +104,8 @@ pae project:dind:recover --project=<name> --recreate
 | The message | What to do |
 |---|---|
 | A build step failed (exit code N) | The engine did not recognise this one. Read the log around that point. The failing command is right there. Then ask your assistant. |
-| Failed to start app: … | The rest of the sentence is one of the causes above. |
+| Failed to build app: … | The build failed: an install or a compile step, before anything ran. The rest of the sentence is one of the causes above. |
+| Failed to start app: … | The app was built but did not start. The rest of the sentence is one of the causes above. |
 
 ## The site is up but the page is wrong
 
