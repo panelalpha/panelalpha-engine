@@ -1343,6 +1343,23 @@ class DeployFailureExplainer
                         .'recipe that installs with `poetry install --no-root`.',
             ],
 
+            'python-build-backend-unavailable' => [
+                '/BackendUnavailable: Cannot import [\'"]([^\'"\n]+)[\'"]/',
+                static fn (array $m): string => 'The project\'s pinned Python dependencies could not be built: pip had to build '
+                        ."one from source and could not import the build backend (`{$m[1]}`) it declares on this Python. "
+                        .'A package released before this Python version usually pins a build tool too old for it (numpy '
+                        .'1.22 to 1.24 pins setuptools 59.2, which cannot run on Python 3.12). Upgrade that pin to a release '
+                        .'with wheels for this Python, or name an older Python in `.python-version`.',
+            ],
+
+            'python-dependency-resolution-exhausted' => [
+                '/\bResolutionTooDeep\b/',
+                static fn (): string => 'pip gave up resolving the project\'s Python dependencies: the versions it asks for '
+                        .'cannot all be installed together, or so many of them are open-ended (`>=` with no upper bound) '
+                        .'that the resolver kept backtracking. Pin the versions that must agree (a lock file, or `pip freeze` '
+                        .'of an environment that works) and drop the ones the app does not need.',
+            ],
+
             'dockerfile-no-from' => [
                 '/no build stage|the Dockerfile cannot be empty|file with no instructions'
                     .'|dockerfile contains no stages to build/i',

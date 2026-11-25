@@ -89,6 +89,8 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'missing-package-at-runtime',
             'dependency-not-found',
             'python-non-package-poetry',
+            'python-build-backend-unavailable',
+            'python-dependency-resolution-exhausted',
             'dockerfile-no-from',
             'install-error-line',
             'repo-read-interrupted',
