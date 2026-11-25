@@ -464,6 +464,36 @@ class HostCompileFallbacksTest extends TestCase
         $this->assertSame('/var/cache/pa-js/bundle', json_decode($system->builds[0][4], true)['BUNDLE_PATH'] ?? null);
     }
 
+    /** jekyll/jekyll: the gem at the root, its site in docs/, which is where it is built and what is handed to the account. */
+    public function test_a_librarys_jekyll_site_is_built_in_its_own_folder(): void
+    {
+        $this->write('jekyll.gemspec', "Gem::Specification.new\n");
+        $this->write('Gemfile', "source 'https://rubygems.org'\ngemspec\n");
+        $this->write('lib/jekyll.rb', "module Jekyll; end\n");
+        $this->write('docs/_config.yml', "title: Jekyll\n");
+        $this->write('docs/_layouts/default.html', '{{ content }}');
+
+        $system = $this->compile(['onBuild' => fn (): mixed => $this->write('docs/_site/index.html', '<!doctype html>')]);
+
+        $this->assertSame(['site-build', 'ruby:3.3-bookworm'], [$system->builds[0][0], $system->builds[0][2]]);
+        $this->assertSame('docs', $system->builds[0][5]);
+        $this->assertStringStartsWith('gem install github-pages --no-document && ', $system->builds[0][3]);
+        $this->assertContains(Privileged::files()->changeOwnerRecursively('1001:1001', $this->home.'/project/docs/_site'), $system->execs);
+    }
+
+    /** vitejs/vite: a workspace of packages whose VitePress site in docs/ installs and builds there. */
+    public function test_a_librarys_node_built_site_is_installed_and_built_in_its_own_folder(): void
+    {
+        $this->write('package.json', '{"name":"monorepo","private":true,"workspaces":["packages/*"]}');
+        $this->write('docs/package.json', '{"name":"docs","private":true,"devDependencies":{"vitepress":"^1.6.0"}}');
+        $this->write('docs/.vitepress/config.ts', "export default {};\n");
+
+        $system = $this->compile(['onBuild' => fn (): mixed => $this->write('docs/.vitepress/dist/index.html', '<!doctype html>')]);
+
+        $this->assertSame(['node-build', 'npx vitepress build', 'docs'], [$system->builds[0][0], $system->builds[0][4], $system->builds[0][8]]);
+        $this->assertContains(Privileged::files()->changeOwnerRecursively('1001:1001', $this->home.'/project/docs/.vitepress/dist'), $system->execs);
+    }
+
     private function astroProject(string $config): void
     {
         $this->write('package.json', '{"name":"site","private":true,"scripts":{"build":"astro build"},"dependencies":{"astro":"^5.0.0"}}');

@@ -49,6 +49,12 @@ An `mkdocs.yml` is built when it is the site of the repository: a repository of 
 - the project itself, when the site uses `mkdocstrings` or the project is its own theme or plugin,
 - with none of those, MkDocs and what `mkdocs get-deps` reads from your `mkdocs.yml`.
 
+#### The documentation site of a library
+
+A repository whose top is a library, with nothing there to run, is deployed as its documentation site: a gem (a `*.gemspec` and `lib/`, with no `config.ru` and no Rails), a published npm package that starts no server, a workspace of packages whose top runs nothing, or a Python package that serves nothing. The engine looks in `docs/`, `website/`, `site/`, `documentation/` and `www/` for a site one of the generators above builds, and deploys that folder, as though it were the top of the repository. The deploy log names the folder.
+
+When more than one of those folders holds a site, none is chosen: the repository deploys as it would without them, and the log and the inspection name the sites. A repository with its own Dockerfile or Compose file keeps it.
+
 ## WordPress and ready-made apps
 
 WordPress, Matomo, phpBB, Magento, Passbolt, OpenCart, osTicket, Flarum, SuiteCRM, Chamilo, MantisBT, Easy!Appointments, Roundcube, Adminer and phpMyAdmin are recognised as PHP apps and started for you.

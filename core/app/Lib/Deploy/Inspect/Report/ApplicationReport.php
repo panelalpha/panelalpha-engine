@@ -2,10 +2,12 @@
 
 namespace App\Lib\Deploy\Inspect\Report;
 
+use App\Lib\Deploy\Compose\AppRoot;
 use App\Lib\Deploy\Detect\DeployabilityCheck;
 use App\Lib\Deploy\Detect\DeployRefusal;
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Platform\DeployPlan;
+use App\Lib\Deploy\Platform\LibraryDocsSite;
 use App\Lib\Deploy\Platform\ManifestException;
 use App\Lib\Deploy\Platform\PlatformCandidates;
 use App\Lib\Deploy\Platform\PlatformStage;
@@ -68,8 +70,9 @@ final class ApplicationReport
     }
 
     /**
-     * `build_args` picks a Dockerfile's variant, `database` is for an app that blocks without one, and `candidates` are
-     * the recipes that could deploy it, best first. `deployable` follows `verdict`, so a placeholder-only deploy is not.
+     * `build_args` picks a Dockerfile's variant, `database` is for an app that blocks without one, `candidates` are the
+     * recipes that could deploy it, best first, and `app_root` the subtree deployed as the app. `deployable` follows
+     * `verdict`, so a placeholder-only deploy is not.
      *
      * @return array<string, mixed>
      */
@@ -87,6 +90,7 @@ final class ApplicationReport
             'image' => $this->declared('image'),
             'package_manager' => $this->packageManager(),
             'output_directory' => $this->decision['output_directory'] ?? null,
+            'app_root' => AppRoot::relative($this->decision) ?: null,
             'dockerfile' => $this->decision['dockerfile'] ?? null,
             'build_args' => $this->buildArgs(),
             'database' => $this->declared('database'),
@@ -94,6 +98,7 @@ final class ApplicationReport
             'static_index' => $this->decision['static_index'] ?? null,
             'app_config' => $this->appConfigOrigin,
             'candidates' => $this->candidates(),
+            'docs_sites' => $this->docsSites(),
             'verdict' => $verdict->verdict,
             'deployable' => $verdict->deployable(),
             'issue' => $verdict->issue?->toArray(),
@@ -142,6 +147,18 @@ final class ApplicationReport
         } catch (ManifestException) {
             return [];
         }
+    }
+
+    /**
+     * A library repository's documentation sites, the one deployed being the `app_root`; several are listed and none chosen.
+     *
+     * @return list<array<string, string>>
+     */
+    private function docsSites(): array
+    {
+        $sites = $this->decision[LibraryDocsSite::SITES] ?? null;
+
+        return is_array($sites) ? array_values(array_filter($sites, 'is_array')) : [];
     }
 
     /**

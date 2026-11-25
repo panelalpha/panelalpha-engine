@@ -4,6 +4,7 @@ namespace App\Lib\Deploy\Inspect\Report;
 
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Platform\DeployPlan;
+use App\Lib\Deploy\Platform\LibraryDocsSite;
 use App\Lib\Deploy\Platform\ManifestException;
 use App\Lib\Deploy\Platform\PlatformCommand;
 use App\Lib\Deploy\Platform\PlatformManifest;
@@ -121,7 +122,13 @@ final class StageSchedule
      */
     private function commandsFor($manifest, string $stage): array
     {
-        return StageResolver::commandsFor($stage, $manifest, $this->appConfig, $this->plan, $this->context);
+        return StageResolver::commandsFor(
+            $stage,
+            $manifest,
+            $this->appConfig,
+            $this->plan,
+            LibraryDocsSite::contextFor($this->context, $this->decision)
+        );
     }
 
     /**

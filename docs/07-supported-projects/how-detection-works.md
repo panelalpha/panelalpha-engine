@@ -45,6 +45,8 @@ It tries the most specific match first.
 2. A Docker Compose file in a `docker`, `.docker`, `deploy`, `deployment`, `docker-compose` or `compose` folder, if nothing else matched. It is run from the top of the repository, with its paths adjusted to match.
 3. Unknown, if nothing matched. The deploy shows the "Project not configured" page, with HTTP status 404 on every address.
 
+When the top of the repository is a library with nothing to run, its documentation site in `docs/`, `website/`, `site/`, `documentation/` or `www/` is deployed instead of the match: [The documentation site of a library](project-types.md#the-documentation-site-of-a-library).
+
 A general build (Railpack) is never picked by itself. Ask for it, for example `Deploy https://github.com/org/app as railpack`. The project keeps that choice: a rebuild, a pull, a revert, a branch change, a deployed archive and a push webhook that name no recipe build with Railpack again. To move off it, name another recipe on a deploy; that one is kept instead. Inspect still lists Railpack as a candidate when the repository has a language file, and says "the recipe railpack may build it".
 
 Some stacks that Railpack would have built, such as Deno and Elixir, are therefore unknown unless you ask for the general build.

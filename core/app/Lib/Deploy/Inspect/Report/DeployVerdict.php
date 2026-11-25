@@ -2,6 +2,7 @@
 
 namespace App\Lib\Deploy\Inspect\Report;
 
+use App\Lib\Deploy\Platform\LibraryDocsSite;
 use App\Lib\Deploy\Platform\PlatformCandidates;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Runtime\DotnetRuntime;
@@ -64,7 +65,7 @@ final class DeployVerdict
 
         return match (true) {
             $issue !== null => new self(self::NOT_DEPLOYABLE, $issue),
-            $strategy === Strategies::FALLBACK => new self(self::PLACEHOLDER, new Finding(self::CODE_UNRECOGNISED, self::unrecognised($context))),
+            $strategy === Strategies::FALLBACK => new self(self::PLACEHOLDER, new Finding(self::CODE_UNRECOGNISED, self::unrecognised($context, $decision))),
             $strategy !== Strategies::RAILPACK || ! self::packageWithoutStartScript($context) => new self(self::DEPLOYABLE),
             self::railpackStartsNothing($context) => new self(self::PLACEHOLDER, new Finding(self::CODE_NOTHING_TO_START, self::NOTHING_TO_START)),
             default => new self(self::NO_START_COMMAND),
@@ -76,13 +77,16 @@ final class DeployVerdict
         return $this->issue === null;
     }
 
-    private static function unrecognised(ProjectContext $context): string
+    /** @param  array<string, mixed>  $decision */
+    private static function unrecognised(ProjectContext $context, array $decision): string
     {
+        $docsSites = LibraryDocsSite::explain($decision);
+
         return match (true) {
             PlatformCandidates::onlyDotnetServingNothing($context) => self::UNRECOGNISED.self::dotnetServingNothing($context),
             RuntimeRegistry::anyRecognises($context) => self::UNRECOGNISED.self::RAILPACK_MAY_BUILD,
             default => self::UNRECOGNISED,
-        };
+        }.($docsSites === null ? '' : ' '.$docsSites.'.');
     }
 
     /** dotnet/maui passes over its sample servers for their framework, which is not "none serves HTTP". */

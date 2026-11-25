@@ -10,7 +10,8 @@ use App\Lib\Deploy\Platform\Probes\ProbeRegistry;
 
 /**
  * Which manifest claims this project: the source recipe or app config written for this repository if there is one, otherwise
- * the first manifest whose `detect` block matches, in descending `priority` order.
+ * the first manifest whose `detect` block matches, in descending `priority` order, or a library's documentation site
+ * in its place ({@see LibraryDocsSite}).
  */
 final class PlatformSelector
 {
@@ -47,7 +48,8 @@ final class PlatformSelector
             return self::pinned($context, $directory, trim($recipe));
         }
 
-        return self::fromSource($context) ?? self::fromWalk($context, $directory);
+        return self::fromSource($context)
+            ?? LibraryDocsSite::resolve($context, self::walk($context, $directory), $directory);
     }
 
     /**
@@ -142,7 +144,7 @@ final class PlatformSelector
      *
      * @return array{manifest: PlatformManifest, decision: array<string, mixed>}|null
      */
-    private static function fromWalk(ProjectContext $context, ?string $directory): ?array
+    public static function walk(ProjectContext $context, ?string $directory = null): ?array
     {
         $matcher = new PlatformMatcher(ProbeRegistry::all());
 

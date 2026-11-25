@@ -13,6 +13,7 @@ use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Platform\AppConfig\AppConfigStack;
 use App\Lib\Deploy\Platform\DeployPlanContext;
 use App\Lib\Deploy\Platform\HostScript;
+use App\Lib\Deploy\Platform\LibraryDocsSite;
 use App\Lib\Deploy\Platform\PlatformCandidates;
 use App\Lib\Deploy\Platform\PlatformStage;
 use App\Lib\Deploy\Platform\ProjectContext;
@@ -218,6 +219,10 @@ class PrepareFromSource
         $origin = $decision['source_recipe_origin'] ?? null;
         if (is_string($sourceRecipe) && is_string($origin)) {
             $logger?->info("Recipe named by {$sourceRecipe} ({$origin})");
+        }
+        $docsSites = LibraryDocsSite::explain($decision);
+        if ($docsSites !== null) {
+            $logger?->info($docsSites);
         }
         $logger?->info("Detected project type: {$decision['label']}");
         $logger?->info("Using strategy: {$decision['strategy']}");

@@ -6,6 +6,7 @@ use App\Lib\Deploy\Detect\DetectionResult;
 use App\Lib\Deploy\Platform\AppConfig\AppConfigLocator;
 use App\Lib\Deploy\Platform\AppConfig\AppConfigStack;
 use App\Lib\Deploy\Platform\AppConfig\LocalAppConfigSource;
+use App\Lib\Deploy\Platform\LibraryDocsSite;
 use App\Lib\Deploy\Platform\ManifestException;
 use App\Lib\Deploy\Platform\PlatformSelector;
 use App\Lib\Deploy\Platform\PlatformValues;
@@ -56,7 +57,7 @@ class DetectProjectStrategy
             return DetectionResult::of(Strategies::RAILPACK, 'Railpack');
         }
 
-        return self::fromPlatforms($context, $recipe) ?? self::unknown();
+        return self::fromPlatforms($context, $recipe) ?? self::unknown($context);
     }
 
     /**
@@ -83,9 +84,15 @@ class DetectProjectStrategy
         );
     }
 
-    /** @return array<string, mixed> */
-    private static function unknown(): array
+    /**
+     * A library's documentation sites, when it has several and nothing chose between them, are named on it.
+     *
+     * @return array<string, mixed>
+     */
+    private static function unknown(ProjectContext $context): array
     {
-        return DetectionResult::of(Strategies::FALLBACK, 'Unknown');
+        $sites = LibraryDocsSite::unserved($context);
+
+        return DetectionResult::of(Strategies::FALLBACK, 'Unknown', extra: $sites === [] ? [] : [LibraryDocsSite::SITES => $sites]);
     }
 }
