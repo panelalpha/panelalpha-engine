@@ -5,6 +5,7 @@ namespace Tests\Integration\Mcp;
 use App\Mcp\Tools\Api\ApiTool;
 use App\Mcp\Tools\Api\Files\FileWriteTool;
 use App\Mcp\Tools\Api\Projects\EnvVarListTool;
+use App\Mcp\Tools\Api\Projects\ProjectSourceSetTool;
 use App\Mcp\Tools\Api\Tasks\TaskLogListTool;
 use Illuminate\JsonSchema\JsonSchema;
 use Tests\TestCase;
@@ -32,6 +33,14 @@ class ToolDescriptionsMatchArgumentsTest extends TestCase
     public function test_file_write_offers_a_path_under_a_domain_docroot(): void
     {
         $this->assertStringContainsString('/example.com/public_html/index.php', $this->arguments(new FileWriteTool)['path']['description']);
+    }
+
+    public function test_project_source_set_offers_only_the_source_types_it_takes(): void
+    {
+        $source = $this->arguments(new ProjectSourceSetTool)['source'];
+
+        $this->assertStringContainsString('One of: git, archive.', $source['properties']['type']['description']);
+        $this->assertSame([], array_intersect(['from', 'copy_databases', 'title', 'admin', 'locale', 'version'], array_keys($source['properties'])));
     }
 
     /** @return array<string, array<string, mixed>> */

@@ -72,27 +72,17 @@ class ProjectSourceSetTool extends ApiTool
         return [
             'name' => $schema->string()->required(),
             'source' => $schema->object(fn ($schema): array => [
-                'type' => $schema->string()->description('none: empty project. git: clone a repository (container). archive: deploy a .zip/.tar.gz (container). project: copy another project. wordpress: a php_hosting project with a fresh WordPress. One of: none, git, archive, project, wordpress. Example: git.')->required(),
+                'type' => $schema->string()->description('git: clone a repository. archive: deploy a .zip/.tar.gz, replacing ~/project. One of: git, archive. Example: git.')->required(),
                 'url' => $schema->string()->description('git: the repository. HTTPS (github.com/owner/repo is completed to https://), or an SSH remote (git@host:owner/repo.git, ssh://git@host:port/owner/repo.git), which needs auth type deploy_key. archive: an http(s) URL of a .zip or .tar.gz the deploy downloads (format read from the file itself). Example: https://github.com/acme/shop.'),
-                'branch' => $schema->string()->description('git: branch or tag; omitted, the remote\'s default branch. Checked against the remote before anything is created. Example: main.'),
+                'branch' => $schema->string()->description('git: branch or tag; omitted, the remote\'s default branch. Checked against the remote before anything is stored. Example: main.'),
                 'auth' => $schema->object(fn ($schema): array => [
                     'type' => $schema->string()->description('One of: none, token, deploy_key. Example: token.'),
                     'token' => $schema->string()->description('type token: the token, or a vault:<key> of type git_token. Never stored in a task or log. Example: vault:Kq3xT9bLmW2vR8nYp4sZ6cHd.'),
                     'key' => $schema->string()->description('type deploy_key: the vault:<key> POST /vault/deploy-keys returned. Example: vault:Pd7mW3qZ9xL2vB8nR4tY6cHk.'),
-                ])->description('git: how the clone authenticates; omitted, anonymously. token: an HTTPS token (or a vault:<key> of type git_token). deploy_key: an SSH key from POST /vault/deploy-keys, as vault:<key>; its public half must be on the repository before the create.'),
-                'upload_id' => $schema->string()->description('archive: an id from POST /uploads. The create claims it and moves it into the project. Example: upl_01jaxk3m5v9w2c8e4r7t6y1b0n.'),
-                'path' => $schema->string()->description('archive, PUT /projects/{username}/source only: an archive already in the project home. Example: /project/app.zip.'),
-                'from' => $schema->string()->description('project: the project to copy. The copy takes its limits, settings, template and files; only `name` and `domain.name` may be given. Without `domain.name` the copy is named `clone.<source domain>` (`clone<4 digits>.` when that is taken), or gets a free panelalpha.online label when the source\'s domain is one; never `staging.<source domain>`, which a staging copy of the source takes. Example: shop.'),
-                'copy_databases' => $schema->boolean()->description('project: copy the application\'s databases too. Default true.'),
-                'title' => $schema->string()->description('wordpress: the site title, at most 255 characters. Example: My shop.'),
-                'admin' => $schema->object(fn ($schema): array => [
-                    'user' => $schema->string()->description('1-60 letters, digits, spaces or _ . @ - Example: admin.'),
-                    'email' => $schema->string()->description('Example: owner@example.com.'),
-                    'password' => $schema->string()->description('At least 8 characters. Never stored by the engine or shown in a task. Example: a long passphrase.'),
-                ])->description('wordpress: the first administrator.'),
-                'locale' => $schema->string()->description('wordpress: core language, e.g. en_US, de_DE; default en_US. Example: en_US.'),
-                'version' => $schema->string()->description('wordpress: latest (default) or a version such as 6.6.2. Example: latest.'),
-            ])->description('Where a project\'s code comes from. `type` decides which other keys apply; a key of another type is refused (`unknown_field`). none: an empty project (a container project waits for files). git: `url`, `branch`, `auth`. archive: exactly one of `upload_id`, `url` (or `path`, on PUT /projects/{username}/source only). project: `from`, `copy_databases`. wordpress: `title`, `admin`, `locale`, `version`.')->required(),
+                ])->description('git: how the clone authenticates; omitted, anonymously. token: an HTTPS token (or a vault:<key> of type git_token). deploy_key: an SSH key from POST /vault/deploy-keys, as vault:<key>; its public half must be on the repository first.'),
+                'upload_id' => $schema->string()->description('archive: an id from POST /uploads. Example: upl_01jaxk3m5v9w2c8e4r7t6y1b0n.'),
+                'path' => $schema->string()->description('archive: an archive already in the project home. Example: /project/app.zip.'),
+            ])->description('The source PUT /projects/{username}/source sets: the git and archive types of ProjectSource. `type` decides which other keys apply; a key of another type is refused (`unknown_field`). git: `url`, `branch`, `auth`. archive: exactly one of `upload_id`, `url` or `path`.')->required(),
             'build' => $schema->object(fn ($schema): array => [
                 'env_vars' => $schema->object()->description('KEY=value applied to the app\'s .env and container on every deploy, outranking what the platform generates. A value may be a vault:<key> of type env_vars. At most 200; an empty value is not stored. Example: {"APP_ENV":"production"}.'),
                 'recipe' => $schema->string()->description('Recipe id to deploy with instead of the detected one, from POST /source/inspect application.candidates. Stored on the project: a later deploy that names none, such as a plain rebuild, uses it again. Example: php.'),

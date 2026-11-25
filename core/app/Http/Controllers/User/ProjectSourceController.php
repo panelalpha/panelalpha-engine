@@ -36,7 +36,7 @@ class ProjectSourceController extends Controller
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['source'],
             properties: [
-                new OA\Property(property: 'source', ref: '#/components/schemas/ProjectSource'),
+                new OA\Property(property: 'source', ref: '#/components/schemas/ProjectSourceSet'),
                 new OA\Property(property: 'build', ref: '#/components/schemas/ProjectBuild'),
             ],
         )),

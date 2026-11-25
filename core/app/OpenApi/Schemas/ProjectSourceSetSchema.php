@@ -1,0 +1,38 @@
+<?php
+
+namespace App\OpenApi\Schemas;
+
+use OpenApi\Attributes as OA;
+
+#[OA\Schema(
+    schema: 'ProjectSourceSet',
+    description: 'The source PUT /projects/{username}/source sets: the git and archive types of ProjectSource. '
+        .'`type` decides which other keys apply; a key of another type is refused (`unknown_field`). git: `url`, '
+        .'`branch`, `auth`. archive: exactly one of `upload_id`, `url` or `path`.',
+    required: ['type'],
+    properties: [
+        new OA\Property(property: 'type', type: 'string', enum: ['git', 'archive'], example: 'git',
+            description: 'git: clone a repository. archive: deploy a .zip/.tar.gz, replacing ~/project.'),
+        new OA\Property(property: 'url', type: 'string', example: 'https://github.com/acme/shop',
+            description: 'git: the repository. HTTPS (github.com/owner/repo is completed to https://), or an SSH remote '
+                .'(git@host:owner/repo.git, ssh://git@host:port/owner/repo.git), which needs auth type deploy_key. '
+                .'archive: an http(s) URL of a .zip or .tar.gz the deploy downloads (format read from the file itself).'),
+        new OA\Property(property: 'branch', type: 'string', example: 'main', description: 'git: branch or tag; omitted, the remote\'s default branch. Checked against the remote before anything is stored.'),
+        new OA\Property(
+            property: 'auth',
+            description: 'git: how the clone authenticates; omitted, anonymously. token: an HTTPS token (or a vault:<key> of '
+                .'type git_token). deploy_key: an SSH key from POST /vault/deploy-keys, as vault:<key>; its public half must '
+                .'be on the repository first.',
+            properties: [
+                new OA\Property(property: 'type', type: 'string', enum: ['none', 'token', 'deploy_key'], example: 'token'),
+                new OA\Property(property: 'token', type: 'string', example: 'vault:Kq3xT9bLmW2vR8nYp4sZ6cHd', description: 'type token: the token, or a vault:<key> of type git_token. Never stored in a task or log.'),
+                new OA\Property(property: 'key', type: 'string', example: 'vault:Pd7mW3qZ9xL2vB8nR4tY6cHk', description: 'type deploy_key: the vault:<key> POST /vault/deploy-keys returned.'),
+            ],
+            type: 'object',
+        ),
+        new OA\Property(property: 'upload_id', type: 'string', example: 'upl_01jaxk3m5v9w2c8e4r7t6y1b0n', description: 'archive: an id from POST /uploads.'),
+        new OA\Property(property: 'path', type: 'string', example: '/project/app.zip', description: 'archive: an archive already in the project home.'),
+    ],
+    type: 'object',
+)]
+class ProjectSourceSetSchema {}
