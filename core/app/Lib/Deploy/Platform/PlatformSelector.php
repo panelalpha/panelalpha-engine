@@ -45,7 +45,7 @@ final class PlatformSelector
         ?string $recipe = null
     ): ?array {
         if (is_string($recipe) && trim($recipe) !== '') {
-            return self::pinned($context, $directory, trim($recipe));
+            return self::pinned($context, $directory, PlatformRegistry::canonicalId(trim($recipe)));
         }
 
         return self::fromSource($context)

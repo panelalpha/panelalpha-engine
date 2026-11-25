@@ -3,6 +3,7 @@
 namespace App\Lib\Deploy\Platform;
 
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
+use App\Lib\Deploy\Platform\Serve\ServePlan;
 use Symfony\Component\Yaml\Exception\ParseException;
 use Symfony\Component\Yaml\Yaml;
 
@@ -14,6 +15,16 @@ final class PlatformRegistry
 {
     /** What an app's manifest is called inside its own directory. */
     public const APP_FILENAME = 'panelalpha.yaml';
+
+    /**
+     * Recipe ids that name another recipe, the one that builds alike and decides after the build how it is served
+     * ({@see ServePlan}), as a request, an app config's `extends` or a project's stored choice may name them.
+     */
+    private const MERGED = [
+        'nextjs-export' => 'nextjs',
+        'sveltekit-static' => 'sveltekit',
+        'astro-ssr' => 'astro',
+    ];
 
     /** @var array<string, list<PlatformManifest>> */
     private static array $cache = [];
@@ -188,6 +199,7 @@ final class PlatformRegistry
      */
     public static function find(string $id, ?string $directory = null): ?PlatformManifest
     {
+        $id = self::canonicalId($id);
         foreach (self::all($directory) as $manifest) {
             if ($manifest->id === $id) {
                 return $manifest;
@@ -195,6 +207,12 @@ final class PlatformRegistry
         }
 
         return $directory === null ? SourceRecipes::findById($id) : null;
+    }
+
+    /** The recipe $id names: itself, or the one it is part of. */
+    public static function canonicalId(string $id): string
+    {
+        return self::MERGED[$id] ?? $id;
     }
 
     /**

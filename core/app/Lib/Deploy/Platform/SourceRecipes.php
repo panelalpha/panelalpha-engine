@@ -194,7 +194,7 @@ final class SourceRecipes
 
     /**
      * The recipe to inherit from: `extends` when it is set, else the recipe's own id,
-     * so a recipe sharing a shipped manifest's id extends it.
+     * so a recipe sharing a shipped manifest's id extends it; an id {@see PlatformRegistry::canonicalId()} maps is that recipe.
      *
      * @param  array<string, mixed>  $declared
      */
@@ -202,7 +202,7 @@ final class SourceRecipes
     {
         $extends = $declared[AppConfig::EXTENDS_KEY] ?? null;
 
-        return is_string($extends) && trim($extends) !== '' ? trim($extends) : (string) $declared['id'];
+        return PlatformRegistry::canonicalId(is_string($extends) && trim($extends) !== '' ? trim($extends) : (string) $declared['id']);
     }
 
     /**
