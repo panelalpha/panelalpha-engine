@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System;
 
+use App\Models\DeployHook;
 use App\Models\FtpAccount;
 use App\Models\MysqlDatabase;
 use App\Models\MysqlSsoUser;
@@ -13,6 +14,8 @@ use App\System\Services\Mysql\Databases;
 use App\System\Services\Mysql\Users;
 use App\System\Services\PureFtpd;
 use App\System\Services\Webserver;
+use Illuminate\Http\Client\Request as ClientRequest;
+use Illuminate\Support\Facades\Http;
 use Mockery;
 use Symfony\Component\Process\Process;
 use Tests\Support\FakeProcess;
@@ -33,6 +36,7 @@ class ProjectDestroyRemovesEverythingTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['app.key' => 'base64:' . base64_encode(str_repeat('k', 32))]);
         $this->bootInMemoryDatabase();
         $this->root = sys_get_temp_dir() . '/pa-destroy-' . bin2hex(random_bytes(4));
     }
@@ -72,6 +76,58 @@ class ProjectDestroyRemovesEverythingTest extends TestCase
 
         $this->assertNull(User::findByUsername('shop'));
         $this->assertSame(['rebuild domains'], $this->calls);
+    }
+
+    public function test_the_webhook_a_hook_registered_at_the_git_provider_is_deleted_there_too(): void
+    {
+        Http::fake(['api.github.com/*' => Http::response(null, 204)]);
+        $user = $this->makeUser('shop', ['template' => 'default']);
+        $user->putSiteGit('public_html', [
+            'repo_url' => 'https://github.com/octocat/Hello-World.git',
+            'branch' => 'main',
+            'token' => 'a-provider-token',
+        ]);
+        $this->registeredHook($user, 'public_html', '7');
+        $this->registeredHook($user, 'project', null);
+
+        $this->system()->project($user->refresh())->destroy();
+
+        Http::assertSentCount(1);
+        Http::assertSent(static fn (ClientRequest $request): bool => $request->method() === 'DELETE'
+            && $request->url() === 'https://api.github.com/repos/octocat/Hello-World/hooks/7');
+        $this->assertSame(0, DeployHook::query()->count());
+        $this->assertNull(User::findByUsername('shop'));
+    }
+
+    public function test_a_provider_that_refuses_the_webhook_delete_does_not_stop_the_project_delete(): void
+    {
+        Http::fake(['api.github.com/*' => Http::response(['message' => 'Forbidden'], 403)]);
+        $user = $this->makeUser('shop', ['template' => 'default']);
+        $user->putSiteGit('public_html', [
+            'repo_url' => 'https://github.com/octocat/Hello-World.git',
+            'branch' => 'main',
+            'token' => 'a-provider-token',
+        ]);
+        $this->registeredHook($user, 'public_html', '7');
+
+        $this->system()->project($user->refresh())->destroy();
+
+        $this->assertSame(0, DeployHook::query()->count());
+        $this->assertNull(User::findByUsername('shop'));
+    }
+
+    private function registeredHook(User $user, string $pathKey, ?string $providerHookId): void
+    {
+        $hook = new DeployHook([
+            'user_id' => $user->id,
+            'path_key' => $pathKey,
+            'public_id' => DeployHook::newPublicId(),
+        ]);
+        $hook->setSecret('a-shared-secret-of-some-length');
+        $hook->save();
+        if ($providerHookId !== null) {
+            $hook->rememberRegistration('github', $providerHookId);
+        }
     }
 
     private function system(): System

@@ -83,7 +83,7 @@ Rotate the push-to-deploy hook for this project. I think the secret leaked.
 
 Rotating gives a new URL and a new secret, shown this once. The old URL stops answering immediately, so update the webhook in your git host. The history of earlier pushes stays. A webhook the assistant registered for you is updated with the rotation. If your git host refuses that or cannot be reached, the hook is rotated anyway, and you get the new URL and secret to enter in the git host yourself.
 
-Deleting removes the hook and that history. It does not change the files on the server. Remove the webhook in your git host as well, or it keeps calling an address that no longer answers. Deleting the project removes its hooks too.
+Deleting removes the hook and that history. It does not change the files on the server. A webhook the assistant registered for you is deleted at your git host too. One you entered yourself, remove in your git host as well, or it keeps calling an address that no longer answers. Deleting the project removes its hooks too, and the webhooks the assistant registered for them, while the project's git token can still reach your git host.
 
 ## More requests to try
 

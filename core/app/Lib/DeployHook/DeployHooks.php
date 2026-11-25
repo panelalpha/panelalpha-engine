@@ -159,6 +159,18 @@ class DeployHooks
         return $status;
     }
 
+    /**
+     * Delete the provider webhook of every hook of a project being deleted, while its checkouts' remotes and tokens
+     * still exist: nothing could reach those webhooks afterwards, and each would fail on every push.
+     */
+    public function forgetProviderWebhooks(User $user): void
+    {
+        $hooks = DeployHook::query()->where('user_id', $user->id)->whereNotNull('provider_hook_id')->get();
+        foreach ($hooks as $hook) {
+            $this->registrar->forgetQuietly(CheckoutRemote::of($user, $hook->path_key), $hook);
+        }
+    }
+
     private function find(User $user, string $pathKey): ?DeployHook
     {
         /** @var ?DeployHook */

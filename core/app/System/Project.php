@@ -8,6 +8,7 @@ use App\Integrations\Tunnels\Cloudflare;
 use App\Integrations\Tunnels\PanelAlphaConnect;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\DeployHook\DeployHooks;
 use App\Lib\Domains\HttpsPorts;
 use App\Lib\Domains\HttpsPortsChange;
 use App\Lib\HttpAcmeChallengeStore;
@@ -302,6 +303,7 @@ class Project
         $user = $this->model;
 
         $this->deleteBackups($user);
+        $this->forgetProviderWebhooks($user);
         $this->tearDownCloudflare($user);
         PanelAlphaConnect::releaseProjectSites($user);
         $this->deleteProxyRules($user->username);
@@ -324,6 +326,16 @@ class Project
             if (BackupRecord::query()->find($backupId) !== null) {
                 throw new \RuntimeException("Backup {$backupId} storage delete failed");
             }
+        }
+    }
+
+    /** Runs while the checkouts' tokens still exist; a failure is only logged. */
+    private function forgetProviderWebhooks(ModelsUser $user): void
+    {
+        try {
+            (new DeployHooks)->forgetProviderWebhooks($user);
+        } catch (\Throwable $e) {
+            Log::warning("Provider webhook removal failed for {$user->username}: ".$e->getMessage());
         }
     }
 
