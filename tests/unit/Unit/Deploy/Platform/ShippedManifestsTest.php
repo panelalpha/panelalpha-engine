@@ -9,6 +9,7 @@ use App\Lib\Deploy\Platform\PlatformRegistry;
 use App\Lib\Deploy\Platform\PlatformStage;
 use App\Lib\Deploy\Platform\Runtime\RuntimeRegistry;
 use App\Lib\Deploy\Platform\Strategies;
+use App\Lib\Deploy\ProjectCache;
 use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
 use PHPUnit\Framework\TestCase;
 
@@ -156,6 +157,21 @@ class ShippedManifestsTest extends TestCase
                 (string) $manifest->serveCommand()?->run,
                 "Manifest {$id} does not start the engine's Nitro entry shim"
             );
+        }
+    }
+
+    /**
+     * The build user can write only the cache directories the engine creates for the project; any other name under
+     * the mount is a build that cannot write its own cache.
+     */
+    public function test_every_cache_directory_a_manifest_names_is_one_the_engine_creates(): void
+    {
+        foreach ($this->manifests() as $manifest) {
+            foreach ($manifest->env as $name => $value) {
+                if (preg_match('#^/var/cache/pa-js/([^/]+)#', (string) $value, $m) === 1) {
+                    $this->assertContains($m[1], ProjectCache::NAMES, "Manifest {$manifest->id} points {$name} at an uncreated cache");
+                }
+            }
         }
     }
 

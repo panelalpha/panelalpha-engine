@@ -9,7 +9,7 @@ from .shell import escapeshellarg
 ENGINE_UPDATE_LOGS = '/opt/panelalpha/log/engine-updates'
 ENGINE_UPDATE_PENDING = 'pending'
 WORDPRESS_VERSION_FILE = 'wp-includes/version.php'
-CACHE_NAMES = ('node_modules', 'npm', 'pnpm', 'yarn', 'bun', 'composer', 'pip', 'go', 'cargo', 'm2', 'maven', 'gradle')
+CACHE_NAMES = ('node_modules', 'npm', 'pnpm', 'yarn', 'bun', 'composer', 'pip', 'go', 'cargo', 'm2', 'maven', 'gradle', 'hugo', 'gems', 'bundle')
 COMPOSER_CACHE = 'composer'
 
 

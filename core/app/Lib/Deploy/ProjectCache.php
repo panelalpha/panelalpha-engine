@@ -34,7 +34,7 @@ final class ProjectCache
      *
      * @var list<string>
      */
-    public const NAMES = ['node_modules', 'npm', 'pnpm', 'yarn', 'bun', self::COMPOSER, 'pip', 'go', 'cargo', 'm2', 'maven', 'gradle'];
+    public const NAMES = ['node_modules', 'npm', 'pnpm', 'yarn', 'bun', self::COMPOSER, 'pip', 'go', 'cargo', 'm2', 'maven', 'gradle', 'hugo', 'gems', 'bundle'];
 
     /** The project's cache directory, the only thing teardown removes. */
     public static function dirFor(string $username): string
