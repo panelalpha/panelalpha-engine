@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=../../platforms/_schema.json
+#
+# An Eleventy site, built into the config's `dir.output` (`_site` unless it
+# says otherwise) and served by nginx. The node recipe ran its `start`
+# script: `eleventy --serve`, or v8.dev's `http-server dist -p 9001` on a port
+# nothing routed to.
+id: eleventy
+label: Eleventy
+priority: 891
+runtime: nginx
+port: 8080
+output_directory: _site
+requires:
+  node:
+    role: build
+detect:
+  dep: '@11ty/eleventy'
+commands:
+  - id: npm-install
+    stage: build
+    role: dependencies
+    run: '{{js.install}}'
+    description: "Resolved from the project's lockfile — npm ci, pnpm install --frozen-lockfile, yarn or bun."
+  - id: eleventy-build
+    stage: build
+    run: '{{js.build:npx @11ty/eleventy}}'
+    description: "The project's own build script wins over this default when package.json defines one."
+output_from: eleventy

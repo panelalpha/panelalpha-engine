@@ -42,6 +42,7 @@ use App\Lib\Deploy\Platform\Runtime\RubyRuntime;
 use App\Lib\Deploy\Platform\Runtime\RustBuildTools;
 use App\Lib\Deploy\Platform\Runtime\RustRuntime;
 use App\Lib\Deploy\Platform\Runtime\RustRuntimeLibraries;
+use App\Lib\Deploy\Platform\Runtime\SiteGeneratorBuild;
 use App\Lib\Deploy\Platform\Runtime\StaleLockfile;
 use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
 use App\Lib\Deploy\Platform\Runtime\StaticBuildOutput;
@@ -134,7 +135,8 @@ class HostCompile
         );
         $cached = $this->prepareCache();
 
-        $isNode = $isNginx || $isNitro || HostRunProject::isNode($decision['strategy'] ?? null);
+        $siteImage = SiteGeneratorBuild::image($decision);
+        $isNode = ($isNginx && $siteImage === null) || $isNitro || HostRunProject::isNode($decision['strategy'] ?? null);
         $shipsNodeModules = $isNitro || $isMounted;
         $appRoot = $isMounted ? AppRoot::relative($decision) : '';
         $appDir = self::mountedAppDir($projectDir, $appRoot);
@@ -143,9 +145,11 @@ class HostCompile
             $this->clearRelocatedStaticOutput($appDir, $output);
         }
         $this->buildStartedAt = time();
-        $image = $this->compileIn(
-            $logger, $decision, $projectDir, $appDir, $appRoot, $install, $build, $isNode, $shipsNodeModules, $isNitro, $cached
-        );
+        $image = $siteImage !== null
+            ? $this->compileSite($decision, $siteImage, $install, $build)
+            : $this->compileIn(
+                $logger, $decision, $projectDir, $appDir, $appRoot, $install, $build, $isNode, $shipsNodeModules, $isNitro, $cached
+            );
         if (($decision['strategy'] ?? null) === Strategies::RUST) {
             $this->bundleRustRuntimeLibraries($projectDir, $image, trim((string) ($decision['image'] ?? '')));
         }
@@ -199,6 +203,28 @@ class HostCompile
             $appRoot,
             $mayRetryOnNode
         );
+
+        return $image;
+    }
+
+    /**
+     * A site generator's build in its own image, {@see SiteGeneratorBuild}: no Node install, no fallbacks to retry.
+     *
+     * @param  array<string, mixed>  $decision
+     */
+    private function compileSite(array $decision, string $image, string $install, string $build): string
+    {
+        $account = $this->project->engineAccount();
+        $env = is_array($decision['env'] ?? null) ? $decision['env'] : [];
+        $script = HostNodeBuild::plainScript($install, $build);
+        $image = $this->hostImage($image);
+        $process = $this->runHostBuild(
+            static fn (HostBuilder $builder): array => $builder->siteBuildArgv($account, $image, $script, $env),
+            self::NODE_BUILD_TIMEOUT_SECONDS
+        );
+        if (! $process->isSuccessful()) {
+            throw $this->hostBuildFailure($process, 'Host site build failed');
+        }
 
         return $image;
     }

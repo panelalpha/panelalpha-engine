@@ -49,7 +49,7 @@ final class DetectionFiles
         'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml',
         'pnpm-workspace.yaml', '.yarnrc.yml', '.npmrc',
         '.nvmrc', '.node-version', '.python-version', '.ruby-version', '.tool-versions',
-        'runtime.txt', '.java-version', 'procfile',
+        'runtime.txt', '.java-version', 'procfile', '_config.yml', '.eleventy.js',
     ];
 
     /** fnmatch() patterns that belong with MANIFESTS. */
@@ -57,7 +57,7 @@ final class DetectionFiles
         'requirements*.txt',
         'next.config.*', 'nuxt.config.*', 'svelte.config.*', 'vite.config.*', 'vitest.config.*',
         'astro.config.*', 'remix.config.*', 'react-router.config.*', 'webpack.config.*', 'rollup.config.*',
-        'quasar.config.*', 'electron.vite.config.*', 'gulpfile.*', 'gruntfile.*',
+        'quasar.config.*', 'electron.vite.config.*', 'gulpfile.*', 'gruntfile.*', 'eleventy.config.*',
     ];
 
     /** Read wherever they sit within MAX_DEPTH, which is how a Django project's manage.py and wsgi.py are found. */

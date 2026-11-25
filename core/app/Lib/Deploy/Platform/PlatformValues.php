@@ -7,10 +7,12 @@ use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Platform\Probes\AngularOutputProbe;
 use App\Lib\Deploy\Platform\Probes\AstroOutputDir;
 use App\Lib\Deploy\Platform\Probes\BundlerSpaProbe;
+use App\Lib\Deploy\Platform\Probes\EleventyOutputDir;
 use App\Lib\Deploy\Platform\Probes\NextExportConfig;
 use App\Lib\Deploy\Platform\Probes\NextWorkspaceProbe;
 use App\Lib\Deploy\Platform\Probes\SvelteKitOutputDir;
 use App\Lib\Deploy\Platform\Probes\ViteOutputDir;
+use App\Lib\Deploy\Platform\Probes\VitePressOutputDir;
 use App\Lib\Deploy\Platform\Runtime\DotnetRuntime;
 use App\Lib\Deploy\Platform\Runtime\GoRuntime;
 use App\Lib\Deploy\Platform\Runtime\ImageResolver;
@@ -21,6 +23,7 @@ use App\Lib\Deploy\Platform\Runtime\PythonRuntime;
 use App\Lib\Deploy\Platform\Runtime\Requirement;
 use App\Lib\Deploy\Platform\Runtime\RuntimeRegistry;
 use App\Lib\Deploy\Platform\Runtime\RustRuntime;
+use App\Lib\Deploy\Platform\Runtime\SiteGeneratorBuild;
 
 /**
  * Fills in the parts of a decision that depend on the project, not the platform: base images from `requires`,
@@ -420,6 +423,8 @@ final class PlatformValues
             'sveltekit' => SvelteKitOutputDir::outputDir($context->projectDir, $manifest->outputDirectory ?? 'build'),
             'webpack' => BundlerSpaProbe::outputDir($context->projectDir, $manifest->outputDirectory ?? 'dist'),
             'vite' => ViteOutputDir::outputDir($context->projectDir, $manifest->outputDirectory ?? 'dist'),
+            'eleventy' => EleventyOutputDir::outputDir($context->projectDir, $manifest->outputDirectory ?? EleventyOutputDir::DEFAULT),
+            'vitepress' => VitePressOutputDir::outputDir($context->projectDir),
             'next-workspace' => self::prefixWorkspace(
                 (string) ($decision['workspace_relative'] ?? ''),
                 self::nextOutputDirectory($manifest, $context->projectDir, (string) ($decision['workspace_relative'] ?? ''))
@@ -455,12 +460,13 @@ final class PlatformValues
 
     /**
      * A JS runtime with a package.json under the app root, the only case where the package manager matters; the
-     * static strategy serves the checkout as committed, so a package.json there is tooling.
+     * static strategy serves the checkout as committed, and a site generator's image builds without Node's resolution.
      */
     private static function isJsProject(PlatformManifest $manifest, ProjectContext $context): bool
     {
         return in_array($manifest->runtime, [PlatformManifest::RUNTIME_NODE, PlatformManifest::RUNTIME_NGINX], true)
             && $manifest->strategy !== Strategies::STATIC
+            && ! SiteGeneratorBuild::declaredBy($manifest)
             && $context->hasFile('package.json');
     }
 

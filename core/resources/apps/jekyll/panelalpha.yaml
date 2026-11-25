@@ -1,0 +1,65 @@
+# yaml-language-server: $schema=../../platforms/_schema.json
+#
+# A Jekyll site, built into _site/ in the Ruby image and served by nginx. The
+# static recipe served these as committed, so a visitor saw `{% for post in
+# paginator.posts %}` instead of posts.
+#
+# Without a Gemfile the site was written for GitHub Pages, so it is built
+# with the gems Pages builds with. The full image, not slim: Jekyll's own
+# dependencies compile native extensions.
+id: jekyll
+label: Jekyll
+priority: 927
+runtime: nginx
+port: 8080
+image: 'ruby:3.3-bookworm'
+output_directory: _site
+env:
+  BUNDLE_PATH: /var/cache/pa-js/bundle
+  GEM_HOME: /var/cache/pa-js/gems
+  JEKYLL_ENV: production
+detect:
+  all:
+    - file: [_config.yml, _config.yaml, _config.toml]
+    - any:
+        - dir: _layouts
+        - dir: _posts
+        - dir: _includes
+        - contains:
+            path: Gemfile
+            pattern: '\b(?:jekyll|github-pages)\b'
+            regex: true
+        - contains:
+            path: _config.yml
+            pattern: '(?m)^\s*(?:remote_)?theme\s*:'
+            regex: true
+commands:
+  - id: bundle-install
+    stage: build
+    role: dependencies
+    when:
+      file: gemfile
+    run: 'bundle install --jobs 4 --retry 3'
+  - id: github-pages-install
+    stage: build
+    role: dependencies
+    when:
+      none:
+        - file: gemfile
+    run: 'gem install github-pages --no-document'
+    description: 'A site with no Gemfile is built as GitHub Pages builds it.'
+  - id: jekyll-served-at-root
+    stage: build
+    run: 'printf ''url: ""\nbaseurl: ""\n'' > /tmp/panelalpha-jekyll.yml'
+    description: "Read after the site's own config, so `absolute_url` and `relative_url` point at the domain that serves it, not the `url` it was written for."
+  - id: jekyll-build
+    stage: build
+    when:
+      file: gemfile
+    run: 'bundle exec jekyll build --config "$(ls _config.yml _config.yaml _config.toml 2>/dev/null | head -n1)",/tmp/panelalpha-jekyll.yml'
+  - id: jekyll-build-pages
+    stage: build
+    when:
+      none:
+        - file: gemfile
+    run: '"$GEM_HOME/bin/jekyll" build --config "$(ls _config.yml _config.yaml _config.toml 2>/dev/null | head -n1)",/tmp/panelalpha-jekyll.yml'

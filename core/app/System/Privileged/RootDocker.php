@@ -324,6 +324,16 @@ final class RootDocker
     }
 
     /**
+     * $script under `--entrypoint sh`, for a site generator's image whose entrypoint runs the generator itself (Hugo's).
+     *
+     * @return list<string>
+     */
+    public function siteBuild(BuildContainer $container, string $script): array
+    {
+        return $this->hostBuild(__FUNCTION__, $container, $script);
+    }
+
+    /**
      * Runs in the image the app is served from, with `--entrypoint sh` to skip the image's shim.
      *
      * @return list<string>

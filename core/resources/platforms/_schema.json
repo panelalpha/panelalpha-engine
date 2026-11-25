@@ -125,7 +125,7 @@
     "image": {
       "type": "string",
       "minLength": 1,
-      "description": "Literal base image. Omit and use `requires` when the version comes from the project."
+      "description": "Literal base image. Omit and use `requires` when the version comes from the project. Under `runtime: nginx` it is the image a site generator that is not a Node package builds the site in (Hugo's, Ruby for Jekyll), past its entrypoint, instead of Node; nginx still serves the output."
     },
     "requires": {
       "type": "object",
@@ -170,12 +170,14 @@
       "enum": [
         "angular",
         "astro",
+        "eleventy",
         "next-workspace",
         "sveltekit",
         "vite",
+        "vitepress",
         "webpack"
       ],
-      "description": "Resolver for an output path the project declares itself (angular.json, astro.config, svelte.config, vite.config, webpack.config) or that depends on a workspace."
+      "description": "Resolver for an output path the project declares itself (angular.json, astro.config, eleventy.config, svelte.config, vite.config, the `vitepress build` root, webpack.config) or that depends on a workspace."
     },
     "commands_from": {
       "type": "object",

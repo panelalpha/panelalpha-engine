@@ -126,6 +126,16 @@ final class DockerBrokerCases
             ['SSL_CERT_FILE' => '/etc/ssl/certs/ca-certificates.crt', 'CI' => 'true', 'NODE_OPTIONS' => '--max-old-space-size=1536'],
             'node:22-bookworm-slim',
         );
+        $site = new BuildContainer(
+            '1001:1001',
+            '2048m',
+            'panelalpha-build',
+            ['/app' => '/home/alice/project', '/var/cache/pa-js' => '/var/cache/panelalpha/projects/alice'],
+            ['/etc/ssl/certs/ca-certificates.crt' => '/etc/ssl/certs/ca-certificates.crt'],
+            '/app',
+            ['SSL_CERT_FILE' => '/etc/ssl/certs/ca-certificates.crt', 'HUGO_CACHEDIR' => '/var/cache/pa-js/hugo'],
+            'ghcr.io/gohugoio/hugo:v0.170.1',
+        );
         $php = new BuildContainer(
             '1001:1002',
             '2g',
@@ -141,6 +151,7 @@ final class DockerBrokerCases
 
         yield 'nodeBuild' => [fn () => $d()->nodeBuild($node, $script), false];
         yield 'nodeBuild, labelled as a step' => [fn () => $d()->withRunLabel($d()->nodeBuild($node, $script), 'panelalpha.step', self::STEP), false];
+        yield 'siteBuild' => [fn () => $d()->siteBuild($site, 'hugo --gc --minify --baseURL /'), false];
         yield 'phpBuild' => [fn () => $d()->phpBuild($php, 'composer install --no-dev'), false];
         yield 'composerInstall' => [fn () => $d()->composerInstall($composer, 'composer install --no-scripts'), false];
         yield 'readFileFromImage, labelled as a step' => [

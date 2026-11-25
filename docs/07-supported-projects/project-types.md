@@ -26,25 +26,22 @@ A hand-written site of pages such as `home.html` and `about.html`, with no `inde
 
 ### Sites made with a site generator
 
-Hugo, Jekyll, VitePress, Eleventy, MkDocs, Docusaurus and Gatsby turn your source files into a folder of finished pages. **The engine does not run these generators, so it does not build the site from the repository.** Depending on the repository, you get the "Project not configured" page, a failed deploy, a site that does not answer, or pages that show the generator's own tags, such as `{% for post in posts %}`, instead of your content.
+Hugo, Jekyll, VitePress, Eleventy, Docusaurus and Gatsby turn your source files into a folder of finished pages. The engine runs the generator, then shows the folder it wrote as a website. A path that has no page answers with the site's own `404.html`.
 
-Put such a site online in one of two ways.
+| Generator | Recognised by | Built with | Shown from |
+|---|---|---|---|
+| Hugo | `hugo.toml` (or `.yaml`, `.json`), `config/_default/`, or `config.toml` beside `archetypes/` | `hugo --gc --minify` | `public/` |
+| Jekyll | `_config.yml` beside `_layouts/`, `_posts/` or `_includes/`, or a Gemfile with Jekyll | `bundle exec jekyll build`, or the GitHub Pages gems when there is no Gemfile | `_site/` |
+| VitePress | `vitepress` in `package.json` and a `.vitepress` folder at the top or in `docs/` | your `build` script, else `vitepress build` | `.vitepress/dist/` in that folder |
+| Eleventy | `@11ty/eleventy` in `package.json` | your `build` script, else `npx @11ty/eleventy` | the `dir.output` your config names, else `_site/` |
+| Docusaurus | `@docusaurus/core` and `docusaurus.config.*` | your `build` script, else `docusaurus build` | `build/` |
+| Gatsby | `gatsby` and `gatsby-config.*` | your `build` script, else `gatsby build` | `public/` |
 
-**Deploy the built pages.** Build the site on your computer or in your CI, then deploy the output folder as a zip: [How a deploy works](../02-getting-started/how-a-deploy-works.md). The folder has `index.html` at the top, so the engine shows it as a static site.
+Your `start` script is not used: for these generators it starts a preview server on your own computer.
 
-| Generator | Build command | Output folder |
-|---|---|---|
-| Hugo | `hugo` | `public/` |
-| Jekyll | `bundle exec jekyll build` | `_site/` |
-| VitePress | `npx vitepress build docs` | `docs/.vitepress/dist/` |
-| Eleventy | `npx @11ty/eleventy` | `_site/` |
-| MkDocs | `mkdocs build` | `site/` |
-| Docusaurus | `npm run build` | `build/` |
-| Gatsby | `npm run build` | `public/` |
+Links are built for the root of the domain that shows the site, so a `baseURL`, `url` or `baseurl` written for another address does not break it. Hugo runs as version 0.170.1, and Jekyll on Ruby 3.3.
 
-For VitePress, `docs` is the folder your pages sit in. Use your own folder name if it is different.
-
-**Add a Dockerfile** that builds the site and serves the result, for example with nginx. The engine then starts the image: [If you already pack the app in Docker](#if-you-already-pack-the-app-in-docker).
+MkDocs is not built. Build the site on your computer or in your CI (`mkdocs build` writes `site/`), then deploy that folder as a zip: [How a deploy works](../02-getting-started/how-a-deploy-works.md). Or **add a Dockerfile** that builds the site and serves the result: [If you already pack the app in Docker](#if-you-already-pack-the-app-in-docker).
 
 ## WordPress and ready-made apps
 
@@ -153,6 +150,12 @@ These are the short names the engine uses when you inspect a repository and in d
 | `vite` | Vite |
 | `express` | Express |
 | `fastify` | Fastify |
+| `hugo` | Hugo |
+| `jekyll` | Jekyll |
+| `vitepress` | VitePress |
+| `eleventy` | Eleventy |
+| `docusaurus` | Docusaurus |
+| `gatsby` | Gatsby |
 | `node` | A Node app that is not one of the frameworks above |
 | `static` | Files including an `index.html`. Pages with no `index.html` use the same serving and are labelled HTML site |
 | `railpack` | The general build, used only when you ask for it |

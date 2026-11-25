@@ -78,7 +78,7 @@ final class ProjectOverview
             in_array($strategy, [Strategies::RUBY, Strategies::RAILS], true) => 'ruby',
             in_array($strategy, [Strategies::GO, Strategies::RUST, Strategies::JAVA, Strategies::DOTNET], true) => $strategy,
             in_array($strategy, [Strategies::COMPOSE, Strategies::DOCKERFILE, Strategies::PAEMD], true) => 'docker',
-            $strategy === Strategies::STATIC => 'static',
+            $strategy === Strategies::STATIC, Strategies::isSiteGenerator($strategy) => 'static',
             default => 'other',
         };
     }

@@ -33,11 +33,16 @@ use Tests\TestCase;
 
 /**
  * HostCompile::run() where a compile does not go as planned: a bun compile retried on Node, a base image
- * the host cannot refresh, a Go program's embedded frontend, a Rust binary missing libraries at runtime.
+ * the host cannot refresh, a Go program's embedded frontend, a Rust binary missing libraries at runtime, and a
+ * site generator that builds in its own image rather than Node's.
  */
 class HostCompileFallbacksTest extends TestCase
 {
     private const NODE = 'node:22-bookworm-slim';
+
+    private const JEKYLL_AT_ROOT = 'printf \'url: ""\\nbaseurl: ""\\n\' > /tmp/panelalpha-jekyll.yml';
+
+    private const JEKYLL_CONFIG = '--config "$(ls _config.yml _config.yaml _config.toml 2>/dev/null | head -n1)",/tmp/panelalpha-jekyll.yml';
 
     private string $home = '';
 
@@ -394,6 +399,71 @@ class HostCompileFallbacksTest extends TestCase
         }
     }
 
+    /** hugoDocs: a Hugo module's go.mod with no Go program, which Go's recipe took and failed on `no Go files`. */
+    public function test_a_hugo_site_is_built_in_hugos_image_past_its_entrypoint(): void
+    {
+        $this->deploy = DeployLogger::start($this->username);
+        $this->write('hugo.toml', "baseURL = 'https://gohugo.io/'\n");
+        $this->write('go.mod', "module github.com/gohugoio/hugoDocs\n\ngo 1.26.0\n");
+        $this->write('content/_index.md', "# Hugo\n");
+
+        $system = $this->compile(['onBuild' => fn (): mixed => $this->write('public/index.html', '<!doctype html>')]);
+
+        $this->assertSame(['site-build', $this->home.'/project', 'ghcr.io/gohugoio/hugo:v0.170.1'], array_slice($system->builds[0], 0, 3));
+        $this->assertSame('hugo --gc --minify --baseURL /', $system->builds[0][3]);
+        $this->assertSame('/var/cache/pa-js/hugo', json_decode($system->builds[0][4], true)['HUGO_CACHEDIR'] ?? null);
+        $this->assertContains(Privileged::files()->changeOwnerRecursively('1001:1001', $this->home.'/project/public'), $system->execs);
+        $this->assertContains('Static assets compiled', $this->lines());
+    }
+
+    public function test_a_hugo_build_without_its_page_fails_rather_than_serving_an_empty_directory(): void
+    {
+        $this->write('hugo.toml', "title = 'x'\n");
+
+        $this->expectExceptionMessage('Static build finished but public/index.html is missing');
+
+        $this->compile([]);
+    }
+
+    public function test_a_failed_hugo_build_is_reported_as_the_sites(): void
+    {
+        $this->write('theme.toml', "name = 'PaperMod'\n");
+
+        $this->expectExceptionMessage('Unable to locate config file or config directory');
+
+        $this->compile(['exits' => [[1, 'Error: Unable to locate config file or config directory.']]]);
+    }
+
+    /** poole/lanyon: no Gemfile, so it is built as GitHub Pages builds it, in Ruby rather than Node. */
+    public function test_a_jekyll_site_without_a_gemfile_is_built_with_the_github_pages_gems(): void
+    {
+        $this->write('_config.yml', "title: Lanyon\nplugins:\n  - jekyll-paginate\n");
+        $this->write('_layouts/default.html', '{{ content }}');
+        $this->write('package.json', '{"name":"lanyon","scripts":{"build":"echo"}}');
+
+        $system = $this->compile(['onBuild' => fn (): mixed => $this->write('_site/index.html', '<!doctype html>')]);
+
+        $this->assertSame('ruby:3.3-bookworm', $system->builds[0][2]);
+        $this->assertSame(
+            'gem install github-pages --no-document && '.self::JEKYLL_AT_ROOT.' && "$GEM_HOME/bin/jekyll" build '.self::JEKYLL_CONFIG,
+            $system->builds[0][3]
+        );
+    }
+
+    public function test_a_jekyll_site_with_a_gemfile_is_built_from_its_bundle(): void
+    {
+        $this->write('_config.yml', "title: Poole\n");
+        $this->write('Gemfile', "source 'https://rubygems.org'\ngem 'jekyll'\n");
+
+        $system = $this->compile(['onBuild' => fn (): mixed => $this->write('_site/index.html', '<!doctype html>')]);
+
+        $this->assertSame(
+            'bundle install --jobs 4 --retry 3 && '.self::JEKYLL_AT_ROOT.' && bundle exec jekyll build '.self::JEKYLL_CONFIG,
+            $system->builds[0][3]
+        );
+        $this->assertSame('/var/cache/pa-js/bundle', json_decode($system->builds[0][4], true)['BUNDLE_PATH'] ?? null);
+    }
+
     private function astroProject(string $config): void
     {
         $this->write('package.json', '{"name":"site","private":true,"scripts":{"build":"astro build"},"dependencies":{"astro":"^5.0.0"}}');
@@ -552,6 +622,11 @@ class HostCompileFallbacksTest extends TestCase
         $builder->method('phpBuildArgv')->willReturnCallback(static fn (EngineAccount $account, string $image): array => ['php-build', $image]);
         $builder->method('memoryLimitMb')->willReturn(2048);
         $builder->method('memoryOrigin')->willReturn(new BuildMemory('2048m'));
+        $builder->method('siteBuildArgv')->willReturnCallback(
+            static fn (EngineAccount $account, string $image, string $script, array $env = []): array => [
+                'site-build', $account->projectDir(), $image, $script, (string) json_encode($env),
+            ]
+        );
         $builder->method('nodeBuildArgv')->willReturnCallback(
             static fn (EngineAccount $account, string $image, string $install, string $build, array $env = [], bool $isolate = true, bool $isNode = true, string $appRoot = ''): array => [
                 'node-build', $account->projectDir(), $image, $install, $build, (string) json_encode($env), $isolate ? 'isolated' : 'shared', $isNode ? 'node' : 'plain', $appRoot,

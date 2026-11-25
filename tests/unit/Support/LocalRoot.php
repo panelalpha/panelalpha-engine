@@ -13,7 +13,7 @@ final class LocalRoot
 
     private const ENGINE_API_AREAS = ['account-docker.', 'account-container.', 'account-compose.'];
 
-    private const HOST_BUILDS = ['docker.nodeBuild', 'docker.phpBuild', 'docker.composerInstall'];
+    private const HOST_BUILDS = ['docker.nodeBuild', 'docker.siteBuild', 'docker.phpBuild', 'docker.composerInstall'];
 
     /** @var array<string, array{argv: ?list<string>, native: bool}> */
     private static array $plans = [];
@@ -125,7 +125,7 @@ final class LocalRoot
     }
 
     /**
-     * A host build request (`docker.nodeBuild`, `docker.phpBuild`, `docker.composerInstall`) as the broker reads it;
+     * A host build request (`docker.nodeBuild`, `docker.siteBuild`, `docker.phpBuild`, `docker.composerInstall`) as the broker reads it;
      * [] for any other request. `mounts` are `source:target`, read-only ones `source:target:ro`.
      *
      * @param  list<string>  $argv

@@ -180,6 +180,16 @@ class CreateTest(HostRunsTest):
         ))
         self.assertNotIn('Env', body)
 
+    def test_a_site_build_runs_under_sh_past_the_generators_own_entrypoint(self):
+        values = self.build(image='ghcr.io/gohugoio/hugo:v0.170.1', script='hugo --gc --minify --baseURL /')
+        result = self.ask('docker.siteBuild', *values)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        body = self.created()
+        self.assertEqual((body['Image'], body['Entrypoint'], body['Cmd'], body['User'], body['WorkingDir']), (
+            'ghcr.io/gohugoio/hugo:v0.170.1', ['sh'], ['-c', 'hugo --gc --minify --baseURL /'], '1001:1001', '/app',
+        ))
+        self.assertEqual(body['HostConfig']['SecurityOpt'], ['no-new-privileges'])
+
     def test_reading_a_file_from_an_image_never_pulls_and_never_reaches_a_network(self):
         result = self.ask('docker.readFileFromImage', '0', 'panelalpha/php:8.3', '/etc/passwd')
         self.assertEqual(result.returncode, 0, result.stderr)

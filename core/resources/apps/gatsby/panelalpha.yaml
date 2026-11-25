@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=../../platforms/_schema.json
+#
+# A Gatsby site, built into public/ and served by nginx. Its `start` script is
+# `gatsby develop`, a dev server on localhost, which the node recipe ran: `/`
+# answered 502.
+id: gatsby
+label: Gatsby
+priority: 897
+runtime: nginx
+port: 8080
+output_directory: public
+requires:
+  node:
+    role: build
+detect:
+  all:
+    - dep: gatsby
+    - glob: gatsby-config
+commands:
+  - id: npm-install
+    stage: build
+    role: dependencies
+    run: '{{js.install}}'
+    description: "Resolved from the project's lockfile — npm ci, pnpm install --frozen-lockfile, yarn or bun."
+  - id: gatsby-build
+    stage: build
+    run: '{{js.build:npx gatsby build}}'
+    description: "The project's own build script wins over this default when package.json defines one."

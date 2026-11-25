@@ -70,6 +70,19 @@ final class Strategies
      */
     public const NODE = 'node';
 
+    /** Grouped as SITE_GENERATORS: a static site a generator builds into a directory of pages. */
+    public const HUGO = 'hugo';
+
+    public const JEKYLL = 'jekyll';
+
+    public const GATSBY = 'gatsby';
+
+    public const DOCUSAURUS = 'docusaurus';
+
+    public const ELEVENTY = 'eleventy';
+
+    public const VITEPRESS = 'vitepress';
+
     /** Dispatched by name, with STATIC and FALLBACK: terminal outcomes no manifest is required to produce. */
     public const RAILPACK = 'railpack';
 
@@ -112,6 +125,20 @@ final class Strategies
         self::DOTNET,
     ];
 
+    /**
+     * Strategies whose build writes a site of pages, each route its own file and a 404.html of its own.
+     *
+     * @var list<string>
+     */
+    public const SITE_GENERATORS = [
+        self::HUGO,
+        self::JEKYLL,
+        self::GATSBY,
+        self::DOCUSAURUS,
+        self::ELEVENTY,
+        self::VITEPRESS,
+    ];
+
     /** @var list<string> */
     public const ALL = [
         self::PAEMD, self::COMPOSE, self::DOCKERFILE,
@@ -120,6 +147,7 @@ final class Strategies
         self::NEXTJS, self::NUXT, self::SVELTEKIT, self::REMIX, self::ASTRO,
         self::NESTJS, self::TANSTACK, self::ANGULAR, self::CRA, self::VITE,
         self::EXPRESS, self::FASTIFY, self::NODE,
+        self::HUGO, self::JEKYLL, self::GATSBY, self::DOCUSAURUS, self::ELEVENTY, self::VITEPRESS,
         self::RAILPACK, self::STATIC, self::FALLBACK,
     ];
 
@@ -133,10 +161,15 @@ final class Strategies
         return in_array($strategy, self::LANGUAGES, true);
     }
 
+    public static function isSiteGenerator(string $strategy): bool
+    {
+        return in_array($strategy, self::SITE_GENERATORS, true);
+    }
+
     /** Handled by a generator rather than by the repository's own files. */
     public static function isGenerated(string $strategy): bool
     {
-        return self::isJsFramework($strategy) || self::isLanguage($strategy);
+        return self::isJsFramework($strategy) || self::isLanguage($strategy) || self::isSiteGenerator($strategy);
     }
 
     public static function isKnown(string $strategy): bool

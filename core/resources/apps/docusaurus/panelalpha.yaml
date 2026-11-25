@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=../../platforms/_schema.json
+#
+# A Docusaurus site, built into build/ and served by nginx. Its `start` script
+# is `docusaurus start`, a dev server on localhost, which the node recipe ran:
+# `/` answered 502.
+id: docusaurus
+label: Docusaurus
+priority: 895
+runtime: nginx
+port: 8080
+output_directory: build
+requires:
+  node:
+    role: build
+detect:
+  all:
+    - dep: '@docusaurus/core'
+    - glob: docusaurus.config
+commands:
+  - id: npm-install
+    stage: build
+    role: dependencies
+    run: '{{js.install}}'
+    description: "Resolved from the project's lockfile — npm ci, pnpm install --frozen-lockfile, yarn or bun."
+  - id: docusaurus-build
+    stage: build
+    run: '{{js.build:npx docusaurus build}}'
+    description: "The project's own build script wins over this default when package.json defines one."

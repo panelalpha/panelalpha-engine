@@ -139,6 +139,25 @@ final class DindHostBuilder implements HostBuilder
     }
 
     /**
+     * The checkout and the project's cache mounted as for a Node build; the generator keeps its own caches in the latter.
+     *
+     * @param  array<string, string|int>  $env
+     * @return list<string>
+     */
+    public function siteBuildArgv(EngineAccount $account, string $image, string $script, array $env = []): array
+    {
+        $projectDir = $account->projectDir();
+        $this->assertBuildable($projectDir, $image, $script, '', false);
+        $mounts = ['/app' => $projectDir, '/var/cache/pa-js' => HostNodeBuild::cacheDirFor($account->username)];
+        $env = [...$this->trustStoreEnv(), ...$this->toolchainEnv(), ...$this->callerEnv($env)];
+
+        return Privileged::docker()->siteBuild(
+            $this->container($account, $mounts, '/app', $env, $image, $this->trustStoreMounts()),
+            self::reportingOom($script),
+        );
+    }
+
+    /**
      * The script a host Node build runs; outside ~/project, a bad image reference or nothing to run is
      * not recoverable, so it throws instead of returning a partial argv.
      */

@@ -1,0 +1,65 @@
+# yaml-language-server: $schema=../../platforms/_schema.json
+#
+# A Hugo site, built into public/ by Hugo's own image and served by nginx.
+#
+# Priority sits above go: a site whose theme comes as a Hugo module has a
+# go.mod and no Go program (hugoDocs, beautifulhugo), and Go's recipe failed
+# on `no Go files in /app`. A theme repository (theme.toml, no site config) is
+# claimed too, so the deploy ends on Hugo's own "Unable to locate config file"
+# instead of a Go build.
+id: hugo
+label: Hugo
+priority: 926
+runtime: nginx
+port: 8080
+image: 'ghcr.io/gohugoio/hugo:v0.170.1'
+output_directory: public
+env:
+  HUGO_CACHEDIR: /var/cache/pa-js/hugo
+  HUGO_ENVIRONMENT: production
+detect:
+  any:
+    - file: [hugo.toml, hugo.yaml, hugo.yml, hugo.json, theme.toml]
+    - path:
+        - config/_default/hugo.toml
+        - config/_default/hugo.yaml
+        - config/_default/hugo.yml
+        - config/_default/hugo.json
+        - config/_default/config.toml
+        - config/_default/config.yaml
+        - config/_default/config.yml
+        - config/_default/config.json
+        - config/_default/module.toml
+    # The layout `hugo new site` writes, for a site still on config.toml.
+    - all:
+        - file: [config.toml, config.yaml, config.yml]
+        - any:
+            - dir: archetypes
+            - all:
+                - dir: content
+                - any:
+                    - dir: layouts
+                    - dir: themes
+  none:
+    - path: main.go
+commands:
+  - id: npm-ci
+    stage: build
+    role: dependencies
+    when:
+      file: package-lock.json
+    run: 'npm ci --no-audit --no-fund'
+    description: 'The PostCSS or Tailwind packages a site pipes its assets through.'
+  - id: npm-install
+    stage: build
+    role: dependencies
+    when:
+      all:
+        - file: package.json
+        - none:
+            - file: package-lock.json
+    run: 'npm install --no-audit --no-fund'
+  - id: hugo-build
+    stage: build
+    run: 'hugo --gc --minify --baseURL /'
+    description: 'Links are made relative to the root, so the site works on whatever domain serves it.'

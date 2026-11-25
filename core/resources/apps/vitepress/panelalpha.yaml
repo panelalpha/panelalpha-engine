@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=../../platforms/_schema.json
+#
+# A VitePress site, built into `.vitepress/dist` under its root (the
+# repository's, or docs/) and served by nginx.
+id: vitepress
+label: VitePress
+priority: 893
+runtime: nginx
+port: 8080
+output_directory: .vitepress/dist
+requires:
+  node:
+    role: build
+detect:
+  all:
+    - dep: vitepress
+    - any:
+        - dir: .vitepress
+        - dir: docs/.vitepress
+commands:
+  - id: npm-install
+    stage: build
+    role: dependencies
+    run: '{{js.install}}'
+    description: "Resolved from the project's lockfile — npm ci, pnpm install --frozen-lockfile, yarn or bun."
+  - id: vitepress-build
+    stage: build
+    when:
+      dir: .vitepress
+    run: '{{js.build:npx vitepress build}}'
+    description: "The project's own build script wins over this default when package.json defines one."
+  - id: vitepress-build-docs
+    stage: build
+    when:
+      none:
+        - dir: .vitepress
+    run: '{{js.build:npx vitepress build docs}}'
+output_from: vitepress

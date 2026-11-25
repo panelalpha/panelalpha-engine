@@ -3,6 +3,7 @@
 namespace Tests\Integration\System\Project\Dind\Strategy;
 
 use App\Lib\Deploy\DetectProjectStrategy;
+use App\Lib\Deploy\Platform\Dockerfile\NginxConfig;
 use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\Strategy\FrameworkStrategy;
 use Tests\TestCase;
@@ -38,6 +39,19 @@ class FrameworkStrategyApplyTest extends TestCase
         $this->apply($decision, true);
 
         $this->assertMatchesGolden('framework-nginx');
+    }
+
+    /** A generator writes a page per route and its own 404.html: a wrong path is a 404, not the front page. */
+    public function test_a_site_generators_output_is_served_as_a_site_of_pages(): void
+    {
+        $this->putFile('hugo.toml', "title = 'x'\n");
+        $decision = DetectProjectStrategy::detect($this->dir);
+
+        $this->apply($decision, false);
+
+        $config = 'write '.$this->dir.'/'.NginxConfig::FILENAME." chown=1001:1001 mode=644\n".NginxConfig::generatedSite();
+        $this->assertStringContainsString($config, $this->snapshotOfWrites());
+        $this->assertStringContainsString('error_page 404 /404.html;', NginxConfig::generatedSite());
     }
 
     public function test_a_standalone_node_server_gets_the_serve_script(): void
@@ -82,6 +96,11 @@ class FrameworkStrategyApplyTest extends TestCase
         $this->apply(DetectProjectStrategy::detect($this->dir), true, null);
 
         $this->assertMatchesGolden('framework-python-stock');
+    }
+
+    private function snapshotOfWrites(): string
+    {
+        return implode("\n\n", array_map(static fn (string $event): string => (string) preg_replace('/^\[\d+ log lines\] /', '', $event), $this->events));
     }
 
     /** @param  array<string, mixed>  $decision */

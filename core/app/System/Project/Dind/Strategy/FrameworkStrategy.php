@@ -107,14 +107,18 @@ class FrameworkStrategy
     }
 
     /**
-     * A Next.js export is a site of pages under its `basePath`, read from the next.config beside its output; anything else
-     * on nginx is a single-page app.
+     * A Next.js export is a site of pages under its `basePath`, read from the next.config beside its output, and a site
+     * generator's output one at the root; anything else on nginx is a single-page app.
      *
      * @param  array<string, mixed>  $decision
      */
     private static function staticSiteConfig(array $decision, string $projectDir): string
     {
-        if (($decision['strategy'] ?? null) !== Strategies::NEXTJS) {
+        $strategy = (string) ($decision['strategy'] ?? '');
+        if (Strategies::isSiteGenerator($strategy)) {
+            return NginxConfig::generatedSite();
+        }
+        if ($strategy !== Strategies::NEXTJS) {
             return NginxConfig::contents();
         }
         $parent = dirname(trim((string) ($decision['output_directory'] ?? 'out'), '/'));

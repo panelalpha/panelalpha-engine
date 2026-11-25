@@ -51,6 +51,12 @@ final class NginxConfig
         return Template::named('nginx-next-export')->render(['base_path' => $basePath]);
     }
 
+    /** A site generator's pages: the same shape as a Next.js export, at the root. */
+    public static function generatedSite(): string
+    {
+        return self::nextExport();
+    }
+
     private static function safeEntry(?string $entry): ?string
     {
         $entry = trim((string) $entry);

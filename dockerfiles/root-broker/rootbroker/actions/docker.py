@@ -149,6 +149,7 @@ RUNS = {
     'nodeBuild': host_build((), ('sh', '-c')),
     'phpBuild': host_build(('sh',), ('-e', '-c')),
     'composerInstall': host_build(('sh',), ('-c',)),
+    'siteBuild': host_build(('sh',), ('-c',)),
     'readFileFromImage': hostapi.asking(
         reads(labels, values.image, values.path), hostruns.run_container, read_file_from_image,
     ),
