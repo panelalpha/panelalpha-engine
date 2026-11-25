@@ -60,6 +60,14 @@ class FrameworkServiceTest extends TestCase
         $this->assertContains('./dist/my-app/browser:/usr/share/nginx/html:ro', $service['volumes']);
     }
 
+    public function test_a_site_built_below_the_checkout_root_is_served_from_there(): void
+    {
+        $service = $this->service(['runtime' => 'nginx', 'output_directory' => '_site', 'app_root' => 'docs']);
+
+        $this->assertContains('./docs/_site:/usr/share/nginx/html:ro', $service['volumes']);
+        $this->assertContains('./panelalpha.nginx.conf:/etc/nginx/conf.d/default.conf:ro', $service['volumes']);
+    }
+
     public function test_an_output_directory_cannot_escape_the_project(): void
     {
         // The value reaches here from a project's own angular.json.

@@ -35,9 +35,10 @@ final class NodeRuntime implements Runtime
 
     /**
      * What `npm run` would have put on PATH, for a build script run without
-     * it (see {@see nginxAssetBuildCommand()}).
+     * it (see {@see nginxAssetBuildCommand()}): the package's own, wherever it
+     * is built, as a site below its repository's root (mocha's docs/) is.
      */
-    public const NODE_MODULES_BIN_PATH = 'export PATH=/app/node_modules/.bin:$PATH';
+    public const NODE_MODULES_BIN_PATH = 'export PATH="$PWD/node_modules/.bin:$PATH"';
 
     /**
      * The variant a project compiling a dependency gets: the same Debian release and major, without `-slim`,

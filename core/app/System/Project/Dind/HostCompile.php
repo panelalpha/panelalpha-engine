@@ -138,7 +138,7 @@ class HostCompile
         $siteImage = SiteGeneratorBuild::image($decision);
         $isNode = ($isNginx && $siteImage === null) || $isNitro || HostRunProject::isNode($decision['strategy'] ?? null);
         $shipsNodeModules = $isNitro || $isMounted;
-        $appRoot = $isMounted ? AppRoot::relative($decision) : '';
+        $appRoot = $isMounted || $isNginx ? AppRoot::relative($decision) : '';
         $appDir = self::mountedAppDir($projectDir, $appRoot);
         $output = self::outputDir($decision, $isNitro);
         if ($isNginx) {
@@ -146,7 +146,7 @@ class HostCompile
         }
         $this->buildStartedAt = time();
         $image = $siteImage !== null
-            ? $this->compileSite($decision, $siteImage, $install, $build)
+            ? $this->compileSite($decision, $siteImage, $install, $build, $appRoot)
             : $this->compileIn(
                 $logger, $decision, $projectDir, $appDir, $appRoot, $install, $build, $isNode, $shipsNodeModules, $isNitro, $cached
             );
@@ -212,14 +212,14 @@ class HostCompile
      *
      * @param  array<string, mixed>  $decision
      */
-    private function compileSite(array $decision, string $image, string $install, string $build): string
+    private function compileSite(array $decision, string $image, string $install, string $build, string $appRoot): string
     {
         $account = $this->project->engineAccount();
         $env = is_array($decision['env'] ?? null) ? $decision['env'] : [];
         $script = HostNodeBuild::plainScript($install, $build);
         $image = $this->hostImage($image);
         $process = $this->runHostBuild(
-            static fn (HostBuilder $builder): array => $builder->siteBuildArgv($account, $image, $script, $env),
+            static fn (HostBuilder $builder): array => $builder->siteBuildArgv($account, $image, $script, $env, $appRoot),
             self::NODE_BUILD_TIMEOUT_SECONDS
         );
         if (! $process->isSuccessful()) {
@@ -363,7 +363,7 @@ class HostCompile
             return HostNodeBuild::runtimeImage($this->projectPackageManager($appDir), $nodeImage);
         }
 
-        return HostNodeBuild::compilerImage($install, $nodeImage, $this->projectPackageManager($projectDir));
+        return HostNodeBuild::compilerImage($install, $nodeImage, $this->projectPackageManager($appDir));
     }
 
     /**

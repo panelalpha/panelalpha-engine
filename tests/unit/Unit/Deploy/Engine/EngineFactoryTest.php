@@ -194,7 +194,7 @@ final class FakeEngine implements ContainerEngine
                 return ['podman', 'run'];
             }
 
-            public function siteBuildArgv(EngineAccount $account, string $image, string $script, array $env = []): array
+            public function siteBuildArgv(EngineAccount $account, string $image, string $script, array $env = [], string $appRoot = ''): array
             {
                 return ['podman', 'run'];
             }

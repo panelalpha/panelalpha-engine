@@ -108,12 +108,13 @@ final class FrameworkService
     private function staticSite(): array
     {
         $output = NodeRuntime::safeOutputDir($this->decision['output_directory'] ?? null);
+        $root = AppRoot::relative($this->decision);
 
         return [
             'image' => Images::NGINX_IMAGE,
             'ports' => [self::NGINX_HOST_PORT],
             'volumes' => [
-                './'.$output.':/usr/share/nginx/html:ro',
+                './'.($root === '' ? '' : $root.'/').$output.':/usr/share/nginx/html:ro',
                 './'.NginxConfig::FILENAME.':/etc/nginx/conf.d/default.conf:ro',
             ],
         ];

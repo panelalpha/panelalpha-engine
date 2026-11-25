@@ -144,7 +144,7 @@ final class DindHostBuilder implements HostBuilder
      * @param  array<string, string|int>  $env
      * @return list<string>
      */
-    public function siteBuildArgv(EngineAccount $account, string $image, string $script, array $env = []): array
+    public function siteBuildArgv(EngineAccount $account, string $image, string $script, array $env = [], string $appRoot = ''): array
     {
         $projectDir = $account->projectDir();
         $this->assertBuildable($projectDir, $image, $script, '', false);
@@ -152,7 +152,7 @@ final class DindHostBuilder implements HostBuilder
         $env = [...$this->trustStoreEnv(), ...$this->toolchainEnv(), ...$this->callerEnv($env)];
 
         return Privileged::docker()->siteBuild(
-            $this->container($account, $mounts, '/app', $env, $image, $this->trustStoreMounts()),
+            $this->container($account, $mounts, PhpHostBuild::workingDir($appRoot), $env, $image, $this->trustStoreMounts()),
             self::reportingOom($script),
         );
     }

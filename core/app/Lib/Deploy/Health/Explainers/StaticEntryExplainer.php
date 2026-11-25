@@ -2,6 +2,7 @@
 
 namespace App\Lib\Deploy\Health\Explainers;
 
+use App\Lib\Deploy\Compose\AppRoot;
 use App\Lib\Deploy\Detect\HtmlSite;
 use App\Lib\Deploy\Detect\StaticEntry;
 use App\Lib\Deploy\DetectProjectStrategy;
@@ -60,7 +61,7 @@ final class StaticEntryExplainer implements Explainer
         ];
     }
 
-    /** The directory a build writes the site to, or null when the site is served from ~/project as committed. */
+    /** The directory a build writes the site to, below its app_root, or null when the site is served from ~/project as committed. */
     private static function builtOutput(string $projectDir): ?string
     {
         $decision = DetectProjectStrategy::detect($projectDir);
@@ -71,7 +72,9 @@ final class StaticEntryExplainer implements Explainer
             return null;
         }
 
-        return NodeRuntime::safeOutputDir($decision['output_directory'] ?? null);
+        $root = AppRoot::relative($decision);
+
+        return ($root === '' ? '' : $root.'/').NodeRuntime::safeOutputDir($decision['output_directory'] ?? null);
     }
 
     /** @return array{detail: string, fix: string} */

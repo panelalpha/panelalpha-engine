@@ -623,8 +623,8 @@ class HostCompileFallbacksTest extends TestCase
         $builder->method('memoryLimitMb')->willReturn(2048);
         $builder->method('memoryOrigin')->willReturn(new BuildMemory('2048m'));
         $builder->method('siteBuildArgv')->willReturnCallback(
-            static fn (EngineAccount $account, string $image, string $script, array $env = []): array => [
-                'site-build', $account->projectDir(), $image, $script, (string) json_encode($env),
+            static fn (EngineAccount $account, string $image, string $script, array $env = [], string $appRoot = ''): array => [
+                'site-build', $account->projectDir(), $image, $script, (string) json_encode($env), $appRoot,
             ]
         );
         $builder->method('nodeBuildArgv')->willReturnCallback(

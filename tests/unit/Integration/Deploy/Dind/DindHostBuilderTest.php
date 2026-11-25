@@ -44,6 +44,20 @@ class DindHostBuilderTest extends TestCase
         $this->assertStringContainsString('astro build', $build['script']);
     }
 
+    public function test_a_site_below_the_checkout_root_is_built_there_with_the_whole_checkout_mounted(): void
+    {
+        $build = LocalRoot::build($this->builder()->siteBuildArgv(
+            $this->account('jekyll'),
+            'ruby:3.3-bookworm',
+            'gem install github-pages --no-document',
+            [],
+            'docs'
+        ));
+
+        $this->assertSame('/app/docs', $build['workdir']);
+        $this->assertContains('/home/jekyll/project:/app', $build['mounts']);
+    }
+
     public function test_prepare_cache_is_scoped_and_owned_by_build_user(): void
     {
         $request = $this->builder()->prepareCacheArgv($this->account('landingpagebolt'));
