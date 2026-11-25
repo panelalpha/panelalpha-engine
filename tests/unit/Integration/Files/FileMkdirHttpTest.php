@@ -20,6 +20,8 @@ class FileMkdirHttpTest extends TestCase
 {
     private string $tmpRoot;
 
+    private bool $onInMemoryDatabase = false;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -39,6 +41,7 @@ class FileMkdirHttpTest extends TestCase
         DB::purge('sqlite');
         DB::reconnect('sqlite');
         DB::setDefaultConnection('sqlite');
+        $this->onInMemoryDatabase = true;
         (require base_path('database/migrations/2014_10_12_000000_create_users_table.php'))->up();
 
         $user = new User();
@@ -54,7 +57,9 @@ class FileMkdirHttpTest extends TestCase
 
     protected function tearDown(): void
     {
-        Schema::dropIfExists('users');
+        if ($this->onInMemoryDatabase) {
+            Schema::dropIfExists('users');
+        }
         if (isset($this->tmpRoot)) {
             chmod($this->tmpRoot . '/home/alice', 0755);
             exec('rm -rf ' . escapeshellarg($this->tmpRoot));
