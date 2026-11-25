@@ -288,4 +288,36 @@ class HostNodeBuildTest extends TestCase
         $this->assertStringStartsWith("sh -c 'command -v corepack", $prepare);
         $this->assertStringStartsWith('HUSKY=0 LEFTHOOK=0 CI=1 pnpm install', $rest);
     }
+
+    /**
+     * A site generator's image carries no Node, but its install can be a JS one (VitePress's
+     * `{{js.install}}`): the account running the site build cannot write /usr/local, so corepack and npm
+     * had to be moved under /tmp here too, or the build died with
+     * `EACCES: permission denied, symlink '…pnpm.js' -> '/usr/local/bin/pnpm'`.
+     */
+    public function test_a_site_build_provisions_corepack_like_a_node_build(): void
+    {
+        $install = JsPackageManager::installCommand('pnpm', ['pnpm-lock.yaml' => true]);
+
+        $script = HostNodeBuild::plainScript($install, 'npx vitepress build docs');
+        $this->assertStringStartsWith('export PATH=/tmp/corepack-bin:/tmp/corepack-npm/bin:$PATH', $script);
+        $this->assertStringContainsString('corepack enable --install-directory /tmp/corepack-bin', $script);
+        $this->assertStringContainsString('npm install -g --prefix /tmp/corepack-npm corepack', $script);
+        $this->assertStringNotContainsString('corepack enable && ', $script);
+        $this->assertStringNotContainsString('npm install -g corepack', $script);
+        // The install keeps the environment it came with, and the build still runs after it.
+        $this->assertStringContainsString('HUSKY=0 LEFTHOOK=0 CI=1 pnpm install --frozen-lockfile', $script);
+        $this->assertStringEndsWith('&& npx vitepress build docs', $script);
+    }
+
+    /** A site generator's own tooling is left exactly as the recipe wrote it. */
+    public function test_a_site_build_without_node_tooling_is_unchanged(): void
+    {
+        $this->assertSame(
+            'bundle install --jobs 4 --retry 3 && bundle exec jekyll build',
+            HostNodeBuild::plainScript('bundle install --jobs 4 --retry 3', 'bundle exec jekyll build')
+        );
+        $this->assertSame('hugo --gc --minify --baseURL /', HostNodeBuild::plainScript('', 'hugo --gc --minify --baseURL /'));
+        $this->assertSame('', HostNodeBuild::plainScript('', ''));
+    }
 }

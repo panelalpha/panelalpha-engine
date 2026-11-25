@@ -245,12 +245,24 @@ class HostNodeBuild
     }
 
     /**
-     * A non-JavaScript host compile: the recipe's install and build only, since innerScript()'s lockfile
-     * copying fails there on `cp: can't stat '/app/package-lock.json'`.
+     * A host compile in the recipe's own image: its install and build, and the tooling the install needs,
+     * since innerScript()'s lockfile copying fails there on `cp: can't stat '/app/package-lock.json'`.
+     *
+     * A site generator's image is no Node image, but its install can still be one (`{{js.install}}` in the
+     * VitePress recipe): provisioned here as innerScript() does, or `corepack enable` writes /usr/local/bin
+     * as the account and the build dies with `EACCES: permission denied, symlink '...pnpm.js' ->
+     * '/usr/local/bin/pnpm'`.
      */
     public static function plainScript(string $install, string $build): string
     {
-        $parts = array_values(array_filter([trim($install), trim($build)], static fn (string $p): bool => $p !== ''));
+        $prepare = self::provisioning($install);
+        [, $install] = self::splitToolingPrefix($install);
+        $parts = [];
+        if ($prepare !== '') {
+            $parts[] = 'export PATH='.self::PROVISIONED_PATH.':$PATH';
+            $parts[] = $prepare;
+        }
+        $parts = [...$parts, ...array_values(array_filter([trim($install), trim($build)], static fn (string $p): bool => $p !== ''))];
 
         return implode(' && ', $parts);
     }
