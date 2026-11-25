@@ -245,7 +245,8 @@ class ExampleDomainCreateCommandTest extends TestCase
     }
 
     /**
-     * A root broker that answers every request with a refusal, and writes down the argv of the one that runs wp-cli.
+     * A root broker that makes the account's .wp-cli, refuses every other request, and writes down the argv of the one
+     * that runs wp-cli.
      *
      * @return string the file it writes that argv to
      */
@@ -255,7 +256,7 @@ class ExampleDomainCreateCommandTest extends TestCase
         mkdir($this->tmpRoot);
         $log = $this->tmpRoot . '/exec-as';
         $client = $this->tmpRoot . '/pa-root';
-        file_put_contents($client, "#!/bin/sh\n[ \"\$1\" = account-container.exec ] && printf '%s\\n' \"\$@\" > " . escapeshellarg($log) . "\necho 'wp-cli refused' >&2\nexit 1\n");
+        file_put_contents($client, "#!/bin/sh\ncase \"\$*\" in *files.makeDirectories*/.wp-cli) exit 0;; esac\n[ \"\$1\" = account-container.exec ] && printf '%s\\n' \"\$@\" > " . escapeshellarg($log) . "\necho 'wp-cli refused' >&2\nexit 1\n");
         chmod($client, 0755);
         LocalRoot::answerWith($client);
 
