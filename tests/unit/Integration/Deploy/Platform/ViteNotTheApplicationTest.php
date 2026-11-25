@@ -4,6 +4,7 @@ namespace Tests\Integration\Deploy\Platform;
 
 use App\Lib\Deploy\DetectProjectStrategy;
 use App\Lib\Deploy\Platform\Strategies;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -51,6 +52,25 @@ class ViteNotTheApplicationTest extends TestCase
         $this->reactRouterApp("export default { ssr: false };\n");
 
         $this->assertSame(Strategies::VITE, DetectProjectStrategy::detect($this->dir)['strategy']);
+    }
+
+    /** @return array<string, array{string}> */
+    public static function serverConfigs(): array
+    {
+        return [
+            'commented out' => ["export default {\n  // ssr: false,\n  ssr: true,\n};\n"],
+            'block comment' => ["export default { /* ssr: false */ } satisfies Config;\n"],
+            'under a condition' => ["const spa = process.env.SPA === '1';\nexport default { ...(spa ? { ssr: false } : {}) } satisfies Config;\n"],
+        ];
+    }
+
+    /** Only an `ssr: false` every build applies makes the app a static site. */
+    #[DataProvider('serverConfigs')]
+    public function test_an_ssr_false_that_does_not_apply_keeps_the_server(string $config): void
+    {
+        $this->reactRouterApp($config);
+
+        $this->assertSame('React Router', DetectProjectStrategy::detect($this->dir)['label']);
     }
 
     public function test_a_django_application_building_its_assets_with_vite_is_django(): void

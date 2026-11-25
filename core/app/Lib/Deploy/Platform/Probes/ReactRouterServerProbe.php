@@ -7,10 +7,12 @@ use App\Lib\Deploy\Platform\ProjectContext;
 
 /**
  * A React Router framework app that builds a server: `@react-router/dev` or a react-router.config, unless that
- * config sets `ssr: false`, which builds only `build/client` for a static host.
+ * config sets `ssr: false` for every build, which builds only `build/client` for a static host.
  */
 final class ReactRouterServerProbe implements PlatformProbe
 {
+    private const SSR_OFF = '/\bssr\s*:\s*false\b/';
+
     public function id(): string
     {
         return 'react-router-server';
@@ -23,6 +25,6 @@ final class ReactRouterServerProbe implements PlatformProbe
             return false;
         }
 
-        return preg_match('/\bssr\s*:\s*false\b/', $config ?? '') !== 1;
+        return JsConfigText::of($config ?? '')->ownMatches(self::SSR_OFF) === [];
     }
 }
