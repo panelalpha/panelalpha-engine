@@ -63,6 +63,17 @@ class MysqlAccountStatementsHttpTest extends TestCase
         $this->assertTrue(MysqlDatabase::query()->where('database', 'shop_blog')->exists());
     }
 
+    public function test_a_database_created_meanwhile_is_refused_as_the_record_check_refuses_it(): void
+    {
+        $this->mysql->existingDatabases = ['shop_race'];
+
+        $this->postJson('/api/projects/shop/mysql/databases', ['name' => 'race'])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.name.0', 'Database with given name already exists.');
+
+        $this->assertFalse(MysqlDatabase::query()->where('database', 'shop_race')->exists());
+    }
+
     public function test_a_deleted_database_is_dropped_and_revoked_from_every_user(): void
     {
         $this->shop->mysqlDatabases()->create(['database' => 'shop_main']);

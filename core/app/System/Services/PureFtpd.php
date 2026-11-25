@@ -3,6 +3,7 @@
 namespace App\System\Services;
 
 use App\Exceptions\DockerErrorException;
+use App\Exceptions\FtpUserExistsException;
 use App\System as EngineSystem;
 use App\System\Privileged;
 use App\System\Privileged\RootEngineServices;
@@ -49,6 +50,7 @@ class PureFtpd
     }
 
     /**
+     * @throws FtpUserExistsException when the login exists, as one created meanwhile does
      * @throws DockerErrorException
      */
     public function useradd(
@@ -60,10 +62,24 @@ class PureFtpd
         ?int $quota = null,
     ): void {
         $enforcedQuota = $this->enforcedQuota($quota);
-        $this->withPassword($password, $this->services()->ftpAddUser(
-            $ftpUser, $uid, $gid, $containerPath, $enforcedQuota === null ? '' : (string) $enforcedQuota,
-        ));
+        try {
+            $this->withPassword($password, $this->services()->ftpAddUser(
+                $ftpUser, $uid, $gid, $containerPath, $enforcedQuota === null ? '' : (string) $enforcedQuota,
+            ));
+        } catch (\Exception $e) {
+            throw $this->existsAfterRefusal($ftpUser) ? FtpUserExistsException::named($ftpUser) : $e;
+        }
         $this->makeDatabase();
+    }
+
+    /** A lookup that fails too leaves the add's own failure to be reported. */
+    private function existsAfterRefusal(string $ftpUser): bool
+    {
+        try {
+            return $this->userExists($ftpUser);
+        } catch (\Exception) {
+            return false;
+        }
     }
 
     /**

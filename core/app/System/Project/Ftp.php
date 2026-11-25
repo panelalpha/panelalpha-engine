@@ -3,6 +3,7 @@
 namespace App\System\Project;
 
 use App\Exceptions\DockerErrorException;
+use App\Exceptions\FtpUserExistsException;
 use App\System\Privileged;
 use App\System\Privileged\InvalidArgument;
 use App\System\Project as UserProject;
@@ -33,14 +34,11 @@ class Ftp
         $model = $this->project->model();
         [$uid, $gid] = $model->linuxIds();
 
-        $this->project->system()->ftp()->useradd(
-            $ftpUser,
-            $password,
-            $uid,
-            $gid,
-            $containerPath,
-            $quota,
-        );
+        try {
+            $this->project->system()->ftp()->useradd($ftpUser, $password, $uid, $gid, $containerPath, $quota);
+        } catch (FtpUserExistsException) {
+            throw ValidationException::withMessages(['user' => 'User already exists.']);
+        }
     }
 
     /**

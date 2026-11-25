@@ -32,6 +32,9 @@ class DatabaseController extends Controller
     /** @var list<string> */
     private const RESERVED_NAMES = ['information_schema', 'mysql', 'performance_schema', 'sys'];
 
+    /** MySQL's ER_DB_CREATE_EXISTS. */
+    private const DATABASE_EXISTS = 1007;
+
     #[OA\Get(
         path: '/projects/{username}/mysql/databases',
         summary: 'List MySQL databases of a project',
@@ -164,8 +167,7 @@ class DatabaseController extends Controller
             ]);
         }
 
-        $mysql = app(System::class)->mysql();
-        $mysql->databases()->createDatabase($dbname);
+        $this->createDatabase($dbname);
 
         /** @var MysqlDatabase */
         $db = MysqlDatabase::create([
@@ -174,6 +176,23 @@ class DatabaseController extends Controller
         ]);
 
         return new MysqlDatabaseResource($db);
+    }
+
+    /**
+     * A concurrent create of the same name passes the record check too; MySQL refuses the second.
+     *
+     * @throws ValidationException
+     */
+    private function createDatabase(string $dbname): void
+    {
+        try {
+            app(System::class)->mysql()->databases()->createDatabase($dbname);
+        } catch (\PDOException $e) {
+            if (($e->errorInfo[1] ?? null) === self::DATABASE_EXISTS) {
+                throw ValidationException::withMessages(['name' => 'Database with given name already exists.']);
+            }
+            throw $e;
+        }
     }
 
     #[OA\Delete(

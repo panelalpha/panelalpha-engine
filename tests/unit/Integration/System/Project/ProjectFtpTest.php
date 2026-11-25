@@ -59,6 +59,30 @@ class ProjectFtpTest extends TestCase
         $this->assertSame(['compose.ftpAddUser', 'compose.ftpMakeDatabase'], $system->actions());
     }
 
+    public function test_a_login_created_meanwhile_is_refused_as_the_check_refuses_it(): void
+    {
+        $system = $this->recordingSystem(userExistsExitCode: 0, addUserError: 'Error. Account already exists');
+        $project = new Project($system, $this->userModel('alice', 1001, 1001));
+
+        try {
+            $project->ftp()->create('race@example.com', 'secret', '/public_html', null);
+            $this->fail('a login that exists should be refused');
+        } catch (ValidationException $e) {
+            $this->assertSame(['user' => ['User already exists.']], $e->errors());
+        }
+        $this->assertSame(['compose.ftpAddUser', 'compose.ftpShowUser'], $system->actions());
+    }
+
+    public function test_an_add_that_fails_for_another_reason_keeps_its_own_failure(): void
+    {
+        $system = $this->recordingSystem(userExistsExitCode: 16, addUserError: 'pure-ftpd is not running');
+        $project = new Project($system, $this->userModel('alice', 1001, 1001));
+
+        $this->expectExceptionMessage('pure-ftpd is not running');
+
+        $project->ftp()->create('race@example.com', 'secret', '/public_html', null);
+    }
+
     public function test_create_rejects_missing_directory(): void
     {
         $system = $this->recordingSystem();
@@ -221,9 +245,9 @@ class ProjectFtpTest extends TestCase
     /**
      * @return System&object{execJournal: list<string>, processJournal: list<string>, requests: list<list<string>>}
      */
-    private function recordingSystem(int $userExistsExitCode = 0, string $duOutput = "0\tpath\n"): System
+    private function recordingSystem(int $userExistsExitCode = 0, string $duOutput = "0\tpath\n", ?string $addUserError = null): System
     {
-        return new class ($this->tmpRoot, $userExistsExitCode, $duOutput) extends System {
+        return new class ($this->tmpRoot, $userExistsExitCode, $duOutput, $addUserError) extends System {
             /** @var list<string> */
             public array $execJournal = [];
             /** @var list<array<string, string>> */
@@ -239,6 +263,7 @@ class ProjectFtpTest extends TestCase
                 private string $engineRoot,
                 private int $userExistsExitCode,
                 private string $duOutput,
+                private ?string $addUserError,
             ) {
             }
 
@@ -268,6 +293,9 @@ class ProjectFtpTest extends TestCase
                 $line = is_array($cmd) ? implode(' ', LocalRoot::plain($cmd) ?: $cmd) : $cmd;
                 $this->execJournal[] = $line;
                 $this->envJournal[] = $env;
+                if ($this->addUserError !== null && LocalRoot::action((array) $cmd) === 'compose.ftpAddUser') {
+                    throw new \Exception($this->addUserError);
+                }
                 if (str_contains($line, 'du -shm')) {
                     return $this->duOutput;
                 }

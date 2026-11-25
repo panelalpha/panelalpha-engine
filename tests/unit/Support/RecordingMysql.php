@@ -27,6 +27,9 @@ class RecordingMysql extends Mysql
     /** @var list<string> */
     public array $existingUsers = [];
 
+    /** @var list<string> databases the server has without a record, as a concurrent create leaves them */
+    public array $existingDatabases = [];
+
     private PDO $unused;
 
     public function __construct()
@@ -81,10 +84,13 @@ class RecordingMysql extends Mysql
         $calls = $this->calls;
         $sizes = $this->sizes;
 
-        return new class($this->unused, $calls, $sizes) extends Databases
+        return new class($this->unused, $calls, $sizes, $this->existingDatabases) extends Databases
         {
-            /** @param array<string, int> $sizes */
-            public function __construct(PDO $pdo, private readonly ArrayObject $calls, private readonly array $sizes)
+            /**
+             * @param  array<string, int>  $sizes
+             * @param  list<string>  $existing
+             */
+            public function __construct(PDO $pdo, private readonly ArrayObject $calls, private readonly array $sizes, private readonly array $existing)
             {
                 parent::__construct($pdo);
             }
@@ -92,6 +98,11 @@ class RecordingMysql extends Mysql
             public function createDatabase(string $name): void
             {
                 $this->calls[] = ['createDatabase', $name];
+                if (in_array($name, $this->existing, true)) {
+                    $refused = new \PDOException("SQLSTATE[HY000]: General error: 1007 Can't create database '{$name}'; database exists");
+                    $refused->errorInfo = ['HY000', 1007, "Can't create database '{$name}'; database exists"];
+                    throw $refused;
+                }
             }
 
             public function deleteDatabase(string $name): void
