@@ -91,6 +91,26 @@ class RuntimeSidecarsLogTest extends TestCase
         );
     }
 
+    public function test_a_test_slice_running_the_projects_locally_built_tag_adds_no_services(): void
+    {
+        file_put_contents($this->dir . '/docker-compose.decommission.yml', <<<'YAML'
+        services:
+          rustfs-decommission-latest:
+            image: ${RUSTFS_DOCKER_IMAGE:-rustfs-local:decommission-latest}
+          rustfs-decommission-tier:
+            image: ${RUSTFS_TIER_DOCKER_IMAGE:-minio/minio:latest}
+        YAML);
+
+        [$result, $lines] = $this->sidecars();
+
+        $this->assertSame(['services' => [], 'volumes' => [], 'env' => []], $result);
+        $this->assertContains(
+            'Skipped docker-compose.decommission.yml as a source of backing services: service rustfs-decommission-latest '
+            . "runs rustfs-local:decommission-latest, an image built on the author's machine that no registry holds",
+            $lines
+        );
+    }
+
     public function test_without_compose_or_env_there_are_no_sidecars(): void
     {
         [$result, $lines] = $this->sidecars();

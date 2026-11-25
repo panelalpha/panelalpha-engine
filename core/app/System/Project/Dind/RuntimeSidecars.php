@@ -7,6 +7,7 @@ use App\Lib\Deploy\Compose\ComposeFileInspector;
 use App\Lib\Deploy\Compose\ComposeFileReferences;
 use App\Lib\Deploy\Compose\ComposeHarden;
 use App\Lib\Deploy\Compose\ComposeYaml;
+use App\Lib\Deploy\Compose\DeployCompose;
 use App\Lib\Deploy\Compose\GeneratedCompose;
 use App\Lib\Deploy\Compose\MovedImages;
 use App\Lib\Deploy\Compose\RuntimeSidecars as ComposeSidecars;
@@ -196,7 +197,7 @@ class RuntimeSidecars
         $rootBuildNames = $this->rootBuildNames($projectDir);
         foreach ($candidates as $candidate) {
             $raw = $this->dind->projectTree()->read($projectDir.'/'.$candidate);
-            if ($raw === null || $this->extendsAnotherFile($candidate, $raw)) {
+            if ($raw === null || $this->extendsAnotherFile($candidate, $raw) || $this->runsALocallyBuiltImage($candidate, $raw)) {
                 continue;
             }
             $extracted = ComposeHarden::extractRuntimeSidecarsFromYaml(
@@ -246,6 +247,38 @@ class RuntimeSidecars
         );
 
         return true;
+    }
+
+    /**
+     * A slice running a `<name>-local` tag it does not build tests an image a script builds first, not a stack:
+     * rustfs's `docker-compose.decommission.yml` runs `rustfs-local:decommission-latest`, which no registry holds.
+     */
+    private function runsALocallyBuiltImage(string $candidate, string $raw): bool
+    {
+        $services = ComposeYaml::parse($raw)['services'] ?? null;
+        foreach (is_array($services) ? $services : [] as $name => $service) {
+            $image = is_array($service) && ! isset($service['build']) ? self::localBuildTag($service['image'] ?? null) : null;
+            if ($image !== null) {
+                $this->dind->shell()->logger()?->info(
+                    "Skipped {$candidate} as a source of backing services: service {$name} runs {$image}, "
+                    .'an image built on the author\'s machine that no registry holds'
+                );
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function localBuildTag(mixed $image): ?string
+    {
+        $ref = DeployCompose::resolvedImageRef($image);
+        if ($ref === null || str_contains($ref, '/')) {
+            return null;
+        }
+
+        return str_ends_with(explode(':', $ref, 2)[0], '-local') ? $ref : null;
     }
 
     /**

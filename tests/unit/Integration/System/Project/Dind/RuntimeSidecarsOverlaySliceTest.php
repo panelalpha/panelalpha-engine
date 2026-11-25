@@ -52,6 +52,16 @@ class RuntimeSidecarsOverlaySliceTest extends TestCase
             image: redis:7-alpine
         YAML;
 
+    private const RUSTFS_DECOMMISSION = <<<'YAML'
+        services:
+          rustfs-decommission-latest:
+            image: ${RUSTFS_DOCKER_IMAGE:-rustfs-local:decommission-latest}
+            ports:
+              - "9100:9000"
+          rustfs-decommission-tier:
+            image: ${RUSTFS_TIER_DOCKER_IMAGE:-minio/minio:latest}
+        YAML;
+
     /** @var list<string> */
     private array $dirs = [];
 
@@ -83,6 +93,25 @@ class RuntimeSidecarsOverlaySliceTest extends TestCase
         $this->assertTrue($extends->invoke($sidecars, 'docker-compose.https.yml', self::ATLAS_HTTPS));
         $this->assertTrue($extends->invoke($sidecars, 'compose.drizzle.yaml', self::PANGOLIN_DRIZZLE));
         $this->assertFalse($extends->invoke($sidecars, 'docker-compose.production.yml', self::ATLAS_PRODUCTION));
+    }
+
+    public function test_a_slice_running_a_locally_built_tag_is_not_a_source_of_backing_services(): void
+    {
+        $sidecars = new RuntimeSidecars($this->dind());
+        $runsLocalBuild = new \ReflectionMethod(RuntimeSidecars::class, 'runsALocallyBuiltImage');
+
+        $this->assertTrue($runsLocalBuild->invoke($sidecars, 'docker-compose.decommission.yml', self::RUSTFS_DECOMMISSION));
+        $this->assertFalse($runsLocalBuild->invoke($sidecars, 'docker-compose.production.yml', self::ATLAS_PRODUCTION));
+        $this->assertFalse($runsLocalBuild->invoke(
+            $sidecars,
+            'docker-compose.e2e.yml',
+            "services:\n  app:\n    build: .\n    image: app-local:e2e\n  db:\n    image: postgres:16\n"
+        ));
+        $this->assertFalse($runsLocalBuild->invoke(
+            $sidecars,
+            'docker-compose.mirror.yml',
+            "services:\n  app:\n    image: ghcr.io/acme/app-local:1\n"
+        ));
     }
 
     public function test_the_production_slice_is_read_before_the_others(): void
