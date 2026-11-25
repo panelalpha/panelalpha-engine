@@ -186,6 +186,23 @@ class ComposeExtendsTest extends TestCase
         ComposeExtends::resolve($compose, $this->reader([]));
     }
 
+    public function test_a_service_named_like_one_in_another_file_is_not_a_cycle(): void
+    {
+        $compose = [
+            'services' => [
+                'app' => ['extends' => 'base', 'command' => 'go'],
+                'base' => ['extends' => ['file' => 'other.yml', 'service' => 'x']],
+            ],
+        ];
+        $other = "services:\n  base:\n    image: alpine\n  x:\n    extends: base\n    user: root\n";
+
+        $app = ComposeExtends::resolve($compose, $this->reader(['other.yml' => $other]))['services']['app'];
+
+        $this->assertSame('alpine', $app['image']);
+        $this->assertSame('root', $app['user']);
+        $this->assertSame('go', $app['command']);
+    }
+
     public function test_a_service_extending_itself_is_a_cycle(): void
     {
         $compose = ['services' => ['a' => ['image' => 'x', 'extends' => 'a']]];

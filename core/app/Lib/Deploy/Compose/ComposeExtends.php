@@ -25,7 +25,7 @@ final class ComposeExtends
 
         foreach ($compose['services'] as $name => $service) {
             if (is_array($service)) {
-                $compose['services'][$name] = self::resolveService($service, $compose['services'], $read, [], 0);
+                $compose['services'][$name] = self::resolveService($service, $compose['services'], '', $read, [], 0);
             }
         }
 
@@ -35,11 +35,12 @@ final class ComposeExtends
     /**
      * @param  array<string, mixed>  $service
      * @param  array<array-key, mixed>  $siblings  the service map `extends` (same-file) resolves against
+     * @param  string  $siblingsFile  the project-relative file $siblings come from, '' for the project's own
      * @param  callable(string): ?string  $read
      * @param  list<string>  $seen  file:service keys already on the chain, to catch a cycle
      * @return array<string, mixed>
      */
-    private static function resolveService(array $service, array $siblings, callable $read, array $seen, int $depth): array
+    private static function resolveService(array $service, array $siblings, string $siblingsFile, callable $read, array $seen, int $depth): array
     {
         $extends = $service['extends'] ?? null;
         unset($service['extends']);
@@ -56,7 +57,7 @@ final class ComposeExtends
         }
 
         if ($file === null) {
-            return self::extendSibling($service, $targetName, $siblings, $read, $seen, $depth);
+            return self::extendSibling($service, $targetName, $siblings, $siblingsFile, $read, $seen, $depth);
         }
 
         return self::extendFromFile($service, $targetName, $file, $read, $seen, $depth);
@@ -69,16 +70,16 @@ final class ComposeExtends
      * @param  list<string>  $seen
      * @return array<string, mixed>
      */
-    private static function extendSibling(array $service, string $targetName, array $siblings, callable $read, array $seen, int $depth): array
+    private static function extendSibling(array $service, string $targetName, array $siblings, string $siblingsFile, callable $read, array $seen, int $depth): array
     {
-        $key = ':'.$targetName;
+        $key = $siblingsFile.':'.$targetName;
         if (in_array($key, $seen, true)) {
             throw new \InvalidArgumentException("The compose file extends {$targetName} in a cycle.");
         }
         if (! is_array($siblings[$targetName] ?? null)) {
             throw new \InvalidArgumentException("The compose file extends {$targetName}, which it does not define.");
         }
-        $base = self::resolveService($siblings[$targetName], $siblings, $read, array_merge($seen, [$key]), $depth + 1);
+        $base = self::resolveService($siblings[$targetName], $siblings, $siblingsFile, $read, array_merge($seen, [$key]), $depth + 1);
 
         return self::merge($base, $service);
     }
@@ -106,7 +107,7 @@ final class ComposeExtends
         }
         $dir = dirname($relative) === '.' ? '' : dirname($relative);
         $rebased = NestedCompose::rebase(['services' => $parsed['services']], $dir)['services'];
-        $base = self::resolveService($rebased[$targetName], $rebased, $read, array_merge($seen, [$key]), $depth + 1);
+        $base = self::resolveService($rebased[$targetName], $rebased, $relative, $read, array_merge($seen, [$key]), $depth + 1);
 
         return self::merge($base, $service);
     }
