@@ -365,4 +365,71 @@ class DependencyFailureTest extends TestCase
 
         $this->assertStringNotContainsString('environment variables', $message);
     }
+
+    /**
+     * monica: its `app` container is unhealthy, its own health check failed without printing anything, and its
+     * last lines are a completed startup. The sentence then read as if Apache's notices were the cause.
+     */
+    public function test_an_unhealthy_dependency_whose_health_check_printed_nothing_says_so(): void
+    {
+        $said = 'INFO Clearing the compiled events. INFO Cached events cleared successfully. '
+            . "AH00558: apache2: Could not reliably determine the server's fully qualified domain name, using 172.18.0.3. "
+            . '[Wed Nov 25 11:05:58.963952 2026] [mpm_prefork:notice] [pid 141:tid 141] AH00163: Apache/2.4.71 (Debian) PHP/8.4.28 configured -- resuming normal operations';
+        $stderr = DependencyFailure::describe('monica-app-1', 'unhealthy', $said, DependencyFailure::probe([
+            'Status' => 'unhealthy',
+            'Log' => [['ExitCode' => 22, 'Output' => '']],
+        ]))
+            . "\nContainer monica-app-1 Error dependency app failed to start\n"
+            . 'dependency failed to start: container monica-app-1 is unhealthy';
+
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+        $this->assertStringContainsString('Its own health check never passed and printed nothing, so the reason is not in it', $message);
+        $this->assertStringContainsString('probes the port the service serves', $message);
+        // Ahead of the quote, which is exactly what reads as the cause.
+        $this->assertLessThan(mb_strpos($message, 'It printed:'), mb_strpos($message, 'never passed and printed nothing'));
+        $this->assertSame('dependency-failed', DeployFailureExplainer::match($stderr)['rule']);
+    }
+
+    /** Nothing printed at all: the advice still says what failed, and no empty quote follows it. */
+    public function test_a_silent_health_check_with_no_output_still_explains_itself(): void
+    {
+        $stderr = DependencyFailure::describe('project-app-1', 'unhealthy', '', '');
+
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+        $this->assertStringContainsString('never passed and printed nothing, so the reason is not in it', $message);
+        $this->assertStringContainsString('check that its command exists in the image', $message);
+        $this->assertStringNotContainsString('It printed:', $message);
+    }
+
+    /** An exited service is not a silent health check, and gets no advice about a check it does not run. */
+    public function test_an_exited_dependency_gets_no_health_check_advice(): void
+    {
+        $stderr = DependencyFailure::describe('project-config-1', 'exited with code 1', 'element-call: ELEMENT_CALL_HOMESERVER_URL is not set');
+
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+        $this->assertStringNotContainsString('health check never passed', $message);
+    }
+
+    /**
+     * dootask: the probe is a bare `curl`, so its progress meter came before `curl: (7) …` and the sentence kept
+     * the meter instead of the reason. The meter is not part of what the check said.
+     */
+    public function test_curl_progress_meter_is_not_part_of_what_the_probe_said(): void
+    {
+        $meter = '% Total % Received % Xferd Average Speed Time Time Time Current Dload Upload Total Spent Left Speed'
+            . "\n  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0"
+            . "\n  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0"
+            . "\ncurl: (7) Failed to connect to localhost port 80 after 0 ms: Could not connect to server";
+
+        $probe = DependencyFailure::probe(['Status' => 'unhealthy', 'Log' => [['ExitCode' => 7, 'Output' => $meter]]]);
+        $line = DependencyFailure::describe('dootask-php-', 'unhealthy', "INFO spawned: 'php' with pid 178", $probe);
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($line));
+
+        $this->assertSame('curl: (7) Failed to connect to localhost port 80 after 0 ms: Could not connect to server', $probe);
+        $this->assertStringNotContainsString('% Total', $message);
+        $this->assertStringContainsString('Its health check said: curl: (7) Failed to connect to localhost port 80 after 0 ms: Could not connect to server.', $message);
+    }
 }

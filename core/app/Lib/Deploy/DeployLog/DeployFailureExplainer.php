@@ -91,6 +91,14 @@ class DeployFailureExplainer
     private const CONFIG_NOT_PROVIDED = ' Its own configuration check names environment variables the project does not '
         .'set correctly: %s. Set %s in the project\'s environment variables and deploy again.';
 
+    /**
+     * An unhealthy container whose own health check printed nothing at all (a `curl -f`, a silent probe): the
+     * sentence then reads as if the application's last lines — often a successful start — were the cause, and
+     * nothing says the check itself never passed.
+     */
+    private const HEALTH_CHECK_SAID_NOTHING = ' Its own health check never passed and printed nothing, so the reason is '
+        .'not in it: check that its command exists in the image, probes the port the service serves, and gets time to start.';
+
     public static function explain(string $output): ?string
     {
         $match = self::match($output);
@@ -630,6 +638,9 @@ class DeployFailureExplainer
                         .self::capabilityAdvice($said)
                         .self::databaseMajorAdvice($said)
                         .self::missingConfigAdvice($probe.' '.$said);
+                    if ($m[2] === 'unhealthy' && $probe === '') {
+                        $sentence .= self::HEALTH_CHECK_SAID_NOTHING;
+                    }
                     if ($probe !== '') {
                         $sentence .= ' Its health check said: '.self::sentence(self::clip($probe));
                     }

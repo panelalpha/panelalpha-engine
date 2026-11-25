@@ -86,13 +86,38 @@ final class DependencyFailure
     {
         $log = is_array($health['Log'] ?? null) ? $health['Log'] : [];
         foreach (array_reverse($log) as $entry) {
-            $output = is_array($entry) ? trim((string) ($entry['Output'] ?? '')) : '';
+            $output = is_array($entry) ? self::withoutProgressMeter((string) ($entry['Output'] ?? '')) : '';
             if (($entry['ExitCode'] ?? 0) !== 0 && $output !== '') {
                 return implode("\n", array_slice(preg_split('/\R/', $output) ?: [], 0, self::CAUSE_LINES));
             }
         }
 
         return '';
+    }
+
+    /**
+     * A probe written as a bare `curl` prints its progress meter before it says what failed: a header and rows
+     * of counters and clock fields that push `curl: (7) …` out of the few lines the sentence keeps. The meter is
+     * taken out wherever it sits, so a probe whose meter and reason share one line keeps the reason.
+     */
+    private static function withoutProgressMeter(string $output): string
+    {
+        $field = '(?:\d+%?|--:--:--|\d+:\d+:\d+)';
+        $output = (string) preg_replace(
+            '/%\s*Total\s+% Received\s+% Xferd\s+Average\s+Speed(?:\s+Time)+\s+Current\s+Dload\s+Upload\s+Total\s+Spent\s+Left\s+Speed/',
+            '',
+            $output
+        );
+        $output = (string) preg_replace('/(?:'.$field.'\s+)+--:--:--(?:\s+'.$field.')+/', ' ', $output);
+
+        $lines = [];
+        foreach (preg_split('/\R/', $output) ?: [] as $line) {
+            if (trim($line) !== '') {
+                $lines[] = trim((string) preg_replace('/\s{2,}/', ' ', $line));
+            }
+        }
+
+        return implode("\n", $lines);
     }
 
     /**
