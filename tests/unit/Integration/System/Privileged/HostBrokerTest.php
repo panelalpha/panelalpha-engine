@@ -24,7 +24,7 @@ final class HostBrokerTest extends TestCase
             $script
         );
         $this->assertStringEndsWith(
-            "'/var/cache/panelalpha/projects/alice/gradle'; do "
+            "'/var/cache/panelalpha/projects/alice/bundle'; do "
             .'if [ -L "$cache" ] || { [ -e "$cache" ] && [ ! -d "$cache" ]; }; then rm -rf -- "$cache" || exit 1; fi; '
             ."mkdir -p -- \"\$cache\" && chown -h -- '1001:1002' \"\$cache\" || exit 1; done",
             $script
