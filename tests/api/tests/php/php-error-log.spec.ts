@@ -12,6 +12,9 @@ const LOG_TIMEOUT_MS = 20_000;
 const LOG_POLL_INTERVAL_MS = 1_000;
 const PROBE_TIMEOUT_MS = 60_000;
 
+/** Probes are asked of the engine itself, so a host PanelAlpha Online's proxy cannot reach still answers. */
+const SERVED_BY_THIS_ENGINE = { tunnel: 'none' } as const;
+
 /** Writes a PHP probe that raises a warning with `marker` and asks the site for it. */
 async function raiseWarning(
   api: EngineApi,
@@ -45,7 +48,7 @@ test.describe('PHP error log', () => {
     anonymousRequest,
     userFactory,
   }) => {
-    const user = await userFactory.createSimpleUser();
+    const user = await userFactory.createSimpleUser(SERVED_BY_THIS_ENGINE);
     const marker = `PA_LOG_WARNING_${uniqueId()}`;
 
     await raiseWarning(
@@ -97,7 +100,7 @@ test.describe('PHP error log', () => {
     anonymousRequest,
     userFactory,
   }) => {
-    const user = await userFactory.createSimpleUser();
+    const user = await userFactory.createSimpleUser(SERVED_BY_THIS_ENGINE);
     const marker = `PA_LOG_WINDOW_${uniqueId()}`;
 
     await raiseWarning(
@@ -142,7 +145,7 @@ test.describe('PHP error log', () => {
     anonymousRequest,
     userFactory,
   }) => {
-    const user = await userFactory.createSimpleUser();
+    const user = await userFactory.createSimpleUser(SERVED_BY_THIS_ENGINE);
     const marker = `PA_LOG_CUSTOM_${uniqueId()}`;
     const customLog = `custom-error-${uniqueId()}.log`;
 
@@ -185,7 +188,7 @@ test.describe('PHP error log', () => {
     anonymousRequest,
     userFactory,
   }) => {
-    const user = await userFactory.createSimpleUser();
+    const user = await userFactory.createSimpleUser(SERVED_BY_THIS_ENGINE);
     const marker = `PA_LOG_DOWNLOAD_${uniqueId()}`;
 
     await raiseWarning(

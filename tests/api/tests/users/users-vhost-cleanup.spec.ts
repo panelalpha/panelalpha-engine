@@ -13,7 +13,9 @@ import { fetchSite } from '@/helpers/webserver-helpers';
  * config directory, and the only file API the suite has is rooted inside an
  * account's home. So the configuration is observed through the behaviour it
  * produces - a marker file that the account's own vhost serves, and which has
- * to stop being served once the account is gone.
+ * to stop being served once the account is gone. The account is named on
+ * panelalpha.direct (`tunnel: none`), so that marker is asked of this engine's
+ * own webserver and not of PanelAlpha Online's proxy, which may not reach the host.
  */
 test.describe('vhost cleanup on user deletion', () => {
   test('the account stops being served once it is deleted', async ({
@@ -21,7 +23,7 @@ test.describe('vhost cleanup on user deletion', () => {
     anonymousRequest,
     userFactory,
   }) => {
-    const user = await userFactory.createSimpleUser();
+    const user = await userFactory.createSimpleUser({ tunnel: 'none' });
     const fileName = randomFileName('txt');
     const marker = randomFileContent();
     const url = `https://${user.domain}/${fileName}`;
