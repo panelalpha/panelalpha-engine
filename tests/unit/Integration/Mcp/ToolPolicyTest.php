@@ -16,6 +16,8 @@ use App\Mcp\Tools\Api\Files\FileWriteTool;
 use App\Mcp\Tools\Api\SSH\SshRunTool;
 use App\Mcp\Tools\Api\System\SystemUpdateTool;
 use App\Mcp\Tools\Api\WPCLI\WpCliRunTool;
+use App\Mcp\Tools\Api\WPCLI\WpConfigGetTool;
+use App\Mcp\Tools\Api\WPCLI\WpConfigListTool;
 use App\Mcp\Tools\Api\ServerMetrics\MetricsCurrentTool;
 use App\Mcp\Tools\Api\Files\FileDownloadTool;
 use App\Mcp\Tools\Api\Lighthouse\LighthouseReportCreateTool;
@@ -332,6 +334,9 @@ class ToolPolicyTest extends TestCase
         // A GET that returns any file in the home, including the generated
         // docker-compose.panelalpha.yml with the app's DB password.
         FileDownloadTool::class,
+        // wp-config.php's constants, DB_PASSWORD and the keys and salts among them.
+        WpConfigListTool::class,
+        WpConfigGetTool::class,
     ];
 
     /**

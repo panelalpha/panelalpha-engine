@@ -43,12 +43,15 @@ class ToolPolicy
     /**
      * Reads that hand out a live credential. They change nothing, but a
      * readonly client may look, not log in, so these start at modify:
-     * the admin login generated for the deployed app, and files such as
-     * docker-compose.panelalpha.yml that hold the app's database password.
+     * the admin login generated for the deployed app, files such as
+     * docker-compose.panelalpha.yml that hold the app's database password,
+     * and wp-config.php's constants, among them DB_PASSWORD and the salts.
      */
     public const CREDENTIAL_TOOLS = [
         'app_credentials_get',
         'file_download',
+        'wp_config_list',
+        'wp_config_get',
     ];
 
     /**
