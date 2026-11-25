@@ -34,6 +34,20 @@ class SslCheckTest extends TestCase
         $this->assertNull($result['engine']['serves_installed']);
     }
 
+    public function test_both_handshakes_use_the_port_the_domain_answers_https_on(): void
+    {
+        $this->check([TestNetwork::public(45)], [], null, port: 10443);
+
+        $this->assertSame([10443, 10443], $this->dialledPorts);
+    }
+
+    public function test_a_domain_that_set_no_port_is_checked_on_443(): void
+    {
+        $this->check([TestNetwork::public(45)], [], null);
+
+        $this->assertSame([443, 443], $this->dialledPorts);
+    }
+
     public function test_no_certificate_means_no_expiry_or_signer(): void
     {
         $result = $this->check([], [], null);

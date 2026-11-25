@@ -2,13 +2,15 @@
 
 namespace App\Lib\Ssl;
 
+use App\Lib\Domains\HttpsPorts;
 use App\Lib\Http\OutboundUrl;
 use App\Models\Domain;
 use App\System\Project\PhpHosting\WordPress\Migration\DestinationProbe;
 
 /**
- * The certificate a domain really serves, not the file on disk: a TLS handshake with it as SNI at its DNS address (`public`,
- * what a visitor gets) and at this project's webserver (`engine`). `status` is the visitor's verdict, or why there was none.
+ * The certificate a domain really serves, not the file on disk: a TLS handshake with it as SNI on its main HTTPS port at
+ * its DNS address (`public`, what a visitor gets) and at this project's webserver (`engine`). `status` is the visitor's
+ * verdict, or why there was none.
  *
  * @see CertificateStatus
  */
@@ -52,6 +54,7 @@ final class SslCheck
             array_values(array_merge($addresses['ipv4'], $addresses['ipv6'])),
             DestinationProbe::engineAddress($model->domain),
             self::installedCertificate($model),
+            HttpsPorts::main($model),
         );
     }
 
@@ -59,13 +62,14 @@ final class SslCheck
      * @param  list<string>  $expected  the public addresses the domain should resolve to
      * @param  ?string  $engineAddress  the address this project's webserver listens on
      * @param  ?string  $installedPem  the certificate on disk for the domain
+     * @param  int  $port  the port the domain answers HTTPS on, which need not be 443
      * @return array<string, mixed>
      */
-    public function check(string $domain, array $expected, ?string $engineAddress, ?string $installedPem): array
+    public function check(string $domain, array $expected, ?string $engineAddress, ?string $installedPem, int $port = HttpsPorts::DEFAULT): array
     {
         $resolved = OutboundUrl::resolve($domain);
-        $public = $resolved === [] ? null : $this->publicProbe($domain, $resolved[0], $expected);
-        $engine = $engineAddress === null ? null : $this->engineProbe($domain, $engineAddress, $installedPem);
+        $public = $resolved === [] ? null : $this->publicProbe($domain, $resolved[0], $expected, $port);
+        $engine = $engineAddress === null ? null : $this->engineProbe($domain, $engineAddress, $installedPem, $port);
 
         return [
             'domain' => $domain,
@@ -86,21 +90,21 @@ final class SslCheck
      * @param  list<string>  $expected
      * @return array<string, mixed>
      */
-    private function publicProbe(string $domain, string $address, array $expected): array
+    private function publicProbe(string $domain, string $address, array $expected, int $port): array
     {
         if (! in_array($address, $expected, true) && OutboundUrl::refusesAddress($address)) {
             return self::refused($address);
         }
 
-        return $this->probe($domain, $address);
+        return $this->probe($domain, $address, $port);
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function engineProbe(string $domain, string $address, ?string $installedPem): array
+    private function engineProbe(string $domain, string $address, ?string $installedPem, int $port): array
     {
-        $probe = $this->probe($domain, $address);
+        $probe = $this->probe($domain, $address, $port);
         $served = $probe['certificate']['fingerprint_sha256'] ?? null;
 
         return $probe + [
@@ -113,9 +117,9 @@ final class SslCheck
     /**
      * @return array{address: string, answered: bool, refused: bool, error: ?string, certificate: ?array<string, mixed>}
      */
-    private function probe(string $domain, string $address): array
+    private function probe(string $domain, string $address, int $port): array
     {
-        $presented = $this->handshake->presented($address, $domain);
+        $presented = $this->handshake->presented($address, $domain, $port);
 
         return [
             'address' => $address,

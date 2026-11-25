@@ -4,12 +4,16 @@ namespace Tests\Integration\Http;
 
 use App\Http\Middleware\Authenticate;
 use App\Lib\Limits\ResourceLimit;
+use App\Lib\Ssl\SslCheck;
+use App\Lib\Ssl\TlsHandshake;
 use App\Models\Domain;
+use App\Models\Setting;
 use App\Models\User;
 use App\System\Services\Webserver;
 use Tests\Integration\Ssl\TestCertificates;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\ScriptedBroker;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /** /projects/{project}/domains: reading a project's domains, and every refusal made before the host is touched. */
@@ -99,6 +103,31 @@ class ProjectDomainHttpTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.domain', 'shop.test')
             ->assertJsonPath('data.status', 'not_resolving');
+    }
+
+    public function test_an_ssl_check_shakes_hands_on_the_port_the_domain_answers_https_on(): void
+    {
+        Setting::setRuntimeSettings(['default_ipv4' => TestNetwork::public(10)]);
+        $domain = $this->domain('alt.test', 'addon', ['https_ports' => [8443, 10443], 'https_port' => 10443]);
+        $handshake = new class () extends TlsHandshake {
+            /** @var list<int> */
+            public array $ports = [];
+
+            public function presented(string $address, string $serverName, int $port = 443): array
+            {
+                $this->ports[] = $port;
+
+                return ['leaf' => null, 'intermediates' => [], 'error' => 'Connection refused'];
+            }
+        };
+
+        try {
+            (new SslCheck($handshake))->forDomain($domain);
+        } finally {
+            Setting::clearRuntimeSettings();
+        }
+
+        $this->assertSame([10443], $handshake->ports);
     }
 
     public function test_mail_dns_names_the_records_and_lowercases_the_selector(): void

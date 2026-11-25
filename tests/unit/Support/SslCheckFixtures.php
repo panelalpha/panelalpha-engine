@@ -13,6 +13,9 @@ trait SslCheckFixtures
     /** @var list<array{address: string, name: string}> */
     private array $dialled = [];
 
+    /** @var list<int> the port of each handshake, one per entry of the dialled list */
+    private array $dialledPorts = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -32,12 +35,12 @@ trait SslCheckFixtures
      * @param  ?list<string>  $expected
      * @return array<string, mixed>
      */
-    private function check(array $resolved, array $presented, ?string $installed, ?array $expected = null, ?int $now = null): array
+    private function check(array $resolved, array $presented, ?string $installed, ?array $expected = null, ?int $now = null, int $port = 443): array
     {
         $this->resolveTo($resolved);
 
         return (new SslCheck($this->handshake($presented), $now))
-            ->check(self::DOMAIN, $expected ?? [TestNetwork::public(45)], TestNetwork::private(5), $installed);
+            ->check(self::DOMAIN, $expected ?? [TestNetwork::public(45)], TestNetwork::private(5), $installed, $port);
     }
 
     /**
@@ -55,19 +58,22 @@ trait SslCheckFixtures
     private function handshake(array $presented, array $intermediates = []): TlsHandshake
     {
         $dialled = &$this->dialled;
+        $dialledPorts = &$this->dialledPorts;
 
-        return new class($presented, $intermediates, $dialled) extends TlsHandshake
+        return new class($presented, $intermediates, $dialled, $dialledPorts) extends TlsHandshake
         {
             /**
              * @param  array<string, string>  $presented
              * @param  list<string>  $intermediates
              * @param  list<array{address: string, name: string}>  $dialled
+             * @param  list<int>  $dialledPorts
              */
-            public function __construct(private array $presented, private array $intermediates, private array &$dialled) {}
+            public function __construct(private array $presented, private array $intermediates, private array &$dialled, private array &$dialledPorts) {}
 
             public function presented(string $address, string $serverName, int $port = 443): array
             {
                 $this->dialled[] = ['address' => $address, 'name' => $serverName];
+                $this->dialledPorts[] = $port;
                 $leaf = $this->presented[$address] ?? null;
 
                 return $leaf === null
