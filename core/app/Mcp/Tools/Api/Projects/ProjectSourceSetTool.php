@@ -82,7 +82,7 @@ class ProjectSourceSetTool extends ApiTool
                 ])->description('git: how the clone authenticates; omitted, anonymously. token: an HTTPS token (or a vault:<key> of type git_token). deploy_key: an SSH key from POST /vault/deploy-keys, as vault:<key>; its public half must be on the repository before the create.'),
                 'upload_id' => $schema->string()->description('archive: an id from POST /uploads. The create claims it and moves it into the project. Example: upl_01jaxk3m5v9w2c8e4r7t6y1b0n.'),
                 'path' => $schema->string()->description('archive, PUT /projects/{username}/source only: an archive already in the project home. Example: /project/app.zip.'),
-                'from' => $schema->string()->description('project: the project to copy. The copy takes its limits, settings, template and files; only `name` and `domain.name` may be given. Example: shop.'),
+                'from' => $schema->string()->description('project: the project to copy. The copy takes its limits, settings, template and files; only `name` and `domain.name` may be given. Without `domain.name` the copy is named `clone.<source domain>` (`clone<4 digits>.` when that is taken), or gets a free panelalpha.online label when the source\'s domain is one; never `staging.<source domain>`, which a staging copy of the source takes. Example: shop.'),
                 'copy_databases' => $schema->boolean()->description('project: copy the application\'s databases too. Default true.'),
                 'title' => $schema->string()->description('wordpress: the site title, at most 255 characters. Example: My shop.'),
                 'admin' => $schema->object(fn ($schema): array => [

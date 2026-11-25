@@ -169,8 +169,8 @@ class UserController extends Controller
             .'removes it; a body of nothing but `name` and `email` is the typed one, an empty container project. GET '
             .'/system/info lists `project_source` in `features` where this body is understood. Unless the caller has a '
             .'domain of its own, leave `domain` out: the engine picks the best public name it can (a configured sites '
-            .'base domain, else a free panelalpha.online label, else <name>.<cert_domain>), and project_get says '
-            .'which. X-Deploy-Stream is not supported here. '
+            .'base domain, else a free panelalpha.online label, else <name>.<cert_domain>; a copy of a project is named '
+            .'clone.<source domain>), and project_get says which. X-Deploy-Stream is not supported here. '
             .self::INSPECTION_DOC,
         summary: 'Create a new hosting project (async)',
         x: ['mcp-description' => 'Creates a project and deploys it in the background: answers a task `id`; poll task_get until '
@@ -263,9 +263,10 @@ class UserController extends Controller
                     type: 'string',
                     example: 'shop-4f2a.panelalpha.online',
                     nullable: true,
-                    description: 'The main domain. Omitted, it becomes <username>.<sites_base_domain>, '
-                        .'which resolves nowhere while that setting is unset. Prefer a label under '
-                        .'panelalpha.online and a matching tunnel -- see the description above.',
+                    description: 'The main domain. Omitted, the engine picks the best public name it can: '
+                        .'<username>.<sites_base_domain>, a free panelalpha.online label, or <username>.<cert_domain>, '
+                        .'in that order. Prefer a label under panelalpha.online and a matching tunnel -- see the '
+                        .'description above.',
                     x: ['mcp-description' => 'Only for a domain of the user\'s own, with tunnel: none. Omitted, the engine picks the best public name it can.']
                 ),
                 new OA\Property(property: 'domain_redirect_url', type: 'string', nullable: true),

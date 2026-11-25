@@ -59,7 +59,7 @@ class ProjectCreateTool extends ApiTool
             'runtime' => $schema->string()->description('container: the application runs in containers of its own. php_hosting: classic Apache/PHP-FPM hosting. Omitted: what the source implies, else container. One of: container, php_hosting.'),
             'email' => $schema->string()->description('Example: owner@example.com.'),
             'domain' => $schema->object(fn ($schema): array => [
-                'name' => $schema->string()->description('A domain of the caller\'s own (usually with tunnel none), or a label under panelalpha.online. Omitted: <name>.<sites_base_domain>, a free panelalpha.online label, or <name>.<cert_domain>, in that order. Example: shop.example.com.'),
+                'name' => $schema->string()->description('A domain of the caller\'s own (usually with tunnel none), or a label under panelalpha.online. Omitted: <name>.<sites_base_domain>, a free panelalpha.online label, or <name>.<cert_domain>, in that order; a copy of a project is named `clone.<source domain>` instead (see ProjectSource `from`). Example: shop.example.com.'),
                 'tunnel' => $schema->string()->description('How the domain reaches this host. Omitted, the engine setting default_tunnel decides. panelalpha: a PanelAlpha Online tunnel, so `name`, if given, must be a panelalpha.online label. none: nothing is registered. One of: panelalpha, none.'),
                 'redirect_url' => $schema->string()->description('Redirect the domain here instead of serving the project. Example: https://example.com/.'),
             ])->description('The project\'s main domain. Omitted entirely, the engine picks the best public name it can.'),
@@ -97,7 +97,7 @@ class ProjectCreateTool extends ApiTool
                 ])->description('git: how the clone authenticates; omitted, anonymously. token: an HTTPS token (or a vault:<key> of type git_token). deploy_key: an SSH key from POST /vault/deploy-keys, as vault:<key>; its public half must be on the repository before the create.'),
                 'upload_id' => $schema->string()->description('archive: an id from POST /uploads. The create claims it and moves it into the project. Example: upl_01jaxk3m5v9w2c8e4r7t6y1b0n.'),
                 'path' => $schema->string()->description('archive, PUT /projects/{username}/source only: an archive already in the project home. Example: /project/app.zip.'),
-                'from' => $schema->string()->description('project: the project to copy. The copy takes its limits, settings, template and files; only `name` and `domain.name` may be given. Example: shop.'),
+                'from' => $schema->string()->description('project: the project to copy. The copy takes its limits, settings, template and files; only `name` and `domain.name` may be given. Without `domain.name` the copy is named `clone.<source domain>` (`clone<4 digits>.` when that is taken), or gets a free panelalpha.online label when the source\'s domain is one; never `staging.<source domain>`, which a staging copy of the source takes. Example: shop.'),
                 'copy_databases' => $schema->boolean()->description('project: copy the application\'s databases too. Default true.'),
                 'title' => $schema->string()->description('wordpress: the site title, at most 255 characters. Example: My shop.'),
                 'admin' => $schema->object(fn ($schema): array => [

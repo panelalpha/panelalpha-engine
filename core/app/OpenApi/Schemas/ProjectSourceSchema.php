@@ -35,7 +35,7 @@ use OpenApi\Attributes as OA;
         ),
         new OA\Property(property: 'upload_id', type: 'string', example: 'upl_01jaxk3m5v9w2c8e4r7t6y1b0n', description: 'archive: an id from POST /uploads. The create claims it and moves it into the project.'),
         new OA\Property(property: 'path', type: 'string', example: '/project/app.zip', description: 'archive, PUT /projects/{username}/source only: an archive already in the project home.'),
-        new OA\Property(property: 'from', type: 'string', example: 'shop', description: 'project: the project to copy. The copy takes its limits, settings, template and files; only `name` and `domain.name` may be given.'),
+        new OA\Property(property: 'from', type: 'string', example: 'shop', description: 'project: the project to copy. The copy takes its limits, settings, template and files; only `name` and `domain.name` may be given. Without `domain.name` the copy is named `clone.<source domain>` (`clone<4 digits>.` when that is taken), or gets a free panelalpha.online label when the source\'s domain is one; never `staging.<source domain>`, which a staging copy of the source takes.'),
         new OA\Property(property: 'copy_databases', type: 'boolean', example: true, description: 'project: copy the application\'s databases too. Default true.'),
         new OA\Property(property: 'title', type: 'string', example: 'My shop', description: 'wordpress: the site title, at most 255 characters.'),
         new OA\Property(
