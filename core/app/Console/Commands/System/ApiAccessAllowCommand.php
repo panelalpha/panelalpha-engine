@@ -15,7 +15,7 @@ class ApiAccessAllowCommand extends Command
 {
     protected $signature = 'system:api-access:allow
         {project : The project to allow}
-        {--scope=self : self, all, or a comma-separated list of projects}
+        {--scope=self : self, a comma-separated list of projects, or all for full privileges (an unscoped token, as the operator)}
         {--mcp : Let the token call MCP tools too}';
 
     protected $description = 'Let a project reach the Engine API, and hand it the URL and a token';

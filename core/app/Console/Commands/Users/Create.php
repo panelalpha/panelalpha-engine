@@ -54,7 +54,7 @@ class Create extends Command
                             {--template= : Project template; dind when a repository is given}
                             {--recipe= : Deploy with this recipe instead of the detected one}
                             {--env-var=* : KEY=VALUE environment override, repeatable}
-                            {--full-privileges : Trust the application with this engine: an Engine API and MCP token for every project, the server\'s own name and public ports, and once it is live a system project: hidden from every other token and protected}
+                            {--full-privileges : Trust the application with this engine: an Engine API and MCP token with full privileges, the server\'s own name and public ports, and once it is live a system project: hidden from every other token and protected}
                             {--update-existing : When a project already deploys this repository, deploy it again from it instead of creating another (the one-line installer run a second time)}
                             {--quiet-deploy : Do not print the deploy log while it runs}
                             {--json : Print the created project as JSON instead of a summary}';

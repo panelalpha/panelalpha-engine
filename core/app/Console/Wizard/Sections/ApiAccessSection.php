@@ -198,7 +198,7 @@ class ApiAccessSection implements Section
             label: 'Which projects may its token act on?',
             options: [
                 'self' => 'Only itself',
-                ApiAccess::SCOPE_ALL => 'Every project on this engine',
+                ApiAccess::SCOPE_ALL => 'Full privileges: everything the operator can do',
                 'list' => 'A list of projects',
             ],
             default: 'self',

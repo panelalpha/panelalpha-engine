@@ -182,7 +182,7 @@ pae project:settings:set system on --project=<name>
 pae project:settings:unset system --project=<name>
 ```
 
-`--full-privileges` makes the panel a system project once it is live. An engine update does the same for a panel installed earlier with that flag: a project with an API token for every project that is protected.
+`--full-privileges` makes the panel a system project once it is live. An engine update does the same for a panel installed earlier with that flag: a project with a full-privileges API token (scope `all`) that is protected.
 
 An application reads its own project name from `GET /api/tokens/current`, which answers `project` for the token its API access holds and null for any other token.
 

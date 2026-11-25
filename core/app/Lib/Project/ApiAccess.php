@@ -31,7 +31,7 @@ class ApiAccess
     /** Only this project's own token; it may reach no other. */
     public const SCOPE_SELF = 'self';
 
-    /** Every project on this host. */
+    /** Full privileges: an unscoped token that can do everything the operator can, on every project and the host itself. */
     public const SCOPE_ALL = 'all';
 
     public const ENV_URL = 'PANELALPHA_ENGINE_URL';

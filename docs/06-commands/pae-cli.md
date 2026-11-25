@@ -107,7 +107,7 @@ An application that manages the engine, such as a hosting panel:
 pae project:create --repo=https://github.com/org/panel --full-privileges
 ```
 
-What this does: before the first deploy, it does what `pae system:api-access:allow {project} --scope=all --mcp` and `pae system:public-routing:allow {project} --host-domain --ports` do, so that deploy already hands the application its Engine API token, which may also call and mint MCP tokens, and can move it to the server's own name. Once the application is live, it is a system project as with `pae project:settings:set system on`: hidden from every token but its own, and protected. If the deploy fails, it is neither. `--full-privileges` needs a container project: `--repo`, or `--template=dind`.
+What this does: before the first deploy, it does what `pae system:api-access:allow {project} --scope=all --mcp` and `pae system:public-routing:allow {project} --host-domain --ports` do, so that deploy already hands the application its Engine API token, with full privileges, which may also call and mint MCP tokens, and can move it to the server's own name. Once the application is live, it is a system project as with `pae project:settings:set system on`: hidden from every token but its own, and protected. If the deploy fails, it is neither. `--full-privileges` needs a container project: `--repo`, or `--template=dind`.
 
 To deploy the project that already runs this repository again, instead of creating a second one:
 
@@ -298,7 +298,7 @@ An application that manages the engine itself, such as a dashboard or an agent r
 
 | Command | What it does |
 |---|---|
-| `pae system:api-access:allow {project} --scope=self` | Allows a project. `--scope` is `self` (only that project, the default), `all` (every project), or a comma-separated list of project names. `--mcp` lets the token call assistant tools as well. Run again with the same scope, nothing changes. A different scope makes a new token. |
+| `pae system:api-access:allow {project} --scope=self` | Allows a project. `--scope` is `self` (only that project, the default), a comma-separated list of project names, or `all`: full privileges, an unscoped token that can do everything you can as the operator, on every project and on the server itself (firewall, tokens, mail, images, updates). `--mcp` lets the token call assistant tools as well. Run again with the same scope, nothing changes. A different scope makes a new token. |
 | `pae system:api-access:list` | Lists the allowed projects, their scope, whether they have assistant tools, and the token ids. Never the token itself. |
 | `pae system:api-access:rotate {project}` | Replaces the project's token and keeps its scope, less any project deleted since. The old token stops working, and leaves the token list, once the application runs on the new one. If that fails, both stay valid and the task says why. |
 | `pae system:api-access:deny {project}` | Takes the access away: every token the project was given is revoked and removed, and the way to the API is closed. |

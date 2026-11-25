@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'MARKDOWN'
     Allow a project to use the Engine API, or change its scope
 
-    Allows a project to call this engine's API, minting a token limited to the given scope (self, all, or a list of existing projects) and opening the host firewall to the project's containers. Allowing a project that already carries that scope changes nothing. A classic (PHP hosting) project is refused. Refused 403 for a project-scoped token.
+    Allows a project to call this engine's API and opens the host firewall to the project's containers, minting a token for the given scope: self, a list of existing projects, or all (full privileges: an unscoped, operator-equivalent token). Allowing a project that already carries that scope changes nothing. A classic (PHP hosting) project is refused. Refused 403 for a project-scoped token.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]
@@ -61,7 +61,7 @@ class SystemApiAccessAllowTool extends ApiTool
     {
         return [
             'project' => $schema->string()->required(),
-            'scope' => $schema->string()->description('What the token may act on. `self`, `all`, or a list of existing project usernames. Example: all.')->required(),
+            'scope' => $schema->string()->description('What the token may act on. `self`, a list of existing project usernames, or `all`: full privileges, an unscoped token with the operator\'s reach. Example: all.')->required(),
             'mcp' => $schema->boolean()->description('Whether the token may also call MCP tools.'),
         ];
     }

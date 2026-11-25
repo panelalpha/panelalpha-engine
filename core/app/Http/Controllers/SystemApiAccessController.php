@@ -54,14 +54,14 @@ class SystemApiAccessController extends Controller
             .'where a client needs one, the certificate to the running application without a rebuild. Allowing a '
             .'project that already carries this scope and this `mcp` flag changes nothing at all; a changed scope '
             .'or flag replaces the token, and the old one is revoked and deleted once the new one is in use. `scope` is `self` '
-            .'(only this project), `all` (every project on this engine), or a list of existing project '
-            .'usernames; an unknown one is refused with 422. Only a container project may be allowed: a classic '
+            .'(only this project), a list of existing project usernames, or `all`: full privileges, an unscoped token that '
+            .'can do everything the operator can, on every project and every system route. An unknown project is refused with 422. Only a container project may be allowed: a classic '
             .'project has no container to receive the environment, so it is refused with 422 and the code '
             .'api_access_container_only. Refused with 403 for a token scoped to some projects. To replace a token '
             .'without changing the scope, use POST /system/api-access/{project}/rotate.',
         security: [['bearerAuth' => []]],
         tags: ['System'],
-        x: ['mcp-description' => 'Allows a project to call this engine\'s API, minting a token limited to the given scope (self, all, or a list of existing projects) and opening the host firewall to the project\'s containers. Allowing a project that already carries that scope changes nothing. A classic (PHP hosting) project is refused. Refused 403 for a project-scoped token.'],
+        x: ['mcp-description' => 'Allows a project to call this engine\'s API and opens the host firewall to the project\'s containers, minting a token for the given scope: self, a list of existing projects, or all (full privileges: an unscoped, operator-equivalent token). Allowing a project that already carries that scope changes nothing. A classic (PHP hosting) project is refused. Refused 403 for a project-scoped token.'],
         parameters: [
             new OA\Parameter(name: 'project', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
         ],
@@ -70,7 +70,7 @@ class SystemApiAccessController extends Controller
             properties: [
                 new OA\Property(
                     property: 'scope',
-                    description: 'What the token may act on. `self`, `all`, or a list of existing project usernames.',
+                    description: 'What the token may act on. `self`, a list of existing project usernames, or `all`: full privileges, an unscoped token with the operator\'s reach.',
                     oneOf: [
                         new OA\Schema(type: 'string', enum: ['self', 'all']),
                         new OA\Schema(type: 'array', items: new OA\Items(type: 'string')),

@@ -7,7 +7,7 @@ use App\Exceptions\ProblemException;
 use App\Models\PersonalAccessToken;
 use App\Models\User;
 
-/** An Engine API scope, `self`, `all` or a list of projects: how it is spelled, what it reaches, why one is refused. */
+/** An Engine API scope, `self`, a list of projects or `all` (full privileges): how it is spelled, what it reaches, why one is refused. */
 final class ApiAccessScope
 {
     /**
@@ -45,7 +45,7 @@ final class ApiAccessScope
 
     /**
      * @param  string|list<string>  $scope
-     * @return list<string>|null null for every project on this host
+     * @return list<string>|null null for `all`: an unscoped token with full privileges
      */
     public static function projects(string $project, string|array $scope): ?array
     {
@@ -63,7 +63,7 @@ final class ApiAccessScope
     }
 
     /**
-     * @return null|list<string> null when the token is gone or reaches every project
+     * @return null|list<string> null when the token is gone or is unscoped, with full privileges
      */
     public static function reachedBy(?int $tokenId): ?array
     {
