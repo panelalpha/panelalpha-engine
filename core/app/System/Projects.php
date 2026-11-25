@@ -113,7 +113,7 @@ class Projects
         $from = ModelsUser::findByUsernameOrFail($sourceUsername);
         $to = ModelsUser::findByUsernameOrFail($targetUsername);
         self::assertCanPush($from, $to);
-        self::assertContainerPushCarriesSomething($from, $to, $files, $databases);
+        self::assertPushCarriesSomething($from, $to, $files, $databases);
         self::assertTablesSelectSomething($tables);
 
         $targetSnapshot = ModelsUser::copiedDeploySnapshot($to->getDetails());
@@ -1668,9 +1668,9 @@ class Projects
         }
     }
 
-    private static function assertContainerPushCarriesSomething(ModelsUser $from, ModelsUser $to, bool $files, bool $databases): void
+    private static function assertPushCarriesSomething(ModelsUser $from, ModelsUser $to, bool $files, bool $databases): void
     {
-        $problems = self::emptyContainerPushProblems($from, $to, $files, $databases);
+        $problems = self::emptyPushProblems($from, $to, $files, $databases);
         if ($problems !== []) {
             throw new \RuntimeException($problems[0]['message'], 422);
         }
@@ -1689,23 +1689,32 @@ class Projects
     }
 
     /**
-     * Without its files a container project pushes only the application database the engine made for it; a source
-     * without one would stop and restart both apps to carry nothing.
+     * Without its files a push carries only databases: a container project's application database the engine made for
+     * it, a PHP hosting project's MySQL databases. A source without them would stop and restart both apps to carry nothing.
      *
      * @return list<array{field: string, code: string, message: string}>
      */
-    public static function emptyContainerPushProblems(ModelsUser $from, ModelsUser $to, bool $files, bool $databases): array
+    public static function emptyPushProblems(ModelsUser $from, ModelsUser $to, bool $files, bool $databases): array
     {
-        if ($files || ! $databases || ! self::isDind($to) || AppDatabase::isOwnedBy($from)) {
+        if ($files || ! $databases) {
             return [];
         }
+        if (self::isDind($to)) {
+            return AppDatabase::isOwnedBy($from) ? [] : [self::nothingToPush(
+                "Nothing to push: files are disabled, and '{$from->username}' has no application database, "
+                    .'the only database a container project pushes without its files.'
+            )];
+        }
 
-        return [[
-            'field' => 'databases',
-            'code' => 'nothing_to_push',
-            'message' => "Nothing to push: files are disabled, and '{$from->username}' has no application database, "
-                .'the only database a container project pushes without its files.',
-        ]];
+        return $from->mysqlDatabases()->exists() ? [] : [self::nothingToPush(
+            "Nothing to push: files are disabled, and '{$from->username}' has no MySQL databases."
+        )];
+    }
+
+    /** @return array{field: string, code: string, message: string} */
+    private static function nothingToPush(string $message): array
+    {
+        return ['field' => 'databases', 'code' => 'nothing_to_push', 'message' => $message];
     }
 
     /**

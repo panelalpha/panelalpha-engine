@@ -57,7 +57,7 @@ class ProjectPushRequest extends FormRequest
 
             $problems = [
                 ...self::pushProblems($from, $to),
-                ...Projects::emptyContainerPushProblems($from, $to, $this->boolean('files', true), $this->boolean('databases', true)),
+                ...Projects::emptyPushProblems($from, $to, $this->boolean('files', true), $this->boolean('databases', true)),
             ];
             if ($problems !== []) {
                 throw ProblemException::of($problems);

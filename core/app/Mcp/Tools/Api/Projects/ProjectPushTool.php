@@ -73,7 +73,7 @@ class ProjectPushTool extends ApiTool
             'name' => $schema->string()->required(),
             'target' => $schema->string()->required(),
             'files' => $schema->boolean()->description('Replace the target home directory with the source files, and the target\'s deploy settings (strategy, image, commit) with the source\'s. Defaults to true.'),
-            'databases' => $schema->boolean()->description('Replace the target MySQL databases with the source data. Defaults to true. On a container project that is the application database the engine made, plus the data volumes when `files` is true too: with `files` false and no such database on the source, the push is refused (nothing_to_push).'),
+            'databases' => $schema->boolean()->description('Replace the target MySQL databases with the source data. Defaults to true. On a container project that is the application database the engine made, plus the data volumes when `files` is true too; on PHP hosting, every MySQL database of the source. With `files` false and no such database on the source, the push is refused (nothing_to_push).'),
             'tables' => $schema->array()->items($schema->object(fn ($schema): array => [
                 'database' => $schema->string()->description('Example: johndoe_wp.')->required(),
                 'name' => $schema->string()->description('Example: wp_posts.')->required(),

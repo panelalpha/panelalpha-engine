@@ -177,7 +177,8 @@ class StagingController extends Controller
                     property: 'databases',
                     description: 'Replace the target MySQL databases with the source data. Defaults to true. On a container '
                         .'project that is the application database the engine made, plus the data volumes when `files` is '
-                        .'true too: with `files` false and no such database on the source, the push is refused (nothing_to_push).',
+                        .'true too; on PHP hosting, every MySQL database of the source. With `files` false and no such '
+                        .'database on the source, the push is refused (nothing_to_push).',
                     type: 'boolean',
                     nullable: true,
                 ),
