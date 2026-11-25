@@ -95,6 +95,13 @@ class RootBrokerContainerTest extends TestCase
         $this->assertStringStartsWith('/run/panelalpha/', DindImageStore::PUSH_LOCK);
     }
 
+    public function test_the_backup_staging_root_they_share_is_open_to_its_owner_only(): void
+    {
+        $entrypoint = (string) file_get_contents(self::repo('dockerfiles/entrypoint-core.sh'));
+
+        $this->assertStringContainsString("chown www-data:www-data /var/tmp/panelalpha-backup\nchmod 0700 /var/tmp/panelalpha-backup\n", $entrypoint);
+    }
+
     public function test_only_core_and_the_broker_reach_the_socket_and_the_exchange(): void
     {
         $reaching = [];

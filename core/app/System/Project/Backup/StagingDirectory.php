@@ -10,6 +10,10 @@ final class StagingDirectory
 {
     private const string ROOT = '/var/tmp/panelalpha-backup';
 
+    private const string OWNER = 'www-data';
+
+    private const int WRITABLE_BY_OTHERS = 0022;
+
     public function __construct(
         private UserProject $project,
     ) {}
@@ -19,27 +23,14 @@ final class StagingDirectory
         return self::ROOT.'/'.$username.'/'.$backupId.'/';
     }
 
-    /**
-     * The @ keeps Laravel from promoting "mkdir(): Permission denied" to an ErrorException when the
-     * queue worker runs as www-data and the bind-mount is still root-owned; the root broker then creates it.
-     */
     public function ensure(string $path): void
     {
         $normalized = $this->assertInsideRoot($path);
-        if (is_dir($path) || is_dir($normalized)) {
-            return;
+        if (! is_dir($normalized) && ! is_link($normalized)) {
+            $this->create($path, $normalized);
         }
 
-        if (@mkdir($path, 0755, true) || is_dir($path)) {
-            return;
-        }
-
-        $this->project->system()->exec(Privileged::files()->makeDirectories($normalized));
-        $this->project->system()->exec(Privileged::files()->changeOwnerRecursively('www-data:www-data', $normalized));
-
-        if (! is_dir($path) && ! is_dir($normalized)) {
-            throw new \RuntimeException('Failed to create staging directory: '.$path);
-        }
+        $this->assertTrusted($normalized);
     }
 
     public function clean(string $path): void
@@ -59,6 +50,72 @@ final class StagingDirectory
         $normalized = $this->assertInsideRoot($path);
         $this->project->system()->exec(Privileged::files()->removeTree($normalized));
         $this->removeParentIfEmpty($path);
+    }
+
+    /**
+     * The @ keeps Laravel from promoting "mkdir(): Permission denied" to an ErrorException when the
+     * queue worker runs as www-data and the bind-mount is still root-owned; the root broker then creates it.
+     */
+    private function create(string $path, string $normalized): void
+    {
+        if (@mkdir($normalized, 0700, true) || is_dir($normalized)) {
+            return;
+        }
+
+        $this->project->system()->exec(Privileged::files()->makeDirectories($normalized));
+        $this->project->system()->exec(Privileged::files()->changeOwnerRecursively(self::OWNER.':'.self::OWNER, $normalized));
+
+        if (! is_dir($normalized)) {
+            throw new \RuntimeException('Failed to create staging directory: '.$path);
+        }
+    }
+
+    /** Root extracts what is staged here, so every directory below the root must be the engine's alone. */
+    private function assertTrusted(string $normalized): void
+    {
+        clearstatcache();
+        foreach ($this->directoriesBelowRoot($normalized) as $directory) {
+            if (! $this->isTheEnginesAlone($directory)) {
+                throw new \RuntimeException('Refusing staging directory '.$directory.': it is not owned by the engine alone');
+            }
+        }
+    }
+
+    private function isTheEnginesAlone(string $directory): bool
+    {
+        $stat = is_link($directory) ? false : @lstat($directory);
+
+        return $stat !== false
+            && in_array($stat['uid'], $this->trustedOwners(), true)
+            && ($stat['mode'] & self::WRITABLE_BY_OTHERS) === 0;
+    }
+
+    /** @return list<string> */
+    private function directoriesBelowRoot(string $normalized): array
+    {
+        $directories = [];
+        $directory = self::ROOT;
+        foreach (explode('/', substr($normalized, strlen(self::ROOT) + 1)) as $component) {
+            $directory .= '/'.$component;
+            $directories[] = $directory;
+        }
+
+        return $directories;
+    }
+
+    /** @return list<int> */
+    private function trustedOwners(): array
+    {
+        $owners = [0];
+        if (function_exists('posix_geteuid')) {
+            $owners[] = posix_geteuid();
+        }
+        $entry = function_exists('posix_getpwnam') ? posix_getpwnam(self::OWNER) : false;
+        if (is_array($entry)) {
+            $owners[] = (int) $entry['uid'];
+        }
+
+        return $owners;
     }
 
     /**

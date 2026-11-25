@@ -42,7 +42,7 @@ if [ -d /opt/panelalpha/shared-hosting ]; then
 fi
 mkdir -p /var/tmp/panelalpha-backup
 chown www-data:www-data /var/tmp/panelalpha-backup
-chmod 1777 /var/tmp/panelalpha-backup
+chmod 0700 /var/tmp/panelalpha-backup
 # s6 supervises core's processes: one directory per service under
 # /run/service, copied fresh on every start so no stale supervise/ state from a
 # previous run survives. The queue workers are generated into the same
