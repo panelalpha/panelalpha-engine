@@ -16,8 +16,11 @@ final class ViteWithoutEntryProbe implements PlatformProbe
     /** A vite.config that may point the build elsewhere: another root, a Rollup input, a library, an html template. */
     private const ENTRY_ELSEWHERE = '/\b(?:root|input|lib|entry|template)\s*:|\.html\b/';
 
-    /** A build script that is Vite's own default build, with no config of its own named. */
-    private const PLAIN_VITE_BUILD = '/^vite\s+build(?![^&|;]*\s(?:-c|--config)\b)(?:\s+[^&|;]*)?$/';
+    /** `build.ssr`, which builds that server entry instead of index.html. */
+    private const SSR_ENTRY = '/\bssr\s*:\s*+(?!(?:false|undefined|null)\b)/';
+
+    /** A build script that is Vite's own default build, with no config of its own named and no `--ssr` entry. */
+    private const PLAIN_VITE_BUILD = '/^vite\s+build(?![^&|;]*\s(?:-c|--config|--ssr)\b)(?:\s+[^&|;]*)?$/';
 
     public function id(): string
     {
@@ -38,14 +41,18 @@ final class ViteWithoutEntryProbe implements PlatformProbe
         return $build === '' || preg_match(self::PLAIN_VITE_BUILD, $build) === 1;
     }
 
-    /** Unreadable counts as naming one: only a config read in full can say it names none. */
+    /** Unreadable counts as naming one: only a config read in full can say it names none; a comment names nothing. */
     private static function configNamesAnotherEntry(ProjectContext $context): bool
     {
         if (! $context->hasConfigStem('vite.config')) {
             return false;
         }
         $config = $context->configContents('vite.config');
+        if ($config === null || $config === '') {
+            return true;
+        }
+        $text = JsConfigText::of($config);
 
-        return $config === null || $config === '' || preg_match(self::ENTRY_ELSEWHERE, $config) === 1;
+        return preg_match(self::ENTRY_ELSEWHERE, $text->code) === 1 || $text->ownMatches(self::SSR_ENTRY, ['build']) !== [];
     }
 }

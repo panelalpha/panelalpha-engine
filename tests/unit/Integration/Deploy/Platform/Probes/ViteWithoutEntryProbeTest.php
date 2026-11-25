@@ -64,6 +64,8 @@ class ViteWithoutEntryProbeTest extends ProbeTestCase
             'root' => ["export default { root: 'client' }"],
             'rollup input' => ["export default { build: { rollupOptions: { input: 'src/main.html' } } }"],
             'library' => ["export default { build: { lib: { entry: 'src/index.ts' } } }"],
+            'server entry' => ["export default { build: { ssr: 'src/entry-server.ts' } }"],
+            'server entry, flag only' => ['export default defineConfig({ build: { ssr: true, rollupOptions: {} } })'],
         ];
     }
 
@@ -72,6 +74,35 @@ class ViteWithoutEntryProbeTest extends ProbeTestCase
     {
         $this->writeJson('package.json', ['devDependencies' => ['vite' => '^7.0.0']]);
         $this->write('vite.config.js', $config);
+
+        $this->assertFalse($this->evaluate());
+    }
+
+    /** @return array<string, array{string}> */
+    public static function configsNamingNothing(): array
+    {
+        return [
+            'html in a line comment' => ["// the page is web/index.html\nexport default defineConfig({ test: { environment: 'jsdom' } });\n"],
+            'root in a block comment' => ["/* root: 'web' */\nexport default defineConfig({ plugins: [] });\n"],
+            'ssr options are not an entry' => ["export default defineConfig({ ssr: { noExternal: ['x'] } });\n"],
+            'ssr turned off' => ["export default defineConfig({ build: { ssr: false } });\n"],
+        ];
+    }
+
+    /** A comment names no entry, and neither does `ssr` outside `build` or set to false. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('configsNamingNothing')]
+    public function test_a_config_naming_no_entry_leaves_none(string $config): void
+    {
+        $this->writeJson('package.json', ['scripts' => ['build' => 'vite build'], 'devDependencies' => ['vite' => '^7.0.0']]);
+        $this->write('vite.config.ts', $config);
+        $this->write('web/index.html', '<!doctype html>');
+
+        $this->assertTrue($this->evaluate());
+    }
+
+    public function test_a_server_build_on_the_command_line_has_its_entry(): void
+    {
+        $this->writeJson('package.json', ['scripts' => ['build' => 'vite build --ssr src/server.ts'], 'devDependencies' => ['vite' => '^7.0.0']]);
 
         $this->assertFalse($this->evaluate());
     }
