@@ -196,11 +196,13 @@ class Project
         if ($this->runtime instanceof Dind) {
             return $this->runtime->wordPressCli()->run($args, $service);
         }
-        if (! $this->runtime instanceof PhpHosting) {
+        $runtime = $this->runtime;
+        if (! $runtime instanceof PhpHosting) {
             throw new \RuntimeException('WP-CLI is not available for this project.');
         }
+        $this->ensureWpCliHome();
 
-        return $this->runtime->phpRuntime()->runWpCli($args);
+        return $runtime->phpRuntime()->runWpCli($args);
     }
 
     public function syncPhpHandlersScripts(): void
@@ -1268,14 +1270,17 @@ class Project
         $this->system->exec($files->changeOwner('root:root', $home));
         $this->system->exec($files->makeDirectories($home.'/'.self::ENGINE_TRACE));
         $this->system->exec($files->changeMode('700', $home.'/'.self::ENGINE_TRACE));
-        $this->createWpCliHome($home);
     }
 
-    /** WP-CLI on classic hosting runs as the tenant, who cannot create it in a root-owned home; containers run it with HOME=/tmp. */
-    private function createWpCliHome(string $home): void
+    /**
+     * WP-CLI on classic hosting runs as the tenant, who cannot create it in a root-owned home; made on first use, so a
+     * project that never runs WP-CLI has none. Containers run it with HOME=/tmp.
+     */
+    private function ensureWpCliHome(): void
     {
-        if ($this->runtime instanceof PhpHosting) {
-            $this->system->exec(Privileged::files()->makeDirectories("{$home}/.wp-cli"));
+        $dir = $this->homeDirPath().'/.wp-cli';
+        if (! is_dir($dir)) {
+            $this->system->exec(Privileged::files()->makeDirectories($dir));
         }
     }
 

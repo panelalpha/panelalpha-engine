@@ -11,7 +11,7 @@ use Tests\Support\LocalRoot;
 /**
  * The home and engine directories are created and removed with argv, so a
  * path the shell would split or interpret reaches the root broker as one value.
- * Only classic hosting gets `.wp-cli`: a container project's WP-CLI never reads it.
+ * `.wp-cli` is made on classic hosting's first WP-CLI run, so a project that never runs WP-CLI has none.
  */
 class ProjectDirectoryCommandsTest extends TestCase
 {
@@ -45,7 +45,6 @@ class ProjectDirectoryCommandsTest extends TestCase
             [LocalRoot::CLIENT, 'files.changeOwner', '--', 'root:root', $home],
             [LocalRoot::CLIENT, 'files.makeDirectories', '--', $home . '/.panelalpha'],
             [LocalRoot::CLIENT, 'files.changeMode', '--', '700', $home . '/.panelalpha'],
-            [LocalRoot::CLIENT, 'files.makeDirectories', '--', $home . '/.wp-cli'],
             [LocalRoot::CLIENT, 'files.makeDirectories', '--', $this->root . '/engine/users/' . self::USERNAME],
             [LocalRoot::CLIENT, 'files.changeOwnerRecursively', '--', 'www-data:www-data', $this->root . '/engine/users/' . self::USERNAME],
         ], $system->commands);
@@ -66,6 +65,31 @@ class ProjectDirectoryCommandsTest extends TestCase
             [LocalRoot::CLIENT, 'files.makeDirectories', '--', $this->root . '/engine/users/' . self::USERNAME],
             [LocalRoot::CLIENT, 'files.changeOwnerRecursively', '--', 'www-data:www-data', $this->root . '/engine/users/' . self::USERNAME],
         ], $system->commands);
+    }
+
+    public function test_the_first_wp_cli_run_on_classic_hosting_makes_its_directory(): void
+    {
+        $system = $this->system();
+
+        try {
+            $this->project($system)->runWpCli(['core', 'version']);
+        } catch (\Throwable) {
+        }
+
+        $this->assertSame([LocalRoot::CLIENT, 'files.makeDirectories', '--', $this->root . '/homes/' . self::USERNAME . '/.wp-cli'], $system->commands[0] ?? null);
+    }
+
+    public function test_a_wp_cli_run_leaves_an_existing_directory_alone(): void
+    {
+        mkdir($this->root . '/homes/' . self::USERNAME . '/.wp-cli');
+        $system = $this->system();
+
+        try {
+            $this->project($system)->runWpCli(['core', 'version']);
+        } catch (\Throwable) {
+        }
+
+        $this->assertNotContains([LocalRoot::CLIENT, 'files.makeDirectories', '--', $this->root . '/homes/' . self::USERNAME . '/.wp-cli'], $system->commands);
     }
 
     public function test_deleting_the_directories_passes_each_path_as_one_argument(): void
