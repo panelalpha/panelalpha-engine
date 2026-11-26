@@ -97,6 +97,10 @@ final class FailureOutput
         '/error while loading shared libraries: [\w.+-]+\.so(?:\.\d+)*: cannot open shared object file/',
         '/^\* What went wrong:/',
         '/^failed to pull /',
+        // Compose's own line for a pull the registry refused: the daemon's error below it no longer names the image.
+        '/^\s*Image\s+\S+\s+Error\s/',
+        // The engine's sentence for a port another container holds, which names that container; the daemon's line does not.
+        '/^Port \d+ is already allocated inside the account\b/',
         '/^unable to get image /',
         '/^service "[^"]+" has neither /',
         '/^dependency failed to start:/',

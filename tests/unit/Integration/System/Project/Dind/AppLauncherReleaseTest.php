@@ -70,6 +70,14 @@ class AppLauncherReleaseTest extends TestCase
         $this->assertTrue($result[AppLauncher::RAN_BEFORE_RELEASE]);
     }
 
+    /** A release that reports on stdout is quoted from there: the explainer reads stderr. */
+    public function test_a_failed_release_carries_what_it_printed_on_stdout_into_stderr(): void
+    {
+        $result = $this->launcher('echo "## ERROR: RAILS_MASTER_KEY is not set"; exit 1')->start();
+
+        $this->assertStringContainsString('## ERROR: RAILS_MASTER_KEY is not set', $result['stderr']);
+    }
+
     /** A first deploy had nothing running, so nothing was "left as it was". */
     public function test_a_failed_release_says_whether_anything_was_running_before_it(): void
     {

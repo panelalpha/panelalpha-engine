@@ -1128,4 +1128,28 @@ NPMUSAGE;
         $this->assertStringNotContainsString('+ maplibre-gl', $region);
         $this->assertStringNotContainsString('Progress:', $region);
     }
+
+    /** Compose names the refused image on its own line; the daemon's error under it does not. */
+    public function test_a_refused_pull_keeps_the_image_compose_names(): void
+    {
+        $output = "Image ghcr.io/incognitocoder/tx-ui:latest Pulling\n"
+            . "Image ghcr.io/incognitocoder/tx-ui:latest Error error from registry: denied\ndenied\n"
+            . "Error response from daemon: error from registry: denied\ndenied";
+
+        $region = FailureOutput::select($output);
+
+        $this->assertStringStartsWith('Image ghcr.io/incognitocoder/tx-ui:latest Error', $region);
+        $this->assertStringContainsString('ghcr.io refused it', (string) DeployFailureExplainer::explain($region));
+    }
+
+    /** The engine's sentence names the container holding the port; the daemon's bind error under it does not. */
+    public function test_a_held_port_keeps_the_sentence_naming_its_holder(): void
+    {
+        $bind = 'Error response from daemon: failed to set up container networking: driver failed programming external '
+            . 'connectivity on endpoint project-web-1 (63657d0c): Bind for '.TestNetwork::ANY.':8080 failed: port is already allocated';
+        $output = "Port 8080 is already allocated inside the account by the container holder, so the new version could "
+            . "not start. Stop that container and deploy again.\nContainer project-web-1 Starting\n{$bind}\n{$bind}";
+
+        $this->assertStringStartsWith('Port 8080 is already allocated inside the account by the container holder', FailureOutput::select($output));
+    }
 }

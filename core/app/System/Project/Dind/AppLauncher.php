@@ -711,6 +711,12 @@ final class AppLauncher
         return $ranBefore === true ? self::previousKept($build) : self::result($build);
     }
 
+    /** What a failed release printed: `docker compose run -T` keeps the task's two streams apart, and it may report on either. */
+    private static function releaseOutput(Process $process): string
+    {
+        return trim($process->getErrorOutput()."\n".$process->getOutput());
+    }
+
     /** @return ?array{stdout: string, stderr: string, exit_code: ?int, release_failed: true, ran_before_release: ?bool} */
     private function runReleaseProcess(string $service, ?bool $ranBefore): ?array
     {
@@ -725,7 +731,7 @@ final class AppLauncher
         return [
             'stdout' => $process->getOutput(),
             'stderr' => "The Procfile release process exited with code {$process->getExitCode()}; the new version was not started.\n"
-                .self::failureOutput($process),
+                .self::releaseOutput($process),
             'exit_code' => $process->getExitCode(),
             self::RELEASE_FAILED => true,
             self::RAN_BEFORE_RELEASE => $ranBefore,
