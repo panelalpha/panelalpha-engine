@@ -10,6 +10,7 @@ use App\Lib\Deploy\Platform\PlatformCandidates;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\RecipeChoiceContext;
 use App\Lib\Deploy\Platform\Runtime\JsPackageManager;
+use App\Lib\Deploy\Platform\Serve\MissingStartFileException;
 use App\System\Project\Dind;
 use App\System\Project\Dind\AppLauncher;
 use App\System\Project\Dind\Generation\ZeroDowntimeRedeploy;
@@ -21,7 +22,8 @@ use Illuminate\Support\Facades\Log;
  * first the recipe with every other JS package manager the project has a lockfile for, then the next recipe that
  * claims the project, by descending priority. A requested recipe keeps its recipe and varies only the package
  * manager; a source recipe or the project's app config names everything. A redeploy whose new version ran and was
- * turned away while the previous one serves fails there. What started is remembered, and the next deploy starts with it.
+ * turned away while the previous one serves fails there, and so does a build that left out the file its own start command
+ * runs, which every recipe would start the same way. What started is remembered, and the next deploy starts with it.
  */
 final class RecipeFallback
 {
@@ -120,10 +122,13 @@ final class RecipeFallback
             && $this->nextAttempt([$this->deployed(null)]) !== null;
     }
 
-    /** Not from a failure of the host, nor from a new version that ran and failed while a version kept serving. */
+    /**
+     * Not from a failure of the host, a build that left out the file its start command runs, nor a new version that
+     * ran and failed while a version kept serving.
+     */
     private function fallsBack(RecipeAttempt $attempt): bool
     {
-        if ($attempt->threw(HostDiskLowException::class)) {
+        if ($attempt->threw(HostDiskLowException::class) || $attempt->threw(MissingStartFileException::class)) {
             return false;
         }
         $result = $attempt->resultOrNull();

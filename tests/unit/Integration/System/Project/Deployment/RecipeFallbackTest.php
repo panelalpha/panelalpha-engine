@@ -7,6 +7,7 @@ use App\Lib\Deploy\Platform\PlatformCandidates;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\RecipeChoiceContext;
 use App\Lib\Deploy\Platform\Runtime\JsPackageManager;
+use App\Lib\Deploy\Platform\Serve\MissingStartFileException;
 use App\Models\Domain as DomainModel;
 use App\Models\User as ModelsUser;
 use App\System\Project as ProjectAggregate;
@@ -179,6 +180,21 @@ class RecipeFallbackTest extends TestCase
         );
 
         $this->assertSame(1, $result['exit_code']);
+        $this->assertSame([null], $this->started);
+        $this->assertSame(0, $this->prepared);
+    }
+
+    public function test_a_build_without_the_file_its_start_runs_is_not_retried_on_another_recipe(): void
+    {
+        $missing = 'Build finished but dist/main.js is missing, which the start command (npm start) runs with node';
+
+        try {
+            $this->fallback()->start($this->starts([new MissingStartFileException($missing), $this->ok()]), $this->prepare());
+            $this->fail('the missing start file ends the deploy');
+        } catch (MissingStartFileException $e) {
+            $this->assertSame($missing, $e->getMessage());
+        }
+
         $this->assertSame([null], $this->started);
         $this->assertSame(0, $this->prepared);
     }

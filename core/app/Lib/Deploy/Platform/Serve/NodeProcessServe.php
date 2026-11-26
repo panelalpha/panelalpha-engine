@@ -23,7 +23,7 @@ final class NodeProcessServe
 
     private const START = 'start';
 
-    /** @throws \Exception naming the file the start command runs, when the build left nothing to start */
+    /** @throws MissingStartFileException naming the file the start command runs, when the build left nothing to start */
     public function resolve(BuildOutput $build): ServePlan
     {
         $start = trim((string) ($build->decision['start_command'] ?? ''));
@@ -36,11 +36,11 @@ final class NodeProcessServe
             return ServePlan::declared($build->decision, self::foundReason($build, $found, $start));
         }
         if ($build->script(self::START) !== '') {
-            throw new \Exception(self::missingMessage($file, $start));
+            throw new MissingStartFileException(self::missingMessage($file, $start));
         }
 
         return $this->inRailpackOrder($build)
-            ?? throw new \Exception(self::missingMessage($file, $start)
+            ?? throw new MissingStartFileException(self::missingMessage($file, $start)
                 .', and neither package.json\'s main nor '.implode(' nor ', self::INDEX_ENTRIES).' is there to start instead');
     }
 
