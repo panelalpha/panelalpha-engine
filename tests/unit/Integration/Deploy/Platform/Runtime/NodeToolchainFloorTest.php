@@ -207,7 +207,7 @@ YAML);
 
         $requirement = $this->resolve();
 
-        $this->assertSame('18', $requirement?->version);
+        $this->assertSame('20', $requirement?->version);
         $this->assertSame('package.json engines.node', $requirement?->source);
     }
 
