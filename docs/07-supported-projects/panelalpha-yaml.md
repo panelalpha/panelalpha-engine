@@ -74,6 +74,8 @@ health:
 | `serve` | How a build made on the server is served, whatever the engine would decide: `static` (a site of pages from `output_directory`, where a wrong URL is a 404), `spa` (the same, every other path answered with `index.html`) or `server` (the `start` script). [Choosing how it is served](project-types.md#choosing-how-it-is-served). |
 | `output_directory`, `output_from`, `commands_from`, `serve_from`, `extra` | Build details the engine's recipes use. Rarely needed in a repository. `serve_from` names the framework whose build is served as what it wrote (`nextjs`, `sveltekit`, `astro`, `nitro`, `react-router`). |
 | `check`, `check_skip` | Extra health checks to run, and shipped ones to skip, each with a reason. |
+| `workload` | `worker` for a long-running process with no port, such as a bot or a queue consumer: no domain, no route, judged by its process staying up. The default is `web`. The project's own setting wins: [Workers](workers.md). |
+| `services` | For a compose file: `services.<name>.workload: worker` keeps that service off the route and the HTTP checks: [Workers](workers.md#a-compose-project-with-a-worker-beside-a-website). |
 
 ## Environment values
 

@@ -99,7 +99,7 @@ A private repository. The URL must be `https://`, with no username or password i
 pae project:create --repo=https://github.com/org/private-app --git-token=<token>
 ```
 
-`--branch` picks a branch, tag or commit. `--project` and `--domain` set the name and hostname when you do not want them generated. `--env-var=KEY=VALUE` can be repeated.
+`--branch` picks a branch, tag or commit. `--project` and `--domain` set the name and hostname when you do not want them generated. `--env-var=KEY=VALUE` can be repeated. `--workload=worker` deploys a long-running process with no port, such as a bot or a queue consumer: it gets no domain and is judged by its process staying up ([Workers](../07-supported-projects/workers.md)).
 
 An application that manages the engine, such as a hosting panel:
 
@@ -157,6 +157,7 @@ These are the values your application reads when it starts. Change one, then reb
 | `pae project:settings:set persist-paths /app/storage,/app/public/uploads --project={project}` | Keeps what the application writes under these container paths across redeploys and rebuilds, on volumes of the project's own. Takes effect from the next deploy. A project that brings its own `docker-compose.yml` declares its volumes there instead. |
 | `pae project:settings:set serve spa --project={project}` | Serves a build made on the server as `static` (a site of pages), `spa` (a single-page app) or `server` (its `start` script), over what the engine decides. Takes effect from the next deploy: [Choosing how it is served](../07-supported-projects/project-types.md#choosing-how-it-is-served). |
 | `pae project:settings:set output-directory dist --project={project}` | The folder inside the application whose files are served. |
+| `pae project:settings:set workload worker --project={project}` | Runs the project as a worker: no domain, no route and no HTTP health check, judged by its process staying up. `web` makes it a website again. A deployed project is redeployed at once and its domain follows: [Workers](../07-supported-projects/workers.md). |
 | `pae project:settings:set registry-auth "ghcr.io {user} {token}" --project={project}` | Logs the project in to private image registries, one `host username token` line per registry. The deploy uses it to pull images and build from them; the Docker login file is present in the project only while a deploy runs, and an image it covers never goes through the server's shared registries. |
 
 Context: [Environment variables](../05-capabilities/projects.md#environment-variables).

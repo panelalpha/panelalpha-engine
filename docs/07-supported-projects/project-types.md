@@ -169,6 +169,10 @@ A `Gemfile` on its own, with none of those, is not recognised. A [general build]
 
 **A Dockerfile.** A `Dockerfile` or `Containerfile`. The image starts the way it was written to start. If both files exist, the `Dockerfile` is used. A Dockerfile in `docker/`, `build/` or `scripts/docker/`, or a variant such as `Dockerfile.prod`, is also found. A single `<name>.dockerfile` at the top is used when nothing else matches. A Dockerfile written for local development (one that maps the host's user id) is not used.
 
+## Bots, queue consumers and other workers
+
+A process that runs for good and serves no website, such as a Discord bot or a queue consumer, is deployed as a worker: no domain, no route, and a health check that asks whether the process is still running. See [Workers](workers.md).
+
 ## If the engine does not recognise it
 
 **Unknown** means it did not recognise the project, or the project is not a website. The deploy then shows the "Project not configured" page, with HTTP status 404, so an uptime monitor reports the site as down. Check that before you deploy: [What your repository needs](what-your-repo-needs.md).
