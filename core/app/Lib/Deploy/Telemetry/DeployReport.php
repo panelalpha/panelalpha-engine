@@ -288,6 +288,10 @@ class DeployReport
     private static function correctionValue(PlanCorrection $correction, string|int $value, int $tier, string $username, ?PrivateRepoMask $repoMask): string|int|null
     {
         if ($correction->namesProjectFiles()) {
+            if (! $correction->isProjectName($value)) {
+                return PlanCorrection::NONE;
+            }
+
             return $tier >= self::TIER_LOG && is_string($value)
                 ? (self::truncate(Redactor::text($value, $username, $repoMask), self::MAX_CORRECTION_BYTES) ?: null)
                 : Redactor::MASK;

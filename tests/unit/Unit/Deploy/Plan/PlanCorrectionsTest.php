@@ -18,18 +18,36 @@ class PlanCorrectionsTest extends TestCase
         $this->assertSame([], PlanCorrections::between($this->staticSite(), $this->staticSite()));
     }
 
-    public function test_a_planned_site_that_became_a_server_corrects_the_serve_mode_only(): void
+    public function test_a_planned_site_that_became_a_server_corrects_the_serve_mode_and_the_start_command_from_none(): void
     {
         $planned = $this->staticSite();
-        $actual = $this->spec(['runtime' => 'node', 'serveMode' => DeploySpec::SERVE_PROCESS, 'startCommand' => 'node build/index.js']);
+        $actual = $this->spec(['runtime' => 'node', 'serveMode' => DeploySpec::SERVE_PROCESS, 'outputDir' => null, 'startCommand' => 'node build/index.js']);
 
         $corrections = PlanCorrections::between($planned, $actual);
 
-        $this->assertSame([['kind' => 'serve_mode', 'planned' => 'spa', 'actual' => 'process']], $this->arrays($corrections));
+        $this->assertSame([
+            ['kind' => 'serve_mode', 'planned' => 'spa', 'actual' => 'process'],
+            ['kind' => 'start_command', 'planned' => PlanCorrection::NONE, 'actual' => 'node build/index.js'],
+        ], $this->arrays($corrections));
         $this->assertSame(
             'Plan said a single-page app in build/, the build wrote a Node server: running node build/index.js',
             PlanCorrections::describe($corrections[0], $planned, $actual)
         );
+        $this->assertSame('Plan said no process to start, running node build/index.js instead', PlanCorrections::describe($corrections[1], $planned, $actual));
+    }
+
+    public function test_a_planned_server_built_as_a_site_corrects_the_serve_mode_and_the_folder_from_none(): void
+    {
+        $planned = $this->spec(['runtime' => 'node', 'serveMode' => DeploySpec::SERVE_PROCESS, 'outputDir' => null, 'startCommand' => 'next start']);
+        $actual = $this->spec(['serveMode' => DeploySpec::SERVE_STATIC, 'outputDir' => 'out']);
+
+        $corrections = PlanCorrections::between($planned, $actual);
+
+        $this->assertSame([
+            ['kind' => 'serve_mode', 'planned' => 'process', 'actual' => 'static'],
+            ['kind' => 'output_dir', 'planned' => PlanCorrection::NONE, 'actual' => 'out'],
+        ], $this->arrays($corrections));
+        $this->assertSame('Plan said no folder to serve, the build wrote out/', PlanCorrections::describe($corrections[1], $planned, $actual));
     }
 
     public function test_every_field_that_moved_is_one_correction_in_a_fixed_order(): void

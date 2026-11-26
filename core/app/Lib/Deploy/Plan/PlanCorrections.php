@@ -6,10 +6,14 @@ use App\Lib\Deploy\Platform\PlatformManifest;
 
 /**
  * Where a deploy's outcome departs from its plan, one {@see PlanCorrection} per field. A field the plan said nothing
- * about, or the outcome nothing about, is no correction: a static plan names no start command to be wrong about.
+ * about, or the outcome nothing about, is no correction, unless it was served another way: a site that ran as a server
+ * corrects the start command from {@see PlanCorrection::NONE}, and a server built as a site its folder.
  */
 final class PlanCorrections
 {
+    /** The fields only one way of serving names: a folder of files or a command. */
+    private const SERVING_FIELDS = [PlanCorrection::OUTPUT_DIR, PlanCorrection::START_COMMAND];
+
     /** @return list<PlanCorrection> */
     public static function between(DeploySpec $planned, DeploySpec $actual): array
     {
@@ -22,8 +26,12 @@ final class PlanCorrections
             PlanCorrection::START_COMMAND => [$planned->startCommand, $actual->startCommand],
             PlanCorrection::PORT => [$planned->port, $actual->port],
         ];
+        $servedOtherwise = $planned->serveMode !== $actual->serveMode;
         $corrections = [];
         foreach ($pairs as $kind => [$was, $is]) {
+            if ($was === null && $servedOtherwise && in_array($kind, self::SERVING_FIELDS, true)) {
+                $was = PlanCorrection::NONE;
+            }
             if ($was !== null && $is !== null && $was !== $is) {
                 $corrections[] = new PlanCorrection($kind, $was, $is);
             }
@@ -37,8 +45,12 @@ final class PlanCorrections
     {
         return match ($correction->kind) {
             PlanCorrection::SERVE_MODE => 'Plan said '.self::plannedServing($planned).', the build wrote '.self::actualServing($actual),
-            PlanCorrection::OUTPUT_DIR => "Plan said output {$correction->planned}/, the build wrote {$correction->actual}/",
-            PlanCorrection::START_COMMAND => "Plan said start with {$correction->planned}, running {$correction->actual} instead",
+            PlanCorrection::OUTPUT_DIR => $correction->planned === PlanCorrection::NONE
+                ? "Plan said no folder to serve, the build wrote {$correction->actual}/"
+                : "Plan said output {$correction->planned}/, the build wrote {$correction->actual}/",
+            PlanCorrection::START_COMMAND => $correction->planned === PlanCorrection::NONE
+                ? "Plan said no process to start, running {$correction->actual} instead"
+                : "Plan said start with {$correction->planned}, running {$correction->actual} instead",
             PlanCorrection::PORT => "Plan said port {$correction->planned}, the application listens on {$correction->actual}",
             PlanCorrection::RECIPE => "Plan said recipe {$correction->planned}, deployed with {$correction->actual} after it failed",
             PlanCorrection::PACKAGE_MANAGER => "Plan said install with {$correction->planned}, installed with {$correction->actual}",

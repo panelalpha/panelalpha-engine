@@ -97,6 +97,7 @@ class PlanSettlementTest extends TestCase
 
         $corrections = [
             ['kind' => 'serve_mode', 'planned' => 'spa', 'actual' => 'process'],
+            ['kind' => 'start_command', 'planned' => 'none', 'actual' => 'node build/index.js'],
             ['kind' => 'port', 'planned' => 3000, 'actual' => 5173],
         ];
         $this->assertSame($corrections, $this->latest()['plan']['corrections']);
@@ -104,12 +105,13 @@ class PlanSettlementTest extends TestCase
         $this->assertContains('Plan said a single-page app in build/, the build wrote a Node server: running node build/index.js', $this->lines());
         $this->assertContains('Plan said port 3000, the application listens on 5173', $this->lines());
         $signals = $this->signals();
-        $this->assertSame(['plan-serve-mode', 'plan-port'], array_column(array_column($signals, 'failure'), 'rule'));
+        $this->assertSame(['plan-serve-mode', 'plan-start-command', 'plan-port'], array_column(array_column($signals, 'failure'), 'rule'));
         $this->assertSame('sveltekit serve_mode spa → process', $signals[0]['failure']['signature']);
         $this->assertSame('spa → process (recipe sveltekit)', $signals[0]['failure']['message']);
-        $this->assertSame(DeployReport::OUTCOME_RECOVERED, $signals[1]['outcome']);
-        $this->assertSame('sveltekit port declared → other', $signals[1]['failure']['signature']);
-        $this->assertSame('3000 → 5173 (recipe sveltekit)', $signals[1]['failure']['message']);
+        $this->assertSame('sveltekit start_command none → node build/index.js', $signals[1]['failure']['signature']);
+        $this->assertSame(DeployReport::OUTCOME_RECOVERED, $signals[2]['outcome']);
+        $this->assertSame('sveltekit port declared → other', $signals[2]['failure']['signature']);
+        $this->assertSame('3000 → 5173 (recipe sveltekit)', $signals[2]['failure']['message']);
     }
 
     public function test_a_port_correction_is_grouped_by_where_the_planned_port_came_from_not_by_its_digits(): void

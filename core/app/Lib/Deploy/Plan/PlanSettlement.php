@@ -75,6 +75,6 @@ final class PlanSettlement
 
     private static function sent(PlanCorrection $correction, string|int $value, bool $withLog): string
     {
-        return $correction->namesProjectFiles() && ! $withLog ? Redactor::MASK : (string) $value;
+        return $correction->isProjectName($value) && ! $withLog ? Redactor::MASK : (string) $value;
     }
 }

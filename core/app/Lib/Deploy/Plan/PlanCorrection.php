@@ -31,6 +31,9 @@ final class PlanCorrection
         self::PORT,
     ];
 
+    /** What a plan that served another way said of a folder or a command its outcome names. */
+    public const NONE = 'none';
+
     /** The signal a correction is reported as, `plan-` and its kind. */
     public const SIGNAL_PREFIX = 'plan-';
 
@@ -44,6 +47,12 @@ final class PlanCorrection
     public function namesProjectFiles(): bool
     {
         return in_array($this->kind, [self::OUTPUT_DIR, self::START_COMMAND], true);
+    }
+
+    /** Whether $value, one side of this correction, is the project's own name rather than the engine's {@see NONE}. */
+    public function isProjectName(string|int $value): bool
+    {
+        return $this->namesProjectFiles() && $value !== self::NONE;
     }
 
     public function signal(): string
