@@ -4,6 +4,7 @@ namespace App\Lib\Project;
 
 use App\Lib\Deploy\Source\GitRepoInput;
 use App\Lib\Deploy\Source\GitTokenInput;
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\DomainPlan;
 use App\Lib\Host\ProjectMemory;
 use App\Rules\AccountCpuLimit;
@@ -141,7 +142,32 @@ final class NewProjectRules
             'password' => 'string|nullable|min:1|max:255',
             'stages' => 'array|nullable',
             'recipe' => 'string|nullable|max:64',
+            'workload' => self::workloadRules($domain, $container),
         ];
+    }
+
+    /**
+     * `web` or `worker`; a worker runs in a container and has no domain, so naming one with it is a contradiction.
+     *
+     * @return array<int, mixed>
+     */
+    public static function workloadRules(mixed $domain = null, bool $container = true): array
+    {
+        return ['string', 'nullable', 'in:'.implode(',', Workload::VALUES), self::workerFits($domain, $container)];
+    }
+
+    private static function workerFits(mixed $domain, bool $container): \Closure
+    {
+        return function (string $attribute, mixed $value, \Closure $fail) use ($domain, $container): void {
+            if ($value !== Workload::WORKER) {
+                return;
+            }
+            if (! $container) {
+                $fail('A worker runs in a container project; a php_hosting project serves PHP over HTTP.');
+            } elseif (is_string($domain) && $domain !== '') {
+                $fail('A worker has no domain: leave the domain out, or create a web project.');
+            }
+        };
     }
 
     /**
@@ -195,6 +221,7 @@ final class NewProjectRules
             'env_vars' => ['expected' => 'an object of KEY: "value" strings, at most 200', 'examples' => ['{"APP_ENV": "production"}']],
             'password' => ['expected' => 'a string of 1-255 characters'],
             'recipe' => ['expected' => 'a recipe name, at most 64 characters'],
+            'workload' => ['expected' => 'one of: '.implode(', ', Workload::VALUES), 'examples' => [Workload::WORKER]],
             'template' => ['expected' => 'a template name; dind for a git_repo', 'examples' => ['dind']],
         ];
     }
@@ -272,7 +299,16 @@ final class NewProjectRules
             ...self::envVarRules(),
             'stages' => 'array|nullable',
             'recipe' => 'string|nullable|max:64',
+            'workload' => ['nullable', self::workloadIsTheProjects()],
         ];
+    }
+
+    /** A project that exists changes its workload on itself, where the change redeploys it and its routes follow. */
+    private static function workloadIsTheProjects(): \Closure
+    {
+        return static function (string $attribute, mixed $value, \Closure $fail): void {
+            $fail('The workload of a project that exists is a setting of the project, not of its source: set the project\'s `workload`, which redeploys it with its routes following.');
+        };
     }
 
     /**

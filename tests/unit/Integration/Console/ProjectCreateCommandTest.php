@@ -106,6 +106,22 @@ class ProjectCreateCommandTest extends TestCase
         $this->assertSame([], User::query()->pluck('username')->diff(['taken'])->values()->all(), 'no project row is left behind');
     }
 
+    public function test_a_worker_with_a_domain_is_refused(): void
+    {
+        [, $errors] = $this->refused(['--project' => 'fresh', '--domain' => 'fresh.example.test', '--template' => 'dind', '--workload' => 'worker']);
+
+        $this->assertContains('A worker has no domain: leave the domain out, or create a web project.', $errors);
+        $this->assertNothingCreated();
+    }
+
+    public function test_an_unknown_workload_is_refused(): void
+    {
+        [, $errors] = $this->refused(['--project' => 'fresh', '--template' => 'dind', '--workload' => 'daemon']);
+
+        $this->assertNotSame([], preg_grep('/workload/i', $errors));
+        $this->assertNothingCreated();
+    }
+
     public function test_an_invalid_name_is_refused(): void
     {
         [$out, $errors] = $this->refused(['--project' => 'ab']);

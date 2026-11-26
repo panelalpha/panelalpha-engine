@@ -107,6 +107,23 @@ class ProjectSettingsCommandsTest extends TestCase
             ->assertExitCode(1);
     }
 
+    public function test_workload_is_set_read_back_and_refused_when_it_cannot_be_unset_or_does_not_fit(): void
+    {
+        $this->artisan('project:settings:set workload worker --project=alice --force')
+            ->expectsOutput("Project 'alice' runs as worker from its next deploy.")
+            ->assertExitCode(0);
+        $this->assertSame('worker', User::findByUsername('alice')->getWorkloadSetting());
+        $this->artisan('project:settings:get workload --project=alice')->expectsOutput('worker')->assertExitCode(0);
+
+        $this->artisan('project:settings:unset workload --project=alice --force')
+            ->expectsOutputToContain('workload cannot be unset: set it to web or worker.')
+            ->assertExitCode(1);
+        $this->artisan('project:settings:set workload daemon --project=alice --force')
+            ->expectsOutputToContain('Failed to set setting:')
+            ->assertExitCode(1);
+        $this->assertSame('worker', User::findByUsername('alice')->getWorkloadSetting());
+    }
+
     public function test_unset_clears_a_detail_and_refuses_bad_input(): void
     {
         $this->artisan('project:settings:unset persist-paths --project=alice --force')

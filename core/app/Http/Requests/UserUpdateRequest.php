@@ -2,9 +2,12 @@
 
 namespace App\Http\Requests;
 
+use App\Exceptions\ProblemException;
 use App\Http\Requests\Concerns\LowercasesInput;
 use App\Http\Requests\Concerns\RefusesUnknownFields;
 use App\Http\Requests\Concerns\ReportsProblems;
+use App\Lib\Deploy\Workload\Workload;
+use App\Lib\Project\WorkloadChange;
 use App\Models\User;
 use App\Rules\AccountCpuLimit;
 use App\Rules\AccountMemoryLimit;
@@ -64,7 +67,29 @@ class UserUpdateRequest extends FormRequest
             'php_fpm_pool_settings' => 'nullable|string',
             'lsphp_settings' => 'nullable|string',
             'redis_config' => 'nullable|string',
+            WorkloadChange::FIELD => ['sometimes', 'string', 'in:'.implode(',', Workload::VALUES), $this->workloadFits()],
         ];
+    }
+
+    /** A worker runs in a container project, keeps no domain, and is not renamed onto one in the same request. */
+    private function workloadFits(): \Closure
+    {
+        return function (string $attribute, mixed $value, \Closure $fail): void {
+            $user = User::findByUsername((string) $this->route('username'));
+            if ($user === null || ! is_string($value)) {
+                return;
+            }
+            if ($value === Workload::WORKER && $this->has('domain')) {
+                $fail('A worker has no domain: send workload or domain, not both.');
+
+                return;
+            }
+            try {
+                WorkloadChange::assertFits($user, $value);
+            } catch (ProblemException $e) {
+                $fail($e->getMessage());
+            }
+        };
     }
 
     /** A container project's account runs its own Docker daemon, so its memory floor is higher. */

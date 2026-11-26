@@ -10,6 +10,7 @@ use App\Exceptions\DockerErrorException;
 use App\Exceptions\ProblemException;
 use App\Http\Resources\UserResource;
 use App\Lib\Deploy\Source\GitRepoInput;
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\PublicUrl;
 use App\Lib\Findings\Hints\FindingPresenter;
 use App\Lib\Project\ApiAccess;
@@ -53,6 +54,7 @@ class Create extends Command
                             {--email= : Contact email for the project}
                             {--template= : Project template; dind when a repository is given}
                             {--recipe= : Deploy with this recipe instead of the detected one}
+                            {--workload= : web, or worker for a long-running process with no port: no domain, no route, judged by its process staying up}
                             {--env-var=* : KEY=VALUE environment override, repeatable}
                             {--full-privileges : Trust the application with this engine: an Engine API and MCP token with full privileges, the server\'s own name and public ports, and once it is live a system project: hidden from every other token and protected}
                             {--update-existing : When a project already deploys this repository, deploy it again from it instead of creating another (the one-line installer run a second time)}
@@ -70,6 +72,7 @@ class Create extends Command
             'email' => 'email',
             'template' => 'template',
             'recipe' => 'recipe',
+            'workload' => 'workload',
             'git_branch' => 'branch',
             'git_token' => 'git-token',
         ] as $field => $option) {
@@ -311,6 +314,8 @@ class Create extends Command
         $this->info("Project {$username} created.");
         if ($domain !== '') {
             $this->info('Live at '.$this->url($domain));
+        } elseif (($data['app']['workload'] ?? null) === Workload::WORKER) {
+            $this->info('It runs as a worker: no domain, and it is judged by its process staying up.');
         }
         $this->warnAboutRepository($creator, $username);
 

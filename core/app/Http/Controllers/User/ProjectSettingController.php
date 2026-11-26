@@ -86,7 +86,9 @@ class ProjectSettingController extends Controller
         description: 'A Cloudflare API token is verified against Cloudflare before it is stored, and the '
             .'account it belongs to comes back in the response. `serve` (`static`, `spa` or `server`) and '
             .'`output-directory` (a folder inside the application, such as `dist`) say how a build made on the host '
-            .'is served from the next deploy, over what detection and the build decide.',
+            .'is served from the next deploy, over what detection and the build decide. '
+            .'`workload` (web or worker) redeploys a deployed project that runs as the other one, and `task_id` is that '
+            .'deploy: a worker gives up its domain and every rule to it, a web project gets its domain back.',
         security: [['bearerAuth' => []]],
         tags: ['Project Settings'],
         parameters: [
@@ -103,10 +105,12 @@ class ProjectSettingController extends Controller
                     new OA\Property(property: 'message', type: 'string', example: 'Cloudflare API token saved.'),
                     new OA\Property(property: 'account_id', type: 'string'),
                     new OA\Property(property: 'account_name', type: 'string'),
+                    new OA\Property(property: 'task_id', type: 'integer', description: 'The redeploy a changed workload queued'),
                 ],
             )),
             new OA\Response(response: 403, description: 'The `protected` setting is read-only over the API', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'A deploy is running, or the project is protected and the workload would redeploy it', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Rejected', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]

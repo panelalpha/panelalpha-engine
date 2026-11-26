@@ -90,6 +90,7 @@ final class CreateShape
             'env_vars' => 'env_vars',
             'recipe' => 'recipe',
             'stages' => 'stages',
+            'workload' => 'workload',
         ],
     ];
 
@@ -136,6 +137,7 @@ final class CreateShape
         'env_vars' => 'build.env_vars',
         'recipe' => 'build.recipe',
         'stages' => 'build.stages',
+        'workload' => 'build.workload',
     ];
 
     /**

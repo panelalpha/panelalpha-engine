@@ -9,7 +9,7 @@ use OpenApi\Attributes as OA;
     properties: [
         new OA\Property(property: 'id', type: 'integer', example: 1),
         new OA\Property(property: 'username', type: 'string', example: 'johndoe'),
-        new OA\Property(property: 'domain', type: 'string', example: 'johndoe.example.com'),
+        new OA\Property(property: 'domain', type: 'string', nullable: true, example: 'johndoe.example.com', description: 'The main domain; null for a worker, which has none'),
         new OA\Property(property: 'email', type: 'string', format: 'email', example: 'john@example.com', nullable: true),
         new OA\Property(property: 'status', type: 'string', example: 'active', enum: ['active', 'suspended']),
         new OA\Property(
@@ -128,6 +128,23 @@ use OpenApi\Attributes as OA;
                 new OA\Property(property: 'status', type: 'string', example: 'live', enum: ['live', 'building', 'failed', 'down', 'suspended', 'none'], description: 'building: a deploy is queued or running. failed: the last deploy failed. down: deployed, but the account container is not running. none: never deployed, or a container project created without a source that waits for its files'),
                 new OA\Property(property: 'public_url', type: 'string', nullable: true, example: 'https://blog-x7k2.panelalpha.online', description: 'A tunnel hostname when the project has one, otherwise its domain'),
                 new OA\Property(property: 'admin_sso', type: 'boolean', example: true, description: 'Whether POST /projects/{username}/app/users/{userId}/sso can log a user in'),
+                new OA\Property(property: 'workload', type: 'string', example: 'worker', enum: ['web', 'worker'], description: 'What the project runs as: its own setting, else what its last deploy ran it as. A worker has no domain, no route and no HTTP health check'),
+                new OA\Property(
+                    property: 'workers',
+                    type: 'array',
+                    nullable: true,
+                    description: 'Each worker as the last health check found it, a deploy\'s or the six-hourly sweep\'s; null for a project that runs none',
+                    items: new OA\Items(properties: [
+                        new OA\Property(property: 'service', type: 'string', example: 'app'),
+                        new OA\Property(property: 'container', type: 'string', example: 'project-app-1'),
+                        new OA\Property(property: 'state', type: 'string', example: 'running', description: 'Docker\'s state: running, restarting, exited, created, dead'),
+                        new OA\Property(property: 'exit_code', type: 'integer', nullable: true, description: 'The last exit code; null while it runs'),
+                        new OA\Property(property: 'restarts', type: 'integer', description: 'How often Docker restarted it'),
+                        new OA\Property(property: 'started_at', type: 'string', format: 'date-time', nullable: true),
+                        new OA\Property(property: 'uptime_seconds', type: 'integer', nullable: true, description: 'How long it had run when it was looked at; null when it was not running'),
+                        new OA\Property(property: 'log_tail', type: 'array', items: new OA\Items(type: 'string'), description: 'The last lines it printed'),
+                    ], type: 'object'),
+                ),
             ],
             type: 'object',
         ),

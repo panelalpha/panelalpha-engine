@@ -86,6 +86,21 @@ class ProjectSourceSetHttpTest extends TestCase
         Queue::assertPushed(RebuildProject::class, static fn (RebuildProject $job): bool => $job->action === 'attach_source' && $job->recipe === 'php');
     }
 
+    public function test_a_workload_with_the_source_is_refused_and_named(): void
+    {
+        $this->makeUser('waiting', ['template' => 'dind']);
+
+        $response = $this->putJson('/api/projects/waiting/source', [
+            'source' => ['type' => 'git', 'url' => 'https://github.com/acme/bot'],
+            'build' => ['workload' => 'worker'],
+        ]);
+
+        $response->assertStatus(422);
+        $response->assertJsonPath('problems.0.field', 'build.workload');
+        $this->assertStringContainsString('a setting of the project', (string) $response->json('problems.0.message'));
+        Queue::assertNothingPushed();
+    }
+
     public function test_a_git_refusal_names_the_typed_field(): void
     {
         $this->makeUser('hasgit', ['template' => 'dind', 'git_repo' => 'https://github.com/acme/old']);

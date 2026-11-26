@@ -63,6 +63,7 @@ class ProjectUpdateTool extends ApiTool
             'addon_domains_limit',
             'subdomains_limit',
             'inodes_limit',
+            'workload',
         ];
     }
 
@@ -97,6 +98,7 @@ class ProjectUpdateTool extends ApiTool
             'addon_domains_limit' => $schema->integer()->description('-1 for unlimited; null clears the limit')->nullable(),
             'subdomains_limit' => $schema->integer()->description('-1 for unlimited; null clears the limit')->nullable(),
             'inodes_limit' => $schema->integer()->description('-1 for unlimited; null clears the limit')->nullable(),
+            'workload' => $schema->string()->description('web or worker. worker: no domain, no route, no HTTP check; judged by its process staying up. Redeploys a deployed project; task is that deploy. One of: web, worker.'),
         ];
     }
 }

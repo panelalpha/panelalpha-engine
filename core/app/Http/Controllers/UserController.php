@@ -38,6 +38,7 @@ use App\Lib\Project\ProjectCreator;
 use App\Lib\Project\ProjectDeleter;
 use App\Lib\Project\ProjectNameCheck;
 use App\Lib\Project\ProjectRebuild;
+use App\Lib\Project\WorkloadChange;
 use App\Models\User;
 use App\OpenApi\ApiDefinitions;
 use App\Rules\EnvVarValues;
@@ -357,6 +358,18 @@ class UserController extends Controller
                         .'again, and naming another replaces it.',
                     example: 'php',
                     x: ['mcp-description' => 'Recipe id to use instead of the detected one, from source_inspect\'s application.candidates. Stored: a later deploy without one uses it again.']
+                ),
+                new OA\Property(
+                    property: 'workload',
+                    type: 'string',
+                    enum: ['web', 'worker'],
+                    nullable: true,
+                    description: 'What the project runs as. `worker` is a long-running process with no port, '
+                        .'such as a queue consumer or a chat bot: it gets no domain, no route, no certificate '
+                        .'and no HTTP health check, and its deploy succeeds once its process stays running for '
+                        .'a settle window. Cannot be sent with `domain`. Left out, the repository\'s '
+                        .'panelalpha.yaml decides, else web. A one-shot job is not a worker.',
+                    x: ['mcp-description' => 'web or worker. worker: no domain, route or HTTP check; succeeds when its process stays up. Not with domain.']
                 ),
                 new OA\Property(
                     property: 'stages',
@@ -1080,12 +1093,17 @@ class UserController extends Controller
                 new OA\Property(property: 'addon_domains_limit', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
                 new OA\Property(property: 'subdomains_limit', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
                 new OA\Property(property: 'inodes_limit', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
+                new OA\Property(property: 'workload', type: 'string', enum: ['web', 'worker'], description: 'What the project runs as. `worker` is a long-running process with no port: it gives up its domain, '
+                    .'its certificate and every rule to it, and is judged by its process staying up instead of HTTP. `web` serves HTTP on its domain, given back under '
+                    .'the project\'s name. A deployed project that runs as the other one is redeployed, and `task` is that deploy. A worker keeps no domain besides '
+                    .'its main one: remove the others first. One-shot jobs are not workers: schedule them with cron or run them as deploy stages.',
+                    x: ['mcp-description' => 'web or worker. worker: no domain, no route, no HTTP check; judged by its process staying up. Redeploys a deployed project; task is that deploy.']),
             ],
         )),
         responses: [
             new OA\Response(response: 200, description: 'Updated project. A container project takes a new memory or CPU limit at once; '
                 .'`warnings` is present when its running container could not take the CPU limit, which then applies when '
-                .'the container is next recreated', content: new OA\JsonContent(ref: '#/components/schemas/User')),
+                .'the container is next recreated. `task` is the redeploy a changed `workload` queued', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
@@ -1117,7 +1135,8 @@ class UserController extends Controller
          *   inodes_limit?: int,
          *   php_fpm_pool_settings?: string,
          *   lsphp_settings?: string,
-         *   redis_config?: string
+         *   redis_config?: string,
+         *   workload?: string
          * }
          */
         $params = $request->validated();
@@ -1134,9 +1153,13 @@ class UserController extends Controller
 
         $user->save();
         $warnings = $this->applyLimitsNow($user, $params);
+        $task = array_key_exists(WorkloadChange::FIELD, $params) ? app(WorkloadChange::class)->apply($user, (string) $params[WorkloadChange::FIELD]) : null;
         $resource = new UserResource($user);
 
-        return $warnings === [] ? $resource : $resource->additional(['warnings' => $warnings]);
+        return $resource->additional(array_filter([
+            'warnings' => $warnings === [] ? null : $warnings,
+            'task' => $task === null ? null : new TaskResource($task),
+        ]));
     }
 
     /**

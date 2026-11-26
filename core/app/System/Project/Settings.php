@@ -2,10 +2,13 @@
 
 namespace App\System\Project;
 
+use App\Exceptions\ProblemException;
 use App\Integrations\Tunnels\Cloudflare;
 use App\Lib\Apis\Cloudflare\CloudflareException;
 use App\Lib\Deploy\Dind\RegistryAuth;
 use App\Lib\Deploy\Platform\Serve\ServeOverride;
+use App\Lib\Deploy\Workload\Workload;
+use App\Lib\Project\WorkloadChange;
 use App\Models\Tunnel;
 use App\Models\User;
 use App\System\Project as UserProject;
@@ -38,6 +41,9 @@ class Settings
      */
     public const string KEY_SYSTEM = User::DETAIL_SYSTEM;
 
+    /** `web` or `worker`: what the project runs as. Setting it redeploys the project, whose routes follow. */
+    public const string KEY_WORKLOAD = WorkloadChange::FIELD;
+
     /** @var list<string> */
     public const array OPERATOR_KEYS = [
         self::KEY_PROTECTED,
@@ -53,6 +59,7 @@ class Settings
         self::KEY_OUTPUT_DIRECTORY,
         self::KEY_PROTECTED,
         self::KEY_SYSTEM,
+        self::KEY_WORKLOAD,
     ];
 
     /** @var list<string> */
@@ -155,6 +162,7 @@ class Settings
             self::KEY_OUTPUT_DIRECTORY => $this->setOutputDirectory($projectUser, $value),
             self::KEY_PROTECTED => $this->setProtected($projectUser, $value),
             self::KEY_SYSTEM => $this->setSystem($projectUser, $value),
+            self::KEY_WORKLOAD => $this->setWorkload($projectUser, $value),
             default => throw new \InvalidArgumentException("No setter for '{$key}'."),
         };
     }
@@ -192,6 +200,10 @@ class Settings
             $this->forgetDetail($projectUser, self::KEY_SYSTEM);
 
             return;
+        }
+
+        if ($key === self::KEY_WORKLOAD) {
+            throw new \InvalidArgumentException('workload cannot be unset: set it to '.implode(' or ', Workload::VALUES).'.');
         }
 
         throw new \InvalidArgumentException("No unsetter for '{$key}'.");
@@ -240,6 +252,24 @@ class Settings
         $projectUser->save();
 
         return ['message' => "Project '{$projectUser->username}' is protected from API and MCP tokens: they can no longer delete, stop or redeploy it."];
+    }
+
+    /**
+     * @return array{message: string, task_id?: int}
+     */
+    private function setWorkload(User $projectUser, string $value): array
+    {
+        $workload = strtolower(trim($value));
+        try {
+            $task = app(WorkloadChange::class)->apply($projectUser, $workload);
+        } catch (ProblemException $e) {
+            throw new \InvalidArgumentException($e->getMessage(), 0, $e);
+        }
+        if ($task === null) {
+            return ['message' => "Project '{$projectUser->username}' runs as {$workload} from its next deploy."];
+        }
+
+        return ['message' => "Project '{$projectUser->username}' is being redeployed as {$workload}; its routes follow.", 'task_id' => (int) $task->getKey()];
     }
 
     /**
@@ -411,6 +441,10 @@ class Settings
 
         if ($key === self::KEY_SYSTEM) {
             return $this->project->model()->isSystem() ? User::SYSTEM_ON : null;
+        }
+
+        if ($key === self::KEY_WORKLOAD) {
+            return $this->project->model()->getWorkloadSetting();
         }
 
         return null;

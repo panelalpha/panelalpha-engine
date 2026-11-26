@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Lib\Deploy\Credentials\AppCredentials;
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Findings\Hints\FindingPresenter;
 use App\Lib\Host\ProjectDisk;
 use App\Lib\Limits\ResourceLimit;
@@ -43,7 +44,7 @@ class UserResource extends JsonResource
         $resource = [
             'id' => $user->id,
             'username' => $user->username,
-            'domain' => $user->domain,
+            'domain' => Workload::isWorker($user) ? null : $user->domain,
             'name' => $user->name,
             'email' => $user->email,
             'status' => $user->status,

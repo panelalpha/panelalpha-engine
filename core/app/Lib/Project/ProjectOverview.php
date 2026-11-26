@@ -6,9 +6,11 @@ use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Platform\AppConfig\AppConfigLocator;
 use App\Lib\Deploy\Platform\AppConfig\LocalAppConfigSource;
 use App\Lib\Deploy\Platform\Strategies;
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\HttpsPorts;
 use App\Models\Tunnel;
 use App\Models\User;
+use App\System\Project\Dind\WorkerHealth;
 use App\System\Projects;
 
 /**
@@ -32,7 +34,7 @@ final class ProjectOverview
 
     /**
      * @param  ?ProjectListFacts  $facts  loaded for the whole list the project is in; loaded for it alone when null
-     * @return array{type: ?string, path: ?string, framework: ?string, label: ?string, status: string, public_url: ?string, admin_sso: bool}
+     * @return array{type: ?string, path: ?string, framework: ?string, label: ?string, status: string, public_url: ?string, admin_sso: bool, workload: string, workers: ?list<array<string, mixed>>}
      */
     public static function for(User $user, ?ProjectListFacts $facts = null): array
     {
@@ -49,7 +51,23 @@ final class ProjectOverview
             'status' => self::status($user, $details, $facts),
             'public_url' => self::publicUrl($user, $facts),
             'admin_sso' => self::adminSso($user, $details),
+            'workload' => $user->getWorkloadSetting() ?? Workload::deployed($user),
+            'workers' => self::workers($details),
         ];
+    }
+
+    /**
+     * Each worker as the last health look found it: state, restarts, uptime and its last lines. Null for a project
+     * that runs none, or before it was looked at.
+     *
+     * @param  array<string, mixed>  $details
+     * @return ?list<array<string, mixed>>
+     */
+    private static function workers(array $details): ?array
+    {
+        $workers = $details[WorkerHealth::DETAIL] ?? null;
+
+        return is_array($workers) ? array_values(array_filter($workers, 'is_array')) : null;
     }
 
     /**
@@ -131,7 +149,7 @@ final class ProjectOverview
     /** A tunnel is reachable from anywhere; a bare local domain may not be. */
     public static function publicUrl(User $user, ?ProjectListFacts $facts = null): ?string
     {
-        if (! $user->exists) {
+        if (! $user->exists || Workload::isWorker($user)) {
             return null;
         }
         $facts ??= ProjectListFacts::load([$user]);

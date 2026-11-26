@@ -6,11 +6,13 @@ use App\Auth\ApiSurface;
 use App\Auth\ProjectFields;
 use App\Auth\RequestToken;
 use App\Http\Responses\Refusal;
+use App\Lib\Project\WorkloadChange;
 use App\Models\Domain;
 use App\Models\User;
 use App\System;
 use App\System\Project\Dind;
 use App\System\Project\Dind\ContainerOperations;
+use App\System\Project\Settings;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -62,6 +64,7 @@ class EnsureProjectNotProtected
         'DELETE /projects/{username}/domains/{domain}',
         'POST /projects/{username}/push',
         'POST /projects/{username}/backups/{id}/restore',
+        'PUT /projects/{username}/settings/{key}',
     ];
 
     public function handle(Request $request, Closure $next): mixed
@@ -126,7 +129,8 @@ class EnsureProjectNotProtected
             'POST /projects/{username}/containers/action' => $this->refusesProjectAction($request),
             'POST /projects/{username}/containers/{service}/action' => in_array($request->input('action'), self::STOPPING_SERVICE_ACTIONS, true),
             'PUT /projects/{username}/env-vars' => $request->input('apply', 'recreate') !== 'none',
-            'PUT /projects/{username}' => $request->filled('domain'),
+            'PUT /projects/{username}' => $request->filled('domain') || $request->filled(WorkloadChange::FIELD),
+            'PUT /projects/{username}/settings/{key}' => Settings::normalizeKey((string) $request->route('key')) === Settings::KEY_WORKLOAD,
             'DELETE /projects/{username}/domains/{domain}' => $this->deletesMainDomain($request),
             default => true,
         };

@@ -12,6 +12,7 @@ use App\Http\Resources\DomainResource;
 use App\Http\Resources\SslCertificateCollection;
 use App\Http\Resources\SslCertificateResource;
 use App\Http\Resources\TaskResource;
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\DomainAddressChange;
 use App\Lib\Domains\HttpsPorts;
 use App\Lib\Domains\HttpsPortsChange;
@@ -296,6 +297,7 @@ class DomainController extends Controller
 
         [$params['domain'], $params['aliases']] = NewDomain::withoutWww($params['domain'], $params['aliases'] ?? []);
 
+        $this->refuseWorker($user);
         $this->refuseOverLimit($user, $params['type']);
         $this->refuseNameProblem($params['domain'], $params['aliases']);
         $this->refuseClaimProblem($user, $params['domain'], $params['aliases']);
@@ -645,6 +647,14 @@ class DomainController extends Controller
         }
 
         return $domain;
+    }
+
+    /** @throws ValidationException */
+    private function refuseWorker(User $user): void
+    {
+        if (Workload::isWorker($user)) {
+            throw ValidationException::withMessages(['domain' => 'A worker has no domain: set the project\'s workload to web first.']);
+        }
     }
 
     private function refuseOverLimit(User $user, string $type): void
