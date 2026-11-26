@@ -880,6 +880,67 @@ OUT;
         $this->assertSame('image-reference-invalid', $match['rule'] ?? null);
     }
 
+    /**
+     * remix-project names `image: remixproject/remix-ide:$TAG` and ships no .env, so compose
+     * interpolates an empty tag and the daemon answers for it -- on every install, with nothing a
+     * reader can act on (Monitoring problem group f47946fab190e629).
+     */
+    public function test_an_image_left_with_an_empty_tag_is_named(): void
+    {
+        $match = DeployFailureExplainer::match(
+            "Starting application (docker compose up -d)\n"
+            ."unable to get image 'remixproject/remix-ide:': Error response from daemon: invalid reference format"
+        );
+
+        $this->assertSame('compose-image-unusable', $match['rule'] ?? null);
+        $this->assertStringContainsString('"remixproject/remix-ide:"', $match['message']);
+        $this->assertStringContainsString('tag is empty', $match['message']);
+        $this->assertStringContainsString("not set in the project's environment", $match['message']);
+    }
+
+    /** LanternOps/breeze: a placeholder from the repository's own .env.example where a digest belongs. */
+    public function test_a_placeholder_where_a_digest_belongs_is_named_as_such(): void
+    {
+        $match = DeployFailureExplainer::match(
+            "unable to get image 'ghcr.io/lanternops/breeze/api@sha256:replace-with-signed-release-digest': "
+            .'Error response from daemon: invalid reference format'
+        );
+
+        $this->assertSame('compose-image-unusable', $match['rule'] ?? null);
+        $this->assertStringContainsString('@sha256:replace-with-signed-release-digest', $match['message']);
+        $this->assertStringContainsString('placeholder', $match['message']);
+        $this->assertStringContainsString('.env.example', $match['message']);
+    }
+
+    /**
+     * The preflight that names the service and the variable itself (ComposeImageRefs, in the
+     * compose deploy code) says more than this rule can, so its message has to come through word
+     * for word.
+     */
+    public function test_the_preflights_own_message_is_kept_word_for_word(): void
+    {
+        $message = "The compose file names an image Docker cannot use, so the app did not start:\n"
+            .'- service "web": "nginx:$FXT_TAG" resolves to "nginx:"; its tag is empty because FXT_TAG is not '
+            ."set in the project's environment.\n"
+            .'Docker refuses such a reference as "invalid reference format". Set the value, or give the image a '
+            .'complete name (a repository and a tag or a digest), and deploy again.';
+
+        $match = DeployFailureExplainer::match('Failed to start app: '.$message);
+
+        $this->assertSame('compose-image-unusable', $match['rule'] ?? null);
+        $this->assertSame($message, $match['message']);
+    }
+
+    /** A reference docker can read, refused for another reason, is not this rule's failure. */
+    public function test_a_pull_refused_for_another_reason_is_not_called_unusable(): void
+    {
+        $match = DeployFailureExplainer::match(
+            "unable to get image 'nginx:1.27': Error response from daemon: pull access denied for nginx"
+        );
+
+        $this->assertSame('base-image-unavailable', $match['rule'] ?? null);
+    }
+
     /** Rate limiting is still its own answer, ranked above the general rule. */
     public function test_rate_limiting_still_wins(): void
     {

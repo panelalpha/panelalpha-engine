@@ -1309,6 +1309,43 @@ class DeployFailureExplainer
                 self::DNS_LOOKUP_FAILURE,
                 static fn (array $m, string $output = ''): string => self::dnsFailure($m[1], $m[2], $m[3], $output),
             ],
+
+            // An `image:` Docker cannot parse at all: a tag left empty by a variable nobody set
+            // (`image: remixproject/remix-ide:$TAG` -> `remixproject/remix-ide:`), or a placeholder
+            // where a digest belongs (`...@sha256:replace-with-signed-release-digest`, usually copied
+            // out of the repository's own .env.example). compose refuses the whole project, so
+            // nothing starts, and answers with the daemon's words; the reference is named from that
+            // line. Above base-image-unavailable, which would otherwise call it a missing base image.
+            //
+            // The preflight (`ComposeImageRefs::message()`) refuses the same compose file earlier and
+            // names the service and the variable itself; its message is kept word for word, so the
+            // rule only gives the failure the name telemetry groups it by.
+            'compose-image-unusable' => [
+                '/unable to get image \'([^\'\n]+)\': Error response from daemon: invalid reference format'
+                    .'|The compose file names (?:\d+|an?) images? Docker cannot use[\s\S]*?and deploy again\./',
+                static function (array $m): string {
+                    // The preflight's own words: it named the service and the variable already.
+                    if (($m[1] ?? '') === '') {
+                        return $m[0];
+                    }
+                    $ref = trim($m[1]);
+                    $advice = 'Set the value, or give the image a complete name (a repository plus a tag '
+                        .'or a digest), and deploy again.';
+                    if (str_contains($ref, '@sha256:') && preg_match('/@sha256:[0-9a-f]{64}$/i', $ref) !== 1) {
+                        return "The compose file asks for the image \"{$ref}\": the part after the @ is a "
+                            .'placeholder where a sha256 digest of 64 hex characters belongs, which is what '
+                            ."a repository's .env.example often ships. {$advice}";
+                    }
+                    if (str_ends_with($ref, ':')) {
+                        return "The compose file asks for the image \"{$ref}\": its tag is empty, which "
+                            ."happens when the variable behind it is not set in the project's environment. "
+                            .$advice;
+                    }
+
+                    return "The compose file asks for the image \"{$ref}\", which Docker cannot use: a "
+                        ."reference needs a repository plus a tag or a digest. {$advice}";
+                },
+            ],
         ];
     }
 
