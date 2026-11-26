@@ -2,6 +2,7 @@
 
 namespace App\Lib\Deploy\Platform\Serve;
 
+use App\Lib\Deploy\Compose\AppRoot;
 use App\Lib\Deploy\Platform\Runtime\JsPackageManager;
 use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 use App\Models\User;
@@ -84,10 +85,36 @@ final class ServeOverride
         };
     }
 
+    /**
+     * What the plan says before the build, read as {@see finalPlan()} reads the build: the project's setting over what
+     * $resolver predicts.
+     *
+     * @param  array<string, mixed>  $decision
+     */
+    public static function predictedPlan(ServeResolver $resolver, array $decision, string $appDir): ServePlan
+    {
+        $predicted = $resolver->predict($decision, $appDir);
+
+        return match ($decision[self::KEY] ?? null) {
+            self::STATIC => ServePlan::predictedSite($decision, self::folder($decision), ServePlan::SITE_PAGES),
+            self::SPA => ServePlan::predictedSite($decision, self::folder($decision), ServePlan::SITE_SPA),
+            self::SERVER => $predicted->isStatic() ? self::predictedServer($decision, $appDir) : $predicted,
+            default => $predicted,
+        };
+    }
+
+    /** @param  array<string, mixed>  $decision */
+    private static function predictedServer(array $decision, string $appDir): ServePlan
+    {
+        $start = self::startCommand($decision, BuildOutput::scriptIn($appDir, self::START));
+
+        return ServePlan::node(BuildOutput::checkoutPath(AppRoot::relative($decision), '.'), $start, ServePlan::PREDICTED);
+    }
+
     /** @throws \Exception */
     private static function files(?ServePlan $decided, BuildOutput $build, string $site): ServePlan
     {
-        $folder = NodeRuntime::safeOutputDir($build->decision[self::OUTPUT_KEY] ?? null, '.');
+        $folder = self::folder($build->decision);
         $reason = 'the project\'s serve setting is '.$build->decision[self::KEY];
         if ($build->has(BuildOutput::under($folder, 'index.html'))) {
             return ServePlan::staticSite($build->inCheckout($folder), "{$reason}, from {$folder}/", $site);
@@ -109,7 +136,7 @@ final class ServeOverride
         if ($decided !== null && ! $decided->isStatic()) {
             return $decided->because("{$reason}; {$decided->reason}");
         }
-        $start = self::startCommand($build);
+        $start = self::startCommand($build->decision, $build->script(self::START));
         if ($start === null) {
             throw new \Exception('serve is server, but the project has no start command: add a start script to package.json');
         }
@@ -117,14 +144,21 @@ final class ServeOverride
         return ServePlan::node($build->inCheckout('.'), $start, $reason);
     }
 
-    private static function startCommand(BuildOutput $build): ?string
+    /** @param  array<string, mixed>  $decision */
+    private static function folder(array $decision): string
     {
-        $start = trim((string) ($build->decision[ServePlan::SERVER_START_KEY] ?? $build->decision['start_command'] ?? ''));
+        return NodeRuntime::safeOutputDir($decision[self::OUTPUT_KEY] ?? null, '.');
+    }
+
+    /** @param  array<string, mixed>  $decision */
+    private static function startCommand(array $decision, string $startScript): ?string
+    {
+        $start = trim((string) ($decision[ServePlan::SERVER_START_KEY] ?? $decision['start_command'] ?? ''));
         if ($start !== '') {
             return $start;
         }
-        $manager = (string) ($build->decision['package_manager'] ?? '') ?: 'npm';
+        $manager = (string) ($decision['package_manager'] ?? '') ?: 'npm';
 
-        return $build->script(self::START) === '' ? null : JsPackageManager::scriptCommand($manager, self::START);
+        return $startScript === '' ? null : JsPackageManager::scriptCommand($manager, self::START);
     }
 }

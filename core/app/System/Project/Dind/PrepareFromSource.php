@@ -20,6 +20,7 @@ use App\Lib\Deploy\Platform\PlatformStage;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\RecipeChoiceContext;
 use App\Lib\Deploy\Platform\Runtime\JsPackageManager;
+use App\Lib\Deploy\Platform\Serve\ServeOverride;
 use App\Lib\Deploy\Platform\SourceRecipes;
 use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Deploy\Source\GitUrl;
@@ -77,7 +78,7 @@ class PrepareFromSource
         $stackConfig = AppConfigStack::for($decision, $appConfig);
         $this->freezeSnapshot($decision, $stackConfig, $stackConfig === $appConfig, $projectDir, $gitRepo);
         $this->logDecision($decision, $logger);
-        DeployOutcome::of($logger)?->prepared($decision, $projectDir, $gitRepo);
+        DeployOutcome::of($logger)?->prepared(ServeOverride::withSettingsOf($user, $decision), $projectDir, $gitRepo);
         $this->explainNpmOverBunLockfile($projectDir, $logger);
         $this->explainIgnoredComposeFile($decision, $projectDir, $logger);
         $this->warnInertDatabase($decision, $logger);

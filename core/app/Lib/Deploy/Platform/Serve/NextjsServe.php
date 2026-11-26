@@ -61,6 +61,11 @@ final class NextjsServe extends FrameworkServe
         return $folders;
     }
 
+    protected function predictedSite(): string
+    {
+        return ServePlan::SITE_NEXT_EXPORT;
+    }
+
     /** The build's own records first, `required-server-files.json` and `export-detail.json`; then the files it wrote. */
     protected function fromWhatWasBuilt(BuildOutput $build): ?ServePlan
     {

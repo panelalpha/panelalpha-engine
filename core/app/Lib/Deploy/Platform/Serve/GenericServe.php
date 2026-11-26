@@ -28,6 +28,17 @@ final class GenericServe implements ServeResolver
         return NodeProcessServe::serverOfStaticBuild($build) ?? $this->staticSite($build, self::site($decision));
     }
 
+    /** A process as the recipe declares it; a static site in the folder looked at first, as the recipe's kind of site. */
+    public function predict(array $decision, string $appDir): ServePlan
+    {
+        if (($decision['runtime'] ?? null) !== PlatformManifest::RUNTIME_NGINX) {
+            return ServePlan::declared($decision, ServePlan::PREDICTED);
+        }
+        $folder = ($decision['strategy'] ?? null) === Strategies::STATIC ? '.' : self::firstExpectedFolder($appDir, $decision);
+
+        return ServePlan::predictedSite($decision, $folder, self::site($decision));
+    }
+
     /** A static site's predicted folder, and what describes it; a process's output is left to the build that wrote it. */
     public function outputFolders(array $decision, string $appDir): array
     {
@@ -53,7 +64,7 @@ final class GenericServe implements ServeResolver
         if ($predicted === '.') {
             return $this->checkoutItself($build, $site);
         }
-        $expected = self::expectedFolders($build, $predicted);
+        $expected = self::expectedFolders($build->appDir(), $predicted);
         foreach ($expected as $dir => $why) {
             if ($build->wrote($dir.'/index.html')) {
                 return ServePlan::staticSite($build->inCheckout($dir), "the build wrote {$dir}/index.html{$why}", $site);
@@ -79,12 +90,20 @@ final class GenericServe implements ServeResolver
      *
      * @return array<string, string>
      */
-    private static function expectedFolders(BuildOutput $build, string $predicted): array
+    private static function expectedFolders(string $appDir, string $predicted): array
     {
-        $setting = PlatformOutputSetting::read($build->appDir());
+        $setting = PlatformOutputSetting::read($appDir);
         $expected = $setting === null ? [] : [$setting->directory => ', '.$setting->describe()];
 
         return $expected + [$predicted => ''];
+    }
+
+    /** @param  array<string, mixed>  $decision */
+    private static function firstExpectedFolder(string $appDir, array $decision): string
+    {
+        $predicted = NodeRuntime::safeOutputDir($decision['output_directory'] ?? null, BuildOutput::PREDICTED_FALLBACK);
+
+        return (string) array_key_first(self::expectedFolders($appDir, $predicted));
     }
 
     /**

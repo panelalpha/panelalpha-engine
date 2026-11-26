@@ -30,6 +30,9 @@ final class ServePlan
     /** A static recipe's build that wrote a Node server is mounted and started as an Express app is. */
     public const NODE_SERVER_STRATEGY = Strategies::EXPRESS;
 
+    /** Why a plan made before the build is served as it is. */
+    public const PREDICTED = 'detection\'s prediction';
+
     /** Where a site is published when the recipe names no port of its own for it. */
     public const NGINX_PORT = 8080;
 
@@ -49,6 +52,16 @@ final class ServePlan
     public static function staticSite(string $root, string $reason, string $site = self::SITE_SPA, ?string $basePath = null): self
     {
         return new self(PlatformManifest::RUNTIME_NGINX, $root, $reason, $site, $basePath);
+    }
+
+    /**
+     * nginx over $folder, relative to the application, for a build not yet run.
+     *
+     * @param  array<string, mixed>  $decision
+     */
+    public static function predictedSite(array $decision, string $folder, string $site): self
+    {
+        return self::staticSite(BuildOutput::checkoutPath(AppRoot::relative($decision), $folder), self::PREDICTED, $site);
     }
 
     /** A Node server the build wrote under $root; a null $startCommand keeps the recipe's. */

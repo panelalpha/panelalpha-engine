@@ -51,13 +51,13 @@ final class DeployOutcome
     }
 
     /**
-     * Served as the host build's plan says, from $served, the decision it was applied to.
+     * Served as the host build's plan says, from $served, the decision it was applied to, on the port it is published on.
      *
      * @param  array<string, mixed>  $served
      */
-    public function served(ServePlan $plan, array $served): void
+    public function served(ServePlan $plan, array $served, int $port): void
     {
-        $this->correct(static fn (DeploySpec $actual): DeploySpec => $actual->withServing($plan, $served));
+        $this->correct(static fn (DeploySpec $actual): DeploySpec => $actual->withServing($plan, $served, $port));
     }
 
     /** The host build installed with $manager instead of the one planned. */

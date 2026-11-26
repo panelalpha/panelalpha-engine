@@ -16,6 +16,9 @@ final class BuildOutput
     /** Pages a site serves for every route or for none: its own front page and its fallbacks. */
     private const NOT_ROUTES = ['index.html', '200.html', '404.html'];
 
+    /** The folder a static build is expected in when detection names none. */
+    public const PREDICTED_FALLBACK = 'dist';
+
     /** A path in a build record: plain names, nothing a shell or a mount would read otherwise. */
     private const RECORDED_PATH = '~\A[A-Za-z0-9_@.+/-]*\z~';
 
@@ -136,16 +139,22 @@ final class BuildOutput
     /** $relative, a path under the application's directory, as the checkout names it. */
     public function inCheckout(string $relative): string
     {
+        return self::checkoutPath($this->appRoot, $relative);
+    }
+
+    /** $relative, a path under the application at $appRoot in the checkout, as the checkout names it. */
+    public static function checkoutPath(string $appRoot, string $relative): string
+    {
         $relative = trim($relative, '/');
-        if ($this->appRoot === '') {
+        if ($appRoot === '') {
             return $relative === '' ? '.' : $relative;
         }
 
-        return $relative === '' || $relative === '.' ? $this->appRoot : $this->appRoot.'/'.$relative;
+        return $relative === '' || $relative === '.' ? $appRoot : $appRoot.'/'.$relative;
     }
 
     /** Where detection expected the build's output. */
-    public function predictedOutput(string $fallback = 'dist'): string
+    public function predictedOutput(string $fallback = self::PREDICTED_FALLBACK): string
     {
         return NodeRuntime::safeOutputDir($this->decision['output_directory'] ?? null, $fallback);
     }
@@ -159,10 +168,15 @@ final class BuildOutput
     /** The package.json script $name in $dir, '' when it has none. */
     public function script(string $name, string $dir = ''): string
     {
-        $package = $this->packageJson($dir);
-        $script = is_array($package['scripts'] ?? null) ? ($package['scripts'][$name] ?? null) : null;
+        return self::scriptOf($this->packageJson($dir), $name);
+    }
 
-        return is_string($script) ? trim($script) : '';
+    /** The package.json script $name in the application's directory $appDir, before or after a build; '' when it has none. */
+    public static function scriptIn(string $appDir, string $name): string
+    {
+        $package = json_decode((string) AccountHomeRead::contents(rtrim($appDir, '/').'/package.json'), true);
+
+        return self::scriptOf(is_array($package) ? $package : [], $name);
     }
 
     /**
@@ -183,6 +197,14 @@ final class BuildOutput
         $dir = trim($dir, '/');
 
         return $dir === '' || $dir === '.' ? $path : $dir.'/'.$path;
+    }
+
+    /** @param  array<string, mixed>  $package */
+    private static function scriptOf(array $package, string $name): string
+    {
+        $script = is_array($package['scripts'] ?? null) ? ($package['scripts'][$name] ?? null) : null;
+
+        return is_string($script) ? trim($script) : '';
     }
 
     private static function isRoutePage(\SplFileInfo $file, string $root): bool

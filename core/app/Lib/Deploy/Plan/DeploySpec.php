@@ -11,7 +11,9 @@ use App\Lib\Deploy\Platform\PlatformCandidates;
 use App\Lib\Deploy\Platform\PlatformManifest;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Runtime\JsPackageManager;
+use App\Lib\Deploy\Platform\Serve\ServeOverride;
 use App\Lib\Deploy\Platform\Serve\ServePlan;
+use App\Lib\Deploy\Platform\Serve\ServeResolvers;
 use App\Lib\Deploy\Platform\Strategies;
 
 /**
@@ -56,24 +58,26 @@ final class DeploySpec
     ) {}
 
     /**
-     * The plan detection's decision makes.
+     * The plan detection's decision makes. A host build is planned as the {@see ServePlan} its build would end with if it
+     * writes what detection expects, with the project's `serve` and `output_directory` ({@see ServeOverride}) over it.
      *
-     * @param  array<string, mixed>  $decision  as DetectProjectStrategy::detect() returns it
+     * @param  array<string, mixed>  $decision  as DetectProjectStrategy::detect() returns it, with the project's settings
      */
     public static function fromDecision(array $decision, ProjectContext $context): self
     {
         $strategy = (string) ($decision['strategy'] ?? Strategies::FALLBACK);
         $runtime = self::text($decision['runtime'] ?? null);
         $serveMode = self::predictedServeMode($strategy, $runtime);
+        $buildPath = self::buildPathOf($decision, $strategy, $runtime);
         $port = $decision['port_hint'] ?? self::composePort($decision, $strategy, $context);
 
-        return new self(
+        $spec = new self(
             self::text($decision['platform'] ?? null),
             $strategy,
             $runtime,
             self::candidateIds($context),
             self::packageManagerOf($decision, $context),
-            self::buildPathOf($decision, $strategy, $runtime),
+            $buildPath,
             self::text($decision['install_command'] ?? null),
             self::text($decision['build_command'] ?? null),
             $serveMode,
@@ -82,14 +86,18 @@ final class DeploySpec
             is_int($port) ? $port : null,
             AppRoot::relative($decision) ?: null,
         );
+
+        return $buildPath === self::BUILD_HOST && DeployCompose::servedFromHostBuild($strategy, $runtime)
+            ? $spec->servedAsPredicted($decision, $context)
+            : $spec;
     }
 
     /**
-     * Served as the host build's {@see ServePlan} says, from $served, the decision that plan was applied to.
+     * Served as the host build's {@see ServePlan} says, from $served, the decision that plan was applied to, on $port.
      *
      * @param  array<string, mixed>  $served
      */
-    public function withServing(ServePlan $plan, array $served): self
+    public function withServing(ServePlan $plan, array $served, int $port): self
     {
         $mode = self::servedMode($plan);
 
@@ -98,6 +106,7 @@ final class DeploySpec
             'serveMode' => $mode,
             'outputDir' => self::servedFolder($mode, $served['output_directory'] ?? null),
             'startCommand' => $mode === self::SERVE_PROCESS ? self::text($served['start_command'] ?? null) : null,
+            'port' => $port,
         ]);
     }
 
@@ -160,6 +169,20 @@ final class DeploySpec
             is_int($stored['port'] ?? null) ? $stored['port'] : null,
             self::text($stored['app_root'] ?? null),
         );
+    }
+
+    /**
+     * As the host build serves a build that bears detection out, on the port that is published on.
+     *
+     * @param  array<string, mixed>  $decision
+     */
+    private function servedAsPredicted(array $decision, ProjectContext $context): self
+    {
+        $appRoot = AppRoot::relative($decision);
+        $appDir = $appRoot === '' ? $context->projectDir : rtrim($context->projectDir, '/').'/'.$appRoot;
+        $predicted = ServeOverride::predictedPlan(ServeResolvers::forDecision($decision), $decision, $appDir);
+
+        return $this->withServing($predicted, $predicted->applyTo($decision), $predicted->port($decision));
     }
 
     /** @param  array<string, mixed>  $changes  property => value */

@@ -121,7 +121,7 @@ class FrameworkStrategy
         }
         $this->dind->freezeDeploySnapshot(self::servedSnapshot($decision) + ['deploy_port' => $port]);
         if ($plan !== null) {
-            DeployOutcome::of($this->dind->shell()->logger())?->served($plan, $decision);
+            DeployOutcome::of($this->dind->shell()->logger())?->served($plan, $decision, $port);
         }
         if ($port !== $serving->port) {
             $this->dind->networking()->detectAndCreateProxyRules($this->dind->userModel());

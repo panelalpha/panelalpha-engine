@@ -2,7 +2,9 @@
 
 namespace App\Lib\Deploy\Platform\Serve;
 
+use App\Lib\Deploy\Platform\PlatformManifest;
 use App\Lib\Deploy\Platform\ProjectContext;
+use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 
 /**
  * A framework that builds either a static site or a Node server from the same commands: detection predicts which from its
@@ -28,6 +30,23 @@ abstract class FrameworkServe implements ServeResolver
 
     /** The plan what the build wrote calls for; null when it wrote nothing this framework is known to write. */
     abstract protected function fromWhatWasBuilt(BuildOutput $build): ?ServePlan;
+
+    /** A site in the folder detection predicted, as this framework writes one; a server as the recipe declares it. */
+    public function predict(array $decision, string $appDir): ServePlan
+    {
+        if (($decision['runtime'] ?? null) !== PlatformManifest::RUNTIME_NGINX) {
+            return ServePlan::declared($decision, ServePlan::PREDICTED);
+        }
+        $folder = NodeRuntime::safeOutputDir($decision['output_directory'] ?? null, BuildOutput::PREDICTED_FALLBACK);
+
+        return ServePlan::predictedSite($decision, $folder, $this->predictedSite());
+    }
+
+    /** The kind of site this framework's static build is served as, before the build shows more. */
+    protected function predictedSite(): string
+    {
+        return ServePlan::SITE_SPA;
+    }
 
     /** Without evidence the prediction stands, as {@see GenericServe} serves it. */
     public function resolve(BuildOutput $build): ServePlan

@@ -42,13 +42,14 @@ systemctl restart sysbox
 
 ## The deploy plan
 
-Once the engine has worked out what the application is, it writes down what it expects to do: the kind of project and the ones it was chosen over, the package manager, whether it builds on the server or into an image, the install and build commands, how it is served (static files, a single-page app or a running process), the output folder, the start command, the port and the folder the application lives in. Inspecting a repository shows the same plan as `plan`, before anything is deployed.
+Once the engine has worked out what the application is, it writes down what it expects to do: the kind of project and the ones it was chosen over, the package manager, whether it builds on the server or into an image, the install and build commands, how it is served (static files, a single-page app or a running process), the output folder, the start command, the port and the folder the application lives in. For a project built on the server, how it is served and on which port is what the build would be served as if it writes what detection expects, and a `serve` or `output-directory` setting, or `serve` in the app config, is part of the plan: you said it before the build. Inspecting a repository shows the same plan as `plan`, before anything is deployed.
 
 Some deploys have to correct that plan on the way, and still work: the build wrote a Node server where static files were expected, the application listens on another port than the one detected, or the first kind of project failed and another one started. At the end the deploy compares the plan with what happened and writes one line per difference into its log:
 
 ```text
 Plan said a single-page app in build/, the build wrote a Node server: running node build/index.js
-Plan said port 3000, the application listens on 5173
+Plan said no process to start, running node build/index.js instead
+Plan said port 8080, the application listens on 3000
 ```
 
 The deploy log's `plan` holds the plan (`planned`), what the deploy did (`actual`) and each difference as a `corrections` entry; a deploy that went as planned has none. A correction is not a problem with your project. It means the engine guessed wrong and put it right, and with telemetry on it is reported so the guess can be fixed: [Telemetry](what-is-collected.md).

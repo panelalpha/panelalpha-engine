@@ -90,7 +90,7 @@ class PlanSettlementTest extends TestCase
     {
         $decision = $this->prepareSvelteKit();
         $served = ServePlan::node('build', 'node build/index.js', 'the build wrote build/index.js, a Node server');
-        DeployOutcome::of($this->logger)?->served($served, $served->applyTo($decision));
+        DeployOutcome::of($this->logger)?->served($served, $served->applyTo($decision), $served->port($decision));
         DeployOutcome::of($this->logger)?->listensOn(5173);
 
         $this->finish(DeployLogger::STATUS_SUCCESS);
@@ -98,20 +98,20 @@ class PlanSettlementTest extends TestCase
         $corrections = [
             ['kind' => 'serve_mode', 'planned' => 'spa', 'actual' => 'process'],
             ['kind' => 'start_command', 'planned' => 'none', 'actual' => 'node build/index.js'],
-            ['kind' => 'port', 'planned' => 3000, 'actual' => 5173],
+            ['kind' => 'port', 'planned' => 8080, 'actual' => 5173],
         ];
         $this->assertSame($corrections, $this->latest()['plan']['corrections']);
         $this->assertSame($corrections, $this->deployReport()['plan_corrections']);
         $this->assertContains('Plan said a single-page app in build/, the build wrote a Node server: running node build/index.js', $this->lines());
-        $this->assertContains('Plan said port 3000, the application listens on 5173', $this->lines());
+        $this->assertContains('Plan said port 8080, the application listens on 5173', $this->lines());
         $signals = $this->signals();
         $this->assertSame(['plan-serve-mode', 'plan-start-command', 'plan-port'], array_column(array_column($signals, 'failure'), 'rule'));
         $this->assertSame('sveltekit serve_mode spa → process', $signals[0]['failure']['signature']);
         $this->assertSame('spa → process (recipe sveltekit)', $signals[0]['failure']['message']);
         $this->assertSame('sveltekit start_command none → node build/index.js', $signals[1]['failure']['signature']);
         $this->assertSame(DeployReport::OUTCOME_RECOVERED, $signals[2]['outcome']);
-        $this->assertSame('sveltekit port declared → other', $signals[2]['failure']['signature']);
-        $this->assertSame('3000 → 5173 (recipe sveltekit)', $signals[2]['failure']['message']);
+        $this->assertSame('sveltekit port recipe-default → other', $signals[2]['failure']['signature']);
+        $this->assertSame('8080 → 5173 (recipe sveltekit)', $signals[2]['failure']['message']);
     }
 
     public function test_a_port_correction_is_grouped_by_where_the_planned_port_came_from_not_by_its_digits(): void
@@ -157,11 +157,11 @@ class PlanSettlementTest extends TestCase
     public function test_a_failed_deploy_reports_its_corrections_but_signals_none(): void
     {
         $this->prepareSvelteKit();
-        DeployOutcome::of($this->logger)?->listensOn(8080);
+        DeployOutcome::of($this->logger)?->listensOn(5173);
 
         $this->finish(DeployLogger::STATUS_FAILED, 'it broke');
 
-        $this->assertSame([['kind' => 'port', 'planned' => 3000, 'actual' => 8080]], $this->latest()['plan']['corrections']);
+        $this->assertSame([['kind' => 'port', 'planned' => 8080, 'actual' => 5173]], $this->latest()['plan']['corrections']);
         $this->assertSame([], $this->signals());
     }
 
@@ -184,7 +184,7 @@ class PlanSettlementTest extends TestCase
         DeployOutcome::of($other)?->listensOn(9999);
 
         $this->assertNull(DeployOutcome::of($other)?->read());
-        $this->assertSame(3000, DeployOutcome::of($this->logger)?->read()['actual']->port);
+        $this->assertSame(ServePlan::NGINX_PORT, DeployOutcome::of($this->logger)?->read()['actual']->port);
     }
 
     public function test_below_the_log_tier_a_signal_masks_the_projects_own_names(): void
@@ -193,7 +193,7 @@ class PlanSettlementTest extends TestCase
         Telemetry::resetCache();
         $decision = $this->prepareSvelteKit();
         $served = ServePlan::staticSite('dist', 'the build wrote dist/index.html');
-        DeployOutcome::of($this->logger)?->served($served, $served->applyTo($decision));
+        DeployOutcome::of($this->logger)?->served($served, $served->applyTo($decision), $served->port($decision));
 
         $this->finish(DeployLogger::STATUS_SUCCESS);
 

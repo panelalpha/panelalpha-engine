@@ -6,6 +6,7 @@ use App\Lib\Deploy\DetectAppPort;
 use App\Lib\Deploy\DetectProjectStrategy;
 use App\Lib\Deploy\Plan\DeploySpec;
 use App\Lib\Deploy\Platform\ProjectContext;
+use App\Lib\Deploy\Platform\Serve\ServeOverride;
 use App\Lib\Deploy\Platform\Serve\ServePlan;
 use Tests\Integration\Deploy\Inspect\Report\ReportTestCase;
 
@@ -53,6 +54,55 @@ class DeploySpecTest extends ReportTestCase
         $this->assertSame([DeploySpec::SERVE_SPA, 'build', DeploySpec::BUILD_HOST], [$plan['serve_mode'], $plan['output_dir'], $plan['build_path']]);
         $this->assertSame('npm', $plan['package_manager']);
         $this->assertNull($plan['start_command']);
+    }
+
+    public function test_a_next_export_plans_its_pages_on_the_port_the_prepare_publishes_a_site_on(): void
+    {
+        $this->write('package.json', '{"name":"site","dependencies":{"next":"^15.0.0","react":"^19.0.0","react-dom":"^19.0.0"},"scripts":{"build":"next build"}}');
+        $this->write('package-lock.json', '{}');
+        $this->write('next.config.mjs', "export default { output: 'export' };\n");
+        $decision = DetectProjectStrategy::detect($this->tmpDir);
+
+        $plan = DeploySpec::fromDecision($decision, $this->context())->toArray();
+
+        $this->assertSame(['nginx', DeploySpec::SERVE_STATIC, 'out'], [$plan['runtime'], $plan['serve_mode'], $plan['output_dir']]);
+        $this->assertSame(ServePlan::predictedPort($decision), $plan['port']);
+        $this->assertSame(ServePlan::NGINX_PORT, $plan['port'], 'not the 3000 the recipe names for its server');
+    }
+
+    public function test_an_astro_site_plans_the_pages_astro_writes_rather_than_a_single_page_app(): void
+    {
+        $this->write('package.json', '{"name":"site","type":"module","dependencies":{"astro":"^5.0.0"},"scripts":{"build":"astro build"}}');
+        $this->write('package-lock.json', '{}');
+        $this->write('astro.config.mjs', "export default {};\n");
+
+        $plan = $this->plan();
+
+        $this->assertSame([DeploySpec::SERVE_STATIC, 'dist'], [$plan['serve_mode'], $plan['output_dir']]);
+    }
+
+    public function test_the_folder_vercel_json_publishes_is_the_planned_folder_as_the_build_looks_there_first(): void
+    {
+        $this->write('package.json', '{"name":"site","private":true,"scripts":{"build":"vite build"},"devDependencies":{"vite":"^5.0.0"}}');
+        $this->write('package-lock.json', '{}');
+        $this->write('index.html', '<!doctype html>');
+        $this->write('vercel.json', '{"outputDirectory":"public-site"}');
+
+        $this->assertSame('public-site', $this->plan()['output_dir']);
+    }
+
+    public function test_a_serve_setting_is_planned_as_the_project_said_it_before_the_build(): void
+    {
+        $this->write('package.json', '{"name":"site","private":true,"scripts":{"build":"vite build","start":"node server.js"},"devDependencies":{"vite":"^5.0.0"}}');
+        $this->write('package-lock.json', '{}');
+        $this->write('index.html', '<!doctype html>');
+        $decision = DetectProjectStrategy::detect($this->tmpDir);
+
+        $server = DeploySpec::fromDecision([ServeOverride::KEY => ServeOverride::SERVER] + $decision, $this->context());
+        $files = DeploySpec::fromDecision([ServeOverride::KEY => ServeOverride::STATIC, ServeOverride::OUTPUT_KEY => 'site'] + $decision, $this->context());
+
+        $this->assertSame(['node', DeploySpec::SERVE_PROCESS, 'npm start', ServePlan::NODE_PORT], [$server->runtime, $server->serveMode, $server->startCommand, $server->port]);
+        $this->assertSame([DeploySpec::SERVE_STATIC, 'site', ServePlan::NGINX_PORT], [$files->serveMode, $files->outputDir, $files->port]);
     }
 
     public function test_a_project_no_recipe_claims_plans_the_placeholder_and_no_build(): void
@@ -105,7 +155,7 @@ class DeploySpecTest extends ReportTestCase
         $decision = DetectProjectStrategy::detect($this->tmpDir);
         $served = ServePlan::node('build', 'node build/index.js', 'the build wrote build/index.js, a Node server');
 
-        $actual = DeploySpec::fromDecision($decision, $this->context())->withServing($served, $served->applyTo($decision));
+        $actual = DeploySpec::fromDecision($decision, $this->context())->withServing($served, $served->applyTo($decision), $served->port($decision));
 
         $this->assertSame(['node', DeploySpec::SERVE_PROCESS, 'node build/index.js'], [$actual->runtime, $actual->serveMode, $actual->startCommand]);
         $this->assertNull($actual->outputDir, 'a process is served by its command, not a folder');

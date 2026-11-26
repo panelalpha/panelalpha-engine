@@ -11,7 +11,10 @@ use App\Lib\Deploy\Engine\ContainerEngine;
 use App\Lib\Deploy\Engine\EngineAccount;
 use App\Lib\Deploy\Engine\HostBuilder;
 use App\Lib\Deploy\Plan\DeployOutcome;
+use App\Lib\Deploy\Plan\DeploySpec;
 use App\Lib\Deploy\Platform\Dockerfile\NginxConfig;
+use App\Lib\Deploy\Platform\Serve\MissingStartFileException;
+use App\Lib\Deploy\Platform\Serve\ServeOverride;
 use App\Lib\Deploy\Platform\Serve\ServePlan;
 use App\Lib\Deploy\Platform\StageScript;
 use App\Lib\Deploy\Telemetry\DeployReport;
@@ -48,6 +51,9 @@ class HostBuildServingTest extends TestCase
     private array $routed = [];
 
     private int $envFilesCreated = 0;
+
+    /** @var array<string, mixed> the project's details, its settings among them */
+    private array $details = ['UID' => 1001, 'GID' => 1001];
 
     private string $home = '';
 
@@ -122,20 +128,117 @@ class HostBuildServingTest extends TestCase
         $this->source('package-lock.json', '{}');
         $this->source('svelte.config.js', "import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter() } };\n");
         $this->writes = ['build/index.js' => 'import "./handler.js";', 'build/handler.js' => ''];
-        $decision = DetectProjectStrategy::detect($this->dir);
-        DeployOutcome::of($this->logger)?->prepared($decision, $this->dir, null);
+        $decision = $this->planned();
 
         $this->deploy($decision);
-        $this->logger?->finish(DeployLogger::STATUS_SUCCESS);
+        $report = $this->closedReport(DeployLogger::STATUS_SUCCESS);
 
-        $latest = DeployLogger::readLatestFor($this->username) ?? [];
-        $report = DeployReport::build([
-            'id' => 'r1', 'occurred_at' => time(), 'outcome' => DeployReport::OUTCOME_SUCCESS, 'tier' => DeployReport::TIER_LOG,
-            'install_id' => 'install', 'username' => $this->username, 'latest' => $latest, 'details' => [], 'error' => null,
-        ]);
-        $this->assertSame(['kind' => 'serve_mode', 'planned' => 'spa', 'actual' => 'process'], $report['plan_corrections'][0]);
-        $this->assertSame('node build/index.js', $latest['plan']['actual']['start_command']);
+        $this->assertSame([
+            ['kind' => 'serve_mode', 'planned' => 'spa', 'actual' => 'process'],
+            ['kind' => 'start_command', 'planned' => 'none', 'actual' => 'node build/index.js'],
+            ['kind' => 'port', 'planned' => ServePlan::NGINX_PORT, 'actual' => ServePlan::NODE_PORT],
+        ], $report['plan_corrections']);
+        $this->assertSame('node build/index.js', $this->latestPlan()['actual']['start_command']);
         $this->assertContains('Plan said a single-page app in build/, the build wrote a Node server: running node build/index.js', $this->loggedLines());
+    }
+
+    public function test_an_astro_site_built_as_predicted_closes_with_no_correction(): void
+    {
+        $this->source('package.json', '{"name":"site","type":"module","dependencies":{"astro":"^5.0.0"},"scripts":{"build":"astro build"}}');
+        $this->source('package-lock.json', '{}');
+        $this->source('astro.config.mjs', "export default {};\n");
+        $this->writes = ['dist/index.html' => '<title>site</title>', 'dist/about/index.html' => '<title>about</title>'];
+        $decision = $this->planned();
+
+        $this->deploy($decision);
+        $report = $this->closedReport(DeployLogger::STATUS_SUCCESS);
+
+        $this->assertSame([], $report['plan_corrections']);
+        $plan = $this->latestPlan();
+        $this->assertSame($plan['planned'], $plan['actual']);
+        $this->assertSame([DeploySpec::SERVE_STATIC, 'dist', ServePlan::predictedPort($decision)], [$plan['actual']['serve_mode'], $plan['actual']['output_dir'], $plan['actual']['port']]);
+    }
+
+    public function test_a_serve_setting_the_project_made_before_the_build_is_its_plan_not_a_correction(): void
+    {
+        $this->details[ServeOverride::KEY] = ServeOverride::SERVER;
+        $this->source('package.json', '{"name":"site","private":true,"scripts":{"build":"vite build","start":"node server.js"},"devDependencies":{"vite":"^5.0.0"}}');
+        $this->source('package-lock.json', '{}');
+        $this->source('index.html', '<!doctype html>');
+        $this->source('server.js', 'require("http").createServer().listen(3000);');
+        $this->writes = ['dist/index.html' => '<title>site</title>'];
+        $decision = $this->planned();
+
+        $plan = $this->deploy($decision);
+        $report = $this->closedReport(DeployLogger::STATUS_SUCCESS);
+
+        $this->assertFalse($plan->isStatic(), 'the setting runs the start command though the build wrote a site');
+        $this->assertSame(['detectAndCreateProxyRules'], $this->routed, 'the prepare published the predicted site on 8080');
+        $this->assertSame([], $report['plan_corrections']);
+        $this->assertSame([DeploySpec::SERVE_PROCESS, 'npm start', ServePlan::NODE_PORT], [
+            $this->latestPlan()['planned']['serve_mode'], $this->latestPlan()['planned']['start_command'], $this->latestPlan()['planned']['port'],
+        ]);
+    }
+
+    public function test_a_vite_build_that_renders_on_the_server_corrects_its_serve_mode_start_command_and_port(): void
+    {
+        $this->source('package.json', '{"name":"ssr","private":true,"type":"module","scripts":{"build":"vite build && vite build --ssr src/entry-server.js --outDir dist/server","start":"node server.js"},"devDependencies":{"vite":"^5.0.0"}}');
+        $this->source('package-lock.json', '{}');
+        $this->source('index.html', '<!doctype html>');
+        $this->source('server.js', 'import "./dist/server/entry-server.js";');
+        $this->writes = ['dist/index.html' => '<title>ssr</title>', 'dist/server/entry-server.js' => 'export {};'];
+        $this->planned();
+
+        $plan = $this->deploy(DetectProjectStrategy::detect($this->dir));
+        $report = $this->closedReport(DeployLogger::STATUS_SUCCESS);
+
+        $this->assertFalse($plan->isStatic());
+        $this->assertSame([
+            ['kind' => 'serve_mode', 'planned' => 'spa', 'actual' => 'process'],
+            ['kind' => 'start_command', 'planned' => 'none', 'actual' => 'npm start'],
+            ['kind' => 'port', 'planned' => ServePlan::NGINX_PORT, 'actual' => ServePlan::NODE_PORT],
+        ], $report['plan_corrections']);
+    }
+
+    public function test_a_next_build_planned_as_a_server_that_exported_corrects_the_port_it_was_moved_to(): void
+    {
+        $this->source('package.json', '{"name":"site","dependencies":{"next":"^15.0.0","react":"^19.0.0","react-dom":"^19.0.0"},"scripts":{"build":"next build","start":"next start"}}');
+        $this->source('package-lock.json', '{}');
+        $this->source('next.config.mjs', "const output = process.env.STATIC ? 'export' : undefined;\nexport default { output };\n");
+        $this->writes = ['.next/BUILD_ID' => 'abc', 'out/index.html' => '<title>site</title>'];
+        $decision = $this->planned();
+
+        $this->deploy($decision);
+        $report = $this->closedReport(DeployLogger::STATUS_SUCCESS);
+
+        $this->assertSame(['detectAndCreateProxyRules'], $this->routed);
+        $this->assertSame([
+            ['kind' => 'serve_mode', 'planned' => 'process', 'actual' => 'static'],
+            ['kind' => 'output_dir', 'planned' => 'none', 'actual' => 'out'],
+            ['kind' => 'port', 'planned' => ServePlan::NODE_PORT, 'actual' => ServePlan::NGINX_PORT],
+        ], $report['plan_corrections']);
+        $this->assertContains('Plan said port 3000, the application listens on 8080', $this->loggedLines());
+    }
+
+    public function test_a_build_that_left_out_the_file_its_start_runs_fails_with_its_plan_in_the_report(): void
+    {
+        $this->source('package.json', '{"name":"api","dependencies":{"@nestjs/core":"^10.0.0","@nestjs/common":"^10.0.0"},"scripts":{"build":"nest build","start":"node dist/main"}}');
+        $this->source('package-lock.json', '{}');
+        $this->source('nest-cli.json', '{}');
+        $decision = $this->planned();
+        $this->assertSame('nestjs', $decision['strategy']);
+
+        $missing = '';
+        try {
+            $this->deploy($decision);
+        } catch (MissingStartFileException $e) {
+            $missing = $e->getMessage();
+        }
+        $report = $this->closedReport(DeployLogger::STATUS_FAILED, $missing);
+
+        $this->assertStringContainsString('dist/main.js is missing', $missing);
+        $this->assertSame([], $report['plan_corrections']);
+        $this->assertSame(DeploySpec::SERVE_PROCESS, $this->latestPlan()['planned']['serve_mode']);
     }
 
     public function test_a_build_served_as_predicted_stays_on_the_predicted_port(): void
@@ -175,6 +278,50 @@ class HostBuildServingTest extends TestCase
         $framework->serveBuilt($plan);
 
         return $plan;
+    }
+
+    /**
+     * Detection's decision over the checkout, planned as the prepare plans it, with the project's settings.
+     *
+     * @return array<string, mixed>
+     */
+    private function planned(): array
+    {
+        $decision = DetectProjectStrategy::detect($this->dir);
+        DeployOutcome::of($this->logger)?->prepared(ServeOverride::withSettingsOf($this->projectModel(), $decision), $this->dir, null);
+
+        return $decision;
+    }
+
+    /** @return array<string, mixed> */
+    private function latestPlan(): array
+    {
+        return (DeployLogger::readLatestFor($this->username) ?? [])['plan'] ?? [];
+    }
+
+    /**
+     * The deploy closed as $status, and the report monitoring would get for it.
+     *
+     * @return array<string, mixed>
+     */
+    private function closedReport(string $status, ?string $error = null): array
+    {
+        $this->logger?->finish($status, $error);
+
+        return DeployReport::build([
+            'id' => 'r1', 'occurred_at' => time(), 'tier' => DeployReport::TIER_LOG, 'install_id' => 'install', 'details' => [],
+            'outcome' => $status === DeployLogger::STATUS_SUCCESS ? DeployReport::OUTCOME_SUCCESS : DeployReport::OUTCOME_FAILED,
+            'username' => $this->username, 'latest' => DeployLogger::readLatestFor($this->username) ?? [], 'error' => $error,
+        ]);
+    }
+
+    private function projectModel(): User
+    {
+        $model = new User;
+        $model->username = $this->username;
+        $model->details = $this->details;
+
+        return $model;
     }
 
     private function snapshotAfterTheBuild(): string
@@ -258,9 +405,7 @@ class HostBuildServingTest extends TestCase
             }
         };
 
-        $model = new User;
-        $model->username = $this->username;
-        $model->details = ['UID' => 1001, 'GID' => 1001];
+        $model = $this->projectModel();
         $builder = $this->createStub(HostBuilder::class);
         $builder->method('prepareCacheArgv')->willReturn(['prepare-cache']);
         $builder->method('nodeBuildArgv')->willReturn(['node-build']);
