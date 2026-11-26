@@ -122,7 +122,9 @@ final class ServeOverride
         if ($decided !== null && $decided->isStatic() && $decided->root !== null) {
             $site = $site === ServePlan::SITE_PAGES && $decided->site !== ServePlan::SITE_SPA ? $decided->site : $site;
 
-            return ServePlan::staticSite($decided->root, "{$reason}; {$decided->reason}", $site, $decided->basePath);
+            return $site === $decided->site
+                ? $decided->because("{$reason}; {$decided->reason}")
+                : ServePlan::staticSite($decided->root, "{$reason}; {$decided->reason}", $site, $decided->basePath);
         }
 
         throw new \Exception("serve is {$build->decision[self::KEY]}, but {$folder}/index.html is missing: "

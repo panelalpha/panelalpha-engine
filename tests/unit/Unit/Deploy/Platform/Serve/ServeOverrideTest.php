@@ -7,6 +7,7 @@ use App\Lib\Deploy\Platform\Serve\NextjsServe;
 use App\Lib\Deploy\Platform\Serve\ServeOverride;
 use App\Lib\Deploy\Platform\Serve\ServePlan;
 use App\Lib\Deploy\Platform\Serve\ServeResolver;
+use App\Lib\Deploy\Platform\Serve\SvelteKitServe;
 use App\Models\User;
 use PHPUnit\Framework\TestCase;
 
@@ -28,6 +29,18 @@ class ServeOverrideTest extends TestCase
 
         $this->assertSame(['nginx', 'public', ServePlan::SITE_SPA], [$plan->runtime, $plan->root, $plan->site]);
         $this->assertSame("Serving public/ as a single-page app: the project's serve setting is spa, from public/", $plan->describe(self::HUGO));
+    }
+
+    public function test_spa_keeps_the_fallback_page_a_single_page_app_the_resolver_found_is_answered_by(): void
+    {
+        $this->put('package.json', '{"devDependencies":{"@sveltejs/kit":"^2.0.0","@sveltejs/adapter-static":"^3.0.0"}}');
+        $this->put('svelte.config.js', "import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter({ fallback: '200.html' }) } };\n");
+        $this->built('build/200.html');
+
+        $plan = $this->final(new SvelteKitServe, ['serve' => 'spa', 'strategy' => 'sveltekit', 'runtime' => 'nginx', 'output_directory' => 'build']);
+
+        $this->assertSame(['build', ServePlan::SITE_SPA, '200.html'], [$plan->root, $plan->site, $plan->fallback]);
+        $this->assertStringContainsString('/200.html', $plan->nginxConfig());
     }
 
     public function test_static_serves_pages_from_the_folder_it_names_though_the_build_wrote_several(): void
