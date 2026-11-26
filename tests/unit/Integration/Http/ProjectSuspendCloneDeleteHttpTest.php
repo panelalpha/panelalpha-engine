@@ -2,15 +2,21 @@
 
 namespace Tests\Integration\Http;
 
+use App\Auth\TokenAbilities;
 use App\Exceptions\ProjectBusyException;
 use App\Http\Controllers\UserController;
 use App\Http\Middleware\Authenticate;
 use App\Lib\Project\ProjectCopier;
 use App\Lib\Project\ProjectDeleter;
+use App\Models\Admin;
+use App\Models\PersonalAccessToken;
 use App\Models\User;
 use App\System;
 use App\System\Services\Mysql;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
+use PDOException;
 use RuntimeException;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\RecordingMysql;
@@ -54,6 +60,12 @@ class ProjectSuspendCloneDeleteHttpTest extends TestCase
             }
         });
         $this->makeUser('shop');
+    }
+
+    protected function tearDown(): void
+    {
+        PersonalAccessToken::flushEventListeners();
+        parent::tearDown();
     }
 
     public function test_suspending_cuts_off_an_open_phpmyadmin_session_and_rebuilds_the_vhosts(): void
@@ -187,5 +199,35 @@ class ProjectSuspendCloneDeleteHttpTest extends TestCase
         $this->deleteJson('/api/projects/shop')->assertOk()->assertJsonPath('data.username', 'shop');
 
         $this->assertNull(User::findByUsername('shop'));
+    }
+
+    public function test_a_delete_whose_token_scope_cleanup_stays_locked_answers_the_project_it_removed(): void
+    {
+        Admin::rootAccount()->createToken('scoped', TokenAbilities::build(api: true, mcp: false, projects: ['shop']));
+        PersonalAccessToken::updating(static function (): void {
+            throw new QueryException('sqlite', 'update "personal_access_tokens"', [], new PDOException('SQLSTATE[HY000]: General error: 5 database is locked'));
+        });
+        $this->app->instance(UserController::class, new class extends UserController
+        {
+            protected function projectDeleter(): ProjectDeleter
+            {
+                return new class extends ProjectDeleter
+                {
+                    protected function destroy(User $user): void
+                    {
+                        $user->delete();
+                    }
+                };
+            }
+        });
+        Sleep::fake();
+        Log::spy();
+
+        $this->deleteJson('/api/projects/shop')->assertOk()->assertJsonPath('data.username', 'shop');
+
+        $this->assertNull(User::findByUsername('shop'));
+        Log::shouldHaveReceived('warning')->withArgs(
+            fn (string $message): bool => str_starts_with($message, "Could not forget the token scopes of deleted project 'shop': ")
+        )->once();
     }
 }

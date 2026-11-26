@@ -2,28 +2,22 @@
 
 namespace App\Lib\Project;
 
-use App\Auth\TokenAbilities;
 use App\Exceptions\DeployAlreadyRunningException;
 use App\Exceptions\ProjectBusyException;
 use App\Jobs\CopyProject;
 use App\Jobs\CreateStaging;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
-use App\Lib\Host\ProjectDisk;
-use App\Lib\Host\ProjectStats;
 use App\Lib\Project\PublicRouting\PublicRoutingGrants;
 use App\Lib\Task\ProcessTreeKiller;
 use App\Lib\Task\TaskCanceller;
 use App\Lib\Task\TaskReconciler;
-use App\Models\PersonalAccessToken;
-use App\Models\SecretVaultEntry;
 use App\Models\Task;
 use App\Models\User;
 use App\Support\JobBudget;
 use App\System;
 use App\System\Projects;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -41,6 +35,8 @@ class ProjectDeleter
 
     private PublicRoutingGrants $publicRouting;
 
+    private DeletedProjectCleanup $cleanup;
+
     /** @var callable(Task): ?bool */
     private $inQueue;
 
@@ -53,11 +49,13 @@ class ProjectDeleter
         ?callable $inQueue = null,
         ?ApiAccess $apiAccess = null,
         ?PublicRoutingGrants $publicRouting = null,
+        ?DeletedProjectCleanup $cleanup = null,
     ) {
         $this->canceller = $canceller ?? new TaskCanceller(new ProcessTreeKiller(new System));
         $this->inQueue = $inQueue ?? TaskReconciler::queueCheck();
         $this->apiAccess = $apiAccess ?? new ApiAccess;
         $this->publicRouting = $publicRouting ?? new PublicRoutingGrants;
+        $this->cleanup = $cleanup ?? new DeletedProjectCleanup;
     }
 
     /**
@@ -83,9 +81,7 @@ class ProjectDeleter
             $this->removeFromApiAccessScopes($user);
             $this->publicRouting->forget($user->username);
             $this->destroy($user);
-            $this->forgetMetrics($user->username);
-            $this->forgetTokenScopes($user->username);
-            $this->forgetVaultEntries($user->username);
+            $this->cleanup->forget($user->username);
         } finally {
             $lock->release();
         }
@@ -94,17 +90,6 @@ class ProjectDeleter
     protected function destroy(User $user): void
     {
         $user->project()->destroy();
-    }
-
-    /** A metrics table not migrated yet holds nothing to forget, and must not fail a delete that has already happened. */
-    private function forgetMetrics(string $username): void
-    {
-        try {
-            ProjectStats::forget($username);
-            ProjectDisk::forget($username);
-        } catch (QueryException $e) {
-            Log::warning("Could not forget the metrics of {$username}: ".$e->getMessage());
-        }
     }
 
     /**
@@ -153,30 +138,6 @@ class ProjectDeleter
                 $e,
             );
         }
-    }
-
-    /**
-     * Another token scoped to this name would reach the next project created
-     * under it; it keeps its scope, without this project.
-     */
-    private function forgetTokenScopes(string $username): void
-    {
-        foreach (PersonalAccessToken::query()->cursor() as $token) {
-            $abilities = TokenAbilities::of($token);
-            $projects = $abilities->projects() ?? [];
-            if (in_array($username, $projects, true)) {
-                $token->forceFill(['abilities' => $abilities->withProjects(array_values(array_diff($projects, [$username])))])->save();
-            }
-        }
-    }
-
-    /** A project entry bound to this name would be handed to the next project created under it, and refused to every other. */
-    private function forgetVaultEntries(string $username): void
-    {
-        SecretVaultEntry::query()
-            ->where('scope', SecretVaultEntry::SCOPE_PROJECT)
-            ->where('project', $username)
-            ->delete();
     }
 
     /**
