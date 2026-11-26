@@ -73,6 +73,11 @@ class SvelteKitServeTest extends TestCase
         $this->assertSame('site', $this->resolve(self::NODE)->root);
     }
 
+    public function test_the_build_folder_goes_before_the_build(): void
+    {
+        $this->assertSame(['build' => []], (new SvelteKitServe)->outputFolders([], $this->dir));
+    }
+
     /** @param  array<string, mixed>  $decision */
     private function resolve(array $decision): ServePlan
     {

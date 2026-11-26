@@ -152,9 +152,9 @@ class HostCompileFallbacksTest extends TestCase
     public function test_a_base_image_the_host_cannot_refresh_is_built_with_the_copy_it_has(): void
     {
         $this->deploy = DeployLogger::start($this->username);
-        $this->siteProject(['package-lock.json' => '{}', 'dist/index.html' => '<!doctype html>']);
+        $this->siteProject(['package-lock.json' => '{}']);
 
-        $system = $this->compile(['failingExec' => [Privileged::host()->refreshPublicImage(self::NODE)]]);
+        $system = $this->compile(['failingExec' => [Privileged::host()->refreshPublicImage(self::NODE)], 'onBuild' => $this->writesThePage(...)]);
 
         $this->assertSame([self::NODE], array_column($system->builds, 2));
         $this->assertContains('Could not refresh base image '.self::NODE.' on the host; building with the copy it has: pull refused', $this->lines());
@@ -164,9 +164,9 @@ class HostCompileFallbacksTest extends TestCase
     public function test_a_webpack_4_build_runs_with_the_openssl_legacy_provider(): void
     {
         $this->deploy = DeployLogger::start($this->username);
-        $this->siteProject(['package-lock.json' => '{}', 'dist/index.html' => '<!doctype html>'], ['webpack' => '^4.46.0']);
+        $this->siteProject(['package-lock.json' => '{}'], ['webpack' => '^4.46.0']);
 
-        $system = $this->compile([]);
+        $system = $this->compile(['onBuild' => $this->writesThePage(...)]);
 
         $this->assertSame(NodeRuntime::LEGACY_OPENSSL_ENV.' && npm run build', $system->builds[0][4]);
         $this->assertContains('Webpack 4 build: enabling the OpenSSL legacy provider', $this->lines());
@@ -184,9 +184,9 @@ class HostCompileFallbacksTest extends TestCase
 
     public function test_an_account_without_linux_ids_is_given_nothing(): void
     {
-        $this->siteProject(['package-lock.json' => '{}', 'dist/index.html' => '<!doctype html>']);
+        $this->siteProject(['package-lock.json' => '{}']);
 
-        $system = $this->compile(['ids' => false]);
+        $system = $this->compile(['ids' => false, 'onBuild' => $this->writesThePage(...)]);
 
         $this->assertCount(1, $system->builds);
         $this->assertNotContains(Privileged::files()->changeOwnerRecursively('1001:1001', $this->home.'/project/dist'), $system->execs);
@@ -545,6 +545,11 @@ class HostCompileFallbacksTest extends TestCase
         $this->write('package-lock.json', '{}');
         $this->write('nuxt.config.ts', "export default defineNuxtConfig({})\n");
         mkdir($this->home.'/project/node_modules');
+    }
+
+    private function writesThePage(): void
+    {
+        $this->write('dist/index.html', '<!doctype html>');
     }
 
     /**

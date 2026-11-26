@@ -23,6 +23,11 @@ final class SvelteKitServe extends FrameworkServe
         return SvelteKitOutputDir::outputDir($context->projectDir, self::BUILD_DIR);
     }
 
+    public function outputFolders(array $decision, string $appDir): array
+    {
+        return [self::BUILD_DIR => [], SvelteKitOutputDir::outputDir($appDir, self::BUILD_DIR) => []];
+    }
+
     protected function fromWhatWasBuilt(BuildOutput $build): ?ServePlan
     {
         if ($build->wrote(self::NODE_SERVER)) {

@@ -14,6 +14,9 @@ final class NitroServe extends FrameworkServe
 {
     private const OUTPUT = '.output';
 
+    /** Where Nuxt 2 generates and a Vite-built server ({@see StandaloneNodeServe::ENTRIES}) writes. */
+    private const LEGACY_OUTPUT = 'dist';
+
     private const PUBLIC_DIR = '.output/public';
 
     private const GENERATE = '/\b(?:nuxt|nuxi)\s+generate\b/';
@@ -34,8 +37,12 @@ final class NitroServe extends FrameworkServe
     public function resolve(BuildOutput $build): ServePlan
     {
         return $this->fromWhatWasBuilt($build)
-            ?? $this->keptServer($build)
             ?? throw new \Exception(StandaloneNodeServe::missingEntryMessage());
+    }
+
+    public function outputFolders(array $decision, string $appDir): array
+    {
+        return [self::OUTPUT => [], self::LEGACY_OUTPUT => []];
     }
 
     protected function fromWhatWasBuilt(BuildOutput $build): ?ServePlan
@@ -64,18 +71,6 @@ final class NitroServe extends FrameworkServe
         }
 
         return $outputs === [] ? null : self::server($build, dirname($outputs[0]), self::OUTPUT.'/server/index.mjs');
-    }
-
-    /** A server this build did not write but left in place. */
-    private function keptServer(BuildOutput $build): ?ServePlan
-    {
-        foreach (StandaloneNodeServe::ENTRIES as $entry) {
-            if ($build->has($entry)) {
-                return self::server($build, '', $entry);
-            }
-        }
-
-        return null;
     }
 
     /** $entry relative to $dir, the app's folder; served from the output folder holding it, `.output` or `dist`. */

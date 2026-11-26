@@ -72,18 +72,23 @@ class StaticBuildOutputTest extends TestCase
         symlink($this->dir.'/outside/site/index.html', $this->dir.'/project/out/index.html');
         symlink($this->dir.'/outside/site', $this->dir.'/project/linked');
 
-        $this->assertSame([], StaticBuildOutput::writtenSince($this->dir.'/project', self::STARTED));
+        $this->assertSame([], StaticBuildOutput::written($this->dir.'/project', self::writtenSinceStart(...)));
     }
 
     public function test_a_missing_project_finds_nothing(): void
     {
-        $this->assertSame([], StaticBuildOutput::writtenSince($this->dir.'/missing', self::STARTED));
+        $this->assertSame([], StaticBuildOutput::written($this->dir.'/missing', self::writtenSinceStart(...)));
     }
 
     /** @return list<string> */
     private function found(): array
     {
-        return StaticBuildOutput::writtenSince($this->dir, self::STARTED);
+        return StaticBuildOutput::written($this->dir, fn (string $relative): bool => filemtime($this->dir.'/'.$relative) >= self::STARTED);
+    }
+
+    private static function writtenSinceStart(string $relative): bool
+    {
+        return true;
     }
 
     private function fresh(string $relative): void

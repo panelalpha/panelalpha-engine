@@ -3,9 +3,8 @@
 namespace App\Lib\Deploy\Platform\Runtime;
 
 /**
- * Where a static build wrote its page: the directories of the index.html files written since the build started, outside
- * dependencies, `public/` and hidden directories, so a source template, a copied public page or a cache is never taken
- * for the site.
+ * Where a static build wrote its page: the directories of the index.html files it wrote, outside dependencies, `public/`
+ * and hidden directories, so a source template, a copied public page or a cache is never taken for the site.
  */
 final class StaticBuildOutput
 {
@@ -15,12 +14,13 @@ final class StaticBuildOutput
     private const SKIPPED_DIRS = ['node_modules', 'public', 'vendor', 'bower_components'];
 
     /**
-     * The project-relative directories holding an index.html modified at or after $since, the outermost of nested
-     * ones, sorted; never the project root.
+     * The project-relative directories holding an index.html $wrote says the build wrote, the outermost of nested ones,
+     * sorted; never the project root.
      *
+     * @param  \Closure(string): bool  $wrote  whether the build wrote the file at a project-relative path
      * @return list<string>
      */
-    public static function writtenSince(string $projectDir, int $since): array
+    public static function written(string $projectDir, \Closure $wrote): array
     {
         $root = rtrim($projectDir, '/');
         if (! is_dir($root) || is_link($root)) {
@@ -28,20 +28,13 @@ final class StaticBuildOutput
         }
         $dirs = [];
         foreach (self::indexFiles($root) as $file) {
-            if ($file->isFile() && ! $file->isLink() && $file->getMTime() >= $since) {
+            $relative = substr($file->getPathname(), strlen($root) + 1);
+            if ($file->isFile() && ! $file->isLink() && $wrote($relative)) {
                 $dirs[] = substr($file->getPath(), strlen($root) + 1);
             }
         }
 
         return self::outermost(array_values(array_filter($dirs, static fn (string $dir): bool => $dir !== '')));
-    }
-
-    /** A regular file modified at or after $since; a link is refused, since the checkout is the account's. */
-    public static function fileWrittenSince(string $path, int $since): bool
-    {
-        clearstatcache(true, $path);
-
-        return is_file($path) && ! is_link($path) && filemtime($path) >= $since;
     }
 
     /** @return \Iterator<\SplFileInfo> */

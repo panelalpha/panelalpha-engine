@@ -54,6 +54,11 @@ class AstroServeTest extends TestCase
         $this->assertSame('node ./dist/server/entry.mjs', $this->resolve(self::SERVER)->startCommand);
     }
 
+    public function test_the_out_dir_goes_before_the_build_whichever_half_holds_the_pages(): void
+    {
+        $this->assertSame(['dist' => []], (new AstroServe)->outputFolders([], $this->dir));
+    }
+
     /** @param  array<string, mixed>  $decision */
     private function resolve(array $decision): ServePlan
     {

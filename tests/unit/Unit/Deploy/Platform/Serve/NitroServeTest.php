@@ -69,11 +69,26 @@ class NitroServeTest extends TestCase
         $this->resolve(self::NUXT, ['apps/a/.output', 'apps/b/.output']);
     }
 
-    public function test_a_server_left_from_before_is_still_served(): void
+    /** A rebuild starts without the last build's `.output`, so a server there unchanged is not this build's. */
+    public function test_a_server_left_from_before_is_not_taken_for_this_builds(): void
     {
         $this->put('.output/server/index.mjs');
 
+        $this->expectExceptionMessage('Build finished but no server entry was produced');
+
+        $this->resolve(self::NUXT);
+    }
+
+    public function test_a_server_the_build_copied_in_with_its_old_time_is_this_builds(): void
+    {
+        $this->copiedIn('.output/server/index.mjs');
+
         $this->assertSame('.output', $this->resolve(self::NUXT)->root);
+    }
+
+    public function test_it_removes_nitros_output_folders_before_the_build(): void
+    {
+        $this->assertSame(['.output' => [], 'dist' => []], (new NitroServe)->outputFolders(self::NUXT, $this->dir));
     }
 
     public function test_a_build_that_wrote_no_server_fails_by_name(): void

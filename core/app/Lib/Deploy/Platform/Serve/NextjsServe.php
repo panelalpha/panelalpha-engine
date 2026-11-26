@@ -18,6 +18,8 @@ final class NextjsServe extends FrameworkServe
 
     private const BUILD_DIR = '.next';
 
+    private const BUILD_CACHE = 'cache';
+
     private const BUILD_ID = '.next/BUILD_ID';
 
     private const STANDALONE_DIR = '.next/standalone';
@@ -34,6 +36,17 @@ final class NextjsServe extends FrameworkServe
         $appDir = $workspace === '' ? $context->projectDir : rtrim($context->projectDir, '/').'/'.$workspace;
 
         return BuildOutput::under($workspace, self::exportDirectory($appDir));
+    }
+
+    public function outputFolders(array $decision, string $appDir): array
+    {
+        $workspace = trim((string) ($decision['workspace_relative'] ?? ''), '/');
+        $folders = [BuildOutput::under($workspace, self::BUILD_DIR) => [self::BUILD_CACHE]];
+        foreach ([self::exportDirectory(rtrim($appDir.'/'.$workspace, '/')), self::EXPORT_DIR] as $export) {
+            $folders[BuildOutput::under($workspace, $export)] = [];
+        }
+
+        return $folders;
     }
 
     protected function fromWhatWasBuilt(BuildOutput $build): ?ServePlan

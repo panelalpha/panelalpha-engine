@@ -77,15 +77,44 @@ class GenericServeTest extends TestCase
         $this->resolve(self::VITE);
     }
 
-    /** A build that copies with times preserved leaves the page it served before. */
-    public function test_a_predicted_page_the_build_kept_is_served(): void
+    /** A rebuild in place starts without the last build's output, so a page there unchanged is not this build's. */
+    public function test_a_predicted_page_from_before_the_build_is_not_served(): void
     {
         $this->put('dist/index.html');
 
-        $plan = $this->resolve(self::VITE);
+        $this->expectExceptionMessage('Static build finished but dist/index.html is missing');
 
-        $this->assertSame('dist', $plan->root);
-        $this->assertSame('dist/index.html is there, though this build did not write it', $plan->reason);
+        $this->resolve(self::VITE);
+    }
+
+    public function test_a_page_copied_in_with_its_old_time_is_this_builds(): void
+    {
+        $this->copiedIn('dist/index.html');
+
+        $this->assertSame('the build wrote dist/index.html', $this->resolve(self::VITE)->reason);
+    }
+
+    public function test_a_page_the_build_rewrote_at_the_same_time_but_another_size_is_this_builds(): void
+    {
+        $this->put('dist/index.html', 'old');
+        $this->copiedIn('dist/index.html', 'rebuilt');
+
+        $this->assertSame('dist', $this->resolve(self::VITE)->root);
+    }
+
+    public function test_a_static_sites_predicted_folder_is_removed_before_the_build(): void
+    {
+        $this->assertSame(['dist' => []], (new GenericServe)->outputFolders(self::VITE, $this->dir));
+        $this->assertSame(['public' => [], '.cache' => []], (new GenericServe)->outputFolders(
+            ['strategy' => 'gatsby', 'runtime' => 'nginx', 'output_directory' => 'public'],
+            $this->dir
+        ));
+    }
+
+    public function test_nothing_is_removed_for_the_checkout_itself_or_a_process(): void
+    {
+        $this->assertSame([], (new GenericServe)->outputFolders(['strategy' => 'static', 'runtime' => 'nginx'], $this->dir));
+        $this->assertSame([], (new GenericServe)->outputFolders(['strategy' => 'nestjs', 'runtime' => 'node', 'output_directory' => 'dist'], $this->dir));
     }
 
     public function test_a_fresh_page_elsewhere_wins_over_a_stale_prediction(): void

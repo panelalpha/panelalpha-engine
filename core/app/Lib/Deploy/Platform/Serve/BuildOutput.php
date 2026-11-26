@@ -7,8 +7,9 @@ use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 use App\Lib\Deploy\Platform\Runtime\StaticBuildOutput;
 
 /**
- * What a host build wrote: the files under the application's directory modified since it started, which is the evidence a
- * {@see ServeResolver} decides from. Paths are relative to the application's directory; a plan's folder is the checkout's.
+ * What a host build wrote: the files under the application's directory it added or changed against the listing taken
+ * before it ran, which is the evidence a {@see ServeResolver} decides from. Paths are relative to the application's
+ * directory; a plan's folder is the checkout's.
  */
 final class BuildOutput
 {
@@ -22,7 +23,7 @@ final class BuildOutput
     public function __construct(
         public readonly string $projectDir,
         public readonly string $appRoot,
-        public readonly int $startedAt,
+        private readonly TreeListing $before,
         public readonly array $decision,
         private readonly ?\Closure $nitroOutputs = null,
     ) {}
@@ -37,7 +38,9 @@ final class BuildOutput
     /** Whether the build wrote the file at $relative. */
     public function wrote(string $relative): bool
     {
-        return StaticBuildOutput::fileWrittenSince($this->path($relative), $this->startedAt);
+        $relative = ltrim($relative, '/');
+
+        return $this->before->changedSince($relative, $this->path($relative));
     }
 
     /** Whether a regular file is at $relative, whoever wrote it. */
@@ -58,13 +61,13 @@ final class BuildOutput
     }
 
     /**
-     * The folders this build wrote an index.html into, {@see StaticBuildOutput::writtenSince()}.
+     * The folders this build wrote an index.html into, {@see StaticBuildOutput::written()}.
      *
      * @return list<string>
      */
     public function pagesWritten(): array
     {
-        return StaticBuildOutput::writtenSince($this->appDir(), $this->startedAt);
+        return StaticBuildOutput::written($this->appDir(), $this->wrote(...));
     }
 
     /** Whether the build wrote a page under $dir besides its index.html: a page per route, not one page that routes. */
@@ -76,7 +79,7 @@ final class BuildOutput
         }
         $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS));
         foreach ($files as $file) {
-            if (self::isRoutePage($file, $root) && StaticBuildOutput::fileWrittenSince($file->getPathname(), $this->startedAt)) {
+            if (self::isRoutePage($file, $root) && $this->wrote(BuildOutput::under($dir, substr($file->getPathname(), strlen($root) + 1)))) {
                 return true;
             }
         }

@@ -48,6 +48,7 @@ use App\Lib\Deploy\Platform\Runtime\ViteOwnUrlEnv;
 use App\Lib\Deploy\Platform\Serve\BuildOutput;
 use App\Lib\Deploy\Platform\Serve\ServePlan;
 use App\Lib\Deploy\Platform\Serve\ServeResolvers;
+use App\Lib\Deploy\Platform\Serve\TreeListing;
 use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Deploy\Platform\WorkspaceDocsSite;
 use App\System\Privileged;
@@ -132,7 +133,8 @@ class HostCompile
         $appRoot = $isMounted || $isNginx ? AppRoot::relative($decision) : '';
         $compileRoot = WorkspaceDocsSite::installsWorkspace($decision) ? '' : $appRoot;
         $appDir = self::mountedAppDir($projectDir, $appRoot);
-        $startedAt = time();
+        $resolver = ServeResolvers::forDecision($decision);
+        $before = $this->resetOutput($projectDir, $appDir, $build === '' ? [] : $resolver->outputFolders($decision, $appDir));
         $image = $siteImage !== null
             ? $this->compileSite($decision, $siteImage, $install, $build, $appRoot)
             : $this->compileIn(
@@ -142,8 +144,8 @@ class HostCompile
             $this->bundleRustRuntimeLibraries($projectDir, $image, trim((string) ($decision['image'] ?? '')));
         }
 
-        $plan = ServeResolvers::forDecision($decision)->resolve(new BuildOutput(
-            $projectDir, $appRoot, $startedAt, $decision, fn (): array => $this->nitroOutputs($appDir)
+        $plan = $resolver->resolve(new BuildOutput(
+            $projectDir, $appRoot, $before, $decision, fn (): array => $this->nitroOutputs($appDir)
         ));
         if ($isMounted && $isNode && ! $plan->isStatic()) {
             $this->assertNodeModules($appDir);
@@ -153,6 +155,23 @@ class HostCompile
         $logger?->info($plan->describe($decision));
 
         return $plan;
+    }
+
+    /**
+     * {@see BuildOutputReset}, then the listing what the build writes is told apart from.
+     *
+     * @param  array<string, list<string>>  $folders
+     */
+    private function resetOutput(string $projectDir, string $appDir, array $folders): TreeListing
+    {
+        $model = $this->project->userModel();
+        $reset = new BuildOutputReset($this->project->system(), $this->project->shell()->logger());
+        if ($model->getUid() !== null && $model->getGid() !== null) {
+            $reset->handBack($projectDir, $model->getUid(), $model->getGid());
+        }
+        $reset->removeOutput($appDir, $folders);
+
+        return TreeListing::of($appDir);
     }
 
     /**

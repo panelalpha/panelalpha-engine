@@ -27,6 +27,11 @@ final class ReactRouterServe extends FrameworkServe
         return self::CLIENT_DIR;
     }
 
+    public function outputFolders(array $decision, string $appDir): array
+    {
+        return [self::BUILD_DIR => []];
+    }
+
     protected function fromWhatWasBuilt(BuildOutput $build): ?ServePlan
     {
         foreach (self::SERVERS as $server) {

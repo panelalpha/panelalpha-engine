@@ -43,6 +43,11 @@ class ReactRouterServeTest extends TestCase
         $this->assertSame('node', $this->resolve(self::SERVER)->runtime);
     }
 
+    public function test_the_build_folder_goes_before_the_build(): void
+    {
+        $this->assertSame(['build' => []], (new ReactRouterServe)->outputFolders([], $this->dir));
+    }
+
     /** @param  array<string, mixed>  $decision */
     private function resolve(array $decision): ServePlan
     {

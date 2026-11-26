@@ -106,6 +106,20 @@ class NextjsServeTest extends TestCase
         $this->resolve(self::EXPORT);
     }
 
+    public function test_the_build_folder_goes_before_the_build_but_its_cache(): void
+    {
+        $this->put('next.config.js', "module.exports = { output: 'export', distDir: 'site' };\n");
+
+        $this->assertSame(
+            ['.next' => ['cache'], 'site' => [], 'out' => []],
+            (new NextjsServe)->outputFolders(self::SERVER, $this->dir)
+        );
+        $this->assertSame(
+            ['apps/web/.next' => ['cache'], 'apps/web/out' => []],
+            (new NextjsServe)->outputFolders(['workspace_relative' => 'apps/web'] + self::SERVER, $this->dir)
+        );
+    }
+
     /** @param  array<string, mixed>  $decision */
     private function resolve(array $decision): ServePlan
     {

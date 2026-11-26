@@ -30,6 +30,11 @@ class HostCompileRunTest extends TestCase
 
     private string $username = '';
 
+    private ?object $lastSystem = null;
+
+    /** @var list<string> what the fake build writes, by absolute path */
+    private array $buildWrites = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -62,6 +67,7 @@ class HostCompileRunTest extends TestCase
         $dir = $this->home . '/project';
         $this->assertSame([
             ['exec', ['prepare-cache']],
+            ['exec', Privileged::files()->handTreeToAccount($dir, 1001, 1001, false)],
             ['exec', Privileged::host()->refreshPublicImage('node:22-bookworm-slim')],
             ['runProcess', [
                 'node-build', $dir, 'node:22-bookworm-slim', 'HUSKY=0 LEFTHOOK=0 CI=1 npm ci --no-audit --no-fund', 'npm run build',
@@ -71,14 +77,53 @@ class HostCompileRunTest extends TestCase
         ], $system->calls);
     }
 
+    /** The last build's dist/ goes before this one runs, and a page it left is never what is served. */
+    public function test_a_rebuild_in_place_removes_the_last_output_before_it_builds(): void
+    {
+        $this->viteProject(builds: false);
+        $dir = $this->home . '/project';
+        mkdir($dir . '/dist');
+        file_put_contents($dir . '/dist/index.html', '<!doctype html>');
+
+        $this->expectExceptionMessage('Static build finished but dist/index.html is missing');
+
+        try {
+            $this->compile([]);
+        } finally {
+            $this->assertSame(['exec', Privileged::files()->removeTree($dir . '/dist')], $this->lastSystem->calls[2] ?? null);
+            $this->assertSame('runProcess', $this->lastSystem->calls[4][0] ?? null);
+        }
+    }
+
+    /** `next start` ran as root and wrote its route cache into .next; the rebuild could not unlink it and fell back. */
+    public function test_a_next_rebuild_gets_its_tree_back_and_starts_without_the_last_build_but_its_cache(): void
+    {
+        $dir = $this->home . '/project';
+        file_put_contents($dir . '/package.json', '{"name":"web","scripts":{"build":"next build","start":"next start"},"dependencies":{"next":"^16.0.0","react":"^19.0.0","react-dom":"^19.0.0"}}');
+        file_put_contents($dir . '/package-lock.json', '{}');
+        mkdir($dir . '/node_modules');
+        foreach (['.next/server/route-cache/APP_PAGE/228f/r1.html', '.next/cache/webpack/x.pack', '.next/BUILD_ID'] as $file) {
+            @mkdir(dirname($dir . '/' . $file), 0777, true);
+            file_put_contents($dir . '/' . $file, 'old');
+        }
+        $this->buildWrites = [$dir . '/.next/BUILD_ID'];
+
+        $calls = $this->compile([])->calls;
+
+        $this->assertSame(['exec', Privileged::files()->handTreeToAccount($dir, 1001, 1001, false)], $calls[1]);
+        $this->assertSame('files.removeTree', $calls[2][1][1] ?? null);
+        $this->assertEqualsCanonicalizing([$dir . '/.next/BUILD_ID', $dir . '/.next/server'], array_slice($calls[2][1], 3));
+        $this->assertSame('node-build', $calls[4][1][0] ?? null, json_encode($calls));
+    }
+
     public function test_without_a_build_cache_node_modules_is_not_isolated(): void
     {
         $this->viteProject(builds: true);
 
         $system = $this->compile(['cacheFails' => true]);
 
-        $this->assertSame('shared', $system->calls[2][1][6] ?? null, json_encode($system->calls));
-        $this->assertCount(4, $system->calls);
+        $this->assertSame('shared', $system->calls[3][1][6] ?? null, json_encode($system->calls));
+        $this->assertCount(5, $system->calls);
     }
 
     public function test_a_host_run_node_app_ships_its_node_modules(): void
@@ -93,6 +138,7 @@ class HostCompileRunTest extends TestCase
 
         $this->assertSame([
             ['exec', ['prepare-cache']],
+            ['exec', Privileged::files()->handTreeToAccount($dir, 1001, 1001, false)],
             ['exec', Privileged::host()->refreshPublicImage('node:22-bookworm-slim')],
             ['runProcess', [
                 'node-build', $dir, 'node:22-bookworm-slim', 'HUSKY=0 LEFTHOOK=0 CI=1 npm ci --no-audit --no-fund', '',
@@ -132,26 +178,25 @@ class HostCompileRunTest extends TestCase
         $this->compile(['exit' => 127, 'stderr' => 'sh: 1: vite: not found']);
     }
 
+    /** A Vite site whose build writes dist/index.html when $builds. */
     private function viteProject(bool $builds): void
     {
         $dir = $this->home . '/project';
         file_put_contents($dir . '/package.json', '{"name":"site","private":true,"scripts":{"build":"vite build"},"devDependencies":{"vite":"^5.0.0"}}');
         file_put_contents($dir . '/package-lock.json', '{}');
         file_put_contents($dir . '/index.html', '<!doctype html><title>x</title>');
-        if ($builds) {
-            mkdir($dir . '/dist');
-            file_put_contents($dir . '/dist/index.html', '<!doctype html>');
-        }
+        $this->buildWrites = $builds ? [$dir . '/dist/index.html'] : [];
     }
 
     /** @param array{exit?: int, stderr?: string, cacheFails?: bool} $build */
     private function compile(array $build): object
     {
+        $build['writes'] = $this->buildWrites;
         $system = new class ($build) extends System {
             /** @var list<array{0: string, 1: list<string>}> */
             public array $calls = [];
 
-            /** @param array{exit?: int, stderr?: string, cacheFails?: bool} $build */
+            /** @param array{exit?: int, stderr?: string, cacheFails?: bool, writes: list<string>} $build */
             public function __construct(private array $build)
             {
             }
@@ -197,6 +242,10 @@ class HostCompileRunTest extends TestCase
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
             {
                 $this->calls[] = ['runProcess', (array) $cmd];
+                foreach ($this->build['writes'] as $path) {
+                    @mkdir(dirname($path), 0777, true);
+                    file_put_contents($path, '<!doctype html>');
+                }
                 $process = new Process([
                     'php', '-r', 'fwrite(STDERR, ' . var_export($this->build['stderr'] ?? '', true) . '); exit(' . ($this->build['exit'] ?? 0) . ');',
                 ]);
@@ -234,6 +283,7 @@ class HostCompileRunTest extends TestCase
         $dind->method('shell')->willReturnCallback(fn (): ShellOperations => new ShellOperations($dind));
         $dind->method('projectTree')->willReturnCallback(fn (): ProjectFiles => new ProjectFiles($dind));
 
+        $this->lastSystem = $system;
         (new HostCompile($dind))->run();
 
         return $system;

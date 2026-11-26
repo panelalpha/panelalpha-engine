@@ -3,6 +3,7 @@
 namespace App\Lib\Deploy\Platform\Serve;
 
 use App\Lib\Deploy\Platform\PlatformManifest;
+use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 use App\Lib\Deploy\Platform\Strategies;
 
 /**
@@ -11,6 +12,9 @@ use App\Lib\Deploy\Platform\Strategies;
  */
 final class GenericServe implements ServeResolver
 {
+    /** What a site generator keeps of its output elsewhere, which is stale without it: Gatsby's `.cache` describes `public/`. */
+    private const OUTPUT_STATE = ['gatsby' => ['.cache']];
+
     public function resolve(BuildOutput $build): ServePlan
     {
         if (($build->decision['runtime'] ?? null) !== PlatformManifest::RUNTIME_NGINX) {
@@ -18,6 +22,19 @@ final class GenericServe implements ServeResolver
         }
 
         return $this->staticSite($build, self::site($build->decision));
+    }
+
+    /** A static site's predicted folder, and what describes it; a process's output is left to the build that wrote it. */
+    public function outputFolders(array $decision, string $appDir): array
+    {
+        $predicted = NodeRuntime::safeOutputDir($decision['output_directory'] ?? null);
+        if (($decision['runtime'] ?? null) !== PlatformManifest::RUNTIME_NGINX
+            || ($decision['strategy'] ?? null) === Strategies::STATIC || $predicted === '.') {
+            return [];
+        }
+        $state = self::OUTPUT_STATE[(string) ($decision['strategy'] ?? '')] ?? [];
+
+        return array_fill_keys([$predicted, ...$state], []);
     }
 
     public static function missingIndexMessage(string $output): string
@@ -37,7 +54,6 @@ final class GenericServe implements ServeResolver
         }
 
         return $this->writtenElsewhere($build, $predicted, $site)
-            ?? $this->leftInPlace($build, $predicted, $site)
             ?? throw new \Exception(self::missingIndexMessage($predicted));
     }
 
@@ -63,14 +79,6 @@ final class GenericServe implements ServeResolver
         return $written === []
             ? null
             : ServePlan::staticSite($build->inCheckout($written[0]), "the build wrote {$written[0]}/index.html", $site);
-    }
-
-    /** A page the build kept rather than wrote, as a copy that preserves times does. */
-    private function leftInPlace(BuildOutput $build, string $predicted, string $site): ?ServePlan
-    {
-        return $build->has($predicted.'/index.html')
-            ? ServePlan::staticSite($build->inCheckout($predicted), "{$predicted}/index.html is there, though this build did not write it", $site)
-            : null;
     }
 
     /** @param  array<string, mixed>  $decision */
