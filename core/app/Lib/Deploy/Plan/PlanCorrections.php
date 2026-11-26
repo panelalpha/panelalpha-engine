@@ -3,6 +3,7 @@
 namespace App\Lib\Deploy\Plan;
 
 use App\Lib\Deploy\Platform\PlatformManifest;
+use App\Lib\Deploy\Workload\Workload;
 
 /**
  * Where a deploy's outcome departs from its plan, one {@see PlanCorrection} per field. A field the plan said nothing
@@ -22,6 +23,7 @@ final class PlanCorrections
     public static function between(DeploySpec $planned, DeploySpec $actual): array
     {
         $pairs = [
+            PlanCorrection::WORKLOAD => [$planned->workload, $actual->workload],
             PlanCorrection::RECIPE => [$planned->recipe, $actual->recipe],
             PlanCorrection::PACKAGE_MANAGER => [$planned->packageManager, $actual->packageManager],
             PlanCorrection::BUILD_PATH => [$planned->buildPath, $actual->buildPath],
@@ -61,6 +63,8 @@ final class PlanCorrections
             PlanCorrection::PORT => "Plan said port {$correction->planned}, the application listens on {$correction->actual}",
             PlanCorrection::RECIPE => "Plan said recipe {$correction->planned}, deployed with {$correction->actual} after it failed",
             PlanCorrection::PACKAGE_MANAGER => "Plan said install with {$correction->planned}, installed with {$correction->actual}",
+            PlanCorrection::WORKLOAD => 'Plan said run as '.self::workload((string) $correction->planned).', the previous version runs again as '
+                .self::workload((string) $correction->actual),
             default => 'Plan said '.self::buildPath((string) $correction->planned).', '.self::builtBy((string) $correction->actual).' instead',
         };
     }
@@ -91,6 +95,11 @@ final class PlanCorrections
     private static function folder(DeploySpec $spec): string
     {
         return ($spec->outputDir ?? '.').'/';
+    }
+
+    private static function workload(string $workload): string
+    {
+        return $workload === Workload::WORKER ? 'a worker' : 'a web project';
     }
 
     private static function buildPath(string $path): string

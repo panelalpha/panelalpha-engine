@@ -75,6 +75,16 @@ final class DeployOutcome
     }
 
     /**
+     * Run as the previous version, started again with its workload when this deploy's new version did not come up.
+     *
+     * @param  list<string>  $workerServices
+     */
+    public function ranAs(string $workload, array $workerServices): void
+    {
+        $this->correct(static fn (DeploySpec $actual): DeploySpec => $actual->runAs($workload, $workerServices));
+    }
+
+    /**
      * This deploy's plan and outcome, and how many prepares it ran; null when it made none.
      *
      * @return ?array{planned: DeploySpec, actual: DeploySpec, prepares: int}

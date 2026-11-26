@@ -21,7 +21,10 @@ final class PlanCorrection
 
     public const BUILD_PATH = 'build_path';
 
+    public const WORKLOAD = 'workload';
+
     public const KINDS = [
+        self::WORKLOAD,
         self::RECIPE,
         self::PACKAGE_MANAGER,
         self::BUILD_PATH,

@@ -4,6 +4,8 @@ namespace Tests\Integration\System\Project\Dind;
 
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\StepWatchdog;
+use App\Lib\Deploy\Plan\DeployOutcome;
+use App\Lib\Deploy\Plan\PlanCorrections;
 use App\Models\User;
 use App\System;
 use App\System\Filesystem;
@@ -25,6 +27,7 @@ use App\System\Project\Dind\ShellOperations;
 use App\System\Project\Dind\WorkerRoutes;
 use App\System\Project\Dind\WorkerSettle;
 use App\Lib\Deploy\Workload\Workload;
+use App\Lib\Deploy\Workload\WorkloadDecision;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Process\Process;
 use Tests\Support\ComposePsFixture;
@@ -432,6 +435,7 @@ class AppLauncherStartTest extends TestCase
         $this->assertSame(Workload::WEB, User::findByUsername($this->username)?->getWorkloadSetting());
         $this->assertContains('[warn] The project stays a web project: its workload is web again', $this->lines());
         $this->assertStringContainsString('The previous version was started again and answers.', $result['stderr']);
+        $this->assertSame([['kind' => 'workload', 'planned' => 'worker', 'actual' => 'web']], $this->planCorrections());
     }
 
     public function test_a_switch_to_worker_gives_up_the_domain_only_once_the_worker_stays_up(): void
@@ -444,6 +448,7 @@ class AppLauncherStartTest extends TestCase
         $this->assertSame(['withdraw'], $this->workerRoutes);
         $this->assertSame(0, $this->previousStarted);
         $this->assertSame(Workload::WORKER, User::findByUsername($this->username)?->getWorkloadSetting());
+        $this->assertSame([], $this->planCorrections());
     }
 
     public function test_a_switch_to_web_whose_app_does_not_answer_leaves_the_worker_as_it_was(): void
@@ -458,6 +463,7 @@ class AppLauncherStartTest extends TestCase
         $this->assertStringStartsWith('The new version, run as a web project, is not serving: Health check: http://127.0.0.1:3000/ did not answer', $result['stderr']);
         $this->assertSame(['withdraw'], $this->workerRoutes, 'the domain the web version was given goes again');
         $this->assertSame(Workload::WORKER, User::findByUsername($this->username)?->getWorkloadSetting());
+        $this->assertSame([['kind' => 'workload', 'planned' => 'web', 'actual' => 'worker']], $this->planCorrections());
     }
 
     public function test_a_switch_to_web_that_answers_stays_web(): void
@@ -493,6 +499,12 @@ class AppLauncherStartTest extends TestCase
         ]);
         $user->setWorkload($to);
         $user->save();
+        DeployOutcome::of($this->logger)?->prepared(
+            ['strategy' => 'node', 'runtime' => 'node', 'port_hint' => 3000, 'start_command' => 'node index.js'],
+            '/nonexistent',
+            null,
+            WorkloadDecision::resolve($to, null, null)
+        );
         (new GenerationState($this->username))->put(GenerationState::ROUTES, [
             'details' => [Workload::DETAIL => $from, Workload::DETAIL_SERVICES => $from === Workload::WORKER ? ['app'] : [], ...$previousDetails],
             'containers' => ['c1'],
@@ -504,6 +516,15 @@ class AppLauncherStartTest extends TestCase
         ]);
 
         return $user;
+    }
+
+    /** @return list<array<string, mixed>> how this deploy's outcome departs from its plan */
+    private function planCorrections(): array
+    {
+        $recorded = DeployOutcome::of($this->logger)?->read();
+        $this->assertNotNull($recorded);
+
+        return array_map(static fn ($correction): array => $correction->toArray(), PlanCorrections::between($recorded['planned'], $recorded['actual']));
     }
 
     private function deploying(): void

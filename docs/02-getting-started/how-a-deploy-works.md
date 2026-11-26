@@ -52,6 +52,8 @@ Plan said no process to start, running node build/index.js instead
 Plan said port 8080, the application listens on 3000
 ```
 
+A deploy that switched a project between website and worker and failed starts the previous version again, as it ran: its log then says `Plan said run as a worker, the previous version runs again as a web project`, and the deploy still fails.
+
 The deploy log's `plan` holds the plan (`planned`), what the deploy did (`actual`) and each difference as a `corrections` entry; a deploy that went as planned has none. A correction is not a problem with your project. It means the engine guessed wrong and put it right, and with telemetry on it is reported so the guess can be fixed: [Telemetry](what-is-collected.md).
 
 ## What you do next

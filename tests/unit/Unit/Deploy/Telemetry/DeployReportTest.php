@@ -835,6 +835,19 @@ class DeployReportTest extends TestCase
         $this->assertSame([['kind' => 'build_path', 'planned' => 'host', 'actual' => 'image']], $report['plan_corrections']);
     }
 
+    public function test_a_failed_workload_switch_reports_the_workload_it_ran_as_again(): void
+    {
+        $report = DeployReport::build($this->input([
+            'outcome' => DeployReport::OUTCOME_FAILED,
+            'latest' => $this->input()['latest'] + ['plan' => ['corrections' => [
+                ['kind' => 'workload', 'planned' => 'worker', 'actual' => 'web'],
+                ['kind' => 'workload', 'planned' => 'worker', 'actual' => 'daemon'],
+            ]]],
+        ]));
+
+        $this->assertSame([['kind' => 'workload', 'planned' => 'worker', 'actual' => 'web']], $report['plan_corrections']);
+    }
+
     public function test_a_signal_that_names_its_signature_is_grouped_by_it(): void
     {
         $signal = fn (string $signature): array => DeployReport::build($this->input([

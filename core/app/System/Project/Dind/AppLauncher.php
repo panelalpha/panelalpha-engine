@@ -368,6 +368,7 @@ final class AppLauncher
         if ($workload === Workload::WORKER) {
             $this->project->workerRoutes()->withdraw($user, $logger);
         }
+        DeployOutcome::of($logger)?->ranAs($workload, Workload::workerServices($user));
     }
 
     /** A web project's worker services are given the settle window too, so the health check after it judges them up. */

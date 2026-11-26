@@ -34,7 +34,7 @@ On the project, when you create it or later:
 - **When creating**: `build.workload: worker` in the typed create body, or `workload: worker` in the flat one. With a domain or a tunnel it is refused. `pae project:create --repo=<url> --workload=worker` on the VPS.
 - **Later**: `PUT /projects/{name}` with `workload`, or the `workload` setting (`pae project:settings:set workload worker --project=<name>`). A deployed project is redeployed at once and its routes follow: a project that becomes a worker gives up its domain, its certificate and every rule to it; one that becomes a website again gets its domain back under its own name.
 
-A switch that fails leaves the project as it was. When a website switched to a worker does not stay up, the website is started again with its domain, certificate and rules, and its workload is `web` again: the domain goes only once the worker has stayed up. When a worker switched to a website does not answer, the worker is started again, the domain it was given goes, and its workload is `worker` again.
+A switch that fails leaves the project as it was. When a website switched to a worker does not stay up, the website is started again with its domain, certificate and rules, and its workload is `web` again: the domain goes only once the worker has stayed up. When a worker switched to a website does not answer, the worker is started again, the domain it was given goes, and its workload is `worker` again. Either way the deploy fails, and its plan says so: `workload` planned `worker`, actual `web`, or the reverse ([The deploy plan](../02-getting-started/how-a-deploy-works.md#the-deploy-plan)).
 
 A worker cannot keep domains: remove any domain besides the main one first. Nor can a domain be added to a worker.
 

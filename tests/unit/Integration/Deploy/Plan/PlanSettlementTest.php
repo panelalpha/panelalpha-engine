@@ -224,6 +224,34 @@ class PlanSettlementTest extends TestCase
         $this->assertSame([], $this->deployReport()['plan_corrections']);
     }
 
+    public function test_a_failed_switch_to_a_worker_run_again_as_the_website_reports_the_workload_but_signals_nothing(): void
+    {
+        $outcome = DeployOutcome::of($this->logger);
+        $outcome?->prepared($this->nodeWorkerDecision(), $this->root.'/project', null, WorkloadDecision::resolve('worker', null, null));
+        $outcome?->ranAs('web', []);
+
+        $this->finish(DeployLogger::STATUS_FAILED, 'The worker did not stay running');
+
+        $workload = [['kind' => 'workload', 'planned' => 'worker', 'actual' => 'web']];
+        $this->assertSame($workload, $this->latest()['plan']['corrections']);
+        $this->assertSame($workload, $this->deployReport()['plan_corrections']);
+        $this->assertContains('Plan said run as a worker, the previous version runs again as a web project', $this->lines());
+        $this->assertSame([], $this->signals());
+    }
+
+    public function test_a_failed_switch_to_a_website_run_again_as_the_worker_corrects_only_the_workload(): void
+    {
+        $outcome = DeployOutcome::of($this->logger);
+        $outcome?->prepared($this->nodeWorkerDecision(), $this->root.'/project', null, WorkloadDecision::resolve('web', null, null));
+        $outcome?->ranAs('worker', ['app']);
+
+        $this->finish(DeployLogger::STATUS_FAILED, 'The new version, run as a web project, is not serving');
+
+        $plan = $this->latest()['plan'];
+        $this->assertSame([['kind' => 'workload', 'planned' => 'web', 'actual' => 'worker']], $plan['corrections']);
+        $this->assertSame([3000, null], [$plan['planned']['port'], $plan['actual']['port']]);
+    }
+
     public function test_a_compose_web_project_plans_the_services_its_app_config_marks_workers(): void
     {
         $compose = ['services' => ['web' => ['image' => 'nginx', 'ports' => ['8080:80']], 'queue' => ['image' => 'node:22']]];

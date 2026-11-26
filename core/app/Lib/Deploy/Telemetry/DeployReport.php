@@ -261,8 +261,8 @@ class DeployReport
 
     /**
      * How the deploy departed from its plan ({@see PlanSettlement}), whenever it made one: `[]` is a deploy that went as
-     * planned. Recipe ids, package managers, build paths, serve modes and ports are the engine's own; a folder or a
-     * command is the project's, redacted as the log is and sent only with it.
+     * planned. Workloads, recipe ids, package managers, build paths, serve modes and ports are the engine's own; a
+     * folder or a command is the project's, redacted as the log is and sent only with it.
      *
      * @param  array<string, mixed>  $report
      * @param  array<string, mixed>  $latest
@@ -304,6 +304,7 @@ class DeployReport
             PlanCorrection::RECIPE => self::slugOrNull($value),
             PlanCorrection::PACKAGE_MANAGER => self::packageManagerOrNull($value),
             PlanCorrection::BUILD_PATH => in_array($value, DeploySpec::BUILD_PATHS, true) ? $value : null,
+            PlanCorrection::WORKLOAD => in_array($value, Workload::VALUES, true) ? $value : null,
             default => in_array($value, DeploySpec::SERVE_MODES, true) ? $value : null,
         };
     }

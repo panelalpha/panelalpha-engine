@@ -82,6 +82,29 @@ class PlanCorrectionsTest extends TestCase
         $this->assertSame([], PlanCorrections::between($planned, $actual));
     }
 
+    public function test_a_worker_run_again_as_a_website_corrects_only_the_workload(): void
+    {
+        $planned = $this->worker([]);
+        $actual = $this->spec(['runtime' => 'node', 'serveMode' => DeploySpec::SERVE_PROCESS, 'outputDir' => null, 'startCommand' => 'node worker.js', 'port' => 3000]);
+
+        $corrections = PlanCorrections::between($planned, $actual);
+
+        $this->assertSame([['kind' => 'workload', 'planned' => 'worker', 'actual' => 'web']], $this->arrays($corrections));
+        $this->assertSame(
+            'Plan said run as a worker, the previous version runs again as a web project',
+            PlanCorrections::describe($corrections[0], $planned, $actual)
+        );
+    }
+
+    public function test_a_website_run_again_as_a_worker_keeps_its_planned_port_out_of_the_corrections(): void
+    {
+        $planned = $this->spec(['runtime' => 'node', 'serveMode' => DeploySpec::SERVE_PROCESS, 'outputDir' => null, 'startCommand' => 'node worker.js', 'port' => 3000]);
+
+        $kinds = array_column($this->arrays(PlanCorrections::between($planned, $this->worker([]))), 'kind');
+
+        $this->assertSame(['workload'], $kinds);
+    }
+
     /**
      * @return iterable<string, array{PlanCorrection, string}>
      */
