@@ -37,7 +37,7 @@ class AppLauncherPortRetryTest extends TestCase
     private array $docker = [];
 
     /** What `docker ps --all --filter publish=8080` answers. */
-    private string $holders = "aaa111 project-app-1 exited app project\n";
+    private string $holders = "aaa111\tproject-app-1\texited\tapp\tproject\n";
 
     public function test_a_start_that_cannot_publish_its_port_frees_it_and_tries_once_more(): void
     {
@@ -66,7 +66,7 @@ class AppLauncherPortRetryTest extends TestCase
     /** A port held by something the project does not own is named, never removed. */
     public function test_a_foreign_holder_is_named_and_never_removed(): void
     {
-        $this->holders = "bbb222 manual-nginx running <none> <none>\n";
+        $this->holders = "bbb222\tmanual-nginx\trunning\t\t\n";
 
         $result = $this->launcher()->start();
 

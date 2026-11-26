@@ -78,7 +78,7 @@ class PortBlockersTest extends TestCase
     public function test_the_projects_own_container_holding_the_port_is_removed(): void
     {
         $removed = $this->blockers('{"name":"project"}', [
-            8080 => "aaa111 project-app-1 exited app project\n",
+            8080 => "aaa111\tproject-app-1\texited\tapp\tproject\n",
         ])->free(8080);
 
         $this->assertSame(
@@ -96,7 +96,7 @@ class PortBlockersTest extends TestCase
         $this->assertSame(
             ['Removed the container project-next-app-1 (dead), which still held port 8080'],
             $this->blockers('{"name":"project"}', [
-                8080 => "bbb222 project-next-app-1 dead app project-next\n",
+                8080 => "bbb222\tproject-next-app-1\tdead\tapp\tproject-next\n",
             ])->free(8080)
         );
     }
@@ -105,7 +105,7 @@ class PortBlockersTest extends TestCase
     public function test_a_container_the_project_does_not_own_is_left_alone(): void
     {
         $blockers = $this->blockers('{"name":"project"}', [
-            8080 => "ccc333 manual-nginx running <none> <none>\nddd444 other-app-1 running app other\n",
+            8080 => "ccc333\tmanual-nginx\trunning\t\t\nddd444\tother-app-1\trunning\tapp\tother\n",
         ]);
 
         $this->assertSame([], $blockers->free(8080));
@@ -113,10 +113,19 @@ class PortBlockersTest extends TestCase
         $this->assertSame(['name' => 'manual-nginx', 'service' => '', 'project' => ''], $blockers->holderOf(8080));
     }
 
+    /** Docker's own placeholder for an unset label is read as no label too. */
+    public function test_a_holder_with_placeholder_labels_is_named(): void
+    {
+        $this->assertSame(
+            ['name' => 'manual-nginx', 'service' => '', 'project' => ''],
+            $this->blockers(null, [8080 => "ccc333\tmanual-nginx\trunning\t<none>\t<none>\n"])->holderOf(8080)
+        );
+    }
+
     /** An unreadable run file says nothing about what is this project's, so nothing goes. */
     public function test_nothing_is_removed_when_compose_cannot_read_the_run_file(): void
     {
-        $this->assertSame([], $this->blockers(null, [8080 => "aaa111 project-app-1 exited app project\n"])->free(8080));
+        $this->assertSame([], $this->blockers(null, [8080 => "aaa111\tproject-app-1\texited\tapp\tproject\n"])->free(8080));
         $this->assertSame([], $this->removedCommands());
         $this->assertCount(1, $this->ran, 'only `compose config` ran: no port was asked about');
     }
@@ -125,7 +134,7 @@ class PortBlockersTest extends TestCase
     {
         $this->assertSame(
             ['name' => 'project-app-1', 'service' => 'app', 'project' => 'project'],
-            $this->blockers(null, [8080 => "aaa111 project-app-1 running app project\n"])->holderOf(8080)
+            $this->blockers(null, [8080 => "aaa111\tproject-app-1\trunning\tapp\tproject\n"])->holderOf(8080)
         );
         $this->assertNull($this->blockers(null)->holderOf(8080));
     }

@@ -29,7 +29,8 @@ final class PortBlockers
     private const TIMEOUT_SECONDS = 30;
 
     /** One line per container that publishes a port: id, name, state, service, compose project. */
-    private const PS_FORMAT = '{{.ID}} {{.Names}} {{.State}} {{.Label "com.docker.compose.service"}} {{.Label "com.docker.compose.project"}}';
+    private const PS_FORMAT = '{{.ID}}'."\t".'{{.Names}}'."\t".'{{.State}}'."\t"
+        .'{{.Label "com.docker.compose.service"}}'."\t".'{{.Label "com.docker.compose.project"}}';
 
     public function __construct(
         private readonly DindProject $project,
@@ -134,8 +135,8 @@ final class PortBlockers
         }
 
         $holders = [];
-        foreach (preg_split('/\R/', trim($out)) ?: [] as $line) {
-            $fields = preg_split('/\s+/', trim($line), 5) ?: [];
+        foreach (preg_split('/\R/', trim($out, "\r\n ")) ?: [] as $line) {
+            $fields = explode("\t", trim($line, "\r\n "));
             if (count($fields) < 5 || $fields[0] === '') {
                 continue;
             }
@@ -151,7 +152,7 @@ final class PortBlockers
         return $holders;
     }
 
-    /** Docker prints an unset label as `<none>`. */
+    /** Docker prints an unset label as nothing, which a tab keeps apart from the next field, or as `<none>`. */
     private static function label(string $value): string
     {
         return $value === '<none>' ? '' : $value;
