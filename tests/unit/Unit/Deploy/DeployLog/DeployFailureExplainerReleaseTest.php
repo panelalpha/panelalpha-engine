@@ -4,6 +4,7 @@ namespace Tests\Unit\Deploy\DeployLog;
 
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\TestNetwork;
 
 /**
  * A Procfile `release:` line that exits non-zero. The engine's own sentence for it only says the release failed, so
@@ -111,13 +112,13 @@ class DeployFailureExplainerReleaseTest extends TestCase
     {
         $output = "The Procfile release process exited with code 1; the new version was not started.\n"
             ."WARN app::config: Falling back to defaults because /app/config/local.toml does not exist\n"
-            ."Error: could not connect to redis at 127.0.0.1:6379: Connection refused\n";
+            .'Error: could not connect to redis at '.TestNetwork::LOOPBACK.":6379: Connection refused\n";
 
         $match = DeployFailureExplainer::match($output);
 
         $this->assertSame('release-command-failed', $match['rule'] ?? null);
         $this->assertStringContainsString(
-            'The application said: Error: could not connect to redis at 127.0.0.1:6379: Connection refused.',
+            'The application said: Error: could not connect to redis at '.TestNetwork::LOOPBACK.':6379: Connection refused.',
             $match['message'] ?? ''
         );
     }

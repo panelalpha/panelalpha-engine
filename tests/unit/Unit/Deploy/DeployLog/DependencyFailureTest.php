@@ -6,6 +6,7 @@ use App\Lib\Deploy\DeployLog\DependencyFailure;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\FailureOutput;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\TestNetwork;
 
 /**
  * A dependency that never came up is reported by what it printed, not by
@@ -373,7 +374,7 @@ class DependencyFailureTest extends TestCase
     public function test_an_unhealthy_dependency_whose_health_check_printed_nothing_says_so(): void
     {
         $said = 'INFO Clearing the compiled events. INFO Cached events cleared successfully. '
-            . "AH00558: apache2: Could not reliably determine the server's fully qualified domain name, using 172.18.0.3. "
+            . "AH00558: apache2: Could not reliably determine the server's fully qualified domain name, using ".TestNetwork::container(3).'. '
             . '[Wed Nov 25 11:05:58.963952 2026] [mpm_prefork:notice] [pid 141:tid 141] AH00163: Apache/2.4.71 (Debian) PHP/8.4.28 configured -- resuming normal operations';
         $stderr = DependencyFailure::describe('monica-app-1', 'unhealthy', $said, DependencyFailure::probe([
             'Status' => 'unhealthy',
