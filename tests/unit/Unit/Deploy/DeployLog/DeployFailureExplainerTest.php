@@ -2838,7 +2838,7 @@ OUT;
     public static function missingCommandProvider(): array
     {
         return [
-            'dash' => ['sh: 1: python3: not found', 'python3'],
+            'dash' => ['sh: 1: uv: not found', 'uv'],
             'bash line' => ['bash: line 1: uv: command not found', 'uv'],
             'zsh' => ['command not found: pnpm', 'pnpm'],
             'env shebang' => ["@acfs/web build: env: 'node': No such file or directory", 'node'],

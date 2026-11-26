@@ -1855,7 +1855,7 @@ class DeployFailureExplainer
                     .'|env: [\'"]([\w.+-]+)[\'"]: No such file or directory'
                     .'|Executable not found in \$PATH:\s*["\']([^"\']+)["\']/m',
                 static function (array $m, string $output = ''): ?string {
-                    if (self::isReleaseFailure($output)) {
+                    if (self::isReleaseFailure($output) || self::isInstallScriptFailure($output)) {
                         return null;
                     }
                     $bin = '';
@@ -2085,6 +2085,12 @@ class DeployFailureExplainer
                 },
             ],
         ];
+    }
+
+    /** A package.json install hook that failed, which install-script-tool-missing names with the hook it ran in. */
+    private static function isInstallScriptFailure(string $output): bool
+    {
+        return preg_match('/\berror: (?:pre|post)?(?:install|prepare) script from "[^"]+" exited with \d+/', $output) === 1;
     }
 
     /** A Procfile release's own failure, which the release rules quote: a program it lacks is the release's, not the build's. */
