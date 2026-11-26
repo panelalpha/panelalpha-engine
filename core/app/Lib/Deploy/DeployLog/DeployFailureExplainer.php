@@ -1770,7 +1770,10 @@ class DeployFailureExplainer
                     .'|command not found: ([\w.+-]+)'
                     .'|env: [\'"]([\w.+-]+)[\'"]: No such file or directory'
                     .'|Executable not found in \$PATH:\s*["\']([^"\']+)["\']/m',
-                static function (array $m): string {
+                static function (array $m, string $output = ''): ?string {
+                    if (self::isReleaseFailure($output)) {
+                        return null;
+                    }
                     $bin = '';
                     foreach ([1, 2, 3, 4] as $group) {
                         if (($m[$group] ?? '') !== '') {
@@ -1968,6 +1971,12 @@ class DeployFailureExplainer
                 },
             ],
         ];
+    }
+
+    /** A Procfile release's own failure, which the release rules quote: a program it lacks is the release's, not the build's. */
+    private static function isReleaseFailure(string $output): bool
+    {
+        return preg_match('/^The Procfile release process exited with code \d+/m', $output) === 1;
     }
 
     /**
