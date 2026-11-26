@@ -14,6 +14,7 @@
 {"name":"nanoCpus","host":false,"broker":["/usr/local/lib/panelalpha/pa-root","docker.nanoCpus","--","alice"]},
 {"name":"containerNetworks","host":false,"broker":["/usr/local/lib/panelalpha/pa-root","docker.containerNetworks","--","alice"]},
 {"name":"cpuPercents","host":false,"broker":["/usr/local/lib/panelalpha/pa-root","docker.cpuPercents","--","0a1b2c3d4e5f","f5e4d3c2b1a0"]},
+{"name":"workCounters","host":false,"broker":["/usr/local/lib/panelalpha/pa-root","docker.workCounters","--","0a1b2c3d4e5f","f5e4d3c2b1a0"]},
 {"name":"runningEnvironment","host":false,"broker":["/usr/local/lib/panelalpha/pa-root","docker.runningEnvironment","--","panelalpha-registry-proxy"]},
 {"name":"limitMemory","host":false,"broker":["/usr/local/lib/panelalpha/pa-root","docker.limitMemory","--","alice","1536"]},
 {"name":"limitCpu","host":false,"broker":["/usr/local/lib/panelalpha/pa-root","docker.limitCpu","--","alice","1.5"]},

@@ -64,4 +64,27 @@ class StepBusyCpuTest extends TestCase
         $this->assertNull(ShellOperations::cgroupWork("353554173\n"));
         $this->assertNull(ShellOperations::cgroupWork("sed: can't read /sys/fs/cgroup/cpu.stat: No such file or directory\n"));
     }
+
+    /**
+     * A host build is watched through `docker stats` of its containers instead: the same
+     * number, summed over the containers of the step (one a line), so a download that keeps
+     * writing its package moves it as surely as a compile moves its CPU.
+     */
+    public function test_a_host_build_work_counter_is_summed_over_its_containers(): void
+    {
+        $this->assertSame(0, ShellOperations::containerWork("0 0\n"));
+        $this->assertSame(2, ShellOperations::containerWork("2000000 0\n"));
+        $this->assertSame(3, ShellOperations::containerWork("0 3145728\n"));
+        $this->assertSame(4, ShellOperations::containerWork("1500000 524288\n1500000 524288\n"));
+        $this->assertSame(1, ShellOperations::containerWork("1000000 2000\n"));
+    }
+
+    /** No container, or a line that is not a counter: the CPU probe decides, as before. */
+    public function test_an_unreadable_host_build_work_counter_is_null(): void
+    {
+        $this->assertNull(ShellOperations::containerWork(''));
+        $this->assertNull(ShellOperations::containerWork(" \n"));
+        $this->assertNull(ShellOperations::containerWork("Error response from daemon: No such container: c1\n"));
+        $this->assertNull(ShellOperations::containerWork("1500000 524288\nnot a counter\n"));
+    }
 }

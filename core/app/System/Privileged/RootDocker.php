@@ -124,6 +124,18 @@ final class RootDocker
     }
 
     /**
+     * Cumulative CPU microseconds and bytes of block plus network I/O of each container,
+     * one `<CPU microseconds> <bytes>` line apiece; every number only grows while the
+     * container works.
+     *
+     * @return list<string>
+     */
+    public function workCounters(string ...$containers): array
+    {
+        return $this->docker(__FUNCTION__, $this->names(array_values($containers)));
+    }
+
+    /**
      * One variable per line, nothing when the container is not running.
      *
      * @return list<string>

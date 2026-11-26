@@ -544,7 +544,7 @@ final class ShellOperations
             $label,
             fn (): bool => $this->stepIsBusy($tagged, $tag),
             $diskFull,
-            work: fn (): ?int => $this->stepWork($tagged)
+            work: fn (): ?int => $this->stepWork($tagged, $tag)
         );
     }
 
@@ -674,26 +674,34 @@ final class ShellOperations
 
     /**
      * Work the step's container has done so far, as one number that only grows: whole CPU seconds
-     * plus whole MiB of block I/O. Coarse on purpose — a step that has been chowning or unlinking a
-     * tree moves it every few seconds, while a step that is really hung leaves it alone — and read
-     * from the account's cgroup, so a BuildKit step in a sibling cgroup counts too. Null when the
-     * step runs somewhere this cannot be read; the CPU probe then decides, as before.
+     * plus whole MiB of block and network I/O. Coarse on purpose — a step that has been chowning or
+     * unlinking a tree moves it every few seconds, and so does one downloading a large package,
+     * while a step that is really hung leaves it alone. Read from the account's cgroup inside dind,
+     * so a BuildKit step in a sibling cgroup counts too, or from `docker stats` of the tagged
+     * containers for a host build. Null when the step runs somewhere this cannot be read; the CPU
+     * probe then decides, as before.
      *
      * @param  list<string>  $cmd
      */
-    public function stepWork(array $cmd): ?int
+    public function stepWork(array $cmd, string $tag): ?int
     {
-        if (! $this->isDindExec($cmd) && ! RootAccountCompose::isRunRequest($cmd)) {
-            return null;
-        }
         $system = $this->project->system();
         try {
-            $reading = $system->exec($this->wrap(['sh', '-c', self::CGROUP_WORK_SCRIPT]), [], 30);
+            if ($this->isDindExec($cmd) || RootAccountCompose::isRunRequest($cmd)) {
+                return self::cgroupWork($system->exec($this->wrap(['sh', '-c', self::CGROUP_WORK_SCRIPT]), [], 30));
+            }
+            if (self::isHostDockerRun($cmd)) {
+                $ids = self::taggedHostContainerIds($system, $tag);
+
+                return $ids === [] ? null : self::containerWork(
+                    $system->exec(Privileged::docker()->workCounters(...$ids), [], 30)
+                );
+            }
         } catch (\Throwable) {
             return null;
         }
 
-        return self::cgroupWork($reading);
+        return null;
     }
 
     /** One growing number from "<CPU microseconds> <block I/O bytes>"; null when it cannot be read. */
@@ -704,6 +712,30 @@ final class ShellOperations
         }
 
         return intdiv((int) $m[1], 1_000_000) + intdiv((int) $m[2], 1_048_576);
+    }
+
+    /**
+     * The same number summed over containers, each a "<CPU microseconds> <bytes>" line; null when
+     * a line cannot be read, or when there is none.
+     */
+    public static function containerWork(string $reading): ?int
+    {
+        $cpu = 0;
+        $io = 0;
+        $lines = 0;
+        foreach (preg_split('/\R/', trim($reading)) ?: [] as $line) {
+            if (trim($line) === '') {
+                continue;
+            }
+            if (preg_match('/^\s*([0-9]+)\s+([0-9]+)\s*$/', $line, $m) !== 1) {
+                return null;
+            }
+            $cpu += (int) $m[1];
+            $io += (int) $m[2];
+            $lines++;
+        }
+
+        return $lines === 0 ? null : intdiv($cpu, 1_000_000) + intdiv($io, 1_048_576);
     }
 
     /** @return list<string> */

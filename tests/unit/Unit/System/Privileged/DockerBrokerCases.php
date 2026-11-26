@@ -63,6 +63,7 @@ final class DockerBrokerCases
         yield 'nanoCpus' => [fn () => $d()->nanoCpus('alice'), false];
         yield 'containerNetworks' => [fn () => $d()->containerNetworks('alice'), false];
         yield 'cpuPercents' => [fn () => $d()->cpuPercents(...$ids), false];
+        yield 'workCounters' => [fn () => $d()->workCounters(...$ids), false];
         yield 'runningEnvironment' => [fn () => $d()->runningEnvironment('panelalpha-registry-proxy'), false];
         yield 'limitMemory' => [fn () => $d()->limitMemory('alice', 1536), false];
         yield 'limitCpu' => [fn () => $d()->limitCpu('alice', 1.5), false];

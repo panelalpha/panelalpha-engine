@@ -156,6 +156,32 @@ def cpu_percents(daemon, output, names):
     return cli.printed(output, [f'{cpu_percent(daemon, name):.2f}%' for name in names])
 
 
+def work_counters(daemon, output, names):
+    """Cumulative CPU microseconds and bytes of block plus network I/O of each container, in the order given: a line
+    apiece, one number that only grows while the container works."""
+    return cli.printed(output, [work_counter(daemon, name) for name in names])
+
+
+def work_counter(daemon, name):
+    """What the container has used so far, from its stats sample: a step that is slow but working moves it, a hung one
+    leaves it alone, so the watchdog tells a large download from a stall."""
+    stats = replies.unchecked_object(
+        daemon.json('GET', f'/containers/{quoted(name)}/stats?stream=false', missing=()))
+    return f'{int(cli.figure(stats, "cpu_stats", "cpu_usage", "total_usage")) // 1000} {io_bytes(stats)}'
+
+
+def io_bytes(stats):
+    """Bytes of block and network I/O in a stats sample: its read and write entries only, so a daemon that also lists
+    their total is not counted twice, over every interface the container has."""
+    entries = (stats.get('blkio_stats') or {}).get('io_service_bytes_recursive') or ()
+    block = sum(cli.figure(entry, 'value') for entry in entries
+                if str(entry.get('op', '')).lower() in ('read', 'write'))
+    interfaces = stats.get('networks') if isinstance(stats.get('networks'), dict) else {}
+    network = sum(cli.figure(interface, 'rx_bytes') + cli.figure(interface, 'tx_bytes')
+                  for interface in interfaces.values())
+    return block + network
+
+
 def limit_memory(daemon, output, name, megabytes):
     """`docker update --memory`: the memory and swap limit in megabytes."""
     memory = int(megabytes) * MEGABYTE
@@ -270,6 +296,7 @@ ACTIONS = {
     'nanoCpus': asking(reads(values.name), nano_cpus),
     'containerNetworks': asking(reads(values.name), container_networks),
     'cpuPercents': asking(reads(rest(values.name)), cpu_percents),
+    'workCounters': asking(reads(rest(values.name)), work_counters),
     'runningEnvironment': asking(reads(values.name), running_environment),
     'limitMemory': asking(reads(values.name, values.positive), limit_memory),
     'limitCpu': asking(reads(values.name, values.cpus), limit_cpu),
