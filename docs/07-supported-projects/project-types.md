@@ -112,7 +112,7 @@ Before the build, the engine reads the project's config to guess: `output: "expo
 
 Files are served as a site of pages, where a wrong URL is a 404, when the build wrote a page per route: a Next.js export, an Astro site, and a prerendered SvelteKit or `nuxt generate` site without a `200.html` fallback. Otherwise every path that is no file answers with `index.html`, as a single-page app needs.
 
-Any other app that builds into files is served from the one folder its build wrote an `index.html` into, the expected one first. A build that wrote pages into several folders fails and names them.
+Any other app that builds into files is served from the one folder its build wrote an `index.html` into. The folder the repository names for another platform is looked at first, `outputDirectory` in `vercel.json` or `publish` under `[build]` in `netlify.toml` (below its `base`), then the one the engine expects. Either counts only when the build wrote its `index.html`. A build that wrote pages into several other folders fails and names them.
 
 ### If package.json is almost empty
 

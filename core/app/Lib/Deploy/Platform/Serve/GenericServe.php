@@ -49,11 +49,14 @@ final class GenericServe implements ServeResolver
         if ($predicted === '.') {
             return $this->checkoutItself($build, $site);
         }
-        if ($build->wrote($predicted.'/index.html')) {
-            return ServePlan::staticSite($build->inCheckout($predicted), "the build wrote {$predicted}/index.html", $site);
+        $expected = self::expectedFolders($build, $predicted);
+        foreach ($expected as $dir => $why) {
+            if ($build->wrote($dir.'/index.html')) {
+                return ServePlan::staticSite($build->inCheckout($dir), "the build wrote {$dir}/index.html{$why}", $site);
+            }
         }
 
-        return $this->writtenElsewhere($build, $predicted, $site)
+        return $this->writtenElsewhere($build, array_map(strval(...), array_keys($expected)), $predicted, $site)
             ?? throw new \Exception(self::missingIndexMessage($predicted));
     }
 
@@ -67,10 +70,27 @@ final class GenericServe implements ServeResolver
         return ServePlan::staticSite($build->inCheckout('.'), 'the checkout has its index.html', $site);
     }
 
-    /** @throws \Exception */
-    private function writtenElsewhere(BuildOutput $build, string $predicted, string $site): ?ServePlan
+    /**
+     * The folder another platform's settings name, then detection's, each with why it is looked at.
+     *
+     * @return array<string, string>
+     */
+    private static function expectedFolders(BuildOutput $build, string $predicted): array
     {
-        $written = array_values(array_diff($build->pagesWritten(), [$predicted]));
+        $setting = PlatformOutputSetting::read($build->appDir());
+        $expected = $setting === null ? [] : [$setting->directory => ', '.$setting->describe()];
+
+        return $expected + [$predicted => ''];
+    }
+
+    /**
+     * @param  list<string>  $expected
+     *
+     * @throws \Exception
+     */
+    private function writtenElsewhere(BuildOutput $build, array $expected, string $predicted, string $site): ?ServePlan
+    {
+        $written = array_values(array_diff($build->pagesWritten(), $expected));
         if (count($written) > 1) {
             throw new \Exception(self::missingIndexMessage($predicted)
                 .'; the build wrote index.html in several directories: '.implode(', ', $written));

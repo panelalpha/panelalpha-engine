@@ -125,6 +125,46 @@ class GenericServeTest extends TestCase
         $this->assertSame('site', $this->resolve(self::VITE)->root);
     }
 
+    /** Two folders of pages would be refused; the one vercel.json names is the site. */
+    public function test_the_folder_vercel_json_names_is_looked_at_first(): void
+    {
+        $this->put('vercel.json', '{"buildCommand":"npm run build","outputDirectory":"./web/"}');
+        $this->built('web/index.html');
+        $this->built('storybook/index.html');
+
+        $plan = $this->resolve(self::VITE);
+
+        $this->assertSame('web', $plan->root);
+        $this->assertSame('the build wrote web/index.html, the folder vercel.json names in outputDirectory', $plan->reason);
+    }
+
+    public function test_netlify_publishes_below_its_base(): void
+    {
+        $this->put('netlify.toml', "[build]\n  base = \"site\"\n  publish = 'out' # the export\n  command = \"npm run build\"\n[[redirects]]\n  from = \"/*\"\n");
+        $this->built('site/out/index.html');
+        $this->built('docs/index.html');
+
+        $this->assertSame('the build wrote site/out/index.html, the folder netlify.toml names in [build] publish', $this->resolve(self::VITE)->reason);
+    }
+
+    public function test_a_platform_folder_the_build_did_not_write_leaves_detection_to_decide(): void
+    {
+        $this->put('netlify.toml', "[build]\npublish = \"public\"\n");
+        $this->put('public/index.html');
+        $this->built('dist/index.html');
+
+        $this->assertSame('the build wrote dist/index.html', $this->resolve(self::VITE)->reason);
+    }
+
+    public function test_a_platform_folder_outside_the_application_is_not_read(): void
+    {
+        $this->put('vercel.json', '{"outputDirectory":"../elsewhere"}');
+        $this->put('netlify.toml', "[build]\nbase = \"/abs\"\npublish = \"dist\"\n");
+        $this->built('dist/index.html');
+
+        $this->assertSame('the build wrote dist/index.html', $this->resolve(self::VITE)->reason);
+    }
+
     public function test_a_site_generators_pages_are_a_site_of_pages(): void
     {
         $this->built('public/index.html');
