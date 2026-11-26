@@ -5,11 +5,15 @@ namespace Tests\Integration\System\Project\Dind;
 use App\Exceptions\DeployCancelledException;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\StepWatchdog;
+use App\Lib\Deploy\DetectProjectStrategy;
 use App\Lib\Deploy\Dind\DindImageStore;
 use App\Lib\Deploy\Engine\BuildMemory;
 use App\Lib\Deploy\Engine\ContainerEngine;
 use App\Lib\Deploy\Engine\EngineAccount;
 use App\Lib\Deploy\Engine\HostBuilder;
+use App\Lib\Deploy\Plan\DeployOutcome;
+use App\Lib\Deploy\Plan\PlanCorrection;
+use App\Lib\Deploy\Plan\PlanCorrections;
 use App\Lib\Deploy\Platform\DeployPlan;
 use App\Lib\Deploy\Platform\DeployPlanContext;
 use App\Lib\Deploy\Platform\Runtime\HostNodeBuild;
@@ -83,6 +87,26 @@ class HostCompileFallbacksTest extends TestCase
         $this->assertSame([HostNodeBuild::bunInstallCommand($install), HostNodeBuild::bunBuildCommand('bun run build')], array_slice($system->builds[0], 3, 2));
         $this->assertSame([HostNodeBuild::nodeInstallCommand($install), HostNodeBuild::nodeBuildCommand('bun run build')], array_slice($system->builds[1], 3, 2));
         $this->assertContains('Bun compile failed, retrying with Node: bun: illegal instruction', $this->lines());
+    }
+
+    public function test_a_bun_project_installed_with_npm_on_the_node_retry_corrects_its_planned_package_manager(): void
+    {
+        $this->deploy = DeployLogger::start($this->username);
+        $this->siteProject(['bun.lockb' => '']);
+        $outcome = DeployOutcome::of($this->deploy);
+        $outcome?->prepared(DetectProjectStrategy::detect($this->home.'/project'), $this->home.'/project', null);
+
+        $this->compile([
+            'exits' => [[1, 'bun: illegal instruction'], [0, '']],
+            'onBuild' => fn (int $n) => $n === 2 ? $this->write('dist/index.html', '<!doctype html>') : null,
+        ]);
+
+        $recorded = $outcome?->read();
+        $this->assertNotNull($recorded);
+        $this->assertSame(
+            [['kind' => 'package_manager', 'planned' => 'bun', 'actual' => 'npm']],
+            array_map(static fn (PlanCorrection $c): array => $c->toArray(), PlanCorrections::between($recorded['planned'], $recorded['actual']))
+        );
     }
 
     public function test_a_failed_node_compile_is_not_retried(): void

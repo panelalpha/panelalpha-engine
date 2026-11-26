@@ -60,6 +60,12 @@ final class DeployOutcome
         $this->correct(static fn (DeploySpec $actual): DeploySpec => $actual->withServing($plan, $served));
     }
 
+    /** The host build installed with $manager instead of the one planned. */
+    public function installedWith(string $manager): void
+    {
+        $this->correct(static fn (DeploySpec $actual): DeploySpec => $actual->withPackageManager($manager));
+    }
+
     public function listensOn(int $port): void
     {
         $this->correct(static fn (DeploySpec $actual): DeploySpec => $actual->withPort($port));

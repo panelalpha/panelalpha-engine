@@ -17,6 +17,7 @@ use App\Lib\Deploy\Dind\HostBuildSlot;
 use App\Lib\Deploy\Engine\BuildMemory;
 use App\Lib\Deploy\Engine\HostBuilder;
 use App\Lib\Deploy\EnvFile;
+use App\Lib\Deploy\Plan\DeployOutcome;
 use App\Lib\Deploy\Platform\DeployPlanContext;
 use App\Lib\Deploy\Platform\PlatformManifest;
 use App\Lib\Deploy\Platform\ProjectContext;
@@ -62,6 +63,9 @@ class HostCompile
 {
     /** Magento's cold-cache `composer install` has been measured past 20 minutes. */
     private const PHP_BUILD_TIMEOUT_SECONDS = 2400;
+
+    /** What {@see HostNodeBuild::nodeInstallCommand()} installs a bun project with on Node. */
+    private const NODE_RETRY_PACKAGE_MANAGER = 'npm';
 
     private const COMPOSER_INSTALL_TIMEOUT_SECONDS = 1800;
 
@@ -437,6 +441,9 @@ class HostCompile
         string $appRoot = ''
     ): void {
         $logger?->info('Bun compile failed, retrying with Node: '.$failure->getMessage());
+        if (HostNodeBuild::usesBun($install)) {
+            DeployOutcome::of($logger)?->installedWith(self::NODE_RETRY_PACKAGE_MANAGER);
+        }
         $this->runContainer(
             $projectDir,
             $nodeImage,

@@ -101,6 +101,11 @@ final class DeploySpec
         ]);
     }
 
+    public function withPackageManager(string $manager): self
+    {
+        return $this->with(['packageManager' => $manager]);
+    }
+
     public function withPort(int $port): self
     {
         return $this->with(['port' => $port]);
