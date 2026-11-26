@@ -131,6 +131,27 @@ class HtmlSiteTest extends TestCase
         $this->assertNull($this->entry());
     }
 
+    /** An archive staged next to the pages made the whole folder a program, and the deploy served the placeholder. */
+    public function test_downloads_left_in_a_folder_do_not_disqualify_a_site(): void
+    {
+        $this->write('public/index.html');
+        $this->write('public/site-1.2.tar.gz', "\x1f\x8b");
+        $this->write('public/site.zip', 'PK');
+        $this->write('downloads/manual.docx', 'PK');
+        $this->write('downloads/notes.txt', 'notes');
+
+        $this->assertSame('public/index.html', HtmlSite::entry($this->dir));
+    }
+
+    public function test_a_program_beside_a_download_still_disqualifies_the_tree(): void
+    {
+        $this->write('public/index.html');
+        $this->write('public/site.tar.gz', "\x1f\x8b");
+        $this->write('public/upload.php', '<?php');
+
+        $this->assertNull(HtmlSite::entry($this->dir));
+    }
+
     public function test_assets_with_no_document_are_not_a_site(): void
     {
         $this->write('css/site.css', 'body{}');

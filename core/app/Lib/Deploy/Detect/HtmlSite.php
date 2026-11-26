@@ -25,6 +25,16 @@ final class HtmlSite
     ];
 
     /**
+     * Files a page links to for the visitor to save, which nginx hands over as they are: archives and office documents.
+     *
+     * @var list<string>
+     */
+    private const DOWNLOAD_EXTENSIONS = [
+        'zip', 'tar', 'gz', 'tgz', 'bz2', 'tbz2', 'xz', 'txz', 'zst', '7z', 'rar',
+        'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf', 'epub',
+    ];
+
+    /**
      * Extensionless files a repository carries for itself, not the browser (GitHub Pages' CNAME too).
      *
      * @var list<string>
@@ -175,7 +185,7 @@ final class HtmlSite
 
         return $extension === ''
             ? in_array(strtolower($entry), self::ALLOWED_NAMES, true)
-            : in_array($extension, self::ASSET_EXTENSIONS, true);
+            : in_array($extension, self::ASSET_EXTENSIONS, true) || in_array($extension, self::DOWNLOAD_EXTENSIONS, true);
     }
 
     private static function isDocument(string $entry): bool
