@@ -75,6 +75,39 @@ class WorkloadDecisionTest extends TestCase
         $this->assertSame([], $decision->services);
     }
 
+    public function test_a_compose_label_marks_a_service_a_worker_in_its_map_or_list_form(): void
+    {
+        $compose = self::compose();
+        $compose['services']['queue']['labels'] = ['panelalpha.workload' => 'worker', 'traefik.enable' => 'false'];
+        $compose['services']['redis']['labels'] = ['com.example.tier=cache', 'panelalpha.workload=worker'];
+
+        $decision = WorkloadDecision::resolve(null, null, $compose);
+
+        $this->assertSame(Workload::WEB, $decision->workload);
+        $this->assertSame(['queue', 'redis'], $decision->services);
+    }
+
+    public function test_the_app_config_wins_over_a_label_on_the_same_service(): void
+    {
+        $compose = self::compose();
+        $compose['services']['queue']['labels'] = ['panelalpha.workload' => 'worker'];
+        $compose['services']['redis']['labels'] = ['panelalpha.workload' => 'worker'];
+
+        $decision = WorkloadDecision::resolve(null, self::declared("services:\n  queue:\n    workload: web\n"), $compose);
+
+        $this->assertSame(['redis'], $decision->services);
+    }
+
+    public function test_a_compose_project_whose_every_long_running_service_is_labelled_is_a_worker(): void
+    {
+        $compose = self::compose();
+        foreach (['web', 'queue', 'redis'] as $name) {
+            $compose['services'][$name]['labels'] = ['panelalpha.workload=worker'];
+        }
+
+        $this->assertTrue(WorkloadDecision::resolve(null, null, $compose)->isWorker());
+    }
+
     private static function declared(string $yaml): ?AppWorkload
     {
         return AppConfig::fromYaml($yaml)?->workload();

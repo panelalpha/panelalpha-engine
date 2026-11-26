@@ -31,7 +31,23 @@ final class WorkloadDecision
 
         return $compose === null
             ? self::ofGenerated($asked, $marked)
-            : self::ofCompose($asked, $marked, $compose);
+            : self::ofCompose($asked, self::withLabelled($marked, $declared->services ?? [], $compose), $compose);
+    }
+
+    /**
+     * $marked and the services a compose label marks a worker that the app config says nothing of: it wins where both do.
+     *
+     * @param  list<string>  $marked
+     * @param  array<string, string>  $declared  the app config's services, each with its workload
+     * @param  array<string, mixed>  $compose
+     * @return list<string>
+     */
+    private static function withLabelled(array $marked, array $declared, array $compose): array
+    {
+        $labelled = array_diff_key(WorkloadLabel::services($compose), $declared);
+        $workers = array_keys(array_filter($labelled, static fn (string $workload): bool => $workload === Workload::WORKER));
+
+        return array_values(array_unique([...$marked, ...array_map('strval', $workers)]));
     }
 
     public function isWorker(): bool

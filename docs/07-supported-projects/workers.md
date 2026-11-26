@@ -58,6 +58,17 @@ services:
     workload: worker
 ```
 
+Or mark it in the compose file itself, with a label on the service, in either form compose takes:
+
+```yaml
+services:
+  queue:
+    labels:
+      panelalpha.workload: worker   # or, as a list: - panelalpha.workload=worker
+```
+
+Where `panelalpha.yaml` names the same service, it wins over the label.
+
 Only `web` is routed and checked over HTTP. `queue` publishes no port, is restarted when it exits and is judged by its process; one that does not stay up makes the deploy finish with warnings, as a failing check does. A compose project whose every long-running service is marked a worker is a worker project.
 
 ## One-shot jobs are not workers
