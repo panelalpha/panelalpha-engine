@@ -1005,6 +1005,30 @@ NPMUSAGE;
     }
 
     /**
+     * A host compile's output when a cgo-only dependency is missing a C
+     * compiler: cmd/go names it on a line of its own, with no `imports` in
+     * front, and no CAUSE pattern knew that line -- so the region stayed on
+     * the whole tail and the deploy reported a raw go error (ongrid, engine
+     * 2.3.0, Monitoring problem group 542df6bd91ce567c).
+     */
+    public function test_a_go_dependency_excluded_by_a_build_constraint_leads(): void
+    {
+        $output = "Fetching base image golang:1.25-alpine\n"
+            . "Pulled base image golang:1.25-alpine\n"
+            . "Compiling application on host\n"
+            . "Host build network: panelalpha-build (internet only)\n"
+            . "Host build image: golang:1.25-alpine\n"
+            . "ERROR: Unable to open log: Permission denied\n"
+            . 'github.com/yalue/onnxruntime_go: build constraints exclude all Go files in '
+            . '/var/cache/pa-js/go/mod/github.com/yalue/onnxruntime_go@v1.7.0';
+
+        $region = FailureOutput::select($output);
+
+        $this->assertStringStartsWith('github.com/yalue/onnxruntime_go: build constraints', $region);
+        $this->assertSame('go-cgo-required', DeployFailureExplainer::match($region)['rule'] ?? null);
+    }
+
+    /**
      * flexisip (CentOS 7 base) and publify (selma's bindgen): the cause is in
      * the failed step's own output above `#N ERROR:`, which is where the
      * region used to start, so both read "A build step failed".

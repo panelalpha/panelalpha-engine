@@ -1591,8 +1591,13 @@ class DeployFailureExplainer
                         .'and that step is not part of the automatic recipe. It needs a PanelAlpha page to describe its build.',
             ],
 
+            // cmd/go names the excluded package on a line of its own, with no `package ` or
+            // `imports ` in front (`github.com/yalue/onnxruntime_go: build constraints exclude
+            // all Go files in …`, measured on go 1.22 and 1.25), and older chains prefix it with
+            // `imports `. Both are a dependency, because the package being built says `package X:`
+            // and the rule below keeps it.
             'go-cgo-required' => [
-                '/imports ([\w.\/@-]+): build constraints exclude all Go files/',
+                '/^(?:[ \t]*imports[ \t]+)?([\w.\/@-]+): build constraints exclude all Go files/m',
                 static fn (array $m): string => "The Go package `{$m[1]}` wraps C code, so it compiles only with cgo, "
                         .'and this build ran without a C compiler. The engine builds on its Debian Go image with cgo on '
                         .'when it recognises C code in the project or a known dependency; it did not here, so add a '

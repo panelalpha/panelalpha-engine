@@ -84,6 +84,9 @@ final class FailureOutput
         '/^\[ERROR\]\s+(?:BUILD FAILURE|Failed to read|Non-resolvable|Internal error)/',
         '/^[\w.\/@-]+\.go:\d+:\d+:/',
         '/^package [\w.\/-]+: build constraints exclude all Go files/',
+        // ...and a dependency it names on a line of its own, with no `package` in front
+        // (`github.com/yalue/onnxruntime_go: build constraints exclude all Go files in …`).
+        '/^[\w.\/@-]+: build constraints exclude all Go files/',
         '/^\s+imports [\w.\/-]+\S*: (?:build constraints|no required module|cannot find)/',
         '/^no Go files in \//',
         '/^go: go\.mod requires go >= /',
