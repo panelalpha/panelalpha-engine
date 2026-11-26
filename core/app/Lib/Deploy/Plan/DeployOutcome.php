@@ -75,13 +75,14 @@ final class DeployOutcome
     }
 
     /**
-     * Run as the previous version, started again with its workload when this deploy's new version did not come up.
+     * Run as the previous version, started again with its workload, on its port, when this deploy's new version did
+     * not come up.
      *
      * @param  list<string>  $workerServices
      */
-    public function ranAs(string $workload, array $workerServices): void
+    public function ranAs(string $workload, array $workerServices, ?int $port): void
     {
-        $this->correct(static fn (DeploySpec $actual): DeploySpec => $actual->runAs($workload, $workerServices));
+        $this->correct(static fn (DeploySpec $actual): DeploySpec => $actual->runAs($workload, $workerServices)->withPort($port));
     }
 
     /**

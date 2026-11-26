@@ -120,7 +120,7 @@ final class DeploySpec
         return $this->with(['packageManager' => $manager]);
     }
 
-    public function withPort(int $port): self
+    public function withPort(?int $port): self
     {
         return $this->with(['port' => $port]);
     }

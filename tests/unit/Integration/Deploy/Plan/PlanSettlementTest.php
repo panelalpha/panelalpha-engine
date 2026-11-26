@@ -228,7 +228,7 @@ class PlanSettlementTest extends TestCase
     {
         $outcome = DeployOutcome::of($this->logger);
         $outcome?->prepared($this->nodeWorkerDecision(), $this->root.'/project', null, WorkloadDecision::resolve('worker', null, null));
-        $outcome?->ranAs('web', []);
+        $outcome?->ranAs('web', [], 3000);
 
         $this->finish(DeployLogger::STATUS_FAILED, 'The worker did not stay running');
 
@@ -236,6 +236,7 @@ class PlanSettlementTest extends TestCase
         $this->assertSame($workload, $this->latest()['plan']['corrections']);
         $this->assertSame($workload, $this->deployReport()['plan_corrections']);
         $this->assertContains('Plan said run as a worker, the previous version runs again as a web project', $this->lines());
+        $this->assertSame([null, 3000], [$this->latest()['plan']['planned']['port'], $this->latest()['plan']['actual']['port']]);
         $this->assertSame([], $this->signals());
     }
 
@@ -243,7 +244,7 @@ class PlanSettlementTest extends TestCase
     {
         $outcome = DeployOutcome::of($this->logger);
         $outcome?->prepared($this->nodeWorkerDecision(), $this->root.'/project', null, WorkloadDecision::resolve('web', null, null));
-        $outcome?->ranAs('worker', ['app']);
+        $outcome?->ranAs('worker', ['app'], null);
 
         $this->finish(DeployLogger::STATUS_FAILED, 'The new version, run as a web project, is not serving');
 

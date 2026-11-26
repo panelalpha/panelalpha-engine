@@ -338,8 +338,9 @@ final class AppLauncher
 
             return null;
         }
+        $previousPort = RoutingSnapshot::servedPort($this->project->username());
         (new RoutingSnapshot($this->project))->routeBack();
-        $this->runAgainAs($previousWorkload);
+        $this->runAgainAs($previousWorkload, $previousWorkload === Workload::WORKER ? null : $previousPort);
         $this->project->appHealth()->observe();
         $serving = $previousWorkload === Workload::WORKER
             ? 'The previous version was started again and stays running'
@@ -354,8 +355,8 @@ final class AppLauncher
         ];
     }
 
-    /** The project keeps the workload its previous version runs as: a switch that failed is not half made. */
-    private function runAgainAs(string $workload): void
+    /** The project keeps the workload its previous version runs as, on $port: a switch that failed is not half made. */
+    private function runAgainAs(string $workload, ?int $port): void
     {
         $user = $this->project->userModel();
         $logger = $this->project->shell()->logger();
@@ -368,7 +369,7 @@ final class AppLauncher
         if ($workload === Workload::WORKER) {
             $this->project->workerRoutes()->withdraw($user, $logger);
         }
-        DeployOutcome::of($logger)?->ranAs($workload, Workload::workerServices($user));
+        DeployOutcome::of($logger)?->ranAs($workload, Workload::workerServices($user), $port);
     }
 
     /** A web project's worker services are given the settle window too, so the health check after it judges them up. */

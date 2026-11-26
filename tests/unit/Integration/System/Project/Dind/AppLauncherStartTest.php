@@ -436,6 +436,7 @@ class AppLauncherStartTest extends TestCase
         $this->assertContains('[warn] The project stays a web project: its workload is web again', $this->lines());
         $this->assertStringContainsString('The previous version was started again and answers.', $result['stderr']);
         $this->assertSame([['kind' => 'workload', 'planned' => 'worker', 'actual' => 'web']], $this->planCorrections());
+        $this->assertSame(3000, DeployOutcome::of($this->logger)?->read()['actual']->port, 'the website runs again on its own port');
     }
 
     public function test_a_switch_to_worker_gives_up_the_domain_only_once_the_worker_stays_up(): void
