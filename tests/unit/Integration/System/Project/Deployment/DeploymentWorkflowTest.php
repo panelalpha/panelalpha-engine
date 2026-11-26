@@ -193,6 +193,24 @@ class DeploymentWorkflowTest extends TestCase
         }
     }
 
+    /** A worker that did not stay up is reported by what Docker saw first, then by what it printed. */
+    public function test_a_worker_that_did_not_stay_running_leads_with_what_docker_reports(): void
+    {
+        $model = $this->dindModel(['deploy_strategy' => 'node', Workload::DETAIL => Workload::WORKER, Workload::DETAIL_SERVICES => ['app']]);
+        $domain = new DomainModel();
+        $domain->domain = 'alice.example.test';
+        $mechanics = new RecordingDeployMechanics($model, $domain);
+        $mechanics->startResult = ['exit_code' => 1, 'stdout' => '', 'stderr' => "The worker did not stay running: Docker reports app (exited with code 1, restarted 2 times).\nWhat it printed last:\nError: Cannot find module './config'\n    at Function._resolveFilename (node:internal/modules/cjs/loader:1430:15)"];
+
+        try {
+            (new DeploymentWorkflow(new StubDindProject($model), $mechanics))->run();
+            $this->fail('Expected ProblemException');
+        } catch (ProblemException $e) {
+            $this->assertStringStartsWith(DeploymentWorkflow::START_FAILED.'The worker did not stay running: Docker reports app (exited with code 1, restarted 2 times).', $e->getMessage());
+            $this->assertStringContainsString("Cannot find module './config'", $e->getMessage());
+        }
+    }
+
     public function test_run_stops_after_prepare_when_dind_waits_for_files(): void
     {
         $model = $this->dindModel();

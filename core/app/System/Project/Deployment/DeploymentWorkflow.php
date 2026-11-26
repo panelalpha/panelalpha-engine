@@ -20,6 +20,7 @@ use App\System\Project\Dind\AppLauncher;
 use App\System\Project\Dind as DindRuntime;
 use App\System\Project\Dind\Generation\ZeroDowntimeRedeploy;
 use App\System\Project\Dind\HostBuildFailedException;
+use App\System\Project\Dind\WorkerSettle;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -640,6 +641,17 @@ final class DeploymentWorkflow
      * the whole output of a compose up is mostly pull progress.
      */
     private function failureSentence(string $output): string
+    {
+        $verdict = WorkerSettle::verdictIn($output);
+        if ($verdict === null) {
+            return $this->outputSentence($output);
+        }
+
+        return $verdict."\n".$this->outputSentence(str_replace($verdict, '', $output));
+    }
+
+    /** What the output says went wrong: the explainer's sentence, else the failing region. */
+    private function outputSentence(string $output): string
     {
         $region = trim(FailureOutput::select($output));
         if ($region === '' && ! $this->explainNoiseOnlyOutput) {

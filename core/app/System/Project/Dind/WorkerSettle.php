@@ -13,6 +13,8 @@ use Illuminate\Support\Sleep;
  */
 class WorkerSettle
 {
+    public const NOT_RUNNING = 'The worker did not stay running: ';
+
     private const POLL_SECONDS = 2;
 
     public function __construct(private readonly WorkerProcesses $processes) {}
@@ -52,7 +54,7 @@ class WorkerSettle
     /** @param  list<array<string, mixed>>  $rows */
     private function withOutput(string $failure, array $rows, ?DeployLogger $logger): string
     {
-        $logger?->warn("The worker did not stay running: {$failure}");
+        $logger?->warn(self::NOT_RUNNING.$failure);
         $printed = [];
         foreach ($this->processes->lastLines($rows) as $container => $lines) {
             foreach ($lines as $line) {
@@ -60,13 +62,19 @@ class WorkerSettle
             }
         }
         if ($printed === []) {
-            return "The worker did not stay running: {$failure}";
+            return self::NOT_RUNNING.$failure;
         }
         $logger?->info('What the worker printed last:');
         foreach ($printed as $line) {
             $logger?->info($line);
         }
 
-        return "The worker did not stay running: {$failure}\nWhat it printed last:\n".implode("\n", $printed);
+        return self::NOT_RUNNING.$failure."\nWhat it printed last:\n".implode("\n", $printed);
+    }
+
+    /** The line of a deploy's output that says why its worker did not stay running; null when there is none. */
+    public static function verdictIn(string $output): ?string
+    {
+        return preg_match('/^'.preg_quote(self::NOT_RUNNING, '/').'.*$/m', $output, $match) === 1 ? $match[0] : null;
     }
 }

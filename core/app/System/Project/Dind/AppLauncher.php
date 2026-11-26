@@ -273,7 +273,7 @@ final class AppLauncher
         $logger?->warn('Starting the previous version of the worker again');
         $again = $previous->start();
         if ($again !== null) {
-            $logger?->warn("The previous version did not stay running either: {$again}");
+            $logger?->warn("The previous version did not stay running either. {$again}");
 
             return null;
         }
