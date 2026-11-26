@@ -86,6 +86,38 @@ class NitroServeTest extends TestCase
         $this->assertSame('.output', $this->resolve(self::NUXT)->root);
     }
 
+    public function test_a_recorded_node_preset_runs_the_server_its_preview_names(): void
+    {
+        $this->built('.output/nitro.json', json_encode(['preset' => 'node-server', 'commands' => ['preview' => 'node server/index.mjs']]));
+        $this->built('.output/server/index.mjs');
+        $this->built('.output/public/index.html');
+
+        $plan = $this->resolve(self::NUXT);
+
+        $this->assertSame(['node', '.output'], [$plan->runtime, $plan->root]);
+        $this->assertSame('the build recorded the node-server preset in .output/nitro.json, whose server is .output/server/index.mjs', $plan->reason);
+    }
+
+    public function test_a_recorded_static_preset_is_served_as_its_public_files(): void
+    {
+        $this->built('.output/nitro.json', json_encode(['preset' => 'static', 'commands' => ['preview' => 'npx serve public']]));
+        $this->built('.output/public/index.html');
+        $this->built('.output/public/200.html');
+
+        $plan = $this->resolve(self::NUXT);
+
+        $this->assertSame(['nginx', '.output/public', ServePlan::SITE_SPA], [$plan->runtime, $plan->root, $plan->site]);
+        $this->assertSame('the build recorded the static preset in .output/nitro.json', $plan->reason);
+    }
+
+    public function test_a_preview_that_leaves_the_output_is_not_believed(): void
+    {
+        $this->built('.output/nitro.json', json_encode(['preset' => 'node-server', 'commands' => ['preview' => 'node ../../etc/x.mjs']]));
+        $this->built('.output/server/index.mjs');
+
+        $this->assertSame('the build wrote .output/server/index.mjs, a Nitro server', $this->resolve(self::NUXT)->reason);
+    }
+
     public function test_it_removes_nitros_output_folders_before_the_build(): void
     {
         $this->assertSame(['.output' => [], 'dist' => []], (new NitroServe)->outputFolders(self::NUXT, $this->dir));

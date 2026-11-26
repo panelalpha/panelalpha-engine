@@ -16,6 +16,9 @@ final class BuildOutput
     /** Pages a site serves for every route or for none: its own front page and its fallbacks. */
     private const NOT_ROUTES = ['index.html', '200.html', '404.html'];
 
+    /** A path in a build record: plain names, nothing a shell or a mount would read otherwise. */
+    private const RECORDED_PATH = '~\A[A-Za-z0-9_@.+/-]*\z~';
+
     /**
      * @param  array<string, mixed>  $decision  the decision the build ran from
      * @param  ?\Closure(): list<string>  $nitroOutputs  the `.output` folders below the root holding a Nitro server
@@ -41,6 +44,39 @@ final class BuildOutput
         $relative = ltrim($relative, '/');
 
         return $this->before->changedSince($relative, $this->path($relative));
+    }
+
+    /**
+     * The JSON object a framework recorded its build in at $relative, when this build wrote it; null otherwise.
+     *
+     * @return ?array<string, mixed>
+     */
+    public function record(string $relative): ?array
+    {
+        if (! $this->wrote($relative)) {
+            return null;
+        }
+        $record = json_decode((string) AccountHomeRead::contents($this->path($relative)), true);
+
+        return is_array($record) && ! array_is_list($record) ? $record : null;
+    }
+
+    /** $path, a path a build record names, as a folder relative to the application's directory; null outside it. */
+    public static function recordedFolder(mixed $path, string $root = ''): ?string
+    {
+        if (! is_string($path) || preg_match(self::RECORDED_PATH, $path) !== 1) {
+            return null;
+        }
+        $root = rtrim($root, '/');
+        if ($root !== '') {
+            if ($path !== $root && ! str_starts_with($path, $root.'/')) {
+                return null;
+            }
+            $path = substr($path, strlen($root));
+        }
+        $path = trim($path, '/');
+
+        return in_array('..', explode('/', $path), true) ? null : $path;
     }
 
     /** Whether a regular file is at $relative, whoever wrote it. */

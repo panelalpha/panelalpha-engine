@@ -10,7 +10,9 @@ use App\Lib\Deploy\Platform\ProjectContext;
 
 /**
  * `next build` writes an export's pages to `out/` (or its `distDir`) with `output: "export"`, a standalone server with
- * `output: "standalone"`, and `.next/BUILD_ID` for `next start` otherwise, in the workspace the app sits in.
+ * `output: "standalone"`, and `.next/BUILD_ID` for `next start` otherwise, in the workspace the app sits in, and records
+ * which in `.next/required-server-files.json` (`config.output`, `appDir`, `relativeAppDir`) and an export's folder in
+ * `.next/export-detail.json` (`outDirectory`), as Next.js 16.4 writes them.
  */
 final class NextjsServe extends FrameworkServe
 {
@@ -23,6 +25,16 @@ final class NextjsServe extends FrameworkServe
     private const BUILD_ID = '.next/BUILD_ID';
 
     private const STANDALONE_DIR = '.next/standalone';
+
+    /** `next build` records its config, the app's folder and that folder below the tracing root here, whatever it built. */
+    private const SERVER_RECORD = '.next/required-server-files.json';
+
+    /** …and an export's absolute folder here. */
+    private const EXPORT_RECORD = '.next/export-detail.json';
+
+    private const OUTPUT_EXPORT = 'export';
+
+    private const OUTPUT_STANDALONE = 'standalone';
 
     public function predictsStatic(ProjectContext $context, array $decision): bool
     {
@@ -49,20 +61,86 @@ final class NextjsServe extends FrameworkServe
         return $folders;
     }
 
+    /** The build's own records first, `required-server-files.json` and `export-detail.json`; then the files it wrote. */
     protected function fromWhatWasBuilt(BuildOutput $build): ?ServePlan
     {
         $workspace = $build->workspace();
-        $export = self::firstWrittenSite($build, ...self::exportCandidates($build, $workspace));
-        if ($export !== null) {
-            return ServePlan::staticSite(
-                $build->inCheckout($export),
-                "the build wrote {$export}/index.html, a static export",
-                ServePlan::SITE_NEXT_EXPORT,
-                self::basePath($build->appDir().'/'.$workspace)
-            );
+
+        return $this->recorded($build, $workspace)
+            ?? $this->exported($build, $workspace)
+            ?? $this->standalone($build, $workspace)
+            ?? $this->server($build, $workspace);
+    }
+
+    /**
+     * What `next build` recorded: the export's folder, a standalone server below the tracing root at its `relativeAppDir`,
+     * or a server for `next start`. Null when it recorded nothing, or something its files do not bear out.
+     */
+    private function recorded(BuildOutput $build, string $workspace): ?ServePlan
+    {
+        $files = $build->record(BuildOutput::under($workspace, self::SERVER_RECORD));
+        if ($files === null) {
+            return null;
+        }
+        $config = is_array($files['config'] ?? null) ? $files['config'] : [];
+        $output = $config['output'] ?? null;
+        if ($output === self::OUTPUT_EXPORT) {
+            return $this->recordedExport($build, $workspace, $files);
+        }
+        if ($output === self::OUTPUT_STANDALONE) {
+            return $this->recordedStandalone($build, $workspace, $files);
         }
 
-        return $this->standalone($build, $workspace) ?? $this->server($build, $workspace);
+        return $output === null ? $this->server($build, $workspace, 'the build recorded a server for next start in '.self::SERVER_RECORD) : null;
+    }
+
+    /** @param  array<string, mixed>  $files  required-server-files.json, whose `appDir` the export's absolute folder is below */
+    private function recordedExport(BuildOutput $build, string $workspace, array $files): ?ServePlan
+    {
+        $detail = $build->record(BuildOutput::under($workspace, self::EXPORT_RECORD));
+        $appDir = is_string($files['appDir'] ?? null) ? $files['appDir'] : null;
+        $out = ($detail['success'] ?? null) === true && $appDir !== null
+            ? BuildOutput::recordedFolder($detail['outDirectory'] ?? null, $appDir)
+            : null;
+        if ($out === null || $out === '') {
+            return null;
+        }
+        $export = BuildOutput::under($workspace, $out);
+
+        return $build->wrote($export.'/index.html')
+            ? $this->exportPlan($build, $workspace, $export, 'the build recorded its export to '.$export.'/ in '.self::EXPORT_RECORD)
+            : null;
+    }
+
+    /** @param  array<string, mixed>  $files */
+    private function recordedStandalone(BuildOutput $build, string $workspace, array $files): ?ServePlan
+    {
+        $relative = BuildOutput::recordedFolder($files['relativeAppDir'] ?? null);
+        if ($relative === null) {
+            return null;
+        }
+        $serverDir = BuildOutput::under(BuildOutput::under($workspace, self::STANDALONE_DIR), $relative);
+
+        return $build->wrote($serverDir.'/server.js')
+            ? $this->standalonePlan($build, $workspace, $serverDir, 'the build recorded a standalone server, '.$serverDir.'/server.js, in '.self::SERVER_RECORD)
+            : null;
+    }
+
+    private function exported(BuildOutput $build, string $workspace): ?ServePlan
+    {
+        $export = self::firstWrittenSite($build, ...self::exportCandidates($build, $workspace));
+
+        return $export === null ? null : $this->exportPlan($build, $workspace, $export, "the build wrote {$export}/index.html, a static export");
+    }
+
+    private function exportPlan(BuildOutput $build, string $workspace, string $export, string $reason): ServePlan
+    {
+        return ServePlan::staticSite(
+            $build->inCheckout($export),
+            $reason,
+            ServePlan::SITE_NEXT_EXPORT,
+            self::basePath($build->appDir().'/'.$workspace)
+        );
     }
 
     /**
@@ -87,23 +165,28 @@ final class NextjsServe extends FrameworkServe
         $root = BuildOutput::under($workspace, self::STANDALONE_DIR);
         foreach (array_unique([$root, BuildOutput::under($root, $workspace)]) as $serverDir) {
             if ($build->wrote($serverDir.'/server.js')) {
-                return ServePlan::node(
-                    $build->inCheckout(BuildOutput::under($workspace, self::BUILD_DIR)),
-                    self::standaloneStart($workspace, $serverDir),
-                    "the build wrote {$serverDir}/server.js, a standalone Next.js server"
-                );
+                return $this->standalonePlan($build, $workspace, $serverDir, "the build wrote {$serverDir}/server.js, a standalone Next.js server");
             }
         }
 
         return null;
     }
 
-    private function server(BuildOutput $build, string $workspace): ?ServePlan
+    private function standalonePlan(BuildOutput $build, string $workspace, string $serverDir, string $reason): ServePlan
+    {
+        return ServePlan::node(
+            $build->inCheckout(BuildOutput::under($workspace, self::BUILD_DIR)),
+            self::standaloneStart($workspace, $serverDir),
+            $reason
+        );
+    }
+
+    private function server(BuildOutput $build, string $workspace, ?string $reason = null): ?ServePlan
     {
         $buildId = BuildOutput::under($workspace, self::BUILD_ID);
 
         return $build->wrote($buildId)
-            ? ServePlan::node($build->inCheckout(BuildOutput::under($workspace, self::BUILD_DIR)), null, "the build wrote {$buildId}, a Next.js server build")
+            ? ServePlan::node($build->inCheckout(BuildOutput::under($workspace, self::BUILD_DIR)), null, $reason ?? "the build wrote {$buildId}, a Next.js server build")
             : null;
     }
 

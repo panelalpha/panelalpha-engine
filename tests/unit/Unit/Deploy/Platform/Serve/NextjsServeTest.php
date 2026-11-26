@@ -106,6 +106,63 @@ class NextjsServeTest extends TestCase
         $this->resolve(self::EXPORT);
     }
 
+    /** relativeAppDir places server.js in the traced tree where no workspace in the decision says so. */
+    public function test_a_recorded_standalone_server_is_run_where_the_record_places_it(): void
+    {
+        $this->built('.next/BUILD_ID');
+        $this->built('.next/required-server-files.json', json_encode(['version' => 1, 'config' => ['output' => 'standalone'], 'appDir' => '/app/apps/web', 'relativeAppDir' => 'apps/web']));
+        $this->built('.next/standalone/apps/web/server.js');
+
+        $plan = $this->resolve(self::SERVER);
+
+        $this->assertStringEndsWith('exec node .next/standalone/apps/web/server.js', (string) $plan->startCommand);
+        $this->assertSame('the build recorded a standalone server, .next/standalone/apps/web/server.js, in .next/required-server-files.json', $plan->reason);
+    }
+
+    /** A distDir the config computes cannot be read from it; the export names its folder itself. */
+    public function test_a_recorded_export_is_served_from_the_folder_it_names(): void
+    {
+        $this->put('next.config.js', "module.exports = { output: 'export', distDir: process.env.DIST };\n");
+        $this->built('.next/BUILD_ID');
+        $this->built('.next/required-server-files.json', json_encode(['config' => ['output' => 'export'], 'appDir' => '/app', 'relativeAppDir' => '']));
+        $this->built('.next/export-detail.json', json_encode(['version' => 1, 'outDirectory' => '/app/site', 'success' => true]));
+        $this->built('site/index.html');
+
+        $plan = $this->resolve(self::SERVER);
+
+        $this->assertSame(['nginx', 'site', ServePlan::SITE_NEXT_EXPORT], [$plan->runtime, $plan->root, $plan->site]);
+        $this->assertSame('the build recorded its export to site/ in .next/export-detail.json', $plan->reason);
+    }
+
+    public function test_a_recorded_export_outside_the_app_or_without_its_pages_is_not_believed(): void
+    {
+        $this->built('.next/BUILD_ID');
+        $this->built('.next/required-server-files.json', json_encode(['config' => ['output' => 'export'], 'appDir' => '/app']));
+        $this->built('.next/export-detail.json', json_encode(['outDirectory' => '/etc', 'success' => true]));
+        $this->built('out/index.html');
+
+        $this->assertSame('the build wrote out/index.html, a static export', $this->resolve(self::SERVER)->reason);
+    }
+
+    public function test_a_record_from_an_earlier_build_is_not_this_builds(): void
+    {
+        $this->put('.next/required-server-files.json', json_encode(['config' => ['output' => 'standalone'], 'relativeAppDir' => 'apps/web']));
+        $this->built('.next/BUILD_ID');
+
+        $this->assertSame('the build wrote .next/BUILD_ID, a Next.js server build', $this->resolve(self::SERVER)->reason);
+    }
+
+    public function test_a_recorded_server_build_runs_next_start(): void
+    {
+        $this->built('.next/BUILD_ID');
+        $this->built('.next/required-server-files.json', json_encode(['config' => ['output' => null], 'appDir' => '/app', 'relativeAppDir' => '']));
+
+        $plan = $this->resolve(self::SERVER);
+
+        $this->assertSame(['node', '.next', null], [$plan->runtime, $plan->root, $plan->startCommand]);
+        $this->assertSame('the build recorded a server for next start in .next/required-server-files.json', $plan->reason);
+    }
+
     public function test_the_build_folder_goes_before_the_build_but_its_cache(): void
     {
         $this->put('next.config.js', "module.exports = { output: 'export', distDir: 'site' };\n");

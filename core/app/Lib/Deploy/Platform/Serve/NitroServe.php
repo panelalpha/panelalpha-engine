@@ -8,7 +8,8 @@ use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
 
 /**
  * Nitro (Nuxt, TanStack Start) writes its server to `.output/server` and its public files to `.output/public`;
- * `nuxt generate` writes only the latter. A workspace app's `.output` sits beside its Vite root and is served there.
+ * `nuxt generate` writes only the latter, and `.output/nitro.json` records which preset built it. A workspace app's
+ * `.output` sits beside its Vite root and is served there.
  */
 final class NitroServe extends FrameworkServe
 {
@@ -20,6 +21,13 @@ final class NitroServe extends FrameworkServe
     private const PUBLIC_DIR = '.output/public';
 
     private const GENERATE = '/\b(?:nuxt|nuxi)\s+generate\b/';
+
+    /** What Nitro built, as Nuxt 4.7 with nitropack 2.14 writes it: `preset`, and `commands.preview` relative to `.output`. */
+    private const RECORD = '.output/nitro.json';
+
+    private const STATIC_PRESET = 'static';
+
+    private const NODE_PREVIEW = '~\Anode\s+(?:\./)?(server/[\w./-]+\.m?js)\z~';
 
     public function predictsStatic(ProjectContext $context, array $decision): bool
     {
@@ -45,7 +53,52 @@ final class NitroServe extends FrameworkServe
         return [self::OUTPUT => [], self::LEGACY_OUTPUT => []];
     }
 
+    /** The build's own `.output/nitro.json` first, then the files it wrote. */
     protected function fromWhatWasBuilt(BuildOutput $build): ?ServePlan
+    {
+        return $this->recorded($build) ?? $this->written($build);
+    }
+
+    /**
+     * The preset Nitro recorded: `static` wrote only the public files; a Node preset's `preview` runs the server it
+     * wrote. Null when nothing is recorded or the files do not bear it out.
+     */
+    private function recorded(BuildOutput $build): ?ServePlan
+    {
+        $record = $build->record(self::RECORD);
+        $preset = is_string($record['preset'] ?? null) ? $record['preset'] : null;
+        if ($preset === null) {
+            return null;
+        }
+        if ($preset === self::STATIC_PRESET) {
+            return $build->wrote(self::PUBLIC_DIR.'/index.html')
+                ? self::prerenderedSite($build, self::PUBLIC_DIR, 'the build recorded the static preset in '.self::RECORD)
+                : null;
+        }
+        $entry = self::previewedEntry($record);
+
+        return $entry !== null && $build->wrote($entry)
+            ? ServePlan::node($build->inCheckout(self::OUTPUT), null, "the build recorded the {$preset} preset in ".self::RECORD.", whose server is {$entry}")
+            : null;
+    }
+
+    /**
+     * The server `commands.preview` runs, `node server/index.mjs`, below `.output`.
+     *
+     * @param  array<string, mixed>  $record
+     */
+    private static function previewedEntry(array $record): ?string
+    {
+        $preview = is_array($record['commands'] ?? null) ? ($record['commands']['preview'] ?? null) : null;
+        if (! is_string($preview) || preg_match(self::NODE_PREVIEW, trim($preview), $matches) !== 1) {
+            return null;
+        }
+        $entry = BuildOutput::recordedFolder($matches[1]);
+
+        return $entry === null || $entry === '' ? null : self::OUTPUT.'/'.$entry;
+    }
+
+    private function written(BuildOutput $build): ?ServePlan
     {
         foreach (StandaloneNodeServe::ENTRIES as $entry) {
             if ($build->wrote($entry)) {

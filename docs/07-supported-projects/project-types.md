@@ -97,6 +97,8 @@ Next.js, SvelteKit, Astro, Nuxt, React Router and Remix build either a static si
 | Nuxt, TanStack Start | only `.output/public/index.html` | `.output/server/index.mjs` |
 | React Router, Remix | only `build/client/index.html` | `build/server/index.js` |
 
+Where the framework records what it built, that record is read first: Next.js's `.next/required-server-files.json` (export, standalone or `next start`, and where a standalone `server.js` sits in a monorepo) with `.next/export-detail.json` (the export's folder), and Nitro's `.output/nitro.json` (the `static` preset, or the server its `preview` command runs). A record counts only when this build wrote it and the files it names are there. SvelteKit and Astro write no such record, so their files decide.
+
 Before the build, the engine gives the project's files back to its account, since a running app may have written into them as root, and removes the folders in the table the last build wrote, keeping `.next/cache`. A static site's own output folder (`dist`, `build`, `_site`, `site`, `public` for Hugo and Gatsby) goes the same way, with Gatsby's `.cache`. What is served is what this build wrote, never a page left from an earlier one.
 
 The deploy log says which, and why:
