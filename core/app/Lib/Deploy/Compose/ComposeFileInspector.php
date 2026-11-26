@@ -18,9 +18,14 @@ class ComposeFileInspector
     /**
      * Host-user mapping vars, passed from the laptop and empty in hosting, where `groupadd -g` exits 3.
      * `UID`/`GID` are matched case-insensitively for a hand-written `ARG uid` / `useradd -u $uid`.
+     *
+     * The two families at the end carry the same pair around a word the list never spelled: CircuitVerse's
+     * `NON_ROOT_USER_ID`/`NON_ROOT_GROUP_ID`, `APP_USER_ID`, and `APP_UID`/`LOCAL_GID`/`DOCKER_UID`. A project
+     * naming its own uid is not a reason to build a file nothing outside its workstation fills in.
      */
     private const HOST_UID_VARS = 'WWWGROUP|WWWUSER|PUID|PGID|USER_ID|GROUP_ID|USERID|GROUPID|USER_UID|USER_GID'
-        .'|HOST_UID|HOST_GID|HOSTUID|HOSTGID|UID|GID';
+        .'|HOST_UID|HOST_GID|HOSTUID|HOSTGID|UID|GID'
+        .'|\w*(?:USER|GROUP)_(?:ID|UID)|\w*_(?:UID|GID)';
 
     /** @var list<string> */
     private const PROJECT_ROOT_SOURCES = ['.', './', '${PWD}', '$PWD'];

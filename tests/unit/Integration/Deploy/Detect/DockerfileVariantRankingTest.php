@@ -31,6 +31,30 @@ class DockerfileVariantRankingTest extends TestCase
     }
 
     /**
+     * CircuitVerse ships a root `Dockerfile` for its dev container (it maps the
+     * developer's ids through `NON_ROOT_USER_ID`) and `Dockerfile.production`
+     * for the image its CI publishes. The dev file was built and stopped on
+     * `RUN test -n "$NON_ROOT_USER_ID"`, which nothing outside its own
+     * docker-compose fills in.
+     */
+    public function test_a_root_dockerfile_that_maps_the_host_uid_loses_to_the_production_variant(): void
+    {
+        $root = $this->dir . '/' . bin2hex(random_bytes(4));
+        mkdir($root, 0o777, true);
+        file_put_contents($root . '/Dockerfile', <<<'DOCKER'
+FROM ruby:4.0.10
+ARG NON_ROOT_USER_ID
+ARG NON_ROOT_GROUP_ID
+RUN test -n "$NON_ROOT_USER_ID"
+RUN groupadd -g ${NON_ROOT_GROUP_ID} app && useradd -u ${NON_ROOT_USER_ID} -g app app
+DOCKER
+        );
+        file_put_contents($root . '/Dockerfile.production', "FROM nginx:alpine\nEXPOSE 8080\n");
+
+        $this->assertSame('Dockerfile.production', DockerfileFinder::find($root, []));
+    }
+
+    /**
      * A fresh tree per call: two repo() calls in one test otherwise share a
      * directory, and the first call's docker/Dockerfile decides the second.
      *

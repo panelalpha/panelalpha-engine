@@ -571,6 +571,42 @@ DOCKER
         $this->assertFalse(ComposeFileInspector::isHostUidMappedDockerfile($defaulted));
     }
 
+    /**
+     * CircuitVerse's root `Dockerfile`: its dev container, which takes the
+     * developer's ids in `NON_ROOT_USER_ID`/`NON_ROOT_GROUP_ID`. `USER_ID` never
+     * covered the prefixed name, so the file looked deployable and the deploy
+     * built it and stopped on its own guard, `RUN test -n "$NON_ROOT_USER_ID"`.
+     */
+    public function test_a_prefixed_user_id_alias_is_recognised_as_a_host_uid_map(): void
+    {
+        $circuitverse = $this->writeFile('Dockerfile.circuitverse', <<<'DOCKER'
+FROM ruby:4.0.10
+ARG NON_ROOT_USER_ID
+ARG NON_ROOT_GROUP_ID
+ARG NON_ROOT_USERNAME
+ARG NON_ROOT_GROUPNAME
+RUN test -n "$NON_ROOT_USER_ID"
+RUN groupadd -g ${NON_ROOT_GROUP_ID} -r ${NON_ROOT_GROUPNAME} \
+    && useradd -u ${NON_ROOT_USER_ID} -r -g ${NON_ROOT_GROUPNAME} ${NON_ROOT_USERNAME}
+DOCKER
+        );
+        $this->assertTrue(ComposeFileInspector::isHostUidMappedDockerfile($circuitverse));
+
+        $defaulted = $this->writeFile('Dockerfile.circuitverse-defaulted', "FROM alpine\nARG NON_ROOT_USER_ID=1000\nRUN groupadd -g 1000 app && useradd -u \$NON_ROOT_USER_ID -g app app\n");
+        $this->assertFalse(ComposeFileInspector::isHostUidMappedDockerfile($defaulted));
+
+        // The same pair with the word in front rather than behind: `APP_UID`, `LOCAL_GID`.
+        $prefixed = $this->writeFile('Dockerfile.local-uid', "FROM alpine\nARG LOCAL_UID\nRUN adduser -u \$LOCAL_UID app\n");
+        $this->assertTrue(ComposeFileInspector::isHostUidMappedDockerfile($prefixed));
+
+        $prefixedDefaulted = $this->writeFile('Dockerfile.local-uid-defaulted', "FROM alpine\nARG LOCAL_UID=1000\nRUN adduser -u \$LOCAL_UID app\n");
+        $this->assertFalse(ComposeFileInspector::isHostUidMappedDockerfile($prefixedDefaulted));
+
+        // A name is not an id: `adduser $APP_USERNAME` maps nothing.
+        $named = $this->writeFile('Dockerfile.named-user', "FROM alpine\nARG APP_USERNAME\nRUN adduser \$APP_USERNAME\n");
+        $this->assertFalse(ComposeFileInspector::isHostUidMappedDockerfile($named));
+    }
+
     /** A numeric default is still a decision, in either case. */
     public function test_a_defaulted_lowercase_uid_is_not_mapped(): void
     {
