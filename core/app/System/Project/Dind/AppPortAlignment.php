@@ -8,8 +8,8 @@ use App\Lib\Deploy\Compose\ComposeYaml;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Detect\DockerfileFinder;
 use App\Lib\Deploy\DetectAppPort;
+use App\Lib\Deploy\Plan\DeployOutcome;
 use App\Lib\Deploy\Port\PublishedPort;
-use App\Lib\Deploy\Telemetry\Telemetry;
 use App\System\Filesystem;
 use App\System\Project\Dind as DindProject;
 use Illuminate\Support\Facades\Log;
@@ -189,11 +189,7 @@ final class AppPortAlignment
         $logger?->info(
             "Application is listening on port {$actual}, not {$mapping->container}; forwarding there instead"
         );
-        Telemetry::signal(
-            $this->project->userModel()->username,
-            'port-realigned',
-            "Recipe expected port {$mapping->container}, application bound {$actual}"
-        );
+        DeployOutcome::of($logger)?->listensOn($actual);
         $parsed['services']['app']['ports'][0] = $mapping->forwardingTo($actual);
         $filesystem->writeFileReplacingPath(
             $composePath,

@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Project\Dind\Strategy;
 
+use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\StepWatchdog;
 use App\Lib\Deploy\DetectProjectStrategy;
 use App\Lib\Deploy\Dind\DindImageStore;
@@ -9,9 +10,11 @@ use App\Lib\Deploy\Engine\BuildMemory;
 use App\Lib\Deploy\Engine\ContainerEngine;
 use App\Lib\Deploy\Engine\EngineAccount;
 use App\Lib\Deploy\Engine\HostBuilder;
+use App\Lib\Deploy\Plan\DeployOutcome;
 use App\Lib\Deploy\Platform\Dockerfile\NginxConfig;
 use App\Lib\Deploy\Platform\Serve\ServePlan;
 use App\Lib\Deploy\Platform\StageScript;
+use App\Lib\Deploy\Telemetry\DeployReport;
 use App\Models\User;
 use App\System;
 use App\System\Filesystem as SystemFilesystem;
@@ -101,6 +104,28 @@ class HostBuildServingTest extends TestCase
         $this->assertStringContainsString("- '3000:3000'", $served);
         $this->assertStringContainsString('/app/'.StageScript::FILENAME, $served);
         $this->assertContains('Running node build/index.js: the build wrote build/index.js, a Node server', $this->loggedLines());
+    }
+
+    public function test_a_sveltekit_build_predicted_static_that_ran_on_node_closes_with_a_serve_mode_correction_in_its_report(): void
+    {
+        $this->source('package.json', '{"name":"app","type":"module","devDependencies":{"@sveltejs/kit":"^2.0.0","@sveltejs/adapter-static":"^3.0.0","svelte":"^5.0.0","vite":"^5.0.0"},"scripts":{"build":"node scripts/build.js"}}');
+        $this->source('package-lock.json', '{}');
+        $this->source('svelte.config.js', "import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter() } };\n");
+        $this->writes = ['build/index.js' => 'import "./handler.js";', 'build/handler.js' => ''];
+        $decision = DetectProjectStrategy::detect($this->dir);
+        DeployOutcome::of($this->logger)?->prepared($decision, $this->dir, null);
+
+        $this->deploy($decision);
+        $this->logger?->finish(DeployLogger::STATUS_SUCCESS);
+
+        $latest = DeployLogger::readLatestFor($this->username) ?? [];
+        $report = DeployReport::build([
+            'id' => 'r1', 'occurred_at' => time(), 'outcome' => DeployReport::OUTCOME_SUCCESS, 'tier' => DeployReport::TIER_LOG,
+            'install_id' => 'install', 'username' => $this->username, 'latest' => $latest, 'details' => [], 'error' => null,
+        ]);
+        $this->assertSame(['kind' => 'serve_mode', 'planned' => 'spa', 'actual' => 'process'], $report['plan_corrections'][0]);
+        $this->assertSame('node build/index.js', $latest['plan']['actual']['start_command']);
+        $this->assertContains('Plan said a single-page app in build/, the build wrote a Node server: running node build/index.js', $this->loggedLines());
     }
 
     /**

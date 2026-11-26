@@ -1,0 +1,240 @@
+<?php
+
+namespace Tests\Integration\Deploy\Plan;
+
+use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\DetectProjectStrategy;
+use App\Lib\Deploy\Plan\DeployOutcome;
+use App\Lib\Deploy\Platform\Serve\ServePlan;
+use App\Lib\Deploy\Telemetry\DeployReport;
+use App\Lib\Deploy\Telemetry\HostFacts;
+use App\Lib\Deploy\Telemetry\Spool;
+use App\Lib\Deploy\Telemetry\Telemetry;
+use App\Models\Setting;
+use App\System\Services\Webserver;
+use ReflectionProperty;
+use Tests\Support\InMemoryDatabase;
+use Tests\Support\RecordingRunner;
+use Tests\TestCase;
+
+/**
+ * A deploy's plan from its first prepare to its close: the outcome the steps record, the log line, the latest.json
+ * block, the report field and one signal per correction of a deploy that serves.
+ */
+class PlanSettlementTest extends TestCase
+{
+    use InMemoryDatabase;
+
+    private const INSTALL_ID = 'ffffffffffffffffffffffffffffffff';
+
+    private string $root = '';
+
+    private string $username = '';
+
+    private ?DeployLogger $logger = null;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->bootInMemoryDatabase();
+        $this->root = sys_get_temp_dir().'/pa-plan-'.bin2hex(random_bytes(6));
+        mkdir($this->root.'/outbox', 0777, true);
+        mkdir($this->root.'/project', 0777, true);
+        file_put_contents($this->root.'/install-id', self::INSTALL_ID);
+        $this->username = 'pl'.bin2hex(random_bytes(4));
+        config([
+            'telemetry.enabled' => true,
+            'telemetry.tier' => 2,
+            'telemetry.spool_dir' => $this->root.'/outbox',
+            'telemetry.pin_file' => $this->root.'/install-id',
+            'telemetry.source_bundle.mode' => 'off',
+            'monitoring.url' => 'https://monitoring.test',
+            'telemetry.reports_path' => '/api/v1/events',
+        ]);
+        Telemetry::resetCache();
+        (new ReflectionProperty(Telemetry::class, 'spool'))->setValue(null, new Spool($this->root.'/outbox', new RecordingRunner));
+        (new ReflectionProperty(HostFacts::class, 'dockerInfo'))->setValue(null, []);
+        (new ReflectionProperty(Webserver::class, 'currentWebserver'))->setValue(null, 'nginx');
+        $this->makeUser($this->username, ['template' => 'dind', 'deploy_strategy' => 'sveltekit', 'deploy_runtime' => 'nginx', 'deploy_source' => 'git']);
+        $this->logger = DeployLogger::start($this->username);
+        $this->logger->stage(DeployLogger::STAGE_RUNNING);
+    }
+
+    protected function tearDown(): void
+    {
+        $this->logger = null;
+        gc_collect_cycles();
+        DeployLogger::deleteUserLogs($this->username);
+        exec('rm -rf '.escapeshellarg($this->root));
+        Telemetry::resetCache();
+        Setting::clearRuntimeSettings();
+        (new ReflectionProperty(Webserver::class, 'currentWebserver'))->setValue(null, null);
+        parent::tearDown();
+    }
+
+    public function test_a_deploy_as_planned_closes_with_an_empty_correction_list_and_no_signal(): void
+    {
+        $this->prepareSvelteKit();
+
+        $this->finish(DeployLogger::STATUS_SUCCESS);
+
+        $plan = $this->latest()['plan'];
+        $this->assertSame([], $plan['corrections']);
+        $this->assertSame('spa', $plan['planned']['serve_mode']);
+        $this->assertSame([], $this->signals());
+        $this->assertSame([], $this->deployReport()['plan_corrections']);
+    }
+
+    public function test_every_correction_is_a_log_line_a_report_entry_and_a_signal_grouped_by_recipe_and_change(): void
+    {
+        $decision = $this->prepareSvelteKit();
+        $served = ServePlan::node('build', 'node build/index.js', 'the build wrote build/index.js, a Node server');
+        DeployOutcome::of($this->logger)?->served($served, $served->applyTo($decision));
+        DeployOutcome::of($this->logger)?->listensOn(5173);
+
+        $this->finish(DeployLogger::STATUS_SUCCESS);
+
+        $corrections = [
+            ['kind' => 'serve_mode', 'planned' => 'spa', 'actual' => 'process'],
+            ['kind' => 'port', 'planned' => 3000, 'actual' => 5173],
+        ];
+        $this->assertSame($corrections, $this->latest()['plan']['corrections']);
+        $this->assertSame($corrections, $this->deployReport()['plan_corrections']);
+        $this->assertContains('Plan said a single-page app in build/, the build wrote a Node server: running node build/index.js', $this->lines());
+        $this->assertContains('Plan said port 3000, the application listens on 5173', $this->lines());
+        $signals = $this->signals();
+        $this->assertSame(['plan-serve-mode', 'plan-port'], array_column(array_column($signals, 'failure'), 'rule'));
+        $this->assertSame('sveltekit serve_mode spa → process', $signals[0]['failure']['signature']);
+        $this->assertSame('spa → process (recipe sveltekit)', $signals[0]['failure']['message']);
+        $this->assertSame(DeployReport::OUTCOME_RECOVERED, $signals[1]['outcome']);
+    }
+
+    public function test_a_fallbacks_prepare_keeps_the_first_plan_and_restarts_the_outcome_from_its_own_decision(): void
+    {
+        $this->prepareSvelteKit();
+        file_put_contents($this->root.'/project/svelte.config.js', "import adapter from '@sveltejs/adapter-node';\nexport default { kit: { adapter: adapter() } };\n");
+        $this->writeProject('package.json', '{"name":"app","type":"module","dependencies":{"@sveltejs/adapter-node":"^5.0.0"},"devDependencies":{"@sveltejs/kit":"^2.0.0","svelte":"^5.0.0","vite":"^5.0.0"},"scripts":{"build":"vite build"}}');
+        DeployOutcome::of($this->logger)?->prepared(DetectProjectStrategy::detect($this->root.'/project'), $this->root.'/project', null);
+
+        $this->finish(DeployLogger::STATUS_SUCCESS);
+
+        $plan = $this->latest()['plan'];
+        $this->assertSame(['spa', 'process'], [$plan['planned']['serve_mode'], $plan['actual']['serve_mode']]);
+    }
+
+    public function test_a_deploy_that_fell_back_to_another_recipe_corrects_the_recipe_and_its_build_path(): void
+    {
+        $this->prepareSvelteKit();
+        DeployOutcome::of($this->logger)?->prepared(DetectProjectStrategy::detect($this->root.'/project', null, 'node'), $this->root.'/project', null);
+
+        $this->finish(DeployLogger::STATUS_SUCCESS);
+
+        $corrections = array_column($this->latest()['plan']['corrections'], null, 'kind');
+        $this->assertSame(['sveltekit', 'node'], [$corrections['recipe']['planned'], $corrections['recipe']['actual']]);
+        $this->assertSame(['host', 'image'], [$corrections['build_path']['planned'], $corrections['build_path']['actual']]);
+        $this->assertContains('Plan said recipe sveltekit, deployed with node after it failed', $this->lines());
+        $this->assertContains('plan-recipe', array_column(array_column($this->signals(), 'failure'), 'rule'));
+    }
+
+    public function test_a_failed_deploy_reports_its_corrections_but_signals_none(): void
+    {
+        $this->prepareSvelteKit();
+        DeployOutcome::of($this->logger)?->listensOn(8080);
+
+        $this->finish(DeployLogger::STATUS_FAILED, 'it broke');
+
+        $this->assertSame([['kind' => 'port', 'planned' => 3000, 'actual' => 8080]], $this->latest()['plan']['corrections']);
+        $this->assertSame([], $this->signals());
+    }
+
+    public function test_the_routed_port_fills_the_plan_on_the_first_prepare_and_only_the_outcome_after_it(): void
+    {
+        $outcome = DeployOutcome::of($this->logger);
+        $outcome?->prepared(['strategy' => 'compose', 'runtime' => 'compose'], $this->root.'/project', null);
+        $outcome?->routed(8080);
+        $outcome?->prepared(['strategy' => 'compose', 'runtime' => 'compose'], $this->root.'/project', null);
+        $outcome?->routed(9000);
+
+        $recorded = $outcome?->read();
+        $this->assertSame([8080, 9000, 2], [$recorded['planned']->port ?? null, $recorded['actual']->port ?? null, $recorded['prepares'] ?? null]);
+    }
+
+    public function test_an_outcome_recorded_under_another_deploy_is_not_this_ones(): void
+    {
+        $this->prepareSvelteKit();
+        $other = DeployLogger::forDeploy($this->username, 'another-deploy');
+        DeployOutcome::of($other)?->listensOn(9999);
+
+        $this->assertNull(DeployOutcome::of($other)?->read());
+        $this->assertSame(3000, DeployOutcome::of($this->logger)?->read()['actual']->port);
+    }
+
+    public function test_below_the_log_tier_a_signal_masks_the_projects_own_names(): void
+    {
+        config(['telemetry.tier' => DeployReport::TIER_METADATA]);
+        Telemetry::resetCache();
+        $decision = $this->prepareSvelteKit();
+        $served = ServePlan::staticSite('dist', 'the build wrote dist/index.html');
+        DeployOutcome::of($this->logger)?->served($served, $served->applyTo($decision));
+
+        $this->finish(DeployLogger::STATUS_SUCCESS);
+
+        $signals = $this->signals();
+        $this->assertSame('plan-output-dir', $signals[0]['failure']['rule']);
+        $this->assertSame('sveltekit output_dir *** → ***', $signals[0]['failure']['signature']);
+    }
+
+    /** @return array<string, mixed> */
+    private function prepareSvelteKit(): array
+    {
+        $this->writeProject('package.json', '{"name":"app","type":"module","devDependencies":{"@sveltejs/kit":"^2.0.0","@sveltejs/adapter-static":"^3.0.0","svelte":"^5.0.0","vite":"^5.0.0"},"scripts":{"build":"vite build"}}');
+        $this->writeProject('package-lock.json', '{}');
+        $this->writeProject('svelte.config.js', "import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter() } };\n");
+        $decision = DetectProjectStrategy::detect($this->root.'/project');
+        DeployOutcome::of($this->logger)?->prepared($decision, $this->root.'/project', null);
+
+        return $decision;
+    }
+
+    private function writeProject(string $relative, string $contents): void
+    {
+        file_put_contents($this->root.'/project/'.$relative, $contents);
+    }
+
+    private function finish(string $status, ?string $error = null): void
+    {
+        $this->logger?->finish($status, $error);
+    }
+
+    /** @return array<string, mixed> */
+    private function latest(): array
+    {
+        return DeployLogger::readLatestFor($this->username) ?? [];
+    }
+
+    /** @return list<string> */
+    private function lines(): array
+    {
+        return array_map(static fn (array $entry): string => (string) $entry['msg'], $this->logger?->entries() ?? []);
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function spooled(): array
+    {
+        return array_column(Telemetry::spool()->pending(25, PHP_INT_MAX), 'report');
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function signals(): array
+    {
+        return array_values(array_filter($this->spooled(), static fn (array $report): bool => $report['outcome'] === DeployReport::OUTCOME_RECOVERED));
+    }
+
+    /** @return array<string, mixed> */
+    private function deployReport(): array
+    {
+        $reports = array_values(array_filter($this->spooled(), static fn (array $report): bool => $report['outcome'] !== DeployReport::OUTCOME_RECOVERED));
+
+        return $reports[0] ?? [];
+    }
+}

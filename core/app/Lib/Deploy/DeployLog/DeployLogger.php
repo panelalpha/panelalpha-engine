@@ -4,6 +4,7 @@ namespace App\Lib\Deploy\DeployLog;
 
 use App\Exceptions\DeployAlreadyRunningException;
 use App\Exceptions\DeployCancelledException;
+use App\Lib\Deploy\Plan\PlanSettlement;
 use App\Lib\Deploy\Telemetry\Telemetry;
 use App\Lib\Findings\Finding;
 use Illuminate\Support\Facades\Log;
@@ -748,7 +749,7 @@ class DeployLogger
         $summary = $error ?? ($warnings !== [] ? Finding::sentence($warnings) : null);
         $rawFailure = $this->rawFailureOutput === null ? null : $this->redact($this->rawFailureOutput);
 
-        $final = self::finishedStatus($latest, $status, $error, $warnings, $failure, $stages, $now);
+        $final = self::withPlan(self::finishedStatus($latest, $status, $error, $warnings, $failure, $stages, $now), PlanSettlement::settle($this, $status));
         $this->writeLine(DeployFinishLine::level($status), self::finishMessage($status, $summary), $latest['stage'] ?? null);
 
         $problem = $this->captureProblem($status, $rawFailure ?? $summary, $final, $latest['stage'] ?? null);
@@ -786,6 +787,16 @@ class DeployLogger
             'failure' => $failure?->toArray(),
             'stages' => $stages,
         ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $final
+     * @param  ?array<string, mixed>  $plan  {@see PlanSettlement::settle()}
+     * @return array<string, mixed>
+     */
+    private static function withPlan(array $final, ?array $plan): array
+    {
+        return $plan === null ? $final : array_merge($final, [PlanSettlement::LATEST_KEY => $plan]);
     }
 
     /**

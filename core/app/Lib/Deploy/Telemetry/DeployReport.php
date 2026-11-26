@@ -5,6 +5,9 @@ namespace App\Lib\Deploy\Telemetry;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\FailureOutput;
+use App\Lib\Deploy\Plan\DeploySpec;
+use App\Lib\Deploy\Plan\PlanCorrection;
+use App\Lib\Deploy\Plan\PlanSettlement;
 use App\Lib\Deploy\Platform\Metadata\AppPackage;
 use App\Lib\Deploy\Platform\PlatformStage;
 use App\Lib\Limits\ResourceLimit;
@@ -49,6 +52,9 @@ class DeployReport
     /** Longest failure signature kept, in bytes. */
     private const MAX_SIGNATURE_BYTES = 600;
 
+    /** Longest folder or command a plan correction keeps, in bytes. */
+    private const MAX_CORRECTION_BYTES = 200;
+
     /**
      * Recipe ids kept per report: the bound that stops a bad `detect` block from
      * dumping the manifest directory into every report.
@@ -76,6 +82,7 @@ class DeployReport
      *   details: array<string, mixed>,
      *   error: ?string,
      *   signal?: ?string,
+     *   signature?: ?string,
      *   repo_url?: ?string,
      *   repo_private?: bool,
      *   repo_source?: ?string,
@@ -104,6 +111,7 @@ class DeployReport
         );
 
         $report = self::metadata($input, $tier, $username, $installId, $repoMask);
+        $report = self::withPlanCorrections($report, $input['latest'], $tier, $username, $repoMask);
         $report = self::withObservations($report, $input, $details, $username, $tier, $private, $installId);
         $report = self::withRepository($report, $input, $details, $tier, $private, $installId, $checkout);
 
@@ -161,7 +169,8 @@ class DeployReport
         $strategy = self::stringOrNull($details['deploy_strategy'] ?? null);
         $runtime = self::stringOrNull($details['deploy_runtime'] ?? null);
         $error = is_string($input['error'] ?? null) ? $input['error'] : '';
-        $failure = self::failure((string) $input['outcome'], self::stringOrNull($input['signal'] ?? null), $error, $latest, $username, $repoMask);
+        $signal = self::stringOrNull($input['signal'] ?? null);
+        $failure = self::failure((string) $input['outcome'], $signal, self::stringOrNull($input['signature'] ?? null), $error, $latest, $username, $repoMask);
 
         return [
             'id' => (string) $input['id'],
@@ -246,6 +255,51 @@ class DeployReport
                 'package_manager' => self::packageManagerOrNull($started['package_manager'] ?? null),
             ],
         ];
+    }
+
+    /**
+     * How the deploy departed from its plan ({@see PlanSettlement}), whenever it made one: `[]` is a deploy that went as
+     * planned. Recipe ids, package managers, build paths, serve modes and ports are the engine's own; a folder or a
+     * command is the project's, redacted as the log is and sent only with it.
+     *
+     * @param  array<string, mixed>  $report
+     * @param  array<string, mixed>  $latest
+     * @return array<string, mixed>
+     */
+    private static function withPlanCorrections(array $report, array $latest, int $tier, string $username, ?PrivateRepoMask $repoMask): array
+    {
+        $plan = $latest[PlanSettlement::LATEST_KEY] ?? null;
+        if (! is_array($plan) || ! is_array($plan['corrections'] ?? null)) {
+            return $report;
+        }
+        $report['plan_corrections'] = [];
+        foreach (array_slice($plan['corrections'], 0, count(PlanCorrection::KINDS)) as $stored) {
+            $correction = PlanCorrection::fromArray($stored);
+            $planned = $correction === null ? null : self::correctionValue($correction, $correction->planned, $tier, $username, $repoMask);
+            $actual = $correction === null ? null : self::correctionValue($correction, $correction->actual, $tier, $username, $repoMask);
+            if ($correction !== null && $planned !== null && $actual !== null) {
+                $report['plan_corrections'][] = ['kind' => $correction->kind, 'planned' => $planned, 'actual' => $actual];
+            }
+        }
+
+        return $report;
+    }
+
+    private static function correctionValue(PlanCorrection $correction, string|int $value, int $tier, string $username, ?PrivateRepoMask $repoMask): string|int|null
+    {
+        if ($correction->namesProjectFiles()) {
+            return $tier >= self::TIER_LOG && is_string($value)
+                ? (self::truncate(Redactor::text($value, $username, $repoMask), self::MAX_CORRECTION_BYTES) ?: null)
+                : Redactor::MASK;
+        }
+
+        return match ($correction->kind) {
+            PlanCorrection::PORT => is_int($value) ? $value : null,
+            PlanCorrection::RECIPE => self::slugOrNull($value),
+            PlanCorrection::PACKAGE_MANAGER => self::packageManagerOrNull($value),
+            PlanCorrection::BUILD_PATH => in_array($value, DeploySpec::BUILD_PATHS, true) ? $value : null,
+            default => in_array($value, DeploySpec::SERVE_MODES, true) ? $value : null,
+        };
     }
 
     private static function slugOrNull(mixed $value): ?string
@@ -355,6 +409,7 @@ class DeployReport
     private static function failure(
         string $outcome,
         ?string $signal,
+        ?string $signature,
         string $error,
         array $latest,
         string $username,
@@ -365,7 +420,7 @@ class DeployReport
             : self::stringOrNull($latest['stage'] ?? null);
 
         if ($outcome === self::OUTCOME_RECOVERED || ($signal !== null && $signal !== '')) {
-            return self::signalled($stage, $signal, $error, $username, $repoMask);
+            return self::signalled($stage, $signal, $signature, $error, $username, $repoMask);
         }
 
         $region = FailureOutput::select($error);
@@ -393,18 +448,27 @@ class DeployReport
 
     /**
      * A named signal explains itself: the engine chose the name, so there is no build output for the explainer to read,
-     * and without it the fingerprint grouping a failure across installs keeps only the strategy and runtime.
+     * and without it the fingerprint grouping a failure across installs keeps only the strategy and runtime. A signal
+     * that names its own signature, as a plan correction names what it corrected, is grouped by that.
      *
      * @return array{stage: ?string, rule: ?string, explained: bool, message: ?string, signature: string}
      */
-    private static function signalled(?string $stage, ?string $signal, string $error, string $username, ?PrivateRepoMask $repoMask): array
-    {
+    private static function signalled(
+        ?string $stage,
+        ?string $signal,
+        ?string $signature,
+        string $error,
+        string $username,
+        ?PrivateRepoMask $repoMask
+    ): array {
+        $named = $signature === null ? '' : self::truncate(Redactor::text($signature, $username, $repoMask), self::MAX_SIGNATURE_BYTES);
+
         return [
             'stage' => $stage,
             'rule' => $signal,
             'explained' => true,
             'message' => self::truncate(Redactor::text($error, $username, $repoMask), self::MAX_SIGNATURE_BYTES) ?: null,
-            'signature' => $signal ?? 'recovered',
+            'signature' => $named !== '' ? $named : ($signal ?? 'recovered'),
         ];
     }
 

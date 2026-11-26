@@ -4,6 +4,7 @@ namespace Tests\Integration\System\Project\Dind;
 
 use App\Exceptions\DeployCancelledException;
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Plan\DeployOutcome;
 use App\Models\User;
 use App\System;
 use App\System\Filesystem as SystemFilesystem;
@@ -21,7 +22,7 @@ use Tests\Integration\System\Project\SuccessfulProcess;
 /**
  * The rewrite path: php-fpm on 9000 outranks the real server on
  * 8081 and never answers HTTP, so the run file must be pointed at 8081.
- * A booted app, because realigning records a Telemetry signal.
+ * A booted app, because realigning records the port in the deploy's outcome.
  */
 class AppPortAlignmentRealignTest extends TestCase
 {
@@ -64,6 +65,16 @@ class AppPortAlignmentRealignTest extends TestCase
         $this->assertNotEmpty($this->ranMatching('label com.docker.compose.service=app'), 'the app\'s own container is measured');
         $this->assertNotEmpty($this->ranMatching("account-docker.listeningSockets -- {$this->username} app1"));
         $this->assertNotEmpty($this->ranMatching("account-docker.containers -- {$this->username} app1"));
+    }
+
+    public function test_the_port_the_application_bound_is_what_the_deploy_turned_out_to_listen_on(): void
+    {
+        $deploy = DeployLogger::start($this->username);
+        DeployOutcome::of($deploy)->prepared(['strategy' => 'node', 'runtime' => 'node', 'port_hint' => 8080], '/nonexistent', null);
+
+        $this->alignWith([9000 => '000', 8081 => '200']);
+
+        $this->assertSame([8080, 8081], [DeployOutcome::of($deploy)->read()['planned']->port ?? null, DeployOutcome::of($deploy)->read()['actual']->port ?? null]);
     }
 
     public function test_a_redeploys_second_copy_is_measured_itself_and_started_again_by_the_caller(): void

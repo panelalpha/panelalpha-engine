@@ -60,7 +60,7 @@ class Telemetry
     /** Seconds one port of a bug report's health probe may take. */
     private const HEALTH_TIMEOUT = 5;
 
-    /** A signal names itself with a stable slug, e.g. 'port-realigned'. */
+    /** A signal names itself with a stable slug, e.g. 'plan-port'. */
     private const SIGNAL_SLUG = '/^[a-z0-9-]{1,64}$/';
 
     private static ?string $installId = null;
@@ -529,11 +529,11 @@ class Telemetry
 
     /**
      * Something went wrong and the pipeline handled it, such as a wrong port guess: a recipe that could be better.
-     * A malformed slug is a bug at the call site, recorded nowhere.
+     * A malformed slug is a bug at the call site, recorded nowhere. $signature groups it finer than the slug alone.
      *
-     * @param  string  $signal  stable slug, e.g. 'port-realigned'
+     * @param  string  $signal  stable slug, e.g. 'plan-port'
      */
-    public static function signal(string $username, string $signal, string $detail = ''): void
+    public static function signal(string $username, string $signal, string $detail = '', ?string $signature = null): void
     {
         try {
             if (preg_match(self::SIGNAL_SLUG, $signal) !== 1) {
@@ -541,7 +541,7 @@ class Telemetry
             }
 
             $fields = new TelemetryFields($username);
-            $report = DeployReport::build(self::signalInput($fields, $signal, $detail));
+            $report = DeployReport::build(self::signalInput($fields, $signal, $detail, $signature));
             self::record($report);
 
             if (self::enabled() && self::installId() !== '' && $fields->isDindAccount()) {
@@ -609,7 +609,7 @@ class Telemetry
      *
      * @return array<string, mixed>
      */
-    private static function signalInput(TelemetryFields $fields, string $signal, string $detail): array
+    private static function signalInput(TelemetryFields $fields, string $signal, string $detail, ?string $signature): array
     {
         $details = $fields->accountDetails();
 
@@ -624,6 +624,7 @@ class Telemetry
             'details' => $details,
             'error' => $detail,
             'signal' => $signal,
+            'signature' => $signature,
             'log_tail' => [],
         ] + self::projectFacts($fields, $details);
     }
