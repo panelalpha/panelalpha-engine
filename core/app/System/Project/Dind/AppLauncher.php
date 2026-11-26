@@ -14,6 +14,7 @@ use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\FailureOutput;
 use App\Lib\Deploy\DetectAppPort;
 use App\Lib\Deploy\Dind\DindBuildStorage;
+use App\Lib\Deploy\Plan\DeployOutcome;
 use App\Lib\Deploy\Platform\PlatformManifest;
 use App\Lib\Deploy\Platform\Runtime\HostRunProject;
 use App\Lib\Deploy\Platform\Runtime\Images;
@@ -1024,7 +1025,9 @@ final class AppLauncher
         }
 
         $this->project->networking()->routeTo($model, $better['port']);
-        $this->project->shell()->logger()?->info("Routed the site to {$better['port']} instead of {$routed}: {$better['reason']}");
+        $logger = $this->project->shell()->logger();
+        $logger?->info("Routed the site to {$better['port']} instead of {$routed}: {$better['reason']}");
+        DeployOutcome::of($logger)?->listensOn($better['port']);
 
         return true;
     }

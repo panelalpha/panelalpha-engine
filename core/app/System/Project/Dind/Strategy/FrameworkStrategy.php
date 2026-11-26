@@ -4,6 +4,7 @@ namespace App\System\Project\Dind\Strategy;
 
 use App\Lib\Deploy\Compose\AppRoot;
 use App\Lib\Deploy\Compose\DeployCompose;
+use App\Lib\Deploy\Plan\DeployOutcome;
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Platform\Dockerfile\NginxConfig;
 use App\Lib\Deploy\Platform\DockerfileBuilder;
@@ -117,6 +118,9 @@ class FrameworkStrategy
         }
         $this->writeComposeFrom($stack, $serving);
         $this->dind->freezeDeploySnapshot(self::servedSnapshot($decision));
+        if ($plan !== null) {
+            DeployOutcome::of($this->dind->shell()->logger())?->served($plan, $decision);
+        }
     }
 
     /**

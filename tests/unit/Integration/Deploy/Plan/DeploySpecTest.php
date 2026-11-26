@@ -1,0 +1,114 @@
+<?php
+
+namespace Tests\Integration\Deploy\Plan;
+
+use App\Lib\Deploy\DetectProjectStrategy;
+use App\Lib\Deploy\Plan\DeploySpec;
+use App\Lib\Deploy\Platform\ProjectContext;
+use App\Lib\Deploy\Platform\Serve\ServePlan;
+use Tests\Integration\Deploy\Inspect\Report\ReportTestCase;
+
+/**
+ * The plan a deploy starts from, made from detection's own decision over real project files.
+ */
+class DeploySpecTest extends ReportTestCase
+{
+    public function test_a_folder_of_pages_plans_static_files_and_no_build(): void
+    {
+        $this->write('index.html', '<title>site</title>');
+
+        $plan = $this->plan();
+
+        $this->assertSame(['static', DeploySpec::SERVE_STATIC, DeploySpec::BUILD_NONE], [$plan['strategy'], $plan['serve_mode'], $plan['build_path']]);
+        $this->assertNull($plan['start_command']);
+        $this->assertNull($plan['package_manager']);
+    }
+
+    public function test_a_next_server_plans_a_process_started_by_its_start_script(): void
+    {
+        $this->write('package.json', '{"name":"shop","dependencies":{"next":"^15.0.0","react":"^19.0.0","react-dom":"^19.0.0"},"scripts":{"build":"next build","start":"next start"}}');
+        $this->write('pnpm-lock.yaml', "lockfileVersion: '9.0'\n");
+
+        $plan = $this->plan();
+
+        $this->assertSame(['nextjs', 'nextjs', 'node'], [$plan['recipe'], $plan['strategy'], $plan['runtime']]);
+        $this->assertSame(DeploySpec::SERVE_PROCESS, $plan['serve_mode']);
+        $this->assertSame('pnpm', $plan['package_manager']);
+        $this->assertNotNull($plan['start_command']);
+        $this->assertNull($plan['output_dir']);
+        $this->assertSame(3000, $plan['port']);
+        $this->assertContains('nextjs', $plan['candidates']);
+    }
+
+    public function test_a_sveltekit_site_on_adapter_static_plans_a_single_page_app_in_its_build_folder(): void
+    {
+        $this->write('package.json', '{"name":"app","type":"module","devDependencies":{"@sveltejs/kit":"^2.0.0","@sveltejs/adapter-static":"^3.0.0","svelte":"^5.0.0","vite":"^5.0.0"},"scripts":{"build":"vite build"}}');
+        $this->write('package-lock.json', '{}');
+        $this->write('svelte.config.js', "import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter() } };\n");
+
+        $plan = $this->plan();
+
+        $this->assertSame(['sveltekit', 'nginx'], [$plan['recipe'], $plan['runtime']]);
+        $this->assertSame([DeploySpec::SERVE_SPA, 'build', DeploySpec::BUILD_HOST], [$plan['serve_mode'], $plan['output_dir'], $plan['build_path']]);
+        $this->assertSame('npm', $plan['package_manager']);
+        $this->assertNull($plan['start_command']);
+    }
+
+    public function test_a_project_no_recipe_claims_plans_the_placeholder_and_no_build(): void
+    {
+        $this->write('notes.txt', 'nothing to run');
+
+        $plan = $this->plan();
+
+        $this->assertSame(['fallback', DeploySpec::SERVE_STATIC, DeploySpec::BUILD_NONE], [$plan['strategy'], $plan['serve_mode'], $plan['build_path']]);
+        $this->assertSame([], $plan['candidates']);
+    }
+
+    public function test_a_repository_dockerfile_plans_an_image_build(): void
+    {
+        $this->write('Dockerfile', "FROM nginx:alpine\nEXPOSE 80\n");
+
+        $plan = $this->plan();
+
+        $this->assertSame(['dockerfile', DeploySpec::BUILD_IMAGE, DeploySpec::SERVE_PROCESS], [$plan['strategy'], $plan['build_path'], $plan['serve_mode']]);
+    }
+
+    public function test_a_routed_port_stands_in_only_where_the_decision_names_none(): void
+    {
+        $this->write('Dockerfile', "FROM nginx:alpine\n");
+        $decision = DetectProjectStrategy::detect($this->tmpDir);
+
+        $routed = DeploySpec::fromDecision(['port_hint' => null] + $decision, $this->context())->withRoutedPort(8081);
+        $named = DeploySpec::fromDecision(['port_hint' => 3000] + $decision, $this->context())->withRoutedPort(8081);
+
+        $this->assertSame([8081, 3000], [$routed->port, $named->port]);
+    }
+
+    public function test_a_build_that_wrote_a_server_turns_the_planned_site_into_a_process(): void
+    {
+        $this->write('package.json', '{"name":"app","type":"module","devDependencies":{"@sveltejs/kit":"^2.0.0","@sveltejs/adapter-static":"^3.0.0","svelte":"^5.0.0","vite":"^5.0.0"},"scripts":{"build":"vite build"}}');
+        $this->write('svelte.config.js', "import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter() } };\n");
+        $decision = DetectProjectStrategy::detect($this->tmpDir);
+        $served = ServePlan::node('build', 'node build/index.js', 'the build wrote build/index.js, a Node server');
+
+        $actual = DeploySpec::fromDecision($decision, $this->context())->withServing($served, $served->applyTo($decision));
+
+        $this->assertSame(['node', DeploySpec::SERVE_PROCESS, 'node build/index.js'], [$actual->runtime, $actual->serveMode, $actual->startCommand]);
+        $this->assertNull($actual->outputDir, 'a process is served by its command, not a folder');
+    }
+
+    public function test_a_stored_plan_reads_back_as_it_was_written(): void
+    {
+        $this->write('package.json', '{"name":"shop","dependencies":{"next":"^15.0.0"},"scripts":{"build":"next build","start":"next start"}}');
+        $spec = DeploySpec::fromDecision(DetectProjectStrategy::detect($this->tmpDir), $this->context());
+
+        $this->assertEquals($spec, DeploySpec::fromArray(json_decode((string) json_encode($spec->toArray()), true)));
+        $this->assertNull(DeploySpec::fromArray(['recipe' => 'nextjs']));
+    }
+
+    /** @return array<string, mixed> */
+    private function plan(): array
+    {
+        return DeploySpec::fromDecision(DetectProjectStrategy::detect($this->tmpDir), ProjectContext::at($this->tmpDir))->toArray();
+    }
+}

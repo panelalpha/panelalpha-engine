@@ -6,13 +6,16 @@ use App\Lib\Deploy\SafeName;
 
 /**
  * Paths under storage/logs/deploy/{username}: `{deployId}.log` (JSON lines), `latest.json` (status pointer),
- * `.deploy.lock` (one deploy at a time) and `.queue.lock` (one request queueing or starting one).
+ * `plan.json` (the running deploy's plan and outcome), `.deploy.lock` (one deploy at a time) and `.queue.lock`
+ * (one request queueing or starting one).
  */
 final class DeployLogPaths
 {
     public const LOG_EXTENSION = '.log';
 
     private const LATEST_FILE = 'latest.json';
+
+    private const PLAN_FILE = 'plan.json';
 
     private const LOCK_FILE = '.deploy.lock';
 
@@ -52,6 +55,11 @@ final class DeployLogPaths
     public function latest(): string
     {
         return $this->directory().'/'.self::LATEST_FILE;
+    }
+
+    public function plan(): string
+    {
+        return $this->directory().'/'.self::PLAN_FILE;
     }
 
     public function lock(): string

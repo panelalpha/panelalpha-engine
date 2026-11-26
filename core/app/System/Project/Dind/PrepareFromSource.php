@@ -9,6 +9,7 @@ use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Detect\DeployabilityCheck;
 use App\Lib\Deploy\Detect\PlaceholderPage;
 use App\Lib\Deploy\DetectProjectStrategy;
+use App\Lib\Deploy\Plan\DeployOutcome;
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Platform\AppConfig\AppConfigStack;
 use App\Lib\Deploy\Platform\DeployPlanContext;
@@ -76,6 +77,7 @@ class PrepareFromSource
         $stackConfig = AppConfigStack::for($decision, $appConfig);
         $this->freezeSnapshot($decision, $stackConfig, $stackConfig === $appConfig, $projectDir, $gitRepo);
         $this->logDecision($decision, $logger);
+        DeployOutcome::of($logger)?->prepared($decision, $projectDir, $gitRepo);
         $this->explainNpmOverBunLockfile($projectDir, $logger);
         $this->explainIgnoredComposeFile($decision, $projectDir, $logger);
         $this->warnInertDatabase($decision, $logger);
@@ -83,6 +85,16 @@ class PrepareFromSource
         $this->deliverManifestCredentials($decision, $appConfig);
 
         $this->applyDecision($user, $decision, $stackConfig, $projectDir, $gitRepo);
+        $this->recordRoutedPort($user, $logger);
+    }
+
+    /** Where the site was routed stands in for the port a decision that names none would listen on. */
+    private function recordRoutedPort(ModelsUser $user, ?DeployLogger $logger): void
+    {
+        $port = $user->getAppPort();
+        if ($port !== null) {
+            DeployOutcome::of($logger)?->routed($port);
+        }
     }
 
     /**

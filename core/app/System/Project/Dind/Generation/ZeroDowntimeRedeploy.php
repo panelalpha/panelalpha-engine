@@ -6,6 +6,7 @@ use App\Lib\Deploy\Compose\GeneratedCompose;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\FailureOutput;
+use App\Lib\Deploy\Plan\DeployOutcome;
 use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Project\PublicRouting\ProjectPublicRouting;
 use App\Models\ProxyRule;
@@ -910,6 +911,7 @@ final class ZeroDowntimeRedeploy
         }
         $this->project->networking()->routeTo($this->project->userModel(), $better['port']);
         $this->logger->info("Routing the site to port {$better['port']} instead of {$this->routedPort}: on the new version {$better['reason']}");
+        DeployOutcome::of($this->logger)?->listensOn($better['port']);
         $this->routedPort = $better['port'];
     }
 

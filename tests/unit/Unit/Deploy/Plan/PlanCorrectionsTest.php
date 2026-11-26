@@ -1,0 +1,119 @@
+<?php
+
+namespace Tests\Unit\Deploy\Plan;
+
+use App\Lib\Deploy\Plan\DeploySpec;
+use App\Lib\Deploy\Plan\PlanCorrection;
+use App\Lib\Deploy\Plan\PlanCorrections;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * The diff of a deploy's plan and its outcome, and the line the deploy log gives each correction.
+ */
+class PlanCorrectionsTest extends TestCase
+{
+    public function test_a_deploy_that_went_as_planned_has_no_corrections(): void
+    {
+        $this->assertSame([], PlanCorrections::between($this->staticSite(), $this->staticSite()));
+    }
+
+    public function test_a_planned_site_that_became_a_server_corrects_the_serve_mode_only(): void
+    {
+        $planned = $this->staticSite();
+        $actual = $this->spec(['runtime' => 'node', 'serveMode' => DeploySpec::SERVE_PROCESS, 'startCommand' => 'node build/index.js']);
+
+        $corrections = PlanCorrections::between($planned, $actual);
+
+        $this->assertSame([['kind' => 'serve_mode', 'planned' => 'spa', 'actual' => 'process']], $this->arrays($corrections));
+        $this->assertSame(
+            'Plan said a single-page app in build/, the build wrote a Node server: running node build/index.js',
+            PlanCorrections::describe($corrections[0], $planned, $actual)
+        );
+    }
+
+    public function test_every_field_that_moved_is_one_correction_in_a_fixed_order(): void
+    {
+        $planned = $this->spec([
+            'recipe' => 'nextjs', 'packageManager' => 'pnpm', 'buildPath' => DeploySpec::BUILD_HOST,
+            'serveMode' => DeploySpec::SERVE_PROCESS, 'outputDir' => '.next', 'startCommand' => 'next start', 'port' => 3000,
+        ]);
+        $actual = $this->spec([
+            'recipe' => 'node', 'packageManager' => 'npm', 'buildPath' => DeploySpec::BUILD_IMAGE,
+            'serveMode' => DeploySpec::SERVE_PROCESS, 'outputDir' => 'dist', 'startCommand' => 'npm start', 'port' => 8080,
+        ]);
+
+        $kinds = array_column($this->arrays(PlanCorrections::between($planned, $actual)), 'kind');
+
+        $this->assertSame(['recipe', 'package_manager', 'build_path', 'output_dir', 'start_command', 'port'], $kinds);
+    }
+
+    public function test_a_field_one_side_says_nothing_about_is_no_correction(): void
+    {
+        $planned = $this->staticSite();
+        $actual = $this->spec(['serveMode' => DeploySpec::SERVE_SPA, 'outputDir' => null, 'port' => null, 'packageManager' => 'npm']);
+
+        $this->assertSame([], PlanCorrections::between($planned, $actual));
+    }
+
+    /**
+     * @return iterable<string, array{PlanCorrection, string}>
+     */
+    public static function lines(): iterable
+    {
+        yield 'output' => [new PlanCorrection('output_dir', 'dist', 'build'), 'Plan said output dist/, the build wrote build/'];
+        yield 'start' => [new PlanCorrection('start_command', 'npm start', 'node server.js'), 'Plan said start with npm start, running node server.js instead'];
+        yield 'port' => [new PlanCorrection('port', 3000, 8080), 'Plan said port 3000, the application listens on 8080'];
+        yield 'recipe' => [new PlanCorrection('recipe', 'php', 'node'), 'Plan said recipe php, deployed with node after it failed'];
+        yield 'manager' => [new PlanCorrection('package_manager', 'bun', 'npm'), 'Plan said install with bun, installed with npm'];
+        yield 'build' => [new PlanCorrection('build_path', 'host', 'image'), 'Plan said a build on the host, built an image instead'];
+    }
+
+    #[DataProvider('lines')]
+    public function test_each_kind_has_its_own_log_line(PlanCorrection $correction, string $line): void
+    {
+        $this->assertSame($line, PlanCorrections::describe($correction, $this->staticSite(), $this->staticSite()));
+    }
+
+    public function test_each_kind_signals_as_a_slug_monitoring_accepts(): void
+    {
+        foreach (PlanCorrection::KINDS as $kind) {
+            $this->assertMatchesRegularExpression('/^plan-[a-z0-9-]{1,59}$/', (new PlanCorrection($kind, 'a', 'b'))->signal());
+        }
+        $this->assertSame('plan-serve-mode', (new PlanCorrection('serve_mode', 'spa', 'process'))->signal());
+    }
+
+    private function staticSite(): DeploySpec
+    {
+        return $this->spec([]);
+    }
+
+    /** @param  array<string, mixed>  $fields */
+    private function spec(array $fields): DeploySpec
+    {
+        return new DeploySpec(...array_merge([
+            'recipe' => 'sveltekit',
+            'strategy' => 'sveltekit',
+            'runtime' => 'nginx',
+            'candidates' => ['sveltekit', 'vite'],
+            'packageManager' => 'npm',
+            'buildPath' => DeploySpec::BUILD_HOST,
+            'installCommand' => 'npm ci',
+            'buildCommand' => 'npm run build',
+            'serveMode' => DeploySpec::SERVE_SPA,
+            'outputDir' => 'build',
+            'startCommand' => null,
+            'port' => 3000,
+            'appRoot' => null,
+        ], $fields));
+    }
+
+    /**
+     * @param  list<PlanCorrection>  $corrections
+     * @return list<array<string, mixed>>
+     */
+    private function arrays(array $corrections): array
+    {
+        return array_map(static fn (PlanCorrection $correction): array => $correction->toArray(), $corrections);
+    }
+}
