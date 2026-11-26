@@ -554,7 +554,7 @@ class HostCompile
                 true,
                 $appRoot
             );
-        } catch (DeployCancelledException|BuildHandedOverException|BuildFailedAfterInstallException $own) {
+        } catch (DeployCancelledException|BuildFailedAfterInstallException $own) {
             throw $own;
         } catch (\Exception $retryFailure) {
             $logger?->info('The Node retry failed too: '.$retryFailure->getMessage());
