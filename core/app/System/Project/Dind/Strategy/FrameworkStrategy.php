@@ -96,8 +96,9 @@ class FrameworkStrategy
     /**
      * The serving side of the host build that just ran, for the build it made: nginx's config, the serve scripts, the
      * staged entrypoint a stock image runs as its command (or the recipe's migrate never runs), the compose on the port
-     * what is served listens on, and the site routed there when that is not the port predicted. Null keeps detection's
-     * prediction; with nothing prepared to serve (a restore starting what it copied), nothing is written.
+     * what is served listens on with the env files a process loads, and the site routed there when that is not the port
+     * predicted. Null keeps detection's prediction; with nothing prepared to serve (a restore starting what it copied),
+     * nothing is written.
      */
     public function serveBuilt(?ServePlan $plan): void
     {
@@ -115,6 +116,9 @@ class FrameworkStrategy
             $stack['entrypoint'] = StageScript::FILENAME;
         }
         $this->writeComposeFrom($stack, $serving, $port);
+        if (($decision['runtime'] ?? null) !== PlatformManifest::RUNTIME_NGINX) {
+            $this->dind->environment()->createMissingComposeEnvFiles();
+        }
         $this->dind->freezeDeploySnapshot(self::servedSnapshot($decision) + ['deploy_port' => $port]);
         if ($plan !== null) {
             DeployOutcome::of($this->dind->shell()->logger())?->served($plan, $decision);

@@ -22,6 +22,7 @@ use App\System\Project\Dind;
 use App\System\Project\Dind\HostCompile;
 use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\Networking;
+use App\System\Project\Dind\ProjectEnvironment;
 use App\System\Project\Dind\ProjectFiles;
 use App\System\Project\Dind\ShellOperations;
 use App\System\Project\Dind\Strategy\FrameworkStrategy;
@@ -45,6 +46,8 @@ class HostBuildServingTest extends TestCase
 
     /** @var list<string> each time the site was routed again after the build */
     private array $routed = [];
+
+    private int $envFilesCreated = 0;
 
     private string $home = '';
 
@@ -108,6 +111,7 @@ class HostBuildServingTest extends TestCase
         $this->assertMatchesRegularExpression('/\] entrypoint\n/', $served);
         $this->assertStringContainsString("- '3000:3000'", $served);
         $this->assertSame(['detectAndCreateProxyRules'], $this->routed, 'the site follows the server from 8080 to 3000');
+        $this->assertSame(1, $this->envFilesCreated, 'the predicted nginx loads no .env, so none was made; the server\'s compose requires one');
         $this->assertStringContainsString('/app/'.StageScript::FILENAME, $served);
         $this->assertContains('Running node build/index.js: the build wrote build/index.js, a Node server', $this->loggedLines());
     }
@@ -145,6 +149,7 @@ class HostBuildServingTest extends TestCase
 
         $this->assertStringContainsString("- '8080:80'", $this->snapshotAfterTheBuild());
         $this->assertSame([], $this->routed);
+        $this->assertSame(0, $this->envFilesCreated);
     }
 
     /**
@@ -158,7 +163,11 @@ class HostBuildServingTest extends TestCase
         $networking->method('detectAndCreateProxyRules')->willReturnCallback(function (): void {
             $this->routed[] = 'detectAndCreateProxyRules';
         });
-        $framework = new FrameworkStrategy($this->harnessDind(['UID' => 1001, 'GID' => 1001], null, true, networking: $networking));
+        $environment = $this->createStub(ProjectEnvironment::class);
+        $environment->method('createMissingComposeEnvFiles')->willReturnCallback(function (): void {
+            $this->envFilesCreated++;
+        });
+        $framework = new FrameworkStrategy($this->harnessDind(['UID' => 1001, 'GID' => 1001], null, true, networking: $networking, environment: $environment));
         $framework->apply($decision, $this->dir, '1001:1001');
         $this->events[] = '== build';
         $plan = $this->hostCompile()->run();

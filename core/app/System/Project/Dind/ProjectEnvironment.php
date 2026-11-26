@@ -1139,6 +1139,12 @@ class ProjectEnvironment
             && self::hasBlankValue($row);
     }
 
+    /** {@see materializeComposeEnvFiles()} for the compose file as it is now, which a host build may have rewritten. */
+    public function createMissingComposeEnvFiles(): void
+    {
+        $this->materializeComposeEnvFiles($this->dind->userAppDirPath(), $this->dind->userModel()->getChownString());
+    }
+
     private function materializeNestedEnvExamples(string $projectDir, ?string $chown): void
     {
         $logger = $this->dind->shell()->logger();
