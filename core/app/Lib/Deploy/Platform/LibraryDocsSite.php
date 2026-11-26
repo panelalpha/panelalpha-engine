@@ -117,8 +117,22 @@ final class LibraryDocsSite
         return $sites;
     }
 
-    /** @return array{manifest: PlatformManifest, decision: array<string, mixed>}|null */
-    private static function siteIn(ProjectContext $context, string $folder, ?string $directory): ?array
+    /**
+     * Whether $directory's own name says it holds a site: one of FOLDERS, alone or joined to another word (`docs-web`).
+     */
+    public static function namesSiteFolder(string $directory): bool
+    {
+        $words = preg_split('/[-_.]/', strtolower(basename($directory))) ?: [];
+
+        return array_intersect($words, self::FOLDERS) !== [];
+    }
+
+    /**
+     * The site generator's hit for $folder of $context, null when it is not a documentation site.
+     *
+     * @return array{manifest: PlatformManifest, decision: array<string, mixed>}|null
+     */
+    public static function siteIn(ProjectContext $context, string $folder, ?string $directory = null): ?array
     {
         $dir = $context->path($folder);
         if (! is_dir($dir) || is_link($dir)) {

@@ -48,6 +48,31 @@ class HostCompileFrontendBuildTest extends TestCase
         $this->assertStringEndsWith(' && npm run build --workspaces --if-present', LocalRoot::build($commands[0])['script']);
     }
 
+    /** TuraIDC: the workspace's VitePress docs in docs-web/ do not compile, and the PHP app never serves them. */
+    public function test_a_workspace_build_leaves_the_documentation_site_out(): void
+    {
+        $dir = sys_get_temp_dir().'/php-workspace-docs-'.bin2hex(random_bytes(4));
+        $files = [
+            'package.json' => '{"name":"turaidc","private":true,"packageManager":"pnpm@11.13.1"}',
+            'pnpm-workspace.yaml' => "packages:\n  - docs-web\n  - frontend-admin-v3\n",
+            'docs-web/package.json' => '{"name":"turaidc-docs-web","scripts":{"build":"vitepress build"},"devDependencies":{"vitepress":"^1.6.4"}}',
+            'docs-web/.vitepress/config.mts' => "export default {};\n",
+            'frontend-admin-v3/package.json' => '{"name":"turaidc-admin-v3","scripts":{"build":"vite build"}}',
+        ];
+        foreach ($files as $relative => $contents) {
+            @mkdir(dirname($dir.'/'.$relative), 0777, true);
+            file_put_contents($dir.'/'.$relative, $contents);
+        }
+        try {
+            $build = (new \ReflectionMethod(HostCompile::class, 'workspaceBuild'))
+                ->invoke(new HostCompile($this->project($this->system([]))), null, $dir, 'pnpm');
+        } finally {
+            exec('rm -rf '.escapeshellarg($dir));
+        }
+
+        $this->assertSame("pnpm -r --if-present --filter '!turaidc-docs-web' run build", $build);
+    }
+
     /**
      * grocy: no scripts at all, and `yarn install` into public/packages is
      * the build. It sits after the cache-gated install, so it runs on a

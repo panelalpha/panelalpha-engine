@@ -198,6 +198,36 @@ class JsPackageManager
     }
 
     /**
+     * {@see workspacesScriptCommand()} without the $skipped members: pnpm filters them out by name, npm (Yarn 1 too) and
+     * Bun run it in each of the $kept member directories instead, or in none.
+     *
+     * @param  list<string>  $kept  member directories
+     * @param  list<string>  $skipped  member package names
+     */
+    public static function workspacesScriptCommandWithout(string $packageManager, string $script, array $kept, array $skipped): string
+    {
+        if ($skipped === []) {
+            return self::workspacesScriptCommand($packageManager, $script);
+        }
+        if ($packageManager === 'pnpm') {
+            return 'pnpm -r --if-present '.self::flags('--filter ', array_map(static fn (string $name): string => '!'.$name, $skipped)).' run '.$script;
+        }
+        if ($kept === []) {
+            return 'true';
+        }
+
+        return $packageManager === 'bun'
+            ? 'bun run '.self::flags('--filter ', array_map(static fn (string $dir): string => './'.$dir, $kept)).' '.$script
+            : 'npm run '.$script.' --if-present '.self::flags('--workspace=', $kept);
+    }
+
+    /** @param  list<string>  $values */
+    private static function flags(string $flag, array $values): string
+    {
+        return implode(' ', array_map(static fn (string $value): string => $flag.escapeshellarg($value), $values));
+    }
+
+    /**
      * The lockfile this manager reads, or null when the project ships none.
      * `bun.lock` outranks `bun.lockb`; `package-lock.json` outranks `npm-shrinkwrap.json`.
      *

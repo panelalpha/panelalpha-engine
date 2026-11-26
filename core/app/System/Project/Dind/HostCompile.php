@@ -53,6 +53,7 @@ use App\Lib\Deploy\Platform\Serve\ServeResolver;
 use App\Lib\Deploy\Platform\Serve\ServeResolvers;
 use App\Lib\Deploy\Platform\Serve\TreeListing;
 use App\Lib\Deploy\Platform\Strategies;
+use App\Lib\Deploy\Platform\WorkspaceBuild;
 use App\Lib\Deploy\Platform\WorkspaceDocsSite;
 use App\System\Privileged;
 use App\System\Project\Dind as DindProject;
@@ -708,7 +709,7 @@ class HostCompile
         $pm = JsPackageManager::detectPackageManager($files, $package);
         $install = JsPackageManager::installCommand($pm, $files, $package, $buildDir);
         $build = $declared ?? ($frontend['workspace']
-            ? JsPackageManager::workspacesScriptCommand($pm, 'build')
+            ? $this->workspaceBuild($logger, $buildDir, $pm)
             : JsPackageManager::scriptCommand($pm, 'build'));
         $nodeImage = Images::nodeImage($buildDir, $package);
         $image = $this->frontendImage($install, $nodeImage, $pm, $phpImage, $package, $build, $buildDir);
@@ -730,6 +731,18 @@ class HostCompile
                 $this->retryOnNode($logger, $e, $projectDir, $nodeImage, $install, $build, $recipeEnv, $cached, $frontend['root']);
             }
         }
+    }
+
+    /** Every workspace's `build` but a documentation site's, {@see WorkspaceBuild}. */
+    private function workspaceBuild(?DeployLogger $logger, string $buildDir, string $pm): string
+    {
+        $build = WorkspaceBuild::of(ProjectContext::at($buildDir), $pm, 'build');
+        $skipped = $build->describe();
+        if ($skipped !== null) {
+            $logger?->info($skipped);
+        }
+
+        return $build->command;
     }
 
     /**

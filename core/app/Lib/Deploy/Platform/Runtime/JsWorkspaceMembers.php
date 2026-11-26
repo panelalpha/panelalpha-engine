@@ -12,6 +12,8 @@ final class JsWorkspaceMembers
 {
     private const MAX_MEMBERS = 64;
 
+    private const LISTED_PATTERN = '#^(?:[\w.@-]+/)*[\w.@-]+(?:/\*)?$#';
+
     /**
      * @param  array<string, mixed>  $package  the root package.json, decoded
      * @return list<string>
@@ -25,6 +27,22 @@ final class JsWorkspaceMembers
         }
 
         return array_slice(array_values(array_unique($dirs)), 0, self::MAX_MEMBERS);
+    }
+
+    /**
+     * Whether directories() lists every member package.json `workspaces` declares: each pattern a literal path or `dir/*`.
+     *
+     * @param  array<string, mixed>  $package  the root package.json, decoded
+     */
+    public static function listsEveryMember(array $package): bool
+    {
+        foreach (JsPackageManager::workspaces($package) as $pattern) {
+            if (preg_match(self::LISTED_PATTERN, $pattern) !== 1) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** @return list<string> */
