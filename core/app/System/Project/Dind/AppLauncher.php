@@ -14,6 +14,7 @@ use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\FailureOutput;
 use App\Lib\Deploy\DetectAppPort;
 use App\Lib\Deploy\Dind\DindBuildStorage;
+use App\Lib\Deploy\Health\CheckResult;
 use App\Lib\Deploy\Plan\DeployOutcome;
 use App\Lib\Deploy\Platform\PlatformManifest;
 use App\Lib\Deploy\Platform\Runtime\HostRunProject;
@@ -25,7 +26,6 @@ use App\Lib\Deploy\Telemetry\Telemetry;
 use App\Lib\Deploy\Workload\Workload;
 use App\System\Project\Dind as DindProject;
 use App\System\Project\Dind\Generation\CheckoutAside;
-use App\System\Project\Dind\Generation\PreviousVersion;
 use App\System\Project\Dind\Generation\RoutingSnapshot;
 use App\System\Project\Dind\Generation\ZeroDowntimeRedeploy;
 use Symfony\Component\Process\Process;
@@ -209,8 +209,9 @@ final class AppLauncher
      */
     private function outcome(Process $process): array
     {
+        $switchedFrom = $this->switchedFrom();
         if ($process->getExitCode() !== 0) {
-            return $this->failedUp($process);
+            return $this->undoneSwitch($switchedFrom, $this->failedUp($process));
         }
         (new RoutingSnapshot($this->project))->apply();
 
@@ -218,19 +219,74 @@ final class AppLauncher
         if ($failure !== null) {
             $this->recordContainerOutput();
 
-            return [
+            return $this->undoneSwitch($switchedFrom, [
                 'stdout' => $process->getOutput(),
                 'stderr' => $failure,
                 'exit_code' => 1,
-            ];
+            ]);
         }
         if (Workload::isWorker($this->project->userModel())) {
             return $this->settledWorker($process);
         }
         $this->settleMarkedWorkers();
-        $this->recordServingVerdict();
+        $report = $this->recordServingVerdict();
+        if ($switchedFrom !== null && ($report['healthy'] ?? null) === false) {
+            return $this->undoneSwitch($switchedFrom, [
+                'stdout' => $process->getOutput(),
+                'stderr' => 'The new version, run as a web project, is not serving: '.self::notServing((array) $report),
+                'exit_code' => 1,
+            ]);
+        }
 
         return self::result($process);
+    }
+
+    /** @param  array<string, mixed>  $report */
+    private static function notServing(array $report): string
+    {
+        $said = [];
+        foreach ((array) ($report['checks'] ?? []) as $check) {
+            if (is_array($check) && ($check['status'] ?? null) === CheckResult::STATUS_FAIL) {
+                $said[] = trim(($check['title'] ?? '').' '.($check['detail'] ?? ''));
+            }
+        }
+        foreach ((array) ($report['ports'] ?? []) as $port) {
+            if (is_array($port) && isset($port['port'], $port['status'], $port['detail'])) {
+                $said[] = AppHealth::describe($port + ['scheme' => null, 'http_code' => null, 'time' => null]);
+            }
+        }
+
+        return $said === [] ? (string) ($report['error'] ?? 'nothing answered') : implode('; ', $said);
+    }
+
+    /**
+     * The workload the running version had when this deploy changes it, read before anything puts it back; null when
+     * the workload stays, or nothing ran before.
+     */
+    private function switchedFrom(): ?string
+    {
+        $entry = (new RoutingSnapshot($this->project))->entry();
+        $was = $entry['details'][Workload::DETAIL] ?? null;
+        if (! Workload::isValid($was)) {
+            return null;
+        }
+
+        return $was === Workload::deployed($this->project->userModel()) ? null : $was;
+    }
+
+    /**
+     * A switch whose new version failed hands back to the previous version, run as it ran; any other failure stands.
+     *
+     * @param  array{stdout: string, stderr: string, exit_code: ?int, previous_kept?: true}  $failed
+     * @return array{stdout: string, stderr: string, exit_code: ?int}
+     */
+    private function undoneSwitch(?string $switchedFrom, array $failed): array
+    {
+        if ($switchedFrom === null || ! empty($failed[ZeroDowntimeRedeploy::PREVIOUS_KEPT])) {
+            return $failed;
+        }
+
+        return $this->previousAgain((string) $failed['stderr'], $switchedFrom) ?? $failed;
     }
 
     /**
@@ -241,16 +297,20 @@ final class AppLauncher
      */
     private function settledWorker(Process $process): array
     {
-        $workers = Workload::workerServices($this->project->userModel());
-        $failure = $this->project->workerSettle()->failure($workers, $this->project->shell()->logger());
-        $this->project->appHealth()->observe();
+        $user = $this->project->userModel();
+        $logger = $this->project->shell()->logger();
+        $switchedFrom = $this->switchedFrom();
+        $failure = $this->project->workerSettle()->failure(Workload::workerServices($user), $logger);
         if ($failure === null) {
             RoutingSnapshot::markGated($this->project->username());
+            $this->project->workerRoutes()->withdraw($user, $logger);
+            $this->project->appHealth()->observe();
 
             return self::result($process);
         }
+        $this->project->appHealth()->observe();
 
-        return $this->previousWorkerAgain($failure) ?? [
+        return $this->previousAgain($failure, $switchedFrom ?? Workload::WORKER) ?? [
             'stdout' => $process->getOutput(),
             'stderr' => $failure,
             'exit_code' => 1,
@@ -258,35 +318,56 @@ final class AppLauncher
     }
 
     /**
-     * The previous version, started again when the new one of a running worker did not stay up; null when there was
-     * none to start, or it did not stay up either.
+     * The previous version, started again when the new one did not come up, and the project left as it ran: its
+     * workload, and the domain a web project keeps or a worker has none of. Null when there was none to start, or it
+     * did not come up either.
      *
      * @return ?array{stdout: string, stderr: string, exit_code: int, previous_kept: true, serving: string}
      */
-    private function previousWorkerAgain(string $failure): ?array
+    private function previousAgain(string $failure, string $previousWorkload): ?array
     {
-        $previous = new PreviousVersion($this->project);
+        $previous = $this->project->previousVersion();
         if (! $previous->restorable()) {
             return null;
         }
         $logger = $this->project->shell()->logger();
-        $logger?->warn('Starting the previous version of the worker again');
+        $logger?->warn('Starting the previous version again');
         $again = $previous->start();
         if ($again !== null) {
-            $logger?->warn("The previous version did not stay running either. {$again}");
+            $logger?->warn("The previous version did not come back either: {$again}");
 
             return null;
         }
         (new RoutingSnapshot($this->project))->routeBack();
+        $this->runAgainAs($previousWorkload);
         $this->project->appHealth()->observe();
+        $serving = $previousWorkload === Workload::WORKER
+            ? 'The previous version was started again and stays running'
+            : 'The previous version was started again and answers';
 
         return [
             'stdout' => '',
-            'stderr' => $failure."\nThe previous version was started again and stays running.",
+            'stderr' => "{$failure}\n{$serving}.",
             'exit_code' => 1,
             ZeroDowntimeRedeploy::PREVIOUS_KEPT => true,
-            ZeroDowntimeRedeploy::SERVING => 'The previous version of the worker was started again and stays running',
+            ZeroDowntimeRedeploy::SERVING => $serving,
         ];
+    }
+
+    /** The project keeps the workload its previous version runs as: a switch that failed is not half made. */
+    private function runAgainAs(string $workload): void
+    {
+        $user = $this->project->userModel();
+        $logger = $this->project->shell()->logger();
+        $asked = $user->getWorkloadSetting();
+        if ($asked !== null && $asked !== $workload) {
+            $user->setWorkload($workload);
+            $user->save();
+            $logger?->warn("The project stays a {$workload} project: its workload is {$workload} again");
+        }
+        if ($workload === Workload::WORKER) {
+            $this->project->workerRoutes()->withdraw($user, $logger);
+        }
     }
 
     /** A web project's worker services are given the settle window too, so the health check after it judges them up. */
@@ -318,7 +399,8 @@ final class AppLauncher
      * Advisory, after the deploy has succeeded: whether the app answers ({@see AppHealth}), asked again
      * after a reroute so the verdict is about the new route, then the certificate its URL depends on ({@see AppCertificate}).
      */
-    private function recordServingVerdict(): void
+    /** @return ?array<string, mixed> the last health report, null when it could not be taken */
+    private function recordServingVerdict(): ?array
     {
         $this->project->alignAppPort();
         $report = $this->project->appHealth()->report();
@@ -330,6 +412,8 @@ final class AppLauncher
             $this->recordContainerOutput();
         }
         $this->project->appCertificate()->remember();
+
+        return $report;
     }
 
     /**

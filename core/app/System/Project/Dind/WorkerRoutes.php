@@ -15,16 +15,24 @@ use App\Models\User;
  * A worker has no domain and no route: its main domain goes with its vhost, certificate, tunnel and rules, and comes
  * back under the project's own name when it runs as web again.
  */
-final class WorkerRoutes
+class WorkerRoutes
 {
     /**
-     * Refused while the project has domains besides its main one: those are the operator's to remove.
+     * Before a worker deploy: nothing is routed to it. Its domain stays until the worker has settled, so a failed switch
+     * leaves a web project with the domain it had. Refused while the project has domains besides its main one.
      *
      * @throws \InvalidArgumentException naming the domains in the way
      */
-    public function withdraw(User $user, ?DeployLogger $logger): void
+    public function prepare(User $user): void
     {
         self::assertNoOtherDomains($user);
+        $user->setAppPort(null);
+        $user->save();
+    }
+
+    /** Once the worker runs: its main domain goes, with its vhost, certificate, tunnel and rules. */
+    public function withdraw(User $user, ?DeployLogger $logger): void
+    {
         $user->setAppPort(null);
         $user->setDetails([Workload::DETAIL_DOMAIN_WITHDRAWN => true]);
         $user->save();

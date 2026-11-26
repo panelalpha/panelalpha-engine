@@ -50,7 +50,7 @@ final class RoutingSnapshot
         $details = $this->project->userModel()->getDetails();
         $served = $details['app_port'] ?? null;
         $state->put(GenerationState::ROUTES, [
-            'details' => self::pick($details),
+            'details' => self::runningAs(self::pick($details)),
             'containers' => $read['running'],
             'hand' => $served === null ? [] : (new RouteSwitch($this->project->system(), $this->project->username()))->handRulesTo((int) $served),
             'applied' => false,
@@ -69,6 +69,22 @@ final class RoutingSnapshot
         $picked = [];
         foreach (self::DETAILS as $key) {
             $picked[$key] = $details[$key] ?? null;
+        }
+
+        return $picked;
+    }
+
+    /**
+     * A version deployed before projects had a workload ran as web, and is started again as one.
+     *
+     * @param  array<string, mixed>  $picked
+     * @return array<string, mixed>
+     */
+    private static function runningAs(array $picked): array
+    {
+        if (! Workload::isValid($picked[Workload::DETAIL] ?? null)) {
+            $picked[Workload::DETAIL] = Workload::WEB;
+            $picked[Workload::DETAIL_SERVICES] = [];
         }
 
         return $picked;

@@ -19,12 +19,16 @@ use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\Networking;
 use App\System\Project\Dind\ProjectEnvironment;
 use App\System\Project\Dind\RegistryLogin;
+use App\System\Project\Dind\Generation\GenerationState;
+use App\System\Project\Dind\Generation\PreviousVersion;
 use App\System\Project\Dind\ShellOperations;
+use App\System\Project\Dind\WorkerRoutes;
 use App\System\Project\Dind\WorkerSettle;
 use App\Lib\Deploy\Workload\Workload;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Process\Process;
 use Tests\Support\ComposePsFixture;
+use Tests\Support\InMemoryDatabase;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
@@ -34,6 +38,8 @@ use Tests\TestCase;
  */
 class AppLauncherStartTest extends TestCase
 {
+    use InMemoryDatabase;
+
     private const APP = '{"Name":"project-app-1","Service":"app","State":"running","ExitCode":0}';
 
     private const WORKER = [Workload::DETAIL => Workload::WORKER, Workload::DETAIL_SERVICES => ['app']];
@@ -91,6 +97,16 @@ class AppLauncherStartTest extends TestCase
 
     private ?string $settleFailure = null;
 
+    /** Whether a previous version is kept to start again, and why starting it fails; null when it comes back. */
+    private bool $previousKept = false;
+
+    private ?string $previousFails = null;
+
+    private int $previousStarted = 0;
+
+    /** @var list<string> what was asked of the worker routes, in order */
+    private array $workerRoutes = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -108,6 +124,9 @@ class AppLauncherStartTest extends TestCase
         $this->logger = null;
         gc_collect_cycles();
         DeployLogger::deleteUserLogs($this->username);
+        foreach ([GenerationState::ROUTES, GenerationState::STOPPED, GenerationState::UNREAD] as $key) {
+            (new GenerationState($this->username))->forget($key);
+        }
         if ($this->portsFile !== '' && is_file($this->portsFile)) {
             unlink($this->portsFile);
         }
@@ -399,6 +418,94 @@ class AppLauncherStartTest extends TestCase
         $this->assertSame([], $this->settled);
     }
 
+    public function test_a_switch_to_worker_whose_worker_does_not_stay_up_leaves_the_web_project_as_it_was(): void
+    {
+        $user = $this->switching(Workload::WEB, Workload::WORKER, ['app_port' => 3000]);
+        $this->settleFailure = 'The worker did not stay running: Docker reports app (exited with code 3, restarted 2 times).';
+
+        $result = $this->launcher(user: $user)->start();
+
+        $this->assertSame(1, $result['exit_code']);
+        $this->assertTrue($result[ZeroDowntimeRedeploy::PREVIOUS_KEPT] ?? false);
+        $this->assertSame(1, $this->previousStarted);
+        $this->assertSame([], $this->workerRoutes, 'the web project keeps its domain, certificate and rules');
+        $this->assertSame(Workload::WEB, User::findByUsername($this->username)?->getWorkloadSetting());
+        $this->assertContains('[warn] The project stays a web project: its workload is web again', $this->lines());
+        $this->assertStringContainsString('The previous version was started again and answers.', $result['stderr']);
+    }
+
+    public function test_a_switch_to_worker_gives_up_the_domain_only_once_the_worker_stays_up(): void
+    {
+        $user = $this->switching(Workload::WEB, Workload::WORKER, ['app_port' => 3000]);
+
+        $result = $this->launcher(user: $user)->start();
+
+        $this->assertSame(0, $result['exit_code']);
+        $this->assertSame(['withdraw'], $this->workerRoutes);
+        $this->assertSame(0, $this->previousStarted);
+        $this->assertSame(Workload::WORKER, User::findByUsername($this->username)?->getWorkloadSetting());
+    }
+
+    public function test_a_switch_to_web_whose_app_does_not_answer_leaves_the_worker_as_it_was(): void
+    {
+        $user = $this->switching(Workload::WORKER, Workload::WEB, ['app_port' => null]);
+        $this->reports = [['healthy' => false, 'ports' => [['port' => 3000, 'scheme' => 'http', 'status' => 'down', 'http_code' => null, 'time' => null, 'detail' => 'Failed to connect']]]];
+
+        $result = $this->launcher(user: $user)->start();
+
+        $this->assertSame(1, $result['exit_code']);
+        $this->assertTrue($result[ZeroDowntimeRedeploy::PREVIOUS_KEPT] ?? false);
+        $this->assertStringStartsWith('The new version, run as a web project, is not serving: Health check: http://127.0.0.1:3000/ did not answer', $result['stderr']);
+        $this->assertSame(['withdraw'], $this->workerRoutes, 'the domain the web version was given goes again');
+        $this->assertSame(Workload::WORKER, User::findByUsername($this->username)?->getWorkloadSetting());
+    }
+
+    public function test_a_switch_to_web_that_answers_stays_web(): void
+    {
+        $user = $this->switching(Workload::WORKER, Workload::WEB, ['app_port' => null]);
+        $this->reports = [['healthy' => true, 'serving' => 'ok', 'ports' => [['port' => 3000, 'scheme' => 'http', 'status' => 'ok', 'http_code' => 200, 'time' => 0.01, 'detail' => 'HTTP 200']]]];
+
+        $result = $this->launcher(user: $user)->start();
+
+        $this->assertSame(0, $result['exit_code']);
+        $this->assertSame(0, $this->previousStarted);
+        $this->assertSame([], $this->workerRoutes);
+        $this->assertSame(Workload::WEB, User::findByUsername($this->username)?->getWorkloadSetting());
+    }
+
+    /**
+     * A redeploy from $from to $to, with a previous version kept to start again: the project as stored, the running
+     * version as the routing snapshot noted it.
+     *
+     * @param  array<string, mixed>  $previousDetails
+     */
+    private function switching(string $from, string $to, array $previousDetails): User
+    {
+        $this->bootInMemoryDatabase();
+        $this->deploying();
+        $this->ps = [self::APP];
+        $this->previousKept = true;
+        $user = $this->makeUser($this->username, [
+            'deploy_strategy' => 'node',
+            Workload::DETAIL => $to,
+            Workload::DETAIL_SERVICES => $to === Workload::WORKER ? ['app'] : [],
+            'app_port' => $to === Workload::WEB ? 3000 : null,
+        ]);
+        $user->setWorkload($to);
+        $user->save();
+        (new GenerationState($this->username))->put(GenerationState::ROUTES, [
+            'details' => [Workload::DETAIL => $from, Workload::DETAIL_SERVICES => $from === Workload::WORKER ? ['app'] : [], ...$previousDetails],
+            'containers' => ['c1'],
+            'hand' => [],
+            'applied' => false,
+            'gated' => false,
+            'deploy' => null,
+            'owner' => GenerationState::owner(),
+        ]);
+
+        return $user;
+    }
+
     private function deploying(): void
     {
         $this->logger = DeployLogger::start($this->username);
@@ -498,7 +605,7 @@ class AppLauncherStartTest extends TestCase
     }
 
     /** @param array<string, mixed> $details */
-    private function launcher(array $details = [], bool $environmentFails = false, bool $runFileFails = false): AppLauncher
+    private function launcher(array $details = [], bool $environmentFails = false, bool $runFileFails = false, ?User $user = null): AppLauncher
     {
         $filesystem = $this->createStub(Filesystem::class);
         if ($runFileFails) {
@@ -565,9 +672,11 @@ class AppLauncherStartTest extends TestCase
             $environment->method('forPortDetection')->willThrowException(new \RuntimeException('.env unreadable'));
         }
 
-        $user = new User();
-        $user->username = $this->username;
-        $user->setDetails(['deploy_strategy' => 'dockerfile', ...$details]);
+        if ($user === null) {
+            $user = new User();
+            $user->username = $this->username;
+            $user->setDetails(['deploy_strategy' => 'dockerfile', ...$details]);
+        }
 
         $project = $this->createStub(Dind::class);
         $project->method('innerDocker')->willReturn($inner);
@@ -597,6 +706,19 @@ class AppLauncherStartTest extends TestCase
             return $this->settleFailure;
         });
         $project->method('workerSettle')->willReturn($settle);
+        $previous = $this->createStub(PreviousVersion::class);
+        $previous->method('restorable')->willReturnCallback(fn (): bool => $this->previousKept);
+        $previous->method('start')->willReturnCallback(function (): ?string {
+            $this->previousStarted++;
+
+            return $this->previousFails;
+        });
+        $project->method('previousVersion')->willReturn($previous);
+        $routes = $this->createStub(WorkerRoutes::class);
+        $routes->method('withdraw')->willReturnCallback(function (): void {
+            $this->workerRoutes[] = 'withdraw';
+        });
+        $project->method('workerRoutes')->willReturn($routes);
 
         return new AppLauncher($project);
     }

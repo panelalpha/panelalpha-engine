@@ -10,7 +10,7 @@ use App\System\Project\Dind as DindProject;
  * The version that served before a redeploy, started again once its containers were replaced: from the
  * checkout kept in ~/.project-prev, the `panelalpha-serving` image tags and the routing snapshot's details.
  */
-final class PreviousVersion
+class PreviousVersion
 {
     private const COMPOSE_TIMEOUT_SECONDS = 600;
 

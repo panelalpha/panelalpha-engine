@@ -395,12 +395,12 @@ class PrepareFromSource
         $this->dind->strategy()->keepEngineFilesOutOfBuildContext($decision, $projectDir, $chown);
     }
 
-    /** A worker gives up its domain and every rule to it; a web project gets its domain back if a worker had none. */
+    /** A worker is routed nothing; a web project gets its domain back if a worker had none. */
     private function route(ModelsUser $user): void
     {
         $logger = $this->dind->shell()->logger();
         if (Workload::isWorker($user)) {
-            $this->dind->workerRoutes()->withdraw($user, $logger);
+            $this->dind->workerRoutes()->prepare($user);
 
             return;
         }

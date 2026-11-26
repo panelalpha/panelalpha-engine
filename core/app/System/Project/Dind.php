@@ -32,6 +32,7 @@ use App\System\Project\Dind\ComposeWriter;
 use App\System\Project\Dind\ContainerOperations;
 use App\System\Project\Dind\CpuLimitDeferred;
 use App\System\Project\Dind\DeployStrategy;
+use App\System\Project\Dind\Generation\PreviousVersion;
 use App\System\Project\Dind\HostCompile;
 use App\System\Project\Dind\HostDiskGuard;
 use App\System\Project\Dind\InnerBuildGuard;
@@ -275,6 +276,11 @@ class Dind implements DeployableDindProject, Runtime
     public function workerSettle(): WorkerSettle
     {
         return new WorkerSettle($this->workerProcesses());
+    }
+
+    public function previousVersion(): PreviousVersion
+    {
+        return new PreviousVersion($this);
     }
 
     public function workerHealth(): WorkerHealth
