@@ -5,21 +5,49 @@ namespace App\Lib\Deploy\Platform\Probes;
 use App\Lib\Deploy\Platform\ProjectContext;
 
 /**
- * Where adapter-static writes the site, without running the build: the literal `pages` it is given, else `build`.
+ * Where adapter-static writes the site, without running the build: the literal `pages` it is given, else `build`; and
+ * whether it writes a `fallback` page for the routes it did not prerender.
  */
 final class SvelteKitOutputDir
 {
     private const STATIC_ADAPTER = 'static';
 
+    private const FALLBACK = '/\bfallback\s*:/';
+
+    private const LITERAL_FALLBACK = '/\bfallback\s*:\s*([\'"`])[^\'"`$]+\1/';
+
     public static function outputDir(string $projectDir, string $default = 'build'): string
+    {
+        $config = self::staticAdapterConfig($projectDir);
+
+        return $config === null ? $default : (self::pages($config) ?? $default);
+    }
+
+    /** Whether adapter-static is given a fallback page; null when the config uses another adapter or computes one. */
+    public static function writesFallback(string $projectDir): ?bool
+    {
+        $config = self::staticAdapterConfig($projectDir);
+        if ($config === null) {
+            return null;
+        }
+        $code = JsConfigText::withoutComments($config);
+        if (preg_match(self::FALLBACK, $code) !== 1) {
+            return false;
+        }
+
+        return preg_match(self::LITERAL_FALLBACK, $code) === 1 ? true : null;
+    }
+
+    /** The text of the config that imports adapter-static; null when none does. */
+    private static function staticAdapterConfig(string $projectDir): ?string
     {
         $context = ProjectContext::at($projectDir);
         $configured = SvelteKitAdapter::configuredIn($context);
         if ($configured === null || $configured['adapter'] !== self::STATIC_ADAPTER) {
-            return $default;
+            return null;
         }
 
-        return self::pages((string) $context->contents($configured['file'])) ?? $default;
+        return (string) $context->contents($configured['file']);
     }
 
     /** A literal, project-relative `pages` option, or null. */

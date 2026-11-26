@@ -12,6 +12,11 @@ final class NextExportConfig
 {
     private const EXPORT = '/(?:\boutput|([\'"])output\1)\s*:\s*[\'"]export[\'"]/';
 
+    private const STANDALONE = '/(?:\boutput|([\'"])output\1)\s*:\s*[\'"]standalone[\'"]/';
+
+    /** A tracing root moves the standalone server below `.next/standalone` to wherever the app sits under that root. */
+    private const TRACING_ROOT = '/\boutputFileTracingRoot\b/';
+
     /** A literal one-segment `distDir`, which Next.js 13.4+ writes an `output: "export"` build to instead of `out`. */
     private const DIST_DIR = '/(?:\bdistDir|([\'"])distDir\1)\s*:\s*[\'"](?:\.\/)?([A-Za-z0-9_][A-Za-z0-9._-]*)\/?[\'"]/';
 
@@ -38,6 +43,14 @@ final class NextExportConfig
     public static function exportsUnconditionally(string $config): bool
     {
         return JsConfigText::of($config)->ownMatches(self::EXPORT) !== [];
+    }
+
+    /** Whether every build writes a standalone server where Next.js puts it by default, under no tracing root of its own. */
+    public static function buildsDefaultStandalone(string $config): bool
+    {
+        $text = JsConfigText::of($config);
+
+        return $text->ownMatches(self::STANDALONE) !== [] && preg_match(self::TRACING_ROOT, $text->code) !== 1;
     }
 
     /** Where the build writes the export: the config's own `distDir` when it exports for every build, else $default. */

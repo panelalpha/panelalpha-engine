@@ -2,6 +2,7 @@
 
 namespace App\Lib\Deploy\Platform\Serve;
 
+use App\Lib\Deploy\Compose\AppRoot;
 use App\Lib\Deploy\Platform\PlatformManifest;
 use App\Lib\Deploy\Platform\Probes\NextExportConfig;
 use App\Lib\Deploy\Platform\Probes\NextExportProbe;
@@ -61,7 +62,23 @@ final class NextjsServe extends FrameworkServe
         return $folders;
     }
 
-    protected function predictedSite(): string
+    /** `output: "standalone"` is started from the standalone server the build will write, where Next.js writes it. */
+    protected function configuredServing(array $decision, string $appDir): ?ServePlan
+    {
+        $workspace = trim((string) ($decision['workspace_relative'] ?? ''), '/');
+        $config = NextExportConfig::read(rtrim($appDir.'/'.$workspace, '/'));
+        if ($config === null || ! NextExportConfig::buildsDefaultStandalone($config)) {
+            return null;
+        }
+
+        return ServePlan::node(
+            BuildOutput::checkoutPath(AppRoot::relative($decision), BuildOutput::under($workspace, self::BUILD_DIR)),
+            self::standaloneStart($workspace, self::standaloneServerDir($workspace, $workspace)),
+            ServePlan::PREDICTED
+        );
+    }
+
+    protected function predictedSite(string $appDir): string
     {
         return ServePlan::SITE_NEXT_EXPORT;
     }
@@ -124,7 +141,7 @@ final class NextjsServe extends FrameworkServe
         if ($relative === null) {
             return null;
         }
-        $serverDir = BuildOutput::under(BuildOutput::under($workspace, self::STANDALONE_DIR), $relative);
+        $serverDir = self::standaloneServerDir($workspace, $relative);
 
         return $build->wrote($serverDir.'/server.js')
             ? $this->standalonePlan($build, $workspace, $serverDir, 'the build recorded a standalone server, '.$serverDir.'/server.js, in '.self::SERVER_RECORD)
@@ -193,6 +210,14 @@ final class NextjsServe extends FrameworkServe
         return $build->wrote($buildId)
             ? ServePlan::node($build->inCheckout(BuildOutput::under($workspace, self::BUILD_DIR)), null, $reason ?? "the build wrote {$buildId}, a Next.js server build")
             : null;
+    }
+
+    /** Where server.js sits in the standalone tree of the app in $workspace: at $relative, the app's folder below the tracing root. */
+    private static function standaloneServerDir(string $workspace, string $relative): string
+    {
+        $root = BuildOutput::under($workspace, self::STANDALONE_DIR);
+
+        return $relative === '' ? $root : BuildOutput::under($root, $relative);
     }
 
     /** The standalone tree serves `.next/static` and `public/` only from beside server.js, where Next.js leaves them uncopied. */

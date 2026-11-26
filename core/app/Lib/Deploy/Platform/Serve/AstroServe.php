@@ -33,7 +33,7 @@ final class AstroServe extends FrameworkServe
         return [self::outDir(AstroOutputDir::outputDir($appDir, self::OUT_DIR)) => []];
     }
 
-    protected function predictedSite(): string
+    protected function predictedSite(string $appDir): string
     {
         return ServePlan::SITE_PAGES;
     }

@@ -207,7 +207,7 @@ class PlanSettlementTest extends TestCase
     {
         $this->writeProject('package.json', '{"name":"app","type":"module","devDependencies":{"@sveltejs/kit":"^2.0.0","@sveltejs/adapter-static":"^3.0.0","svelte":"^5.0.0","vite":"^5.0.0"},"scripts":{"build":"vite build"}}');
         $this->writeProject('package-lock.json', '{}');
-        $this->writeProject('svelte.config.js', "import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter() } };\n");
+        $this->writeProject('svelte.config.js', "import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter({ fallback: '200.html' }) } };\n");
         $decision = DetectProjectStrategy::detect($this->root.'/project');
         DeployOutcome::of($this->logger)?->prepared($decision, $this->root.'/project', null);
 

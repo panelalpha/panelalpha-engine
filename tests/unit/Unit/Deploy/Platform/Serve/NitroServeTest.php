@@ -130,6 +130,24 @@ class NitroServeTest extends TestCase
         $this->resolve(self::NUXT);
     }
 
+    public function test_the_static_preset_in_nuxt_config_is_predicted_as_the_site_it_writes(): void
+    {
+        $this->put('nuxt.config.ts', "export default defineNuxtConfig({ nitro: { preset: 'static' } });\n");
+
+        $plan = (new NitroServe)->predict(self::NUXT, $this->dir);
+
+        $this->assertSame(['nginx', '.output/public', ServePlan::SITE_SPA], [$plan->runtime, $plan->root, $plan->site]);
+    }
+
+    public function test_a_preset_nuxt_config_does_not_set_for_every_build_is_predicted_as_the_recipes_server(): void
+    {
+        $this->put('nuxt.config.ts', "export default defineNuxtConfig({ nitro: { preset: process.env.CI ? 'static' : 'node-server' } });\n");
+
+        $plan = (new NitroServe)->predict(self::NUXT, $this->dir);
+
+        $this->assertSame(['node', null], [$plan->runtime, $plan->root]);
+    }
+
     /**
      * @param  array<string, mixed>  $decision
      * @param  list<string>  $nested

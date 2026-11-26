@@ -78,6 +78,18 @@ class SvelteKitServeTest extends TestCase
         $this->assertSame(['build' => []], (new SvelteKitServe)->outputFolders([], $this->dir));
     }
 
+    public function test_adapter_static_without_a_fallback_is_predicted_as_pages_and_with_one_as_a_single_page_app(): void
+    {
+        $this->put('package.json', '{"devDependencies":{"@sveltejs/kit":"^2.0.0","@sveltejs/adapter-static":"^3.0.0"}}');
+        $this->put('svelte.config.js', "import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter() } };\n");
+        $pages = (new SvelteKitServe)->predict(self::STATIC, $this->dir);
+        $this->put('svelte.config.js', "import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter({ fallback: '200.html' }) } };\n");
+        $spa = (new SvelteKitServe)->predict(self::STATIC, $this->dir);
+
+        $this->assertSame([ServePlan::SITE_PAGES, 'build'], [$pages->site, $pages->root]);
+        $this->assertSame([ServePlan::SITE_SPA, 'build'], [$spa->site, $spa->root]);
+    }
+
     /** @param  array<string, mixed>  $decision */
     private function resolve(array $decision): ServePlan
     {

@@ -106,4 +106,24 @@ class NextExportConfigTest extends TestCase
     {
         $this->assertSame($expected, NextExportConfig::exportDirectory($config, 'out'));
     }
+
+    /** @return array<string, array{string, bool}> */
+    public static function standalone(): array
+    {
+        return [
+            'plain object' => ['const nextConfig = { output: "standalone" };', true],
+            'typed config' => ["const nextConfig: NextConfig = {\n  output: 'standalone',\n};", true],
+            'under a condition' => ['module.exports = { ...(docker ? { output: "standalone" } : {}) };', false],
+            'commented' => ["module.exports = {\n  // output: 'standalone',\n};", false],
+            'an export' => ['module.exports = { output: "export" };', false],
+            'a tracing root of its own' => ['module.exports = { output: "standalone", outputFileTracingRoot: path.join(__dirname, "../../") };', false],
+            'none' => ['module.exports = {};', false],
+        ];
+    }
+
+    #[DataProvider('standalone')]
+    public function test_a_standalone_server_where_next_puts_it_is_read_for_every_build(string $config, bool $expected): void
+    {
+        $this->assertSame($expected, NextExportConfig::buildsDefaultStandalone($config));
+    }
 }

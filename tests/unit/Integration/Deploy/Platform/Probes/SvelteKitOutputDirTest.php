@@ -66,4 +66,32 @@ class SvelteKitOutputDirTest extends ProbeTestCase
 
         $this->assertSame('site', SvelteKitOutputDir::outputDir($this->dir));
     }
+
+    /** @return array<string, array{0: string, 1: ?bool}> */
+    public static function fallbacks(): array
+    {
+        return [
+            'a literal fallback' => ["adapter({ fallback: '200.html' })", true],
+            'the front page as the fallback' => ['adapter({ fallback: "index.html" })', true],
+            'no options' => ['adapter()', false],
+            'options without one' => ["adapter({ pages: 'build', precompress: true })", false],
+            'a commented-out one' => ["adapter({\n  // fallback: '200.html',\n})", false],
+            'a computed one' => ['adapter({ fallback: process.env.FALLBACK })', null],
+        ];
+    }
+
+    #[DataProvider('fallbacks')]
+    public function test_a_fallback_page_is_read_only_when_the_config_names_it_plainly(string $call, ?bool $expected): void
+    {
+        $this->project("import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: {$call} } };\n");
+
+        $this->assertSame($expected, SvelteKitOutputDir::writesFallback($this->dir));
+    }
+
+    public function test_another_adapter_says_nothing_of_a_fallback(): void
+    {
+        $this->project("import adapter from '@sveltejs/adapter-node';\nexport default { kit: { adapter: adapter() } };\n");
+
+        $this->assertNull(SvelteKitOutputDir::writesFallback($this->dir));
+    }
 }

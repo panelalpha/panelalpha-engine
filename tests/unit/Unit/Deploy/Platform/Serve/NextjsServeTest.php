@@ -177,6 +177,39 @@ class NextjsServeTest extends TestCase
         );
     }
 
+    public function test_a_standalone_config_is_predicted_with_the_start_its_build_is_then_run_with(): void
+    {
+        $this->put('next.config.mjs', "export default { output: 'standalone' };\n");
+        $predicted = (new NextjsServe)->predict(self::SERVER, $this->dir);
+        $this->built('.next/BUILD_ID');
+        $this->built('.next/required-server-files.json', json_encode(['config' => ['output' => 'standalone'], 'appDir' => $this->dir, 'relativeAppDir' => '']));
+        $this->built('.next/standalone/server.js');
+
+        $built = $this->resolve(self::SERVER);
+
+        $this->assertSame(['node', '.next', $built->startCommand], [$predicted->runtime, $predicted->root, $predicted->startCommand]);
+        $this->assertStringEndsWith('exec node .next/standalone/server.js', (string) $predicted->startCommand);
+    }
+
+    public function test_a_workspace_apps_standalone_server_is_predicted_below_its_workspace_path(): void
+    {
+        $this->put('apps/web/next.config.js', "module.exports = { output: 'standalone' };\n");
+
+        $plan = (new NextjsServe)->predict(['workspace_relative' => 'apps/web'] + self::SERVER, $this->dir);
+
+        $this->assertSame('apps/web/.next', $plan->root);
+        $this->assertStringEndsWith('exec node apps/web/.next/standalone/apps/web/server.js', (string) $plan->startCommand);
+    }
+
+    public function test_a_standalone_output_the_config_chooses_by_environment_is_predicted_as_the_recipe_starts_it(): void
+    {
+        $this->put('next.config.mjs', "export default { ...(process.env.DOCKER ? { output: 'standalone' } : {}) };\n");
+
+        $plan = (new NextjsServe)->predict(self::SERVER, $this->dir);
+
+        $this->assertSame(['node', null, null], [$plan->runtime, $plan->root, $plan->startCommand]);
+    }
+
     /** @param  array<string, mixed>  $decision */
     private function resolve(array $decision): ServePlan
     {

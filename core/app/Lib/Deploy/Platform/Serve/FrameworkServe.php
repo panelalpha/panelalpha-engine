@@ -31,21 +31,35 @@ abstract class FrameworkServe implements ServeResolver
     /** The plan what the build wrote calls for; null when it wrote nothing this framework is known to write. */
     abstract protected function fromWhatWasBuilt(BuildOutput $build): ?ServePlan;
 
-    /** A site in the folder detection predicted, as this framework writes one; a server as the recipe declares it. */
+    /**
+     * A site in the folder detection predicted, as this framework's config says it writes one; a server as the config
+     * says it is built, else as the recipe declares it.
+     */
     public function predict(array $decision, string $appDir): ServePlan
     {
         if (($decision['runtime'] ?? null) !== PlatformManifest::RUNTIME_NGINX) {
-            return ServePlan::declared($decision, ServePlan::PREDICTED);
+            return $this->configuredServing($decision, $appDir) ?? ServePlan::declared($decision, ServePlan::PREDICTED);
         }
         $folder = NodeRuntime::safeOutputDir($decision['output_directory'] ?? null, BuildOutput::PREDICTED_FALLBACK);
 
-        return ServePlan::predictedSite($decision, $folder, $this->predictedSite());
+        return ServePlan::predictedSite($decision, $folder, $this->predictedSite($appDir));
     }
 
-    /** The kind of site this framework's static build is served as, before the build shows more. */
-    protected function predictedSite(): string
+    /** The kind of site the static build of the application in $appDir is served as, before the build shows more. */
+    protected function predictedSite(string $appDir): string
     {
         return ServePlan::SITE_SPA;
+    }
+
+    /**
+     * How the config in $appDir says a build detection expects a server of is served; null when it says nothing the
+     * recipe does not.
+     *
+     * @param  array<string, mixed>  $decision
+     */
+    protected function configuredServing(array $decision, string $appDir): ?ServePlan
+    {
+        return null;
     }
 
     /** Without evidence the prediction stands, as {@see GenericServe} serves it. */

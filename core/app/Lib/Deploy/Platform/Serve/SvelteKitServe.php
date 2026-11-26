@@ -23,6 +23,12 @@ final class SvelteKitServe extends FrameworkServe
         return SvelteKitOutputDir::outputDir($context->projectDir, self::BUILD_DIR);
     }
 
+    /** Pages per route unless adapter-static is given a fallback page that routes in the browser. */
+    protected function predictedSite(string $appDir): string
+    {
+        return SvelteKitOutputDir::writesFallback($appDir) === false ? ServePlan::SITE_PAGES : ServePlan::SITE_SPA;
+    }
+
     public function outputFolders(array $decision, string $appDir): array
     {
         return [self::BUILD_DIR => [], SvelteKitOutputDir::outputDir($appDir, self::BUILD_DIR) => []];

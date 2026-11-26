@@ -134,12 +134,12 @@ class HostBuildServingTest extends TestCase
         $report = $this->closedReport(DeployLogger::STATUS_SUCCESS);
 
         $this->assertSame([
-            ['kind' => 'serve_mode', 'planned' => 'spa', 'actual' => 'process'],
+            ['kind' => 'serve_mode', 'planned' => 'static', 'actual' => 'process'],
             ['kind' => 'start_command', 'planned' => 'none', 'actual' => 'node build/index.js'],
             ['kind' => 'port', 'planned' => ServePlan::NGINX_PORT, 'actual' => ServePlan::NODE_PORT],
         ], $report['plan_corrections']);
         $this->assertSame('node build/index.js', $this->latestPlan()['actual']['start_command']);
-        $this->assertContains('Plan said a single-page app in build/, the build wrote a Node server: running node build/index.js', $this->loggedLines());
+        $this->assertContains('Plan said static build/, the build wrote a Node server: running node build/index.js', $this->loggedLines());
     }
 
     public function test_an_astro_site_built_as_predicted_closes_with_no_correction(): void
@@ -157,6 +157,117 @@ class HostBuildServingTest extends TestCase
         $plan = $this->latestPlan();
         $this->assertSame($plan['planned'], $plan['actual']);
         $this->assertSame([DeploySpec::SERVE_STATIC, 'dist', ServePlan::predictedPort($decision)], [$plan['actual']['serve_mode'], $plan['actual']['output_dir'], $plan['actual']['port']]);
+    }
+
+    public function test_a_sveltekit_site_prerendered_on_adapter_static_without_a_fallback_is_planned_as_the_pages_it_is_served_as(): void
+    {
+        $this->svelteKit("import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter({ pages: 'build' }) } };\n");
+        $this->writes = ['build/index.html' => '<title>site</title>', 'build/about.html' => '<title>about</title>', 'build/_app/env.js' => ''];
+
+        $plan = $this->servedAsPlanned();
+
+        $this->assertSame([DeploySpec::SERVE_STATIC, 'build'], [$plan['serve_mode'], $plan['output_dir']]);
+    }
+
+    public function test_a_sveltekit_spa_on_adapter_static_with_a_fallback_page_is_planned_as_the_single_page_app_it_is_served_as(): void
+    {
+        $this->svelteKit("import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter({ fallback: 'index.html' }) } };\n");
+        $this->writes = ['build/index.html' => '<title>app</title>', 'build/_app/env.js' => ''];
+
+        $plan = $this->servedAsPlanned();
+
+        $this->assertSame([DeploySpec::SERVE_SPA, 'build'], [$plan['serve_mode'], $plan['output_dir']]);
+    }
+
+    public function test_a_sveltekit_app_on_adapter_node_is_planned_as_the_node_server_it_runs(): void
+    {
+        $this->svelteKit("import adapter from '@sveltejs/adapter-node';\nexport default { kit: { adapter: adapter() } };\n", '@sveltejs/adapter-node');
+        $this->writes = ['build/index.js' => 'import "./handler.js";', 'build/handler.js' => ''];
+
+        $plan = $this->servedAsPlanned();
+
+        $this->assertSame([DeploySpec::SERVE_PROCESS, 'node build/index.js', ServePlan::NODE_PORT], [$plan['serve_mode'], $plan['start_command'], $plan['port']]);
+    }
+
+    public function test_a_sveltekit_site_planned_as_pages_that_wrote_a_fallback_page_corrects_its_serve_mode(): void
+    {
+        $this->svelteKit("import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter() } };\n");
+        $this->writes = ['build/index.html' => '<title>site</title>', 'build/about.html' => '<title>about</title>', 'build/200.html' => '<title>site</title>'];
+
+        $this->deploy($this->planned());
+
+        $this->assertSame([['kind' => 'serve_mode', 'planned' => 'static', 'actual' => 'spa']], $this->closedReport(DeployLogger::STATUS_SUCCESS)['plan_corrections']);
+    }
+
+    public function test_a_generated_nuxt_site_is_planned_as_the_single_page_app_its_200_html_fallback_serves(): void
+    {
+        $this->nuxt('{"build":"nuxt generate"}', "export default defineNuxtConfig({});\n");
+        $this->writes = $this->generatedNuxtSite();
+
+        $plan = $this->servedAsPlanned();
+
+        $this->assertSame([DeploySpec::SERVE_SPA, '.output/public'], [$plan['serve_mode'], $plan['output_dir']]);
+    }
+
+    public function test_a_nuxt_build_on_the_static_preset_is_planned_as_the_site_it_writes_rather_than_a_server(): void
+    {
+        $this->nuxt('{"build":"nuxt build"}', "export default defineNuxtConfig({ nitro: { preset: 'static' } });\n");
+        $this->writes = $this->generatedNuxtSite();
+
+        $plan = $this->servedAsPlanned();
+
+        $this->assertSame([DeploySpec::SERVE_SPA, '.output/public', ServePlan::NGINX_PORT], [$plan['serve_mode'], $plan['output_dir'], $plan['port']]);
+    }
+
+    public function test_a_nuxt_server_build_is_planned_as_the_nitro_server_it_runs(): void
+    {
+        $this->nuxt('{"build":"nuxt build"}', "export default defineNuxtConfig({ ssr: true });\n");
+        $this->writes = [
+            '.output/server/index.mjs' => 'export {};',
+            '.output/nitro.json' => '{"preset":"node-server","commands":{"preview":"node server/index.mjs"}}',
+        ];
+
+        $plan = $this->servedAsPlanned();
+
+        $this->assertSame([DeploySpec::SERVE_PROCESS, ServePlan::NODE_PORT], [$plan['serve_mode'], $plan['port']]);
+    }
+
+    public function test_a_next_standalone_build_is_planned_with_the_start_its_standalone_server_runs(): void
+    {
+        $this->next("export default { output: 'standalone' };\n");
+        $this->writes = [
+            '.next/BUILD_ID' => 'abc',
+            '.next/standalone/server.js' => '',
+            '.next/required-server-files.json' => json_encode(['config' => ['output' => 'standalone'], 'appDir' => $this->dir, 'relativeAppDir' => '']),
+        ];
+
+        $plan = $this->servedAsPlanned();
+
+        $this->assertSame(DeploySpec::SERVE_PROCESS, $plan['serve_mode']);
+        $this->assertStringEndsWith('exec node .next/standalone/server.js', (string) $plan['start_command']);
+    }
+
+    public function test_a_next_export_is_planned_as_the_pages_it_is_served_as(): void
+    {
+        $this->next("export default { output: 'export' };\n");
+        $this->writes = ['.next/BUILD_ID' => 'abc', 'out/index.html' => '<title>site</title>', 'out/about.html' => '<title>about</title>'];
+
+        $plan = $this->servedAsPlanned();
+
+        $this->assertSame([DeploySpec::SERVE_STATIC, 'out', ServePlan::NGINX_PORT], [$plan['serve_mode'], $plan['output_dir'], $plan['port']]);
+    }
+
+    public function test_a_next_build_whose_config_says_standalone_that_wrote_no_standalone_server_corrects_its_start_command(): void
+    {
+        $this->next("export default { output: 'standalone' };\n");
+        $this->writes = ['.next/BUILD_ID' => 'abc'];
+
+        $this->deploy($this->planned());
+        $corrections = $this->closedReport(DeployLogger::STATUS_SUCCESS)['plan_corrections'];
+
+        $this->assertCount(1, $corrections);
+        $this->assertSame(['start_command', 'npm start'], [$corrections[0]['kind'], $corrections[0]['actual']]);
+        $this->assertStringEndsWith('exec node .next/standalone/server.js', $corrections[0]['planned']);
     }
 
     public function test_a_serve_setting_the_project_made_before_the_build_is_its_plan_not_a_correction(): void
@@ -291,6 +402,60 @@ class HostBuildServingTest extends TestCase
         DeployOutcome::of($this->logger)?->prepared(ServeOverride::withSettingsOf($this->projectModel(), $decision), $this->dir, null);
 
         return $decision;
+    }
+
+    /**
+     * Detection's plan, deployed and closed: the build bore it out, so nothing was corrected.
+     *
+     * @return array<string, mixed> the plan as it was served
+     */
+    private function servedAsPlanned(): array
+    {
+        $this->deploy($this->planned());
+        $report = $this->closedReport(DeployLogger::STATUS_SUCCESS);
+
+        $this->assertSame([], $report['plan_corrections']);
+        $plan = $this->latestPlan();
+        $this->assertSame($plan['planned'], $plan['actual']);
+
+        return $plan['actual'];
+    }
+
+    private function svelteKit(string $config, string $adapter = '@sveltejs/adapter-static'): void
+    {
+        $this->source('package.json', '{"name":"app","type":"module","devDependencies":{"@sveltejs/kit":"^2.0.0","'.$adapter.'":"^3.0.0","svelte":"^5.0.0","vite":"^5.0.0"},"scripts":{"build":"vite build"}}');
+        $this->source('package-lock.json', '{}');
+        $this->source('svelte.config.js', $config);
+    }
+
+    private function nuxt(string $scripts, string $config): void
+    {
+        $this->source('package.json', '{"name":"site","private":true,"type":"module","dependencies":{"nuxt":"^4.0.0","vue":"^3.5.0"},"scripts":'.$scripts.'}');
+        $this->source('package-lock.json', '{}');
+        $this->source('nuxt.config.ts', $config);
+    }
+
+    private function next(string $config): void
+    {
+        $this->source('package.json', '{"name":"site","dependencies":{"next":"^16.0.0","react":"^19.0.0","react-dom":"^19.0.0"},"scripts":{"build":"next build","start":"next start"}}');
+        $this->source('package-lock.json', '{}');
+        $this->source('next.config.mjs', $config);
+    }
+
+    /**
+     * What Nuxt 4.4 writes for a prerendered site, `nuxt generate` or the static preset, `ssr` on or off.
+     *
+     * @return array<string, string>
+     */
+    private function generatedNuxtSite(): array
+    {
+        return [
+            '.output/public/index.html' => '<title>site</title>',
+            '.output/public/about/index.html' => '<title>about</title>',
+            '.output/public/200.html' => '<title>site</title>',
+            '.output/public/404.html' => '<title>404</title>',
+            '.output/nitro.json' => '{"preset":"static","commands":{"preview":"npx serve public"}}',
+        ];
     }
 
     /** @return array<string, mixed> */

@@ -42,11 +42,11 @@ class DeploySpecTest extends ReportTestCase
         $this->assertContains('nextjs', $plan['candidates']);
     }
 
-    public function test_a_sveltekit_site_on_adapter_static_plans_a_single_page_app_in_its_build_folder(): void
+    public function test_a_sveltekit_spa_on_adapter_static_plans_a_single_page_app_in_its_build_folder(): void
     {
         $this->write('package.json', '{"name":"app","type":"module","devDependencies":{"@sveltejs/kit":"^2.0.0","@sveltejs/adapter-static":"^3.0.0","svelte":"^5.0.0","vite":"^5.0.0"},"scripts":{"build":"vite build"}}');
         $this->write('package-lock.json', '{}');
-        $this->write('svelte.config.js', "import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter() } };\n");
+        $this->write('svelte.config.js', "import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter({ fallback: '200.html' }) } };\n");
 
         $plan = $this->plan();
 
@@ -54,6 +54,29 @@ class DeploySpecTest extends ReportTestCase
         $this->assertSame([DeploySpec::SERVE_SPA, 'build', DeploySpec::BUILD_HOST], [$plan['serve_mode'], $plan['output_dir'], $plan['build_path']]);
         $this->assertSame('npm', $plan['package_manager']);
         $this->assertNull($plan['start_command']);
+    }
+
+    public function test_a_sveltekit_site_on_adapter_static_without_a_fallback_plans_its_prerendered_pages(): void
+    {
+        $this->write('package.json', '{"name":"app","type":"module","devDependencies":{"@sveltejs/kit":"^2.0.0","@sveltejs/adapter-static":"^3.0.0","svelte":"^5.0.0","vite":"^5.0.0"},"scripts":{"build":"vite build"}}');
+        $this->write('package-lock.json', '{}');
+        $this->write('svelte.config.js', "import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: adapter() } };\n");
+
+        $plan = $this->plan();
+
+        $this->assertSame([DeploySpec::SERVE_STATIC, 'build', ServePlan::NGINX_PORT], [$plan['serve_mode'], $plan['output_dir'], $plan['port']]);
+    }
+
+    public function test_a_next_standalone_build_plans_the_start_of_its_standalone_server(): void
+    {
+        $this->write('package.json', '{"name":"site","dependencies":{"next":"^16.0.0","react":"^19.0.0","react-dom":"^19.0.0"},"scripts":{"build":"next build","start":"next start"}}');
+        $this->write('package-lock.json', '{}');
+        $this->write('next.config.ts', "const nextConfig = { output: 'standalone' };\nexport default nextConfig;\n");
+
+        $plan = $this->plan();
+
+        $this->assertSame([DeploySpec::SERVE_PROCESS, ServePlan::NODE_PORT], [$plan['serve_mode'], $plan['port']]);
+        $this->assertStringEndsWith('exec node .next/standalone/server.js', (string) $plan['start_command']);
     }
 
     public function test_a_next_export_plans_its_pages_on_the_port_the_prepare_publishes_a_site_on(): void

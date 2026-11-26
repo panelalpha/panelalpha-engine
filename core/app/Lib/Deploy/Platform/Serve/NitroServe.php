@@ -2,14 +2,16 @@
 
 namespace App\Lib\Deploy\Platform\Serve;
 
+use App\Lib\Deploy\Platform\Probes\JsConfigText;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Runtime\ScriptChain;
 use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
 
 /**
  * Nitro (Nuxt, TanStack Start) writes its server to `.output/server` and its public files to `.output/public`;
- * `nuxt generate` writes only the latter, and `.output/nitro.json` records which preset built it. A workspace app's
- * `.output` sits beside its Vite root and is served there.
+ * `nuxt generate` and Nuxt's static preset write only the latter, with a `200.html` fallback whether `ssr` is on or off,
+ * and `.output/nitro.json` records which preset built it. A workspace app's `.output` sits beside its Vite root and is
+ * served there.
  */
 final class NitroServe extends FrameworkServe
 {
@@ -29,6 +31,10 @@ final class NitroServe extends FrameworkServe
 
     private const NODE_PREVIEW = '~\Anode\s+(?:\./)?(server/[\w./-]+\.m?js)\z~';
 
+    private const NUXT_CONFIG = 'nuxt.config';
+
+    private const CONFIGURED_STATIC_PRESET = '/\bpreset\s*:\s*[\'"]static[\'"]/';
+
     public function predictsStatic(ProjectContext $context, array $decision): bool
     {
         $build = $context->script('build');
@@ -46,6 +52,17 @@ final class NitroServe extends FrameworkServe
     {
         return $this->fromWhatWasBuilt($build)
             ?? throw new \Exception(StandaloneNodeServe::missingEntryMessage());
+    }
+
+    /** `nitro.preset: 'static'` in nuxt.config builds the site `nuxt generate` does, whatever the build command. */
+    protected function configuredServing(array $decision, string $appDir): ?ServePlan
+    {
+        $config = ProjectContext::firstConfigContents($appDir, self::NUXT_CONFIG);
+        if ($config === null || JsConfigText::of($config)->ownMatches(self::CONFIGURED_STATIC_PRESET, ['nitro']) === []) {
+            return null;
+        }
+
+        return ServePlan::predictedSite($decision, self::PUBLIC_DIR, $this->predictedSite($appDir));
     }
 
     public function outputFolders(array $decision, string $appDir): array
