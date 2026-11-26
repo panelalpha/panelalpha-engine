@@ -57,7 +57,8 @@ final class PlanSettlement
     }
 
     /**
-     * Grouped by the recipe whose plan was wrong, the kind and planned → actual.
+     * Grouped by the recipe whose plan was wrong, the kind and planned → actual; a port by where the planned one came
+     * from, the detail keeping both numbers.
      *
      * @param  list<PlanCorrection>  $corrections
      */
@@ -67,7 +68,8 @@ final class PlanSettlement
         $withLog = Telemetry::tier() >= DeployReport::TIER_LOG;
         foreach ($corrections as $correction) {
             $change = self::sent($correction, $correction->planned, $withLog).' → '.self::sent($correction, $correction->actual, $withLog);
-            Telemetry::signal($username, $correction->signal(), "{$change} (recipe {$recipe})", "{$recipe} {$correction->kind} {$change}");
+            $grouped = $correction->kind === PlanCorrection::PORT ? PlannedPortSource::of($planned).' → '.PlannedPortSource::MOVED : $change;
+            Telemetry::signal($username, $correction->signal(), "{$change} (recipe {$recipe})", "{$recipe} {$correction->kind} {$grouped}");
         }
     }
 

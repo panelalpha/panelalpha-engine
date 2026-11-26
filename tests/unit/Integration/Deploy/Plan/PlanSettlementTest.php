@@ -5,6 +5,7 @@ namespace Tests\Integration\Deploy\Plan;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DetectProjectStrategy;
 use App\Lib\Deploy\Plan\DeployOutcome;
+use App\Lib\Deploy\Plan\PlannedPortSource;
 use App\Lib\Deploy\Platform\Serve\ServePlan;
 use App\Lib\Deploy\Telemetry\DeployReport;
 use App\Lib\Deploy\Telemetry\HostFacts;
@@ -107,6 +108,21 @@ class PlanSettlementTest extends TestCase
         $this->assertSame('sveltekit serve_mode spa → process', $signals[0]['failure']['signature']);
         $this->assertSame('spa → process (recipe sveltekit)', $signals[0]['failure']['message']);
         $this->assertSame(DeployReport::OUTCOME_RECOVERED, $signals[1]['outcome']);
+        $this->assertSame('sveltekit port declared → other', $signals[1]['failure']['signature']);
+        $this->assertSame('3000 → 5173 (recipe sveltekit)', $signals[1]['failure']['message']);
+    }
+
+    public function test_a_port_correction_is_grouped_by_where_the_planned_port_came_from_not_by_its_digits(): void
+    {
+        $this->writeProject('docker-compose.yml', "services:\n  web:\n    image: nginx:alpine\n    ports:\n      - '5173:5173'\n");
+        DeployOutcome::of($this->logger)?->prepared(DetectProjectStrategy::detect($this->root.'/project'), $this->root.'/project', null);
+        DeployOutcome::of($this->logger)?->listensOn(8000);
+        $this->finish(DeployLogger::STATUS_SUCCESS);
+        $compose = $this->signals()[0]['failure'];
+
+        $this->assertSame(['plan-port', 'compose port detected → other', '5173 → 8000 (recipe compose)'], [$compose['rule'], $compose['signature'], $compose['message']]);
+        $declared = 'sveltekit port '.PlannedPortSource::DECLARED.' → '.PlannedPortSource::MOVED;
+        $this->assertNotSame(preg_replace('/\d+/', 'N', $compose['signature']), preg_replace('/\d+/', 'N', $declared));
     }
 
     public function test_a_fallbacks_prepare_keeps_the_first_plan_and_restarts_the_outcome_from_its_own_decision(): void
