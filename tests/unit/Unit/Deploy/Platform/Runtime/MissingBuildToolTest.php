@@ -18,6 +18,20 @@ class MissingBuildToolTest extends TestCase
             'node spawn' => ['Error: spawn git ENOENT', 'git'],
             'node spawnSync' => ['Error: spawnSync make ENOENT', 'make'],
             'yarn' => ["error Couldn't find the binary git", 'git'],
+            'node-gyp, older wording' => [
+                "error /app/node_modules/deasync: Command failed.\nExit code: 1\nCommand: node ./build.js\n"
+                ."gyp info using node-gyp@11.5.0\ngyp ERR! find Python\n"
+                ."gyp ERR! find Python - executable path is \"\"\n"
+                ."gyp ERR! find Python You need to install the latest version of Python.\n"
+                ."gyp ERR! not ok",
+                'python3',
+            ],
+            'node-gyp, current wording' => [
+                "gyp ERR! find Python - executable path is \"\"\n"
+                ."gyp ERR! stack Error: Could not find any Python installation to use\n"
+                ."gyp ERR! not ok",
+                'python3',
+            ],
         ];
     }
 
@@ -38,5 +52,12 @@ class MissingBuildToolTest extends TestCase
     {
         $this->assertNull(MissingBuildTool::in('Error: Cannot find module \'@rollup/rollup-linux-x64-gnu\''));
         $this->assertNull(MissingBuildTool::in('Type error: Property \'git\' does not exist on type'));
+    }
+
+    public function test_a_build_that_found_its_python_is_not_a_missing_tool(): void
+    {
+        $this->assertNull(MissingBuildTool::in(
+            'gyp info find Python using Python version 3.11.2 found at "/usr/bin/python3"\ngyp info ok'
+        ));
     }
 }

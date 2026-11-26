@@ -11,6 +11,17 @@ final class MissingBuildTool
     /** The programs the full image adds to the slim one that builds reach for. */
     private const TOOLS = 'git|curl|wget|python3|make|gcc|g\+\+|unzip|xz|bzip2|patch';
 
+    /**
+     * node-gyp reports a missing interpreter itself, in its own words and without a shell: a dependency's
+     * install script (`node ./build.js` in deasync) runs it from Node, so no `command not found` is printed.
+     *
+     * @var list<string>
+     */
+    private const NODE_GYP_NO_PYTHON = [
+        '~gyp ERR! find Python You need to install~',
+        '~Could not find any Python installation to use~',
+    ];
+
     /** The tool $failure says was not found, or null when it names none the full image carries. */
     public static function in(string $failure): ?string
     {
@@ -23,6 +34,12 @@ final class MissingBuildTool
         foreach ($patterns as $pattern) {
             if (preg_match($pattern, $failure, $match) === 1) {
                 return $match[1];
+            }
+        }
+
+        foreach (self::NODE_GYP_NO_PYTHON as $pattern) {
+            if (preg_match($pattern, $failure) === 1) {
+                return 'python3';
             }
         }
 
