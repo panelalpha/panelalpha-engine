@@ -1980,7 +1980,7 @@ class DeployFailureExplainer
      */
     private static function missingToolInInstallScript(string $script, string $output): ?string
     {
-        if (preg_match('#/bin/sh: \d+: ([\w.+-]+): not found#', $output, $m) === 1) {
+        if (preg_match('#(?:/bin/sh: \d+|/bin/bash: line \d+): ([\w.+-]+): (?:command )?not found#', $output, $m) === 1) {
             $runs = "the {$m[1]} command";
         } elseif (preg_match('/\berror: ([^\n]+?) exited null\b/', $output, $m) === 1) {
             $runs = '`'.self::clip(trim($m[1])).'`';

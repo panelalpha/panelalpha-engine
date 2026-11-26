@@ -130,6 +130,7 @@ final class FailureOutput
         '/^ERROR\s+run failed: command .* exited \(\d+\)$/',
         '/^ERROR\s+command \([^)]*\).* exited \(\d+\)$/',
         '/^npm error Lifecycle script .* failed with error:$/',
+        '/^error: (?:pre|post)?(?:install|prepare) script from "[^"]+" exited with \d+$/',
         self::TURBO_TASK_EXIT,
     ];
 

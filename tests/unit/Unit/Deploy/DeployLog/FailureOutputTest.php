@@ -1152,4 +1152,26 @@ NPMUSAGE;
 
         $this->assertStringStartsWith('Port 8080 is already allocated inside the account by the container holder', FailureOutput::select($output));
     }
+
+    /** @return array<string, array{string, string}> */
+    public static function installHooksMissingATool(): array
+    {
+        return [
+            'bash' => ["bun install v1.4.5 (a7733435c)\nResolving dependencies\nSaved lockfile\n\$ npm --version\n"
+                . "/usr/bin/bash: line 1: npm: command not found\nerror: preinstall script from \"fxv-bun-hook\" exited with 127", 'the npm command'],
+            'sh' => ["bun install v1.4.5\nResolving dependencies\n\$ npm ci\n/bin/sh: 1: npm: not found\n"
+                . "error: preinstall script from \"stratos\" exited with 127", 'the npm command'],
+            'exited null' => ["bun install v1.4.5\n\$ bun scripts/prepare.ts\nerror: go mod vendor exited null\n"
+                . "error: prepare script from \"spacewave\" exited with 1", '`go mod vendor`'],
+        ];
+    }
+
+    /** The hook's exit line names no tool: the line above it does, and the reported region keeps it. */
+    #[DataProvider('installHooksMissingATool')]
+    public function test_an_install_hook_missing_a_tool_is_named_through_the_selected_region(string $stderr, string $tool): void
+    {
+        $region = FailureOutput::select(FailureOutput::fromStreams($stderr, ''));
+
+        $this->assertStringContainsString("it runs {$tool}", (string) DeployFailureExplainer::explain($region));
+    }
 }
