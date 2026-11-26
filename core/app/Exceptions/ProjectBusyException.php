@@ -8,6 +8,7 @@ use App\Jobs\CreateBackup;
 use App\Jobs\CreateStaging;
 use App\Jobs\DeleteBackup;
 use App\Jobs\DeployProject;
+use App\Jobs\FillProject;
 use App\Jobs\PushState;
 use App\Jobs\RebuildProject;
 use App\Jobs\RenameMysqlDatabase;
@@ -121,6 +122,7 @@ class ProjectBusyException extends \RuntimeException
             },
             CreateStaging::class => 'staging copy',
             CopyProject::class => 'project copy',
+            FillProject::class => 'project fill',
             PushState::class => 'push',
             RenameMysqlDatabase::class => 'database rename',
             CreateBackup::class => 'backup',

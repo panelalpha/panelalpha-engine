@@ -112,11 +112,11 @@ class ProjectSourceSetHttpTest extends TestCase
         $response->assertJsonPath('problems.0.code', 'source_already_attached');
     }
 
-    public function test_only_git_and_archive_attach(): void
+    public function test_only_git_archive_and_project_attach(): void
     {
         $this->makeUser('waiting2', ['template' => 'dind']);
 
-        foreach (['project', 'wordpress', 'none'] as $type) {
+        foreach (['wordpress', 'none'] as $type) {
             $response = $this->putJson('/api/projects/waiting2/source', ['source' => ['type' => $type]]);
             $response->assertStatus(422);
             $response->assertJsonPath('problems.0.field', 'source.type');

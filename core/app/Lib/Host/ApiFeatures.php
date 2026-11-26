@@ -14,6 +14,9 @@ final class ApiFeatures
      */
     public const PROJECT_SOURCE = 'project_source';
 
+    /** PUT /projects/{username}/source takes a `project` source and fills an empty project with a copy of it. */
+    public const PROJECT_SOURCE_ATTACH_COPY = 'project_source_attach_copy';
+
     /** @var list<string> */
-    public const ALL = [self::PROJECT_SOURCE];
+    public const ALL = [self::PROJECT_SOURCE, self::PROJECT_SOURCE_ATTACH_COPY];
 }

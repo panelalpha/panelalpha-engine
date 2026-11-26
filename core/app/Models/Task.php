@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Jobs\ApplyEnvVars;
 use App\Jobs\CopyProject;
 use App\Jobs\DeployProject;
+use App\Jobs\FillProject;
 use App\Jobs\RebuildProject;
 use App\Lib\Task\TaskReconciler;
 use Illuminate\Database\Eloquent\Collection;
@@ -67,6 +68,7 @@ class Task extends Model
         RebuildProject::class,
         ApplyEnvVars::class,
         CopyProject::class,
+        FillProject::class,
     ];
 
     /** The message a refused `since` answers with, on the API and over MCP. */

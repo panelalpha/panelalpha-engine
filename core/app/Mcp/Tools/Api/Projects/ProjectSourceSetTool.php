@@ -15,9 +15,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
 #[Name('project_source_set')]
 #[Description(<<<'MARKDOWN'
-    Set the source a container project deploys from, and deploy it
+    Set the source a project deploys from, and deploy it
 
-    Sets the git or archive source of an existing container project and deploys it. Same source object as project_create: git {url, branch, auth} for a project created without a source, or archive {upload_id | url | path}, which replaces ~/project. Answers a task id; follow it with task_get.
+    Sets the source of an existing project and deploys it. Same source object as project_create: git {url, branch, auth} for a container project created without a source, archive {upload_id | url | path}, which replaces a container project's ~/project, or project {from, copy_databases}, which fills a project that holds nothing yet with a copy of another project of the same kind on this engine (a suspended one too). Answers a task id; follow it with task_get.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]
@@ -72,7 +72,7 @@ class ProjectSourceSetTool extends ApiTool
         return [
             'name' => $schema->string()->required(),
             'source' => $schema->object(fn ($schema): array => [
-                'type' => $schema->string()->description('git: clone a repository. archive: deploy a .zip/.tar.gz, replacing ~/project. One of: git, archive. Example: git.')->required(),
+                'type' => $schema->string()->description('git: clone a repository. archive: deploy a .zip/.tar.gz, replacing ~/project. project: fill an empty project with a copy of another on this engine. One of: git, archive, project. Example: git.')->required(),
                 'url' => $schema->string()->description('git: the repository. HTTPS (github.com/owner/repo is completed to https://), or an SSH remote (git@host:owner/repo.git, ssh://git@host:port/owner/repo.git), which needs auth type deploy_key. archive: an http(s) URL of a .zip or .tar.gz the deploy downloads (format read from the file itself). Example: https://github.com/acme/shop.'),
                 'branch' => $schema->string()->description('git: branch or tag; omitted, the remote\'s default branch. Checked against the remote before anything is stored. Example: main.'),
                 'auth' => $schema->object(fn ($schema): array => [
@@ -82,7 +82,9 @@ class ProjectSourceSetTool extends ApiTool
                 ])->description('git: how the clone authenticates; omitted, anonymously. token: an HTTPS token (or a vault:<key> of type git_token). deploy_key: an SSH key from POST /vault/deploy-keys, as vault:<key>; its public half must be on the repository first.'),
                 'upload_id' => $schema->string()->description('archive: an id from POST /uploads. Example: upl_01jaxk3m5v9w2c8e4r7t6y1b0n.'),
                 'path' => $schema->string()->description('archive: an archive already in the project home. Example: /project/app.zip.'),
-            ])->description('The source PUT /projects/{username}/source sets: the git and archive types of ProjectSource. `type` decides which other keys apply; a key of another type is refused (`unknown_field`). git: `url`, `branch`, `auth`. archive: exactly one of `upload_id`, `url` or `path`.')->required(),
+                'from' => $schema->string()->description('project: the project to copy, of the same kind (PHP hosting or container). It may be suspended, and is left as it is. Example: wp-template.'),
+                'copy_databases' => $schema->boolean()->description('project: copy its databases into new ones owned by the project, under its prefix. Default true; a WordPress needs them.'),
+            ])->description('The source PUT /projects/{username}/source sets: the git, archive and project types of ProjectSource. `type` decides which other keys apply; a key of another type is refused (`unknown_field`). git: `url`, `branch`, `auth`. archive: exactly one of `upload_id`, `url` or `path`. project: `from`, `copy_databases`.')->required(),
             'build' => $schema->object(fn ($schema): array => [
                 'env_vars' => $schema->object()->description('KEY=value applied to the app\'s .env and container on every deploy, outranking what the platform generates. A value may be a vault:<key> of type env_vars. At most 200; an empty value is not stored. Example: {"APP_ENV":"production"}.'),
                 'recipe' => $schema->string()->description('Recipe id to deploy with instead of the detected one, from POST /source/inspect application.candidates. Stored on the project: a later deploy that names none, such as a plain rebuild, uses it again. Example: php.'),

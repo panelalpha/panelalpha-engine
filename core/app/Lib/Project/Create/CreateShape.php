@@ -33,7 +33,7 @@ final class CreateShape
     ];
 
     /** What an attach to an existing project takes: the source types that deploy into one. */
-    public const ATTACHABLE_SOURCE_TYPES = [self::SOURCE_GIT, self::SOURCE_ARCHIVE];
+    public const ATTACHABLE_SOURCE_TYPES = [self::SOURCE_GIT, self::SOURCE_ARCHIVE, self::SOURCE_PROJECT];
 
     public const AUTH_NONE = 'none';
 

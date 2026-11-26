@@ -101,7 +101,7 @@ final class SourceAttacher
         }
     }
 
-    private static function producedAnApplication(User $user): bool
+    public static function producedAnApplication(User $user): bool
     {
         return in_array($user->getDeploymentStatus(), self::DEPLOYED_STATUSES, true)
             || $user->hasDeployedBefore();

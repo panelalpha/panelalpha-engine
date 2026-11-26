@@ -77,6 +77,13 @@ class ClassicAppType
         $this->refresh($user);
     }
 
+    /** The install directory a failed copy recorded is dropped, and the type read again from what the docroot holds. */
+    public function forgetInstall(User $user): void
+    {
+        $this->writeInstallPath($user, null);
+        $this->refresh($user);
+    }
+
     private static function normalisedPath(string $path): string
     {
         $path = (string) preg_replace('~/+~', '/', $path);

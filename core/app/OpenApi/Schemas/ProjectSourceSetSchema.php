@@ -6,13 +6,14 @@ use OpenApi\Attributes as OA;
 
 #[OA\Schema(
     schema: 'ProjectSourceSet',
-    description: 'The source PUT /projects/{username}/source sets: the git and archive types of ProjectSource. '
+    description: 'The source PUT /projects/{username}/source sets: the git, archive and project types of ProjectSource. '
         .'`type` decides which other keys apply; a key of another type is refused (`unknown_field`). git: `url`, '
-        .'`branch`, `auth`. archive: exactly one of `upload_id`, `url` or `path`.',
+        .'`branch`, `auth`. archive: exactly one of `upload_id`, `url` or `path`. project: `from`, `copy_databases`.',
     required: ['type'],
     properties: [
-        new OA\Property(property: 'type', type: 'string', enum: ['git', 'archive'], example: 'git',
-            description: 'git: clone a repository. archive: deploy a .zip/.tar.gz, replacing ~/project.'),
+        new OA\Property(property: 'type', type: 'string', enum: ['git', 'archive', 'project'], example: 'git',
+            description: 'git: clone a repository. archive: deploy a .zip/.tar.gz, replacing ~/project. project: fill an '
+                .'empty project with a copy of another on this engine.'),
         new OA\Property(property: 'url', type: 'string', example: 'https://github.com/acme/shop',
             description: 'git: the repository. HTTPS (github.com/owner/repo is completed to https://), or an SSH remote '
                 .'(git@host:owner/repo.git, ssh://git@host:port/owner/repo.git), which needs auth type deploy_key. '
@@ -32,6 +33,8 @@ use OpenApi\Attributes as OA;
         ),
         new OA\Property(property: 'upload_id', type: 'string', example: 'upl_01jaxk3m5v9w2c8e4r7t6y1b0n', description: 'archive: an id from POST /uploads.'),
         new OA\Property(property: 'path', type: 'string', example: '/project/app.zip', description: 'archive: an archive already in the project home.'),
+        new OA\Property(property: 'from', type: 'string', example: 'wp-template', description: 'project: the project to copy, of the same kind (PHP hosting or container). It may be suspended, and is left as it is.'),
+        new OA\Property(property: 'copy_databases', type: 'boolean', example: true, description: 'project: copy its databases into new ones owned by the project, under its prefix. Default true; a WordPress needs them.'),
     ],
     type: 'object',
 )]

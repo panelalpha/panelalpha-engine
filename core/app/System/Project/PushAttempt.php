@@ -12,8 +12,8 @@ use App\System\Services\Mysql\DatabaseCopyResult;
 use App\System\Services\Mysql\TableReplacement;
 
 /**
- * One push from a source project into a target: what it copies, where it stages the copy, and what it has changed
- * on the target so far, which is what a rollback undoes.
+ * One push, or fill of an empty project, from a source project into a target: what it copies, where it stages the
+ * copy, and what it has changed on the target so far, which is what a rollback undoes.
  */
 final class PushAttempt
 {
@@ -22,6 +22,17 @@ final class PushAttempt
 
     /** @var list<string> */
     public array $createdDatabases = [];
+
+    /** @var list<string> MySQL users a fill created for the target, which its rollback drops */
+    public array $createdUsers = [];
+
+    /** A fill's target main domain document root before the copy took the source's, which its rollback puts back. */
+    public ?string $documentRootBefore = null;
+
+    /** Whether a fill routed the target's domain to the copied app, and the port it was routed to before. */
+    public bool $routedToCopiedApp = false;
+
+    public ?int $appPortBefore = null;
 
     public ?ProvisionedAppDatabase $provisioned = null;
 

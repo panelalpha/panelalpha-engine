@@ -8,6 +8,7 @@ use App\Http\Requests\RecipeChoiceInput;
 use App\Lib\Deploy\Platform\DeployPlan;
 use App\Lib\Deploy\Source\GitUrl;
 use App\Lib\Project\NewProjectInput;
+use App\Lib\Project\ProjectFiller;
 use App\Lib\Project\ProjectRebuild;
 use App\Lib\Project\SourceAttacher;
 use App\Lib\Upload\ArchiveSource;
@@ -18,8 +19,9 @@ use App\Models\User;
 use Illuminate\Validation\ValidationException;
 
 /**
- * PUT /projects/{username}/source: a git source for a container project that has none, or an archive replacing
- * ~/project, deployed while no other deploy runs. POST /projects/{username}/source runs the same git attach.
+ * PUT /projects/{username}/source: a git source for a container project that has none, an archive replacing
+ * ~/project, or a copy of another project filling an empty one, started while no other deploy runs.
+ * POST /projects/{username}/source runs the same git attach.
  */
 class ProjectSourceSetter
 {
@@ -27,6 +29,7 @@ class ProjectSourceSetter
         private readonly SourceAttacher $attacher,
         private readonly ProjectRebuild $rebuild,
         private readonly Uploads $uploads,
+        private readonly ProjectFiller $filler,
     ) {}
 
     /**
@@ -34,9 +37,11 @@ class ProjectSourceSetter
      */
     public function set(User $user, SourceSetInput $set): QueuedDeploy
     {
-        return CreateFields::answering(fn (): QueuedDeploy => $set->source->type === CreateShape::SOURCE_GIT
-            ? $this->attachGit($user, $set->input)
-            : $this->deployArchive($user, $set));
+        return CreateFields::answering(fn (): QueuedDeploy => match ($set->source->type) {
+            CreateShape::SOURCE_GIT => $this->attachGit($user, $set->input),
+            CreateShape::SOURCE_PROJECT => new QueuedDeploy($this->filler->queue($user, $set->source)),
+            default => $this->deployArchive($user, $set),
+        });
     }
 
     /**

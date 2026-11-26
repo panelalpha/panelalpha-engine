@@ -6,6 +6,7 @@ use App\Exceptions\ProblemException;
 use App\Exceptions\ProjectBusyException;
 use App\Exceptions\RollbackIncompleteException;
 use App\Jobs\CreateStaging;
+use App\Jobs\FillProject;
 use App\Jobs\PushState;
 use App\Jobs\RenameMysqlDatabase;
 use App\Lib\Deploy\Checkout\EngineArtifacts;
@@ -14,6 +15,7 @@ use App\Lib\Project\ClassicAppType;
 use App\Lib\Project\ProjectRebuild;
 use App\Models\Domain as DomainModel;
 use App\Models\MysqlDatabase;
+use App\Models\MysqlUser;
 use App\Models\Task;
 use App\Models\User as ModelsUser;
 use App\System as EngineSystem;
@@ -25,6 +27,7 @@ use App\System\Project\Dind\CopyVolumes;
 use App\System\Project\Dind\HeldImage;
 use App\System\Project\Dind\Paths;
 use App\System\Project\Dind\ProvisionedAppDatabase;
+use App\System\Project\EmptyTarget;
 use App\System\Project\HomeSwap;
 use App\System\Project\PhpHosting\WordPress\ContainerSiteCopy;
 use App\System\Project\PhpHosting\WordPress\Install;
@@ -103,6 +106,267 @@ class Projects
         }
 
         return $this->commitPush($push);
+    }
+
+    /**
+     * An empty project filled with a copy of another, staged and swapped in as a push is. A failure puts the target back
+     * to empty: its own home, document root, routing and deploy fields, and none of the databases or users made for it.
+     *
+     * @param  callable(string): void  $log
+     */
+    public function fillFromProject(string $sourceUsername, string $targetUsername, bool $copyDatabases, callable $log): DatabaseCopyResult
+    {
+        $fill = $this->prepareFill($sourceUsername, $targetUsername, $copyDatabases);
+        $log("Copying project {$sourceUsername} into {$targetUsername}");
+
+        try {
+            $this->refuseUnfinishedPush($fill);
+            $this->prepareWhileRunning($fill);
+            $this->pauseAppForCopy($fill->fromProject);
+            $this->pauseAppForCopy($fill->toProject);
+            $this->copyFillDatabases($fill, $log);
+            $this->stagePushedFiles($fill);
+            $this->swapInPushedFiles($fill);
+            $this->serveFilledSite($fill);
+            $this->startPushedTarget($fill);
+        } catch (\Throwable $e) {
+            throw $this->rollBackFill($fill, $e);
+        }
+
+        $result = $this->commitFill($fill);
+        $log('Copy finished');
+
+        return $result;
+    }
+
+    private function prepareFill(string $sourceUsername, string $targetUsername, bool $copyDatabases): PushAttempt
+    {
+        $from = ModelsUser::findByUsernameOrFail($sourceUsername);
+        $to = ModelsUser::findByUsernameOrFail($targetUsername);
+        app(EmptyTarget::class)->assert($to, fillingFrom: $from->username);
+        $this->assertWordPressCanBeCopied($from, $copyDatabases);
+
+        $targetSnapshot = ModelsUser::copiedDeploySnapshot($to->getDetails());
+        if (self::isDind($to)) {
+            $to->applyDeploySnapshotFrom($from);
+            $to->save();
+        }
+
+        $fill = $this->newPushAttempt($from, $to, true, $copyDatabases, null, $targetSnapshot);
+        $fill->keptRollbacks = file_exists($fill->rollbackDir) || is_link($fill->rollbackDir);
+
+        return $fill;
+    }
+
+    /**
+     * A container target gets an application database of its own, as a push gives one; a PHP hosting target gets new
+     * databases and users under its prefix, as a copy does, and what was created is recorded for a rollback.
+     *
+     * @param  callable(string): void  $log
+     */
+    private function copyFillDatabases(PushAttempt $fill, callable $log): void
+    {
+        if (! $fill->databases) {
+            return;
+        }
+        if ($fill->isDindDest) {
+            $fill->result = $this->pushAppDatabase($fill->from, $fill->to, $fill->rollbackDir, $fill->rollbacks, $fill->provisioned);
+
+            return;
+        }
+
+        $this->refuseTakenCopyNames($fill->from, $fill->to);
+        $databases = $fill->to->mysqlDatabases()->pluck('database')->all();
+        $users = $fill->to->mysqlUsers()->pluck('user')->all();
+        try {
+            $fill->result = $this->databaseCopier()->copyProjectDatabases($fill->from, $fill->to, $log);
+        } finally {
+            $fill->createdDatabases = array_values(array_diff($fill->to->mysqlDatabases()->pluck('database')->all(), $databases));
+            $fill->createdUsers = array_values(array_diff($fill->to->mysqlUsers()->pluck('user')->all(), $users));
+        }
+    }
+
+    /**
+     * Checked again when the copy runs, before anything is created: the rollback drops every name the copy recorded,
+     * and one that was already there is not the copy's to drop.
+     */
+    private function refuseTakenCopyNames(ModelsUser $source, ModelsUser $target): void
+    {
+        $taken = $this->copiedDatabaseNamesTaken($source, $target);
+        if ($taken !== []) {
+            throw new \RuntimeException("The copy's {$taken[0]['kind']} would be named '{$taken[0]['name']}', which already exists.");
+        }
+    }
+
+    /**
+     * The names a copy of $source's MySQL databases and users would take under $target's prefix that are already
+     * taken, by any project or on the database server itself.
+     *
+     * @return list<array{kind: string, name: string}>
+     */
+    public function copiedDatabaseNamesTaken(ModelsUser $source, ModelsUser $target): array
+    {
+        $mysql = $this->system->mysql();
+        $copied = static fn (string $name): string => DatabaseCopier::mapName($name, $source->getMysqlPrefix(), $target->getMysqlPrefix());
+        $taken = [];
+        foreach ($source->mysqlDatabases as $row) {
+            $name = $copied($row->database);
+            if (MysqlDatabase::query()->where('database', $name)->exists() || $mysql->databases()->databaseExists($name)) {
+                $taken[] = ['kind' => 'database', 'name' => $name];
+            }
+        }
+        foreach ($source->mysqlUsers as $row) {
+            $name = $copied($row->user);
+            if (MysqlUser::query()->where('user', $name)->exists() || $mysql->users()->userExists($name)) {
+                $taken[] = ['kind' => 'database user', 'name' => $name];
+            }
+        }
+
+        return $taken;
+    }
+
+    /** The target's domain serves what was copied: the copied app, or the source's document root under its own domain. */
+    private function serveFilledSite(PushAttempt $fill): void
+    {
+        $domain = $fill->to->getMainDomain() ?? throw new \RuntimeException("Project '{$fill->to->username}' has no main domain.");
+        if ($fill->isDindDest && $fill->toProject->hasUserApp()) {
+            $this->routeToCopiedApp($fill, $domain);
+
+            return;
+        }
+
+        $this->takeSourceDocumentRoot($fill, $domain);
+        if (! $fill->isDindDest) {
+            $this->pointCopiedWordPressAtItself($fill->from, $fill->to, $fill->result);
+        }
+    }
+
+    private function routeToCopiedApp(PushAttempt $fill, DomainModel $domain): void
+    {
+        $fill->appPortBefore = $fill->to->getAppPort();
+        $fill->routedToCopiedApp = true;
+        $this->adoptAppPortFrom($fill->from, $fill->to, $fill->toProject);
+        $fill->toProject->syncGeneratedProxyRules();
+        $this->serveDomain($domain);
+    }
+
+    private function takeSourceDocumentRoot(PushAttempt $fill, DomainModel $domain): void
+    {
+        $documentRoot = self::rebasedDocumentRoot(self::sourceDocumentRoot($fill->from), $fill->from->domain, $fill->to->domain);
+        if ($documentRoot === $domain->getDocumentRoot()) {
+            return;
+        }
+
+        $fill->documentRootBefore = $domain->getDocumentRoot();
+        $domain->setDocumentRoot($documentRoot);
+        $domain->save();
+        $this->serveDomain($domain);
+    }
+
+    private function serveDomain(DomainModel $domain): void
+    {
+        $domain->projectDomain()->rebuild();
+        $this->system->reloadWebserver();
+    }
+
+    private function commitFill(PushAttempt $fill): DatabaseCopyResult
+    {
+        $this->releaseHeldImage($fill->heldImage);
+        $result = $fill->result->withWarnings(
+            $this->cleanupPushSuccess($fill->toProject, $fill->prePushDir, $fill->incomingDir, $fill->rollbackDir)
+        );
+        if ($fill->isDindDest) {
+            $fill->toProject->adoptCopiedEnvVars($fill->from);
+        }
+        $fill->to->markDeploySucceeded();
+        $fill->to->setDetails(['error' => null]);
+        $fill->to->save();
+
+        return $result;
+    }
+
+    /** Undone as a push is, then what only a fill changes; the target is left empty, never discarded. */
+    private function rollBackFill(PushAttempt $fill, \Throwable $e): \RuntimeException
+    {
+        $unrestored = [
+            ...$this->undoPush($fill, $e),
+            ...$this->dropCreatedUsers($fill),
+            ...$this->restoreFilledServing($fill),
+        ];
+        $this->cleanupIncomingDir($fill->incomingDir);
+        $this->resumeBoth($fill->fromProject, $fill->toProject);
+        if ($unrestored === [] && ! $fill->keptRollbacks) {
+            $this->removeRollbackDir($fill->rollbackDir);
+        }
+
+        return $this->failFill($fill->to, $e, $unrestored);
+    }
+
+    /** @return list<string> every step that could not be undone */
+    private function dropCreatedUsers(PushAttempt $fill): array
+    {
+        $failures = [];
+        foreach ($fill->createdUsers as $user) {
+            try {
+                $this->system->mysql()->users()->deleteUser($user);
+                $fill->to->mysqlUsers()->where('user', $user)->delete();
+            } catch (\Throwable $e) {
+                $failures[] = "dropping created database user '{$user}'";
+                Log::warning("Fill cleanup failed for database user '{$user}': ".$e->getMessage());
+            }
+        }
+
+        return $failures;
+    }
+
+    /** @return list<string> every step that could not be undone */
+    private function restoreFilledServing(PushAttempt $fill): array
+    {
+        try {
+            $this->restoreFilledDomain($fill);
+            if (! $fill->isDindDest && ClassicAppType::of($fill->to) === ClassicAppType::WORDPRESS) {
+                $this->classicAppType()->forgetInstall($fill->to);
+            }
+        } catch (\Throwable $e) {
+            Log::error('Restoring the target\'s domain after a failed fill failed', [
+                'username' => $fill->to->username,
+                'exception' => $e->getMessage(),
+            ]);
+
+            return ["restoring the domain's document root and routing"];
+        }
+
+        return [];
+    }
+
+    private function restoreFilledDomain(PushAttempt $fill): void
+    {
+        $domain = $fill->to->getMainDomain();
+        if ($domain === null || ($fill->documentRootBefore === null && ! $fill->routedToCopiedApp)) {
+            return;
+        }
+        if ($fill->documentRootBefore !== null) {
+            $domain->setDocumentRoot($fill->documentRootBefore);
+            $domain->save();
+        }
+        if ($fill->routedToCopiedApp) {
+            $fill->to->setAppPort($fill->appPortBefore);
+            $fill->to->save();
+            $fill->toProject->syncGeneratedProxyRules();
+        }
+        $this->serveDomain($domain);
+    }
+
+    /** @param  list<string>  $unrestored */
+    private function failFill(ModelsUser $to, \Throwable $e, array $unrestored): \RuntimeException
+    {
+        $error = $unrestored === []
+            ? $e->getMessage()
+            : $e->getMessage().' The project was not fully put back to empty (failed: '.implode(', ', $unrestored).').';
+        $to->setDetails(['source' => null, 'error' => $error]);
+        $to->save();
+
+        return $unrestored === [] && $e instanceof \RuntimeException ? $e : new \RuntimeException($error, 0, $e);
     }
 
     /**
@@ -1226,16 +1490,21 @@ class Projects
     /** The port the copied app listens on, or the source's when the copy names none. */
     private function adoptAppPort(CopyAttempt $copy): void
     {
-        $detectedPort = $this->detectAppPort($copy->destProject);
-        $srcDetails = $copy->source->getDetails();
+        $this->adoptAppPortFrom($copy->source, $copy->dest, $copy->destProject);
+    }
+
+    private function adoptAppPortFrom(ModelsUser $source, ModelsUser $dest, Project $destProject): void
+    {
+        $detectedPort = $this->detectAppPort($destProject);
+        $srcDetails = $source->getDetails();
         if ($detectedPort !== null) {
-            $copy->dest->setAppPort($detectedPort);
-            $copy->dest->save();
+            $dest->setAppPort($detectedPort);
+            $dest->save();
         } elseif (array_key_exists('app_port', $srcDetails)) {
-            $copy->dest->setAppPort(
+            $dest->setAppPort(
                 $srcDetails['app_port'] !== null ? (int) $srcDetails['app_port'] : null
             );
-            $copy->dest->save();
+            $dest->save();
         }
     }
 
@@ -1276,7 +1545,7 @@ class Projects
         }
         $this->system->project($copy->dest)->domain($domainModel)->create();
         if (! $copy->isDindDest) {
-            $this->pointCopiedWordPressAtItself($copy);
+            $this->pointCopiedWordPressAtItself($copy->source, $copy->dest, $copy->databaseResult);
         }
     }
 
@@ -1284,20 +1553,20 @@ class Projects
      * A copy of a WordPress whose own wp-config.php cannot be found is refused: it
      * would keep writing to the source's database. The copy records its own install.
      */
-    private function pointCopiedWordPressAtItself(CopyAttempt $copy): void
+    private function pointCopiedWordPressAtItself(ModelsUser $source, ModelsUser $copy, ?DatabaseCopyResult $databases): void
     {
-        $install = $this->copiedWordPressInstall($copy->source, $copy->dest);
+        $install = $this->copiedWordPressInstall($source, $copy);
         if ($install === null) {
-            if ($this->wordPressInstall($copy->source) === null) {
+            if ($this->wordPressInstall($source) === null) {
                 return;
             }
             throw new \RuntimeException(
-                "The copy of '{$copy->source->username}' holds no wp-config.php of its WordPress, so it would keep using "
+                "The copy of '{$source->username}' holds no wp-config.php of its WordPress, so it would keep using "
                 ."the source's database; the copy is not finished."
             );
         }
-        $this->siteCopy()->pointCopyAtItself($copy->dest, $copy->databaseResult, $install);
-        $this->classicAppType()->recordInstall($copy->dest, $install->dir);
+        $this->siteCopy()->pointCopyAtItself($copy, $databases, $install);
+        $this->classicAppType()->recordInstall($copy, $install->dir);
     }
 
     private function startCopiedApp(CopyAttempt $copy): void
@@ -1447,14 +1716,19 @@ class Projects
     }
 
     /**
-     * A staging copy or push runs as its destination's task and carries its flag there,
-     * so the project it reads from is found by the source its task names.
+     * A staging copy, push or fill runs as its destination's task, so the project it reads from is found by the
+     * source (staging pair) or `from` (fill) its task names.
      */
     private static function assertNotBeingCopied(ModelsUser $user): void
     {
         $copy = Task::query()
-            ->whereIn('job_type', [CreateStaging::class, PushState::class])
-            ->where('details->source', $user->username)
+            ->where(static fn ($query) => $query
+                ->where(static fn ($pair) => $pair
+                    ->whereIn('job_type', [CreateStaging::class, PushState::class])
+                    ->where('details->source', $user->username))
+                ->orWhere(static fn ($fill) => $fill
+                    ->where('job_type', FillProject::class)
+                    ->where('details->from', $user->username)))
             ->whereNotIn('status', Task::TERMINAL_STATUSES)
             ->orderByDesc('id')
             ->first();
@@ -1597,9 +1871,9 @@ class Projects
      * Refuse a copy whose database or user names would not fit the destination
      * prefix, before any account or database is created.
      */
-    public static function assertDatabaseNamesFit(ModelsUser $source, string $destPrefix): void
+    public static function assertDatabaseNamesFit(ModelsUser $source, string $destPrefix, string $field = 'new_username'): void
     {
-        $problems = self::databaseNameProblems($source, $destPrefix, 'new_username');
+        $problems = self::databaseNameProblems($source, $destPrefix, $field);
         if ($problems !== []) {
             throw ProblemException::of($problems);
         }

@@ -59,6 +59,30 @@ class MysqlUsersStatementsTest extends TestCase
         ], $this->statements($pdo));
     }
 
+    public function test_a_refused_create_or_password_change_never_repeats_the_password(): void
+    {
+        $refusing = new class extends PDO
+        {
+            public function __construct()
+            {
+                parent::__construct('sqlite::memory:');
+                $this->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            }
+        };
+        $users = new Users($refusing, '%');
+
+        foreach ([fn () => $users->createUser('alice_u', 'Pl41n-s3cret'), fn () => $users->changeUserPassword('alice_u', 'Pl41n-s3cret')] as $statement) {
+            try {
+                $statement();
+                $this->fail('the statement should have been refused');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString("MySQL user 'alice_u'", $e->getMessage());
+                $this->assertStringNotContainsString('Pl41n-s3cret', $e->getMessage());
+                $this->assertNull($e->getPrevious());
+            }
+        }
+    }
+
     public function test_killing_sessions_quotes_the_user_name(): void
     {
         $pdo = $this->server();

@@ -39,8 +39,8 @@ class ToolDescriptionsMatchArgumentsTest extends TestCase
     {
         $source = $this->arguments(new ProjectSourceSetTool)['source'];
 
-        $this->assertStringContainsString('One of: git, archive.', $source['properties']['type']['description']);
-        $this->assertSame([], array_intersect(['from', 'copy_databases', 'title', 'admin', 'locale', 'version'], array_keys($source['properties'])));
+        $this->assertStringContainsString('One of: git, archive, project.', $source['properties']['type']['description']);
+        $this->assertSame([], array_intersect(['title', 'admin', 'locale', 'version'], array_keys($source['properties'])));
     }
 
     /** @return array<string, array<string, mixed>> */

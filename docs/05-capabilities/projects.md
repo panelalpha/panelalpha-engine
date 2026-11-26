@@ -36,6 +36,12 @@ An empty container project can be given its code later. Ask for a git repository
 Use this repository as the source of tshop.
 ```
 
+A project that holds nothing yet can also be filled with a copy of another project on the same engine, of the same kind: a traditional PHP project from a traditional PHP project, a container project from a container project. The project to copy may be suspended, which is how a site kept as a template is usually stored; it is left as it is. "Empty" means a traditional PHP project whose sites show only the placeholder page, or a container project with no source that has never run an application. The project keeps its name, domains, limits and settings; it takes the files, and new databases and database users under its own prefix. A WordPress in the copy is pointed at those databases and answers on the project's main domain. If the copy fails, the project is put back to empty, with the reason on the task. A project on another engine cannot be copied this way.
+
+```text
+Fill tshop with a copy of the wp-template project.
+```
+
 To see what you already have:
 
 ```text
@@ -582,6 +588,15 @@ https://github.com/FreshRSS/FreshRSS/archive/refs/heads/edge.zip as its source.
 ```
 
 Mode: modify. Tools: `project_create`, `project_source_set`, `task_get`. Check: the empty project is a container project and the archive is deployed into it.
+
+**Fill an empty project with a copy of a template**
+
+```text
+Create an empty project called tfill on traditional PHP hosting. Then fill it
+with a copy of tshop.
+```
+
+Mode: modify. Tools: `project_create`, `project_source_set` with a project source, `task_get`. Check: the copy finishes as a task, tfill shows tshop's site on its own domain, its databases are named with tfill's prefix, and a second fill of tfill is refused because it is no longer empty.
 
 **A cron job in a service, refused before the first deploy**
 

@@ -382,6 +382,8 @@ final class CreateBody
     private function checkCombinations(): void
     {
         if ($this->attach) {
+            $this->refuseBuildOnAttachedCopy();
+
             return;
         }
 
@@ -399,6 +401,14 @@ final class CreateBody
                 "A {$type} source runs as {$implied}; omit runtime or send {$implied}.");
         }
         $this->checkBuildFor($type);
+    }
+
+    /** A copy brings the original project's files as they are, so there is nothing to build. */
+    private function refuseBuildOnAttachedCopy(): void
+    {
+        if ($this->sourceType() === CreateShape::SOURCE_PROJECT && ($this->body['build'] ?? null) !== null) {
+            $this->problem('build', 'field_not_allowed', 'A project source copies the original project as it is, so build is not sent.');
+        }
     }
 
     /** A copy takes everything but its name and domain from the project it copies. */

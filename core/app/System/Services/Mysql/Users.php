@@ -3,6 +3,7 @@
 namespace App\System\Services\Mysql;
 
 use Illuminate\Database\Connection;
+use Illuminate\Database\QueryException;
 use PDO;
 
 class Users
@@ -35,7 +36,7 @@ class Users
     {
         $conn = new Connection($this->pdo);
         $query = "CREATE USER ?@'{$this->host}' IDENTIFIED BY ?";
-        $conn->statement($query, [$name, $password]);
+        self::withoutPassword(fn () => $conn->statement($query, [$name, $password]), "Creating MySQL user '{$name}'");
     }
 
     public function deleteUser(string $name): void
@@ -62,7 +63,17 @@ class Users
     {
         $conn = new Connection($this->pdo);
         $query = "ALTER USER ?@'{$this->host}' IDENTIFIED BY ?";
-        $conn->statement($query, [$name, $password]);
+        self::withoutPassword(fn () => $conn->statement($query, [$name, $password]), "Changing the password of MySQL user '{$name}'");
         $conn->statement('FLUSH PRIVILEGES');
+    }
+
+    /** A failed statement's message quotes its SQL with the bindings filled in, the password among them; only the server's reason is kept. */
+    private static function withoutPassword(callable $statement, string $what): void
+    {
+        try {
+            $statement();
+        } catch (QueryException $e) {
+            throw new \RuntimeException("{$what} failed: ".($e->getPrevious()?->getMessage() ?? 'the database server refused it.'), 0);
+        }
     }
 }
