@@ -4,6 +4,8 @@ namespace Tests\Integration\Deploy\Telemetry;
 
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Health\HealthCheck;
+use App\Lib\Deploy\Plan\DeployOutcome;
+use App\Lib\Deploy\Plan\PlanSettlement;
 use App\Lib\Deploy\Telemetry\DeployReport;
 use App\Lib\Deploy\Telemetry\HostFacts;
 use App\Lib\Deploy\Telemetry\Spool;
@@ -164,6 +166,27 @@ class CaptureHealthAndSignalTest extends TestCase
         $this->assertSame(DeployReport::OUTCOME_RECOVERED, $spooled[0]['outcome']);
         $this->assertSame('port-realigned', $spooled[0]['failure']['rule']);
         $this->assertSame([], $spooled[0]['log_tail']);
+    }
+
+    public function test_only_the_deploy_report_carries_the_plan_corrections_a_health_finding_or_signal_after_it_does_not(): void
+    {
+        $this->account();
+        $this->logger = DeployLogger::start($this->username);
+        $outcome = DeployOutcome::of($this->logger);
+        $outcome?->prepared(['strategy' => 'express', 'runtime' => 'node', 'port_hint' => 3000], $this->root, null);
+        $outcome?->listensOn(5173);
+        $this->logger->finish(DeployLogger::STATUS_SUCCESS);
+        $this->assertNotSame([], DeployLogger::readLatestFor($this->username)[PlanSettlement::LATEST_KEY]['corrections'] ?? []);
+        $before = count($this->spooled());
+
+        Telemetry::captureHealth($this->username, $this->failingChecks('placeholder'));
+        Telemetry::signal($this->username, 'port-realigned', 'Port 3000 answered, not 8080');
+
+        $after = array_slice($this->spooled(), $before);
+        $this->assertSame(['health-placeholder', 'port-realigned'], array_column(array_column($after, 'failure'), 'rule'));
+        foreach ($after as $report) {
+            $this->assertArrayNotHasKey('plan_corrections', $report);
+        }
     }
 
     public function test_a_malformed_signal_slug_is_recorded_nowhere(): void

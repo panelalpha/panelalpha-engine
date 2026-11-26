@@ -8,6 +8,7 @@ use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\DeployStatus;
 use App\Lib\Deploy\Inspect\AppInspector;
 use App\Lib\Deploy\Inspect\DeploymentSnapshot;
+use App\Lib\Deploy\Plan\PlanSettlement;
 use App\Lib\Findings\Finding;
 use App\Models\User;
 use App\System;
@@ -597,11 +598,25 @@ class Telemetry
             'tier' => self::safely(fn (): int => self::tier(), DeployReport::TIER_METADATA),
             'install_id' => self::safely(fn (): string => self::installId(), ''),
             'username' => $fields->username,
-            'latest' => self::safely(fn (): array => DeployLogger::readLatestFor($fields->username) ?? [], []),
+            'latest' => self::safely(fn (): array => self::latestWithoutPlan($fields->username), []),
             'details' => $details,
             'error' => '',
             'signal' => is_string($serving) && $serving !== '' ? 'health-'.$serving : 'health-degraded',
         ] + self::projectFacts($fields, $details);
+    }
+
+    /**
+     * The last deploy's latest.json without its plan: only that deploy's own report carries its corrections, not every
+     * health finding or signal after it.
+     *
+     * @return array<string, mixed>
+     */
+    private static function latestWithoutPlan(string $username): array
+    {
+        $latest = DeployLogger::readLatestFor($username) ?? [];
+        unset($latest[PlanSettlement::LATEST_KEY]);
+
+        return $latest;
     }
 
     /**
@@ -620,7 +635,7 @@ class Telemetry
             'tier' => self::safely(fn (): int => self::tier(), DeployReport::TIER_METADATA),
             'install_id' => self::safely(fn (): string => self::installId(), ''),
             'username' => $fields->username,
-            'latest' => self::safely(fn (): array => DeployLogger::readLatestFor($fields->username) ?? [], []),
+            'latest' => self::safely(fn (): array => self::latestWithoutPlan($fields->username), []),
             'details' => $details,
             'error' => $detail,
             'signal' => $signal,
