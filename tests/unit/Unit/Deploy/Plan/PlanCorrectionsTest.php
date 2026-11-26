@@ -74,6 +74,14 @@ class PlanCorrectionsTest extends TestCase
         $this->assertSame([], PlanCorrections::between($planned, $actual));
     }
 
+    public function test_a_worker_is_never_corrected_for_how_it_serves_or_its_port(): void
+    {
+        $planned = $this->worker(['serveMode' => DeploySpec::SERVE_PROCESS, 'port' => 3000]);
+        $actual = $this->worker(['serveMode' => DeploySpec::SERVE_STATIC, 'outputDir' => 'dist', 'port' => 8080]);
+
+        $this->assertSame([], PlanCorrections::between($planned, $actual));
+    }
+
     /**
      * @return iterable<string, array{PlanCorrection, string}>
      */
@@ -104,6 +112,15 @@ class PlanCorrectionsTest extends TestCase
     private function staticSite(): DeploySpec
     {
         return $this->spec([]);
+    }
+
+    /** @param  array<string, mixed>  $fields */
+    private function worker(array $fields): DeploySpec
+    {
+        return $this->spec(array_merge([
+            'runtime' => 'node', 'serveMode' => null, 'outputDir' => null, 'startCommand' => 'node worker.js', 'port' => null,
+            'workload' => 'worker', 'workerServices' => ['app'],
+        ], $fields));
     }
 
     /** @param  array<string, mixed>  $fields */

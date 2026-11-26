@@ -193,6 +193,40 @@ class DeploySpecTest extends ReportTestCase
         $this->assertNull(DeploySpec::fromArray(['recipe' => 'nextjs']));
     }
 
+    public function test_a_worker_plans_its_process_and_nothing_a_website_is_served_with(): void
+    {
+        $this->write('package.json', '{"name":"bot","dependencies":{"express":"^4.0.0"},"scripts":{"start":"node bot.js"}}');
+        $decision = DetectProjectStrategy::detect($this->tmpDir);
+
+        $worker = DeploySpec::fromDecision($decision, $this->context())->runAs('worker', ['app']);
+
+        $this->assertSame(['worker', ['app'], null, null, null], [$worker->workload, $worker->workerServices, $worker->serveMode, $worker->outputDir, $worker->port]);
+        $this->assertNotNull($worker->startCommand);
+        $this->assertSame([null, null], [$worker->withPort(8080)->port, $worker->withRoutedPort(8081)->port]);
+        $this->assertEquals($worker, DeploySpec::fromArray(json_decode((string) json_encode($worker->toArray()), true)));
+    }
+
+    public function test_a_host_build_served_for_a_worker_keeps_no_folder_and_no_port(): void
+    {
+        $this->write('package.json', '{"name":"app","type":"module","devDependencies":{"@sveltejs/kit":"^2.0.0","@sveltejs/adapter-static":"^3.0.0","svelte":"^5.0.0","vite":"^5.0.0"},"scripts":{"build":"vite build"}}');
+        $this->write('svelte.config.js', "import adapter from '@sveltejs/adapter-static';
+export default { kit: { adapter: adapter() } };
+");
+        $decision = DetectProjectStrategy::detect($this->tmpDir);
+        $served = ServePlan::staticSite('build', 'the build wrote build/index.html');
+
+        $worker = DeploySpec::fromDecision($decision, $this->context())->runAs('worker', ['app'])->withServing($served, $served->applyTo($decision), $served->port($decision));
+
+        $this->assertSame([null, null, null], [$worker->serveMode, $worker->outputDir, $worker->port]);
+    }
+
+    public function test_a_stored_plan_that_names_no_workload_reads_back_as_a_website(): void
+    {
+        $stored = DeploySpec::fromArray(['strategy' => 'express', 'serve_mode' => 'process', 'port' => 3000]);
+
+        $this->assertSame(['web', [], 'process', 3000], [$stored?->workload, $stored?->workerServices, $stored?->serveMode, $stored?->port]);
+    }
+
     /** @return array<string, mixed> */
     private function plan(): array
     {

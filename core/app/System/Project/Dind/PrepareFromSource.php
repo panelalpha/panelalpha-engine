@@ -83,7 +83,7 @@ class PrepareFromSource
         $this->freezeSnapshot($decision, $stackConfig, $stackConfig === $appConfig, $projectDir, $gitRepo, $workload);
         $this->logWorkload($workload, $logger);
         $this->logDecision($decision, $logger);
-        DeployOutcome::of($logger)?->prepared(ServeOverride::withSettingsOf($user, $decision), $projectDir, $gitRepo);
+        DeployOutcome::of($logger)?->prepared(ServeOverride::withSettingsOf($user, $decision), $projectDir, $gitRepo, $workload);
         $this->explainNpmOverBunLockfile($projectDir, $logger);
         $this->explainIgnoredComposeFile($decision, $projectDir, $logger);
         $this->warnInertDatabase($decision, $logger);

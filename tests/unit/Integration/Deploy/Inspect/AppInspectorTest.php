@@ -101,6 +101,36 @@ class AppInspectorTest extends TestCase
         $this->assertSame([$report['ports']['primary'], 'process'], [$plan['port'], $plan['serve_mode']]);
     }
 
+    public function test_the_plan_of_a_project_its_app_config_makes_a_worker_serves_nothing(): void
+    {
+        $this->writeFile('package.json', json_encode(['name' => 'bot', 'scripts' => ['start' => 'node bot.js'], 'dependencies' => ['express' => '4.19.0']]));
+        $this->writeFile('panelalpha.yaml', "workload: worker\n");
+
+        $plan = AppInspector::inspect($this->tmpDir)['plan'];
+
+        $this->assertSame(['worker', ['app']], [$plan['workload'], $plan['worker_services']]);
+        $this->assertSame([null, null, null], [$plan['serve_mode'], $plan['output_dir'], $plan['port']]);
+    }
+
+    public function test_the_plan_of_a_compose_website_names_the_services_its_app_config_marks_workers(): void
+    {
+        $this->writeFile('docker-compose.yml', <<<YAML
+        services:
+          web:
+            image: myapp:latest
+            ports:
+              - "8080:8080"
+          queue:
+            image: myapp:latest
+            command: node queue.js
+        YAML);
+        $this->writeFile('panelalpha.yaml', "services:\n  queue:\n    workload: worker\n");
+
+        $plan = AppInspector::inspect($this->tmpDir)['plan'];
+
+        $this->assertSame(['compose', 'web', ['queue']], [$plan['strategy'], $plan['workload'], $plan['worker_services']]);
+    }
+
     public function test_it_names_the_toolchain_and_where_the_version_came_from(): void
     {
         $this->writeFile('package.json', json_encode(['dependencies' => ['express' => '4.19.0']]));

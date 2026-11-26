@@ -11,6 +11,8 @@ use App\Lib\Deploy\Telemetry\DeployReport;
 use App\Lib\Deploy\Telemetry\HostFacts;
 use App\Lib\Deploy\Telemetry\Spool;
 use App\Lib\Deploy\Telemetry\Telemetry;
+use App\Lib\Deploy\Workload\AppWorkload;
+use App\Lib\Deploy\Workload\WorkloadDecision;
 use App\Models\Setting;
 use App\System\Services\Webserver;
 use ReflectionProperty;
@@ -200,6 +202,43 @@ class PlanSettlementTest extends TestCase
         $signals = $this->signals();
         $this->assertSame('plan-output-dir', $signals[0]['failure']['rule']);
         $this->assertSame('sveltekit output_dir *** → ***', $signals[0]['failure']['signature']);
+    }
+
+    public function test_a_worker_plans_no_serving_and_no_port_and_closes_as_planned_whatever_port_a_step_names(): void
+    {
+        $outcome = DeployOutcome::of($this->logger);
+        $outcome?->prepared($this->nodeWorkerDecision(), $this->root.'/project', null, WorkloadDecision::resolve('worker', null, null));
+        $outcome?->routed(3000);
+        $outcome?->listensOn(8080);
+
+        $this->finish(DeployLogger::STATUS_SUCCESS);
+
+        $plan = $this->latest()['plan'];
+        $this->assertSame([], $plan['corrections']);
+        $this->assertSame(
+            ['worker', ['app'], null, null, null, 'node worker.js'],
+            [$plan['planned']['workload'], $plan['planned']['worker_services'], $plan['planned']['serve_mode'], $plan['planned']['output_dir'], $plan['planned']['port'], $plan['planned']['start_command']]
+        );
+        $this->assertSame([null, 'worker'], [$plan['actual']['port'], $plan['actual']['workload']]);
+        $this->assertSame([], $this->signals());
+        $this->assertSame([], $this->deployReport()['plan_corrections']);
+    }
+
+    public function test_a_compose_web_project_plans_the_services_its_app_config_marks_workers(): void
+    {
+        $compose = ['services' => ['web' => ['image' => 'nginx', 'ports' => ['8080:80']], 'queue' => ['image' => 'node:22']]];
+        $workload = WorkloadDecision::resolve(null, AppWorkload::read(['services' => ['queue' => ['workload' => 'worker']]], 'panelalpha.yaml'), $compose);
+
+        DeployOutcome::of($this->logger)?->prepared(['strategy' => 'compose', 'runtime' => 'compose', 'port_hint' => 8080], $this->root.'/project', null, $workload);
+
+        $planned = DeployOutcome::of($this->logger)?->read()['planned'];
+        $this->assertSame(['web', ['queue'], 8080], [$planned?->workload, $planned?->workerServices, $planned?->port]);
+    }
+
+    /** @return array<string, mixed> */
+    private function nodeWorkerDecision(): array
+    {
+        return ['strategy' => 'express', 'platform' => 'express', 'runtime' => 'node', 'port_hint' => 3000, 'start_command' => 'node worker.js'];
     }
 
     /** @return array<string, mixed> */

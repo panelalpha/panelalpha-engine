@@ -7,12 +7,16 @@ use App\Lib\Deploy\Platform\PlatformManifest;
 /**
  * Where a deploy's outcome departs from its plan, one {@see PlanCorrection} per field. A field the plan said nothing
  * about, or the outcome nothing about, is no correction, unless it was served another way: a site that ran as a server
- * corrects the start command from {@see PlanCorrection::NONE}, and a server built as a site its folder.
+ * corrects the start command from {@see PlanCorrection::NONE}, and a server built as a site its folder. A worker serves
+ * nothing, so how a deploy serves and on which port is compared only when both sides serve.
  */
 final class PlanCorrections
 {
     /** The fields only one way of serving names: a folder of files or a command. */
     private const SERVING_FIELDS = [PlanCorrection::OUTPUT_DIR, PlanCorrection::START_COMMAND];
+
+    /** The fields only a project that serves has. */
+    private const SERVED_FIELDS = [PlanCorrection::SERVE_MODE, PlanCorrection::OUTPUT_DIR, PlanCorrection::PORT];
 
     /** @return list<PlanCorrection> */
     public static function between(DeploySpec $planned, DeploySpec $actual): array
@@ -26,6 +30,9 @@ final class PlanCorrections
             PlanCorrection::START_COMMAND => [$planned->startCommand, $actual->startCommand],
             PlanCorrection::PORT => [$planned->port, $actual->port],
         ];
+        if ($planned->isWorker() || $actual->isWorker()) {
+            $pairs = array_diff_key($pairs, array_flip(self::SERVED_FIELDS));
+        }
         $servedOtherwise = $planned->serveMode !== $actual->serveMode;
         $corrections = [];
         foreach ($pairs as $kind => [$was, $is]) {

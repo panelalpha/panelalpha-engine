@@ -44,8 +44,8 @@ class DeployLogController extends Controller
             ."\n\n"
             .'Once a deploy that prepared the project from its files has finished, `plan` holds what it planned at '
             .'detection (`planned`), what it ended up doing (`actual`: recipe, package manager, build path, serve mode, '
-            .'output folder, start command, port) and each difference as a `corrections` entry (`kind`, `planned`, '
-            .'`actual`); `corrections` is empty for a deploy that went as planned. Null otherwise.',
+            .'output folder, start command, port, workload and worker services) and each difference as a `corrections` '
+            .'entry (`kind`, `planned`, `actual`); `corrections` is empty for a deploy that went as planned. Null otherwise.',
         x: ['mcp-description' => 'A page of the latest deploy log from `offset`. While `more` is true, call again '
             .'with `next_offset`. `problem` carries the fix when a failed deploy is a known failure. A `partial` deploy '
             .'lists `warnings` and a failed one a `failure`; a hint with `type: mcp` is the tool call that resolves one. '

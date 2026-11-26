@@ -15,10 +15,12 @@ use App\Lib\Deploy\Platform\Serve\ServeOverride;
 use App\Lib\Deploy\Platform\Serve\ServePlan;
 use App\Lib\Deploy\Platform\Serve\ServeResolvers;
 use App\Lib\Deploy\Platform\Strategies;
+use App\Lib\Deploy\Workload\Workload;
 
 /**
  * What a deploy does, in the engine's own vocabulary: the recipe and how it builds, serves and listens. Made from
  * detection's decision it is the deploy's plan; corrected as the deploy goes it is what the deploy turned out to do.
+ * A worker serves nothing: it has no serve mode, no folder to serve and no port.
  */
 final class DeploySpec
 {
@@ -40,6 +42,7 @@ final class DeploySpec
 
     /**
      * @param  list<string>  $candidates  the recipe ids that claim the project, best first
+     * @param  list<string>  $workerServices  the services run as workers, judged by their process
      */
     public function __construct(
         public readonly ?string $recipe,
@@ -50,11 +53,13 @@ final class DeploySpec
         public readonly string $buildPath,
         public readonly ?string $installCommand,
         public readonly ?string $buildCommand,
-        public readonly string $serveMode,
+        public readonly ?string $serveMode,
         public readonly ?string $outputDir,
         public readonly ?string $startCommand,
         public readonly ?int $port,
         public readonly ?string $appRoot,
+        public readonly string $workload = Workload::WEB,
+        public readonly array $workerServices = [],
     ) {}
 
     /**
@@ -120,6 +125,21 @@ final class DeploySpec
         return $this->with(['port' => $port]);
     }
 
+    /**
+     * Run as $workload, with $workerServices judged by their process: a worker gives up what serving would have planned.
+     *
+     * @param  list<string>  $workerServices
+     */
+    public function runAs(string $workload, array $workerServices): self
+    {
+        return $this->with(['workload' => $workload, 'workerServices' => $workerServices]);
+    }
+
+    public function isWorker(): bool
+    {
+        return $this->workload === Workload::WORKER;
+    }
+
     /** The port the site was routed to, where the decision named none. */
     public function withRoutedPort(int $port): self
     {
@@ -143,6 +163,8 @@ final class DeploySpec
             'start_command' => $this->startCommand,
             'port' => $this->port,
             'app_root' => $this->appRoot,
+            'workload' => $this->workload,
+            'worker_services' => $this->workerServices,
         ];
     }
 
@@ -153,6 +175,8 @@ final class DeploySpec
             return null;
         }
         $candidates = is_array($stored['candidates'] ?? null) ? array_values(array_filter($stored['candidates'], 'is_string')) : [];
+        $workload = Workload::isValid($stored['workload'] ?? null) ? $stored['workload'] : Workload::WEB;
+        $workerServices = is_array($stored['worker_services'] ?? null) ? array_values(array_filter($stored['worker_services'], 'is_string')) : [];
 
         return new self(
             self::text($stored['recipe'] ?? null),
@@ -163,11 +187,13 @@ final class DeploySpec
             self::text($stored['build_path'] ?? null) ?? self::BUILD_NONE,
             self::text($stored['install_command'] ?? null),
             self::text($stored['build_command'] ?? null),
-            self::text($stored['serve_mode'] ?? null) ?? self::SERVE_PROCESS,
+            $workload === Workload::WORKER ? null : (self::text($stored['serve_mode'] ?? null) ?? self::SERVE_PROCESS),
             self::text($stored['output_dir'] ?? null),
             self::text($stored['start_command'] ?? null),
             is_int($stored['port'] ?? null) ? $stored['port'] : null,
             self::text($stored['app_root'] ?? null),
+            $workload,
+            $workerServices,
         );
     }
 
@@ -188,9 +214,12 @@ final class DeploySpec
     /** @param  array<string, mixed>  $changes  property => value */
     private function with(array $changes): self
     {
-        $fields = get_object_vars($this);
+        $fields = array_merge(get_object_vars($this), $changes);
+        if ($fields['workload'] === Workload::WORKER) {
+            $fields = array_merge($fields, ['serveMode' => null, 'outputDir' => null, 'port' => null]);
+        }
 
-        return new self(...array_merge($fields, $changes));
+        return new self(...$fields);
     }
 
     /**

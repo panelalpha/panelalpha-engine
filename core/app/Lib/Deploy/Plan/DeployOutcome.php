@@ -7,6 +7,7 @@ use App\Lib\Deploy\DeployLog\DeployLogPaths;
 use App\Lib\Deploy\DeployLog\LogStorage;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Serve\ServePlan;
+use App\Lib\Deploy\Workload\WorkloadDecision;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -25,14 +26,16 @@ final class DeployOutcome
     }
 
     /**
-     * What a prepare's decision makes of the project at $projectDir, written as detection finishes.
+     * What a prepare's decision makes of the project at $projectDir, run as $workload says, written as detection
+     * finishes; a project no workload is given for runs as a web project.
      *
      * @param  array<string, mixed>  $decision
      */
-    public function prepared(array $decision, string $projectDir, ?string $sourceUrl): void
+    public function prepared(array $decision, string $projectDir, ?string $sourceUrl, ?WorkloadDecision $workload = null): void
     {
-        $this->safely(function () use ($decision, $projectDir, $sourceUrl): void {
+        $this->safely(function () use ($decision, $projectDir, $sourceUrl, $workload): void {
             $spec = DeploySpec::fromDecision($decision, ProjectContext::at($projectDir, $sourceUrl));
+            $spec = $workload === null ? $spec : $spec->runAs($workload->workload, $workload->services);
             $recorded = $this->read();
             $this->write($recorded['planned'] ?? $spec, $spec, ($recorded['prepares'] ?? 0) + 1);
         });

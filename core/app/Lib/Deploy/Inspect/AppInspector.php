@@ -3,6 +3,7 @@
 namespace App\Lib\Deploy\Inspect;
 
 use App\Lib\Deploy\AccountHomeRead;
+use App\Lib\Deploy\Compose\ComposeYaml;
 use App\Lib\Deploy\Detect\DeployRefusal;
 use App\Lib\Deploy\DetectProjectStrategy;
 use App\Lib\Deploy\Inspect\Report\AppConfigOrigin;
@@ -13,11 +14,14 @@ use App\Lib\Deploy\Inspect\Report\PortsReport;
 use App\Lib\Deploy\Inspect\Report\ServicesReport;
 use App\Lib\Deploy\Inspect\Report\WorkloadReport;
 use App\Lib\Deploy\Plan\DeploySpec;
+use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Platform\DeployPlan;
 use App\Lib\Deploy\Platform\ManifestException;
 use App\Lib\Deploy\Platform\Metadata\MetadataRegistry;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Serve\ServeOverride;
+use App\Lib\Deploy\Platform\Strategies;
+use App\Lib\Deploy\Workload\WorkloadDecision;
 use App\Lib\Findings\Finding;
 use App\Models\User;
 use InvalidArgumentException;
@@ -97,7 +101,7 @@ final class AppInspector
                 $plan,
                 $recipe
             ))->build(),
-            'plan' => DeploySpec::fromDecision(self::withSettingsOf($project, $decision), $context)->toArray(),
+            'plan' => self::planOf(self::withSettingsOf($project, $decision), $context, $appConfig),
             'metadata' => MetadataRegistry::describe($context, self::runtimeOf($decision)),
             'ports' => $ports,
             'services' => ServicesReport::of($projectDir, self::composePathOf($decision)),
@@ -116,6 +120,35 @@ final class AppInspector
     private static function withSettingsOf(?User $project, array $decision): array
     {
         return $project === null ? $decision : ServeOverride::withSettingsOf($project, $decision);
+    }
+
+    /**
+     * Run as the app config says, as a deploy of these files with no workload setting would run.
+     *
+     * @param  array<string, mixed>  $decision
+     * @return array<string, mixed>
+     */
+    private static function planOf(array $decision, ProjectContext $context, ?AppConfig $appConfig): array
+    {
+        $workload = WorkloadDecision::resolve(null, $appConfig?->workload(), self::repositoryCompose($decision));
+
+        return DeploySpec::fromDecision($decision, $context)->runAs($workload->workload, $workload->services)->toArray();
+    }
+
+    /**
+     * The compose file a compose project runs, as written; null for one the engine writes.
+     *
+     * @param  array<string, mixed>  $decision
+     * @return ?array<string, mixed>
+     */
+    private static function repositoryCompose(array $decision): ?array
+    {
+        $path = self::composePathOf($decision);
+        if ($path === null || ! in_array($decision['strategy'] ?? null, [Strategies::COMPOSE, Strategies::PAEMD], true)) {
+            return null;
+        }
+
+        return ComposeYaml::parseFile($path) ?? [];
     }
 
     /**
