@@ -50,7 +50,27 @@ class JavaRuntimeGradleJdkTest extends TestCase
             'underscored source compatibility' => [['build.gradle' => 'sourceCompatibility = JavaVersion.VERSION_1_8'], false, [21, ''], '21-gradle'],
             'uncatalogued toolchain' => [['build.gradle' => 'kotlin { jvmToolchain(19) }'], false, [21, ''], '21-gradle'],
             'toolchain from properties' => [['build.gradle' => 'java { toolchain { languageVersion = JavaLanguageVersion.of(javaVersion) } }', 'gradle.properties' => "javaVersion=17\n"], false, [17, 'toolchain 17'], '17-gradle'],
+            'toolchain through a script variable' => [[
+                'build.gradle.kts' => 'val javaSource = providers.gradleProperty("java_source").get().toInt()\n'
+                    .'java { toolchain { languageVersion.set(JavaLanguageVersion.of(javaSource)) } }',
+                'gradle.properties' => "java_source=25\njava_target=25\n",
+            ], false, [25, 'toolchain 25'], '25-gradle'],
+            'toolchain in a Kotlin convention plugin' => [[
+                'build.gradle.kts' => 'plugins { id("com.example.convention") }',
+                'build-logic/build.gradle.kts' => 'plugins { `kotlin-dsl` }',
+                'build-logic/src/main/kotlin/com/example/KotlinConventionPlugin.kt' => "class KotlinConventionPlugin {\n"
+                    ."    fun apply() { kotlin { jvmToolchain(25) } }\n}",
+            ], false, [25, 'toolchain 25'], '25-gradle'],
+            'toolchain in a Groovy convention plugin' => [[
+                'build.gradle' => 'plugins { id "com.example.convention" }',
+                'buildSrc/src/main/groovy/com/example/JavaConventionPlugin.groovy' => "class JavaConventionPlugin {\n"
+                    ."    void apply(project) { project.java { toolchain { languageVersion = JavaLanguageVersion.of(25) } } }\n}",
+            ], false, [25, 'toolchain 25'], '25-gradle'],
             'unresolvable property' => [['build.gradle' => 'kotlin { jvmToolchain(missing) }'], false, [21, ''], '21-gradle'],
+            'a convention plugin that names no toolchain' => [[
+                'build.gradle.kts' => '',
+                'build-logic/src/main/kotlin/Plugin.kt' => 'class Plugin { fun apply() { println("x") } }',
+            ], false, [21, ''], '21-gradle'],
             'old wrapper' => [['build.gradle' => 'sourceCompatibility = 11', 'gradlew' => '#!/bin/sh', 'gradle/wrapper/gradle-wrapper.jar' => 'jar', 'gradle/wrapper/gradle-wrapper.properties' => "distributionUrl=https\\://services.gradle.org/distributions/gradle-7.6.4-bin.zip\n"], false, [17, 'Gradle wrapper 7.6.4'], '17-gradle'],
             'ancient wrapper' => [['build.gradle' => '', 'gradlew' => '#!/bin/sh', 'gradle/wrapper/gradle-wrapper.jar' => 'jar', 'gradle/wrapper/gradle-wrapper.properties' => "distributionUrl=https\\://services.gradle.org/distributions/gradle-6.9-all.zip\n"], false, [17, 'Gradle wrapper 6.9'], '17-gradle'],
             'current wrapper' => [['build.gradle' => '', 'gradlew' => '#!/bin/sh', 'gradle/wrapper/gradle-wrapper.jar' => 'jar', 'gradle/wrapper/gradle-wrapper.properties' => "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.14.3-bin.zip\n"], false, [21, ''], '21-gradle'],

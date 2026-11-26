@@ -43,7 +43,7 @@ final class JavaRuntime implements Runtime
 
     /**
      * Where a Gradle build declares its Java: the root script, one or two levels of subprojects (Tolgee's
-     * `backend/*`), shared scripts under gradle/, and convention plugins.
+     * `backend/*`), shared scripts under gradle/, and convention plugins written as build scripts.
      */
     private const GRADLE_SCRIPTS = [
         '/build.gradle', '/build.gradle.kts', '/gradle/*.gradle', '/gradle/*.gradle.kts',
@@ -267,13 +267,39 @@ final class JavaRuntime implements Runtime
                     $scripts .= (AccountHomeRead::contents($file) ?: '')."\n";
                 }
             }
+            $scripts .= self::conventionPluginSources($projectDir);
         }
 
         return $scripts;
     }
 
     /**
-     * `JavaLanguageVersion.of(N)` or `jvmToolchain(N)`, N possibly a gradle.properties name, when catalogued.
+     * A convention plugin written in Kotlin or Groovy instead of as a build script: `build-logic/src/main/kotlin/**.kt`
+     * calling `jvmToolchain(25)` (Konsist). GRADLE_SCRIPTS only reaches `*.gradle*`, so the same declaration one
+     * directory deeper was invisible and the build ran on the default JDK.
+     */
+    private static function conventionPluginSources(string $projectDir): string
+    {
+        $scripts = '';
+        foreach (['/buildSrc', '/build-logic', '/*/buildSrc', '/*/build-logic'] as $root) {
+            foreach (glob($projectDir.$root, GLOB_ONLYDIR) ?: [] as $plugin) {
+                foreach (['/src/main/kotlin', '/src/main/groovy'] as $source) {
+                    for ($depth = 0; $depth <= 8; $depth++) {
+                        $pattern = $plugin.$source.str_repeat('/*', $depth).'/*.{kt,groovy}';
+                        foreach (array_slice(glob($pattern, GLOB_BRACE) ?: [], 0, 100) as $file) {
+                            $scripts .= (AccountHomeRead::contents($file) ?: '')."\n";
+                        }
+                    }
+                }
+            }
+        }
+
+        return $scripts;
+    }
+
+    /**
+     * `JavaLanguageVersion.of(N)` or `jvmToolchain(N)`, N possibly a gradle.properties name or a script's own
+     * variable around one, when catalogued.
      *
      * @return array{0: int, 1: string}|null
      */
@@ -283,9 +309,10 @@ final class JavaRuntime implements Runtime
             $properties = self::gradleProperties($projectDir);
             $declared = [];
             foreach ($m[1] as $value) {
+                $name = explode('.', $value)[0];
                 $declared[] = ctype_digit($value)
                     ? (int) $value
-                    : self::release($properties[explode('.', $value)[0]] ?? '');
+                    : self::release($properties[$name] ?? self::scriptVariable($scripts, $properties, $name) ?? '');
             }
             $declared = array_filter($declared);
             $jdk = $declared === [] ? 0 : max($declared);
@@ -295,6 +322,23 @@ final class JavaRuntime implements Runtime
         }
 
         return null;
+    }
+
+    /**
+     * `val javaSource = providers.gradleProperty("java_source").get().toInt()`: a script's own variable standing
+     * in front of the gradle.properties name, which the direct lookup above cannot follow (OpenEMS).
+     *
+     * @param  array<string, string>  $properties
+     */
+    private static function scriptVariable(string $scripts, array $properties, string $token): ?string
+    {
+        $pattern = '/\b(?:val|var|def|int|long|String)\s+'.preg_quote($token, '/').'\s*=\s*[^\n]*?'
+            .'(?:gradleProperty|findProperty|property)\s*\(\s*["\']([\w.-]+)["\']/';
+        if (preg_match($pattern, $scripts, $m) !== 1) {
+            return null;
+        }
+
+        return $properties[$m[1]] ?? null;
     }
 
     /** @return array{0: int, 1: string}|null */
