@@ -99,6 +99,9 @@ final class ZeroDowntimeRedeploy
     /** @var ?array{primary: int, alternatives: list<int>} the guess made again on the copy; null once the last deploy's port was kept */
     private ?array $choice = null;
 
+    /** Set when {@see inPlaceForSharedData()} sent the redeploy in place: a failed start there brings the previous version back. */
+    private bool $previousOnFailure = false;
+
     private function __construct(
         private readonly DindProject $project,
         private NextGeneration $next,
@@ -255,7 +258,7 @@ final class ZeroDowntimeRedeploy
         $port = $this->routes[$this->routedPort];
         $failure ??= $this->awaitAnswer($port, $container);
         if ($failure !== null) {
-            return $this->turnedAway($port, $failure, $container);
+            return $this->inPlaceForSharedData($failure, $container) ?? $this->turnedAway($port, $failure, $container);
         }
         $this->logger->ok("The new version answers on port {$port}");
         RoutingSnapshot::markGated($this->project->username());
@@ -312,10 +315,77 @@ final class ZeroDowntimeRedeploy
     {
         $dead = $container === null ? null : $this->failureOf($container);
         if ($dead !== null) {
-            return $this->refuse($dead, $container);
+            return $this->inPlaceForSharedData($dead, $container) ?? $this->refuse($dead, $container);
         }
 
         return $this->inPlace('the second copy published no port Docker would name');
+    }
+
+    /**
+     * A copy that stopped beside the running one while both write to the same named volume: an app that locks its
+     * data there (a LevelDB queue, a SQLite or bbolt file) never starts twice, so every redeploy beside it would fail
+     * and the app could never be updated. Replaced in place instead, and {@see startPreviousAgain()} brings the
+     * previous version back should that fail too. Null while the copy runs or when it shares no volume: refused.
+     */
+    private function inPlaceForSharedData(string $failure, ?string $container): ?string
+    {
+        $shared = $this->next->sharedVolumes();
+        if ($shared === [] || $container === null || $this->failureOf($container) === null) {
+            return null;
+        }
+        $this->logger->warn("The new version stopped beside the running one: {$failure}");
+        $this->recordOutput($container);
+        $this->previousOnFailure = true;
+
+        return $this->inPlace('both copies write to the volume at '.implode(', ', $shared)
+            .', and an app that locks its data there cannot run twice; the previous version is started again if the new one fails');
+    }
+
+    /** Whether the in-place start after {@see begin()} returned {@see IN_PLACE} is gated, and the previous version brought back when it fails. */
+    public function previousOnFailure(): bool
+    {
+        return $this->previousOnFailure;
+    }
+
+    /**
+     * The in-place start {@see inPlaceForSharedData()} chose went through: null once the app answers on its port, as
+     * {@see finish()} asks of an app replaced behind a copy, else why not. An in-place start that restarts in a loop
+     * is otherwise only a warning, and the previous version, which served, would be gone for good.
+     */
+    public function inPlaceFailure(): ?string
+    {
+        $container = $this->canonicalContainer();
+        $failure = $container === null ? 'its container is not running' : $this->awaitAnswer($this->routedPort, $container);
+        if ($failure !== null) {
+            $this->logger->warn("The new version does not answer on port {$this->routedPort} in place: {$failure}");
+        }
+
+        return $failure;
+    }
+
+    /**
+     * The in-place start {@see inPlaceForSharedData()} chose failed: the previous version is started again from what
+     * the redeploy kept, as {@see rollBack()} does, and the result says so. $result as it was when it cannot be.
+     *
+     * @param  array{stdout: string, stderr: string, exit_code: ?int}  $result
+     * @return array{stdout: string, stderr: string, exit_code: ?int, previous_kept?: true, serving?: string}
+     */
+    public static function startPreviousAgain(DindProject $project, array $result): array
+    {
+        $logger = $project->shell()->logger();
+        $previous = new PreviousVersion($project);
+        $failure = $previous->restorable() ? $previous->start() : 'its checkout or images are no longer kept';
+        if ($failure !== null) {
+            $logger?->warn("The previous version could not be started again: {$failure}");
+
+            return $result;
+        }
+        (new RoutingSnapshot($project))->routeBack();
+
+        return $result + [
+            self::PREVIOUS_KEPT => true,
+            self::SERVING => 'The previous version was started again and serves; the new version did not start in place either',
+        ];
     }
 
     /** @return array{stdout: string, stderr: string, exit_code: int, previous_kept: true} */

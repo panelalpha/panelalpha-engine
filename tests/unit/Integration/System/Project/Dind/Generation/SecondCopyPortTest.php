@@ -86,6 +86,9 @@ class SecondCopyPortTest extends TestCase
     /** The start $upError and $copyDown apply from: 1, or 2 for the one on the realigned run file. */
     private int $failingCopy = 1;
 
+    /** @var list<array<string, mixed>> the app's volumes, as `compose config` lists them */
+    private array $volumes = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -200,6 +203,50 @@ class SecondCopyPortTest extends TestCase
         $this->assertSame([], $this->ranMatching('--force-recreate'));
         $this->assertSame([], array_filter($this->logged(), static fn (string $line): bool => str_contains($line, 'in place')));
         $this->assertLessThanOrEqual($upFor + 1, $this->polls, 'the alignment stops waiting once the copy is down');
+    }
+
+    /**
+     * Gitea 1.24 locking its LevelDB queue in the named volume the running copy holds: the copy can never start
+     * beside it, so the redeploy replaces the app in place instead of failing every time (engine#1204).
+     */
+    #[DataProvider('stopsRunning')]
+    public function test_a_copy_that_stops_beside_the_running_one_on_a_shared_volume_is_replaced_in_place(int $upFor, string $down, string $why): void
+    {
+        $rule = $this->deploying(8080, 80, 0);
+        $this->volumes = [['type' => 'volume', 'source' => 'data', 'target' => '/data', 'volume' => []]];
+        $this->copyDown = $down;
+        $this->upFor = $upFor;
+
+        $swap = $this->plan();
+        $begun = $swap->begin($this->alignment());
+
+        $this->assertSame(ZeroDowntimeRedeploy::IN_PLACE, $begun);
+        $this->assertTrue($swap->previousOnFailure(), 'a failed in-place start brings the previous version back');
+        $this->assertContains("The new version stopped beside the running one: {$why}", $this->logged());
+        $this->assertContains(
+            'Replacing the running app in place after all: both copies write to the volume at /data, and an app that locks '
+                . 'its data there cannot run twice; the previous version is started again if the new one fails',
+            $this->logged()
+        );
+        $this->assertSame(8080, ProxyRule::find($rule)->upstream_port, 'the site is not moved to the copy');
+        $this->assertNull((new GenerationState($this->username))->get(GenerationState::NEXT));
+        $this->assertNotEmpty($this->ranMatching('account-docker.removeContainers'), 'the copy is removed');
+    }
+
+    /** A read-only volume is not written twice: a copy that stops beside it is the new version failing. */
+    public function test_a_copy_that_stops_beside_a_read_only_volume_is_refused(): void
+    {
+        $this->deploying(8080, 80, 0);
+        $this->volumes = [['type' => 'volume', 'source' => 'conf', 'target' => '/etc/app', 'read_only' => true]];
+        $this->copyDown = 'restarting 1 1';
+
+        $swap = $this->plan();
+        $begun = $swap->begin($this->alignment());
+
+        $this->assertIsArray($begun);
+        $this->assertTrue($begun[ZeroDowntimeRedeploy::PREVIOUS_KEPT]);
+        $this->assertFalse($swap->previousOnFailure());
+        $this->assertSame([], array_filter($this->logged(), static fn (string $line): bool => str_contains($line, 'in place')));
     }
 
     /** @return iterable<string, array{0: string, 1: int, 2: string}> Docker's error, the exit code it left, the explainer's rule */
@@ -504,6 +551,7 @@ class SecondCopyPortTest extends TestCase
                     'build' => ['context' => '/home/u/project', 'dockerfile' => 'Dockerfile'],
                     'networks' => ['default' => null],
                     'ports' => [['mode' => 'ingress', 'target' => $target, 'published' => (string) $published, 'protocol' => 'tcp']],
+                    ...($this->volumes === [] ? [] : ['volumes' => $this->volumes]),
                 ],
             ],
         ];

@@ -178,6 +178,30 @@ final class NextGeneration
     }
 
     /**
+     * The routed service's named volumes the second copy writes to while the running one does: {@see override()}
+     * points them at the running project's volumes. An app that locks its data there cannot start twice.
+     *
+     * @return list<string> their mount points in the container
+     */
+    public function sharedVolumes(): array
+    {
+        $service = $this->config['services'][$this->service] ?? [];
+        $targets = [];
+        foreach (is_array($service['volumes'] ?? null) ? $service['volumes'] : [] as $volume) {
+            if (! is_array($volume) || ($volume['type'] ?? null) !== 'volume' || ($volume['read_only'] ?? false) === true) {
+                continue;
+            }
+            $source = $volume['source'] ?? null;
+            $target = $volume['target'] ?? null;
+            if (is_string($source) && $source !== '' && is_string($target) && $target !== '') {
+                $targets[] = $target;
+            }
+        }
+
+        return array_values(array_unique($targets));
+    }
+
+    /**
      * @param  array<string, mixed>  $service
      * @return array<string, mixed>
      */

@@ -64,6 +64,9 @@ final class AppLauncher
     /** Set with RELEASE_FAILED: whether any app container was running before the release (null: unknown). */
     public const RAN_BEFORE_RELEASE = 'ran_before_release';
 
+    /** A swap that gave up beside the running version for a volume both copies write to: it gates the in-place start. */
+    private ?ZeroDowntimeRedeploy $inPlaceFor = null;
+
     public function __construct(
         private DindProject $project,
     ) {}
@@ -120,6 +123,7 @@ final class AppLauncher
      */
     private function startWithLogins(bool $forceRecreate): array
     {
+        $this->inPlaceFor = null;
         $model = $this->project->userModel();
         $strategy = $model->getDeployStrategy();
         $runtime = $model->getDeployRuntime();
@@ -152,7 +156,35 @@ final class AppLauncher
         $build = fn (): Process|array => $this->releaseThenBringUp($skipBuild, $forceRecreate, $strategy, $runtime, $reloadAfterReclaim);
         $up = $skipBuild ? $build() : $this->project->innerBuildGuard()->during($build);
 
-        return is_array($up) ? $up : $this->outcome($up);
+        return $this->previousIfFailedInPlace(is_array($up) ? $up : $this->outcome($up));
+    }
+
+    /**
+     * @param  array{stdout: string, stderr: string, exit_code: ?int}  $result
+     * @return array{stdout: string, stderr: string, exit_code: ?int}
+     */
+    private function previousIfFailedInPlace(array $result): array
+    {
+        $swap = $this->inPlaceFor;
+        if ($swap === null || ZeroDowntimeRedeploy::keptServing($result) !== null) {
+            return $result;
+        }
+        if ($result['exit_code'] !== 0) {
+            return ZeroDowntimeRedeploy::startPreviousAgain($this->project, $result);
+        }
+        $failure = $swap->inPlaceFailure();
+        if ($failure === null) {
+            return $result;
+        }
+        $restored = ZeroDowntimeRedeploy::startPreviousAgain($this->project, [
+            'stdout' => $result['stdout'],
+            'stderr' => "The new version did not become healthy once it replaced the running one in place: {$failure}. "
+                .'The previous version was started again and serves.',
+            'exit_code' => 1,
+        ]);
+
+        // Nothing kept to start again: the in-place start stands as any in-place start does, with its warnings.
+        return ZeroDowntimeRedeploy::keptServing($restored) !== null ? $restored : $result;
     }
 
     /**
@@ -271,8 +303,13 @@ final class AppLauncher
         if (is_array($begun)) {
             return $begun;
         }
+        if ($begun === ZeroDowntimeRedeploy::IN_PLACE) {
+            $this->inPlaceFor = $swap->previousOnFailure() ? $swap : null;
 
-        return $begun === ZeroDowntimeRedeploy::IN_PLACE ? null : $swap;
+            return null;
+        }
+
+        return $swap;
     }
 
     /**

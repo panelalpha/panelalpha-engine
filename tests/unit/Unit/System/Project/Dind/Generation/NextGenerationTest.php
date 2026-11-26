@@ -42,6 +42,33 @@ class NextGenerationTest extends TestCase
         $this->assertSame([3000 => 3000], $next->ports);
     }
 
+    /** Gitea's stack: its data in a named volume both copies mount, a read-only config volume, a bind of the host's clock. */
+    public function test_the_named_volumes_both_copies_write_to_are_the_shared_ones(): void
+    {
+        $config = self::MOUNTED_NODE;
+        $config['services']['app']['volumes'] = [
+            ['type' => 'volume', 'source' => 'data', 'target' => '/data', 'volume' => []],
+            ['type' => 'volume', 'source' => 'conf', 'target' => '/etc/app', 'read_only' => true],
+            ['type' => 'volume', 'target' => '/tmp/cache'],
+            ['type' => 'bind', 'source' => '/etc/localtime', 'target' => '/etc/localtime', 'read_only' => true],
+            ['type' => 'bind', 'source' => '/home/acme/project', 'target' => '/app'],
+        ];
+        $config['volumes'] = ['data' => ['name' => 'project_data'], 'conf' => ['name' => 'project_conf']];
+
+        $next = NextGeneration::plan($config, 3000, false);
+
+        $this->assertInstanceOf(NextGeneration::class, $next);
+        $this->assertSame(['/data'], $next->sharedVolumes(), 'not a read-only volume, an anonymous one or a bind');
+    }
+
+    public function test_a_service_without_named_volumes_shares_none(): void
+    {
+        $next = NextGeneration::plan(self::MOUNTED_NODE, 3000, false);
+
+        $this->assertInstanceOf(NextGeneration::class, $next);
+        $this->assertSame([], $next->sharedVolumes());
+    }
+
     public function test_the_override_leaves_the_port_to_docker_and_shares_the_network(): void
     {
         $next = NextGeneration::plan(self::MOUNTED_NODE, 3000, false);

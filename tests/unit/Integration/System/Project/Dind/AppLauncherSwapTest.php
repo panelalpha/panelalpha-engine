@@ -55,6 +55,8 @@ class AppLauncherSwapTest extends TestCase
 
     private const REPLACE = "'up' '-d' '--remove-orphans' '--no-build'";
 
+    private const IN_PLACE = "'up' '-d' '--remove-orphans' '--build'";
+
     private string $username = '';
 
     private string $deployId = '';
@@ -69,6 +71,15 @@ class AppLauncherSwapTest extends TestCase
 
     /** A compose line fragment whose process throws instead of running. */
     private ?string $throwOn = null;
+
+    /** Whether the second copy stops beside the running one (in restart back-off, as Gitea locking its queue). */
+    private bool $copyDies = false;
+
+    /** @var list<array<string, mixed>> the app's volumes, as `compose config` lists them */
+    private array $volumes = [];
+
+    /** Whether the app, once replaced in place, restarts in a loop. */
+    private bool $diesInPlace = false;
 
     protected function setUp(): void
     {
@@ -229,6 +240,72 @@ class AppLauncherSwapTest extends TestCase
         return PHP_INT_MAX;
     }
 
+    /** The copy dies on the volume both copies write to: the app is replaced in place and the deploy goes on. */
+    public function test_a_copy_that_stops_on_a_shared_volume_is_replaced_in_place(): void
+    {
+        $this->redeploying();
+        $this->copyDies = true;
+        $this->volumes = [['type' => 'volume', 'source' => 'data', 'target' => '/data', 'volume' => []]];
+
+        $result = $this->launcher()->start();
+
+        $this->assertSame(0, $result['exit_code']);
+        $this->assertArrayNotHasKey(ZeroDowntimeRedeploy::PREVIOUS_KEPT, $result);
+        $this->assertCount(1, $this->ranMatching(self::COPY_UP));
+        $this->assertCount(1, $this->ranMatching(self::IN_PLACE), 'replaced in place');
+        $this->assertSame([], $this->ranMatching(self::REPLACE), 'not behind a copy');
+        $this->assertContains('The new version stopped beside the running one: it keeps restarting (last exit code 1)', $this->logged());
+        $this->assertSame([], array_filter($this->logged(), static fn (string $line): bool => str_contains($line, 'previous version could not')));
+    }
+
+    /** A failed in-place start after it asks for the previous version; with nothing kept, the failure stands as it was. */
+    public function test_a_failed_in_place_start_after_a_shared_volume_asks_for_the_previous_version(): void
+    {
+        $this->redeploying();
+        $this->copyDies = true;
+        $this->volumes = [['type' => 'volume', 'source' => 'data', 'target' => '/data', 'volume' => []]];
+        $this->scripts[self::IN_PLACE] = 'echo "Error response from daemon: boom" >&2; exit 1';
+
+        $result = $this->launcher()->start();
+
+        $this->assertSame(1, $result['exit_code']);
+        $this->assertStringContainsString('boom', $result['stderr']);
+        $this->assertArrayNotHasKey(ZeroDowntimeRedeploy::PREVIOUS_KEPT, $result, 'nothing was kept to start again');
+        $this->assertContains('The previous version could not be started again: its checkout or images are no longer kept', $this->logged());
+    }
+
+    /** In place it restarts in a loop: gated as a replaced app is, and the previous version asked for; nothing kept, so the start stands. */
+    public function test_an_in_place_start_after_a_shared_volume_that_does_not_answer_asks_for_the_previous_version(): void
+    {
+        $this->redeploying();
+        $this->copyDies = true;
+        $this->diesInPlace = true;
+        $this->volumes = [['type' => 'volume', 'source' => 'data', 'target' => '/data', 'volume' => []]];
+
+        $result = $this->launcher()->start();
+
+        $this->assertSame(0, $result['exit_code'], 'with nothing kept the in-place start stands, warnings and all');
+        $this->assertArrayNotHasKey(ZeroDowntimeRedeploy::PREVIOUS_KEPT, $result);
+        $this->assertCount(1, $this->ranMatching(self::IN_PLACE));
+        $this->assertContains('The new version does not answer on port 8080 in place: it keeps restarting (last exit code 1)', $this->logged());
+        $this->assertContains('The previous version could not be started again: its checkout or images are no longer kept', $this->logged());
+    }
+
+    /** Without a volume both copies write to, a copy that stops is the new version failing: refused, as before. */
+    public function test_a_copy_that_stops_without_a_shared_volume_is_refused_as_before(): void
+    {
+        $this->redeploying();
+        $this->copyDies = true;
+        $this->diesInPlace = true;
+
+        $result = $this->launcher()->start();
+
+        $this->assertSame(1, $result['exit_code'], 'refused beside the running version, as before');
+        $this->assertTrue($result[ZeroDowntimeRedeploy::PREVIOUS_KEPT]);
+        $this->assertSame([], $this->ranMatching(self::IN_PLACE));
+        $this->assertSame([], array_filter($this->logged(), static fn (string $line): bool => str_contains($line, 'in place')));
+    }
+
     /** The message start() threw with; '' when it returned. */
     private function thrownByStart(): string
     {
@@ -354,6 +431,7 @@ class AppLauncherSwapTest extends TestCase
                     'build' => ['context' => '/home/u/project', 'dockerfile' => 'Dockerfile'],
                     'networks' => ['default' => null],
                     'ports' => [['mode' => 'ingress', 'target' => 8080, 'published' => '8080', 'protocol' => 'tcp']],
+                    ...($this->volumes === [] ? [] : ['volumes' => $this->volumes]),
                 ]],
             ]);
         }
@@ -364,7 +442,16 @@ class AppLauncherSwapTest extends TestCase
             return '[{"Id":"next1"}]';
         }
         if (preg_match('/account-docker\.containers -- \S+ (.+)$/', $line, $m) === 1) {
-            return (string) json_encode(array_map(static fn (string $container): array => [
+            $dying = fn (string $container): bool => ($container === 'next1' && $this->copyDies)
+                || ($container === 'old1' && $this->diesInPlace && $this->ranMatching(self::IN_PLACE) !== []);
+
+            return (string) json_encode(array_map(fn (string $container): array => $dying($container) ? [
+                'Name' => '/project-next-app-1',
+                'State' => ['Status' => 'restarting', 'ExitCode' => 1],
+                'RestartCount' => 1,
+                'Config' => ['Labels' => ['com.docker.compose.service' => 'app']],
+                'NetworkSettings' => ['Networks' => ['project-next_default' => ['IPAddress' => TestNetwork::private(9)]], 'Ports' => []],
+            ] : [
                 'Name' => '/project-app-1',
                 'State' => ['Status' => 'running', 'ExitCode' => 0],
                 'RestartCount' => 0,
@@ -384,7 +471,9 @@ class AppLauncherSwapTest extends TestCase
         if (preg_match('/for port in ([\d ]+); do/', $line, $m) === 1) {
             $out = '';
             foreach (array_map('intval', explode(' ', trim($m[1]))) as $port) {
-                $out .= "{$port}\thttp\t200 0.010\t\t" . base64_encode('<html>ok</html>') . "\t/\n";
+                $out .= $this->diesInPlace && $this->ranMatching(self::IN_PLACE) !== []
+                    ? "{$port}\thttp\t000 0.001\tRecv failure: Connection reset by peer\n"
+                    : "{$port}\thttp\t200 0.010\t\t" . base64_encode('<html>ok</html>') . "\t/\n";
             }
 
             return $out;
