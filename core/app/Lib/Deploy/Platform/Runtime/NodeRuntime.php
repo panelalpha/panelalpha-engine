@@ -789,9 +789,9 @@ final class NodeRuntime implements Runtime
     }
 
     /**
-     * The declared version, raised to the oldest major the toolchain runs on: always a pinned pnpm 11's,
-     * a direct dependency's `engines.node` when the project declared nothing (Angular 22) or declared
-     * alternatives that allow it (`^20.19.0 || ^22.12.0 || >=24.0.0` with a locked Angular CLI 22, svg-path-editor).
+     * The declared version, raised to the oldest major the toolchain runs on: always a pinned pnpm 11's and
+     * `devEngines.runtime`'s, a direct dependency's `engines.node` when the project declared nothing (Angular 22) or
+     * declared alternatives that allow it (`^20.19.0 || ^22.12.0 || >=24.0.0` with a locked Angular CLI 22, svg-path-editor).
      *
      * @param  array<string, mixed>  $package  an already-parsed package.json
      * @return array{0: string, 1: string, 2: ?string} raw constraint, source, resolved major
@@ -803,7 +803,7 @@ final class NodeRuntime implements Runtime
         $major = self::resolveMajor($raw);
 
         $declared = $raw;
-        $floors = [[self::packageManagerFloor($package), false]];
+        $floors = [[self::packageManagerFloor($package), false], [self::devEnginesRuntimeFloor($package), false]];
         if ($major === null || str_contains($declared, '||')) {
             $floors[] = [self::dependencyFloor($context, $package), $major !== null];
         }
@@ -859,6 +859,32 @@ final class NodeRuntime implements Runtime
         }
 
         return ['>=22.13', 'package.json packageManager '.trim($field)];
+    }
+
+    /**
+     * The Node `devEngines.runtime` asks for. pnpm 10.14+ installs that Node itself (`node@runtime:`) and runs every
+     * lifecycle script with it, so the image must be able to start it: Node 25+ needs libatomic1, which only the
+     * official images of those majors carry (`node:22-bookworm-slim` running a downloaded Node 26 exits 127).
+     * A floor, not a declaration: it raises the image to that major and never lowers what the project declared.
+     *
+     * @param  array<string, mixed>  $package
+     * @return array{0: string, 1: string}|null
+     */
+    private static function devEnginesRuntimeFloor(array $package): ?array
+    {
+        $runtime = $package['devEngines']['runtime'] ?? null;
+        if (! is_array($runtime)) {
+            return null;
+        }
+
+        foreach (array_is_list($runtime) ? $runtime : [$runtime] as $entry) {
+            if (is_array($entry) && ($entry['name'] ?? null) === 'node'
+                && is_string($entry['version'] ?? null) && trim($entry['version']) !== '') {
+                return [trim($entry['version']), 'package.json devEngines.runtime'];
+            }
+        }
+
+        return null;
     }
 
     /**

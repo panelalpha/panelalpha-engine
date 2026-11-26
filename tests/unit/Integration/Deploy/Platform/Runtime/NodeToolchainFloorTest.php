@@ -90,6 +90,64 @@ YAML);
         $this->assertSame('engine default', $requirement?->source);
     }
 
+    public function test_dev_engines_runtime_raises_an_undeclared_project(): void
+    {
+        // page-speed.dev: pnpm downloads the Node 26 devEngines asks for, which cannot start in node:22-bookworm-slim.
+        $this->write('package.json', ['devEngines' => [
+            'runtime' => ['name' => 'node', 'version' => '^26.0.0', 'onFail' => 'download'],
+            'packageManager' => ['name' => 'pnpm', 'version' => '12.23.0', 'onFail' => 'download'],
+        ]]);
+
+        $requirement = $this->resolve();
+
+        $this->assertSame('26', $requirement?->version);
+        $this->assertSame('package.json devEngines.runtime', $requirement?->source);
+        $this->assertSame('^26.0.0', $requirement?->constraint);
+        $this->assertSame('node:26-bookworm-slim', NodeRuntime::imageFor($this->tmpDir));
+    }
+
+    public function test_dev_engines_runtime_list_raises_an_open_engines_floor(): void
+    {
+        $this->write('package.json', [
+            'engines' => ['node' => '>=18'],
+            'devEngines' => ['runtime' => [
+                ['name' => 'bun', 'version' => '^1.2'],
+                ['name' => 'node', 'version' => '>=24'],
+            ]],
+        ]);
+
+        $requirement = $this->resolve();
+
+        $this->assertSame('24', $requirement?->version);
+        $this->assertSame('package.json devEngines.runtime', $requirement?->source);
+    }
+
+    public function test_dev_engines_runtime_never_lowers_a_declared_version(): void
+    {
+        $this->write('package.json', [
+            'engines' => ['node' => '^24'],
+            'devEngines' => ['runtime' => ['name' => 'node', 'version' => '^20']],
+        ]);
+
+        $requirement = $this->resolve();
+
+        $this->assertSame('24', $requirement?->version);
+        $this->assertSame('package.json engines.node', $requirement?->source);
+    }
+
+    public function test_dev_engines_without_a_node_version_keeps_the_default(): void
+    {
+        $this->write('package.json', ['devEngines' => [
+            'runtime' => ['name' => 'node', 'onFail' => 'download'],
+            'packageManager' => ['name' => 'pnpm', 'version' => '10.0.0'],
+        ]]);
+
+        $requirement = $this->resolve();
+
+        $this->assertSame(NodeRuntime::defaultMajor(), $requirement?->version);
+        $this->assertSame('engine default', $requirement?->source);
+    }
+
     public function test_npm_lockfile_engines_of_a_direct_dependency_raise_the_default(): void
     {
         // start-technologies: Angular 22, nothing declared.
