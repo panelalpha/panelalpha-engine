@@ -144,6 +144,19 @@ final class FailureOutput
         return self::causeRegion($lines, $window) ?? trim(implode("\n", $window));
     }
 
+    /** The first line of $output that announces a cause, without a BuildKit prefix; null when none does. */
+    public static function causeLine(string $output): ?string
+    {
+        $lines = array_values(array_filter(preg_split('/\r?\n/', $output) ?: [], static fn (string $l): bool => ! self::isNoise($l)));
+        foreach (array_slice($lines, -self::WINDOW) as $line) {
+            if (self::isCause($line)) {
+                return trim((string) preg_replace(self::STEP_PREFIX, '', $line));
+            }
+        }
+
+        return null;
+    }
+
     /**
      * The region around the first line in $window that announces a cause, a step's output matched without its BuildKit prefix.
      *

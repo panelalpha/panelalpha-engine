@@ -4,6 +4,7 @@ namespace App\System\Project\Deployment;
 
 use App\Exceptions\DeployCancelledException;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
+use App\Lib\Deploy\DeployLog\FailureOutput;
 
 /**
  * One recipe's start: the result it returned, or what it threw. A cancel is never an attempt's outcome.
@@ -68,7 +69,10 @@ final class RecipeAttempt
         return is_string($rule) ? $rule : null;
     }
 
-    /** The explainer's rule, or the output's last line: a build prints its error last, after the steps that worked. */
+    /**
+     * The explainer's rule, the line that announces the cause, or the output's last line: a build prints its error last,
+     * after the steps that worked, and a Node error its fields after its message.
+     */
     public function reason(): string
     {
         $output = $this->output();
@@ -77,7 +81,7 @@ final class RecipeAttempt
             return $rule;
         }
         $lines = preg_split('/\R/', trim($output)) ?: [];
-        $line = trim((string) end($lines));
+        $line = FailureOutput::causeLine($output) ?? trim((string) end($lines));
 
         return $line === '' ? 'no output' : mb_strimwidth($line, 0, 160, '…');
     }
