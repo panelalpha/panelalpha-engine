@@ -49,12 +49,14 @@ use App\Lib\Deploy\Platform\Serve\BuildOutput;
 use App\Lib\Deploy\Platform\Serve\NodeProcessServe;
 use App\Lib\Deploy\Platform\Serve\ServeOverride;
 use App\Lib\Deploy\Platform\Serve\ServePlan;
+use App\Lib\Deploy\Platform\Serve\ServeResolver;
 use App\Lib\Deploy\Platform\Serve\ServeResolvers;
 use App\Lib\Deploy\Platform\Serve\TreeListing;
 use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Deploy\Platform\WorkspaceDocsSite;
 use App\System\Privileged;
 use App\System\Project\Dind as DindProject;
+use App\System\Project\Dind\Source\GitRepository;
 use App\System\Project\Dind\Strategy\PythonBase;
 use Symfony\Component\Process\Process;
 
@@ -137,7 +139,7 @@ class HostCompile
         $shipsNodeModules = $isNitro || $isMounted
             || ($isNginx && $siteImage === null && (ServeOverride::servesAServer($decision) || NodeProcessServe::mayBeServer($appDir)));
         $resolver = ServeResolvers::forDecision($decision);
-        $before = $this->resetOutput($projectDir, $appDir, $build === '' ? [] : $resolver->outputFolders($decision, $appDir));
+        $before = $this->resetOutput($projectDir, $appDir, $build === '' ? [] : $this->outputFolders($resolver, $decision, $appDir, $appRoot));
         $image = $siteImage !== null
             ? $this->compileSite($decision, $siteImage, $install, $build, $appRoot)
             : $this->compileIn(
@@ -159,6 +161,34 @@ class HostCompile
         $logger?->info($plan->describe($decision));
 
         return $plan;
+    }
+
+    /**
+     * What the recipe reads the build from and the folders the project points it at, those only where git tracks nothing.
+     *
+     * @param  array<string, mixed>  $decision
+     * @return array<string, list<string>>
+     */
+    private function outputFolders(ServeResolver $resolver, array $decision, string $appDir, string $appRoot): array
+    {
+        $setting = $this->project->userModel()->getDetails()[ServeOverride::OUTPUT_KEY] ?? null;
+        $configured = new ConfiguredOutput($this->trackedAmong(...));
+
+        return $configured->foldersToClean($resolver->outputFolders($decision, $appDir), is_string($setting) ? $setting : null, $appDir, $appRoot);
+    }
+
+    /**
+     * @param  list<string>  $paths  relative to the checkout
+     * @return ?list<string> the ones git tracks; null without a repository or when git fails
+     */
+    private function trackedAmong(array $paths): ?array
+    {
+        $git = new GitRepository($this->project);
+        try {
+            return $git->hasRepository() ? $git->trackedAmong($paths) : null;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**

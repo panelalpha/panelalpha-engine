@@ -20,6 +20,7 @@ use App\Lib\Deploy\Platform\Runtime\HostNodeBuild;
 use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 use App\Lib\Deploy\Platform\Runtime\RustRuntimeLibraries;
 use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
+use App\Lib\Deploy\Platform\Serve\ServeOverride;
 use App\Models\User;
 use App\System;
 use App\System\Filesystem as SystemFilesystem;
@@ -107,6 +108,28 @@ class HostCompileFallbacksTest extends TestCase
             [['kind' => 'package_manager', 'planned' => 'bun', 'actual' => 'npm']],
             array_map(static fn (PlanCorrection $c): array => $c->toArray(), PlanCorrections::between($recorded['planned'], $recorded['actual']))
         );
+    }
+
+    public function test_the_folder_netlify_toml_publishes_is_cleaned_before_the_build_but_a_settings_folder_git_tracks_is_kept(): void
+    {
+        $this->siteProject(['package-lock.json' => '{}', 'netlify.toml' => "[build]\npublish = \"site\"\n", 'site/stale.html' => 'old', 'public/robots.txt' => '']);
+
+        $system = $this->compile([
+            'details' => [ServeOverride::OUTPUT_KEY => 'public'],
+            'onExec' => static fn (array $argv): string => match (true) {
+                str_contains(implode(' ', $argv), "'rev-parse'") => "true\n",
+                str_contains(implode(' ', $argv), "'ls-files'") => str_contains(implode(' ', $argv), "'public'") ? "public/robots.txt\n" : '',
+                default => '',
+            },
+            'onBuild' => fn () => $this->write('public/index.html', '<!doctype html>'),
+        ]);
+
+        $removed = array_merge(...array_map(
+            static fn (array $argv): array => array_slice($argv, (int) array_search('--', $argv, true) + 1),
+            array_values(array_filter($system->execs, static fn (array $argv): bool => in_array('files.removeTree', $argv, true)))
+        ));
+        $this->assertContains($this->home.'/project/site', $removed);
+        $this->assertNotContains($this->home.'/project/public', $removed);
     }
 
     public function test_a_failed_node_compile_is_not_retried(): void
@@ -599,7 +622,7 @@ class HostCompileFallbacksTest extends TestCase
     }
 
     /**
-     * @param  array{exits?: list<array{0: int, 1: string, 2?: string}>, onBuild?: callable(int): mixed, failingExec?: list<list<string>>, onExec?: callable(list<string>): mixed, accountHome?: string, ids?: bool, call?: callable(HostCompile): mixed, composeWriter?: ComposeWriter}  $behaviour
+     * @param  array{exits?: list<array{0: int, 1: string, 2?: string}>, onBuild?: callable(int): mixed, failingExec?: list<list<string>>, onExec?: callable(list<string>): mixed, accountHome?: string, ids?: bool, details?: array<string, mixed>, call?: callable(HostCompile): mixed, composeWriter?: ComposeWriter}  $behaviour
      */
     private function compile(array $behaviour): object
     {
@@ -686,7 +709,7 @@ class HostCompileFallbacksTest extends TestCase
 
         $model = new User;
         $model->username = $this->username;
-        $model->details = ($behaviour['ids'] ?? true) ? ['UID' => 1001, 'GID' => 1001] : [];
+        $model->details = (($behaviour['ids'] ?? true) ? ['UID' => 1001, 'GID' => 1001] : []) + ($behaviour['details'] ?? []);
 
         $builder = $this->createStub(HostBuilder::class);
         $builder->method('prepareCacheArgv')->willReturn(['prepare-cache']);
