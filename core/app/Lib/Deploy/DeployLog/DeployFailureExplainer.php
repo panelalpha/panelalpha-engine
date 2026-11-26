@@ -2035,11 +2035,18 @@ class DeployFailureExplainer
     {
         return [
             'release-missing-rails-master-key' => [
-                '/RAILS_MASTER_KEY (?:is not set|has not been set|is missing)/i',
+                // The app's own wording (`## ERROR: You are running in production but RAILS_MASTER_KEY is not set!`) and
+                // Rails' own `ActiveSupport::EncryptedFile::MissingKeyError`, which it raises as
+                // "Missing encryption key to decrypt file with. Ask the team for your master key ...".
+                '/(?:RAILS_MASTER_KEY (?:is not set|has not been set|is missing)'
+                    .'|Missing encryption key to decrypt file with)/i',
                 static fn (): string => 'The app runs in production without RAILS_MASTER_KEY, the key Rails decrypts its '
                         ."credentials with: nothing in the project's environment provides it, so Rails refuses to start. "
-                        .'Set RAILS_MASTER_KEY under the application\'s environment variables — the value in the repository\'s '
-                        .'config/master.key, or a fresh one from `bin/rails secret` — and deploy again.',
+                        .'Set RAILS_MASTER_KEY under the application\'s environment variables to the value in '
+                        .'`config/master.key` — the file Rails writes beside `config/credentials.yml.enc`, and one git '
+                        .'ignores, so a fresh clone never carries it — or, with no such file, run `bin/rails '
+                        .'credentials:edit` in a copy of the project and use the `config/master.key` it writes, then '
+                        .'deploy again.',
             ],
 
             'release-database-host-unresolved' => [

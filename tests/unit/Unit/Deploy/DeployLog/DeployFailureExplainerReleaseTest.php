@@ -33,6 +33,29 @@ class DeployFailureExplainerReleaseTest extends TestCase
         $this->assertSame('release-missing-rails-master-key', $match['rule'] ?? null);
         $this->assertStringContainsString('production without RAILS_MASTER_KEY', $match['message'] ?? '');
         $this->assertStringContainsString("application's environment variables", $match['message'] ?? '');
+        $this->assertStringContainsString('`config/master.key`', $match['message'] ?? '');
+        $this->assertStringContainsString('`bin/rails credentials:edit`', $match['message'] ?? '');
+        // `bin/rails secret` prints a secret_key_base for SECRET_KEY_BASE; it does not make a credentials master key.
+        $this->assertStringNotContainsString('bin/rails secret', $match['message'] ?? '');
+    }
+
+    /**
+     * Rails' own refusal, `ActiveSupport::EncryptedFile::MissingKeyError`, says it differently and has to land on the
+     * same rule: the advice is the same, only the app's wording around it differs.
+     */
+    public function test_the_rails_own_missing_encryption_key_refusal_says_the_same(): void
+    {
+        $output = "The Procfile release process exited with code 1; the new version was not started.\n"
+            ."Container project-release-run-ed63c9fa40bb Created\n"
+            ."bin/rails aborted!\n"
+            .'Missing encryption key to decrypt file with. Ask your team for your master key and write it to config/master.key '
+            ."or put it in the ENV['RAILS_MASTER_KEY'].\n"
+            ."Tasks: TOP => db:migrate\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('release-missing-rails-master-key', $match['rule'] ?? null);
+        $this->assertStringContainsString('`bin/rails credentials:edit`', $match['message'] ?? '');
     }
 
     /** github.com/solectrus/solectrus: `db:migrate` in the release cannot resolve the host its `.env` names. */
@@ -91,7 +114,7 @@ class DeployFailureExplainerReleaseTest extends TestCase
             ."WARN crates_io::config::cdn_log_storage: Falling back to in-memory CDN log storage because /app/local_uploads does not exist\n"
             ."WARN crates_io::config::cdn_log_queue: Falling back to mocked CDN log queue\n"
             .'ERROR admin.command: panic: Process panicked: Invalid database URL: RelativeUrlWithoutBase '
-            .'error.message="Invalid database URL: RelativeUrlWithoutBase" error.stack=   0: crates_io::util::tracing::install_panic_hook::{closure#0}' . "\n"
+            .'error.message="Invalid database URL: RelativeUrlWithoutBase" error.stack=   0: crates_io::util::tracing::install_panic_hook::{closure#0}'."\n"
             ."1: std::panicking::panic_with_hook\n"
             ."7: crates_io::db::connection_url\n"
             ."thread 'main' (1) panicked at src/db.rs:47:58:\n"
