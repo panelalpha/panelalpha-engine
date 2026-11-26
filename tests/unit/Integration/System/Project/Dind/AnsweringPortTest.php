@@ -253,7 +253,7 @@ class AnsweringPortTest extends TestCase
         $project->method('username')->willReturn($user->username);
         $project->method('system')->willReturn($system);
         $project->method('userModel')->willReturn($user);
-        $project->method('userAppComposeFileForPorts')->willReturn($composePath);
+        $project->method('userAppComposeFilesForPorts')->willReturn([$composePath]);
         $project->method('userAppComposeCommand')->willReturnCallback(static fn (array $rest): array => ['docker', 'compose', ...$rest]);
         $project->method('environment')->willReturn($environment);
         $project->method('shell')->willReturn(new ShellOperations($project));

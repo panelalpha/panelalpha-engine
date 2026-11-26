@@ -404,7 +404,7 @@ class CopyAnsweringPortTest extends TestCase
         $project->method('networking')->willReturn($networking);
         $project->method('homeDirPath')->willReturn('/home/u');
         $project->method('userAppDirPath')->willReturn('/home/u/project');
-        $project->method('userAppComposeFileForPorts')->willReturn($this->compose);
+        $project->method('userAppComposeFilesForPorts')->willReturn([$this->compose]);
         $project->method('userAppComposeFileToRun')->willReturn('/home/u/project/docker-compose.panelalpha.yml');
         $project->method('userAppComposeCommand')->willReturnCallback(fn (array $rest): array => ['docker', 'compose', ...$rest]);
         $project->method('shell')->willReturn(new ShellOperations($project));

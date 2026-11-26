@@ -103,7 +103,7 @@ class AppHealth
      */
     public function ports(): array
     {
-        $ports = DetectAppPort::detectAllPorts($this->dind->userAppComposeFileToRun(), $this->dind->environment()->forPortDetection())['all'];
+        $ports = DetectAppPort::detectAllPorts($this->dind->userAppComposeFilesForPorts(), $this->dind->environment()->forPortDetection())['all'];
         $user = $this->dind->userModel();
 
         return self::withRoutedPortFirst(

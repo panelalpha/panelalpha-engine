@@ -603,9 +603,10 @@ class Dind implements DeployableDindProject, Runtime
         return $this->paths()->composeFileToRun();
     }
 
-    public function userAppComposeFileForPorts(): string
+    /** @return list<string> */
+    public function userAppComposeFilesForPorts(): array
     {
-        return $this->paths()->composeFileForPorts();
+        return $this->paths()->composeFilesForPorts();
     }
 
     public function userAppExistingComposeFilePath(): ?string

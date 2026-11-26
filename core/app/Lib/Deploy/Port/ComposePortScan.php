@@ -2,9 +2,11 @@
 
 namespace App\Lib\Deploy\Port;
 
+use App\Lib\Deploy\Compose\ComposeExtends;
 use App\Lib\Deploy\Compose\ComposeYaml;
 use App\Lib\Deploy\Sidecar\ComposeService;
 use App\Lib\Deploy\Sidecar\SidecarEngine;
+use Symfony\Component\Yaml\Tag\TaggedValue;
 
 /**
  * The public ports a compose file offers, best first; a binding with a datastore's port at either end
@@ -31,12 +33,13 @@ final class ComposePortScan
     public const CHOSEN_SINGLE = 'single';
 
     /**
+     * @param  string|list<string>  $composePaths  the file, or the files compose is run with, each layered over the ones before
      * @param  array<string, string>  $env  the project's `.env`, which compose interpolates host ports with
      * @return Scan
      */
-    public static function of(string $composePath, array $env = []): array
+    public static function of(string|array $composePaths, array $env = []): array
     {
-        return self::fromServices(self::withEnv(self::services($composePath), $env));
+        return self::fromServices(self::withEnv(self::services($composePaths), $env));
     }
 
     /**
@@ -55,12 +58,13 @@ final class ComposePortScan
     /**
      * Why {@see of()} chose its primary port, null when it offers none.
      *
+     * @param  string|list<string>  $composePaths
      * @param  array<string, string>  $env
      * @return Choice|null
      */
-    public static function choiceOf(string $composePath, array $env = []): ?array
+    public static function choiceOf(string|array $composePaths, array $env = []): ?array
     {
-        return self::fromServices(self::withEnv(self::services($composePath), $env), true)['choice'] ?? null;
+        return self::fromServices(self::withEnv(self::services($composePaths), $env), true)['choice'] ?? null;
     }
 
     /**
@@ -134,28 +138,50 @@ final class ComposePortScan
     /**
      * The port a compose project is routed to: {@see of()}'s primary, else the default.
      *
+     * @param  string|list<string>  $composePaths  the file, or the files compose is run with
      * @param  array<string, string>  $env
      */
-    public static function primaryOf(string $composePath, array $env = []): int
+    public static function primaryOf(string|array $composePaths, array $env = []): int
     {
-        return self::of($composePath, $env)['primary'] ?? self::DEFAULT_PRIMARY;
+        return self::of($composePaths, $env)['primary'] ?? self::DEFAULT_PRIMARY;
     }
 
     /**
-     * Through ComposeYaml, not Symfony directly: it carries the anchor rescue.
+     * The services of $composePaths merged as compose merges its `-f` files: a later file's keys layered over the
+     * earlier ones', its `ports:` and `profiles:` added to theirs, `!reset` and `!override` replacing them.
      *
+     * @param  string|list<string>  $composePaths
      * @return array<array-key, array<string, mixed>>
      */
-    private static function services(string $composePath): array
+    private static function services(string|array $composePaths): array
     {
-        if (! file_exists($composePath)) {
-            return [];
+        $merged = [];
+        foreach ((array) $composePaths as $path) {
+            foreach (self::servicesIn($path) as $name => $service) {
+                $merged[$name] = is_array($merged[$name] ?? null) ? ComposeExtends::merge($merged[$name], $service) : $service;
+            }
         }
 
-        $parsed = ComposeYaml::parseFile($composePath);
-        $services = is_array($parsed) && is_array($parsed['services'] ?? null) ? $parsed['services'] : [];
+        return array_map(ComposeYaml::withoutMergeTags(...), $merged);
+    }
 
-        return array_filter($services, 'is_array');
+    /**
+     * Through ComposeYaml, not Symfony directly: it carries the anchor rescue; merge tags are kept for the layering.
+     *
+     * @return array<array-key, array<array-key, mixed>>
+     */
+    private static function servicesIn(string $composePath): array
+    {
+        $raw = file_exists($composePath) ? ComposeYaml::read($composePath) : null;
+        $parsed = is_string($raw) ? ComposeYaml::parseKeepingMergeTags($raw) : null;
+        $services = self::untaggedNode($parsed['services'] ?? null);
+
+        return array_filter(is_array($services) ? array_map(self::untaggedNode(...), $services) : [], 'is_array');
+    }
+
+    private static function untaggedNode(mixed $node): mixed
+    {
+        return $node instanceof TaggedValue ? $node->getValue() : $node;
     }
 
     /**

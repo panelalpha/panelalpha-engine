@@ -707,7 +707,7 @@ class AppLauncherStartTest extends TestCase
         $project->method('username')->willReturn($this->username);
         $project->method('userModel')->willReturn($user);
         $project->method('userAppComposeFileToRun')->willReturn('/home/acme/.panelalpha/docker-compose.yml');
-        $project->method('userAppComposeFileForPorts')->willReturn($this->portsFile);
+        $project->method('userAppComposeFilesForPorts')->willReturn([$this->portsFile]);
         $project->method('userAppComposeCommand')->willReturnCallback(
             static fn (array $rest): array => ['docker', 'compose', '--', ...$rest]
         );

@@ -1165,11 +1165,11 @@ final class AppLauncher
         $model = $this->project->userModel();
         $routed = $model->getAppPort();
         try {
-            $composePath = $this->project->userAppComposeFileForPorts();
+            $composePaths = $this->project->userAppComposeFilesForPorts();
             $env = $this->project->environment()->forPortDetection();
-            $primary = DetectAppPort::detectAllPorts($composePath, $env)['primary'] ?? null;
+            $primary = DetectAppPort::detectAllPorts($composePaths, $env)['primary'] ?? null;
             $better = self::betterRoute(
-                ComposePortScan::choiceOf($composePath, $env),
+                ComposePortScan::choiceOf($composePaths, $env),
                 $primary,
                 Networking::recipeComposePort($model),
                 $routed,

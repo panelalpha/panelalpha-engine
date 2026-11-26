@@ -134,13 +134,14 @@ final class ComposeExtends
     /**
      * Compose's `extends` merge: the extending service's keys win; lists are appended (base first),
      * maps merged one level deeper the same way, so every escaping key lands where the hardener sees it.
-     * A `!reset` or `!override` value takes the key's place instead of merging into it.
+     * A `!reset` or `!override` value takes the key's place instead of merging into it. The same merge layers a
+     * service of a later `-f` file over the earlier one's.
      *
-     * @param  array<string, mixed>  $base
-     * @param  array<string, mixed>  $over
-     * @return array<string, mixed>
+     * @param  array<array-key, mixed>  $base
+     * @param  array<array-key, mixed>  $over
+     * @return array<array-key, mixed>
      */
-    private static function merge(array $base, array $over): array
+    public static function merge(array $base, array $over): array
     {
         foreach ($over as $key => $value) {
             if (self::isMergeTag($value)) {

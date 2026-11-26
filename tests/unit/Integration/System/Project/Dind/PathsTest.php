@@ -279,8 +279,8 @@ class PathsTest extends TestCase
         $this->writeRunFile('dana', "services:\n  app:\n    ports: ['9090:80']\n");
 
         $this->assertSame(
-            $this->appDir('dana').'/'.EngineArtifacts::RUN_COMPOSE,
-            $dind->userAppComposeFileForPorts()
+            [$this->appDir('dana').'/'.EngineArtifacts::RUN_COMPOSE],
+            $dind->userAppComposeFilesForPorts()
         );
     }
 
@@ -290,8 +290,26 @@ class PathsTest extends TestCase
         file_put_contents($this->appDir('eve').'/docker-compose.yml', "services:\n  app:\n    ports: ['8080:80']\n");
 
         $this->assertSame(
-            $this->appDir('eve').'/docker-compose.yml',
-            $dind->userAppComposeFileForPorts()
+            [$this->appDir('eve').'/docker-compose.yml'],
+            $dind->userAppComposeFilesForPorts()
+        );
+    }
+
+    /** The health check probed a port the recipe's override gated behind a profile (Postmill's Spotlight sidecar). */
+    public function test_compose_files_for_ports_layer_the_overrides_compose_is_run_with(): void
+    {
+        $dind = $this->dindProject('fay', Strategies::COMPOSE);
+        file_put_contents($this->appDir('fay').'/docker-compose.yml', "services: {}\n");
+        file_put_contents($this->appDir('fay').'/'.Paths::CLIENT_OVERRIDE_FILENAME, "services: {}\n");
+        file_put_contents($this->appDir('fay').'/'.EngineArtifacts::RUN_COMPOSE_OVERRIDE, "services: {}\n");
+
+        $this->assertSame(
+            [
+                $this->appDir('fay').'/docker-compose.yml',
+                $this->appDir('fay').'/'.Paths::CLIENT_OVERRIDE_FILENAME,
+                $this->appDir('fay').'/'.EngineArtifacts::RUN_COMPOSE_OVERRIDE,
+            ],
+            $dind->userAppComposeFilesForPorts()
         );
     }
 

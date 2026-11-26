@@ -20,16 +20,17 @@ final class AnsweringPort
      * The guess routing makes: the lowest of the ports one service publishes on equal terms, and the others.
      * Null when there is none to make: a recipe names the port, or the scan had a reason for its port.
      *
+     * @param  string|list<string>  $composePaths
      * @param  array<string, string>  $env
      * @return ?array{primary: int, alternatives: list<int>}
      */
-    public static function choiceIn(string $composePath, array $env, ?int $recipePort): ?array
+    public static function choiceIn(string|array $composePaths, array $env, ?int $recipePort): ?array
     {
         if ($recipePort !== null) {
             return null;
         }
-        $choice = ComposePortScan::choiceOf($composePath, $env);
-        $primary = ComposePortScan::of($composePath, $env)['primary'] ?? null;
+        $choice = ComposePortScan::choiceOf($composePaths, $env);
+        $primary = ComposePortScan::of($composePaths, $env)['primary'] ?? null;
         if ($choice === null || $choice['reason'] !== ComposePortScan::CHOSEN_LOWEST || $primary === null) {
             return null;
         }
@@ -46,7 +47,7 @@ final class AnsweringPort
     {
         try {
             return self::choiceIn(
-                $project->userAppComposeFileForPorts(),
+                $project->userAppComposeFilesForPorts(),
                 $project->environment()->forPortDetection(),
                 Networking::recipeComposePort($project->userModel())
             );

@@ -89,6 +89,19 @@ final class Paths
     }
 
     /**
+     * {@see composeFileForPorts()} with the overrides {@see composeFiles()} layers on it, in the same order.
+     *
+     * @return list<string>
+     */
+    public function composeFilesForPorts(): array
+    {
+        $primary = $this->composeFileForPorts();
+        $overrides = array_filter(array_slice($this->composeFiles(), 1), static fn (string $file): bool => $file !== $primary);
+
+        return [$primary, ...array_values($overrides)];
+    }
+
+    /**
      * The compose filenames docker compose recognises, in its search order; every reader of
      * "is this an inner compose file" goes through here.
      *

@@ -62,17 +62,21 @@ class DetectAppPort
      * Public ports, best first, plus the bindings detection refused and why
      * ({@see ComposePortScan}).
      *
+     * @param  string|list<string>  $composePaths  the file, or the files compose is run with
      * @param  array<string, string>  $env  the project's `.env`, for host ports taken from it
      * @return array{all: list<int>, primary?: int, refused: list<array{port: int, reason: string, service: string}>}
      */
-    public static function detectAllPorts(string $composePath, array $env = []): array
+    public static function detectAllPorts(string|array $composePaths, array $env = []): array
     {
-        return ComposePortScan::of($composePath, $env);
+        return ComposePortScan::of($composePaths, $env);
     }
 
-    /** @param  array<string, string>  $env  the project's `.env`, for host ports taken from it */
-    public static function detectPrimaryPort(string $composePath, array $env = []): int
+    /**
+     * @param  string|list<string>  $composePaths  the file, or the files compose is run with
+     * @param  array<string, string>  $env  the project's `.env`, for host ports taken from it
+     */
+    public static function detectPrimaryPort(string|array $composePaths, array $env = []): int
     {
-        return ComposePortScan::primaryOf($composePath, $env);
+        return ComposePortScan::primaryOf($composePaths, $env);
     }
 }
