@@ -315,7 +315,7 @@ class SourceInspectionController extends Controller
         $repositoryUrl = $this->repositoryUrl($resolved) ?? $user?->getGitRepo();
         $this->overlayRecipeFiles($resolved, $dir, $repositoryUrl);
 
-        $report = AppInspector::inspect($dir, $repositoryUrl, $plan, $recipe);
+        $report = AppInspector::inspect($dir, $repositoryUrl, $plan, $recipe, $user);
 
         $data = ['source' => $this->describe($resolved, $subdirectory)];
         if ($user !== null) {

@@ -3,6 +3,10 @@
 namespace Tests\Integration\Http;
 
 use App\Http\Middleware\Authenticate;
+use App\Lib\Deploy\DetectProjectStrategy;
+use App\Lib\Deploy\Plan\DeploySpec;
+use App\Lib\Deploy\Platform\ProjectContext;
+use App\Lib\Deploy\Platform\Serve\ServeOverride;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
@@ -64,6 +68,24 @@ class ProjectSourceInspectionHttpTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.source.type', 'project')
             ->assertJsonPath('data.source.path', realpath($this->home . '/project'));
+    }
+
+    public function test_a_projects_plan_is_planned_with_the_serve_settings_its_next_deploy_reads(): void
+    {
+        $home = $this->home.'/site';
+        mkdir($home.'/project', 0777, true);
+        file_put_contents($home.'/project/package.json', '{"name":"site","private":true,"scripts":{"build":"vite build"},"devDependencies":{"vite":"^5.0.0"}}');
+        file_put_contents($home.'/project/index.html', '<!doctype html>');
+        $project = $this->makeUser('site', ['template' => 'dind', 'home_dir' => $home, ServeOverride::KEY => ServeOverride::STATIC, ServeOverride::OUTPUT_KEY => 'public-site']);
+        $decision = DetectProjectStrategy::detect($home.'/project');
+        $deploys = DeploySpec::fromDecision(ServeOverride::withSettingsOf($project, $decision), ProjectContext::at($home.'/project'))->toArray();
+
+        $byName = $this->getJson('/api/projects/site/inspect')->assertOk();
+        $asSource = $this->postJson('/api/source/inspect', ['source' => 'site'])->assertOk();
+
+        $this->assertSame([DeploySpec::SERVE_STATIC, 'public-site'], [$byName->json('data.plan.serve_mode'), $byName->json('data.plan.output_dir')]);
+        $this->assertSame($deploys, $byName->json('data.plan'));
+        $this->assertSame($deploys, $asSource->json('data.plan'));
     }
 
     public function test_a_subdirectory_of_the_project_is_inspected_on_its_own(): void

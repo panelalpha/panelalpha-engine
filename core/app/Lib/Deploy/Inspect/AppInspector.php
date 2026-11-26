@@ -16,7 +16,9 @@ use App\Lib\Deploy\Platform\DeployPlan;
 use App\Lib\Deploy\Platform\ManifestException;
 use App\Lib\Deploy\Platform\Metadata\MetadataRegistry;
 use App\Lib\Deploy\Platform\ProjectContext;
+use App\Lib\Deploy\Platform\Serve\ServeOverride;
 use App\Lib\Findings\Finding;
+use App\Models\User;
 use InvalidArgumentException;
 
 /**
@@ -33,7 +35,8 @@ final class AppInspector
     public const MAX_ENV_KEYS = EnvironmentReport::MAX_KEYS;
 
     /**
-     * A DeployPlan or a `$recipe` previews that deploy rather than the default one.
+     * A DeployPlan or a `$recipe` previews that deploy rather than the default one; $project's settings are planned as
+     * its next deploy plans them.
      *
      * @return array{
      *   application: array<string, mixed>,
@@ -49,11 +52,12 @@ final class AppInspector
         string $projectDir,
         ?string $repoUrl = null,
         ?DeployPlan $plan = null,
-        ?string $recipe = null
+        ?string $recipe = null,
+        ?User $project = null
     ): array {
         $projectDir = rtrim($projectDir, '/');
 
-        return AccountHomeRead::confinedTo($projectDir, static fn (): array => self::report($projectDir, $repoUrl, $plan, $recipe));
+        return AccountHomeRead::confinedTo($projectDir, static fn (): array => self::report($projectDir, $repoUrl, $plan, $recipe, $project));
     }
 
     /**
@@ -71,7 +75,7 @@ final class AppInspector
      *   files: list<string>,
      * }
      */
-    private static function report(string $projectDir, ?string $repoUrl, ?DeployPlan $plan, ?string $recipe): array
+    private static function report(string $projectDir, ?string $repoUrl, ?DeployPlan $plan, ?string $recipe, ?User $project): array
     {
         $context = ProjectContext::at($projectDir, $repoUrl);
         [$appConfig, $origin] = AppConfigOrigin::find($projectDir, $repoUrl);
@@ -89,13 +93,24 @@ final class AppInspector
                 $plan,
                 $recipe
             ))->build(),
-            'plan' => DeploySpec::fromDecision($decision, $context)->toArray(),
+            'plan' => DeploySpec::fromDecision(self::withSettingsOf($project, $decision), $context)->toArray(),
             'metadata' => MetadataRegistry::describe($context, self::runtimeOf($decision)),
             'ports' => PortsReport::of($projectDir, $decision),
             'services' => ServicesReport::of($projectDir, self::composePathOf($decision)),
             'environment' => EnvironmentReport::of($projectDir, $decision),
             'files' => MarkerFiles::presentIn($projectDir),
         ];
+    }
+
+    /**
+     * $decision with $project's settings over it, as its deploy plans it.
+     *
+     * @param  array<string, mixed>  $decision
+     * @return array<string, mixed>
+     */
+    private static function withSettingsOf(?User $project, array $decision): array
+    {
+        return $project === null ? $decision : ServeOverride::withSettingsOf($project, $decision);
     }
 
     /**
