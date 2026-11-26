@@ -1815,6 +1815,14 @@ class DeployFailureExplainer
     private static function installRules(): array
     {
         return [
+            // Ahead of prepare-script-failed: a script that fails on a tool the image has not (stratos' preinstall calls npm
+            // in the bun image, spacewave's prepare runs go) is not the hook installer that sentence explains, and saying it
+            // was a dependency conflict left the project with nothing to act on.
+            'install-script-tool-missing' => [
+                '/\berror: ((?:pre|post)?(?:install|prepare)) script from "([^"]+)" exited with \d+/',
+                static fn (array $m, string $output = ''): ?string => self::missingToolInInstallScript($m[1], $output),
+            ],
+
             'prepare-script-failed' => [
                 '/prepare script from .+ exited with 1/i',
                 static fn (): string => 'A package.json "prepare" script failed during install. '
@@ -1892,6 +1900,28 @@ class DeployFailureExplainer
                 static fn (array $m): string => 'Install or build failed: '.trim($m[1]),
             ],
         ];
+    }
+
+    /**
+     * What a package.json install hook failed on, when the log shows it needed a tool the build image does not have: a
+     * second package manager (`/bin/sh: 1: npm: not found` in the bun image) or another language's toolchain (a
+     * spawned command with no such executable, which the script's own error reports as `exited null`). Null when the
+     * output shows neither, leaving the hook to prepare-script-failed.
+     */
+    private static function missingToolInInstallScript(string $script, string $output): ?string
+    {
+        if (preg_match('#/bin/sh: \d+: ([\w.+-]+): not found#', $output, $m) === 1) {
+            $runs = "the {$m[1]} command";
+        } elseif (preg_match('/\berror: ([^\n]+?) exited null\b/', $output, $m) === 1) {
+            $runs = '`'.self::clip(trim($m[1])).'`';
+        } else {
+            return null;
+        }
+
+        return "The project's own \"{$script}\" script failed during install: it runs {$runs}, which this build image does not "
+            .'provide. PanelAlpha builds the project with Node and the package manager its lockfile names, in a stock image '
+            .'without another language\'s toolchain, so this step belongs in the repository\'s own Dockerfile (or an image '
+            .'named in panelalpha.yaml) that carries it.';
     }
 
     /**

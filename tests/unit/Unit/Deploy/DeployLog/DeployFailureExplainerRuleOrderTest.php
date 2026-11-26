@@ -89,6 +89,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'static-build-several-sites',
             'git-binary-missing',
             'build-command-missing',
+            'install-script-tool-missing',
             'prepare-script-failed',
             'git-exec-failed',
             'bun-lockfile-outdated',
@@ -151,6 +152,49 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
                 .'(DEPLOY_BUILD_MEMORY, 8 GB or half its RAM by default), not by the plan. Raising the project\'s '
                 .'memory limit does not change it. The full build output is in the deploy log.',
         ], DeployFailureExplainer::match("npm run build\nKilled\n"));
+    }
+
+    /**
+     * github.com/cloudfoundry/stratos: the bun image has no npm, and the project's own preinstall calls it. Reported as
+     * "the project's dependencies conflict with each other", every such repository landed in the dependency-conflict
+     * problem group.
+     */
+    public function test_an_install_script_calling_a_command_the_image_lacks_names_it(): void
+    {
+        $output = "bun install v1.4.5\n[ensure-devkit] Installing devkit dependencies...\n$ bun build/ensure-devkit.cjs\n"
+            ."/bin/sh: 1: npm: not found\n❌ Failed to build devkit: Command failed: npm ci\n"
+            ."error: preinstall script from \"stratos\" exited with 1\n";
+
+        $this->assertSame([
+            'rule' => 'install-script-tool-missing',
+            'message' => 'The project\'s own "preinstall" script failed during install: it runs the npm command, which this '
+                .'build image does not provide. PanelAlpha builds the project with Node and the package manager its lockfile '
+                .'names, in a stock image without another language\'s toolchain, so this step belongs in the repository\'s own '
+                .'Dockerfile (or an image named in panelalpha.yaml) that carries it.',
+        ], DeployFailureExplainer::match($output));
+    }
+
+    /** github.com/s4wave/spacewave: the prepare script spawns `go`, which reports the missing executable as a null status. */
+    public function test_a_prepare_script_spawning_a_tool_that_does_not_exist_names_the_command(): void
+    {
+        $output = "$ bun scripts/prepare.ts\n19 |   const result = spawnSync(command, args, {\n"
+            ."error: go mod vendor exited null\nat run (/app/scripts/prepare.ts:24:15)\n"
+            ."error: prepare script from \"spacewave\" exited with 1\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('install-script-tool-missing', $match['rule']);
+        $this->assertStringContainsString('it runs `go mod vendor`, which this build image does not provide', $match['message']);
+    }
+
+    /** A hook that failed on its own work, with no missing command in the output, keeps the plain sentence. */
+    public function test_an_install_script_failing_without_a_missing_command_stays_prepare_script_failed(): void
+    {
+        $this->assertSame([
+            'rule' => 'prepare-script-failed',
+            'message' => 'A package.json "prepare" script failed during install. Git hook installers (husky/lefthook) '
+                .'cannot run in the build image.',
+        ], DeployFailureExplainer::match("error: prepare script from \"site\" exited with 1\n"));
     }
 
     public function test_a_one_shot_that_exited_zero_is_no_failure(): void
