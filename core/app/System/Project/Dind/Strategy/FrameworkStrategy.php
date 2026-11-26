@@ -30,10 +30,6 @@ use App\System\Project\Dind\HostCompile;
  */
 class FrameworkStrategy
 {
-    private const NGINX_PORT = 8080;
-
-    private const NODE_PORT = 3000;
-
     private DindProject $dind;
 
     /** What the serving side of a host build is written from once the build has run, {@see serveBuilt()}. */
@@ -90,17 +86,18 @@ class FrameworkStrategy
             $this->stackDecision($decision, $projectDir),
             $projectDir,
             $chown,
-            (int) ($decision['port_hint'] ?? ($isNginx ? self::NGINX_PORT : self::NODE_PORT)),
+            ServePlan::predictedPort($decision),
             $appConfig
         );
-        $this->writeComposeFrom($serving->stack, $serving);
+        $this->writeComposeFrom($serving->stack, $serving, $serving->port);
         $this->awaitingBuild = $serving;
     }
 
     /**
      * The serving side of the host build that just ran, for the build it made: nginx's config, the serve scripts, the
-     * staged entrypoint a stock image runs as its command (or the recipe's migrate never runs) and the compose. Null keeps
-     * detection's prediction; with nothing prepared to serve (a restore starting what it copied), nothing is written.
+     * staged entrypoint a stock image runs as its command (or the recipe's migrate never runs), the compose on the port
+     * what is served listens on, and the site routed there when that is not the port predicted. Null keeps detection's
+     * prediction; with nothing prepared to serve (a restore starting what it copied), nothing is written.
      */
     public function serveBuilt(?ServePlan $plan): void
     {
@@ -111,15 +108,19 @@ class FrameworkStrategy
         }
         $decision = $plan?->applyTo($serving->decision) ?? $serving->decision;
         $stack = $plan?->applyTo($serving->stack) ?? $serving->stack;
+        $port = $plan?->port($serving->decision) ?? $serving->port;
         if (($decision['runtime'] ?? null) === PlatformManifest::RUNTIME_NGINX) {
             $this->writeStaticSiteConfig($decision, $plan, $serving);
         } elseif ($this->writeProcessFiles($decision, $serving)) {
             $stack['entrypoint'] = StageScript::FILENAME;
         }
-        $this->writeComposeFrom($stack, $serving);
-        $this->dind->freezeDeploySnapshot(self::servedSnapshot($decision));
+        $this->writeComposeFrom($stack, $serving, $port);
+        $this->dind->freezeDeploySnapshot(self::servedSnapshot($decision) + ['deploy_port' => $port]);
         if ($plan !== null) {
             DeployOutcome::of($this->dind->shell()->logger())?->served($plan, $decision);
+        }
+        if ($port !== $serving->port) {
+            $this->dind->networking()->detectAndCreateProxyRules($this->dind->userModel());
         }
     }
 
@@ -275,7 +276,7 @@ class FrameworkStrategy
         $this->dind->strategy()->contextIgnore()
             ->write($projectDir, DockerfileBuilder::FILENAME, true, $chown);
 
-        $this->writeCompose($decision, $projectDir, $chown, (int) ($decision['port_hint'] ?? self::NODE_PORT));
+        $this->writeCompose($decision, $projectDir, $chown, (int) ($decision['port_hint'] ?? ServePlan::NODE_PORT));
     }
 
     /**
@@ -291,11 +292,11 @@ class FrameworkStrategy
     }
 
     /** @param  array<string, mixed>  $stack  {@see stackDecision()} */
-    private function writeComposeFrom(array $stack, HostBuiltServing $serving): void
+    private function writeComposeFrom(array $stack, HostBuiltServing $serving, int $port): void
     {
         $this->dind->composeWriter()->writeGeneratedCompose(
             $serving->projectDir,
-            DeployCompose::framework($stack, $serving->port, $this->dind->publicAppUrl()),
+            DeployCompose::framework($stack, $port, $this->dind->publicAppUrl()),
             $serving->chown
         );
     }

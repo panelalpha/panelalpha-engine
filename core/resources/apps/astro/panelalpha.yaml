@@ -3,7 +3,7 @@ id: astro
 label: Astro
 priority: 900
 runtime: node
-port: 8080
+port: 4321
 output_directory: dist
 requires:
   node: runtime

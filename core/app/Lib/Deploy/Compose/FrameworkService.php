@@ -104,7 +104,7 @@ final class FrameworkService
     }
 
     /**
-     * Published on the recipe's port, so a recipe whose build is served by nginx or by Node is routed the same either way.
+     * nginx's own port inside the container, published on the one the serving decision gave the site.
      *
      * @return array<string, mixed>
      */

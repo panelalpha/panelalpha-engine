@@ -10,6 +10,7 @@ use App\Lib\Deploy\Detect\DockerfileFinder;
 use App\Lib\Deploy\Detect\DeployabilityCheck;
 use App\Lib\Deploy\Platform\Runtime\GoRuntime;
 use App\Lib\Deploy\Platform\Runtime\PythonRuntime;
+use App\Lib\Deploy\Platform\Serve\ServePlan;
 use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Deploy\Platform\PlatformManifest;
 use App\Lib\Deploy\Compose\ComposeFileInspector;
@@ -695,7 +696,8 @@ class DetectProjectStrategyTest extends TestCase
         $this->assertSame('Astro', $result['label']);
         $this->assertSame(PlatformManifest::RUNTIME_NGINX, $result['runtime']);
         $this->assertSame('dist', $result['output_directory']);
-        $this->assertSame(8080, $result['port_hint']);
+        $this->assertSame(4321, $result['port_hint']);
+        $this->assertSame(ServePlan::NGINX_PORT, ServePlan::predictedPort($result), 'a site is published on nginx\'s port, not the server\'s');
     }
 
     public function test_astro_node_adapter_is_ssr(): void
@@ -710,7 +712,8 @@ class DetectProjectStrategyTest extends TestCase
         $this->assertSame(Strategies::ASTRO, $result['strategy']);
         $this->assertSame('Astro', $result['label']);
         $this->assertSame(PlatformManifest::RUNTIME_NODE, $result['runtime']);
-        $this->assertSame(8080, $result['port_hint']);
+        $this->assertSame(4321, $result['port_hint']);
+        $this->assertSame(4321, ServePlan::predictedPort($result));
         $this->assertSame('node ./dist/server/entry.mjs', $result['start_command']);
     }
 

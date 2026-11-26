@@ -30,6 +30,12 @@ final class ServePlan
     /** A static recipe's build that wrote a Node server is mounted and started as an Express app is. */
     public const NODE_SERVER_STRATEGY = Strategies::EXPRESS;
 
+    /** Where a site is published when the recipe names no port of its own for it. */
+    public const NGINX_PORT = 8080;
+
+    /** Where a Node server listens when the recipe names no port of its own for it. */
+    public const NODE_PORT = 3000;
+
     private function __construct(
         public readonly string $runtime,
         public readonly ?string $root,
@@ -65,6 +71,42 @@ final class ServePlan
     public static function declared(array $decision, string $reason): self
     {
         return new self((string) ($decision['runtime'] ?? PlatformManifest::RUNTIME_NODE), null, $reason);
+    }
+
+    /**
+     * The port detection's prediction is published on before the build: a framework's site on nginx's, whatever port its
+     * server would have.
+     *
+     * @param  array<string, mixed>  $decision
+     */
+    public static function predictedPort(array $decision): int
+    {
+        $isStatic = ($decision['runtime'] ?? null) === PlatformManifest::RUNTIME_NGINX;
+
+        return self::portFor($isStatic, $decision);
+    }
+
+    /**
+     * The port this plan is published on: the recipe's own when it is served as the recipe declares, else the default of
+     * what serves it, nginx's for a framework's export and Node's for a static recipe's server.
+     *
+     * @param  array<string, mixed>  $decision  the decision the build ran from
+     */
+    public function port(array $decision): int
+    {
+        return self::portFor($this->isStatic(), $decision);
+    }
+
+    /** @param  array<string, mixed>  $decision */
+    private static function portFor(bool $isStatic, array $decision): int
+    {
+        $declared = (int) ($decision['port_hint'] ?? 0);
+        $declaresStatic = ($decision['runtime'] ?? null) === PlatformManifest::RUNTIME_NGINX && ! isset($decision[ServeResolvers::DECISION_KEY]);
+        if ($declared <= 0 || $isStatic !== $declaresStatic) {
+            return $isStatic ? self::NGINX_PORT : self::NODE_PORT;
+        }
+
+        return $declared;
     }
 
     public function isStatic(): bool

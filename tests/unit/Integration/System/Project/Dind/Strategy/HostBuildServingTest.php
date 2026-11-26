@@ -21,6 +21,7 @@ use App\System\Filesystem as SystemFilesystem;
 use App\System\Project\Dind;
 use App\System\Project\Dind\HostCompile;
 use App\System\Project\Dind\InnerDocker;
+use App\System\Project\Dind\Networking;
 use App\System\Project\Dind\ProjectFiles;
 use App\System\Project\Dind\ShellOperations;
 use App\System\Project\Dind\Strategy\FrameworkStrategy;
@@ -41,6 +42,9 @@ class HostBuildServingTest extends TestCase
 
     /** @var array<string, string> what the fake build writes, relative to the checkout */
     private array $writes = [];
+
+    /** @var list<string> each time the site was routed again after the build */
+    private array $routed = [];
 
     private string $home = '';
 
@@ -78,7 +82,8 @@ class HostBuildServingTest extends TestCase
         $served = $this->snapshotAfterTheBuild();
         $this->assertStringContainsString('write {dir}/'.NginxConfig::FILENAME." chown=1001:1001 mode=644\n".NginxConfig::nextExport(), $served);
         $this->assertStringContainsString('image: \'nginx:alpine\'', $served);
-        $this->assertStringContainsString("- '3000:80'", $served);
+        $this->assertStringContainsString("- '8080:80'", $served);
+        $this->assertSame(['detectAndCreateProxyRules'], $this->routed, 'the site follows the export from 3000 to 8080');
         $this->assertStringContainsString("- './out:/usr/share/nginx/html:ro'", $served);
         $this->assertDoesNotMatchRegularExpression('/\] entrypoint\n/', $served);
         $this->assertContains('Serving out/ as a static site: the build wrote out/index.html, a static export', $this->loggedLines());
@@ -102,6 +107,7 @@ class HostBuildServingTest extends TestCase
         $this->assertStringNotContainsString(NginxConfig::FILENAME, $served);
         $this->assertMatchesRegularExpression('/\] entrypoint\n/', $served);
         $this->assertStringContainsString("- '3000:3000'", $served);
+        $this->assertSame(['detectAndCreateProxyRules'], $this->routed, 'the site follows the server from 8080 to 3000');
         $this->assertStringContainsString('/app/'.StageScript::FILENAME, $served);
         $this->assertContains('Running node build/index.js: the build wrote build/index.js, a Node server', $this->loggedLines());
     }
@@ -128,6 +134,19 @@ class HostBuildServingTest extends TestCase
         $this->assertContains('Plan said a single-page app in build/, the build wrote a Node server: running node build/index.js', $this->loggedLines());
     }
 
+    public function test_a_build_served_as_predicted_stays_on_the_predicted_port(): void
+    {
+        $this->source('package.json', '{"name":"site","private":true,"scripts":{"build":"vite build"},"devDependencies":{"vite":"^5.0.0"}}');
+        $this->source('package-lock.json', '{}');
+        $this->source('index.html', '<!doctype html>');
+        $this->writes = ['dist/index.html' => '<title>site</title>'];
+
+        $this->deploy(DetectProjectStrategy::detect($this->dir));
+
+        $this->assertStringContainsString("- '8080:80'", $this->snapshotAfterTheBuild());
+        $this->assertSame([], $this->routed);
+    }
+
     /**
      * The prepare's compose, the build, then the serving side from what it wrote.
      *
@@ -135,7 +154,11 @@ class HostBuildServingTest extends TestCase
      */
     private function deploy(array $decision): ServePlan
     {
-        $framework = new FrameworkStrategy($this->harnessDind(['UID' => 1001, 'GID' => 1001], null, true));
+        $networking = $this->createStub(Networking::class);
+        $networking->method('detectAndCreateProxyRules')->willReturnCallback(function (): void {
+            $this->routed[] = 'detectAndCreateProxyRules';
+        });
+        $framework = new FrameworkStrategy($this->harnessDind(['UID' => 1001, 'GID' => 1001], null, true, networking: $networking));
         $framework->apply($decision, $this->dir, '1001:1001');
         $this->events[] = '== build';
         $plan = $this->hostCompile()->run();

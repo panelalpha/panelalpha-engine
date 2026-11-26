@@ -10,6 +10,7 @@ use App\System\Project\Dind;
 use App\System\Project\Dind\ComposeWriter;
 use App\System\Project\Dind\HostCompile;
 use App\System\Project\Dind\InnerDocker;
+use App\System\Project\Dind\Networking;
 use App\System\Project\Dind\ProjectFiles;
 use App\System\Project\Dind\ShellOperations;
 use Symfony\Component\Process\Process;
@@ -150,7 +151,8 @@ trait StrategyHarness
         ?InnerDocker $innerDocker = null,
         ?HostCompile $hostCompile = null,
         ?string $publicUrl = 'https://acme.example.test',
-        ?string $composeSource = null
+        ?string $composeSource = null,
+        ?Networking $networking = null
     ): Dind {
         $model = new User;
         $model->username = $this->username;
@@ -176,6 +178,7 @@ trait StrategyHarness
         $dind->method('projectTree')->willReturnCallback(fn (): ProjectFiles => new ProjectFiles($dind));
         $dind->method('innerDocker')->willReturn($innerDocker ?? $this->createStub(InnerDocker::class));
         $dind->method('hostCompile')->willReturn($hostCompile ?? $this->createStub(HostCompile::class));
+        $dind->method('networking')->willReturn($networking ?? $this->createStub(Networking::class));
         $dind->method('strategy')->willReturn(new HarnessDeployStrategy(
             $dind,
             $sidecars ?? ['services' => [], 'volumes' => [], 'env' => []],
