@@ -52,7 +52,7 @@ class UserStoreRequest extends FormRequest
 
     public function rules(): array
     {
-        return NewProjectRules::rules($this->nameField, $this->input('domain'), NewProjectRules::createsContainer($this->all()));
+        return NewProjectRules::rules($this->nameField, $this->input('domain'), NewProjectRules::createsContainer($this->all()), tunnel: $this->input('tunnel'));
     }
 
     /** A container project: template dind or a git_repo; anything else is classic hosting. */

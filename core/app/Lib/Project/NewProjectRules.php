@@ -104,7 +104,7 @@ final class NewProjectRules
      * @param  bool  $sshWithKey  the create carries a deploy key, so `git_repo` may be an SSH remote
      * @return array<string, mixed>
      */
-    public static function rules(string $nameField, mixed $domain, bool $container, bool $sshWithKey = false): array
+    public static function rules(string $nameField, mixed $domain, bool $container, bool $sshWithKey = false, mixed $tunnel = null): array
     {
         return [
             'username' => self::nameRules($nameField),
@@ -142,23 +142,24 @@ final class NewProjectRules
             'password' => 'string|nullable|min:1|max:255',
             'stages' => 'array|nullable',
             'recipe' => 'string|nullable|max:64',
-            'workload' => self::workloadRules($domain, $container),
+            'workload' => self::workloadRules($domain, $container, $tunnel),
         ];
     }
 
     /**
-     * `web` or `worker`; a worker runs in a container and has no domain, so naming one with it is a contradiction.
+     * `web` or `worker`; a worker runs in a container and has no domain, so naming one with it, or a tunnel to one, is a
+     * contradiction.
      *
      * @return array<int, mixed>
      */
-    public static function workloadRules(mixed $domain = null, bool $container = true): array
+    public static function workloadRules(mixed $domain = null, bool $container = true, mixed $tunnel = null): array
     {
-        return ['string', 'nullable', 'in:'.implode(',', Workload::VALUES), self::workerFits($domain, $container)];
+        return ['string', 'nullable', 'in:'.implode(',', Workload::VALUES), self::workerFits($domain, $container, $tunnel)];
     }
 
-    private static function workerFits(mixed $domain, bool $container): \Closure
+    private static function workerFits(mixed $domain, bool $container, mixed $tunnel): \Closure
     {
-        return function (string $attribute, mixed $value, \Closure $fail) use ($domain, $container): void {
+        return function (string $attribute, mixed $value, \Closure $fail) use ($domain, $container, $tunnel): void {
             if ($value !== Workload::WORKER) {
                 return;
             }
@@ -166,6 +167,8 @@ final class NewProjectRules
                 $fail('A worker runs in a container project; a php_hosting project serves PHP over HTTP.');
             } elseif (is_string($domain) && $domain !== '') {
                 $fail('A worker has no domain: leave the domain out, or create a web project.');
+            } elseif (is_string($tunnel) && $tunnel !== '' && $tunnel !== DomainPlan::TUNNEL_NONE) {
+                $fail('A worker has no domain to tunnel to: leave the tunnel out, or create a web project.');
             }
         };
     }

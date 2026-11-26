@@ -107,6 +107,24 @@ class WorkerProjectHttpTest extends TestCase
         $this->assertNull(User::findByUsername('botone'));
     }
 
+    public function test_a_worker_is_not_created_with_a_tunnel(): void
+    {
+        $this->postJson('/api/projects', [
+            'name' => 'botone',
+            'runtime' => 'container',
+            'domain' => ['tunnel' => 'panelalpha'],
+            'build' => ['workload' => 'worker'],
+        ])->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'build.workload')
+            ->assertJsonPath('problems.0.message', 'A worker has no domain to tunnel to: leave the tunnel out, or create a web project.');
+
+        $this->postJson('/api/users', ['username' => 'bottwo', 'template' => 'dind', 'tunnel' => 'cloudflare', 'workload' => 'worker'])
+            ->assertStatus(422);
+
+        $this->assertNull(User::findByUsername('botone'));
+        $this->assertNull(User::findByUsername('bottwo'));
+    }
+
     public function test_an_unknown_workload_is_refused(): void
     {
         $this->postJson('/api/projects', ['name' => 'botone', 'runtime' => 'container', 'build' => ['workload' => 'cron']])

@@ -37,7 +37,7 @@ class ProjectCreateRequest extends UserStoreRequest
     {
         return $this->body === null
             ? parent::rules()
-            : NewProjectRules::rules('name', $this->input('domain'), NewProjectRules::createsContainer($this->all()), $this->body->source()->deployKey() !== null);
+            : NewProjectRules::rules('name', $this->input('domain'), NewProjectRules::createsContainer($this->all()), $this->body->source()->deployKey() !== null, $this->input('tunnel'));
     }
 
     public function nameField(): string
