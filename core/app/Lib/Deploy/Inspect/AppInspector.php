@@ -101,7 +101,7 @@ final class AppInspector
                 $plan,
                 $recipe
             ))->build(),
-            'plan' => self::planOf(self::withSettingsOf($project, $decision), $context, $appConfig),
+            'plan' => self::planOf(self::withSettingsOf($project, $decision), $context, $appConfig, $project?->getWorkloadSetting()),
             'metadata' => MetadataRegistry::describe($context, self::runtimeOf($decision)),
             'ports' => $ports,
             'services' => ServicesReport::of($projectDir, self::composePathOf($decision)),
@@ -123,14 +123,14 @@ final class AppInspector
     }
 
     /**
-     * Run as the app config says, as a deploy of these files with no workload setting would run.
+     * Run as the project's workload setting says, else its app config, as its deploy runs it.
      *
      * @param  array<string, mixed>  $decision
      * @return array<string, mixed>
      */
-    private static function planOf(array $decision, ProjectContext $context, ?AppConfig $appConfig): array
+    private static function planOf(array $decision, ProjectContext $context, ?AppConfig $appConfig, ?string $workloadSetting): array
     {
-        $workload = WorkloadDecision::resolve(null, $appConfig?->workload(), self::repositoryCompose($decision));
+        $workload = WorkloadDecision::resolve($workloadSetting, $appConfig?->workload(), self::repositoryCompose($decision));
 
         return DeploySpec::fromDecision($decision, $context)->runAs($workload->workload, $workload->services)->toArray();
     }

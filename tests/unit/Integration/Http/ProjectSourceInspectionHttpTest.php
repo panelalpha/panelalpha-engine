@@ -7,6 +7,7 @@ use App\Lib\Deploy\DetectProjectStrategy;
 use App\Lib\Deploy\Plan\DeploySpec;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Serve\ServeOverride;
+use App\Lib\Deploy\Workload\Workload;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
@@ -86,6 +87,21 @@ class ProjectSourceInspectionHttpTest extends TestCase
         $this->assertSame([DeploySpec::SERVE_STATIC, 'public-site'], [$byName->json('data.plan.serve_mode'), $byName->json('data.plan.output_dir')]);
         $this->assertSame($deploys, $byName->json('data.plan'));
         $this->assertSame($deploys, $asSource->json('data.plan'));
+    }
+
+    public function test_a_project_set_to_run_as_a_worker_is_planned_as_one(): void
+    {
+        $home = $this->home.'/bot';
+        mkdir($home.'/project', 0777, true);
+        file_put_contents($home.'/project/package.json', '{"name":"bot","scripts":{"start":"node bot.js"},"dependencies":{"discord.js":"^14.0.0"}}');
+        file_put_contents($home.'/project/bot.js', 'require("discord.js");');
+        $bot = $this->makeUser('bot', ['template' => 'dind', 'home_dir' => $home]);
+        $bot->setWorkload(Workload::WORKER);
+        $bot->save();
+
+        $plan = $this->getJson('/api/projects/bot/inspect')->assertOk()->json('data.plan');
+
+        $this->assertSame([Workload::WORKER, null, null], [$plan['workload'], $plan['serve_mode'], $plan['port']]);
     }
 
     public function test_a_subdirectory_of_the_project_is_inspected_on_its_own(): void
