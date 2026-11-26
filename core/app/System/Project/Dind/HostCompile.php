@@ -46,6 +46,7 @@ use App\Lib\Deploy\Platform\Runtime\StaleLockfile;
 use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
 use App\Lib\Deploy\Platform\Runtime\ViteOwnUrlEnv;
 use App\Lib\Deploy\Platform\Serve\BuildOutput;
+use App\Lib\Deploy\Platform\Serve\NodeProcessServe;
 use App\Lib\Deploy\Platform\Serve\ServePlan;
 use App\Lib\Deploy\Platform\Serve\ServeResolvers;
 use App\Lib\Deploy\Platform\Serve\TreeListing;
@@ -129,10 +130,10 @@ class HostCompile
 
         $siteImage = SiteGeneratorBuild::image($decision);
         $isNode = ($isNginx && $siteImage === null) || $isNitro || HostRunProject::isNode($decision['strategy'] ?? null);
-        $shipsNodeModules = $isNitro || $isMounted;
         $appRoot = $isMounted || $isNginx ? AppRoot::relative($decision) : '';
         $compileRoot = WorkspaceDocsSite::installsWorkspace($decision) ? '' : $appRoot;
         $appDir = self::mountedAppDir($projectDir, $appRoot);
+        $shipsNodeModules = $isNitro || $isMounted || ($isNginx && $siteImage === null && NodeProcessServe::mayBeServer($appDir));
         $resolver = ServeResolvers::forDecision($decision);
         $before = $this->resetOutput($projectDir, $appDir, $build === '' ? [] : $resolver->outputFolders($decision, $appDir));
         $image = $siteImage !== null
@@ -147,10 +148,11 @@ class HostCompile
         $plan = $resolver->resolve(new BuildOutput(
             $projectDir, $appRoot, $before, $decision, fn (): array => $this->nitroOutputs($appDir)
         ));
-        if ($isMounted && $isNode && ! $plan->isStatic()) {
+        $runsMounted = $isMounted || ($isNginx && ! $plan->isStatic());
+        if ($runsMounted && $isNode && ! $plan->isStatic()) {
             $this->assertNodeModules($appDir);
         }
-        $this->chownCompiled($projectDir, $this->servedDirectories($plan, $decision, $appRoot, $isMounted, $isNitro, $isNode));
+        $this->chownCompiled($projectDir, $this->servedDirectories($plan, $decision, $appRoot, $runsMounted, $isNitro, $isNode));
         $logger?->ok($isNginx ? 'Static assets compiled' : 'Application compiled');
         $logger?->info($plan->describe($decision));
 

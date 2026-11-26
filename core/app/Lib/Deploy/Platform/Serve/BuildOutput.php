@@ -159,10 +159,22 @@ final class BuildOutput
     /** The package.json script $name in $dir, '' when it has none. */
     public function script(string $name, string $dir = ''): string
     {
-        $package = json_decode((string) AccountHomeRead::contents($this->path(self::under($dir, 'package.json'))), true);
-        $script = is_array($package) && is_array($package['scripts'] ?? null) ? ($package['scripts'][$name] ?? null) : null;
+        $package = $this->packageJson($dir);
+        $script = is_array($package['scripts'] ?? null) ? ($package['scripts'][$name] ?? null) : null;
 
         return is_string($script) ? trim($script) : '';
+    }
+
+    /**
+     * The package.json in $dir, decoded; empty when there is none.
+     *
+     * @return array<string, mixed>
+     */
+    public function packageJson(string $dir = ''): array
+    {
+        $package = json_decode((string) AccountHomeRead::contents($this->path(self::under($dir, 'package.json'))), true);
+
+        return is_array($package) ? $package : [];
     }
 
     /** $path below $dir, both relative; '' is the application's directory. */

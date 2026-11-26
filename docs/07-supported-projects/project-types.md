@@ -79,11 +79,13 @@ These are projects with a `package.json` at the top of the repository. Commit th
 
 Next.js, Nuxt, SvelteKit, Remix, React Router (framework mode), Astro (when it runs on the server), NestJS, TanStack Start, Express, Fastify and a plain Node app. A plain Node app also needs a `start` script in `package.json`, or a file such as `index.js`, `server.js`, or `app.js`.
 
-They start from the `start` script when there is one.
+They start from the `start` script when there is one. NestJS, Express and Fastify without one start from the file `main` in `package.json` names, then `index.js` or `index.ts`. Once the build is done, the engine looks for the file the start runs with `node`, such as `dist/main.js`: when the build did not write it, the deploy fails there and names it, rather than starting an app that never answers.
 
 ### Apps that build into files
 
 Vite, Angular, Create React App, Astro when it builds a static site, SvelteKit with adapter-static, Nuxt with `nuxt generate`, React Router with `ssr: false`, and Next.js when it exports static files. The engine builds the files, then shows them as a website, from the folder the build wrote them to.
+
+A Vite app that renders on the server is run with Node instead: when its `start` script runs a file with `node` and the build wrote that file, or built for it with `vite build --ssr`.
 
 ### Static or server: the build decides
 

@@ -124,7 +124,8 @@ class FrameworkStrategy
     }
 
     /**
-     * What the project list, the health checks and the next start read of how it is served: nginx needs no Node image.
+     * What the project list, the health checks and the next start read of how it is served: nginx needs no Node image,
+     * and a static recipe's build that wrote a server runs as a mounted Node app.
      *
      * @param  array<string, mixed>  $decision
      * @return array<string, mixed>
@@ -133,7 +134,8 @@ class FrameworkStrategy
     {
         $runtime = $decision['runtime'] ?? null;
 
-        return ['deploy_runtime' => $runtime] + ($runtime === PlatformManifest::RUNTIME_NGINX ? ['deploy_image' => null] : []);
+        return ['deploy_runtime' => $runtime, 'deploy_strategy' => $decision['strategy'] ?? null]
+            + ($runtime === PlatformManifest::RUNTIME_NGINX ? ['deploy_image' => null] : []);
     }
 
     /** @param  array<string, mixed>  $decision */

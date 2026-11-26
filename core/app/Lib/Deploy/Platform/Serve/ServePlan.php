@@ -5,6 +5,9 @@ namespace App\Lib\Deploy\Platform\Serve;
 use App\Lib\Deploy\Compose\AppRoot;
 use App\Lib\Deploy\Platform\Dockerfile\NginxConfig;
 use App\Lib\Deploy\Platform\PlatformManifest;
+use App\Lib\Deploy\Platform\Runtime\HostRunProject;
+use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
+use App\Lib\Deploy\Platform\Strategies;
 
 /**
  * How a host build is served, decided from what it wrote ({@see ServeResolver}): nginx over one of its folders, or the
@@ -23,6 +26,9 @@ final class ServePlan
 
     /** The decision's start for a build predicted to write a site that wrote a server instead. */
     public const SERVER_START_KEY = 'server_start_command';
+
+    /** A static recipe's build that wrote a Node server is mounted and started as an Express app is. */
+    public const NODE_SERVER_STRATEGY = Strategies::EXPRESS;
 
     private function __construct(
         public readonly string $runtime,
@@ -43,6 +49,12 @@ final class ServePlan
     public static function node(string $root, ?string $startCommand, string $reason): self
     {
         return new self(PlatformManifest::RUNTIME_NODE, $root, $reason, startCommand: $startCommand);
+    }
+
+    /** A Node process the build left nothing else to start with: $startCommand instead of the recipe's. */
+    public static function started(string $startCommand, string $reason): self
+    {
+        return new self(PlatformManifest::RUNTIME_NODE, null, $reason, startCommand: $startCommand);
     }
 
     /**
@@ -92,8 +104,19 @@ final class ServePlan
         if (! $this->isStatic()) {
             $decision['start_command'] = $this->start($decision);
         }
+        if ($this->runtime === PlatformManifest::RUNTIME_NODE && ! self::runsNode($decision)) {
+            $decision['strategy'] = self::NODE_SERVER_STRATEGY;
+        }
 
         return $decision;
+    }
+
+    /** @param  array<string, mixed>  $decision */
+    private static function runsNode(array $decision): bool
+    {
+        $strategy = is_string($decision['strategy'] ?? null) ? $decision['strategy'] : null;
+
+        return HostRunProject::isNode($strategy) || StandaloneNodeServe::isStandaloneStrategy($strategy);
     }
 
     /** The decision names its output below the app root, as the compose and the host build read it. */

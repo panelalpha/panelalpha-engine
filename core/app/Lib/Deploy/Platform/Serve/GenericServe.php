@@ -3,6 +3,7 @@
 namespace App\Lib\Deploy\Platform\Serve;
 
 use App\Lib\Deploy\Platform\PlatformManifest;
+use App\Lib\Deploy\Platform\Runtime\HostRunProject;
 use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 use App\Lib\Deploy\Platform\Strategies;
 
@@ -17,11 +18,14 @@ final class GenericServe implements ServeResolver
 
     public function resolve(BuildOutput $build): ServePlan
     {
-        if (($build->decision['runtime'] ?? null) !== PlatformManifest::RUNTIME_NGINX) {
-            return ServePlan::declared($build->decision, 'the recipe\'s own start command');
+        $decision = $build->decision;
+        if (($decision['runtime'] ?? null) !== PlatformManifest::RUNTIME_NGINX) {
+            return HostRunProject::isNode(is_string($decision['strategy'] ?? null) ? $decision['strategy'] : null)
+                ? (new NodeProcessServe)->resolve($build)
+                : ServePlan::declared($decision, 'the recipe\'s own start command');
         }
 
-        return $this->staticSite($build, self::site($build->decision));
+        return NodeProcessServe::serverOfStaticBuild($build) ?? $this->staticSite($build, self::site($decision));
     }
 
     /** A static site's predicted folder, and what describes it; a process's output is left to the build that wrote it. */

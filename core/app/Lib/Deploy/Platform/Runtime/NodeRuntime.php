@@ -1021,7 +1021,7 @@ final class NodeRuntime implements Runtime
      *
      * @param  array<string, mixed>  $package
      */
-    private static function entryPointCommand(string $entry, array $package): string
+    public static function entryPointCommand(string $entry, array $package): string
     {
         $typescript = preg_match('/\.[cm]?ts$/', $entry) === 1;
 

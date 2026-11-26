@@ -851,7 +851,7 @@ final class AppLauncher
 
         if (DeployCompose::servedFromHostBuild($strategy, $runtime)) {
             $this->compileOnHost($afterReclaim);
-            $this->ensureServingImages($innerDocker, $strategy);
+            $this->ensureServingImages($innerDocker);
         } else {
             $this->ensureResolvedImage($innerDocker, $resolvedImage);
             if (! $skipBuild) {
@@ -872,9 +872,10 @@ final class AppLauncher
      * The images what the build turned out to be runs on, read once the serving side is written: nginx for a static
      * site, the Node image for a Node process, and the recipe's own.
      */
-    private function ensureServingImages(InnerDocker $innerDocker, ?string $strategy): void
+    private function ensureServingImages(InnerDocker $innerDocker): void
     {
         $model = $this->project->userModel();
+        $strategy = $model->getDeployStrategy();
         $this->ensureResolvedImage($innerDocker, $model->getDeployImage());
         if ($model->getDeployRuntime() === PlatformManifest::RUNTIME_NGINX) {
             $innerDocker->ensureCurrentImage(Images::NGINX_IMAGE);
