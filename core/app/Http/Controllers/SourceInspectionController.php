@@ -55,6 +55,8 @@ class SourceInspectionController extends Controller
             .'not configured" page; or `not_deployable`. `application.deployable` is false for the '
             .'last two, with the reason in `application.issue`; a port nothing names is `ports.issue`. '
             .'Each is a finding (`code`, `message`, its facts) with the `hints` that act on it. '
+            .'`plan` is the plan a deploy of these files starts from: recipe, package manager, build path, serve '
+            .'mode, output folder, start command and port, the same object the deploy log compares its outcome with. '
             .'Values from .env files are never returned - only the variable names. A project '
             .'username returns the same report as '
             .'GET /projects/{username}/inspect, including the `deployment` snapshot its last '

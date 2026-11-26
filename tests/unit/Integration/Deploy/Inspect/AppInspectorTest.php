@@ -82,6 +82,24 @@ class AppInspectorTest extends TestCase
         $this->assertContains('pnpm-lock.yaml', $report['files']);
     }
 
+    public function test_it_shows_the_plan_a_deploy_starts_from_with_the_same_facts_as_the_application(): void
+    {
+        $this->writeFile('package.json', json_encode([
+            'name' => 'shop',
+            'scripts' => ['build' => 'next build', 'start' => 'next start'],
+            'dependencies' => ['next' => '14.2.0'],
+        ]));
+        $this->writeFile('pnpm-lock.yaml');
+
+        $report = AppInspector::inspect($this->tmpDir);
+        $plan = $report['plan'];
+
+        $this->assertSame([$report['application']['platform'], $report['application']['strategy']], [$plan['recipe'], $plan['strategy']]);
+        $this->assertSame($report['application']['package_manager'], $plan['package_manager']);
+        $this->assertSame($report['application']['commands']['start'], $plan['start_command']);
+        $this->assertSame([$report['ports']['primary'], 'process'], [$plan['port'], $plan['serve_mode']]);
+    }
+
     public function test_it_names_the_toolchain_and_where_the_version_came_from(): void
     {
         $this->writeFile('package.json', json_encode(['dependencies' => ['express' => '4.19.0']]));

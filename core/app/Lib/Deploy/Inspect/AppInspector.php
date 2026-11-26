@@ -11,6 +11,7 @@ use App\Lib\Deploy\Inspect\Report\EnvironmentReport;
 use App\Lib\Deploy\Inspect\Report\MarkerFiles;
 use App\Lib\Deploy\Inspect\Report\PortsReport;
 use App\Lib\Deploy\Inspect\Report\ServicesReport;
+use App\Lib\Deploy\Plan\DeploySpec;
 use App\Lib\Deploy\Platform\DeployPlan;
 use App\Lib\Deploy\Platform\ManifestException;
 use App\Lib\Deploy\Platform\Metadata\MetadataRegistry;
@@ -36,6 +37,7 @@ final class AppInspector
      *
      * @return array{
      *   application: array<string, mixed>,
+     *   plan: array<string, mixed>,
      *   metadata: array<string, mixed>,
      *   ports: array<string, mixed>,
      *   services: list<array<string, mixed>>,
@@ -56,10 +58,12 @@ final class AppInspector
 
     /**
      * The plan is applied as in the deploy, or the preview would show build commands the deploy will not run.
-     * `metadata` is which application the directory holds, independent of what the engine does with it.
+     * `plan` is the deploy plan a deploy of these files would start from ({@see DeploySpec}); `metadata` is which
+     * application the directory holds, independent of what the engine does with it.
      *
      * @return array{
      *   application: array<string, mixed>,
+     *   plan: array<string, mixed>,
      *   metadata: array<string, mixed>,
      *   ports: array<string, mixed>,
      *   services: list<array<string, mixed>>,
@@ -85,6 +89,7 @@ final class AppInspector
                 $plan,
                 $recipe
             ))->build(),
+            'plan' => DeploySpec::fromDecision($decision, $context)->toArray(),
             'metadata' => MetadataRegistry::describe($context, self::runtimeOf($decision)),
             'ports' => PortsReport::of($projectDir, $decision),
             'services' => ServicesReport::of($projectDir, self::composePathOf($decision)),

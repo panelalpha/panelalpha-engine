@@ -8,6 +8,7 @@ use App\Http\Requests\DeployCancelRequest;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\DeployStatus;
 use App\Lib\Deploy\DeployLog\DeployTimings;
+use App\Lib\Deploy\Plan\PlanSettlement;
 use App\Lib\Findings\Hints\FindingPresenter;
 use App\Lib\Task\ProcessTreeKiller;
 use App\Lib\Task\TaskCanceller;
@@ -39,7 +40,12 @@ class DeployLogController extends Controller
             .'explains the failure, or `deploy_failed`.'
             ."\n\n"
             .'A container project created without a source is `waiting`: its first deploy set the account up and waits for '
-            .'files. Nothing runs and nothing failed; the deploy that brings the files opens a log of its own.',
+            .'files. Nothing runs and nothing failed; the deploy that brings the files opens a log of its own.'
+            ."\n\n"
+            .'Once a deploy that prepared the project from its files has finished, `plan` holds what it planned at '
+            .'detection (`planned`), what it ended up doing (`actual`: recipe, package manager, build path, serve mode, '
+            .'output folder, start command, port) and each difference as a `corrections` entry (`kind`, `planned`, '
+            .'`actual`); `corrections` is empty for a deploy that went as planned. Null otherwise.',
         x: ['mcp-description' => 'A page of the latest deploy log from `offset`. While `more` is true, call again '
             .'with `next_offset`. `problem` carries the fix when a failed deploy is a known failure. A `partial` deploy '
             .'lists `warnings` and a failed one a `failure`; a hint with `type: mcp` is the tool call that resolves one. '
@@ -98,6 +104,7 @@ class DeployLogController extends Controller
                 $wantsBuild ? $logger->entries() : []
             ),
             'problem' => $latest['problem'] ?? null,
+            'plan' => $latest[PlanSettlement::LATEST_KEY] ?? null,
         ]]);
     }
 
@@ -117,6 +124,7 @@ class DeployLogController extends Controller
         'finished_at' => null,
         'timings' => null,
         'problem' => null,
+        'plan' => null,
     ];
 
     /**
