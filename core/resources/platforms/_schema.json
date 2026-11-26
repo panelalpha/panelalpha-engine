@@ -101,6 +101,11 @@
         }
       ]
     },
+    "serve": {
+      "description": "How a host build is served, whatever detection and the build's files say: `static`, a site of pages from `output_directory`, where a path that is no page is a 404; `spa`, the same folder with every path that is no file answered with its index.html; `server`, the app's start command (the `start` script of package.json for a static recipe). The build must still have put an index.html in the folder, or the deploy fails naming it. The project's `serve` and `output-directory` settings win over this.",
+      "type": "string",
+      "enum": ["static", "spa", "server"]
+    },
     "serve_from": {
       "description": "The framework whose resolver decides, after a host build, how what the build wrote is served: nginx over the folder holding its pages, or the Node server it wrote. `nextjs`: an export's `out/` (or its distDir), a standalone server, or `.next/BUILD_ID` for `next start`. `sveltekit`: `build/index.js` (adapter-node) or adapter-static's pages. `astro`: `dist/server/entry.mjs` or the pages. `nitro`: `.output/server` or only `.output/public` (`nuxt generate`). `react-router`: `build/server/index.js` or only `build/client/index.html`. The framework's config predicts which, before the build. A recipe naming none is served from the one folder the build wrote an index.html into, or as its start command says. `runtime: nginx` or `node`.",
       "type": "string",

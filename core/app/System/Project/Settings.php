@@ -5,6 +5,7 @@ namespace App\System\Project;
 use App\Integrations\Tunnels\Cloudflare;
 use App\Lib\Apis\Cloudflare\CloudflareException;
 use App\Lib\Deploy\Dind\RegistryAuth;
+use App\Lib\Deploy\Platform\Serve\ServeOverride;
 use App\Models\Tunnel;
 use App\Models\User;
 use App\System\Project as UserProject;
@@ -18,6 +19,12 @@ class Settings
 
     /** Container paths kept on named volumes across deploys, comma-separated. */
     public const string KEY_PERSIST_PATHS = 'persist-paths';
+
+    /** How a host build is served, {@see ServeOverride}: static, spa or server. */
+    public const string KEY_SERVE = ServeOverride::KEY;
+
+    /** The folder a host build's files are served from, relative to the application. */
+    public const string KEY_OUTPUT_DIRECTORY = 'output-directory';
 
     /**
      * While on, no API or MCP token may delete, stop or redeploy the project; only the operator's `pae` commands can.
@@ -42,6 +49,8 @@ class Settings
         self::KEY_CLOUDFLARE_API_TOKEN,
         self::KEY_REGISTRY_AUTH,
         self::KEY_PERSIST_PATHS,
+        self::KEY_SERVE,
+        self::KEY_OUTPUT_DIRECTORY,
         self::KEY_PROTECTED,
         self::KEY_SYSTEM,
     ];
@@ -50,6 +59,16 @@ class Settings
     public const array SECRET_KEYS = [
         self::KEY_CLOUDFLARE_API_TOKEN,
         self::KEY_REGISTRY_AUTH,
+    ];
+
+    /** A relative folder of plain names. */
+    private const string OUTPUT_DIRECTORY = '~\A[A-Za-z0-9_@.+-]+(?:/[A-Za-z0-9_@.+-]+)*\z~';
+
+    /** @var array<string, string> */
+    private const array SERVE_MESSAGES = [
+        ServeOverride::STATIC => 'A host build is served as a site of pages from the next deploy: a path that is no page is a 404.',
+        ServeOverride::SPA => 'A host build is served as a single-page app from the next deploy: a path that is no file answers with index.html.',
+        ServeOverride::SERVER => 'A host build is run with its start command from the next deploy, whatever files it writes.',
     ];
 
     public function __construct(
@@ -132,6 +151,8 @@ class Settings
             self::KEY_CLOUDFLARE_API_TOKEN => $this->setCloudflareApiToken($projectUser, $value),
             self::KEY_REGISTRY_AUTH => $this->setRegistryAuth($projectUser, $value),
             self::KEY_PERSIST_PATHS => $this->setPersistPaths($projectUser, $value),
+            self::KEY_SERVE => $this->setServe($projectUser, $value),
+            self::KEY_OUTPUT_DIRECTORY => $this->setOutputDirectory($projectUser, $value),
             self::KEY_PROTECTED => $this->setProtected($projectUser, $value),
             self::KEY_SYSTEM => $this->setSystem($projectUser, $value),
             default => throw new \InvalidArgumentException("No setter for '{$key}'."),
@@ -154,7 +175,7 @@ class Settings
             return;
         }
 
-        if ($key === self::KEY_REGISTRY_AUTH || $key === self::KEY_PERSIST_PATHS) {
+        if (in_array($key, [self::KEY_REGISTRY_AUTH, self::KEY_PERSIST_PATHS, self::KEY_SERVE, self::KEY_OUTPUT_DIRECTORY], true)) {
             $this->forgetDetail($projectUser, str_replace('-', '_', $key));
 
             return;
@@ -232,6 +253,36 @@ class Settings
         $projectUser->save();
 
         return ['message' => 'Kept across deploys from the next one: '.implode(', ', $paths).'.'];
+    }
+
+    /**
+     * @return array{message: string}
+     */
+    private function setServe(User $projectUser, string $value): array
+    {
+        $serve = strtolower(trim($value));
+        if (! in_array($serve, ServeOverride::VALUES, true)) {
+            throw new \InvalidArgumentException("serve takes static, spa or server, not '{$value}'.");
+        }
+        $projectUser->setDetails([ServeOverride::KEY => $serve]);
+        $projectUser->save();
+
+        return ['message' => self::SERVE_MESSAGES[$serve]];
+    }
+
+    /**
+     * @return array{message: string}
+     */
+    private function setOutputDirectory(User $projectUser, string $value): array
+    {
+        $folder = trim(trim($value), '/');
+        if (preg_match(self::OUTPUT_DIRECTORY, $folder) !== 1 || in_array('..', explode('/', $folder), true)) {
+            throw new \InvalidArgumentException("output-directory: '{$value}' is not a folder inside the application (e.g. dist or build/client).");
+        }
+        $projectUser->setDetails([ServeOverride::OUTPUT_KEY => $folder]);
+        $projectUser->save();
+
+        return ['message' => "A host build is served from {$folder}/ from the next deploy, when its build writes index.html there."];
     }
 
     /**
@@ -346,6 +397,12 @@ class Settings
             $paths = $this->project->model()->getPersistPaths();
 
             return $paths === [] ? null : implode(',', $paths);
+        }
+
+        if ($key === self::KEY_SERVE || $key === self::KEY_OUTPUT_DIRECTORY) {
+            $value = $this->project->model()->getDetails()[str_replace('-', '_', $key)] ?? null;
+
+            return is_string($value) ? $value : null;
         }
 
         if ($key === self::KEY_PROTECTED) {

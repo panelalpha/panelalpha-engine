@@ -168,6 +168,47 @@ class SettingsTest extends TestCase
         $this->assertFalse($row['secret']);
     }
 
+    public function test_serve_is_stored_lowercase_and_read_back(): void
+    {
+        $user = $this->userWithToken(null);
+        $user->expects($this->once())->method('setDetails')->with(['serve' => 'spa']);
+        $user->method('getDetails')->willReturn(['serve' => 'spa']);
+        $settings = new Settings($this->projectFor($user));
+
+        $result = $settings->set(Settings::KEY_SERVE, ' SPA ');
+
+        $this->assertStringContainsString('single-page app', $result['message']);
+        $this->assertSame('spa', $settings->get(Settings::KEY_SERVE)['value']);
+    }
+
+    public function test_serve_refuses_anything_but_static_spa_or_server(): void
+    {
+        $user = $this->userWithToken(null);
+        $user->expects($this->never())->method('setDetails');
+
+        $this->expectExceptionMessage("serve takes static, spa or server, not 'nginx'.");
+
+        (new Settings($this->projectFor($user)))->set(Settings::KEY_SERVE, 'nginx');
+    }
+
+    public function test_output_directory_is_a_folder_inside_the_application(): void
+    {
+        $user = $this->userWithToken(null);
+        $user->expects($this->once())->method('setDetails')->with(['output_directory' => 'build/client']);
+
+        (new Settings($this->projectFor($user)))->set(Settings::KEY_OUTPUT_DIRECTORY, '/build/client/');
+    }
+
+    public function test_output_directory_refuses_a_way_out(): void
+    {
+        $user = $this->userWithToken(null);
+        $user->expects($this->never())->method('setDetails');
+
+        $this->expectExceptionMessage("output-directory: 'dist/../../etc' is not a folder inside the application");
+
+        (new Settings($this->projectFor($user)))->set(Settings::KEY_OUTPUT_DIRECTORY, 'dist/../../etc');
+    }
+
     public function test_a_path_already_kept_stays_first_so_it_keeps_its_volume(): void
     {
         // `/app/storage-logs` folds onto `/app/storage/logs`'s legacy volume

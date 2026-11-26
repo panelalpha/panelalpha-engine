@@ -109,6 +109,12 @@ final class ServePlan
         return $declared;
     }
 
+    /** This plan, for $reason. */
+    public function because(string $reason): self
+    {
+        return new self($this->runtime, $this->root, $reason, $this->site, $this->basePath, $this->startCommand);
+    }
+
     public function isStatic(): bool
     {
         return $this->runtime === PlatformManifest::RUNTIME_NGINX;

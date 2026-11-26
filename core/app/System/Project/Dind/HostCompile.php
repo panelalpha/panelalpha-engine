@@ -47,6 +47,7 @@ use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
 use App\Lib\Deploy\Platform\Runtime\ViteOwnUrlEnv;
 use App\Lib\Deploy\Platform\Serve\BuildOutput;
 use App\Lib\Deploy\Platform\Serve\NodeProcessServe;
+use App\Lib\Deploy\Platform\Serve\ServeOverride;
 use App\Lib\Deploy\Platform\Serve\ServePlan;
 use App\Lib\Deploy\Platform\Serve\ServeResolvers;
 use App\Lib\Deploy\Platform\Serve\TreeListing;
@@ -133,7 +134,8 @@ class HostCompile
         $appRoot = $isMounted || $isNginx ? AppRoot::relative($decision) : '';
         $compileRoot = WorkspaceDocsSite::installsWorkspace($decision) ? '' : $appRoot;
         $appDir = self::mountedAppDir($projectDir, $appRoot);
-        $shipsNodeModules = $isNitro || $isMounted || ($isNginx && $siteImage === null && NodeProcessServe::mayBeServer($appDir));
+        $shipsNodeModules = $isNitro || $isMounted
+            || ($isNginx && $siteImage === null && (ServeOverride::servesAServer($decision) || NodeProcessServe::mayBeServer($appDir)));
         $resolver = ServeResolvers::forDecision($decision);
         $before = $this->resetOutput($projectDir, $appDir, $build === '' ? [] : $resolver->outputFolders($decision, $appDir));
         $image = $siteImage !== null
@@ -145,7 +147,7 @@ class HostCompile
             $this->bundleRustRuntimeLibraries($projectDir, $image, trim((string) ($decision['image'] ?? '')));
         }
 
-        $plan = $resolver->resolve(new BuildOutput(
+        $plan = ServeOverride::finalPlan($resolver, new BuildOutput(
             $projectDir, $appRoot, $before, $decision, fn (): array => $this->nitroOutputs($appDir)
         ));
         $runsMounted = $isMounted || ($isNginx && ! $plan->isStatic());
@@ -299,6 +301,7 @@ class HostCompile
             app(RecipeChoiceContext::class)->get()
         );
         $plan = app(DeployPlanContext::class)->get();
+        $decision = ServeOverride::withSettingsOf($this->project->userModel(), $decision);
 
         return $plan === null ? $decision : $plan->applyToDecision($decision);
     }

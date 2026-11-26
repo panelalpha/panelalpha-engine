@@ -84,7 +84,9 @@ class ProjectSettingController extends Controller
         path: '/projects/{username}/settings/{key}',
         summary: 'Set one project setting',
         description: 'A Cloudflare API token is verified against Cloudflare before it is stored, and the '
-            .'account it belongs to comes back in the response.',
+            .'account it belongs to comes back in the response. `serve` (`static`, `spa` or `server`) and '
+            .'`output-directory` (a folder inside the application, such as `dist`) say how a build made on the host '
+            .'is served from the next deploy, over what detection and the build decide.',
         security: [['bearerAuth' => []]],
         tags: ['Project Settings'],
         parameters: [

@@ -9,6 +9,7 @@ use App\Lib\Deploy\Health\HealthCheck;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpDocroot;
 use App\Lib\Deploy\Platform\Runtime\Requirement;
 use App\Lib\Deploy\Platform\Serve\GenericServe;
+use App\Lib\Deploy\Platform\Serve\ServeOverride;
 use App\Lib\Deploy\Platform\Serve\ServeResolver;
 use App\Lib\Deploy\Platform\Serve\ServeResolvers;
 
@@ -57,6 +58,7 @@ final class PlatformManifest
         'frontend_build',
         'credentials',
         'serve_from',
+        ServeOverride::KEY,
     ];
 
     /** Databases a manifest can ask the engine to provision. */
@@ -143,7 +145,9 @@ final class PlatformManifest
          * The framework whose {@see ServeResolver} decides, after a host build, how what it wrote is served: a static site or
          * a Node server from the same commands. Null serves as {@see GenericServe} does.
          */
-        public readonly ?string $serveFrom = null
+        public readonly ?string $serveFrom = null,
+        /** How the project says its host build is served, {@see ServeOverride}; null leaves it to the build. */
+        public readonly ?string $serve = null,
     ) {}
 
     /** Is this a runtime the engine knows how to build for? */
@@ -210,7 +214,8 @@ final class PlatformManifest
             self::readEnv($reader),
             $reader->passthrough('extra'),
             $source,
-            self::readServeFrom($reader, $runtime)
+            self::readServeFrom($reader, $runtime),
+            $reader->optionalEnum(ServeOverride::KEY, ServeOverride::VALUES)
         );
     }
 
@@ -775,6 +780,7 @@ final class PlatformManifest
             'system_packages' => $this->systemPackages,
             'frontend_build' => $this->frontendBuild,
             'credentials' => $this->credentials?->toArray(),
+            ...($this->serve === null ? [] : [ServeOverride::KEY => $this->serve]),
         ];
     }
 

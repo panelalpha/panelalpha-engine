@@ -71,6 +71,7 @@ health:
 | `build_args` | `ARG` values for the repository's own Dockerfile, such as `BASE: apache`. |
 | `system_packages` | PHP only: `ffmpeg` or `mediainfo` added to the PHP image. |
 | `frontend_build` | PHP only: `false` skips the frontend build; a command runs instead of `package.json`'s `build` script. |
+| `serve` | How a build made on the server is served, whatever the engine would decide: `static` (a site of pages from `output_directory`, where a wrong URL is a 404), `spa` (the same, every other path answered with `index.html`) or `server` (the `start` script). [Choosing how it is served](project-types.md#choosing-how-it-is-served). |
 | `output_directory`, `output_from`, `commands_from`, `serve_from`, `extra` | Build details the engine's recipes use. Rarely needed in a repository. `serve_from` names the framework whose build is served as what it wrote (`nextjs`, `sveltekit`, `astro`, `nitro`, `react-router`). |
 | `check`, `check_skip` | Extra health checks to run, and shipped ones to skip, each with a reason. |
 

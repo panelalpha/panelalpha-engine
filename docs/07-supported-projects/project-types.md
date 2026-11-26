@@ -116,6 +116,20 @@ Files are served as a site of pages, where a wrong URL is a 404, when the build 
 
 Any other app that builds into files is served from the one folder its build wrote an `index.html` into. The folder the repository names for another platform is looked at first, `outputDirectory` in `vercel.json` or `publish` under `[build]` in `netlify.toml` (below its `base`), then the one the engine expects. Either counts only when the build wrote its `index.html`. A build that wrote pages into several other folders fails and names them.
 
+### Choosing how it is served
+
+When the engine serves a build the wrong way, one setting says how instead, without a recipe of your own:
+
+| `serve` | Serves |
+|---|---|
+| `static` | The build's files as a site of pages: a path that is no page is a 404. |
+| `spa` | The build's files as a single-page app: a path that is no file answers with `index.html`. |
+| `server` | The app's start command, the `start` script in `package.json`, as a Node server. |
+
+`output_directory` names the folder the files are in, such as `dist` or `build/client`, inside the application. Without it, `static` and `spa` serve the folder the engine expects, or the one the build turned out to write.
+
+Set them as `serve:` and `output_directory:` in a [`panelalpha.yaml`](panelalpha-yaml.md), or as the project's `serve` and `output-directory` settings, which win over the file: `PUT /projects/{name}/settings/serve` with `{"value": "spa"}`, the `project_setting_set` tool, or `pae project:settings:set` ([CLI commands](../06-commands/pae-cli.md)). Either takes effect from the next deploy. The build still has to write what the setting names: `static` with no `index.html` in that folder, or `server` with no `start` script, fails the deploy and says which.
+
 ### If package.json is almost empty
 
 No known framework, no `start` script, and no server file: the engine does not recognise it. A [general build](#if-the-engine-does-not-recognise-it) is there if you ask for one.

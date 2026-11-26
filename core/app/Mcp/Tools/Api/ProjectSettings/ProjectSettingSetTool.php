@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'MARKDOWN'
     Set one project setting
 
-    A Cloudflare API token is verified against Cloudflare before it is stored, and the account it belongs to comes back in the response.
+    A Cloudflare API token is verified against Cloudflare before it is stored, and the account it belongs to comes back in the response. `serve` (`static`, `spa` or `server`) and `output-directory` (a folder inside the application, such as `dist`) say how a build made on the host is served from the next deploy, over what detection and the build decide.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]
