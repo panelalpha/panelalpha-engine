@@ -106,8 +106,8 @@ class NitroServeTest extends TestCase
 
         $plan = $this->resolve(self::NUXT);
 
-        $this->assertSame(['nginx', '.output/public', ServePlan::SITE_SPA], [$plan->runtime, $plan->root, $plan->site]);
-        $this->assertSame('the build recorded the static preset in .output/nitro.json', $plan->reason);
+        $this->assertSame(['nginx', '.output/public', ServePlan::SITE_SPA, '200.html'], [$plan->runtime, $plan->root, $plan->site, $plan->fallback]);
+        $this->assertSame('the build recorded the static preset in .output/nitro.json, and 200.html for every other route', $plan->reason);
     }
 
     public function test_a_preview_that_leaves_the_output_is_not_believed(): void

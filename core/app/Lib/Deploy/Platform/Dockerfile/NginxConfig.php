@@ -29,7 +29,20 @@ final class NginxConfig
     /** The single-page-app config: same contents for every account. */
     public static function contents(): string
     {
-        return self::withCacheControl(TemplateLoader::asset('nginx.conf'));
+        return self::spa(null);
+    }
+
+    /**
+     * A single-page app whose shell is $fallback, `200.html` for instance, rather than index.html: every path that is no
+     * file answers with it, `/` included when the build wrote no index.html. A name that is not plainly a file is dropped.
+     */
+    public static function spa(?string $fallback): string
+    {
+        $fallback = self::safeEntry($fallback);
+
+        return self::withCacheControl(Template::named('nginx-spa')->render([
+            'fallback' => $fallback === 'index.html' ? null : $fallback,
+        ]));
     }
 
     /** The engine's "Project not configured" page as the answer to every path, with a 404. */

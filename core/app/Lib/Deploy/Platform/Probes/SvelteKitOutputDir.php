@@ -14,7 +14,7 @@ final class SvelteKitOutputDir
 
     private const FALLBACK = '/\bfallback\s*:/';
 
-    private const LITERAL_FALLBACK = '/\bfallback\s*:\s*([\'"`])[^\'"`$]+\1/';
+    private const LITERAL_FALLBACK = '/\bfallback\s*:\s*([\'"`])([^\'"`$]+)\1/';
 
     public static function outputDir(string $projectDir, string $default = 'build'): string
     {
@@ -36,6 +36,17 @@ final class SvelteKitOutputDir
         }
 
         return preg_match(self::LITERAL_FALLBACK, $code) === 1 ? true : null;
+    }
+
+    /** The literal `fallback` page adapter-static is given, e.g. `200.html`; null when it is given none or computes one. */
+    public static function fallbackPage(string $projectDir): ?string
+    {
+        $config = self::staticAdapterConfig($projectDir);
+        if ($config === null || preg_match(self::LITERAL_FALLBACK, JsConfigText::withoutComments($config), $match) !== 1) {
+            return null;
+        }
+
+        return trim($match[2]);
     }
 
     /** The text of the config that imports adapter-static; null when none does. */

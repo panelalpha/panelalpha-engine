@@ -15,7 +15,7 @@ use App\Lib\Deploy\Platform\Strategies;
  */
 final class ServePlan
 {
-    /** A single-page app: a path that is no file answers with index.html. */
+    /** A single-page app: a path that is no file answers with its shell, index.html unless the build names another. */
     public const SITE_SPA = 'spa';
 
     /** A page per route and its own 404.html, as a site generator writes. */
@@ -46,12 +46,19 @@ final class ServePlan
         public readonly string $site = self::SITE_SPA,
         public readonly ?string $basePath = null,
         public readonly ?string $startCommand = null,
+        public readonly ?string $fallback = null,
     ) {}
 
     /** nginx over $root, a folder of the checkout. */
     public static function staticSite(string $root, string $reason, string $site = self::SITE_SPA, ?string $basePath = null): self
     {
         return new self(PlatformManifest::RUNTIME_NGINX, $root, $reason, $site, $basePath);
+    }
+
+    /** A single-page app over $root whose shell is $fallback, a page of $root other than index.html. */
+    public static function singlePageApp(string $root, string $fallback, string $reason): self
+    {
+        return new self(PlatformManifest::RUNTIME_NGINX, $root, $reason, self::SITE_SPA, fallback: $fallback);
     }
 
     /**
@@ -125,7 +132,7 @@ final class ServePlan
     /** This plan, for $reason. */
     public function because(string $reason): self
     {
-        return new self($this->runtime, $this->root, $reason, $this->site, $this->basePath, $this->startCommand);
+        return new self($this->runtime, $this->root, $reason, $this->site, $this->basePath, $this->startCommand, $this->fallback);
     }
 
     public function isStatic(): bool
@@ -201,7 +208,7 @@ final class ServePlan
         return match ($this->site) {
             self::SITE_NEXT_EXPORT => NginxConfig::nextExport($this->basePath),
             self::SITE_PAGES => NginxConfig::generatedSite(),
-            default => NginxConfig::contents(),
+            default => NginxConfig::spa($this->fallback),
         };
     }
 }

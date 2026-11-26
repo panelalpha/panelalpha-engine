@@ -80,10 +80,16 @@ abstract class FrameworkServe implements ServeResolver
         return null;
     }
 
-    /** $dir as a site: prerendered routes are pages of their own, unless a `200.html` fallback routes in the browser. */
+    /**
+     * $dir as a site: prerendered routes are pages of their own, unless a `200.html` fallback routes in the browser, and
+     * then every path that is no file answers with that fallback, not with the prerendered front page.
+     */
     protected static function prerenderedSite(BuildOutput $build, string $dir, string $reason): ServePlan
     {
-        if ($build->wrotePagesBesideIndex($dir) && ! $build->wrote($dir.'/'.self::SPA_FALLBACK)) {
+        if ($build->wrote($dir.'/'.self::SPA_FALLBACK)) {
+            return ServePlan::singlePageApp($build->inCheckout($dir), self::SPA_FALLBACK, $reason.', and '.self::SPA_FALLBACK.' for every other route');
+        }
+        if ($build->wrotePagesBesideIndex($dir)) {
             return ServePlan::staticSite($build->inCheckout($dir), "{$reason}, with a page per route", ServePlan::SITE_PAGES);
         }
 

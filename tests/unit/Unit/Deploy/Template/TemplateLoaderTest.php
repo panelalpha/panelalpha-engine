@@ -40,7 +40,7 @@ class TemplateLoaderTest extends TestCase
     public function test_an_asset_is_read_verbatim(): void
     {
         // No placeholder substitution: these ship as written.
-        $asset = TemplateLoader::asset('nginx.conf');
+        $asset = TemplateLoader::asset('nginx-placeholder.conf');
 
         $this->assertStringContainsString('server', $asset);
         $this->assertStringNotContainsString('{{', $asset);

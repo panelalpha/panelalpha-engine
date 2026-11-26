@@ -88,6 +88,26 @@ class SvelteKitOutputDirTest extends ProbeTestCase
         $this->assertSame($expected, SvelteKitOutputDir::writesFallback($this->dir));
     }
 
+    /** @return array<string, array{0: string, 1: ?string}> */
+    public static function fallbackPages(): array
+    {
+        return [
+            'a literal fallback' => ["adapter({ fallback: '200.html' })", '200.html'],
+            'another name' => ['adapter({ fallback: "app.html" })', 'app.html'],
+            'no options' => ['adapter()', null],
+            'a commented-out one' => ["adapter({\n  // fallback: '200.html',\n})", null],
+            'a computed one' => ['adapter({ fallback: process.env.FALLBACK })', null],
+        ];
+    }
+
+    #[DataProvider('fallbackPages')]
+    public function test_the_fallback_page_is_named_only_when_the_config_names_it_plainly(string $call, ?string $expected): void
+    {
+        $this->project("import adapter from '@sveltejs/adapter-static';\nexport default { kit: { adapter: {$call} } };\n");
+
+        $this->assertSame($expected, SvelteKitOutputDir::fallbackPage($this->dir));
+    }
+
     public function test_another_adapter_says_nothing_of_a_fallback(): void
     {
         $this->project("import adapter from '@sveltejs/adapter-node';\nexport default { kit: { adapter: adapter() } };\n");

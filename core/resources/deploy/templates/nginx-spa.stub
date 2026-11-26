@@ -2,7 +2,7 @@ server {
     listen 80;
     server_name _;
     root /usr/share/nginx/html;
-    index index.html;
+    index index.html{{# fallback }} {{ fallback }}{{/ fallback }};
     # A dotfile in a build output is never a page, and the SPA rewrite would
     # otherwise answer /.env with index.html rather than a refusal. ACME
     # stays reachable: a prefix match beats the regex.
@@ -14,7 +14,7 @@ server {
     }
 
     location / {
-        try_files $uri $uri/ /index.html;
+        try_files $uri $uri/ /{{# fallback }}{{ fallback }}{{/ fallback }}{{^ fallback }}index.html{{/ fallback }};
     }
 
 
