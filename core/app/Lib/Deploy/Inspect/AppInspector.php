@@ -11,6 +11,7 @@ use App\Lib\Deploy\Inspect\Report\EnvironmentReport;
 use App\Lib\Deploy\Inspect\Report\MarkerFiles;
 use App\Lib\Deploy\Inspect\Report\PortsReport;
 use App\Lib\Deploy\Inspect\Report\ServicesReport;
+use App\Lib\Deploy\Inspect\Report\WorkloadReport;
 use App\Lib\Deploy\Plan\DeploySpec;
 use App\Lib\Deploy\Platform\DeployPlan;
 use App\Lib\Deploy\Platform\ManifestException;
@@ -46,6 +47,7 @@ final class AppInspector
      *   services: list<array<string, mixed>>,
      *   environment: array<string, mixed>,
      *   files: list<string>,
+     *   workload: array{declared: ?string, suggested: ?string, libraries: list<string>, reason: ?string},
      * }
      */
     public static function inspect(
@@ -73,6 +75,7 @@ final class AppInspector
      *   services: list<array<string, mixed>>,
      *   environment: array<string, mixed>,
      *   files: list<string>,
+     *   workload: array{declared: ?string, suggested: ?string, libraries: list<string>, reason: ?string},
      * }
      */
     private static function report(string $projectDir, ?string $repoUrl, ?DeployPlan $plan, ?string $recipe, ?User $project): array
@@ -81,6 +84,7 @@ final class AppInspector
         [$appConfig, $origin] = AppConfigOrigin::find($projectDir, $repoUrl);
         [$decision, $issue] = self::decide($projectDir, $repoUrl, $recipe);
         $decision = $plan?->applyToDecision($decision) ?? $decision;
+        $ports = PortsReport::of($projectDir, $decision);
 
         return [
             'application' => (new ApplicationReport(
@@ -95,10 +99,11 @@ final class AppInspector
             ))->build(),
             'plan' => DeploySpec::fromDecision(self::withSettingsOf($project, $decision), $context)->toArray(),
             'metadata' => MetadataRegistry::describe($context, self::runtimeOf($decision)),
-            'ports' => PortsReport::of($projectDir, $decision),
+            'ports' => $ports,
             'services' => ServicesReport::of($projectDir, self::composePathOf($decision)),
             'environment' => EnvironmentReport::of($projectDir, $decision),
             'files' => MarkerFiles::presentIn($projectDir),
+            'workload' => WorkloadReport::of($context, $appConfig, $ports),
         ];
     }
 
