@@ -59,9 +59,8 @@ class Networking
     public function detectAndCreateProxyRules(User $user): void
     {
         $composePath = $this->project->userAppComposeFileForPorts();
-        $portDetection = DetectAppPort::detectAllPorts($composePath, $this->project->environment()->forPortDetection());
         $recipePort = self::recipeComposePort($user);
-        $primaryPort = $recipePort ?? $portDetection['primary'] ?? 8080;
+        $primaryPort = $recipePort ?? DetectAppPort::detectPrimaryPort($composePath, $this->project->environment()->forPortDetection());
 
         $this->project->shell()->logger()?->info(
             "Detected application port: {$primaryPort}".($recipePort !== null ? " (the recipe's port:)" : '')

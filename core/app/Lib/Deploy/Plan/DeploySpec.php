@@ -4,6 +4,8 @@ namespace App\Lib\Deploy\Plan;
 
 use App\Lib\Deploy\Compose\AppRoot;
 use App\Lib\Deploy\Compose\DeployCompose;
+use App\Lib\Deploy\DetectAppPort;
+use App\Lib\Deploy\EnvFile;
 use App\Lib\Deploy\Platform\ManifestException;
 use App\Lib\Deploy\Platform\PlatformCandidates;
 use App\Lib\Deploy\Platform\PlatformManifest;
@@ -63,7 +65,7 @@ final class DeploySpec
         $strategy = (string) ($decision['strategy'] ?? Strategies::FALLBACK);
         $runtime = self::text($decision['runtime'] ?? null);
         $serveMode = self::predictedServeMode($strategy, $runtime);
-        $port = $decision['port_hint'] ?? null;
+        $port = $decision['port_hint'] ?? self::composePort($decision, $strategy, $context);
 
         return new self(
             self::text($decision['platform'] ?? null),
@@ -218,6 +220,22 @@ final class DeploySpec
         }
 
         return JsPackageManager::detectPackageManager($context->files, $context->package() ?? []);
+    }
+
+    /**
+     * A compose project names no port of its own: it is routed to the one its compose file publishes, as the prepare
+     * routes it.
+     *
+     * @param  array<string, mixed>  $decision
+     */
+    private static function composePort(array $decision, string $strategy, ProjectContext $context): ?int
+    {
+        $path = $decision['compose_path'] ?? null;
+        if ($strategy !== Strategies::COMPOSE || ! is_string($path) || ! is_file($path)) {
+            return null;
+        }
+
+        return DetectAppPort::detectPrimaryPort($path, EnvFile::variables((string) $context->contents('.env')));
     }
 
     /** @return list<string> */

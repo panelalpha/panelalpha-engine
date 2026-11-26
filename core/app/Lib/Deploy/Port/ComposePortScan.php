@@ -131,9 +131,14 @@ final class ComposePortScan
             : ['reason' => self::CHOSEN_LOWEST, 'alternatives' => $alternatives];
     }
 
-    public static function primaryOf(string $composePath): int
+    /**
+     * The port a compose project is routed to: {@see of()}'s primary, else the default.
+     *
+     * @param  array<string, string>  $env
+     */
+    public static function primaryOf(string $composePath, array $env = []): int
     {
-        return self::of($composePath)['primary'] ?? self::DEFAULT_PRIMARY;
+        return self::of($composePath, $env)['primary'] ?? self::DEFAULT_PRIMARY;
     }
 
     /**

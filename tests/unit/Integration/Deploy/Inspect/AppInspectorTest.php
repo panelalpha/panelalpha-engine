@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Deploy\Inspect;
 
+use App\Lib\Deploy\DetectAppPort;
 use App\Lib\Deploy\Inspect\AppInspector;
 use PHPUnit\Framework\TestCase;
 
@@ -136,6 +137,16 @@ class AppInspectorTest extends TestCase
             $this->assertStringNotContainsString('{{', $run, 'A stage command still carries a placeholder');
         }
         $this->assertStringContainsString('npm ci', implode(' ', $runs));
+    }
+
+    public function test_a_compose_projects_plan_names_the_port_its_deploy_routes_to(): void
+    {
+        $this->writeFile('docker-compose.yml', "services:\n  web:\n    image: myapp:latest\n    ports:\n      - \"5173:5173\"\n");
+
+        $report = AppInspector::inspect($this->tmpDir);
+
+        $this->assertSame(5173, $report['plan']['port']);
+        $this->assertSame(DetectAppPort::detectPrimaryPort($this->tmpDir.'/docker-compose.yml'), $report['plan']['port']);
     }
 
     public function test_it_reports_compose_services_and_ports(): void

@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Deploy\Plan;
 
+use App\Lib\Deploy\DetectAppPort;
 use App\Lib\Deploy\DetectProjectStrategy;
 use App\Lib\Deploy\Plan\DeploySpec;
 use App\Lib\Deploy\Platform\ProjectContext;
@@ -82,6 +83,19 @@ class DeploySpecTest extends ReportTestCase
         $named = DeploySpec::fromDecision(['port_hint' => 3000] + $decision, $this->context())->withRoutedPort(8081);
 
         $this->assertSame([8081, 3000], [$routed->port, $named->port]);
+    }
+
+    public function test_a_compose_project_plans_the_port_the_prepare_routes_it_to(): void
+    {
+        $this->write('docker-compose.yml', "services:\n  web:\n    image: nginx:alpine\n    ports:\n      - '\${WEB_PORT:-5173}:80'\n");
+        $this->write('.env', "WEB_PORT=5200\n");
+        $compose = $this->tmpDir.'/docker-compose.yml';
+
+        $plan = $this->plan();
+
+        $this->assertSame('compose', $plan['strategy']);
+        $this->assertSame(DetectAppPort::detectPrimaryPort($compose, ['WEB_PORT' => '5200']), $plan['port']);
+        $this->assertSame(5200, $plan['port']);
     }
 
     public function test_a_build_that_wrote_a_server_turns_the_planned_site_into_a_process(): void

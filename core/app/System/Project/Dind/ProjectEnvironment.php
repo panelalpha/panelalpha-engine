@@ -623,7 +623,7 @@ class ProjectEnvironment
      */
     public function forPortDetection(): array
     {
-        return self::variables($this->dind->projectTree()->readIn($this->dind->userAppDirPath(), '.env') ?? '');
+        return EnvFile::variables($this->dind->projectTree()->readIn($this->dind->userAppDirPath(), '.env') ?? '');
     }
 
     /**
@@ -670,7 +670,7 @@ class ProjectEnvironment
 
         return ComposeRequiredEnv::missing(
             $files,
-            $overrides + self::variables($contents ?? ''),
+            $overrides + EnvFile::variables($contents ?? ''),
             $this->secretSeed(),
             fn (): ?string => self::httpUrl($this->dind->publicAppUrl())
         );
@@ -727,8 +727,8 @@ class ProjectEnvironment
         $rootPath = "{$projectDir}/.env";
         $root = $fs->fileExists($rootPath) ? (string) $fs->fileGetContents($rootPath) : '';
         $added = array_diff_key(
-            self::variables((string) $fs->fileGetContents($nestedPath)),
-            self::variables($root)
+            EnvFile::variables((string) $fs->fileGetContents($nestedPath)),
+            EnvFile::variables($root)
         );
         if ($added === []) {
             return;
@@ -739,21 +739,6 @@ class ProjectEnvironment
             "Compose reads {$dir}/.env when run from {$dir}/; carried its values into .env for the run from the project root: "
             .implode(', ', array_keys($added))
         );
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    private static function variables(string $contents): array
-    {
-        $vars = [];
-        foreach (EnvFile::parse($contents) as $row) {
-            if (($row['type'] ?? '') === 'variable') {
-                $vars[(string) $row['key']] = (string) ($row['value'] ?? '');
-            }
-        }
-
-        return $vars;
     }
 
     /**

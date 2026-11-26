@@ -112,6 +112,23 @@ class EnvFile
     }
 
     /**
+     * The variables of a `.env`, by name.
+     *
+     * @return array<string, string>
+     */
+    public static function variables(string $contents): array
+    {
+        $vars = [];
+        foreach (self::parse($contents) as $row) {
+            if (($row['type'] ?? '') === 'variable') {
+                $vars[(string) $row['key']] = (string) ($row['value'] ?? '');
+            }
+        }
+
+        return $vars;
+    }
+
+    /**
      * @param  array<int, array<string, string>>  $rows
      */
     public static function serialise(array $rows): string

@@ -70,8 +70,9 @@ class DetectAppPort
         return ComposePortScan::of($composePath, $env);
     }
 
-    public static function detectPrimaryPort(string $composePath): int
+    /** @param  array<string, string>  $env  the project's `.env`, for host ports taken from it */
+    public static function detectPrimaryPort(string $composePath, array $env = []): int
     {
-        return ComposePortScan::primaryOf($composePath);
+        return ComposePortScan::primaryOf($composePath, $env);
     }
 }
