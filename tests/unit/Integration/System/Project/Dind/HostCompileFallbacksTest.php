@@ -132,6 +132,65 @@ class HostCompileFallbacksTest extends TestCase
         $this->assertNotContains($this->home.'/project/public', $removed);
     }
 
+    /**
+     * The retry installs afresh, without the project's bun lockfile: npm's peer refusal there says nothing about the
+     * project, and reporting it hid the bun attempt's own failure (a `prepare` script needing go or npm) behind
+     * "the project's dependencies conflict with each other".
+     */
+    public function test_a_node_retry_that_fails_to_install_leaves_the_bun_attempts_failure(): void
+    {
+        $this->deploy = DeployLogger::start($this->username);
+        $this->siteProject(['bun.lockb' => '']);
+        $bun = "19 |   const result = spawnSync(command, args, {\nerror: go mod vendor exited null\n"
+            ."at run (/app/scripts/prepare.ts:24:15)\nerror: prepare script from \"site\" exited with 1";
+        $npm = "npm error code ERESOLVE\nnpm error ERESOLVE could not resolve\nnpm error\n"
+            ."npm error While resolving: site@1.0.0\nnpm error Found: react@18.2.0";
+
+        try {
+            $this->compile(['exits' => [[1, $bun], [1, $npm]]]);
+            $this->fail('a retry that fails too must fail the compile');
+        } catch (\Exception $e) {
+            $this->assertSame($bun, $e->getMessage());
+        }
+
+        $this->assertContains('The Node retry failed too: '.$npm, $this->lines());
+    }
+
+    /** A retry that did install and then failed on its own build is the one to report: it got past what the bun attempt could not. */
+    public function test_a_node_retry_that_builds_after_installing_reports_its_own_failure(): void
+    {
+        $this->deploy = DeployLogger::start($this->username);
+        $this->siteProject(['bun.lockb' => '']);
+        $bun = "error: illegal instruction";
+        $npm = "npm error Missing script: \"build\"";
+
+        try {
+            $this->compile(['exits' => [[1, $bun], [1, $npm, HostNodeBuild::INSTALLED_MARKER."\n"]]]);
+            $this->fail('the failed retry build must surface');
+        } catch (\Exception $e) {
+            $this->assertSame($npm, $e->getMessage());
+        }
+
+        $this->assertNotContains('The Node retry failed too: '.$npm, $this->lines());
+    }
+
+    public function test_a_cancel_during_the_node_retry_stops_the_compile(): void
+    {
+        $this->deploy = DeployLogger::start($this->username);
+        $this->siteProject(['bun.lockb' => '']);
+
+        try {
+            $this->compile([
+                'exits' => [[1, 'bun: illegal instruction']],
+                'onBuild' => fn (int $n) => $n === 2 ? DeployLogger::requestCancel($this->username) : null,
+            ]);
+            $this->fail('the cancel must stop the compile');
+        } catch (DeployCancelledException) {
+        }
+
+        $this->assertCount(0, array_filter($this->lines(), static fn (string $line): bool => str_starts_with($line, 'The Node retry failed too:')));
+    }
+
     public function test_a_failed_node_compile_is_not_retried(): void
     {
         $this->siteProject(['package-lock.json' => '{}']);

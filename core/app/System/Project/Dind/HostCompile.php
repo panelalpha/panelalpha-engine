@@ -514,6 +514,12 @@ class HostCompile
      * retry can only fail that way, so the bun failure is the one reported, then and whenever the retry
      * dies on a missing bun.
      *
+     * A retry that never got the install through does not become the deploy's cause: it is a stand-in that resolved
+     * the tree afresh, without the project's bun lockfile, so its own error is a statement about npm's resolution and
+     * not about the project — a peer refusal there reported a project's missing tool (a `prepare` script calling go or
+     * npm) as "the project's dependencies conflict with each other". The bun attempt's failure is what the deploy
+     * stopped on, so it is carried on and reported; the retry's own failure goes to the log for whoever reads it.
+     *
      * @param  array<string, mixed>  $env
      */
     private function retryOnNode(
@@ -548,11 +554,12 @@ class HostCompile
                 true,
                 $appRoot
             );
-        } catch (\Exception $retry) {
-            if (str_contains($retry->getMessage(), 'bun: not found')) {
-                throw $failure;
-            }
-            throw $retry;
+        } catch (DeployCancelledException|BuildHandedOverException|BuildFailedAfterInstallException $own) {
+            throw $own;
+        } catch (\Exception $retryFailure) {
+            $logger?->info('The Node retry failed too: '.$retryFailure->getMessage());
+
+            throw $failure;
         }
     }
 
