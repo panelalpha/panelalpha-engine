@@ -5,6 +5,7 @@ namespace Tests\Integration\Deploy\Dind;
 use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\Dind\DindHostBuilder;
 use App\Lib\Deploy\Platform\Runtime\HostNodeBuild;
+use App\Lib\Deploy\Platform\Runtime\YarnPath;
 use App\System\Project\Dind\HostCompile;
 use App\System\Project\Dind\Inner\SharedBaseImages;
 use PHPUnit\Framework\TestCase;
@@ -207,6 +208,43 @@ class HostCompileFrontendBuildTest extends TestCase
 
         $this->assertSame('node-modules', LocalRoot::build($system->commands[0])['environment']['YARN_NODE_LINKER'] ?? null);
         $this->assertNotContains('/var/cache/panelalpha/projects/acme/node_modules:/app/node_modules', LocalRoot::build($system->commands[0])['mounts']);
+    }
+
+    /** oppia: `yarn-path "../oppia_tools/yarn-1.22.15/bin/yarn"` died on MODULE_NOT_FOUND before `yarn install` ran. */
+    public function test_a_yarn_path_outside_the_checkout_is_not_followed(): void
+    {
+        $this->assertSame('1', $this->yarnBuildEnvironment([
+            '/home/acme/project/.yarnrc' => "yarn-path \"../oppia_tools/yarn-1.22.15/bin/yarn\"\n",
+        ])[YarnPath::IGNORE_ENV] ?? null);
+    }
+
+    public function test_a_yarn_path_missing_from_the_checkout_is_not_followed(): void
+    {
+        $this->assertSame('1', $this->yarnBuildEnvironment([
+            '/home/acme/project/.yarnrc.yml' => "yarnPath: .yarn/releases/yarn-4.5.1.cjs\n",
+        ])[YarnPath::IGNORE_ENV] ?? null);
+    }
+
+    public function test_a_yarn_release_committed_in_the_checkout_keeps_running(): void
+    {
+        $this->assertArrayNotHasKey(YarnPath::IGNORE_ENV, $this->yarnBuildEnvironment([
+            '/home/acme/project/.yarnrc' => "yarn-path .yarn/releases/yarn-1.22.19.cjs\n",
+            '/home/acme/project/.yarn/releases/yarn-1.22.19.cjs' => '// yarn',
+        ]));
+    }
+
+    /**
+     * @param  array<string, string>  $files
+     * @return array<string, string>
+     */
+    private function yarnBuildEnvironment(array $files): array
+    {
+        [, $commands] = $this->runForPhp($files + [
+            '/home/acme/project/package.json' => '{"scripts":{"build":"webpack"}}',
+            '/home/acme/project/yarn.lock' => "# yarn lockfile v1\n",
+        ], null);
+
+        return LocalRoot::build($commands[0])['environment'];
     }
 
     public function test_a_project_linker_other_than_pnp_is_left_alone(): void

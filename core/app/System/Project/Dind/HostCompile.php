@@ -45,6 +45,7 @@ use App\Lib\Deploy\Platform\Runtime\SiteGeneratorBuild;
 use App\Lib\Deploy\Platform\Runtime\StaleLockfile;
 use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
 use App\Lib\Deploy\Platform\Runtime\ViteOwnUrlEnv;
+use App\Lib\Deploy\Platform\Runtime\YarnPath;
 use App\Lib\Deploy\Platform\Serve\BuildOutput;
 use App\Lib\Deploy\Platform\Serve\NodeProcessServe;
 use App\Lib\Deploy\Platform\Serve\ServeOverride;
@@ -93,6 +94,9 @@ class HostCompile
 
     /** @var array<string, true> our images put on the host this deploy */
     private array $providedOnHost = [];
+
+    /** The Yarn release path already reported as not followed this deploy. */
+    private ?string $reportedYarnPath = null;
 
     public function __construct(DindProject $project)
     {
@@ -1382,6 +1386,7 @@ class HostCompile
         }
         if ($isNode) {
             $env = $this->withNodeModulesLinker($env, $projectDir, $appRoot);
+            $env = $this->withoutUnusableYarnPath($env, $projectDir, $appRoot);
             $build = $this->withLegacyOpenssl($build, $projectDir, $appRoot);
         }
         $image = $this->hostImage($image);
@@ -1428,6 +1433,50 @@ class HostCompile
         }
 
         return $env;
+    }
+
+    /**
+     * {@see YarnPath}: the image's Yarn when the nearest Yarn config names a release outside the checkout or missing from it.
+     *
+     * @param  array<string, mixed>  $env
+     * @return array<string, mixed>
+     */
+    private function withoutUnusableYarnPath(array $env, string $projectDir, string $appRoot): array
+    {
+        $ignored = array_key_exists(YarnPath::IGNORE_ENV, $env) ? null : $this->unusableYarnPath($projectDir, $appRoot);
+        if ($ignored === null) {
+            return $env;
+        }
+        if ($this->reportedYarnPath !== $ignored) {
+            $this->project->shell()->logger()?->info($ignored);
+            $this->reportedYarnPath = $ignored;
+        }
+        $env[YarnPath::IGNORE_ENV] = '1';
+
+        return $env;
+    }
+
+    /** Why the release path the nearest Yarn config declares cannot run, null when none is declared or it can. */
+    private function unusableYarnPath(string $projectDir, string $appRoot): ?string
+    {
+        $tree = $this->project->projectTree();
+        foreach (array_unique([trim($appRoot, '/'), '']) as $directory) {
+            foreach (YarnPath::RC_FILES as $rcFile => $key) {
+                $contents = $tree->readIn($projectDir, self::subtreePrefix($directory).$rcFile);
+                $declared = $contents === null ? null : YarnPath::declared($rcFile, $contents);
+                if ($declared === null) {
+                    continue;
+                }
+                $inside = YarnPath::insideCheckout($directory, $declared);
+                if ($inside !== null && $this->project->system()->filesystem()->fileExists(rtrim($projectDir, '/').'/'.$inside)) {
+                    return null;
+                }
+
+                return YarnPath::ignoredLine($rcFile, $key.' '.$declared, $inside === null);
+            }
+        }
+
+        return null;
     }
 
     /** Webpack 4 hashes with MD4, which Node 17+ refuses without the legacy OpenSSL provider. */
