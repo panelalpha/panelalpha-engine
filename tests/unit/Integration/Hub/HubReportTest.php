@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Hub;
 
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Hub\HubReport;
 use App\Lib\Hub\HubSsoRoutes;
 use App\Models\Backup;
@@ -90,6 +91,17 @@ class HubReportTest extends HubTestCase
         $this->assertSame('suspended', $projects[2]['status']);
         $this->assertNull($projects[3]['created_at'], 'a row without a creation time does not stop the report');
         $this->assertFalse($projects[0]['details']['health_healthy']);
+    }
+
+    public function test_a_worker_is_reported_with_no_domain_as_the_api_shows_it(): void
+    {
+        $connection = $this->pushConnection();
+        $this->project('site', []);
+        $this->project('bot', [Workload::DETAIL => Workload::WORKER]);
+
+        $domains = array_column(HubReport::build($connection)['projects'], 'domain', 'username');
+
+        $this->assertSame(['site' => 'site.example.com', 'bot' => null], $domains);
     }
 
     public function test_backups_go_only_when_the_last_answer_asked_for_them(): void

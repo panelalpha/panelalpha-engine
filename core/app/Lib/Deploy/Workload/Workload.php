@@ -48,6 +48,12 @@ final class Workload
         return self::deployed($user) === self::WORKER;
     }
 
+    /** The project's domain as it is shown: none for a worker, whose name is only reserved. */
+    public static function shownDomain(User $user): ?string
+    {
+        return self::isWorker($user) ? null : $user->domain;
+    }
+
     /**
      * The services judged by their process instead of HTTP: every one a worker project runs long, or those a web
      * project's app config marks.

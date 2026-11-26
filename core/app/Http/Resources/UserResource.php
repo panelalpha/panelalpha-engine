@@ -44,7 +44,7 @@ class UserResource extends JsonResource
         $resource = [
             'id' => $user->id,
             'username' => $user->username,
-            'domain' => Workload::isWorker($user) ? null : $user->domain,
+            'domain' => Workload::shownDomain($user),
             'name' => $user->name,
             'email' => $user->email,
             'status' => $user->status,

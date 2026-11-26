@@ -2,6 +2,7 @@
 
 namespace App\Lib\Hub;
 
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Host\ProjectStats;
 use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\ProjectListFacts;
@@ -182,7 +183,7 @@ final class HubReport
         return [
             'username' => (string) $user->username,
             'name' => HubValues::text($user->name, 255),
-            'domain' => HubValues::text($user->domain, 253),
+            'domain' => HubValues::text(Workload::shownDomain($user), 253),
             'status' => HubValues::text($user->status, 32),
             'created_at' => self::createdAt($user),
             'protected' => $user->isProtected(),
