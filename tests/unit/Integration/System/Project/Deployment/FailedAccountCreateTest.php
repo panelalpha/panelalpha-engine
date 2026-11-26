@@ -172,6 +172,8 @@ class FailedAccountCreateTest extends TestCase
         $user->shouldReceive('usedCustomEnvVars')->andReturn(false);
         $user->shouldReceive('getKey')->andReturn(null);
         $user->shouldReceive('getAttribute')->with('username')->andReturn('shop');
+        $user->shouldReceive('getDetails')->andReturn([]);
+        $user->shouldReceive('getWorkload')->andReturn('web');
 
         $dind = Mockery::mock(Dind::class);
         $dind->shouldReceive('project')->andReturn($project);

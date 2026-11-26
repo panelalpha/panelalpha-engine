@@ -3,6 +3,7 @@
 namespace Tests\Integration\System\Project\Dind\Generation;
 
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Workload\Workload;
 use App\Models\User;
 use App\System;
 use App\System\Filesystem;
@@ -11,6 +12,7 @@ use App\System\Project\Dind\AccountDaemon;
 use App\System\Project\Dind\Generation\GenerationState;
 use App\System\Project\Dind\Generation\PreviousVersion;
 use App\System\Project\Dind\ShellOperations;
+use App\System\Project\Dind\WorkerSettle;
 use Tests\TestCase;
 
 /**
@@ -21,6 +23,8 @@ use Tests\TestCase;
  */
 class PreviousVersionTest extends TestCase
 {
+    private const WORKER = [Workload::DETAIL => Workload::WORKER, Workload::DETAIL_SERVICES => ['bot']];
+
     private string $username = '';
 
     protected function setUp(): void
@@ -55,7 +59,24 @@ class PreviousVersionTest extends TestCase
         $this->assertSame('its port was not recorded, so it was not checked', $failure);
     }
 
-    private function project(): Dind
+    /** A worker records no port: it is started again once it stays running. */
+    public function test_a_previous_worker_that_stays_running_is_started_again_without_a_port(): void
+    {
+        (new GenerationState($this->username))->put(GenerationState::ROUTES, ['details' => []]);
+
+        $this->assertNull((new PreviousVersion($this->project(self::WORKER, null)))->start());
+    }
+
+    public function test_a_previous_worker_that_does_not_stay_running_says_why(): void
+    {
+        (new GenerationState($this->username))->put(GenerationState::ROUTES, ['details' => []]);
+        $why = 'The worker did not stay running: Docker reports bot (exited with code 1, restarted 0 times).';
+
+        $this->assertSame($why, (new PreviousVersion($this->project(self::WORKER, $why)))->start());
+    }
+
+    /** @param  array<string, mixed>  $details */
+    private function project(array $details = [], ?string $settleFailure = null): Dind
     {
         $filesystem = $this->createStub(Filesystem::class);
         $filesystem->method('directoryExists')->willReturn(true);
@@ -66,7 +87,7 @@ class PreviousVersionTest extends TestCase
 
         $user = $this->createStub(User::class);
         $user->method('getAppPort')->willReturn(3000);
-        $user->method('getDetails')->willReturn([]);
+        $user->method('getDetails')->willReturn($details);
 
         $project = $this->createStub(Dind::class);
         $project->method('composeFilePath')->willReturn('/home/u/docker-compose.yml');
@@ -78,6 +99,9 @@ class PreviousVersionTest extends TestCase
         $project->method('userAppComposeCommand')->willReturn(['docker', 'compose', 'up', '-d']);
         $project->method('shell')->willReturnCallback(fn (): ShellOperations => new ShellOperations($project));
         $project->method('accountDaemon')->willReturnCallback(fn (): AccountDaemon => new AccountDaemon($project));
+        $settle = $this->createStub(WorkerSettle::class);
+        $settle->method('failure')->willReturnCallback(fn (array $services): ?string => $services === ['bot'] ? $settleFailure : 'wrong services');
+        $project->method('workerSettle')->willReturn($settle);
 
         return $project;
     }

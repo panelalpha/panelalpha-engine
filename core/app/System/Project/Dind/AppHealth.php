@@ -17,6 +17,7 @@ use App\Lib\Deploy\Platform\AppConfig\LocalAppConfigSource;
 use App\Lib\Deploy\Platform\PlatformManifest;
 use App\Lib\Deploy\Platform\PlatformRegistry;
 use App\Lib\Deploy\Platform\SourceRecipes;
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Findings\Finding;
 use App\Lib\Project\PublicRouting\ProjectPublicRouting;
 use App\Lib\Project\PublicRouting\PublicPort;
@@ -163,6 +164,32 @@ class AppHealth
      * @return array{healthy: bool|null, ports: list<array{port: int, scheme: ?string, status: string, http_code: ?int, time: ?float, detail: string}>, serving?: string, domain?: array<string, mixed>, checks?: list<array<string, mixed>>, error?: string}
      */
     public function check(int $timeout = 5, int $attempts = 3, int $delay = 2, bool $waitOnServerError = false, ?DeployLogger $deploy = null): array
+    {
+        $user = $this->dind->userModel();
+        $workload = self::workloadOf($user);
+        if ($workload === Workload::WORKER) {
+            return $this->dind->workerHealth()->report($user);
+        }
+
+        $report = $this->webCheck($timeout, $attempts, $delay, $waitOnServerError, $deploy);
+
+        return $workload === null || Workload::workerServices($user) === [] ? $report : $this->dind->workerHealth()->withMarkedWorkers($report, $user);
+    }
+
+    /** What the project was deployed as; null when its details cannot be read, so it is checked as the web app it was. */
+    private static function workloadOf(User $user): ?string
+    {
+        try {
+            return Workload::deployed($user);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * @return array{healthy: bool|null, ports: list<array{port: int, scheme: ?string, status: string, http_code: ?int, time: ?float, detail: string}>, serving?: string, domain?: array<string, mixed>, checks?: list<array<string, mixed>>, error?: string}
+     */
+    private function webCheck(int $timeout, int $attempts, int $delay, bool $waitOnServerError, ?DeployLogger $deploy): array
     {
         try {
             $ports = $this->ports();
@@ -963,6 +990,7 @@ SH;
         self::DETAIL_SERVING,
         self::DETAIL_CHECKS,
         self::DETAIL_PORTS,
+        WorkerHealth::DETAIL,
     ];
 
     /**
@@ -970,7 +998,7 @@ SH;
      * the same thing.
      */
     public const NOT_ANSWERING = 'The application started but did not answer on any port it publishes. '
-        .'The deploy log has the per-port result; a worker or queue-only app can ignore this.';
+        .'The deploy log has the per-port result. A worker or queue consumer that serves no HTTP is deployed with `workload: worker`.';
 
     public const CODE_NOT_ANSWERING = 'app_not_answering';
 
@@ -1644,6 +1672,7 @@ SH;
                 self::DETAIL_REACHABLE_CODE => is_array($reach) && is_int($reach['http_code'] ?? null) ? $reach['http_code'] : null,
                 self::DETAIL_SERVING => $report['serving'] ?? null,
                 self::DETAIL_CHECKS => self::failuresOf($report),
+                WorkerHealth::DETAIL => self::workersOf($report),
                 self::DETAIL_PORTS => array_map(
                     static fn (array $result): array => [
                         'port' => $result['port'],
@@ -1657,6 +1686,16 @@ SH;
         } catch (\Throwable $e) {
             Log::debug('Could not record the app health verdict: '.$e->getMessage());
         }
+    }
+
+    /**
+     * What a worker report saw of each worker; null for a report with none.
+     *
+     * @param  array<string, mixed>  $report
+     */
+    private static function workersOf(array $report): ?array
+    {
+        return is_array($report['workers'] ?? null) ? $report['workers'] : null;
     }
 
     /**

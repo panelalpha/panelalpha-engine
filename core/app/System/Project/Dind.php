@@ -52,6 +52,10 @@ use App\System\Project\Dind\Source\GitRepository;
 use App\System\Project\Dind\SystemAppConfigSource;
 use App\System\Project\Dind\TenantEgressGuard;
 use App\System\Project\Dind\WordPressCli;
+use App\System\Project\Dind\WorkerHealth;
+use App\System\Project\Dind\WorkerProcesses;
+use App\System\Project\Dind\WorkerRoutes;
+use App\System\Project\Dind\WorkerSettle;
 
 /**
  * DinD Runtime (outer account container; Application as inner containers).
@@ -256,6 +260,26 @@ class Dind implements DeployableDindProject, Runtime
     public function accountDaemon(): AccountDaemon
     {
         return $this->accountDaemon ??= new AccountDaemon($this);
+    }
+
+    public function workerRoutes(): WorkerRoutes
+    {
+        return new WorkerRoutes;
+    }
+
+    public function workerProcesses(): WorkerProcesses
+    {
+        return new WorkerProcesses($this);
+    }
+
+    public function workerSettle(): WorkerSettle
+    {
+        return new WorkerSettle($this->workerProcesses());
+    }
+
+    public function workerHealth(): WorkerHealth
+    {
+        return new WorkerHealth($this->workerProcesses());
     }
 
     public function appHealth(): AppHealth

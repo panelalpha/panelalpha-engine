@@ -19,6 +19,7 @@ use App\Lib\Deploy\Source\GitRepoInput;
 use App\Lib\Deploy\Source\GitUrl;
 use App\Lib\Deploy\Source\RepositoryAddress;
 use App\Lib\Deploy\Source\RepoUrl;
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\AllocatedDomain;
 use App\Lib\Domains\DomainAllocationException;
 use App\Lib\Domains\DomainAllocator;
@@ -284,11 +285,13 @@ class ProjectCreator
         $user = self::newUser($params, $allocated, $sentEnvVars, $followUp);
         self::assertNameStillFree($user, $params['domain']);
 
-        $domain = self::saveNewProject($user, self::mainDomainFor($params), $nameField);
+        $domain = self::saveNewProject($user, self::isWorker($params) ? null : self::mainDomainFor($params), $nameField);
         $followUp?->claimFor($user);
 
         self::assignDedicatedIps($user, $params);
-        self::recordOnlineTunnel($user, $domain, $allocated);
+        if ($domain !== null) {
+            self::recordOnlineTunnel($user, $domain, $allocated);
+        }
 
         return $user;
     }
@@ -509,11 +512,22 @@ class ProjectCreator
             return app(DomainAllocator::class)->allocate(
                 $params['username'],
                 $params['domain'] ?? null,
-                $params['tunnel'] ?? null,
+                self::isWorker($params) ? DomainPlan::TUNNEL_NONE : ($params['tunnel'] ?? null),
             );
         } catch (DomainAllocationException $e) {
             throw ProblemException::one('domain', $e->reason, $e->getMessage());
         }
+    }
+
+    /**
+     * A worker gets no domain: the name is only reserved for the project, on this engine and never bought online, so it
+     * can become a web project under it later.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    private static function isWorker(array $params): bool
+    {
+        return ($params['workload'] ?? null) === Workload::WORKER;
     }
 
     /**
@@ -550,6 +564,12 @@ class ProjectCreator
                 + array_filter(['source' => $followUp?->sourceDetails()]),
         ]);
         $user->setEnvVars($envVars, $sentEnvVars);
+        if (Workload::isValid($params['workload'] ?? null)) {
+            $user->setWorkload($params['workload']);
+        }
+        if (self::isWorker($params)) {
+            $user->setDetails([Workload::DETAIL_DOMAIN_WITHDRAWN => true]);
+        }
 
         if (! empty($params['password']) && is_string($params['password'])) {
             self::enableSitePassword($user, $params['password']);
@@ -599,25 +619,26 @@ class ProjectCreator
      */
     private static function mainDomainFor(array $params): \Closure
     {
-        $redirectEnabled = false;
-        $redirectUrl = null;
-        if (! empty($params['domain_redirect_url'])) {
-            $redirectEnabled = true;
-            $redirectUrl = $params['domain_redirect_url'];
-        }
+        $redirectUrl = empty($params['domain_redirect_url']) ? null : $params['domain_redirect_url'];
 
-        $aliasAvailable = DomainPlan::wwwAliasWouldAnswer($params['domain'])
-            && ! Domain::domainOrAliasExists('www.'.$params['domain']);
+        return fn (User $user): Domain => self::mainDomainRow($user, $params['domain'], $redirectUrl);
+    }
 
-        return fn (User $user): Domain => Domain::make([
+    /** A project's main domain row, not yet saved: with `www.` when that name would reach the project too. */
+    public static function mainDomainRow(User $user, string $name, ?string $redirectUrl = null): Domain
+    {
+        $aliasAvailable = DomainPlan::wwwAliasWouldAnswer($name)
+            && ! Domain::domainOrAliasExists('www.'.$name);
+
+        return Domain::make([
             'user_id' => $user->id,
-            'domain' => $params['domain'],
+            'domain' => $name,
             'type' => 'main',
             'details' => [
-                'document_root' => "/{$params['domain']}/public_html",
-                'redirect_enabled' => $redirectEnabled,
+                'document_root' => "/{$name}/public_html",
+                'redirect_enabled' => $redirectUrl !== null,
                 'redirect_url' => $redirectUrl,
-                'aliases' => $aliasAvailable ? ['www.'.$params['domain']] : [],
+                'aliases' => $aliasAvailable ? ['www.'.$name] : [],
             ],
         ]);
     }
@@ -649,18 +670,19 @@ class ProjectCreator
 
     /**
      * Two creates of one name can both pass provision()'s checks: the unique index picks the winner, and the loser gets a
-     * duplicate's 422, not a 500. One transaction, so the loser leaves no user row without its main domain.
+     * duplicate's 422, not a 500. One transaction, so the loser leaves no user row without its main domain. A worker
+     * has none.
      *
-     * @param  \Closure(User): Domain  $mainDomain
+     * @param  ?\Closure(User): Domain  $mainDomain
      * @param  string  $nameField  the field the caller sent the name as
      */
-    private static function saveNewProject(User $user, \Closure $mainDomain, string $nameField = 'username'): Domain
+    private static function saveNewProject(User $user, ?\Closure $mainDomain, string $nameField = 'username'): ?Domain
     {
         try {
-            return DB::transaction(function () use ($user, $mainDomain): Domain {
+            return DB::transaction(function () use ($user, $mainDomain): ?Domain {
                 $user->save();
-                $domain = $mainDomain($user);
-                $domain->save();
+                $domain = $mainDomain === null ? null : $mainDomain($user);
+                $domain?->save();
 
                 return $domain;
             });

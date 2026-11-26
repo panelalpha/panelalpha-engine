@@ -20,6 +20,8 @@ use App\System\Project\Dind\Networking;
 use App\System\Project\Dind\ProjectEnvironment;
 use App\System\Project\Dind\RegistryLogin;
 use App\System\Project\Dind\ShellOperations;
+use App\System\Project\Dind\WorkerSettle;
+use App\Lib\Deploy\Workload\Workload;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Process\Process;
 use Tests\Support\ComposePsFixture;
@@ -33,6 +35,8 @@ use Tests\TestCase;
 class AppLauncherStartTest extends TestCase
 {
     private const APP = '{"Name":"project-app-1","Service":"app","State":"running","ExitCode":0}';
+
+    private const WORKER = [Workload::DETAIL => Workload::WORKER, Workload::DETAIL_SERVICES => ['app']];
 
     private string $username = '';
 
@@ -81,6 +85,11 @@ class AppLauncherStartTest extends TestCase
     private array $calls = [];
 
     private string $portsFile = '';
+
+    /** @var list<array{services: list<string>, failure: ?string}> each settle window asked for, and what it returned */
+    private array $settled = [];
+
+    private ?string $settleFailure = null;
 
     protected function setUp(): void
     {
@@ -339,6 +348,57 @@ class AppLauncherStartTest extends TestCase
         $this->assertSame(['up -d --remove-orphans --build'], $this->ran);
     }
 
+    public function test_a_worker_that_stays_running_succeeds_with_no_http_check_and_no_route(): void
+    {
+        $this->deploying();
+        $this->ps = [self::APP];
+
+        $result = $this->launcher(self::WORKER)->start();
+
+        $this->assertSame(0, $result['exit_code']);
+        $this->assertSame([['services' => ['app'], 'failure' => null]], $this->settled);
+        $this->assertSame(0, $this->reported, 'a worker is not asked over HTTP');
+        $this->assertSame([], $this->routedTo);
+    }
+
+    public function test_a_worker_that_does_not_stay_running_fails_with_what_docker_reports_and_what_it_printed(): void
+    {
+        $this->deploying();
+        $this->ps = [self::APP];
+        $this->settleFailure = "The worker did not stay running: Docker reports app (exited with code 3, restarted 0 times).\nWhat it printed last:\nError: TOKEN is not set";
+
+        $result = $this->launcher(self::WORKER)->start();
+
+        $this->assertSame(1, $result['exit_code']);
+        $this->assertSame($this->settleFailure, $result['stderr']);
+        $this->assertArrayNotHasKey(ZeroDowntimeRedeploy::PREVIOUS_KEPT, $result, 'nothing to start again on a first deploy');
+        $this->assertSame(0, $this->reported);
+    }
+
+    public function test_a_web_projects_marked_worker_gets_the_settle_window_before_the_http_check(): void
+    {
+        $this->deploying();
+        $this->ps = [self::APP];
+        $this->reports = [['healthy' => true, 'serving' => 'ok', 'ports' => [3000]]];
+
+        $result = $this->launcher([Workload::DETAIL => Workload::WEB, Workload::DETAIL_SERVICES => ['queue']])->start();
+
+        $this->assertSame(0, $result['exit_code']);
+        $this->assertSame(['queue'], $this->settled[0]['services']);
+        $this->assertSame(1, $this->reported);
+    }
+
+    public function test_a_web_project_is_given_no_settle_window(): void
+    {
+        $this->deploying();
+        $this->ps = [self::APP];
+        $this->reports = [['healthy' => true, 'serving' => 'ok', 'ports' => [3000]]];
+
+        $this->launcher()->start();
+
+        $this->assertSame([], $this->settled);
+    }
+
     private function deploying(): void
     {
         $this->logger = DeployLogger::start($this->username);
@@ -529,6 +589,14 @@ class AppLauncherStartTest extends TestCase
         $project->method('appCertificate')->willReturnCallback(static fn (): AppCertificate => new AppCertificate($project));
         $project->method('networking')->willReturn($networking);
         $project->method('environment')->willReturn($environment);
+        $settled = &$this->settled;
+        $settle = $this->createStub(WorkerSettle::class);
+        $settle->method('failure')->willReturnCallback(function (array $services) use (&$settled): ?string {
+            $settled[] = ['services' => $services, 'failure' => $this->settleFailure];
+
+            return $this->settleFailure;
+        });
+        $project->method('workerSettle')->willReturn($settle);
 
         return new AppLauncher($project);
     }

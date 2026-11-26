@@ -4,6 +4,7 @@ namespace App\System\Project\Dind\Generation;
 
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Sidecar\SidecarPasswords;
+use App\Lib\Deploy\Workload\Workload;
 use App\System\Project\Dind\AppHealth;
 use App\System\Project\Dind\AppManager;
 use App\System\Project\Dind as DindProject;
@@ -25,6 +26,7 @@ final class RoutingSnapshot
         'deploy_source', 'deploy_strategy', 'deploy_label', 'deploy_port', 'deploy_runtime',
         'deploy_platform', 'deploy_checks_dir', 'deploy_image', AppHealth::DETAIL_START_PERIOD,
         'deploy_admin_sso', AppManager::DETAIL_APP_CONFIG_FITS, SidecarPasswords::DETAILS_KEY,
+        Workload::DETAIL, Workload::DETAIL_SERVICES,
     ];
 
     public function __construct(private readonly DindProject $project) {}

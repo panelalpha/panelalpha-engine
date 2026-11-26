@@ -24,6 +24,8 @@ use App\Lib\Deploy\Env\ComposeEnvFiles;
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
 use App\Lib\Deploy\Port\ComposePortScan;
 use App\Lib\Deploy\Port\UnpublishedAppPort;
+use App\Lib\Deploy\Workload\WorkerCompose;
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Project\PublicRouting\ProjectPublicRouting;
 use App\System;
 use App\System\Filesystem;
@@ -390,11 +392,28 @@ class UserComposeStrategy
         $services = $parsed['services'];
         $parsed = $this->withoutHostIngress($parsed, $logger);
         $this->writeClientOverride($projectDir, $chown, $logger, $replaced, $env, $this->droppedServices($services, $parsed));
-        $parsed = $this->withPublishedPorts($parsed, $composePath, $projectDir, $logger);
+        $parsed = $this->withWorkers($parsed, $logger);
+        $parsed = Workload::isWorker($this->dind->userModel()) ? $parsed : $this->withPublishedPorts($parsed, $composePath, $projectDir, $logger);
         $this->reportServiceAdjustments($parsed, $logger);
         $parsed = $this->withNamedVolumesForUnsetSources($parsed, $env, $logger);
 
         return $this->fillPlaceholders($this->hardened($parsed, $env, $logger), $logger);
+    }
+
+    /**
+     * Before port detection reads the file, so a worker's port is never taken for the app's: none of its ports is published.
+     *
+     * @param  array<string, mixed>  $parsed
+     * @return array<string, mixed>
+     */
+    private function withWorkers(array $parsed, ?DeployLogger $logger): array
+    {
+        $workers = array_values(array_intersect(Workload::workerServices($this->dind->userModel()), array_map('strval', array_keys($parsed['services']))));
+        if ($workers !== []) {
+            $logger?->info('Worker services, with no port published and restarted whenever they exit: '.implode(', ', $workers));
+        }
+
+        return WorkerCompose::apply($parsed, $workers);
     }
 
     /**

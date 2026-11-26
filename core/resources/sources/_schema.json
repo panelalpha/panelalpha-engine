@@ -631,6 +631,43 @@
         }
       ]
     },
+    "workload": {
+      "description": "What the project runs as. `web`, the default, serves HTTP on its domain. `worker` is a long-running process with no port: no domain, no route, no certificate and no HTTP health check; its deploy succeeds once the process stays running for a settle window, and a process that exits, code 0 included, is restarted and reported. A one-shot job is not a worker: schedule it with cron, or run it as an `install`/`upgrade` command. The project's own `workload` setting, when set, wins over this key.",
+      "anyOf": [
+        {
+          "enum": [
+            "web",
+            "worker"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "services": {
+      "description": "Per compose service, what it runs as: `workload: worker` keeps a service of a web project off the route and the HTTP probes, publishes none of its ports, restarts it when it exits and judges it by whether its process stays up. A compose project whose every long-running service is a worker is a worker project.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "workload": {
+                "enum": [
+                  "web",
+                  "worker"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "domain": {
       "description": "The name the application answers on. `generated`, the default, is the project's own domain; `host` asks for the server's own name, the `cert_domain` setting, served with the engine's own certificate. The file only asks: the project gets the name once an administrator allows it (`pae system:public-routing:allow <project> --host-domain`).",
       "anyOf": [

@@ -2,6 +2,7 @@
 
 namespace App\System\Project\Dind\Generation;
 
+use App\Lib\Deploy\Workload\Workload;
 use App\System\Project\Dind\AppHealth;
 use App\System\Project\Dind as DindProject;
 
@@ -27,7 +28,7 @@ final class PreviousVersion
 
     /**
      * Null once it answers on its port again, else why not. A port never recorded is not probed,
-     * and so never reported as answering.
+     * and so never reported as answering. A worker answers nothing: it must stay running instead.
      */
     public function start(): ?string
     {
@@ -43,6 +44,10 @@ final class PreviousVersion
         $failure = $this->composeUp($binds);
         if ($failure !== null) {
             return $failure;
+        }
+        $user = $this->project->userModel();
+        if (Workload::isWorker($user)) {
+            return $this->project->workerSettle()->failure(Workload::workerServices($user), $this->project->shell()->logger());
         }
         if ($port === null) {
             return 'its port was not recorded, so it was not checked';

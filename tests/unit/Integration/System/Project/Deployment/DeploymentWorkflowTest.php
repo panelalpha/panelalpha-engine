@@ -5,6 +5,7 @@ namespace Tests\Integration\System\Project\Deployment;
 use App\Exceptions\DeployCancelledException;
 use App\Exceptions\ProblemException;
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\PublicUrl;
 use App\Lib\Findings\Finding;
 use App\Models\Domain as DomainModel;
@@ -271,6 +272,25 @@ class DeploymentWorkflowTest extends TestCase
 
             $this->assertSame('partial', $model->getDetails()['deployment_status'] ?? null, $path);
             $this->assertSame(Finding::storable($mechanics->publicUrl), $model->getDetails()['deployment_warnings'], $path);
+        }
+    }
+
+    /** A worker has no domain: nothing is published for it, and no public name can make its deploy partial. */
+    public function test_a_worker_publishes_no_domain_and_no_public_name_warns(): void
+    {
+        foreach (['run', 'rebuildFromCheckout'] as $path) {
+            $model = $this->dindModel(['deploy_strategy' => 'node', Workload::DETAIL => Workload::WORKER]);
+            $domain = new DomainModel();
+            $domain->domain = 'alice.example.test';
+            $mechanics = new RecordingDeployMechanics($model, $domain);
+            $mechanics->hasGit = true;
+            $mechanics->publicUrl = [new Finding(PublicUrl::UNRESOLVABLE, 'The application is deployed but not reachable from the internet.')];
+
+            $workflow = new DeploymentWorkflow(new StubDindProject($model), $mechanics);
+            $path === 'run' ? $workflow->run() : $workflow->rebuildFromCheckout($this->silentDeployLogger());
+
+            $this->assertFalse($mechanics->publishedDomain, $path);
+            $this->assertSame('success', $model->getDetails()['deployment_status'] ?? null, $path);
         }
     }
 

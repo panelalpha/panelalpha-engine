@@ -8,6 +8,7 @@ use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\FailureOutput;
 use App\Lib\Deploy\Plan\DeployOutcome;
 use App\Lib\Deploy\Platform\Strategies;
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Project\PublicRouting\ProjectPublicRouting;
 use App\Models\ProxyRule;
 use App\Models\User;
@@ -123,7 +124,10 @@ final class ZeroDowntimeRedeploy
 
         $user = $project->userModel();
         $routed = $user->getAppPort();
-        if ($routed === null || self::canonicalId($project, null) === null) {
+        if ($routed === null) {
+            return self::workerInPlace($project, $user, $logger);
+        }
+        if (self::canonicalId($project, null) === null) {
             return null;
         }
 
@@ -152,6 +156,16 @@ final class ZeroDowntimeRedeploy
         $swap->choice = $kept === null && $choice !== null && $choice['primary'] === $routed ? $choice : null;
 
         return $swap;
+    }
+
+    /** A running worker takes no traffic to hand over: replaced in place, its previous version kept to start again. */
+    private static function workerInPlace(DindProject $project, User $user, DeployLogger $logger): null
+    {
+        if (! Workload::isWorker($user) || self::canonicalId($project, null) === null) {
+            return null;
+        }
+
+        return self::notBeside($logger, 'a worker takes no traffic to hand over, so the new version replaces it, and the previous one starts again if the new one does not stay running');
     }
 
     private static function notBeside(DeployLogger $logger, string $reason): null

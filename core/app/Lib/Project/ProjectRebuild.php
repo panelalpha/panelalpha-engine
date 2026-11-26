@@ -22,6 +22,7 @@ use App\Lib\Deploy\Platform\DeployPlan;
 use App\Lib\Deploy\Platform\PlatformStage;
 use App\Lib\Deploy\Source\GitUrl;
 use App\Lib\Deploy\Source\UploadedArchive;
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\PublicUrl;
 use App\Lib\Findings\Finding;
 use App\Lib\Git\GitActions;
@@ -536,7 +537,7 @@ class ProjectRebuild
     {
         return array_merge(
             AppHealth::servingWarnings($user->getDetails()),
-            PublicUrl::warnings((string) $user->domain, $user->getDetails()),
+            Workload::isWorker($user) ? [] : PublicUrl::warnings((string) $user->domain, $user->getDetails()),
         );
     }
 

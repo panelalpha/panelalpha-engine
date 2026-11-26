@@ -7,6 +7,7 @@ use App\Lib\Deploy\Platform\ManifestException;
 use App\Lib\Deploy\Platform\PlatformCommand;
 use App\Lib\Deploy\Platform\PlatformManifest;
 use App\Lib\Deploy\Platform\PlatformStage;
+use App\Lib\Deploy\Workload\AppWorkload;
 use App\Lib\Project\PublicRouting\PublicRouting;
 use App\Lib\Project\PublicRouting\PublicRoutingReader;
 use Symfony\Component\Yaml\Exception\ParseException;
@@ -52,6 +53,7 @@ final class AppConfig
         '$schema', 'description', 'extends', 'env',
         'precheck', 'prepare', 'entrypoint', 'commands', 'files', 'app', 'compose', 'git', 'health',
         ...PublicRoutingReader::KEYS,
+        ...AppWorkload::KEYS,
     ];
 
     /** Ceiling for `health: {start_period}`, in seconds. */
@@ -88,6 +90,7 @@ final class AppConfig
         private readonly ?int $startPeriod = null,
         private readonly ?array $gitSubmodules = null,
         private readonly ?PublicRouting $publicRouting = null,
+        private readonly ?AppWorkload $workload = null,
     ) {}
 
     /**
@@ -148,6 +151,7 @@ final class AppConfig
             $config?->startPeriod(),
             $config?->gitSubmodules(),
             $config?->publicRouting,
+            $config?->workload,
         );
     }
 
@@ -221,6 +225,7 @@ final class AppConfig
             self::readStartPeriod($raw, $subject),
             self::readGitSubmodules($raw, $subject),
             PublicRoutingReader::read($raw, $subject),
+            AppWorkload::read($raw, $subject),
         );
     }
 
@@ -263,6 +268,7 @@ final class AppConfig
             $config?->startPeriod(),
             $config?->gitSubmodules(),
             $config?->publicRouting,
+            $config?->workload,
         );
 
         return $appConfig->isEmpty() ? null : $appConfig;
@@ -306,7 +312,8 @@ final class AppConfig
             && $this->portScheme === null
             && $this->startPeriod === null
             && $this->gitSubmodules === null
-            && $this->publicRouting === null;
+            && $this->publicRouting === null
+            && $this->workload === null;
     }
 
     /**
@@ -496,6 +503,12 @@ final class AppConfig
     }
 
     /** `domain:` and `public_ports:`: what the application asks to be reached on besides its domain's :80/:443. */
+    /** What the file says the project, or single compose services of it, run as; null when it says nothing. */
+    public function workload(): ?AppWorkload
+    {
+        return $this->workload;
+    }
+
     public function publicRouting(): PublicRouting
     {
         return $this->publicRouting ?? PublicRouting::none();

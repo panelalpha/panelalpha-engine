@@ -107,4 +107,11 @@ return [
      * this much is free or only images in use are left. `off` stops that half.
      */
     'disk_pressure_free' => env('DEPLOY_DISK_PRESSURE_FREE', '15%'),
+
+    /*
+     * Seconds a worker project's process must stay running, with no restart,
+     * before its deploy succeeds. A worker answers nothing on HTTP, so this
+     * settle window is its only health gate.
+     */
+    'worker_settle_seconds' => (int) env('DEPLOY_WORKER_SETTLE_SECONDS', 30),
 ];

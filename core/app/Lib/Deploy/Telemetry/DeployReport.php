@@ -10,6 +10,7 @@ use App\Lib\Deploy\Plan\PlanCorrection;
 use App\Lib\Deploy\Plan\PlanSettlement;
 use App\Lib\Deploy\Platform\Metadata\AppPackage;
 use App\Lib\Deploy\Platform\PlatformStage;
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Limits\ResourceLimit;
 use App\System\Project\Deployment\RecipeFallback;
 use App\System\Project\Dind\AppHealth;
@@ -209,6 +210,7 @@ class DeployReport
             'label' => self::stringOrNull($details['deploy_label'] ?? null),
             'runtime' => $runtime,
             'port_hint' => self::intOrNull($details['deploy_port'] ?? null),
+            'workload' => self::stringOrNull($details[Workload::DETAIL] ?? null),
             'manifests' => self::manifests($input['manifests'] ?? []),
             'candidates' => self::candidates($input['candidates'] ?? []),
         ];

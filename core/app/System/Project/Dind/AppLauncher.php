@@ -22,8 +22,10 @@ use App\Lib\Deploy\Platform\Runtime\StandaloneNodeServe;
 use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Deploy\Port\ComposePortScan;
 use App\Lib\Deploy\Telemetry\Telemetry;
+use App\Lib\Deploy\Workload\Workload;
 use App\System\Project\Dind as DindProject;
 use App\System\Project\Dind\Generation\CheckoutAside;
+use App\System\Project\Dind\Generation\PreviousVersion;
 use App\System\Project\Dind\Generation\RoutingSnapshot;
 use App\System\Project\Dind\Generation\ZeroDowntimeRedeploy;
 use Symfony\Component\Process\Process;
@@ -222,9 +224,78 @@ final class AppLauncher
                 'exit_code' => 1,
             ];
         }
+        if (Workload::isWorker($this->project->userModel())) {
+            return $this->settledWorker($process);
+        }
+        $this->settleMarkedWorkers();
         $this->recordServingVerdict();
 
         return self::result($process);
+    }
+
+    /**
+     * A worker answers nothing: it succeeds once it stays running through the settle window. One that does not, on a
+     * redeploy, hands back to the previous version started again, held to the same rule.
+     *
+     * @return array{stdout: string, stderr: string, exit_code: ?int}
+     */
+    private function settledWorker(Process $process): array
+    {
+        $workers = Workload::workerServices($this->project->userModel());
+        $failure = $this->project->workerSettle()->failure($workers, $this->project->shell()->logger());
+        $this->project->appHealth()->observe();
+        if ($failure === null) {
+            RoutingSnapshot::markGated($this->project->username());
+
+            return self::result($process);
+        }
+
+        return $this->previousWorkerAgain($failure) ?? [
+            'stdout' => $process->getOutput(),
+            'stderr' => $failure,
+            'exit_code' => 1,
+        ];
+    }
+
+    /**
+     * The previous version, started again when the new one of a running worker did not stay up; null when there was
+     * none to start, or it did not stay up either.
+     *
+     * @return ?array{stdout: string, stderr: string, exit_code: int, previous_kept: true, serving: string}
+     */
+    private function previousWorkerAgain(string $failure): ?array
+    {
+        $previous = new PreviousVersion($this->project);
+        if (! $previous->restorable()) {
+            return null;
+        }
+        $logger = $this->project->shell()->logger();
+        $logger?->warn('Starting the previous version of the worker again');
+        $again = $previous->start();
+        if ($again !== null) {
+            $logger?->warn("The previous version did not stay running either: {$again}");
+
+            return null;
+        }
+        (new RoutingSnapshot($this->project))->routeBack();
+        $this->project->appHealth()->observe();
+
+        return [
+            'stdout' => '',
+            'stderr' => $failure."\nThe previous version was started again and stays running.",
+            'exit_code' => 1,
+            ZeroDowntimeRedeploy::PREVIOUS_KEPT => true,
+            ZeroDowntimeRedeploy::SERVING => 'The previous version of the worker was started again and stays running',
+        ];
+    }
+
+    /** A web project's worker services are given the settle window too, so the health check after it judges them up. */
+    private function settleMarkedWorkers(): void
+    {
+        $workers = Workload::workerServices($this->project->userModel());
+        if ($workers !== []) {
+            $this->project->workerSettle()->failure($workers, $this->project->shell()->logger());
+        }
     }
 
     /** @return array{stdout: string, stderr: string, exit_code: ?int} */

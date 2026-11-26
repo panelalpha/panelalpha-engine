@@ -10,6 +10,8 @@ use App\Lib\Deploy\Compose\GeneratedCompose;
 use App\Lib\Deploy\Detect\PlaceholderPage;
 use App\Lib\Deploy\Platform\Dockerfile\NginxConfig;
 use App\Lib\Deploy\Platform\Probes\ProcfileWebProbe;
+use App\Lib\Deploy\Workload\WorkerCompose;
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Project\ApiAccess;
 use App\Lib\Project\PublicRouting\ProjectPublicRouting;
 use App\System\Project\Dind as DindProject;
@@ -42,6 +44,7 @@ class ComposeWriter
             $this->project->shell()->logger()?->info('Running the Procfile processes too: '.implode(', ', array_keys($processes)));
         }
         $yaml = $this->withDeclaredPorts($yaml);
+        $yaml = $this->withWorkers($yaml);
         $procFiles = LxcfsProc::inAccount($this->project);
         $parsed = $procFiles === [] ? null : ComposeYaml::parse($yaml);
         if ($parsed !== null) {
@@ -60,6 +63,18 @@ class ComposeWriter
         $published = ProjectPublicRouting::publishDeclaredPorts($this->project->userModel(), $parsed, $this->project->shell()->logger());
 
         return $published === $parsed ? $yaml : ComposeYaml::dump($published, $yaml, 6, 2);
+    }
+
+    /** A worker's app service publishes no port and comes back when it exits. */
+    private function withWorkers(string $yaml): string
+    {
+        $workers = Workload::workerServices($this->project->userModel());
+        $parsed = $workers === [] ? null : ComposeYaml::parse($yaml);
+        if ($parsed === null) {
+            return $yaml;
+        }
+
+        return ComposeYaml::dump(WorkerCompose::apply($parsed, $workers), $yaml, 6, 2);
     }
 
     /**

@@ -11,6 +11,7 @@ use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\DeployStartLine;
 use App\Lib\Deploy\DeployLog\FailureOutput;
 use App\Lib\Deploy\Detect\DeployRefusal;
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\PublicUrl;
 use App\Lib\Findings\Finding;
 use App\Models\Domain as DomainModel;
@@ -71,7 +72,7 @@ final class DeploymentWorkflow
     {
         $mechanics = $this->resolveMechanics();
         $user = $mechanics->user();
-        $domain = $mechanics->requireMainDomain();
+        $domain = self::servedDomain($mechanics);
 
         if (! $this->prepareForRun($mechanics, $user, $domain, $deployLogger, $beforeRetention)) {
             return;
@@ -92,15 +93,38 @@ final class DeploymentWorkflow
         $this->finishServing($mechanics, $domain, $deployLogger);
     }
 
-    /** False when the account waits for its files. */
-    private function prepareForRun(DeployMechanics $mechanics, ModelsUser $user, DomainModel $domain, ?DeployLogger $deployLogger, ?callable $beforeRetention): bool
+    /** The main domain the deploy publishes and reports on; a worker has none. */
+    private static function servedDomain(DeployMechanics $mechanics): ?DomainModel
+    {
+        return Workload::isWorker($mechanics->user()) ? null : $mechanics->requireMainDomain();
+    }
+
+    /** Once the source is prepared, which decides what the project runs as: a worker gave its domain up, a web project got one. */
+    private static function servedAfterPrepare(DeployMechanics $mechanics, ?DomainModel $domain): ?DomainModel
+    {
+        if (Workload::isWorker($mechanics->user())) {
+            return null;
+        }
+
+        return $domain ?? $mechanics->requireMainDomain();
+    }
+
+    private static function publish(DeployMechanics $mechanics, ?DomainModel $domain): void
+    {
+        if ($domain !== null) {
+            $mechanics->publishDomain($domain);
+        }
+    }
+
+    /** False when the account waits for its files. $domain is what the deploy serves once the source is prepared. */
+    private function prepareForRun(DeployMechanics $mechanics, ModelsUser $user, ?DomainModel &$domain, ?DeployLogger $deployLogger, ?callable $beforeRetention): bool
     {
         try {
             $deployLogger?->stage(DeployLogger::STAGE_PREPARING);
             $mechanics->prepareHostingEnvironment();
 
             if ($mechanics->isDindWithoutGit()) {
-                $mechanics->publishDomain($domain);
+                self::publish($mechanics, $domain);
                 $deployLogger?->throwIfCancelled();
                 $deployLogger?->waitForFiles();
 
@@ -110,7 +134,8 @@ final class DeploymentWorkflow
             $deployLogger?->stage(DeployLogger::STAGE_CLONING);
             $mechanics->ingestApplicationSource();
             $deployLogger?->stage(DeployLogger::STAGE_RUNNING);
-            $mechanics->publishDomain($domain);
+            $domain = self::servedAfterPrepare($mechanics, $domain);
+            self::publish($mechanics, $domain);
         } catch (DeployCancelledException $e) {
             $stage = $deployLogger?->currentStage();
             $deployLogger?->finish(DeployLogger::STATUS_CANCELLED, $e->getMessage());
@@ -198,10 +223,10 @@ final class DeploymentWorkflow
         throw ProblemException::deploy($failure->code, $summary, $stage);
     }
 
-    private function finishServing(DeployMechanics $mechanics, DomainModel $domain, ?DeployLogger $deployLogger): void
+    private function finishServing(DeployMechanics $mechanics, ?DomainModel $domain, ?DeployLogger $deployLogger): void
     {
         $serving = $mechanics->servingWarnings();
-        $warnings = [...$serving, ...$mechanics->publicUrlWarnings($domain)];
+        $warnings = [...$serving, ...($domain === null ? [] : $mechanics->publicUrlWarnings($domain))];
         self::logDomainNotices($deployLogger, $mechanics->user());
 
         if ($warnings === []) {
@@ -312,7 +337,7 @@ final class DeploymentWorkflow
         $deployLogger?->stage(DeployLogger::STAGE_RUNNING);
         $mechanics->reprepareApplicationFromCheckout();
 
-        $domain = $mechanics->requireMainDomain();
+        $domain = self::servedDomain($mechanics);
         $result = $mechanics->startApplication();
         $deployLogger?->throwIfCancelled();
         if ($result['exit_code'] !== 0) {
@@ -557,7 +582,7 @@ final class DeploymentWorkflow
         $user = $mechanics->user();
         $warnings = [
             ...$mechanics->servingWarnings(),
-            ...PublicUrl::warnings((string) $user->domain, $user->getDetails()),
+            ...(Workload::isWorker($user) ? [] : PublicUrl::warnings((string) $user->domain, $user->getDetails())),
         ];
         self::logDomainNotices($logger, $user);
 
@@ -569,6 +594,9 @@ final class DeploymentWorkflow
     /** A fallback domain that still works: said in the log, not a warning. */
     private static function logDomainNotices(?DeployLogger $logger, $user): void
     {
+        if (Workload::isWorker($user)) {
+            return;
+        }
         foreach (PublicUrl::notices((string) $user->domain, $user->getDetails()) as $notice) {
             $logger?->warn($notice);
         }

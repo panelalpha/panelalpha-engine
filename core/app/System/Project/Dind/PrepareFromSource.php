@@ -4,6 +4,7 @@ namespace App\System\Project\Dind;
 
 use App\Exceptions\DeployCancelledException;
 use App\Lib\Deploy\Compose\ComposeFileInspector;
+use App\Lib\Deploy\Compose\ComposeYaml;
 use App\Lib\Deploy\Credentials\CredentialSpec;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Detect\DeployabilityCheck;
@@ -26,6 +27,8 @@ use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Deploy\Source\GitUrl;
 use App\Lib\Deploy\Telemetry\DetectionSignal;
 use App\Lib\Deploy\Telemetry\Telemetry;
+use App\Lib\Deploy\Workload\Workload;
+use App\Lib\Deploy\Workload\WorkloadDecision;
 use App\Lib\Project\PublicRouting\ProjectPublicRouting;
 use App\Lib\Project\PublicRouting\PublicRouting;
 use App\Models\User as ModelsUser;
@@ -67,7 +70,7 @@ class PrepareFromSource
         $logger?->stage(DeployLogger::STAGE_RUNNING);
 
         $appConfig = $this->dind->appConfig($gitRepo);
-        app(ProjectPublicRouting::class)->prepare($user, $appConfig?->publicRouting() ?? PublicRouting::none(), $logger);
+        app(ProjectPublicRouting::class)->prepare($user, $this->publicRoutingOf($user, $appConfig), $logger);
         $this->dind->appCredentials()->deliver($appConfig?->credentials(), final: false);
         $this->dind->strategy()->bootstrap($appConfig, $projectDir, $chown);
 
@@ -76,7 +79,9 @@ class PrepareFromSource
         $decision = $this->detectDecision($projectDir, $gitRepo, $logger);
         $this->assertDeployable($decision, $projectDir, $gitRepo, $logger);
         $stackConfig = AppConfigStack::for($decision, $appConfig);
-        $this->freezeSnapshot($decision, $stackConfig, $stackConfig === $appConfig, $projectDir, $gitRepo);
+        $workload = $this->workloadOf($user, $decision, $appConfig);
+        $this->freezeSnapshot($decision, $stackConfig, $stackConfig === $appConfig, $projectDir, $gitRepo, $workload);
+        $this->logWorkload($workload, $logger);
         $this->logDecision($decision, $logger);
         DeployOutcome::of($logger)?->prepared(ServeOverride::withSettingsOf($user, $decision), $projectDir, $gitRepo);
         $this->explainNpmOverBunLockfile($projectDir, $logger);
@@ -192,7 +197,7 @@ class PrepareFromSource
      * @param  array<string, mixed>  $decision
      * @param  ?AppConfig  $stackConfig  the app config when it is written for this stack
      */
-    private function freezeSnapshot(array $decision, ?AppConfig $stackConfig, bool $appConfigFits, string $projectDir, ?string $gitRepo): void
+    private function freezeSnapshot(array $decision, ?AppConfig $stackConfig, bool $appConfigFits, string $projectDir, ?string $gitRepo, WorkloadDecision $workload): void
     {
         $this->dind->freezeDeploySnapshot([
             'deploy_source' => $gitRepo !== null ? 'git' : 'archive',
@@ -210,7 +215,57 @@ class PrepareFromSource
             'git_commit' => $gitRepo !== null ? $this->readGitCommit($projectDir) : null,
             'deploy_admin_sso' => $stackConfig?->supportsAdminSso() ?? false,
             AppManager::DETAIL_APP_CONFIG_FITS => $appConfigFits,
+            ...$workload->snapshot(),
         ]);
+    }
+
+    /** A worker has no route: what its app config asks of the server's name and ports is not taken. */
+    private function publicRoutingOf(ModelsUser $user, ?AppConfig $appConfig): PublicRouting
+    {
+        $worker = WorkloadDecision::resolve($user->getWorkloadSetting(), $appConfig?->workload(), null)->isWorker();
+
+        return $worker ? PublicRouting::none() : ($appConfig?->publicRouting() ?? PublicRouting::none());
+    }
+
+    /**
+     * What the project runs as, from its setting, its app config and the compose file it runs; read by everything after.
+     *
+     * @param  array<string, mixed>  $decision
+     */
+    private function workloadOf(ModelsUser $user, array $decision, ?AppConfig $appConfig): WorkloadDecision
+    {
+        return WorkloadDecision::resolve($user->getWorkloadSetting(), $appConfig?->workload(), $this->repositoryCompose($decision));
+    }
+
+    private function logWorkload(WorkloadDecision $workload, ?DeployLogger $logger): void
+    {
+        if ($workload->isWorker()) {
+            $logger?->info('Running the project as a worker: no domain, no route and no HTTP health check');
+        } elseif ($workload->services !== []) {
+            $logger?->info('Running as workers, with no route and no HTTP health check: '.implode(', ', $workload->services));
+        }
+        foreach ($workload->unknown as $service) {
+            $logger?->warn("The app config marks {$service} a worker, but the compose file has no such service");
+        }
+    }
+
+    /**
+     * The compose file a compose project runs, as written; null for one the engine writes.
+     *
+     * @param  array<string, mixed>  $decision
+     * @return ?array<string, mixed>
+     */
+    private function repositoryCompose(array $decision): ?array
+    {
+        $path = $decision['compose_path'] ?? null;
+        if (! in_array($decision['strategy'] ?? null, [Strategies::COMPOSE, Strategies::PAEMD], true) || ! is_string($path)) {
+            return null;
+        }
+        try {
+            return ComposeYaml::parse((string) $this->dind->projectTree()->read($path)) ?? [];
+        } catch (\Throwable) {
+            return [];
+        }
     }
 
     /**
@@ -336,9 +391,24 @@ class PrepareFromSource
 
         $user->setAppPortScheme($decision['port_scheme'] ?? $appConfig?->portScheme());
         $this->dind->applyProjectEnvVars(is_string($decision['compose_path'] ?? null) ? $decision['compose_path'] : null);
-        $this->dind->networking()->detectAndCreateProxyRules($user);
-        app(ProjectPublicRouting::class)->routePorts($user, $this->dind->shell()->logger());
+        $this->route($user);
         $this->dind->strategy()->keepEngineFilesOutOfBuildContext($decision, $projectDir, $chown);
+    }
+
+    /** A worker gives up its domain and every rule to it; a web project gets its domain back if a worker had none. */
+    private function route(ModelsUser $user): void
+    {
+        $logger = $this->dind->shell()->logger();
+        if (Workload::isWorker($user)) {
+            $this->dind->workerRoutes()->withdraw($user, $logger);
+
+            return;
+        }
+        if (Workload::domainWithdrawn($user)) {
+            $this->dind->workerRoutes()->restoreDomain($user, $logger);
+        }
+        $this->dind->networking()->detectAndCreateProxyRules($user);
+        app(ProjectPublicRouting::class)->routePorts($user, $logger);
     }
 
     /**

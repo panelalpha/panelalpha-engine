@@ -6,6 +6,7 @@ use App\Exceptions\MissingLinuxUserException;
 use App\Exceptions\NotFoundException;
 use App\Lib\Deploy\Credentials\AppCredentials;
 use App\Lib\Deploy\Platform\PlatformStage;
+use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\CopyDomain;
 use App\Lib\Domains\DomainPlan;
 use App\Lib\Host\ProjectMemory;
@@ -104,6 +105,8 @@ class User extends Authenticatable
         'deploy_start_period',
         'deploy_admin_sso',
         'deploy_app_config_fits',
+        Workload::DETAIL,
+        Workload::DETAIL_SERVICES,
         'git_commit',
         'git_branch',
     ];
@@ -1621,6 +1624,25 @@ class User extends Authenticatable
         $details = $this->getDetails();
 
         return ! empty($details['used_custom_env_vars']);
+    }
+
+    /** What the project is set to run as: `web` unless it was set to `worker`. */
+    public function getWorkload(): string
+    {
+        return $this->getWorkloadSetting() ?? Workload::WEB;
+    }
+
+    /** The project's own workload setting; null leaves it to the app config, and then to web. */
+    public function getWorkloadSetting(): ?string
+    {
+        $workload = $this->getAttribute('workload');
+
+        return Workload::isValid($workload) ? $workload : null;
+    }
+
+    public function setWorkload(string $workload): void
+    {
+        $this->setAttribute('workload', $workload);
     }
 
     public function getAppPort(): ?int
