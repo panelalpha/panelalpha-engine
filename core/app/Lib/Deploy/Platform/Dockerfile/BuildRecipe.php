@@ -29,6 +29,9 @@ final class BuildRecipe
     /** A Node image whose toolchain the build stage copies in, or ''. */
     public readonly string $buildNodeImage;
 
+    /** A build step runs python3, which the toolchain image does not carry: the build stage installs it. */
+    public readonly bool $buildPython;
+
     /** @var array<string, string> */
     public readonly array $env;
 
@@ -56,6 +59,7 @@ final class BuildRecipe
         $this->runtimeImage = self::text($decision, 'runtime_image');
         $this->outputDirectory = self::text($decision, 'output_directory');
         $this->buildNodeImage = self::text($decision, 'build_node_image');
+        $this->buildPython = ($decision['build_python'] ?? false) === true;
         $this->portHint = (int) ($decision['port_hint'] ?? 0);
         $this->env = self::environment($decision);
         $this->packageManager = self::text($decision, 'package_manager')

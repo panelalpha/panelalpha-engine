@@ -137,4 +137,37 @@ class CommandDockerfileTest extends TestCase
 
         $this->assertStringNotContainsString('node', $dockerfile);
     }
+
+    /**
+     * Ranger's antrun step runs python3, which maven:3.9-eclipse-temurin-21 does not carry; the
+     * deploy died on `Cannot run program "python3"`. The layer sits before the source is copied,
+     * so a rebuild of the same project reuses it.
+     */
+    public function test_a_build_that_runs_python3_installs_it_before_the_source_is_copied(): void
+    {
+        $dockerfile = $this->render([
+            'image' => 'maven:3.9-eclipse-temurin-21',
+            'build_command' => 'mvn -B -DskipTests package',
+            'build_python' => true,
+        ]);
+
+        $this->assertStringContainsString('FROM maven:3.9-eclipse-temurin-21', $dockerfile);
+        $this->assertStringContainsString(
+            'RUN apt-get update && apt-get install -y --no-install-recommends python3',
+            $dockerfile
+        );
+        $this->assertLessThan(
+            strpos($dockerfile, 'COPY . .'),
+            strpos($dockerfile, 'python3'),
+            'the interpreter is installed ahead of the source, so the layer is cached'
+        );
+    }
+
+    public function test_a_java_build_not_naming_python3_installs_nothing(): void
+    {
+        $dockerfile = $this->render(['image' => 'maven:3.9-eclipse-temurin-21']);
+
+        $this->assertStringNotContainsString('python3', $dockerfile);
+        $this->assertStringNotContainsString('apt-get', $dockerfile);
+    }
 }

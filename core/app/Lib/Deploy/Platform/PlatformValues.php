@@ -16,6 +16,7 @@ use App\Lib\Deploy\Platform\Probes\VitePressOutputDir;
 use App\Lib\Deploy\Platform\Runtime\DotnetRuntime;
 use App\Lib\Deploy\Platform\Runtime\GoRuntime;
 use App\Lib\Deploy\Platform\Runtime\ImageResolver;
+use App\Lib\Deploy\Platform\Runtime\JavaPythonTooling;
 use App\Lib\Deploy\Platform\Runtime\JavaRuntime;
 use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 use App\Lib\Deploy\Platform\Runtime\Php\AssetPublish;
@@ -103,6 +104,7 @@ final class PlatformValues
         $decision = self::withServePrediction($manifest, $context, $decision);
         $decision['runtime_image'] = self::runtimeImage($manifest, $runtimeContext);
         $decision = self::withDotnetNodeImage($manifest, $runtimeContext, $decision);
+        $decision = self::withJavaPython($manifest, $runtimeContext, $decision);
         $decision['resolved_commands'] = self::resolvedCommands($manifest, $appContext);
 
         if (self::isJsProject($manifest, $runtimeContext)) {
@@ -229,6 +231,28 @@ final class PlatformValues
                 $decision['toolchain'][] = "{$node} in the build stage (an MSBuild target runs a JS tool)";
             }
         }
+
+        return $decision;
+    }
+
+    /**
+     * A Java build whose helper scripts run python3 gets it in the build stage: the Maven and Gradle images carry a
+     * JDK and no interpreter, so the antrun step dies on `Cannot run program "python3"` (Ranger).
+     *
+     * @param  array<string, mixed>  $decision
+     * @return array<string, mixed>
+     */
+    private static function withJavaPython(
+        PlatformManifest $manifest,
+        ProjectContext $runtimeContext,
+        array $decision
+    ): array {
+        if (! isset($manifest->requires['java']) || ! JavaPythonTooling::needed($runtimeContext->projectDir)) {
+            return $decision;
+        }
+
+        $decision['build_python'] = true;
+        $decision['toolchain'][] = 'python3 in the build stage (a Maven or Gradle step runs it)';
 
         return $decision;
     }

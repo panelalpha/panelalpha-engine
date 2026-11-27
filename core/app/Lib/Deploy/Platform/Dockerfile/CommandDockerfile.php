@@ -29,6 +29,7 @@ final class CommandDockerfile implements DockerfileWriter
             'install_command' => $this->installCommand(),
             'build_command' => $this->recipe->buildCommand,
             'port' => $this->port,
+            'python_install' => $this->recipe->buildPython ? PythonInstall::command($this->recipe->image) : null,
             'entrypoint' => EntrypointInstall::lines(),
         ];
 
