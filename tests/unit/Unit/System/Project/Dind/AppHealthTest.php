@@ -3,6 +3,7 @@
 namespace Tests\Unit\System\Project\Dind;
 
 use App\Lib\Findings\Finding;
+use App\System\Privileged;
 use App\System\Project\Dind\AppHealth;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\AppHealthFixtures;
@@ -11,6 +12,8 @@ use Tests\Support\TestNetwork;
 class AppHealthTest extends TestCase
 {
     use AppHealthFixtures;
+
+    private const CLIENT = '/usr/local/lib/panelalpha/pa-root';
 
     public function test_probe_script_probes_every_port_over_loopback(): void
     {
@@ -514,24 +517,22 @@ class AppHealthTest extends TestCase
 
     public function test_the_edge_probe_carries_the_name_without_needing_dns(): void
     {
-        $script = AppHealth::edgeProbeScript('shop.example.com', TestNetwork::public(10), 4);
-
-        // The Host header is the name; the address is the one the vhost binds.
-        // A domain whose DNS is not pointed here yet still gets checked.
-        $this->assertStringContainsString("host='shop.example.com'", $script);
-        $this->assertStringContainsString("addr='" . TestNetwork::public(10) . "'", $script);
-        $this->assertStringContainsString('-H "Host: $host" "http://$addr/"', $script);
-        $this->assertStringContainsString('-m 4', $script);
+        $this->assertSame(
+            [self::CLIENT, '--host', 'host.edgeProbe', '--', 'shop.example.com', TestNetwork::public(10), '4', '', '443'],
+            Privileged::host()->edgeProbe('shop.example.com', TestNetwork::public(10), 4, false)
+        );
     }
 
     public function test_the_edge_probe_asks_https_on_the_domains_port(): void
     {
-        $on443 = AppHealth::edgeProbeScript('shop.example.com', TestNetwork::public(10), 4, true);
-        $on10443 = AppHealth::edgeProbeScript('shop.example.com', TestNetwork::public(10), 4, true, 10443);
-
-        $this->assertStringContainsString('--resolve "$host:443:$addr" "https://$host/"', $on443);
-        $this->assertStringContainsString('--resolve "$host:10443:$addr" "https://$host:10443/"', $on10443);
-        $this->assertStringContainsString('-H "Host: $host" "http://$addr/"', $on10443);
+        $this->assertSame(
+            [self::CLIENT, '--host', 'host.edgeProbe', '--', 'shop.example.com', TestNetwork::public(10), '4', 'https', '443'],
+            Privileged::host()->edgeProbe('shop.example.com', TestNetwork::public(10), 4, true)
+        );
+        $this->assertSame(
+            [self::CLIENT, '--host', 'host.edgeProbe', '--', 'shop.example.com', TestNetwork::public(10), '4', 'https', '10443'],
+            Privileged::host()->edgeProbe('shop.example.com', TestNetwork::public(10), 4, true, 10443)
+        );
     }
 
     /** The vhost of a domain answering https only on 10443 sends plain http there, which is where visitors arrive. */

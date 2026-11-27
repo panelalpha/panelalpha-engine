@@ -23,7 +23,6 @@ use App\Lib\Findings\Finding;
 use App\Lib\Project\PublicRouting\ProjectPublicRouting;
 use App\Lib\Project\PublicRouting\PublicPort;
 use App\Models\User;
-use App\System\Privileged\Scripts\HostReadings;
 use App\System\Project\Dind;
 use Illuminate\Support\Facades\Log;
 
@@ -1007,11 +1006,6 @@ SH;
     public static function compareFingerprints(string $domain, array $edge, array $app, ?callable $secureProbe = null, int $httpsPort = HttpsPorts::DEFAULT): array
     {
         return AppReachability::compareFingerprints($domain, $edge, $app, $secureProbe, $httpsPort);
-    }
-
-    public static function edgeProbeScript(string $domain, string $ip, int $timeout = 5, bool $https = false, int $httpsPort = HttpsPorts::DEFAULT): string
-    {
-        return (new HostReadings)->edgeProbe($domain, $ip, $timeout, $https, $httpsPort);
     }
 
     public static function appProbeScript(string $scheme, int $port, int $timeout = 5, ?string $domain = null, int $httpsPort = HttpsPorts::DEFAULT): string

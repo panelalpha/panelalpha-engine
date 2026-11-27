@@ -34,7 +34,7 @@ final class AppReachability
     /** No domain, or no answering port to compare against. */
     public const SKIPPED = 'skipped';
 
-    /** sha256 of an empty body, the only body the probe reports without its bytes ({@see HostReadings::edgeProbe()}). */
+    /** sha256 of an empty body, the only body the probe reports without its bytes ({@see Privileged\RootHost::edgeProbe()}). */
     private const EMPTY_BODY_HASH = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
     public function __construct(private readonly Dind $dind) {}

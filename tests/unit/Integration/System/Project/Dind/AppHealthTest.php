@@ -2,9 +2,11 @@
 
 namespace Tests\Integration\System\Project\Dind;
 
+use App\System\Privileged;
 use App\System\Project\Dind\AppHealth;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\AppHealthFixtures;
+use Tests\Support\LocalRoot;
 use Tests\Support\TestNetwork;
 
 class AppHealthTest extends TestCase
@@ -18,7 +20,7 @@ class AppHealthTest extends TestCase
         // A fake curl answering the way OpenCloud's vhost does over plain http.
         file_put_contents($dir . '/curl', "#!/bin/sh\nprintf '308 https://cloud.panelalpha.online/'\n");
         chmod($dir . '/curl', 0o755);
-        file_put_contents($dir . '/edge.sh', AppHealth::edgeProbeScript('cloud.panelalpha.online', TestNetwork::public(10)));
+        file_put_contents($dir . '/edge.sh', LocalRoot::script(Privileged::host()->edgeProbe('cloud.panelalpha.online', TestNetwork::public(10), 5, false)));
         $raw = (string) shell_exec('PATH=' . escapeshellarg($dir . ':' . getenv('PATH')) . ' bash ' . escapeshellarg($dir . '/edge.sh'));
         array_map('unlink', glob($dir . '/*') ?: []);
         rmdir($dir);
@@ -72,7 +74,7 @@ class AppHealthTest extends TestCase
             esac
             SH);
         chmod($dir . '/curl', 0o755);
-        file_put_contents($dir . '/edge.sh', AppHealth::edgeProbeScript('shop.example.com', TestNetwork::public(10), 4, $https, $httpsPort));
+        file_put_contents($dir . '/edge.sh', LocalRoot::script(Privileged::host()->edgeProbe('shop.example.com', TestNetwork::public(10), 4, $https, $httpsPort)));
         $raw = (string) shell_exec('PATH=' . escapeshellarg($dir . ':' . getenv('PATH')) . ' bash ' . escapeshellarg($dir . '/edge.sh'));
         $calls = (string) @file_get_contents($dir . '/calls');
         array_map('unlink', glob($dir . '/*') ?: []);
