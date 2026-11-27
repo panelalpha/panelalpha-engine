@@ -43,7 +43,7 @@ final class SilentPortCheck
             if (SilentPort::publishers($ps, $silent) === []) {
                 return self::unpublished($silent, SilentPort::publishedElsewhere($ps, $silent));
             }
-            [$findings, $starting] = $this->diagnose($ps, $silent);
+            [$findings, $starting, $loopback] = $this->diagnose($ps, $silent);
         } catch (\Throwable $e) {
             Log::debug('Silent-port check could not run: '.AppHealth::trimReason($e->getMessage()));
 
@@ -61,7 +61,11 @@ final class SilentPortCheck
             'title' => 'The application is running but does not answer on the port it publishes.',
             'detail' => implode(' ', $findings),
             'fix' => 'Its output is in the deploy log and in the container output.',
-            'evidence' => ['silent' => $findings, 'starting' => array_values(array_unique($starting))],
+            'evidence' => [
+                'silent' => $findings,
+                'starting' => array_values(array_unique($starting)),
+                'loopback' => array_values(array_unique($loopback)),
+            ],
         ];
     }
 
@@ -118,12 +122,14 @@ final class SilentPortCheck
 
     /**
      * @param  list<int>  $silent
-     * @return array{0: list<string>, 1: list<string>} the findings, and the services bound to nothing
+     * @return array{0: list<string>, 1: list<string>, 2: list<string>} the findings, the services bound to nothing, and
+     *                                                                  those of them already listening on loopback elsewhere
      */
     private function diagnose(string $ps, array $silent): array
     {
         $findings = [];
         $starting = [];
+        $loopback = [];
         foreach (SilentPort::publishers($ps, $silent) as $publisher) {
             $sockets = $this->socketsOf($publisher['name']);
             $findings[] = SilentPort::diagnose(
@@ -135,9 +141,12 @@ final class SilentPortCheck
             if (SilentPort::listensOnNothing($sockets, $publisher['target'])) {
                 $starting[] = $publisher['service'];
             }
+            if (SilentPort::listensOnlyOnLoopbackElsewhere($sockets, $publisher['target'])) {
+                $loopback[] = $publisher['service'];
+            }
         }
 
-        return [$findings, $starting];
+        return [$findings, $starting, $loopback];
     }
 
     /**
@@ -148,10 +157,30 @@ final class SilentPortCheck
      */
     public static function starting(?array $check): array
     {
-        $starting = $check['evidence']['starting'] ?? [];
+        return self::evidenceList($check, 'starting');
+    }
 
-        return is_array($check) && ($check['id'] ?? null) === self::ID && is_array($starting)
-            ? array_values(array_filter($starting, is_string(...)))
+    /**
+     * The starting services already listening on loopback on another port.
+     *
+     * @param  array<string, mixed>|null  $check
+     * @return list<string>
+     */
+    public static function onLoopbackElsewhere(?array $check): array
+    {
+        return self::evidenceList($check, 'loopback');
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $check
+     * @return list<string>
+     */
+    private static function evidenceList(?array $check, string $key): array
+    {
+        $list = $check['evidence'][$key] ?? [];
+
+        return is_array($check) && ($check['id'] ?? null) === self::ID && is_array($list)
+            ? array_values(array_filter($list, is_string(...)))
             : [];
     }
 

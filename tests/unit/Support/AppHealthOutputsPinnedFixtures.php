@@ -313,6 +313,7 @@ trait AppHealthOutputsPinnedFixtures
                         'starting' => [
                             'app',
                         ],
+                        'loopback' => [],
                     ],
                 ],
             ],

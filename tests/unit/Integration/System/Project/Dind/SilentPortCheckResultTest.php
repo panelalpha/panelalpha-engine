@@ -40,7 +40,7 @@ class SilentPortCheckResultTest extends TestCase
             'title' => 'The application is running but does not answer on the port it publishes.',
             'detail' => implode(' ', $findings),
             'fix' => 'Its output is in the deploy log and in the container output.',
-            'evidence' => ['silent' => $findings, 'starting' => ['app', 'worker']],
+            'evidence' => ['silent' => $findings, 'starting' => ['app', 'worker'], 'loopback' => []],
         ], $check);
     }
 

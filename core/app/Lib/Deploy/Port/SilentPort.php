@@ -109,14 +109,25 @@ final class SilentPort
     }
 
     /**
-     * Nothing bound yet at all, Docker's embedded DNS aside: the process is still starting, or waiting for something
-     * it needs. One already listening on loopback on another port has chosen where to listen, so it is not waited for.
+     * Nothing bound yet that could be the answer: the process is still
+     * starting, or waiting for something it needs.
      *
      * @param  list<array{addr: string, port: int}>  $sockets
      */
     public static function listensOnNothing(array $sockets, int $target): bool
     {
-        return self::relevant($sockets, $target) === [] && self::loopbackElsewhere($sockets, $target) === [];
+        return self::relevant($sockets, $target) === [];
+    }
+
+    /**
+     * Still starting by that measure, but already listening on loopback on another port: an internal port opened before
+     * the public one, or an app that will never bind the one checked, so it is waited for briefly.
+     *
+     * @param  list<array{addr: string, port: int}>  $sockets
+     */
+    public static function listensOnlyOnLoopbackElsewhere(array $sockets, int $target): bool
+    {
+        return self::listensOnNothing($sockets, $target) && self::loopbackElsewhere($sockets, $target) !== [];
     }
 
     /**

@@ -7,6 +7,7 @@ use App\Models\User;
 use App\System\Project\Dind;
 use App\System\Project\Dind\AppHealth;
 use App\System\Project\Dind\SilentPortCheck;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
@@ -137,6 +138,18 @@ class SlowStartWaitTest extends TestCase
 
         $this->assertSame(300, array_sum($health->slept));
         $this->assertSame([1], $health->observed, 'one last look for the verdict');
+    }
+
+    public function test_a_container_on_loopback_elsewhere_is_waited_for_a_minute_and_said_so(): void
+    {
+        $health = $this->health([], []);
+        $report = self::silentReport();
+        $report['checks'][0]['evidence']['loopback'] = ['app'];
+
+        $health->wait($report, $this->logger());
+
+        $this->assertSame(60, array_sum($health->slept));
+        $this->assertSame(['Still starting: app listens only on '.TestNetwork::LOOPBACK.' on another port so far; waiting up to 1 minute more'], $this->lines());
     }
 
     public function test_a_manifest_start_period_replaces_the_ceiling(): void

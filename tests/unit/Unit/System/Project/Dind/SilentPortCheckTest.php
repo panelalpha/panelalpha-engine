@@ -77,8 +77,8 @@ class SilentPortCheckTest extends TestCase
         $this->assertSame([], SilentPortCheck::starting(null));
     }
 
-    /** OpenSuperBot's gateway on loopback port 4747 while the deploy checks 3000: named at once, not waited on. */
-    public function test_a_container_listening_on_loopback_elsewhere_is_not_named_as_starting(): void
+    /** OpenSuperBot's gateway on loopback port 4747 while the deploy checks 3000: named at once, and marked for a short wait. */
+    public function test_a_container_listening_on_loopback_elsewhere_is_marked_as_such(): void
     {
         $check = $this->check(
             [['port' => 3000, 'status' => AppHealth::STATUS_FAIL]],
@@ -87,7 +87,8 @@ class SilentPortCheckTest extends TestCase
         );
 
         $this->assertStringContainsString('app listens only on 4747 on '.TestNetwork::LOOPBACK.', inside its container, not on 3000', $check['detail']);
-        $this->assertSame([], SilentPortCheck::starting($check));
+        $this->assertSame(['app'], SilentPortCheck::starting($check));
+        $this->assertSame(['app'], SilentPortCheck::onLoopbackElsewhere($check));
     }
 
     public function test_an_answering_port_needs_no_explanation(): void

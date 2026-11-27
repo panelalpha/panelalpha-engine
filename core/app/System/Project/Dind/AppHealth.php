@@ -1107,6 +1107,9 @@ SH;
      */
     private const START_GRACE_SECONDS = 300;
 
+    /** How long a container already listening on loopback elsewhere is given to bind the checked port. */
+    private const LOOPBACK_GRACE_SECONDS = 60;
+
     private const START_POLL_SECONDS = 15;
 
     public const DETAIL_START_PERIOD = 'deploy_start_period';
@@ -1358,16 +1361,24 @@ SH;
     protected function awaitSlowStart(array $report, ?array $before, ?DeployLogger $logger): array
     {
         $starting = [];
+        $loopback = [];
         foreach ((array) ($report['checks'] ?? []) as $check) {
             $starting = [...$starting, ...SilentPortCheck::starting(is_array($check) ? $check : null)];
+            $loopback = [...$loopback, ...SilentPortCheck::onLoopbackElsewhere(is_array($check) ? $check : null)];
         }
         $budget = $this->startPeriod();
         if ($starting === [] || $budget <= 0) {
             return $report;
         }
+        $onlyLoopback = array_diff($starting, $loopback) === [];
+        if ($onlyLoopback) {
+            $budget = min($budget, self::LOOPBACK_GRACE_SECONDS);
+        }
 
         $logger?->info(sprintf(
-            'Still starting: %s listens on nothing yet; waiting up to %s more',
+            $onlyLoopback
+                ? 'Still starting: %s listens only on 127.0.0.1 on another port so far; waiting up to %s more'
+                : 'Still starting: %s listens on nothing yet; waiting up to %s more',
             implode(', ', array_unique($starting)),
             self::duration($budget)
         ));
