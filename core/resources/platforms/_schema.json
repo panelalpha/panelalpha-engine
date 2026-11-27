@@ -300,6 +300,18 @@
           "minLength": 1,
           "pattern": "^(?!/)(?!.*(^|/)\\.\\.?(/|$)).+$"
         },
+        "database_volume": {
+          "description": "The named volume the application keeps its database in, for an app that takes the password only while it creates that database. The password is reported by GET /projects/{name}/app-credentials once a deploy has seen that volume created after the login was stored; an account whose database is older (installed before the recipe declared the login) gets no password and a `note` instead. e.g. `db`.",
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+        },
+        "password_reset": {
+          "description": "With `database_volume`: the application's own command to reset the admin password, named in the `note` of an account whose database is older than the login. One line, no backtick. e.g. `docker compose exec app app-cli reset-password admin`.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": "^[^`\\n\\r]+$"
+        },
         "fields": {
           "description": "Environment variable name => what the engine puts there.",
           "type": "object",

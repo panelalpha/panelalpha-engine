@@ -4,12 +4,20 @@ namespace App\Lib\Deploy\Credentials;
 
 /**
  * The values behind a {@see CredentialSpec}: generated once, kept encrypted on the project, rewritten into
- * the account on every deploy. Stored as `{fields: {NAME: {kind, value}}, login_path, created_at}`.
+ * the account on every deploy. Stored as `{fields: {NAME: {kind, value}}, login_path, created_at}`; a spec with a
+ * `database_volume` adds it, its `password_reset`, and `seeded` once a deploy has decided whether the app's
+ * database was created with these values.
  */
 final class AppCredentials
 {
     /** Relative to the account home: outside ~/project, which every deploy wipes. */
     public const ENV_FILE = '.panelalpha/app-credentials.env';
+
+    /**
+     * Beside {@see ENV_FILE} while the app's database was created with the passwords in it, so a copy of the home or
+     * a lost record keeps knowing it ({@see vouchedFor()}).
+     */
+    public const SEEDED_MARKER = '.panelalpha/app-credentials.seeded';
 
     public const PASSWORD_LENGTH = 24;
 
@@ -53,8 +61,118 @@ final class AppCredentials
         if ($spec->writtenByApp !== null) {
             $result['stored']['written_by_app'] = $spec->writtenByApp;
         }
+        if ($spec->databaseVolume !== null) {
+            $result['stored'] += self::seedState($spec, $stored, $fields);
+        }
 
         return $result;
+    }
+
+    /**
+     * A decision stands while the password stays the same; one that changes after it was decided is not the one the
+     * existing database holds.
+     *
+     * @param  ?array<string, mixed>  $stored
+     * @param  array<string, array{kind: string, value: string}>  $fields
+     * @return array<string, mixed>
+     */
+    private static function seedState(CredentialSpec $spec, ?array $stored, array $fields): array
+    {
+        $state = array_filter(
+            ['database_volume' => $spec->databaseVolume, 'password_reset' => $spec->passwordReset],
+            static fn (?string $value): bool => $value !== null
+        );
+        $seeded = $stored['seeded'] ?? null;
+        if (is_bool($seeded)) {
+            $state['seeded'] = $seeded && ! self::passwordChanged(self::fields($stored), $fields);
+        }
+
+        return $state;
+    }
+
+    /**
+     * @param  array<string, array{kind: string, value: string}>  $before
+     * @param  array<string, array{kind: string, value: string}>  $after
+     */
+    private static function passwordChanged(array $before, array $after): bool
+    {
+        foreach ($after as $name => $field) {
+            if ($field['kind'] === CredentialSpec::KIND_PASSWORD && ($before[$name]['value'] ?? null) !== $field['value']) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The volume whose creation still has to be compared with the stored login; null when nothing waits for it.
+     *
+     * @param  ?array<string, mixed>  $stored
+     */
+    public static function undecidedDatabaseVolume(?array $stored): ?string
+    {
+        $volume = $stored['database_volume'] ?? null;
+
+        return is_string($volume) && $volume !== '' && ! is_bool($stored['seeded'] ?? null) ? $volume : null;
+    }
+
+    /**
+     * The app took the stored password when it created its database after the login was first stored: a database
+     * that is older was set up with whatever password it had then.
+     *
+     * @param  array<string, mixed>  $stored
+     * @return array<string, mixed>
+     */
+    public static function decideSeeded(array $stored, string $databaseCreatedAt): array
+    {
+        $loginStored = strtotime(is_string($stored['created_at'] ?? null) ? $stored['created_at'] : '');
+        $databaseCreated = strtotime($databaseCreatedAt);
+        $stored['seeded'] = $loginStored !== false && $databaseCreated !== false && $databaseCreated >= $loginStored;
+
+        return $stored;
+    }
+
+    /**
+     * A copy's data was not created by the copy: it knows the login was seeded only when the project it copies did.
+     *
+     * @param  array<string, mixed>  $stored
+     * @return array<string, mixed>
+     */
+    public static function copied(array $stored): array
+    {
+        $stored['seeded'] = ($stored['seeded'] ?? null) === true;
+
+        return $stored;
+    }
+
+    /**
+     * An undecided login is seeded when the account's {@see SEEDED_MARKER} stands beside an env file holding the
+     * same passwords: the home was copied, or the record lost, after a deploy saw the database created with them.
+     *
+     * @param  array<string, mixed>  $stored
+     * @param  ?array<string, string>  $markedEnvFile  {@see ENV_FILE} as the marker found it; null without a marker
+     * @return array<string, mixed>
+     */
+    public static function vouchedFor(array $stored, ?array $markedEnvFile): array
+    {
+        if ($markedEnvFile === null || self::undecidedDatabaseVolume($stored) === null) {
+            return $stored;
+        }
+        foreach (self::fields($stored) as $name => $field) {
+            if ($field['kind'] === CredentialSpec::KIND_PASSWORD && ($markedEnvFile[$name] ?? null) !== $field['value']) {
+                return $stored;
+            }
+        }
+        $stored['seeded'] = true;
+
+        return $stored;
+    }
+
+    /** @param  ?array<string, mixed>  $stored */
+    public static function seeded(?array $stored): bool
+    {
+        return ($stored['seeded'] ?? null) === true;
     }
 
     /**
@@ -265,19 +383,24 @@ final class AppCredentials
     }
 
     /**
-     * What GET /projects/{username}/app-credentials returns.
+     * What GET /projects/{username}/app-credentials returns. A password the app may not have taken
+     * ({@see passwordUnconfirmed()}) is left out, and `note` says what to use instead.
      *
      * @param  ?array<string, mixed>  $stored
-     * @return array{available: bool, login_url: ?string, created_at: ?string, fields: list<array{name: string, kind: string, value: string}>}
+     * @param  ?CredentialSpec  $declared  the recipe's spec, for a record stored before it named its database volume
+     * @return array{available: bool, login_url: ?string, created_at: ?string, fields: list<array{name: string, kind: string, value: string}>, note: ?string}
      */
-    public static function reveal(?array $stored, ?string $publicUrl): array
+    public static function reveal(?array $stored, ?string $publicUrl, ?CredentialSpec $declared = null): array
     {
+        $unconfirmed = self::passwordUnconfirmed($stored, $declared);
         $fields = [];
         foreach (self::fields($stored) as $name => $field) {
-            $fields[] = ['name' => $name, 'kind' => $field['kind'], 'value' => $field['value']];
+            if (! $unconfirmed || $field['kind'] !== CredentialSpec::KIND_PASSWORD) {
+                $fields[] = ['name' => $name, 'kind' => $field['kind'], 'value' => $field['value']];
+            }
         }
-        if ($fields === []) {
-            return ['available' => false, 'login_url' => null, 'created_at' => null, 'fields' => []];
+        if ($fields === [] && ! $unconfirmed) {
+            return ['available' => false, 'login_url' => null, 'created_at' => null, 'fields' => [], 'note' => null];
         }
 
         return [
@@ -285,7 +408,36 @@ final class AppCredentials
             'login_url' => self::loginUrl($publicUrl, $stored['login_path'] ?? null),
             'created_at' => is_string($stored['created_at'] ?? null) ? $stored['created_at'] : null,
             'fields' => $fields,
+            'note' => $unconfirmed ? self::unconfirmedNote($stored, $declared) : null,
         ];
+    }
+
+    /**
+     * Declared with a database volume and not yet seen to be the one the app's database was created with.
+     *
+     * @param  ?array<string, mixed>  $stored
+     */
+    public static function passwordUnconfirmed(?array $stored, ?CredentialSpec $declared = null): bool
+    {
+        $volume = $stored['database_volume'] ?? $declared?->databaseVolume;
+        $hasPassword = array_filter(
+            self::fields($stored),
+            static fn (array $field): bool => $field['kind'] === CredentialSpec::KIND_PASSWORD
+        ) !== [];
+
+        return $hasPassword && is_string($volume) && ($stored['seeded'] ?? null) !== true;
+    }
+
+    /** @param  ?array<string, mixed>  $stored */
+    private static function unconfirmedNote(?array $stored, ?CredentialSpec $declared): string
+    {
+        $command = $stored['password_reset'] ?? $declared?->passwordReset;
+        $reset = is_string($command) && $command !== '' ? 'reset it with `'.$command.'`' : 'the app\'s own password reset';
+        $why = ($stored['seeded'] ?? null) === false
+            ? 'This app was installed before PanelAlpha set its admin login'
+            : 'PanelAlpha has not yet seen this app create its database with the generated admin password; the next deploy checks';
+
+        return $why.'; use the password you set, or '.$reset.'.';
     }
 
     public static function loginUrl(?string $publicUrl, mixed $path): ?string

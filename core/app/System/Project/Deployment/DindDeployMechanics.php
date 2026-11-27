@@ -372,7 +372,8 @@ final class DindDeployMechanics implements DeployMechanics
 
     /**
      * Every caller has just prepared the checkout, so a failed prepare or start may prepare it for another recipe.
-     * Once the app runs, a login it wrote itself becomes the project's app credentials.
+     * Once the app runs, a login it wrote itself becomes the project's app credentials, and whether its database
+     * took the generated one is recorded.
      */
     public function startApplication(): array
     {
@@ -385,14 +386,25 @@ final class DindDeployMechanics implements DeployMechanics
             $failedPrepare
         );
         if (($result['exit_code'] ?? 1) === 0) {
-            try {
-                $this->dind->appCredentials()->adoptWrittenByApp();
-            } catch (\Throwable $e) {
-                $this->dind->shell()->logger()?->warn('Could not read the login the app wrote: '.$e->getMessage());
-            }
+            $this->takeTheAppsLogin();
         }
 
         return $result;
+    }
+
+    /** Never fails a deploy that started: what could not be read is said in the log. */
+    private function takeTheAppsLogin(): void
+    {
+        try {
+            $this->dind->appCredentials()->adoptWrittenByApp();
+        } catch (\Throwable $e) {
+            $this->dind->shell()->logger()?->warn('Could not read the login the app wrote: '.$e->getMessage());
+        }
+        try {
+            $this->dind->appCredentials()->recordWhetherTheAppTookTheLogin();
+        } catch (\Throwable $e) {
+            $this->dind->shell()->logger()?->warn('Could not check whether the app took its generated admin login: '.$e->getMessage());
+        }
     }
 
     public function abortPartialDeploy(bool $removeVolumes = false): void

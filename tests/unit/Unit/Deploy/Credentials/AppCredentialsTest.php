@@ -289,10 +289,11 @@ class AppCredentialsTest extends TestCase
                 ['name' => 'SONARR_ADMIN_USER', 'kind' => 'username', 'value' => 'admin'],
                 ['name' => 'SONARR_ADMIN_PASSWORD', 'kind' => 'password', 'value' => $stored['fields']['SONARR_ADMIN_PASSWORD']['value']],
             ],
+            'note' => null,
         ], AppCredentials::reveal($stored, 'https://tv.example.com/'));
 
         $this->assertSame(
-            ['available' => false, 'login_url' => null, 'created_at' => null, 'fields' => []],
+            ['available' => false, 'login_url' => null, 'created_at' => null, 'fields' => [], 'note' => null],
             AppCredentials::reveal(null, 'https://tv.example.com')
         );
     }

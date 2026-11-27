@@ -69,7 +69,7 @@ Many ready-made applications start with an administrator account. The engine mak
 What is the admin login for this project?
 ```
 
-The assistant answers with the sign-in address, the username and the password. If the application has no generated login, it says so. The password is the one the application started with. If you changed it inside the application later, the engine does not know the new one. The password is never written to the deploy log. An assistant set to `readonly` cannot read it: [How far it may go](../04-connecting-your-ai/your-assistant.md#how-far-it-may-go).
+The assistant answers with the sign-in address, the username and the password. If the application has no generated login, it says so. The password is the one the application started with. If you changed it inside the application later, the engine does not know the new one. Some applications take the password only when they first create their database. For one installed before the engine set its login, the answer leaves the password out and says to use the one you set, or how to reset it. The engine never resets it. The password is never written to the deploy log. An assistant set to `readonly` cannot read it: [How far it may go](../04-connecting-your-ai/your-assistant.md#how-far-it-may-go).
 
 ## Rebuilding
 

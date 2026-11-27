@@ -15,7 +15,9 @@ use App\System\Project\Dind as DindProject;
 
 /**
  * Puts a manifest's `credentials:` into the account, twice per deploy by {@see PrepareFromSource}: the app
- * config's before its hook, then the chosen manifest's, which is final. Passwords are masked in the log.
+ * config's before its hook, then the chosen manifest's, which is final. Passwords are masked in the log. For a
+ * login declared with a `database_volume`, records once the app has started whether its database was created with
+ * it, on the project and as {@see AppCredentials::SEEDED_MARKER}.
  */
 class AppCredentialDelivery
 {
@@ -45,10 +47,11 @@ class AppCredentialDelivery
         $stored = $result['stored'];
 
         if ($stored === null) {
-            $this->forgetCredentials($user, $fs, $path, $logger);
+            $this->forgetCredentials($user, $fs, [$path, $home.'/'.AppCredentials::SEEDED_MARKER], $logger);
 
             return;
         }
+        $stored = AppCredentials::vouchedFor($stored, $this->markedEnvFile($fs, $home));
 
         $logger?->mask(AppCredentials::secretValues($stored));
         if ($stored !== $user->getAppCredentials()) {
@@ -61,7 +64,75 @@ class AppCredentialDelivery
             return;
         }
         $this->writeEnvFile($user, $fs, $path, $contents);
+        $this->keepSeededMarker($user, $fs, $home, AppCredentials::seeded($stored));
         $this->logDelivered($logger, $stored, $result);
+    }
+
+    /**
+     * After the app started: whether its database volume was created after the login was stored, which is when the
+     * app took it. Asked once; the answer stands while the password does ({@see AppCredentials::reconcile()}).
+     */
+    public function recordWhetherTheAppTookTheLogin(): void
+    {
+        $user = $this->dind->userModel();
+        $stored = $user->getAppCredentials();
+        $volume = AppCredentials::undecidedDatabaseVolume($stored);
+        if ($stored === null || $volume === null) {
+            return;
+        }
+
+        $logger = $this->dind->shell()->logger();
+        $createdAt = $this->volumeCreatedAt($volume);
+        if ($createdAt === null) {
+            $logger?->warn("The app's database volume {$volume} was not found, so its generated admin password is not reported yet");
+
+            return;
+        }
+
+        $stored = AppCredentials::decideSeeded($stored, $createdAt);
+        $user->setAppCredentials($stored);
+        $user->save();
+        $home = rtrim($this->dind->homeDirPath(), '/');
+        $this->keepSeededMarker($user, $this->dind->system()->filesystem(), $home, AppCredentials::seeded($stored));
+        $logger?->info(AppCredentials::seeded($stored)
+            ? 'The app created its database with the generated admin login, so its password is reported'
+            : 'The app\'s database is older than the generated admin login, so its password is not reported');
+    }
+
+    private function volumeCreatedAt(string $volume): ?string
+    {
+        $name = $this->dind->userAppComposeProjectName().'_'.$volume;
+        $inspect = $this->dind->accountDaemon()->volumes([$name])[0] ?? null;
+        $createdAt = is_array($inspect) ? ($inspect['CreatedAt'] ?? null) : null;
+
+        return is_string($createdAt) && $createdAt !== '' ? $createdAt : null;
+    }
+
+    /**
+     * {@see AppCredentials::ENV_FILE} as it was when the marker stood beside it; null without a marker.
+     *
+     * @return ?array<string, string>
+     */
+    private function markedEnvFile(Filesystem $fs, string $home): ?array
+    {
+        return $fs->fileExists($home.'/'.AppCredentials::SEEDED_MARKER)
+            ? self::readEnvFile($fs, $home, AppCredentials::ENV_FILE)
+            : null;
+    }
+
+    private function keepSeededMarker(User $user, Filesystem $fs, string $home, bool $seeded): void
+    {
+        $marker = $home.'/'.AppCredentials::SEEDED_MARKER;
+        if ($seeded && ! $fs->fileExists($marker)) {
+            $fs->writeFileReplacingPath(
+                $marker,
+                "The app created its database with the passwords in app-credentials.env.\n",
+                $user->getChownString(),
+                '600'
+            );
+        } elseif (! $seeded && $fs->fileExists($marker)) {
+            $this->dind->system()->exec($this->accountFiles()->removeIfExists($marker));
+        }
     }
 
     /**
@@ -107,11 +178,14 @@ class AppCredentialDelivery
      */
     public function adoptCopied(array $stored): void
     {
+        $stored = AppCredentials::copied($stored);
         $user = $this->dind->userModel();
         $user->setAppCredentials($stored);
         $user->save();
+        $fs = $this->dind->system()->filesystem();
         $home = rtrim($this->dind->homeDirPath(), '/');
-        $this->writeEnvFile($user, $this->dind->system()->filesystem(), $home.'/'.AppCredentials::ENV_FILE, AppCredentials::envFile($stored));
+        $this->writeEnvFile($user, $fs, $home.'/'.AppCredentials::ENV_FILE, AppCredentials::envFile($stored));
+        $this->keepSeededMarker($user, $fs, $home, AppCredentials::seeded($stored));
     }
 
     /**
@@ -175,15 +249,18 @@ class AppCredentialDelivery
         return $values;
     }
 
-    private function forgetCredentials(User $user, Filesystem $fs, string $path, ?DeployLogger $logger): void
+    /** @param  list<string>  $files */
+    private function forgetCredentials(User $user, Filesystem $fs, array $files, ?DeployLogger $logger): void
     {
         if ($user->getAppCredentials() !== null) {
             $user->setAppCredentials(null);
             $user->save();
             $logger?->info('App credentials are no longer declared; forgot the stored ones');
         }
-        if ($fs->fileExists($path)) {
-            $this->dind->system()->exec($this->accountFiles()->removeIfExists($path));
+        foreach ($files as $file) {
+            if ($fs->fileExists($file)) {
+                $this->dind->system()->exec($this->accountFiles()->removeIfExists($file));
+            }
         }
     }
 

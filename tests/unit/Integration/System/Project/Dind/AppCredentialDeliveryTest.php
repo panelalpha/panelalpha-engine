@@ -10,6 +10,7 @@ use App\Lib\Deploy\Platform\ManifestException;
 use App\Models\Setting;
 use App\Models\User as ModelsUser;
 use App\System;
+use App\System\Privileged\Root;
 use App\System\Project as ProjectAggregate;
 use App\System\Project\Dind;
 use Symfony\Component\Process\Process;
@@ -234,6 +235,111 @@ class AppCredentialDeliveryTest extends TestCase
         $this->assertStringNotContainsString('RecoveredByTheApp7', (string) file_get_contents($logger->getLogPath()));
     }
 
+    public function test_a_fresh_install_records_that_its_database_was_created_with_the_login(): void
+    {
+        $logger = DeployLogger::start($this->username);
+        $logger->stage(DeployLogger::STAGE_RUNNING);
+        $model = $this->model();
+        $delivery = $this->dind($model)->appCredentials();
+        $delivery->deliver(self::seededSpec(), final: true);
+        $this->assertFalse(AppCredentials::seeded($model->getAppCredentials()));
+        $this->system->volumeCreatedAt = date('c', time() + 30);
+
+        $delivery->recordWhetherTheAppTookTheLogin();
+
+        $stored = $model->fresh()?->getAppCredentials();
+        $this->assertTrue($stored['seeded'] ?? null);
+        $this->assertSame([[$this->username, 'project_db']], $this->system->volumesAsked);
+        $this->assertFileExists($this->home . '/' . AppCredentials::SEEDED_MARKER);
+        $this->assertSame(0600, fileperms($this->home . '/' . AppCredentials::SEEDED_MARKER) & 0777);
+        $this->assertSame(['DEMO_ADMIN_USER', 'DEMO_ADMIN_PASSWORD'], array_column(AppCredentials::reveal($stored, null)['fields'], 'name'));
+        $this->assertContains(
+            'The app created its database with the generated admin login, so its password is reported',
+            array_column($logger->read()['lines'], 'msg')
+        );
+
+        $delivery->recordWhetherTheAppTookTheLogin();
+        $this->assertCount(1, $this->system->volumesAsked, 'Decided once.');
+    }
+
+    public function test_an_older_database_keeps_its_own_password_and_gets_no_marker(): void
+    {
+        $model = $this->model();
+        $delivery = $this->dind($model)->appCredentials();
+        $delivery->deliver(self::seededSpec(), final: true);
+        $this->system->volumeCreatedAt = '2026-01-05T09:00:00Z';
+
+        $delivery->recordWhetherTheAppTookTheLogin();
+
+        $stored = $model->fresh()?->getAppCredentials();
+        $this->assertFalse($stored['seeded'] ?? null);
+        $this->assertFileDoesNotExist($this->home . '/' . AppCredentials::SEEDED_MARKER);
+        $revealed = AppCredentials::reveal($stored, null);
+        $this->assertSame(['DEMO_ADMIN_USER'], array_column($revealed['fields'], 'name'));
+        $this->assertSame(
+            'This app was installed before PanelAlpha set its admin login; use the password you set, or reset it with `demo-cli reset-password admin`.',
+            $revealed['note']
+        );
+    }
+
+    public function test_a_missing_volume_leaves_it_undecided(): void
+    {
+        $model = $this->model();
+        $delivery = $this->dind($model)->appCredentials();
+        $delivery->deliver(self::seededSpec(), final: true);
+
+        $delivery->recordWhetherTheAppTookTheLogin();
+
+        $this->assertSame('db', AppCredentials::undecidedDatabaseVolume($model->fresh()?->getAppCredentials()));
+    }
+
+    /** A home copied, or a record lost, after a deploy saw the database created: the marker keeps saying so. */
+    public function test_the_marker_beside_the_same_login_vouches_for_a_lost_record(): void
+    {
+        $model = $this->model();
+        $delivery = $this->dind($model)->appCredentials();
+        $delivery->deliver(self::seededSpec(), final: true);
+        $this->system->volumeCreatedAt = date('c', time() + 30);
+        $delivery->recordWhetherTheAppTookTheLogin();
+        $password = $model->getAppCredentials()['fields']['DEMO_ADMIN_PASSWORD']['value'];
+        $model->setAppCredentials(null);
+        $model->save();
+
+        $this->dind($model)->appCredentials()->deliver(self::seededSpec(), final: true);
+
+        $stored = $model->fresh()?->getAppCredentials();
+        $this->assertSame($password, $stored['fields']['DEMO_ADMIN_PASSWORD']['value']);
+        $this->assertTrue($stored['seeded'] ?? null);
+    }
+
+    public function test_a_changed_password_takes_the_marker_away(): void
+    {
+        $model = $this->model();
+        $delivery = $this->dind($model)->appCredentials();
+        $delivery->deliver(self::seededSpec(), final: true);
+        $this->system->volumeCreatedAt = date('c', time() + 30);
+        $delivery->recordWhetherTheAppTookTheLogin();
+        $model->setEnvVars(['DEMO_ADMIN_PASSWORD' => 'Owner-Chosen-42'], ['DEMO_ADMIN_PASSWORD' => 'Owner-Chosen-42']);
+        $model->save();
+
+        $this->dind($model)->appCredentials()->deliver(self::seededSpec(), final: true);
+
+        $this->assertFalse($model->fresh()?->getAppCredentials()['seeded'] ?? null);
+        $this->assertFileDoesNotExist($this->home . '/' . AppCredentials::SEEDED_MARKER);
+    }
+
+    private static function seededSpec(): CredentialSpec
+    {
+        $spec = CredentialSpec::parse([
+            'database_volume' => 'db',
+            'password_reset' => 'demo-cli reset-password admin',
+            'fields' => ['DEMO_ADMIN_USER' => ['kind' => 'username'], 'DEMO_ADMIN_PASSWORD' => ['kind' => 'password']],
+        ], fn (string $m) => new ManifestException($m));
+        self::assertNotNull($spec);
+
+        return $spec;
+    }
+
     /** The copied data was set up with the source's login, so a copy keeps it rather than generating its own. */
     public function test_a_copy_takes_the_login_of_the_project_it_copies(): void
     {
@@ -252,7 +358,7 @@ class AppCredentialDeliveryTest extends TestCase
 
         (new ProjectAggregate($this->system, $copy))->adoptCopiedAppCredentials($source);
 
-        $this->assertSame($stored, $copy->fresh()?->getAppCredentials());
+        $this->assertSame($stored + ['seeded' => false], $copy->fresh()?->getAppCredentials(), 'Not seeded by the copy itself.');
         $file = $this->home . '/' . AppCredentials::ENV_FILE;
         $this->assertSame(AppCredentials::envFile($stored), file_get_contents($file));
         $this->assertSame(0600, fileperms($file) & 0777);
@@ -303,6 +409,12 @@ final class RecordingHostSystem extends System
 
     public string $credentialsFile = '';
 
+    /** The CreatedAt the account's daemon answers for a volume; null: it has none. */
+    public ?string $volumeCreatedAt = null;
+
+    /** @var list<list<string>> */
+    public array $volumesAsked = [];
+
     public function __construct(private readonly LocalHostSystem $inner)
     {
     }
@@ -319,6 +431,11 @@ final class RecordingHostSystem extends System
 
     public function exec(string|array $cmd, array $env = [], int $timeout = 600): string
     {
+        if (is_array($cmd) && Root::askedAction($cmd) === 'account-docker.volumes') {
+            $this->volumesAsked[] = Root::askedValues($cmd);
+
+            return (string) json_encode([$this->volumeCreatedAt === null ? null : ['Name' => 'project_db', 'CreatedAt' => $this->volumeCreatedAt]]);
+        }
         $line = is_array($cmd) ? implode(' ', $cmd) : $cmd;
         if (str_contains($line, 'bash ') && str_contains($line, AppConfig::SETUP_SCRIPT) && !str_contains($line, 'rm -f')) {
             $this->hookRuns[] = is_file($this->credentialsFile) ? (string) file_get_contents($this->credentialsFile) : null;

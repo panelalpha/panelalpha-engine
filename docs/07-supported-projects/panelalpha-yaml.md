@@ -183,6 +183,8 @@ The engine generates the values once and keeps them, encrypted, with the project
 - `value` sets a username or email of your own. It may use `{random}`, `{host}` and `{email}`. A value that ends in a newline is refused.
 - `symbol: true` adds a symbol to a password, for an application whose rules demand one.
 - A field the project's own environment variables set takes that value instead.
+- `database_volume` names the volume the application keeps its database in, for one that takes the password only while it creates that database. The password is handed back once a deploy has seen that volume created after the login was generated. An older database (an account deployed before the recipe declared the login) keeps the password it had, so the engine leaves the password out and says to use that one.
+- `password_reset` is the application's own command to reset that password, named in the same answer.
 
 ## User management
 

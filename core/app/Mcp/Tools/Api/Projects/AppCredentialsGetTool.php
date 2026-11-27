@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Description(<<<'MARKDOWN'
     Get the application's generated login
 
-    The admin login the engine generated and seeded into the deployed app (from the recipe's `credentials:`), with `login_url`. `available: false` when the app declares none. Values are what the app was seeded with; a password changed inside the app later is not reflected.
+    The admin login the engine generated and seeded into the deployed app (from the recipe's `credentials:`), with `login_url`. `available: false` when the app declares none. Values are what the app was seeded with; a password changed inside the app later is not reflected. A password the app may never have taken (installed before the engine set its login) is left out, and `note` says what to use instead.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]

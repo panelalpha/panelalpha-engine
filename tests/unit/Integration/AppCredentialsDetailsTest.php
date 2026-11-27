@@ -95,8 +95,30 @@ class AppCredentialsDetailsTest extends TestCase
                     ['name' => 'SONARR_ADMIN_USER', 'kind' => 'username', 'value' => 'admin'],
                     ['name' => 'SONARR_ADMIN_PASSWORD', 'kind' => 'password', 'value' => 'Zq8vN2kLp4Xw7Rt1Ys6Hb3Jm'],
                 ],
+                'note' => null,
             ]]);
         }
+    }
+
+    /** Stored before the recipe named PeerTube's database volume: judged by the engine's recipe for the repository. */
+    public function test_a_login_stored_before_its_recipe_named_the_database_is_not_reported_as_the_password(): void
+    {
+        $user = $this->makeUser('acpeertube1', ['template' => 'dind', 'git_repo' => 'https://github.com/Chocobozzz/PeerTube']);
+        $user->setAppCredentials([
+            'fields' => [
+                'PEERTUBE_ADMIN_EMAIL' => ['kind' => 'email', 'value' => 'ops@acme.test'],
+                'PT_INITIAL_ROOT_PASSWORD' => ['kind' => 'password', 'value' => 'NeverTakenByTheApp42x'],
+            ],
+            'login_path' => '/login',
+            'created_at' => '2026-11-20T10:00:00+00:00',
+        ]);
+        $user->save();
+
+        $answer = $this->getJson('/api/projects/acpeertube1/app-credentials')->assertOk()->json('data');
+
+        $this->assertSame([['name' => 'PEERTUBE_ADMIN_EMAIL', 'kind' => 'email', 'value' => 'ops@acme.test']], $answer['fields']);
+        $this->assertStringContainsString('npm run reset-password -- -u root', (string) $answer['note']);
+        $this->assertStringNotContainsString('NeverTakenByTheApp42x', (string) json_encode($answer));
     }
 
     public function test_a_project_without_them_says_so_on_both(): void
@@ -108,7 +130,7 @@ class AppCredentialsDetailsTest extends TestCase
             $this->getJson('/api/projects/plain')->assertOk()->json('data.app_credentials')
         );
         $this->getJson('/api/projects/plain/app-credentials')->assertOk()->assertExactJson(['data' => [
-            'available' => false, 'login_url' => null, 'created_at' => null, 'fields' => [],
+            'available' => false, 'login_url' => null, 'created_at' => null, 'fields' => [], 'note' => null,
         ]]);
         $this->getJson('/api/projects/nobody/app-credentials')->assertNotFound();
     }

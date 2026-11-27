@@ -8,7 +8,10 @@ use App\Lib\Deploy\Platform\ManifestException;
  * A manifest's `credentials:` block: the login an app is seeded with, which the engine generates, keeps and
  * delivers. Only the declaration; {@see AppCredentials} turns it into values. `written_by_app` names a file the
  * application writes once it runs, for a login only it can make (Kanidm's recovered admin password): its values
- * replace the stored ones after each start ({@see AppCredentials::adoptWrittenByApp()}).
+ * replace the stored ones after each start ({@see AppCredentials::adoptWrittenByApp()}). `database_volume` names the
+ * volume an app keeps its database in when it takes the password only while creating that database: the password is
+ * reported once a deploy has seen the database created with it ({@see AppCredentials::decideSeeded()}), and
+ * `password_reset` is the app's own command for an admin whose database is older.
  */
 final class CredentialSpec
 {
@@ -26,7 +29,7 @@ final class CredentialSpec
         self::KIND_EMAIL => 'admin@example.com',
     ];
 
-    private const KEYS = ['login_path', 'adopt_from', 'written_by_app', 'fields'];
+    private const KEYS = ['login_path', 'adopt_from', 'written_by_app', 'database_volume', 'password_reset', 'fields'];
 
     private const FIELD_KEYS = ['kind', 'value', 'symbol'];
 
@@ -42,6 +45,12 @@ final class CredentialSpec
      */
     public const PLACEHOLDERS = ['{random}', '{host}', '{email}'];
 
+    /** A compose volume key, as compose itself accepts it. */
+    private const VOLUME_NAME = '/^[a-zA-Z0-9][a-zA-Z0-9_.-]*\z/';
+
+    /** One line, shown inside backticks. */
+    private const COMMAND = '/^[^\x00-\x1f\x7f`]{1,300}\z/u';
+
     /**
      * @param  array<string, array{kind: string, value: ?string, symbol: bool}>  $fields
      */
@@ -50,6 +59,8 @@ final class CredentialSpec
         public readonly ?string $loginPath,
         public readonly ?string $adoptFrom,
         public readonly ?string $writtenByApp = null,
+        public readonly ?string $databaseVolume = null,
+        public readonly ?string $passwordReset = null,
     ) {}
 
     /**
@@ -84,6 +95,8 @@ final class CredentialSpec
             self::loginPath($raw['login_path'] ?? null, $fail),
             self::homePath('adopt_from', $raw['adopt_from'] ?? null, $fail),
             self::homePath('written_by_app', $raw['written_by_app'] ?? null, $fail),
+            self::databaseVolume($raw['database_volume'] ?? null, $fail),
+            self::passwordReset($raw['password_reset'] ?? null, isset($raw['database_volume']), $fail),
         );
     }
 
@@ -101,7 +114,7 @@ final class CredentialSpec
         return self::parse($array, static fn (string $m): ManifestException => new ManifestException("credentials: {$m}"));
     }
 
-    /** @return array{login_path: ?string, adopt_from: ?string, written_by_app: ?string, fields: array<string, array<string, mixed>>} */
+    /** @return array{login_path: ?string, adopt_from: ?string, written_by_app: ?string, database_volume: ?string, password_reset: ?string, fields: array<string, array<string, mixed>>} */
     public function toArray(): array
     {
         $fields = [];
@@ -112,7 +125,14 @@ final class CredentialSpec
             );
         }
 
-        return ['login_path' => $this->loginPath, 'adopt_from' => $this->adoptFrom, 'written_by_app' => $this->writtenByApp, 'fields' => $fields];
+        return [
+            'login_path' => $this->loginPath,
+            'adopt_from' => $this->adoptFrom,
+            'written_by_app' => $this->writtenByApp,
+            'database_volume' => $this->databaseVolume,
+            'password_reset' => $this->passwordReset,
+            'fields' => $fields,
+        ];
     }
 
     /**
@@ -194,6 +214,35 @@ final class CredentialSpec
         }
 
         return $raw;
+    }
+
+    /** @param \Closure(string): ManifestException $fail */
+    private static function databaseVolume(mixed $raw, \Closure $fail): ?string
+    {
+        if ($raw === null) {
+            return null;
+        }
+        if (! is_string($raw) || preg_match(self::VOLUME_NAME, $raw) !== 1) {
+            throw $fail('credentials.database_volume must be the name of a volume the compose file declares');
+        }
+
+        return $raw;
+    }
+
+    /** @param \Closure(string): ManifestException $fail */
+    private static function passwordReset(mixed $raw, bool $withDatabaseVolume, \Closure $fail): ?string
+    {
+        if ($raw === null) {
+            return null;
+        }
+        if (! $withDatabaseVolume) {
+            throw $fail('credentials.password_reset applies only with database_volume');
+        }
+        if (! is_string($raw) || preg_match(self::COMMAND, trim($raw)) !== 1) {
+            throw $fail('credentials.password_reset must be one line of at most 300 characters, without a backtick');
+        }
+
+        return trim($raw);
     }
 
     /**
