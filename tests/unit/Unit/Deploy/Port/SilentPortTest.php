@@ -91,7 +91,7 @@ class SilentPortTest extends TestCase
         $this->assertStringNotContainsString('no TCP port', $diagnosis);
     }
 
-    /** OpenSuperBot already listened on 127.0.0.1:4747, and the deploy still waited five minutes for it to bind. */
+    /** OpenSuperBot already listened on loopback port 4747, and the deploy still waited five minutes for it to bind. */
     public function test_a_loopback_listener_on_another_port_is_not_waited_for(): void
     {
         $this->assertFalse(SilentPort::listensOnNothing(ListeningSockets::fromProcNet(self::procNet('0100007F', 4747)), 3000));

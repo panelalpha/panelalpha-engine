@@ -77,7 +77,7 @@ class SilentPortCheckTest extends TestCase
         $this->assertSame([], SilentPortCheck::starting(null));
     }
 
-    /** OpenSuperBot's gateway on 127.0.0.1:4747 while the deploy checks 3000: named at once, not waited on. */
+    /** OpenSuperBot's gateway on loopback port 4747 while the deploy checks 3000: named at once, not waited on. */
     public function test_a_container_listening_on_loopback_elsewhere_is_not_named_as_starting(): void
     {
         $check = $this->check(
