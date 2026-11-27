@@ -60,7 +60,7 @@ pa-root [--host] [--pty] [--env NAME]... AREA.ACTION -- VALUE...
 - `--env NAME` passes one of the caller's variables, only for an action that lists it (`passes`); secrets travel this
   way, never as values.
 - `--host` asks for the host's namespaces; an action allows it (`on_host`) or requires it (`host_only`).
-- `--pty` is for the one action that runs a terminal (`compose.execWithTty`).
+- `--pty` is for the one action that runs a terminal (`compose.attach`, the account's shell).
 
 The client and the broker speak frames (`protocol.py`): one type byte, a 4-byte length, the payload. The client sends
 `REQUEST` (JSON), its stdin as `STDIN` frames and `STDIN_END`; the broker answers with `STDOUT`, `STDERR` and one

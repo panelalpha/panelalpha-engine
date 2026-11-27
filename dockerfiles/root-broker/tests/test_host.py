@@ -470,7 +470,7 @@ class ReadingsTest(Scratch):
 class TerminalTest(unittest.TestCase):
     def test_only_an_accounts_exec_runs_in_a_terminal_and_no_host_action_does(self):
         self.assertEqual([name for name, action in registry().items() if getattr(action, 'terminal', False)],
-                         ['compose.execWithTty'])
+                         ['compose.attach'])
 
 
 class HttpRequestTest(Scratch):

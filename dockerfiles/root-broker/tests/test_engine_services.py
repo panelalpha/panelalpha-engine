@@ -486,7 +486,7 @@ class NativeActionsTest(unittest.TestCase):
         self.assertEqual(self.native(), covered)
 
     def test_up_down_and_build_stay_compose(self):
-        for name in ('compose.up', 'compose.down', 'compose.downWithVolumes', 'compose.build', 'compose.execWithTty',
+        for name in ('compose.up', 'compose.down', 'compose.downWithVolumes', 'compose.build', 'compose.attach',
                      'compose.engineUpWithoutDependencies'):
             with self.subTest(action=name):
                 self.assertFalse(registry()[name].native)

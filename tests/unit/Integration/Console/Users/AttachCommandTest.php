@@ -97,10 +97,12 @@ class AttachCommandTest extends TestCase
         $this->assertSame(7, $this->attach(['project' => 'alice']));
 
         $this->assertSame(
-            [Privileged::compose($this->compose())->execWithTty('dind', ['bash'], user: '1001:1002', workDir: "{$home}/project")],
+            [Privileged::compose($this->compose())->attach('dind', user: '1001:1002', workDir: "{$home}/project")],
             $this->attached
         );
         $this->assertStringContainsString("Attaching to dind for project alice (workdir: {$home}/project)...", $this->printed);
+        $this->assertSame(['--pty', 'compose.attach'], array_slice($this->attached[0], 1, 2));
+        $this->assertSame(['1001:1002', "{$home}/project", 'dind'], array_slice($this->attached[0], -3));
     }
 
     public function test_a_php_project_opens_bash_in_its_document_root_as_the_user_asked_for(): void
@@ -111,7 +113,7 @@ class AttachCommandTest extends TestCase
         $this->attach(['project' => 'bob', '--u' => 'root']);
 
         $workDir = $user->getHomeDir().'/bob.example.test/public_html';
-        $this->assertSame([Privileged::compose($this->compose())->execWithTty('php', ['bash'], user: 'root', workDir: $workDir)], $this->attached);
+        $this->assertSame([Privileged::compose($this->compose())->attach('php', user: 'root', workDir: $workDir)], $this->attached);
     }
 
     public function test_an_account_without_ids_runs_as_the_container_default(): void
@@ -121,7 +123,7 @@ class AttachCommandTest extends TestCase
 
         $this->attach(['project' => 'alice']);
 
-        $this->assertSame([Privileged::compose($this->compose())->execWithTty('dind', ['bash'], user: null, workDir: "{$home}/project")], $this->attached);
+        $this->assertSame([Privileged::compose($this->compose())->attach('dind', user: null, workDir: "{$home}/project")], $this->attached);
     }
 
     public function test_a_php_project_without_a_main_domain_is_refused(): void

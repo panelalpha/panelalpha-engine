@@ -10,9 +10,10 @@ from .. import cli, composefiles, dockerapi, paths, values
 from ..refused import Refused
 from . import enginesettings, engineservices, hostapi
 from .engineservices import SITES_HTTP, Service, engine_file
-from .sequence import Command, flag, group, reads, rest
+from .sequence import Command, flag, group, reads
 
 ACCOUNT_SERVICES = ('php', 'dind')
+SHELL = 'bash'
 
 
 def account_service(value):
@@ -102,17 +103,24 @@ def engine_running_services(context, file):
     return (None,)
 
 
-read_exec_with_tty = reads(
-    values.path, group(values.environment_name, values.text), values.optional(values.owner),
-    values.optional(values.path), account_service, rest(values.text),
+def single_line(value):
+    if values.LINE_BREAK_OR_NUL.search(value):
+        values.refuse('value', value)
+    return value
+
+
+read_attach = reads(
+    values.path, group(values.environment_name, single_line), values.optional(values.owner),
+    values.optional(values.path), account_service,
 )
 
 
-def exec_with_tty_in_account(context, file, environment, user, workdir, service, command):
+def attach_shell(context, file, environment, user, workdir, service):
+    """`docker compose exec` of the account's shell, `bash`, in its own service, on a terminal."""
     account_file(context, file)
     return compose(
         context, file, 'exec', *environment_options(environment), *(['-u', user] if user else []),
-        *(['-w', workdir] if workdir else []), '--', service, *command,
+        *(['-w', workdir] if workdir else []), '--', service, SHELL,
     )
 
 
@@ -136,7 +144,7 @@ ACTIONS = {
     'down': in_account('down'),
     'downWithVolumes': in_account('down', '-v', '--remove-orphans'),
     'build': in_account('build'),
-    'execWithTty': Command(read_exec_with_tty, exec_with_tty_in_account, terminal=True),
+    'attach': Command(read_attach, attach_shell, terminal=True),
     'engineUpWithoutDependencies': Command(
         reads(values.path, values.name),
         lambda context, directory, service: engine_compose(context, directory, 'up', '-d', '--no-deps', '--', service),

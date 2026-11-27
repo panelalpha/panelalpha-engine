@@ -44,8 +44,8 @@ class ProtocolTest(unittest.TestCase):
                 protocol.parse_request(payload)
 
     def test_a_request_for_a_terminal_carries_its_size_and_a_resize_its_new_one(self):
-        payload = protocol.Reader().feed(protocol.request('compose.execWithTty', ['/f'], False, {}, (40, 132)))[0][1]
-        self.assertEqual(protocol.parse_request(payload), ('compose.execWithTty', ['/f'], False, {}, (40, 132)))
+        payload = protocol.Reader().feed(protocol.request('compose.attach', ['/f'], False, {}, (40, 132)))[0][1]
+        self.assertEqual(protocol.parse_request(payload), ('compose.attach', ['/f'], False, {}, (40, 132)))
         kind, resized = protocol.Reader().feed(protocol.resize(50, 200))[0]
         self.assertEqual((kind, protocol.parse_resize(resized)), (protocol.RESIZE, (50, 200)))
 

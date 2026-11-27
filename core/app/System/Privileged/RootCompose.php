@@ -70,25 +70,18 @@ final class RootCompose
     }
 
     /**
-     * Without -T. The broker relays a pty of its own to the caller's terminal.
+     * A shell in the account's own $service, which the broker picks, on a pty it relays to the caller's terminal.
      *
-     * @param  array<int, string>  $command
      * @param  array<string, string>  $environment
      * @return list<string>
      */
-    public function execWithTty(
-        string $service,
-        array $command,
-        array $environment = [],
-        ?string $user = null,
-        ?string $workDir = null
-    ): array {
+    public function attach(string $service, array $environment = [], ?string $user = null, ?string $workDir = null): array
+    {
         $values = [
             ...$this->environmentValues($environment),
             $user === null ? '' : Arguments::owner($user),
             $workDir === null ? '' : Arguments::path($workDir),
             Arguments::name($service),
-            ...array_values($command),
         ];
 
         return Root::action(self::AREA, __FUNCTION__, [Arguments::path($this->file), ...$values], terminal: true);
@@ -100,8 +93,11 @@ final class RootCompose
      */
     private function environmentValues(array $environment): array
     {
-        foreach (array_keys($environment) as $name) {
+        foreach ($environment as $name => $value) {
             Arguments::environmentName((string) $name);
+            if (preg_match('~[\x00\n\r]~', $value) === 1) {
+                throw InvalidArgument::of('value', $value);
+            }
         }
 
         return ActionValues::pairs($environment);

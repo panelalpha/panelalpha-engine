@@ -62,7 +62,7 @@ class Attach extends Command
             $runAs = $uid !== null && $gid !== null ? "{$uid}:{$gid}" : null;
         }
 
-        $cmd = Privileged::compose($composeFile)->execWithTty($serviceName, ['bash'], user: $runAs, workDir: $workDir);
+        $cmd = Privileged::compose($composeFile)->attach($serviceName, user: $runAs, workDir: $workDir);
 
         $this->line("Attaching to <info>{$serviceName}</info> for project <info>{$username}</info> (workdir: {$workDir})...");
 

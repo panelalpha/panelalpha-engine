@@ -97,7 +97,7 @@ final class DockerComposeBrokerTest extends TestCase
     {
         $this->expectException(InvalidArgument::class);
 
-        Privileged::onHost(Privileged::compose(self::ACCOUNT_FILE)->execWithTty('php', ['bash']));
+        Privileged::onHost(Privileged::compose(self::ACCOUNT_FILE)->attach('php'));
     }
 
     public function test_the_ftp_password_travels_in_the_environment_never_in_the_request(): void
@@ -130,15 +130,15 @@ final class DockerComposeBrokerTest extends TestCase
         $this->assertSame(3, $refused);
     }
 
-    public function test_an_exec_with_a_terminal_asks_the_broker_to_relay_one(): void
+    public function test_an_attach_asks_the_broker_for_a_terminal_and_sends_no_command(): void
     {
         $this->assertSame(
-            [self::CLIENT, '--pty', 'compose.execWithTty', '--', self::ACCOUNT_FILE, '1', 'ADMIN_PASS', "s3 cr'3t", '', '', 'sites-http', 'bash', '-c', 'x'],
-            Privileged::compose(self::ACCOUNT_FILE)->execWithTty('sites-http', ['bash', '-c', 'x'], ['ADMIN_PASS' => "s3 cr'3t"])
+            [self::CLIENT, '--pty', 'compose.attach', '--', self::ACCOUNT_FILE, '1', 'ADMIN_PASS', "s3 cr'3t", '', '', 'dind'],
+            Privileged::compose(self::ACCOUNT_FILE)->attach('dind', ['ADMIN_PASS' => "s3 cr'3t"])
         );
         $this->assertSame(
-            [self::CLIENT, '--pty', 'compose.execWithTty', '--', self::ACCOUNT_FILE, '0', '', '/home/u/project', 'php', 'bash'],
-            Privileged::compose(self::ACCOUNT_FILE)->execWithTty('php', ['bash'], workDir: '/home/u/project')
+            [self::CLIENT, '--pty', 'compose.attach', '--', self::ACCOUNT_FILE, '0', 'root', '/home/u/project', 'php'],
+            Privileged::compose(self::ACCOUNT_FILE)->attach('php', user: 'root', workDir: '/home/u/project')
         );
     }
 
@@ -248,10 +248,13 @@ final class DockerComposeBrokerTest extends TestCase
         yield 'restart of an option' => [$file, fn (RootCompose $c) => $c->restart('--timeout=0')];
         yield 'containers of a service with a space' => [$file, fn (RootCompose $c) => $c->serviceContainers('a b')];
         yield 'cpu of a service that is an option' => [$file, fn (RootCompose $c) => $c->cpuPercent('--all')];
-        yield 'tty variable name with a space' => [$file, fn (RootCompose $c) => $c->execWithTty('php', ['true'], ['A B' => 'x'])];
-        yield 'tty user with a space' => [$file, fn (RootCompose $c) => $c->execWithTty('php', ['true'], user: 'root root')];
-        yield 'tty workdir relative' => [$file, fn (RootCompose $c) => $c->execWithTty('php', ['true'], workDir: 'home/u')];
-        yield 'tty service that is an option' => [$file, fn (RootCompose $c) => $c->execWithTty('--privileged', ['true'])];
+        yield 'attach variable name with a space' => [$file, fn (RootCompose $c) => $c->attach('php', ['A B' => 'x'])];
+        yield 'attach variable value over two lines' => [$file, fn (RootCompose $c) => $c->attach('php', ['A' => "x\ny"])];
+        yield 'attach user with a space' => [$file, fn (RootCompose $c) => $c->attach('php', user: 'root root')];
+        yield 'attach user that is an option' => [$file, fn (RootCompose $c) => $c->attach('php', user: '-u0')];
+        yield 'attach workdir relative' => [$file, fn (RootCompose $c) => $c->attach('php', workDir: 'home/u')];
+        yield 'attach workdir climbing out' => [$file, fn (RootCompose $c) => $c->attach('php', workDir: '/home/u/../v')];
+        yield 'attach service that is an option' => [$file, fn (RootCompose $c) => $c->attach('--privileged')];
     }
 
     /** @param  callable(RootCompose): mixed  $build */

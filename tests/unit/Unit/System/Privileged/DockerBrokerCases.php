@@ -180,7 +180,7 @@ final class DockerBrokerCases
         yield 'restart, sites-http from the host' => [fn () => $engine()->restart('sites-http'), true];
         yield 'serviceContainers' => [fn () => $engine()->serviceContainers('sites-http'), false];
         yield 'cpuPercent' => [fn () => $account()->cpuPercent('dind'), false];
-        yield 'execWithTty' => [fn () => $account()->execWithTty('dind', ['bash'], user: '1001:1001', workDir: '/home/alice/project'), false];
+        yield 'attach' => [fn () => $account()->attach('dind', user: '1001:1001', workDir: '/home/alice/project'), false];
         yield 'engineUpWithoutDependencies' => [fn () => Privileged::engineCompose(self::ENGINE)->upWithoutDependencies('registry-proxy'), false];
         yield 'sitesDbCacheSizes' => [fn () => Privileged::engineCompose(self::ENGINE)->sitesDbCacheSizes(), false];
     }

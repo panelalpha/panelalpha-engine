@@ -339,6 +339,7 @@ Compose projects on the host's daemon: `up`, `down`, `build` and `pull` run comp
 | `compose.apacheConfigTest` | `RootEngineServices::apacheConfigTest` | Engine API, the host's daemon | `--host` too | The core method's command in an engine service's running container, as `docker compose exec` ran it. Runs in `sites-http`. |
 | `compose.apacheGraceful` | `RootEngineServices::apacheGraceful` | Engine API, the host's daemon |  | The core method's command in an engine service's running container, as `docker compose exec` ran it. Runs in `sites-http`. |
 | `compose.apacheRestart` | `RootEngineServices::apacheRestart` | Engine API, the host's daemon |  | The core method's command in an engine service's running container, as `docker compose exec` ran it. Runs in `sites-http`. |
+| `compose.attach` | `RootCompose::attach` | command |  | `docker compose -f /opt/panelalpha/shared-hosting/users/alice/docker-compose.yml exec -u 1001:1001 -w /home/alice/project -- dind bash` |
 | `compose.build` | `RootCompose::build` | command |  | `docker compose -f /opt/panelalpha/shared-hosting/users/alice/docker-compose.yml build` |
 | `compose.cpuPercent` | `RootCompose::cpuPercent` | Engine API, the host's daemon |  | One `docker compose stats --no-stream --format {{.CPUPerc}}` line per container of the service. |
 | `compose.down` | `RootCompose::down` | command |  | `docker compose -f /opt/panelalpha/shared-hosting/users/alice/docker-compose.yml down` |
@@ -347,7 +348,6 @@ Compose projects on the host's daemon: `up`, `down`, `build` and `pull` run comp
 | `compose.engineRunningServices` | `RootEngineServices::runningServices` | Engine API, the host's daemon |  | The service names `docker compose ps --services --filter status=running` prints. |
 | `compose.engineSetEnv` | `RootEngineCompose::setEnv` | broker |  | Sets the sites-db cache sizes in the engine's `.env` in place, keeping the old file as `.env.pae-backup`. |
 | `compose.engineUpWithoutDependencies` | `RootEngineCompose::upWithoutDependencies` | command |  | `docker compose --project-directory /opt/panelalpha/shared-hosting up -d --no-deps -- registry-proxy` |
-| `compose.execWithTty` | `RootCompose::execWithTty` | command |  | `docker compose -f /opt/panelalpha/shared-hosting/users/alice/docker-compose.yml exec -u 1001:1001 -w /home/alice/project -- dind bash` |
 | `compose.eximRestart` | `RootEngineServices::eximRestart` | Engine API, the host's daemon |  | The core method's command in an engine service's running container, as `docker compose exec` ran it. Runs in `mail`. |
 | `compose.eximSendTestEmail` | `RootEngineServices::eximSendTestEmail` | Engine API, the host's daemon |  | The core method's command in an engine service's running container, as `docker compose exec` ran it. Runs in `mail`. |
 | `compose.eximUpdateConfig` | `RootEngineServices::eximUpdateConfig` | Engine API, the host's daemon |  | The core method's command in an engine service's running container, as `docker compose exec` ran it. Runs in `mail`. |

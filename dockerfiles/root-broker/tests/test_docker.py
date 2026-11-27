@@ -301,20 +301,38 @@ class ComposeFileTest(Scratch):
 
 class ExecTest(Scratch):
     def test_the_attach_shell_opens_in_the_accounts_own_service(self):
-        plan = self.plan('compose.execWithTty', self.account_file(), '1', 'DOCKER_CONFIG', '/home/alice/.d', '', '', 'dind', 'bash')
-        self.assertEqual(plan.argv[-2:], ['dind', 'bash'])
+        plan = self.plan('compose.attach', self.account_file(), '1', 'DOCKER_CONFIG', '/home/alice/.d', '', '', 'dind')
+        self.assertEqual(plan.argv[-6:], ['exec', '-e', 'DOCKER_CONFIG=/home/alice/.d', '--', 'dind', 'bash'])
+
+    def test_the_broker_picks_the_shell_and_takes_no_command(self):
+        plan = self.plan('compose.attach', self.account_file(), '0', '1001:1001', '/home/alice/project', 'php')
+        self.assertEqual(plan.argv[-8:], ['exec', '-u', '1001:1001', '-w', '/home/alice/project', '--', 'php', 'bash'])
+        for command in (['bash'], ['sh', '-c', 'id'], ['--privileged']):
+            with self.subTest(command=command):
+                self.refused('compose.attach', self.account_file(), '0', '', '', 'dind', *command)
 
     def test_a_service_of_the_account_other_than_its_own_is_refused(self):
-        for service in ('core', 'sites-http', 'mail', 'redis'):
+        for service in ('core', 'sites-http', 'mail', 'redis', '--privileged', ''):
             with self.subTest(service=service):
-                self.refused('compose.execWithTty', self.account_file(), '0', '', '', service, 'bash')
+                self.refused('compose.attach', self.account_file(), '0', '', '', service)
+
+    def test_the_attach_values_are_checked(self):
+        for given in (
+            ['0', '-u0', '', 'dind'], ['0', 'root root', '', 'dind'], ['0', 'root\n', '', 'dind'],
+            ['0', '', 'home/alice', 'dind'], ['0', '', '/home/alice/../bob', 'dind'], ['0', '', '/home/alice\n', 'dind'],
+            ['1', 'A B', 'x', '', '', 'dind'], ['1', '-e', 'x', '', '', 'dind'], ['1', 'A', 'x\ny', '', '', 'dind'],
+            ['1', 'A', 'x\0y', '', '', 'dind'], ['2', 'A', 'x', '', '', 'dind'],
+        ):
+            with self.subTest(given=given):
+                self.refused('compose.attach', self.account_file(), *given)
 
     def test_no_callers_command_runs_in_the_engines_compose_file(self):
-        for action, given in (('compose.execWithTty', ['0', '', '', 'dind', 'bash']), ('compose.up', ['']),
+        for action, given in (('compose.attach', ['0', '', '', 'dind']), ('compose.up', ['']),
                               ('compose.down', [])):
             with self.subTest(action=action):
                 self.refused(action, self.engine_file(), *given)
-        for gone in ('compose.engineExec', 'compose.execPassingEnvironment', 'compose.exec', 'compose.execAs'):
+        for gone in ('compose.engineExec', 'compose.execPassingEnvironment', 'compose.exec', 'compose.execAs',
+                     'compose.execWithTty'):
             self.assertNotIn(gone, registry())
 
     def test_a_named_shared_action_runs_only_in_the_engines_compose_file(self):
