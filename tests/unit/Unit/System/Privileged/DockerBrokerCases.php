@@ -4,6 +4,7 @@ namespace Tests\Unit\System\Privileged;
 
 use App\System\Privileged;
 use App\System\Privileged\BuildContainer;
+use App\System\Privileged\PhpBuildSteps;
 use Tests\Support\TestNetwork;
 
 /** Broker requests for the cases in docker-cases.json, which the broker's own tests plan. */
@@ -148,13 +149,15 @@ final class DockerBrokerCases
             'panelalpha/php:8.3-apache-bookworm-pa1234abcd',
         );
         $composer = new BuildContainer('1001:1002', '2048m', 'panelalpha-build', ['/app' => '/home/alice/project'], [], '/app', [], 'composer:2');
-        $script = "trap 'echo oom' EXIT; npm ci && npm run build";
+        $phpSteps = new PhpBuildSteps('', 'php bin/console assets:install', true, '8.3', false, true, true, true, ['legacy']);
 
-        yield 'nodeBuild' => [fn () => $d()->nodeBuild($node, $script), false];
-        yield 'nodeBuild, labelled as a step' => [fn () => $d()->withRunLabel($d()->nodeBuild($node, $script), 'panelalpha.step', self::STEP), false];
-        yield 'siteBuild' => [fn () => $d()->siteBuild($site, 'hugo --gc --minify --baseURL /'), false];
-        yield 'phpBuild' => [fn () => $d()->phpBuild($php, 'composer install --no-dev'), false];
-        yield 'composerInstall' => [fn () => $d()->composerInstall($composer, 'composer install --no-scripts'), false];
+        yield 'nodeBuild' => [fn () => $d()->nodeBuild($node, 'npm ci', 'npm run build'), false];
+        yield 'nodeBuild, labelled as a step' => [fn () => $d()->withRunLabel($d()->nodeBuild($node, 'npm ci', 'npm run build'), 'panelalpha.step', self::STEP), false];
+        yield 'commandBuild' => [fn () => $d()->commandBuild($node, 'pip install -r requirements.txt', ''), false];
+        yield 'rustLibraries' => [fn () => $d()->rustLibraries($node, 'check'), false];
+        yield 'siteBuild' => [fn () => $d()->siteBuild($site, '', 'hugo --gc --minify --baseURL /'), false];
+        yield 'phpBuild' => [fn () => $d()->phpBuild($php, $phpSteps), false];
+        yield 'composerInstall' => [fn () => $d()->composerInstall($composer, '8.3'), false];
         yield 'readFileFromImage, labelled as a step' => [
             fn () => $d()->withRunLabel($d()->readFileFromImage('panelalpha/php:8.3-cli', '/etc/group'), 'panelalpha.step', self::STEP),
             false,

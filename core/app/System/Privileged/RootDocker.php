@@ -7,7 +7,13 @@ final class RootDocker
 {
     private const AREA = 'docker';
 
-    private const RUNS = ['nodeBuild', 'phpBuild', 'composerInstall', 'readFileFromImage', 'checkLiteSpeedSerial'];
+    private const RUNS = ['nodeBuild', 'commandBuild', 'rustLibraries', 'phpBuild', 'composerInstall', 'readFileFromImage', 'checkLiteSpeedSerial'];
+
+    private const RUST_LIBRARY_STEPS = ['check', 'bundle', 'verify'];
+
+    private const PHP_MINOR = '/\A[0-9]+\.[0-9]+\z/';
+
+    private const CLASSMAP_DIRECTORY = '~\A[A-Za-z0-9_][A-Za-z0-9_./-]*\z~';
 
     /** @return list<string> */
     public function info(): array
@@ -326,23 +332,48 @@ final class RootDocker
     }
 
     /**
-     * $script under `sh -c`, behind the image's own entrypoint.
+     * A Node project's $install, reusing node_modules, then its $build, under `sh -c` behind the image's own entrypoint;
+     * the broker owns the script around both.
      *
      * @return list<string>
      */
-    public function nodeBuild(BuildContainer $container, string $script): array
+    public function nodeBuild(BuildContainer $container, string $install, string $build): array
     {
-        return $this->hostBuild(__FUNCTION__, $container, $script);
+        return $this->hostBuild(__FUNCTION__, $container, $this->commands($install, $build));
     }
 
     /**
-     * $script under `--entrypoint sh`, for a site generator's image whose entrypoint runs the generator itself (Hugo's).
+     * A command runtime's $install and $build in the image it runs in, under `sh -c` behind the image's own entrypoint.
      *
      * @return list<string>
      */
-    public function siteBuild(BuildContainer $container, string $script): array
+    public function commandBuild(BuildContainer $container, string $install, string $build): array
     {
-        return $this->hostBuild(__FUNCTION__, $container, $script);
+        return $this->hostBuild(__FUNCTION__, $container, $this->commands($install, $build));
+    }
+
+    /**
+     * One $step of bundling the libraries a Rust binary links and its runtime image lacks: `check`, `bundle` or `verify`.
+     *
+     * @return list<string>
+     */
+    public function rustLibraries(BuildContainer $container, string $step): array
+    {
+        if (! in_array($step, self::RUST_LIBRARY_STEPS, true)) {
+            throw InvalidArgument::of('Rust library step', $step);
+        }
+
+        return $this->hostBuild(__FUNCTION__, $container, [$step]);
+    }
+
+    /**
+     * $install and $build under `--entrypoint sh`, for a site generator's image whose entrypoint runs the generator itself (Hugo's).
+     *
+     * @return list<string>
+     */
+    public function siteBuild(BuildContainer $container, string $install, string $build): array
+    {
+        return $this->hostBuild(__FUNCTION__, $container, $this->commands($install, $build));
     }
 
     /**
@@ -350,15 +381,29 @@ final class RootDocker
      *
      * @return list<string>
      */
-    public function phpBuild(BuildContainer $container, string $script): array
+    public function phpBuild(BuildContainer $container, PhpBuildSteps $steps): array
     {
-        return $this->hostBuild(__FUNCTION__, $container, $script);
+        return $this->hostBuild(__FUNCTION__, $container, [
+            $steps->hasComposer ? 'composer' : '',
+            self::phpMinor($steps->phpMinor),
+            $steps->lockPhpContradicted ? 'lock-contradicted' : '',
+            $steps->pluginsRestricted ? 'restricted-plugins' : '',
+            $steps->mirrorLock ? 'mirrored-lock' : '',
+            $steps->mergesManifests ? 'merged-manifests' : '',
+            (string) count($steps->classmapDirs),
+            ...array_map(self::classmapDirectory(...), $steps->classmapDirs),
+            ...$this->commands($steps->install, $steps->build),
+        ]);
     }
 
-    /** @return list<string> */
-    public function composerInstall(BuildContainer $container, string $script): array
+    /**
+     * `composer install` with scripts and plugins off, pinned to $phpMinor ('' for none).
+     *
+     * @return list<string>
+     */
+    public function composerInstall(BuildContainer $container, string $phpMinor): array
     {
-        return $this->hostBuild(__FUNCTION__, $container, $script);
+        return $this->hostBuild(__FUNCTION__, $container, [self::phpMinor($phpMinor)]);
     }
 
     /**
@@ -411,10 +456,43 @@ final class RootDocker
         return $this->docker(__FUNCTION__, [Arguments::name($container)]);
     }
 
-    /** @return list<string> */
-    private function hostBuild(string $action, BuildContainer $container, string $script): array
+    /**
+     * @param  list<string>  $steps
+     * @return list<string>
+     */
+    private function hostBuild(string $action, BuildContainer $container, array $steps): array
     {
-        return $this->docker($action, ['0', ...$this->buildValues($container), $script]);
+        return $this->docker($action, ['0', ...$this->buildValues($container), ...$steps]);
+    }
+
+    /**
+     * The project's own commands, each one line.
+     *
+     * @return list<string>
+     */
+    private function commands(string $install, string $build): array
+    {
+        return [Arguments::operand($install), Arguments::operand($build)];
+    }
+
+    private static function phpMinor(string $minor): string
+    {
+        if ($minor !== '' && preg_match(self::PHP_MINOR, $minor) !== 1) {
+            throw InvalidArgument::of('PHP minor', $minor);
+        }
+
+        return $minor;
+    }
+
+    private static function classmapDirectory(string $directory): string
+    {
+        $parts = explode('/', $directory);
+        if (preg_match(self::CLASSMAP_DIRECTORY, $directory) !== 1 || str_contains(end($parts), '.')
+            || array_intersect(['', '.', '..'], $parts) !== []) {
+            throw InvalidArgument::of('classmap directory', $directory);
+        }
+
+        return $directory;
     }
 
     /**

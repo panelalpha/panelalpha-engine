@@ -28,31 +28,21 @@ class DindHostBuilderComposerTest extends TestCase
         return LocalRoot::build((new DindHostBuilder)->composerInstallArgv($account, $php, $manifest));
     }
 
-    private function script(?string $php, ?string $manifest = null): string
+    private function minor(?string $php, ?string $manifest = null): string
     {
-        return $this->build($php, $manifest)['script'];
+        return implode(' ', $this->build($php, $manifest)['steps']);
     }
 
     public function test_the_install_resolves_for_the_apps_php_not_the_images(): void
     {
-        $this->assertStringContainsString('composer config --no-plugins platform.php 8.3', $this->script('8.3'));
-    }
-
-    public function test_extensions_stay_ignored(): void
-    {
-        // The Composer image does not carry the app's extension set; those
-        // are satisfied by the runtime image instead. Only the PHP *version*
-        // has to be honoured here.
-        $script = $this->script('8.3');
-
-        $this->assertStringContainsString("--ignore-platform-req='ext-*'", $script);
-        $this->assertStringNotContainsString('--ignore-platform-reqs', $script);
+        $this->assertSame('8.3', $this->minor('8.3'));
+        $this->assertSame('8.3', $this->minor('8.3', PhpHostBuild::RUNTIME_MANIFEST_FILE));
     }
 
     public function test_a_project_with_no_composer_json_keeps_the_old_behaviour(): void
     {
         // Nothing to resolve for, so nothing to pin.
-        $this->assertStringContainsString('--ignore-platform-reqs', $this->script(null));
+        $this->assertSame('', $this->minor(null));
     }
 
     public function test_a_version_that_is_not_a_minor_is_not_interpolated(): void
@@ -61,22 +51,7 @@ class DindHostBuilderComposerTest extends TestCase
         // up inside a shell command, so anything unexpected falls back rather
         // than being pasted in.
         foreach (['8', '8.3.1', '$(id)', '8.3; rm -rf /', ''] as $bogus) {
-            $script = $this->script($bogus);
-
-            $this->assertStringContainsString('--ignore-platform-reqs', $script, $bogus);
-            $this->assertStringNotContainsString('platform.php', $script, $bogus);
-        }
-    }
-
-    public function test_scripts_and_plugins_stay_disabled(): void
-    {
-        // Both execute arbitrary PHP from the customer's repository, and this
-        // install runs on the host daemon rather than in the account sandbox.
-        foreach ([null, '8.3'] as $php) {
-            $script = $this->script($php);
-
-            $this->assertStringContainsString('--no-scripts', $script);
-            $this->assertStringContainsString('--no-plugins', $script);
+            $this->assertSame('', $this->minor($bogus), $bogus);
         }
     }
 
@@ -121,10 +96,5 @@ class DindHostBuilderComposerTest extends TestCase
         foreach ([null, PhpHostBuild::RUNTIME_MANIFEST_FILE] as $manifest) {
             $this->assertSame('1', $this->build('8.3', $manifest)['environment']['COMPOSER_NO_BLOCKING'] ?? null);
         }
-    }
-
-    public function test_the_install_still_excludes_dev_packages(): void
-    {
-        $this->assertStringContainsString('--no-dev', $this->script('8.3', PhpHostBuild::RUNTIME_MANIFEST_FILE));
     }
 }

@@ -132,7 +132,7 @@ class HostCompileAppRootTest extends TestCase
 
         $this->assertCount(1, $commands, 'vendor/ is already resolved, so only the Node build runs');
         $this->assertSame('/app/www', self::workdir($commands[0]));
-        $this->assertStringContainsString('npm run build', LocalRoot::build($commands[0])['script']);
+        $this->assertStringContainsString('npm run build', LocalRoot::buildScript($commands[0]));
     }
 
     public function test_an_unresolved_app_root_gets_its_composer_pass_there_too(): void

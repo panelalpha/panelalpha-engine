@@ -15,6 +15,7 @@ use App\Lib\Deploy\Dind\DindEngine;
 use App\Lib\Deploy\Dind\DindHostBuilder;
 use App\Lib\Deploy\Dind\HostBuildSlot;
 use App\Lib\Deploy\Engine\BuildMemory;
+use App\Lib\Deploy\Engine\EngineAccount;
 use App\Lib\Deploy\Engine\HostBuilder;
 use App\Lib\Deploy\EnvFile;
 use App\Lib\Deploy\Plan\DeployOutcome;
@@ -59,6 +60,7 @@ use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Deploy\Platform\WorkspaceBuild;
 use App\Lib\Deploy\Platform\WorkspaceDocsSite;
 use App\System\Privileged;
+use App\System\Privileged\PhpBuildSteps;
 use App\System\Project\Dind as DindProject;
 use App\System\Project\Dind\Source\GitRepository;
 use App\System\Project\Dind\Strategy\PythonBase;
@@ -273,10 +275,9 @@ class HostCompile
     {
         $account = $this->project->engineAccount();
         $env = is_array($decision['env'] ?? null) ? $decision['env'] : [];
-        $script = HostNodeBuild::plainScript($install, $build);
         $image = $this->hostImage($image);
         $process = $this->runHostBuild(
-            static fn (HostBuilder $builder): array => $builder->siteBuildArgv($account, $image, $script, $env, $appRoot),
+            static fn (HostBuilder $builder): array => $builder->siteBuildArgv($account, $image, $install, $build, $env, $appRoot),
             self::NODE_BUILD_TIMEOUT_SECONDS
         );
         if (! $process->isSuccessful()) {
@@ -1078,15 +1079,15 @@ class HostCompile
         $this->project->shell()->logger()?->info(
             "Bundling the libraries {$runtimeImage} lacks from {$compileImage} into ".RustRuntimeLibraries::DIR
         );
-        $this->runContainer($projectDir, $compileImage, '', RustRuntimeLibraries::bundleScript(), [], false, false);
-        $this->runContainer($projectDir, $runtimeImage, '', RustRuntimeLibraries::verifyScript(), [], false, false);
+        $this->runRustLibraries($projectDir, $compileImage, RustRuntimeLibraries::BUNDLE);
+        $this->runRustLibraries($projectDir, $runtimeImage, RustRuntimeLibraries::VERIFY);
     }
 
     /** False too when the runtime image cannot even run the check: it then starts unbundled. */
     private function runtimeLacksRustLibraries(string $projectDir, string $runtimeImage): bool
     {
         try {
-            $this->runContainer($projectDir, $runtimeImage, '', RustRuntimeLibraries::checkScript(), [], false, false);
+            $this->runRustLibraries($projectDir, $runtimeImage, RustRuntimeLibraries::CHECK);
         } catch (DeployCancelledException $e) {
             throw $e;
         } catch (\Exception $e) {
@@ -1195,13 +1196,13 @@ class HostCompile
     ): void {
         $install = is_string($decision['install_command'] ?? null) ? $decision['install_command'] : '';
         $build = is_string($decision['build_command'] ?? null) ? $decision['build_command'] : '';
-        if (PhpHostBuild::script($install, $build, $hasComposer) === '') {
+        if (! PhpHostBuild::runsAnything(PhpHostBuild::steps($install, $build, $hasComposer))) {
             return;
         }
 
         $account = $this->project->engineAccount();
         $manifest = $this->runtimeComposerManifest($account->projectDir(), $appRoot);
-        $script = $this->phpBuildScript($install, $build, $hasComposer, $appRoot, $manifest);
+        $steps = $this->phpBuildSteps($install, $build, $hasComposer, $appRoot, $manifest);
 
         $logger = $this->project->shell()->logger();
         $withCache = $this->prepareCache();
@@ -1210,7 +1211,7 @@ class HostCompile
         $image = $this->hostImage($image, $extensions, $packages);
 
         $process = $this->runHostBuild(
-            static fn (HostBuilder $builder): array => $builder->phpBuildArgv($account, $image, $script, $appRoot, $withCache, $manifest),
+            static fn (HostBuilder $builder): array => $builder->phpBuildArgv($account, $image, $steps, $appRoot, $withCache, $manifest),
             self::PHP_BUILD_TIMEOUT_SECONDS
         );
 
@@ -1222,17 +1223,17 @@ class HostCompile
     }
 
     /**
-     * The host build script: pinned to the engine's PHP minor, without the platform check for a lock that
+     * The host build's steps: pinned to the engine's PHP minor, without the platform check for a lock that
      * contradicts itself (egroupware), plugins only under the engine's $manifest.
      */
-    private function phpBuildScript(
+    private function phpBuildSteps(
         string $install,
         string $build,
         bool $hasComposer,
         string $appRoot,
         ?string $manifest
-    ): string {
-        return PhpHostBuild::script(
+    ): PhpBuildSteps {
+        return PhpHostBuild::steps(
             $install,
             $build,
             $hasComposer,
@@ -1462,17 +1463,14 @@ class HostCompile
         bool $isNode = true,
         string $appRoot = ''
     ): void {
-        $account = $this->project->engineAccount();
-        if ($projectDir !== $account->projectDir()) {
-            throw new \InvalidArgumentException('Refusing host build outside the account project directory');
-        }
+        $account = $this->compilingAccount($projectDir);
         if ($isNode) {
             $env = $this->withNodeModulesLinker($env, $projectDir, $appRoot);
             $env = $this->withoutUnusableYarnPath($env, $projectDir, $appRoot);
             $build = $this->withLegacyOpenssl($build, $projectDir, $appRoot);
         }
         $image = $this->hostImage($image);
-        $process = $this->runHostBuild(
+        $this->runCompile(
             static fn (HostBuilder $builder): array => $builder->nodeBuildArgv(
                 $account,
                 $image,
@@ -1482,10 +1480,32 @@ class HostCompile
                 $isolateNodeModules,
                 $isNode,
                 $appRoot
-            ),
-            self::NODE_BUILD_TIMEOUT_SECONDS
+            )
         );
+    }
 
+    /** One of the {@see RustRuntimeLibraries} steps, in $image. */
+    private function runRustLibraries(string $projectDir, string $image, string $step): void
+    {
+        $account = $this->compilingAccount($projectDir);
+        $image = $this->hostImage($image);
+        $this->runCompile(static fn (HostBuilder $builder): array => $builder->rustLibrariesArgv($account, $image, $step));
+    }
+
+    private function compilingAccount(string $projectDir): EngineAccount
+    {
+        $account = $this->project->engineAccount();
+        if ($projectDir !== $account->projectDir()) {
+            throw new \InvalidArgumentException('Refusing host build outside the account project directory');
+        }
+
+        return $account;
+    }
+
+    /** @param  \Closure(HostBuilder): list<string>  $argv */
+    private function runCompile(\Closure $argv): void
+    {
+        $process = $this->runHostBuild($argv, self::NODE_BUILD_TIMEOUT_SECONDS);
         if (! $process->isSuccessful()) {
             throw $this->afterInstall($process, $this->hostBuildFailure($process, 'Host static asset compile failed'));
         }

@@ -33,7 +33,6 @@ class CheckoutReadsTest extends TestCase
         'Inspect/RecipeFileOverlay.php',
         'Plan/DeployOutcome.php',
         'Platform/PlatformRegistry.php',
-        'Platform/Runtime/Php/PhpHostBuild.php',
         'Platform/Runtime/RuntimeImageCatalog.php',
         'Platform/SourceRecipes.php',
         'Sidecar/SidecarDialects.php',

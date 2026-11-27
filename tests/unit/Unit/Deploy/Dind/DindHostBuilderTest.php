@@ -51,14 +51,11 @@ class DindHostBuilderTest extends TestCase
             true,
             'www'
         ));
-        $script = $build['script'];
 
         $this->assertContains('/home/groupoffice/project:/app', $build['mounts']);
         $this->assertSame('/app/www', $build['workdir']);
         $this->assertContains(ProjectCache::dirFor('groupoffice').'/node_modules:/app/www/node_modules', $build['mounts']);
-        $this->assertStringContainsString('if [ -f /app/www/package.json ]', $script);
-        $this->assertStringContainsString('cmp -s /app/www/package-lock.json /app/www/node_modules/.pa-lock', $script);
-        $this->assertStringNotContainsString(' /app/package.json', $script);
+        $this->assertSame(['npm ci', 'npm run build'], $build['steps']);
     }
 
     public function test_the_composer_pass_runs_in_the_app_root(): void
@@ -91,6 +88,23 @@ class DindHostBuilderTest extends TestCase
         );
     }
 
+    public function test_a_command_runtime_asks_for_its_own_build_not_a_node_one(): void
+    {
+        $request = $this->builder()->nodeBuildArgv($this->account('pyapp'), 'python:3.12-slim', 'pip install -r requirements.txt', '', [], false, false);
+
+        $this->assertSame('docker.commandBuild', LocalRoot::action($request));
+        $this->assertSame(['pip install -r requirements.txt', ''], LocalRoot::build($request)['steps']);
+    }
+
+    public function test_the_rust_library_steps_are_named_not_scripted(): void
+    {
+        $request = $this->builder()->rustLibrariesArgv($this->account('rustapp'), 'rust:1-bookworm', 'bundle');
+
+        $this->assertSame('docker.rustLibraries', LocalRoot::action($request));
+        $this->assertSame(['bundle'], LocalRoot::build($request)['steps']);
+        $this->assertContains('/home/rustapp/project:/app', LocalRoot::build($request)['mounts']);
+    }
+
     public function test_refuses_a_build_with_nothing_to_run(): void
     {
         $this->expectException(\InvalidArgumentException::class);
@@ -107,12 +121,8 @@ class DindHostBuilderTest extends TestCase
         $build = LocalRoot::build($this->builder()->composerInstallArgv($this->account('acme-shop')));
 
         $this->assertSame(Images::COMPOSER_IMAGE, $build['image']);
-        $script = $build['script'];
-        $this->assertStringContainsString('composer install', $script);
-        $this->assertStringContainsString('--ignore-platform-reqs', $script);
-        // Both run arbitrary PHP from the repo, and this build is on the host.
-        $this->assertStringContainsString('--no-scripts', $script);
-        $this->assertStringContainsString('--no-plugins', $script);
+        $this->assertSame('docker.composerInstall', LocalRoot::action($this->builder()->composerInstallArgv($this->account('acme-shop'))));
+        $this->assertSame([''], $build['steps']);
         $this->assertContains('/home/acme-shop/project:/app', $build['mounts']);
         $this->assertSame('', $build['network']);
         $this->assertSame('1001:1002', $build['user']);

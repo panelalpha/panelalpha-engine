@@ -150,7 +150,8 @@ class ShellOperationsHostStepTest extends TestCase
     {
         return Privileged::docker()->nodeBuild(
             new BuildContainer('1001:1001', '2g', null, ['/app' => '/home/'.$this->username.'/project'], [], '/app', [], 'node:22'),
-            'npm ci'
+            'npm ci',
+            ''
         );
     }
 

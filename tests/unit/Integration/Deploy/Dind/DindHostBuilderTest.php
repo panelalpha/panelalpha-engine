@@ -39,9 +39,10 @@ class DindHostBuilderTest extends TestCase
         $this->assertSame(Images::NODE_IMAGE, $build['image']);
         $this->assertSame('node-server', $build['environment']['NITRO_PRESET'] ?? null);
         $this->assertSame('0', $build['environment']['COREPACK_ENABLE_AUTO_PIN'] ?? null, 'corepack wrote packageManager into the checkout');
-        $this->assertStringContainsString('node_modules cache hit', $build['script']);
-        $this->assertStringContainsString('npm ci --no-audit --no-fund', $build['script']);
-        $this->assertStringContainsString('astro build', $build['script']);
+        $script = LocalRoot::buildScript($request);
+        $this->assertStringContainsString('node_modules cache hit', $script);
+        $this->assertStringContainsString('npm ci --no-audit --no-fund', $script);
+        $this->assertStringContainsString('astro build', $script);
     }
 
     public function test_a_site_below_the_checkout_root_is_built_there_with_the_whole_checkout_mounted(): void
@@ -49,6 +50,7 @@ class DindHostBuilderTest extends TestCase
         $build = LocalRoot::build($this->builder()->siteBuildArgv(
             $this->account('jekyll'),
             'ruby:3.3-bookworm',
+            '',
             'gem install github-pages --no-document',
             [],
             'docs'

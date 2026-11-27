@@ -31,7 +31,7 @@ class HostCompilePhpPlatformPinTest extends TestCase
     {
         $this->assertNotNull($request, 'the host PHP build ran nothing');
 
-        return LocalRoot::build($request)['script'];
+        return LocalRoot::buildScript($request);
     }
 
     /** @return array<string, string> */
@@ -139,7 +139,7 @@ class HostCompilePhpPlatformPinTest extends TestCase
      * A committed lock does not, by itself, need a runtime manifest --
      * `install` reads the lock and resolves nothing, so a require-dev pin
      * cannot block it. But *this* project's minor still gets pinned (every
-     * project with a composer.json does, {@see PhpHostBuild::platformPin()}),
+     * project with a composer.json does, {@see PhpHostBuild::pinnedMinor()}),
      * and `composer config` writes wherever COMPOSER points. Left unset, that
      * is composer.json -- exactly the file ADR-0001 says the engine may never
      * write. So the pin redirects Composer to a runtime manifest here too,
@@ -329,7 +329,7 @@ class HostCompilePhpPlatformPinTest extends TestCase
 
         $this->assertStringContainsString('--ignore-platform-req=php', $script);
         $this->assertStringNotContainsString('--ignore-platform-reqs', $script);
-        $this->assertStringContainsString(PhpHostBuild::lockContradictionNote(), $script);
+        $this->assertStringContainsString('composer.lock pins a PHP its own packages reject', $script);
     }
 
     /**

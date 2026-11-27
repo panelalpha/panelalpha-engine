@@ -7,7 +7,7 @@ source by name, so each is walked without following links right before the run.
 
 from .. import paths, values
 from ..refused import Refused
-from . import hostapi, hostbuilds, hostcontainers, hostimages, hostruns
+from . import hostapi, hostbuilds, hostbuildscripts, hostcontainers, hostimages, hostruns
 from .sequence import flag, group, nothing, reads, rest, step
 
 LITESPEED_IMAGE = 'litespeedtech/litespeed'
@@ -45,9 +45,14 @@ def memory(value):
 
 labels = group(values.name, values.operand)
 mount_pairs = group(values.mount_path, values.mount_path)
-read_build = reads(
+read_container = reads(
     labels, build_user, memory, build_network, mount_pairs, mount_pairs, values.path,
-    group(values.environment_name, values.text), values.image, values.text,
+    group(values.environment_name, values.text), values.image,
+)
+read_commands = reads(hostbuildscripts.command, hostbuildscripts.command)
+read_php_steps = reads(
+    flag('composer'), hostbuildscripts.php_minor, flag('lock-contradicted'), flag('restricted-plugins'),
+    flag('mirrored-lock'), flag('merged-manifests'), group(hostbuildscripts.classmap_directory), read_commands,
 )
 
 
@@ -77,15 +82,17 @@ def build_arguments(given):
     return found
 
 
-def host_build(entrypoint, command):
-    """A build container on the host's daemon, its mounts checked right before the run."""
-    def prepare(context, run_labels, user, memory_limit, network, mounts, read_only, workdir, environment, image, script):
+def host_build(entrypoint, command, read, script):
+    """A build container on the host's daemon running the broker's `script` of the values `read` takes, its mounts
+    checked right before the run."""
+    def prepare(context, run_labels, user, memory_limit, network, mounts, read_only, workdir, environment, image,
+                *given):
         return (hostruns.Spec.hardened(
-            memory_limit, image=image, cmd=(*command, script), entrypoint=entrypoint, user=user,
+            memory_limit, image=image, cmd=(*command, script(workdir, *given)), entrypoint=entrypoint, user=user,
             workdir=workdir, environment=tuple(environment), labels=tuple(run_labels), network=network,
             binds=(*binds(context, mounts, ''), *binds(context, read_only, ':ro')),
         ),)
-    return hostapi.asking(read_build, hostruns.run_container, prepare)
+    return hostapi.asking(reads(read_container, read), hostruns.run_container, prepare)
 
 
 def binds(context, mounts, suffix):
@@ -171,10 +178,16 @@ BUILDS = {
 }
 
 RUNS = {
-    'nodeBuild': host_build((), ('sh', '-c')),
-    'phpBuild': host_build(('sh',), ('-e', '-c')),
-    'composerInstall': host_build(('sh',), ('-c',)),
-    'siteBuild': host_build(('sh',), ('-c',)),
+    'nodeBuild': host_build((), ('sh', '-c'), read_commands, hostbuildscripts.node_build),
+    'commandBuild': host_build((), ('sh', '-c'), read_commands, hostbuildscripts.plain_build),
+    'phpBuild': host_build(('sh',), ('-e', '-c'), read_php_steps, hostbuildscripts.php_build),
+    'composerInstall': host_build(
+        ('sh',), ('-c',), reads(hostbuildscripts.php_minor), hostbuildscripts.composer_install,
+    ),
+    'siteBuild': host_build(('sh',), ('-c',), read_commands, hostbuildscripts.plain_build),
+    'rustLibraries': host_build(
+        (), ('sh', '-c'), reads(hostbuildscripts.rust_library_step), hostbuildscripts.rust_libraries,
+    ),
     'readFileFromImage': hostapi.asking(
         reads(labels, values.image, values.path), hostruns.run_container, read_file_from_image,
     ),

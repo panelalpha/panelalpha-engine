@@ -176,36 +176,7 @@ class HostNodeBuildTest extends TestCase
         $this->assertSame('', HostNodeBuild::bunBuildCommand(''));
     }
 
-    /** A pnpm build printed `cp: cannot stat '/app/package-lock.json'`. */
-    public function test_only_an_existing_lockfile_is_stamped_into_node_modules(): void
-    {
-        $script = HostNodeBuild::innerScript('pnpm install --frozen-lockfile', 'pnpm run build');
-
-        $this->assertStringNotContainsString('cp /app/package-lock.json', $script);
-        $this->assertStringContainsString(
-            'if [ -f "/app/$f" ] && [ -d /app/node_modules ]; then cp "/app/$f" /app/node_modules/.pa-lock; break; fi',
-            $script
-        );
-    }
-
-    /**
-     * The same lockfile installed by another manager is no cache hit: a Bun build after an npm one ran
-     * `tsc` against npm's tree, which held a node-cron the Bun lockfile does not.
-     */
-    public function test_a_cache_hit_needs_the_install_that_wrote_node_modules(): void
-    {
-        $npm = HostNodeBuild::innerScript('npm ci', 'npm run build');
-        $bun = HostNodeBuild::innerScript('bun install', 'bun run build');
-        $npmKey = HostNodeBuild::installKey('npm ci');
-
-        $this->assertMatchesRegularExpression('/^[0-9a-f]{16}$/', $npmKey);
-        $this->assertNotSame($npmKey, HostNodeBuild::installKey('bun install'));
-        $this->assertStringContainsString("grep -qsx {$npmKey} /app/node_modules/.pa-install && {", $npm);
-        $this->assertStringContainsString("if [ -d /app/node_modules ]; then echo {$npmKey} > /app/node_modules/.pa-install; fi", $npm);
-        $this->assertStringNotContainsString($npmKey, $bun);
-    }
-
-    public function test_package_manager_setup_runs_even_on_a_node_modules_cache_hit(): void
+    public function test_an_install_splits_into_its_provisioning_and_the_install(): void
     {
         $install = 'corepack enable && corepack prepare pnpm@10 --activate && pnpm install --frozen-lockfile';
 
@@ -221,17 +192,6 @@ class HostNodeBuildTest extends TestCase
             ['', 'npm ci --no-audit --no-fund'],
             HostNodeBuild::splitToolingPrefix('npm ci --no-audit --no-fund')
         );
-
-        // corepack has to sit before the cache check, or `pnpm run build` on a
-        // second deploy runs without pnpm ever being put on PATH.
-        $script = HostNodeBuild::innerScript($install, 'pnpm run build');
-        $this->assertStringStartsWith('export PATH=/tmp/corepack-bin:/tmp/corepack-npm/bin:$PATH', $script);
-        $this->assertStringContainsString(
-            'corepack enable --install-directory /tmp/corepack-bin && corepack prepare pnpm@10 --activate',
-            $script
-        );
-        $this->assertStringEndsWith('fi; } && echo "'.HostNodeBuild::INSTALLED_MARKER.'" && pnpm run build', $script);
-        $this->assertStringNotContainsString('hit"; else corepack', $script);
     }
 
     /**
@@ -251,17 +211,12 @@ class HostNodeBuildTest extends TestCase
 
             $this->assertStringStartsWith(JsPackageManager::ENSURE_COREPACK . ' && corepack enable', $prepare, $pm);
             $this->assertStringStartsWith('HUSKY=0 LEFTHOOK=0 CI=1 ' . $pm . ' install', $rest, $pm);
-
-            $script = HostNodeBuild::innerScript($install, JsPackageManager::scriptCommand($pm, 'build'));
             $this->assertStringContainsString(
-                'corepack enable --install-directory /tmp/corepack-bin',
-                $script,
+                'mkdir -p /tmp/corepack-bin && corepack enable --install-directory /tmp/corepack-bin',
+                HostNodeBuild::provisioning($install),
                 $pm
             );
-            // The bare form is what needs root. It must not survive anywhere.
-            $this->assertStringNotContainsString('corepack enable && ', $script, $pm);
-            $this->assertStringNotContainsString('npm install -g corepack', $script, $pm);
-            $this->assertStringContainsString('npm install -g --prefix /tmp/corepack-npm corepack', $script, $pm);
+            $this->assertStringNotContainsString('npm install -g corepack', HostNodeBuild::provisioning($install), $pm);
         }
     }
 
@@ -287,37 +242,5 @@ class HostNodeBuildTest extends TestCase
         [$prepare, $rest] = HostNodeBuild::splitToolingPrefix($install);
         $this->assertStringStartsWith("sh -c 'command -v corepack", $prepare);
         $this->assertStringStartsWith('HUSKY=0 LEFTHOOK=0 CI=1 pnpm install', $rest);
-    }
-
-    /**
-     * A site generator's image carries no Node, but its install can be a JS one (VitePress's
-     * `{{js.install}}`): the account running the site build cannot write /usr/local, so corepack and npm
-     * had to be moved under /tmp here too, or the build died with
-     * `EACCES: permission denied, symlink '…pnpm.js' -> '/usr/local/bin/pnpm'`.
-     */
-    public function test_a_site_build_provisions_corepack_like_a_node_build(): void
-    {
-        $install = JsPackageManager::installCommand('pnpm', ['pnpm-lock.yaml' => true]);
-
-        $script = HostNodeBuild::plainScript($install, 'npx vitepress build docs');
-        $this->assertStringStartsWith('export PATH=/tmp/corepack-bin:/tmp/corepack-npm/bin:$PATH', $script);
-        $this->assertStringContainsString('corepack enable --install-directory /tmp/corepack-bin', $script);
-        $this->assertStringContainsString('npm install -g --prefix /tmp/corepack-npm corepack', $script);
-        $this->assertStringNotContainsString('corepack enable && ', $script);
-        $this->assertStringNotContainsString('npm install -g corepack', $script);
-        // The install keeps the environment it came with, and the build still runs after it.
-        $this->assertStringContainsString('HUSKY=0 LEFTHOOK=0 CI=1 pnpm install --frozen-lockfile', $script);
-        $this->assertStringEndsWith('&& npx vitepress build docs', $script);
-    }
-
-    /** A site generator's own tooling is left exactly as the recipe wrote it. */
-    public function test_a_site_build_without_node_tooling_is_unchanged(): void
-    {
-        $this->assertSame(
-            'bundle install --jobs 4 --retry 3 && bundle exec jekyll build',
-            HostNodeBuild::plainScript('bundle install --jobs 4 --retry 3', 'bundle exec jekyll build')
-        );
-        $this->assertSame('hugo --gc --minify --baseURL /', HostNodeBuild::plainScript('', 'hugo --gc --minify --baseURL /'));
-        $this->assertSame('', HostNodeBuild::plainScript('', ''));
     }
 }

@@ -19,7 +19,7 @@ class DindHostBuilderPhpTest extends TestCase
 
     public function test_it_runs_as_the_account_and_gives_up_every_privilege(): void
     {
-        $request = (new DindHostBuilder)->phpBuildArgv($this->account(), self::IMAGE, 'composer install --no-dev');
+        $request = (new DindHostBuilder)->phpBuildArgv($this->account(), self::IMAGE, PhpHostBuild::steps('composer install --no-dev', '', true));
         $build = LocalRoot::build($request);
 
         $this->assertSame('1001:1001', $build['user']);
@@ -34,7 +34,7 @@ class DindHostBuilderPhpTest extends TestCase
      */
     public function test_it_does_not_rely_on_the_images_entrypoint(): void
     {
-        $request = (new DindHostBuilder)->phpBuildArgv($this->account(), self::IMAGE, 'composer install --no-dev');
+        $request = (new DindHostBuilder)->phpBuildArgv($this->account(), self::IMAGE, PhpHostBuild::steps('composer install --no-dev', '', true));
 
         $this->assertSame('docker.phpBuild', LocalRoot::action($request));
         $this->assertSame([], LocalRoot::plain($request));

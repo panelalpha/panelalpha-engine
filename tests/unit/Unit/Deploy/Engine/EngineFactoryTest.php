@@ -12,6 +12,7 @@ use App\Lib\Deploy\Engine\EngineFactory;
 use App\Lib\Deploy\Engine\HostBuilder;
 use App\Lib\Deploy\Engine\ImageStore;
 use App\Lib\Deploy\Engine\UnknownEngineException;
+use App\System\Privileged\PhpBuildSteps;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -195,7 +196,12 @@ final class FakeEngine implements ContainerEngine
                 return ['podman', 'run'];
             }
 
-            public function siteBuildArgv(EngineAccount $account, string $image, string $script, array $env = [], string $appRoot = ''): array
+            public function rustLibrariesArgv(EngineAccount $account, string $image, string $step): array
+            {
+                return ['podman', 'run'];
+            }
+
+            public function siteBuildArgv(EngineAccount $account, string $image, string $install, string $build, array $env = [], string $appRoot = ''): array
             {
                 return ['podman', 'run'];
             }
@@ -203,7 +209,7 @@ final class FakeEngine implements ContainerEngine
             public function phpBuildArgv(
                 EngineAccount $account,
                 string $image,
-                string $script,
+                PhpBuildSteps $steps,
                 string $appRoot = '',
                 bool $withCache = true,
                 ?string $manifest = null

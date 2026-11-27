@@ -4,7 +4,7 @@ namespace App\Lib\Deploy\Platform\Runtime;
 
 /**
  * Shared libraries a Rust binary links (diesel's libpq) that the slim runtime image lacks, copied from
- * the build image by the three scripts below; both are bookworm, so they are the versions apt would install.
+ * the build image in three steps the root broker runs; both are bookworm, so they are the versions apt would install.
  */
 final class RustRuntimeLibraries
 {
@@ -14,61 +14,14 @@ final class RustRuntimeLibraries
     /** Written by the check only when something is missing: the signal to bundle. */
     public const MISSING_FILE = self::DIR.'/.missing';
 
-    /** Sonames the runtime image resolves itself, which are never copied. */
-    private const PROVIDED_FILE = self::DIR.'/.provided';
+    /** The runtime image: writes {@see MISSING_FILE} only when a binary names a library it cannot resolve. */
+    public const CHECK = 'check';
 
-    /** The candidates the start command picks from. {@see RustRuntime::startCommand()} */
-    private const BINARIES = "find ./target/release -maxdepth 1 -type f -perm -u+x ! -name '*.d' ! -name '*.so'";
+    /** The build image: copies what the runtime image lacks into {@see DIR}. */
+    public const BUNDLE = 'bundle';
 
-    /** Each binary on its own, so ldd prints no per-file header. */
-    private const LDD = self::BINARIES.' -exec ldd {} \; 2>/dev/null';
-
-    private const NOT_FOUND = "awk '\$2 == \"=>\" && \$3 == \"not\" {print \$1}' | sort -u";
-
-    /**
-     * Runtime image: clears the last deploy's bundle, and writes {@see MISSING_FILE} only when a
-     * binary names a library it cannot resolve; an image with no ldd is left alone.
-     */
-    public static function checkScript(): string
-    {
-        return 'd='.self::DIR.'; rm -rf "$d";'
-            .' command -v ldd >/dev/null 2>&1 || exit 0;'
-            .' m=$('.self::LDD.' | '.self::NOT_FOUND.');'
-            .' [ -z "$m" ] && exit 0;'
-            .' mkdir -p "$d" && printf \'%s\n\' $m > '.self::MISSING_FILE.' &&'
-            .' { ldconfig -p 2>/dev/null | awk \'NR > 1 {print $1}\';'
-            .' '.self::LDD.' | awk \'$2 == "=>" && $3 ~ /^\// {print $1}\'; } | sort -u > '.self::PROVIDED_FILE.' &&'
-            .' echo "PANELALPHA: the runtime image has no" $m';
-    }
-
-    /**
-     * Build image, where ldd gives the whole closure (libpq's Kerberos and LDAP) in one pass;
-     * whatever the runtime image already resolves stays out, glibc included.
-     */
-    public static function bundleScript(): string
-    {
-        return 'd='.self::DIR.';'
-            .' '.self::LDD.' | awk \'$2 == "=>" && $3 ~ /^\// {print $1, $3}\' | sort -u |'
-            .' while read -r so path; do'
-            .' grep -qxF "$so" '.self::PROVIDED_FILE.' && continue;'
-            .' cp -L "$path" "$d/$so" || exit 1;'
-            .' echo "PANELALPHA: bundling $so from the build image";'
-            .' done';
-    }
-
-    /**
-     * Runtime image again, with the bundle on the start command's path; anything still unresolved
-     * fails the deploy here, naming it, rather than restart-looping behind a 502.
-     */
-    public static function verifyScript(): string
-    {
-        return 'd='.self::DIR.';'
-            .' m=$(LD_LIBRARY_PATH="$PWD/$d" '.self::LDD.' | '.self::NOT_FOUND.');'
-            .' rm -f '.self::MISSING_FILE.' '.self::PROVIDED_FILE.';'
-            .' [ -z "$m" ] && exit 0;'
-            .' echo "PANELALPHA: the Rust binary needs" $m "and neither the runtime nor the build image has it" >&2;'
-            .' exit 1';
-    }
+    /** The runtime image again, with the bundle on the path: fails naming anything still unresolved. */
+    public const VERIFY = 'verify';
 
     /**
      * The start command's first statement. A no-op for every binary that

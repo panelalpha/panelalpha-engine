@@ -18,7 +18,7 @@ class HostCompileRustLibrariesTest extends TestCase
     public function test_a_binary_the_runtime_image_can_run_costs_one_check_and_nothing_else(): void
     {
         $this->assertSame(
-            [['image' => 'rust:1-slim-bookworm', 'script' => RustRuntimeLibraries::checkScript()]],
+            [self::step('rust:1-slim-bookworm', RustRuntimeLibraries::CHECK)],
             $this->bundle('rust:1-bookworm', 'rust:1-slim-bookworm', false)
         );
     }
@@ -27,9 +27,9 @@ class HostCompileRustLibrariesTest extends TestCase
     {
         $this->assertSame(
             [
-                ['image' => 'rust:1-slim-bookworm', 'script' => RustRuntimeLibraries::checkScript()],
-                ['image' => 'rust:1-bookworm', 'script' => RustRuntimeLibraries::bundleScript()],
-                ['image' => 'rust:1-slim-bookworm', 'script' => RustRuntimeLibraries::verifyScript()],
+                self::step('rust:1-slim-bookworm', RustRuntimeLibraries::CHECK),
+                self::step('rust:1-bookworm', RustRuntimeLibraries::BUNDLE),
+                self::step('rust:1-slim-bookworm', RustRuntimeLibraries::VERIFY),
             ],
             $this->bundle('rust:1-bookworm', 'rust:1-slim-bookworm', true)
         );
@@ -48,5 +48,11 @@ class HostCompileRustLibrariesTest extends TestCase
         $this->expectException(\Exception::class);
 
         $this->bundle('rust:1-bookworm', 'rust:1-slim-bookworm', true, [0, 0, 1]);
+    }
+
+    /** @return array{image: string, action: string, steps: list<string>} */
+    private static function step(string $image, string $step): array
+    {
+        return ['image' => $image, 'action' => 'docker.rustLibraries', 'steps' => [$step]];
     }
 }

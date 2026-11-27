@@ -315,8 +315,8 @@ class HostCompileFallbacksTest extends TestCase
         $this->assertCount(4, $images);
         $this->assertSame([$images[0], 'rust:1-slim-bookworm', $images[0], 'rust:1-slim-bookworm'], $images);
         $this->assertSame(
-            [RustRuntimeLibraries::checkScript(), RustRuntimeLibraries::bundleScript(), RustRuntimeLibraries::verifyScript()],
-            array_column(array_slice($system->builds, 1), 4),
+            [RustRuntimeLibraries::CHECK, RustRuntimeLibraries::BUNDLE, RustRuntimeLibraries::VERIFY],
+            array_column(array_slice($system->builds, 1), 3),
         );
         $this->assertContains("Bundling the libraries rust:1-slim-bookworm lacks from {$images[0]} into ".RustRuntimeLibraries::DIR, $this->lines());
     }
@@ -512,8 +512,8 @@ class HostCompileFallbacksTest extends TestCase
         $system = $this->compile(['onBuild' => fn (): mixed => $this->write('public/index.html', '<!doctype html>')]);
 
         $this->assertSame(['site-build', $this->home.'/project', 'ghcr.io/gohugoio/hugo:v0.170.1'], array_slice($system->builds[0], 0, 3));
-        $this->assertSame('hugo --gc --minify --baseURL /', $system->builds[0][3]);
-        $this->assertSame('/var/cache/pa-js/hugo', json_decode($system->builds[0][4], true)['HUGO_CACHEDIR'] ?? null);
+        $this->assertSame(['', 'hugo --gc --minify --baseURL /'], array_slice($system->builds[0], 3, 2));
+        $this->assertSame('/var/cache/pa-js/hugo', json_decode($system->builds[0][5], true)['HUGO_CACHEDIR'] ?? null);
         $this->assertContains(Privileged::files()->changeOwnerRecursively('1001:1001', $this->home.'/project/public'), $system->execs);
         $this->assertContains('Static assets compiled', $this->lines());
     }
@@ -547,8 +547,8 @@ class HostCompileFallbacksTest extends TestCase
 
         $this->assertSame('ruby:3.3-bookworm', $system->builds[0][2]);
         $this->assertSame(
-            'gem install github-pages --no-document && '.self::JEKYLL_AT_ROOT.' && "$GEM_HOME/bin/jekyll" build '.self::JEKYLL_CONFIG,
-            $system->builds[0][3]
+            ['gem install github-pages --no-document', self::JEKYLL_AT_ROOT.' && "$GEM_HOME/bin/jekyll" build '.self::JEKYLL_CONFIG],
+            array_slice($system->builds[0], 3, 2)
         );
     }
 
@@ -560,10 +560,10 @@ class HostCompileFallbacksTest extends TestCase
         $system = $this->compile(['onBuild' => fn (): mixed => $this->write('_site/index.html', '<!doctype html>')]);
 
         $this->assertSame(
-            'bundle install --jobs 4 --retry 3 && '.self::JEKYLL_AT_ROOT.' && bundle exec jekyll build '.self::JEKYLL_CONFIG,
-            $system->builds[0][3]
+            ['bundle install --jobs 4 --retry 3', self::JEKYLL_AT_ROOT.' && bundle exec jekyll build '.self::JEKYLL_CONFIG],
+            array_slice($system->builds[0], 3, 2)
         );
-        $this->assertSame('/var/cache/pa-js/bundle', json_decode($system->builds[0][4], true)['BUNDLE_PATH'] ?? null);
+        $this->assertSame('/var/cache/pa-js/bundle', json_decode($system->builds[0][5], true)['BUNDLE_PATH'] ?? null);
     }
 
     /** jekyll/jekyll: the gem at the root, its site in docs/, which is where it is built and what is handed to the account. */
@@ -578,8 +578,8 @@ class HostCompileFallbacksTest extends TestCase
         $system = $this->compile(['onBuild' => fn (): mixed => $this->write('docs/_site/index.html', '<!doctype html>')]);
 
         $this->assertSame(['site-build', 'ruby:3.3-bookworm'], [$system->builds[0][0], $system->builds[0][2]]);
-        $this->assertSame('docs', $system->builds[0][5]);
-        $this->assertStringStartsWith('gem install github-pages --no-document && ', $system->builds[0][3]);
+        $this->assertSame('docs', $system->builds[0][6]);
+        $this->assertSame('gem install github-pages --no-document', $system->builds[0][3]);
         $this->assertContains(Privileged::files()->changeOwnerRecursively('1001:1001', $this->home.'/project/docs/_site'), $system->execs);
     }
 
@@ -777,9 +777,12 @@ class HostCompileFallbacksTest extends TestCase
         $builder->method('memoryLimitMb')->willReturn(2048);
         $builder->method('memoryOrigin')->willReturn(new BuildMemory('2048m'));
         $builder->method('siteBuildArgv')->willReturnCallback(
-            static fn (EngineAccount $account, string $image, string $script, array $env = [], string $appRoot = ''): array => [
-                'site-build', $account->projectDir(), $image, $script, (string) json_encode($env), $appRoot,
+            static fn (EngineAccount $account, string $image, string $install, string $build, array $env = [], string $appRoot = ''): array => [
+                'site-build', $account->projectDir(), $image, $install, $build, (string) json_encode($env), $appRoot,
             ]
+        );
+        $builder->method('rustLibrariesArgv')->willReturnCallback(
+            static fn (EngineAccount $account, string $image, string $step): array => ['rust-libraries', $account->projectDir(), $image, $step]
         );
         $builder->method('nodeBuildArgv')->willReturnCallback(
             static fn (EngineAccount $account, string $image, string $install, string $build, array $env = [], bool $isolate = true, bool $isNode = true, string $appRoot = ''): array => [

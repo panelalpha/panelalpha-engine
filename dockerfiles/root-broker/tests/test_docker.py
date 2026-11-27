@@ -106,7 +106,13 @@ class Scratch(support.Tree):
         return self.path('engine', 'docker-compose.yml')
 
 
-def build_values(user='1001:1001', network='panelalpha-build', mounts=None, read_only=None, environment=(), image='node:22'):
+NODE_STEPS = ('npm ci', 'npm run build')
+PHP_STEPS = ('composer', '8.3', '', 'restricted-plugins', '', '', '0', '', '')
+COMPOSER_STEPS = ('8.3',)
+
+
+def build_values(user='1001:1001', network='panelalpha-build', mounts=None, read_only=None, environment=(),
+                 image='node:22', steps=NODE_STEPS):
     mounts = [('/app', '/x')] if mounts is None else mounts
     flat = ['0', user, '2048m', network, str(len(mounts))]
     for target, source in mounts:
@@ -118,7 +124,7 @@ def build_values(user='1001:1001', network='panelalpha-build', mounts=None, read
     flat += ['/app', str(len(environment))]
     for name, value in environment:
         flat += [name, value]
-    return [*flat, image, 'npm ci']
+    return [*flat, image, *steps]
 
 
 class BuildRefusalsTest(Scratch):
@@ -138,7 +144,7 @@ class BuildRefusalsTest(Scratch):
                 self.refused('docker.nodeBuild', *build_values(user=user, mounts=[('/app', self.checkout())]))
 
     def test_a_build_on_the_hosts_network_is_refused(self):
-        self.refused('docker.phpBuild', *build_values(network='host', mounts=[('/app', self.checkout())]))
+        self.refused('docker.phpBuild', *build_values(network='host', mounts=[('/app', self.checkout())], steps=PHP_STEPS))
 
     def test_a_bind_mount_from_anywhere_but_the_checkout_and_the_caches_is_refused(self):
         sources = ['/etc', '/', '/var/run/docker.sock', self.path('homes', 'alice'), self.path('homes', 'alice', '.ssh'),
@@ -146,7 +152,7 @@ class BuildRefusalsTest(Scratch):
                    self.path('project-caches', 'alice', 'other'), self.path('homes', 'alice', 'docker')]
         for source in sources:
             with self.subTest(source=source):
-                self.refused('docker.composerInstall', *build_values(mounts=[('/app', source)]))
+                self.refused('docker.composerInstall', *build_values(mounts=[('/app', source)], steps=COMPOSER_STEPS))
 
     def test_a_read_only_mount_other_than_the_hosts_ca_bundle_is_refused(self):
         for target, source in (('/etc/ssl/certs/ca-certificates.crt', '/etc/shadow'),
@@ -169,7 +175,8 @@ class BuildRefusalsTest(Scratch):
                      why='is a symlink')
 
     def test_a_missing_source_is_left_to_the_daemon_as_under_sudo(self):
-        self.plan('docker.phpBuild', *build_values(mounts=[('/app/x', self.path('project-caches', 'carol', 'composer'))]))
+        self.plan('docker.phpBuild', *build_values(mounts=[('/app/x', self.path('project-caches', 'carol', 'composer'))],
+                                                   steps=PHP_STEPS))
 
     def test_the_litespeed_serial_is_mounted_only_from_where_the_engine_writes_it(self):
         good = self.path('engine', 'webserver-config', 'litespeed', 'serial.no.tmp')

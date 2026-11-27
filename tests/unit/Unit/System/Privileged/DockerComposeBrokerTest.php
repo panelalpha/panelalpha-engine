@@ -5,6 +5,7 @@ namespace Tests\Unit\System\Privileged;
 use App\System\Privileged;
 use App\System\Privileged\BuildContainer;
 use App\System\Privileged\InvalidArgument;
+use App\System\Privileged\PhpBuildSteps;
 use App\System\Privileged\RootCompose;
 use App\System\Privileged\RootDocker;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -46,9 +47,22 @@ final class DockerComposeBrokerTest extends TestCase
         $build = new BuildContainer('1001:1001', '2g', null, ['/app' => '/home/a/project'], [], '/app', ['CI' => 'true'], 'node:22');
 
         $this->assertSame(
-            [self::CLIENT, 'docker.nodeBuild', '--', '0', '1001:1001', '2g', '', '1', '/app', '/home/a/project', '0', '/app', '1', 'CI', 'true', 'node:22', 'npm ci'],
-            Privileged::docker()->nodeBuild($build, 'npm ci')
+            [self::CLIENT, 'docker.nodeBuild', '--', '0', '1001:1001', '2g', '', '1', '/app', '/home/a/project', '0', '/app', '1', 'CI', 'true', 'node:22', 'npm ci', 'npm run build'],
+            Privileged::docker()->nodeBuild($build, 'npm ci', 'npm run build')
         );
+    }
+
+    public function test_a_php_build_sends_its_flags_directories_and_commands_not_a_script(): void
+    {
+        $build = new BuildContainer('1001:1001', '2g', null, ['/app' => '/home/a/project'], [], '/app', [], 'php:8.3');
+        $steps = new PhpBuildSteps('composer install', 'php compile.php', true, '8.3', true, false, true, false, ['legacy', 'src/Old']);
+
+        $this->assertSame(
+            ['composer', '8.3', 'lock-contradicted', '', 'mirrored-lock', '', '2', 'legacy', 'src/Old', 'composer install', 'php compile.php'],
+            array_slice(Privileged::docker()->phpBuild($build, $steps), 14)
+        );
+        $this->assertSame([''], array_slice(Privileged::docker()->composerInstall($build, ''), 14));
+        $this->assertSame(['verify'], array_slice(Privileged::docker()->rustLibraries($build, 'verify'), 14));
     }
 
     public function test_a_step_label_goes_first_among_a_runs_labels(): void
@@ -135,6 +149,7 @@ final class DockerComposeBrokerTest extends TestCase
             'user' => '1001:1001', 'memory' => '2048m', 'network' => null, 'mounts' => ['/app' => '/home/alice/project'],
             'readOnlyMounts' => [], 'workdir' => '/app', 'environment' => [], 'image' => 'node:22', ...$overrides,
         ]);
+        $steps = new PhpBuildSteps('', '', true, '8.3', false, false, false, false, []);
 
         yield 'container name that is an option' => [fn (RootDocker $d) => $d->containerNamedWithLabel('-a', 'wd', '/x')];
         yield 'named container that is a pattern' => [fn (RootDocker $d) => $d->containerNamed('a|b')];
@@ -183,16 +198,27 @@ final class DockerComposeBrokerTest extends TestCase
         yield 'forced removal of a quote' => [fn (RootDocker $d) => $d->forceRemoveImages("a'b")];
         yield 'build tag that is an option' => [fn (RootDocker $d) => $d->buildOperatorImage('--network=host', [], false)];
         yield 'build arg name with a space' => [fn (RootDocker $d) => $d->buildOperatorImage('reg/x:1', ['A B' => '1'], false)];
-        yield 'node build image that is an option' => [fn (RootDocker $d) => $d->nodeBuild($build(['image' => '--privileged']), 'true')];
-        yield 'node build user with a space' => [fn (RootDocker $d) => $d->nodeBuild($build(['user' => 'root root']), 'true')];
-        yield 'node build memory that is an option' => [fn (RootDocker $d) => $d->nodeBuild($build(['memory' => '--privileged']), 'true')];
-        yield 'node build network that is an option' => [fn (RootDocker $d) => $d->nodeBuild($build(['network' => '--privileged']), 'true')];
-        yield 'php build mount climbing out' => [fn (RootDocker $d) => $d->phpBuild($build(['mounts' => ['/app' => '/home/alice/../bob']]), 'true')];
-        yield 'php build mount with a colon' => [fn (RootDocker $d) => $d->phpBuild($build(['mounts' => ['/app' => '/home/a:/etc']]), 'true')];
-        yield 'php build relative target' => [fn (RootDocker $d) => $d->phpBuild($build(['mounts' => ['app' => '/home/alice']]), 'true')];
-        yield 'composer read-only mount relative' => [fn (RootDocker $d) => $d->composerInstall($build(['readOnlyMounts' => ['/x' => 'etc']]), 'true')];
-        yield 'composer workdir relative' => [fn (RootDocker $d) => $d->composerInstall($build(['workdir' => 'app']), 'true')];
-        yield 'composer variable name that is an option' => [fn (RootDocker $d) => $d->composerInstall($build(['environment' => ['-e' => 'x']]), 'true')];
+        yield 'node build image that is an option' => [fn (RootDocker $d) => $d->nodeBuild($build(['image' => '--privileged']), '', 'true')];
+        yield 'node build user with a space' => [fn (RootDocker $d) => $d->nodeBuild($build(['user' => 'root root']), '', 'true')];
+        yield 'node build memory that is an option' => [fn (RootDocker $d) => $d->nodeBuild($build(['memory' => '--privileged']), '', 'true')];
+        yield 'node build network that is an option' => [fn (RootDocker $d) => $d->nodeBuild($build(['network' => '--privileged']), '', 'true')];
+        yield 'php build mount climbing out' => [fn (RootDocker $d) => $d->phpBuild($build(['mounts' => ['/app' => '/home/alice/../bob']]), $steps)];
+        yield 'php build mount with a colon' => [fn (RootDocker $d) => $d->phpBuild($build(['mounts' => ['/app' => '/home/a:/etc']]), $steps)];
+        yield 'php build relative target' => [fn (RootDocker $d) => $d->phpBuild($build(['mounts' => ['app' => '/home/alice']]), $steps)];
+        yield 'composer read-only mount relative' => [fn (RootDocker $d) => $d->composerInstall($build(['readOnlyMounts' => ['/x' => 'etc']]), '8.3')];
+        yield 'composer workdir relative' => [fn (RootDocker $d) => $d->composerInstall($build(['workdir' => 'app']), '8.3')];
+        yield 'composer variable name that is an option' => [fn (RootDocker $d) => $d->composerInstall($build(['environment' => ['-e' => 'x']]), '8.3')];
+        yield 'node build install that is an option' => [fn (RootDocker $d) => $d->nodeBuild($build([]), '--privileged', 'true')];
+        yield 'node build command with a line break' => [fn (RootDocker $d) => $d->nodeBuild($build([]), 'npm ci', "npm run build\nid")];
+        yield 'command build install with a carriage return' => [fn (RootDocker $d) => $d->commandBuild($build([]), "pip install\rid", '')];
+        yield 'site build command with a nul' => [fn (RootDocker $d) => $d->siteBuild($build([]), '', "hugo\0")];
+        yield 'php build command with a line break' => [fn (RootDocker $d) => $d->phpBuild($build([]), new PhpBuildSteps("composer install\nid", '', true, '8.3', false, false, false, false, []))];
+        yield 'php build minor that is not one' => [fn (RootDocker $d) => $d->phpBuild($build([]), new PhpBuildSteps('', '', true, '8.3.1', false, false, false, false, []))];
+        yield 'php build classmap climbing out' => [fn (RootDocker $d) => $d->phpBuild($build([]), new PhpBuildSteps('', '', true, '8.3', false, false, false, false, ['../etc']))];
+        yield 'php build classmap with a quote' => [fn (RootDocker $d) => $d->phpBuild($build([]), new PhpBuildSteps('', '', true, '8.3', false, false, false, false, ["it's"]))];
+        yield 'php build classmap file' => [fn (RootDocker $d) => $d->phpBuild($build([]), new PhpBuildSteps('', '', true, '8.3', false, false, false, false, ['lib/a.php']))];
+        yield 'composer minor with a command' => [fn (RootDocker $d) => $d->composerInstall($build([]), '8.3; id')];
+        yield 'rust library step it does not know' => [fn (RootDocker $d) => $d->rustLibraries($build([]), 'rm -rf /')];
         yield 'read from an image option' => [fn (RootDocker $d) => $d->readFileFromImage('--privileged', '/etc/passwd')];
         yield 'read a relative path' => [fn (RootDocker $d) => $d->readFileFromImage('nginx:1', 'etc/passwd')];
         yield 'serial file with a colon' => [fn (RootDocker $d) => $d->checkLiteSpeedSerial('/opt/x:/etc/shadow')];

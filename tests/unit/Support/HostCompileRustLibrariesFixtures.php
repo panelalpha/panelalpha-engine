@@ -19,13 +19,13 @@ trait HostCompileRustLibrariesFixtures
 {
     /**
      * @param  list<int>  $exitCodes  one per container, in order; 0 once they run out
-     * @return list<array{image: string, script: string}>
+     * @return list<array{image: string, action: ?string, steps: list<string>}>
      */
     private function bundle(string $compileImage, string $runtimeImage, bool $missing, array $exitCodes = []): array
     {
         $system = new class($missing, $exitCodes) extends System
         {
-            /** @var list<array{image: string, script: string}> */
+            /** @var list<array{image: string, action: ?string, steps: list<string>}> */
             public array $containers = [];
 
             /** @var list<string> */
@@ -50,9 +50,7 @@ trait HostCompileRustLibrariesFixtures
                     return $this->exit($found ? 0 : 1);
                 }
                 $build = LocalRoot::build($argv);
-                // Without the OOM report every host build script starts with.
-                $script = (string) preg_replace("/^trap '[^']*' EXIT; /", '', $build['script']);
-                $this->containers[] = ['image' => $build['image'], 'script' => $script];
+                $this->containers[] = ['image' => $build['image'], 'action' => LocalRoot::action($argv), 'steps' => $build['steps']];
 
                 return $this->exit(array_shift($this->exitCodes) ?? 0);
             }

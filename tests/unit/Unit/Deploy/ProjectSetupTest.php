@@ -66,7 +66,7 @@ class ProjectSetupTest extends TestCase
 
     /**
      * Every PHP deploy resolves vendor/ on the host, whether the manifest
-     * declares the command or falls back to PhpHostBuild::DEFAULT_INSTALL --
+     * declares the command or falls back to the broker's default install --
      * so a PHP platform supersedes the project's script either way.
      */
     public function test_php_runtime_supersedes_the_projects_setup_script(): void

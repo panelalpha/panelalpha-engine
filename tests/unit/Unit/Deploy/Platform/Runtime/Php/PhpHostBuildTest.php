@@ -10,75 +10,51 @@ use PHPUnit\Framework\TestCase;
 
 class PhpHostBuildTest extends TestCase
 {
-    public function test_dependencies_run_before_assets(): void
+    /**
+     * Ten of the fourteen shipped PHP manifests declare no build commands at all; a project with Composer still
+     * gets the broker's default install, and osTicket, which vendors its dependencies, gets nothing.
+     */
+    public function test_a_build_runs_when_there_is_composer_or_a_declared_command(): void
     {
-        $script = PhpHostBuild::script('composer install --no-dev', 'composer run-script post-autoload-dump');
+        $this->assertTrue(PhpHostBuild::runsAnything(PhpHostBuild::steps('', '', true)));
+        $this->assertTrue(PhpHostBuild::runsAnything(PhpHostBuild::steps('', 'php compile.php')));
+        $this->assertTrue(PhpHostBuild::runsAnything(PhpHostBuild::steps('composer install', '')));
+        $this->assertFalse(PhpHostBuild::runsAnything(PhpHostBuild::steps('', '', false, '8.4')));
+        $this->assertFalse(PhpHostBuild::runsAnything(PhpHostBuild::steps('   ', ' ', false)));
+    }
 
-        $dependencies = strpos($script, 'composer install --no-dev');
-        $assets = strpos($script, 'post-autoload-dump');
+    /** The manifest's own commands travel as they are: the broker decides nothing about what may fail. */
+    public function test_the_steps_carry_the_manifests_commands_and_flags_as_given(): void
+    {
+        $steps = PhpHostBuild::steps('composer install --prefer-dist', 'composer run-script dump || true', true, '8.2', true, true, true);
 
-        $this->assertNotFalse($dependencies);
-        $this->assertNotFalse($assets);
-        $this->assertLessThan(
-            $assets,
-            $dependencies,
-            'post-autoload-dump has nothing to dump until composer install has finished'
-        );
+        $this->assertSame('composer install --prefer-dist', $steps->install);
+        $this->assertSame('composer run-script dump || true', $steps->build);
+        $this->assertTrue($steps->hasComposer);
+        $this->assertSame('8.2', $steps->phpMinor);
+        $this->assertTrue($steps->lockPhpContradicted);
+        $this->assertTrue($steps->pluginsRestricted);
+        $this->assertTrue($steps->mirrorLock);
+        $this->assertFalse($steps->mergesManifests);
+        $this->assertSame([], $steps->classmapDirs);
+    }
+
+    /** YOURLS pins `8.1.0` while requiring `^8.4`: the engine's minor is what Composer is pinned to, any patch. */
+    public function test_the_pinned_minor_is_the_engines(): void
+    {
+        $this->assertSame('8.4', PhpHostBuild::pinnedMinor('8.4'));
+        $this->assertSame('8.4', PhpHostBuild::steps('composer install', '', true, '8.4')->phpMinor);
     }
 
     /**
-     * Which commands may fail is the manifest's to say. A command marked
-     * `optional: true` arrives already carrying its own `|| true`; one that
-     * is not marked is load-bearing, and this layer must not soften it.
-     *
-     * Adminer is the case that matters: `compile.php` produces the only
-     * index.php there is, so swallowing its failure would serve an empty site
-     * behind a green deploy. The generated Dockerfile emitted it as a bare
-     * `RUN` for the same reason.
+     * The value reaches here from the customer's own composer.json and ends up in a shell command. Anything not
+     * shaped like a minor pins nothing.
      */
-    public function test_the_manifest_decides_what_may_fail_not_this_layer(): void
+    public function test_a_version_that_is_not_a_minor_pins_nothing(): void
     {
-        $strict = PhpHostBuild::script('composer install', 'php compile.php');
-        $this->assertStringNotContainsString('|| true', $strict);
-        $this->assertStringNotContainsString('continuing', $strict);
-
-        $optional = PhpHostBuild::script('composer install', 'composer run-script dump || true');
-        $this->assertStringContainsString('composer run-script dump || true', $optional);
-    }
-
-    /**
-     * Ten of the fourteen shipped PHP manifests declare no build commands at
-     * all, because the generated Dockerfile installed Composer dependencies
-     * for every PHP project whether the manifest asked or not. Taking the
-     * manifest as the only source deployed those ten with no vendor/ and
-     * nothing in the log — the container started and 500'd on its first
-     * request.
-     */
-    public function test_a_project_with_composer_gets_an_install_its_manifest_never_declared(): void
-    {
-        $script = PhpHostBuild::script('', '', true);
-
-        $this->assertStringContainsString('composer install', $script);
-        $this->assertStringContainsString('--no-scripts', $script);
-        $this->assertStringContainsString('--no-plugins', $script);
-    }
-
-    /**
-     * osTicket vendors its dependencies and ships no composer.json. Running
-     * composer there fails a deploy for an application that never needed it.
-     */
-    public function test_a_project_without_composer_gets_no_install(): void
-    {
-        $this->assertSame('', PhpHostBuild::script('', '', false));
-        $this->assertSame('', PhpHostBuild::script('   ', "\n", false));
-    }
-
-    public function test_a_manifest_that_declares_its_own_install_keeps_it(): void
-    {
-        $script = PhpHostBuild::script('composer install --prefer-dist', '', true);
-
-        $this->assertStringContainsString('composer install --prefer-dist', $script);
-        $this->assertStringNotContainsString(PhpHostBuild::DEFAULT_INSTALL, $script);
+        foreach ([null, '', '8', '8.4.25', '$(id)', '8.4; rm -rf /'] as $notAMinor) {
+            $this->assertSame('', PhpHostBuild::pinnedMinor($notAMinor), var_export($notAMinor, true));
+        }
     }
 
     /**
@@ -253,156 +229,6 @@ class PhpHostBuildTest extends TestCase
         foreach (['', 'not json', '[]', '"a string"'] as $broken) {
             $this->assertNull(PhpHostBuild::runtimeManifest($broken), $broken);
         }
-    }
-
-    public function test_only_the_declared_half_is_emitted(): void
-    {
-        $this->assertStringNotContainsString('assets', PhpHostBuild::script('composer install', ''));
-        $this->assertStringNotContainsString('dependencies', PhpHostBuild::script('', 'php compile.php'));
-    }
-
-    /**
-     * The pin is shared with the Composer-image pass rather than spelled
-     * twice, so this is the one place it is asserted -- `.99` and all.
-     */
-    public function test_the_platform_pin_is_the_engine_minor_and_any_patch_of_it(): void
-    {
-        $this->assertSame(
-            'composer config --no-plugins platform.php 8.4.99',
-            PhpHostBuild::platformPin('8.4')
-        );
-    }
-
-    /**
-     * The value reaches here from the customer's own composer.json and ends up
-     * inside a shell command. Anything not shaped like a minor contributes no
-     * pin at all rather than being pasted in.
-     */
-    public function test_a_version_that_is_not_a_minor_contributes_no_pin(): void
-    {
-        foreach ([null, '', '8', '8.4.25', '$(id)', '8.4; rm -rf /'] as $notAMinor) {
-            $this->assertSame('', PhpHostBuild::platformPin($notAMinor), var_export($notAMinor, true));
-        }
-    }
-
-    /**
-     * The bug that motivated this: the engine selects the PHP minor from
-     * composer.json, builds its base image, and then the project's own
-     * `config.platform` decided the resolve. YOURLS pins `8.1.0` while
-     * requiring `^8.4`; the deploy built 8.4 and failed with "this project
-     * needs PHP ^8.4, but it was built with PHP 8.1.0; overridden via
-     * config.platform, actual: 8.4.25". htmly ships the same shape at 7.2.
-     *
-     * `--no-file` is the safe half of the fix: composer config inherits the
-     * COMPOSER manifest, so the pin is written into the runtime manifest the
-     * resolve reads and never into the customer's composer.json.
-     */
-    public function test_a_project_pinning_its_own_php_still_resolves_for_the_engines_minor(): void
-    {
-        $script = PhpHostBuild::script('composer install --no-dev', '', true, '8.4');
-
-        $this->assertStringContainsString('composer config --no-plugins platform.php 8.4.99', $script);
-        $this->assertStringNotContainsString('--file', $script);
-        $this->assertStringNotContainsString('--ignore-platform-reqs', $script);
-        // The pin has to be written before the resolve reads the platform.
-        $this->assertLessThan(
-            strpos($script, 'composer install'),
-            strpos($script, 'composer config'),
-            'the platform has to be pinned before composer reads it'
-        );
-    }
-
-    /**
-     * osTicket vendors its dependencies and ships no composer.json, so the
-     * pin has nothing to resolve against and no minor to resolve for.
-     */
-    public function test_no_install_means_no_pin(): void
-    {
-        $this->assertSame('', PhpHostBuild::script('', '', false, '8.4'));
-    }
-
-    /**
-     * A project with an asset step and no Composer still gets no pin: the pin
-     * belongs to the dependency step, and there is no Composer to configure.
-     */
-    public function test_an_asset_only_script_carries_no_pin(): void
-    {
-        $script = PhpHostBuild::script('', 'php compile.php', false, '8.4');
-
-        $this->assertStringContainsString('build: assets', $script);
-        $this->assertStringNotContainsString('platform.php', $script);
-    }
-
-    /**
-     * An app whose declared install is empty but ships Composer gets the
-     * default install -- and the pin that makes it answerable to the image
-     * the engine chose.
-     */
-    public function test_the_default_install_is_pinned_too(): void
-    {
-        $script = PhpHostBuild::script('', '', true, '8.4');
-
-        $this->assertStringContainsString(PhpHostBuild::DEFAULT_INSTALL, $script);
-        $this->assertStringContainsString('composer config --no-plugins platform.php 8.4.99', $script);
-        // The marker survives the extra step, so the deploy log still shows
-        // where the dependency step began.
-        $this->assertStringContainsString('echo "[panelalpha] build: dependencies" >&2', $script);
-    }
-
-    /**
-     * A lock whose own packages reject the PHP it pins cannot be installed
-     * strictly, and `install` is not allowed to rewrite what the lock pinned.
-     * egroupware is the shape: its CI locks under `--ignore-platform-reqs`,
-     * so `platform-overrides` says 8.2 while the locked set needs 8.4 and
-     * Composer answers "your lock file does not contain a compatible set of
-     * packages". Ignoring the one requirement the lock contradicts installs
-     * the locked set as-is -- 185 packages, verified against the real lock.
-     *
-     * `php` only, and never the blanket `--ignore-platform-reqs`: extensions
-     * stay enforced, because a genuinely absent extension is a deploy that
-     * must still fail rather than one that starts with no vendor/.
-     */
-    public function test_a_self_contradicting_lock_installs_with_php_ignored(): void
-    {
-        $script = PhpHostBuild::script('composer install --no-dev', '', true, '8.2', true);
-
-        $this->assertStringContainsString('--ignore-platform-req=php', $script);
-        $this->assertStringNotContainsString('--ignore-platform-reqs', $script);
-        // Still pinned, so the resolve the install is measured against is the
-        // image the account was built on.
-        $this->assertStringContainsString('composer config --no-plugins platform.php 8.2.99', $script);
-        // And said out loud, or the only trace is Composer's own warning.
-        $this->assertStringContainsString(PhpHostBuild::lockContradictionNote(), $script);
-    }
-
-    /** The escape hatch belongs to a contradicted lock, not to every deploy. */
-    public function test_a_consistent_lock_is_installed_strictly(): void
-    {
-        $script = PhpHostBuild::script('composer install --no-dev', '', true, '8.2');
-
-        $this->assertStringNotContainsString('--ignore-platform-req', $script);
-        $this->assertStringNotContainsString(PhpHostBuild::lockContradictionNote(), $script);
-    }
-
-    /** An asset-only step installs nothing, so there is nothing to relax. */
-    public function test_a_contradicted_lock_relaxes_no_asset_only_step(): void
-    {
-        $script = PhpHostBuild::script('', 'php compile.php', false, '8.2', true);
-
-        $this->assertStringNotContainsString('--ignore-platform-req', $script);
-        $this->assertStringContainsString('build: assets', $script);
-    }
-
-    /**
-     * Null -- no composer.json, so no minor -- leaves the install exactly as
-     * the manifest declared it, which is what every other runtime does.
-     */
-    public function test_with_no_minor_the_install_is_left_exactly_as_declared(): void
-    {
-        $this->assertSame(
-            "echo \"[panelalpha] build: dependencies\" >&2\ncomposer install --no-dev",
-            PhpHostBuild::script('composer install --no-dev', '', true)
-        );
     }
 
     /**

@@ -375,7 +375,7 @@ Read the account's own build result, not a registry log.
 **The engine tracks nothing.** There are no hit counters, no per-tag metrics, no
 cache statistics anywhere in `core/app/`. The only cache signal in the whole
 codebase is a shell `echo "node_modules cache hit"` inside the host-compile
-script (`HostNodeBuild::innerScript()`), emitted when `node_modules/.pa-lock`
+script the root broker builds (`hostbuildscripts.node_build()`), emitted when `node_modules/.pa-lock`
 still matches the project's lockfile — and nothing counts or stores it. So "how
 often was this cache used" cannot be answered from the product today.
 

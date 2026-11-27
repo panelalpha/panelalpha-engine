@@ -14,10 +14,11 @@ use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
 use App\Lib\Deploy\ProjectCache;
 use App\System\Privileged;
 use App\System\Privileged\BuildContainer;
+use App\System\Privileged\PhpBuildSteps;
 
 /**
- * Throwaway, hardened build containers on the host Docker daemon, working on the account's ~/project;
- * what each command is comes from {@see HostNodeBuild}. Builds argv only.
+ * Throwaway, hardened build containers on the host Docker daemon, working on the account's ~/project; the root
+ * broker builds the script each runs from the project's commands. Builds argv only.
  */
 final class DindHostBuilder implements HostBuilder
 {
@@ -25,8 +26,8 @@ final class DindHostBuilder implements HostBuilder
     private const DEFAULT_MEMORY_LIMIT = '2g';
 
     /**
-     * Printed by a failed host build whose memory cgroup OOM-killed a process, which otherwise leaves
-     * no text when the victim is not the shell's own child.
+     * Printed by the broker's script of a failed host build whose memory cgroup OOM-killed a process, which otherwise
+     * leaves no text when the victim is not the shell's own child.
      */
     public const OOM_REPORT = 'Out of memory: the kernel killed a process in the host build container';
 
@@ -123,7 +124,7 @@ final class DindHostBuilder implements HostBuilder
     ): array {
         $projectDir = $account->projectDir();
         $workdir = PhpHostBuild::workingDir($appRoot);
-        $script = $this->assertBuildable($projectDir, $image, $install, $build, $isNode, $workdir);
+        $this->assertBuildable($projectDir, $image, $install, $build);
         $cache = HostNodeBuild::cacheDirFor($account->username);
         $mounts = ['/app' => $projectDir, '/var/cache/pa-js' => $cache];
         if ($isolateNodeModules) {
@@ -132,9 +133,28 @@ final class DindHostBuilder implements HostBuilder
 
         $env = [...$this->trustStoreEnv(), ...$this->toolchainEnv(), ...$this->callerEnv($env)];
 
-        return Privileged::docker()->nodeBuild(
-            $this->container($account, $mounts, $workdir, $env, $image, $this->trustStoreMounts()),
-            self::reportingOom($script),
+        $container = $this->container($account, $mounts, $workdir, $env, $image, $this->trustStoreMounts());
+
+        return $isNode
+            ? Privileged::docker()->nodeBuild($container, $install, $build)
+            : Privileged::docker()->commandBuild($container, $install, $build);
+    }
+
+    /**
+     * The checkout and the project cache, as the compile that built the binary mounted them.
+     *
+     * @return list<string>
+     */
+    public function rustLibrariesArgv(EngineAccount $account, string $image, string $step): array
+    {
+        $projectDir = $account->projectDir();
+        $this->assertBuildable($projectDir, $image, '', $step);
+        $mounts = ['/app' => $projectDir, '/var/cache/pa-js' => HostNodeBuild::cacheDirFor($account->username)];
+        $env = [...$this->trustStoreEnv(), ...$this->toolchainEnv()];
+
+        return Privileged::docker()->rustLibraries(
+            $this->container($account, $mounts, PhpHostBuild::workingDir(''), $env, $image, $this->trustStoreMounts()),
+            $step,
         );
     }
 
@@ -144,46 +164,32 @@ final class DindHostBuilder implements HostBuilder
      * @param  array<string, string|int>  $env
      * @return list<string>
      */
-    public function siteBuildArgv(EngineAccount $account, string $image, string $script, array $env = [], string $appRoot = ''): array
+    public function siteBuildArgv(EngineAccount $account, string $image, string $install, string $build, array $env = [], string $appRoot = ''): array
     {
         $projectDir = $account->projectDir();
-        $this->assertBuildable($projectDir, $image, $script, '', false);
+        $this->assertBuildable($projectDir, $image, $install, $build);
         $mounts = ['/app' => $projectDir, '/var/cache/pa-js' => HostNodeBuild::cacheDirFor($account->username)];
         $env = [...$this->trustStoreEnv(), ...$this->toolchainEnv(), ...$this->callerEnv($env)];
 
         return Privileged::docker()->siteBuild(
             $this->container($account, $mounts, PhpHostBuild::workingDir($appRoot), $env, $image, $this->trustStoreMounts()),
-            self::reportingOom($script),
+            $install,
+            $build,
         );
     }
 
-    /**
-     * The script a host Node build runs; outside ~/project, a bad image reference or nothing to run is
-     * not recoverable, so it throws instead of returning a partial argv.
-     */
-    private function assertBuildable(
-        string $projectDir,
-        string $image,
-        string $install,
-        string $build,
-        bool $isNode = true,
-        string $workdir = '/app'
-    ): string {
+    /** Outside ~/project, a bad image reference or nothing to run is not recoverable, so it throws instead of returning a partial argv. */
+    private function assertBuildable(string $projectDir, string $image, string $install, string $build): void
+    {
         if (! HostNodeBuild::isSafeProjectDir($projectDir)) {
             throw new \InvalidArgumentException('Refusing host Node build outside ~/project');
         }
         if (! ImageTransfer::isSafeImageRef($image)) {
             throw new \InvalidArgumentException('Unsafe Node image ref');
         }
-
-        $script = $isNode
-            ? HostNodeBuild::innerScript($install, $build, $workdir)
-            : HostNodeBuild::plainScript($install, $build);
-        if ($script === '') {
+        if (trim($install) === '' && trim($build) === '') {
             throw new \InvalidArgumentException('Host Node build has no install/build command');
         }
-
-        return $script;
     }
 
     /**
@@ -292,8 +298,7 @@ final class DindHostBuilder implements HostBuilder
      * real PHP minor and extensions; `--entrypoint sh` keeps it off the image's shim.
      *
      * @param  string  $image  the shared PHP base this account was assigned
-     * @param  string  $script  the build steps, already ordered
-     *                          ({@see PhpHostBuild::script()})
+     * @param  PhpBuildSteps  $steps  what the build runs ({@see PhpHostBuild::steps()})
      * @param  string  $appRoot  application subtree inside the repository, '' when
      *                           they are the same
      * @return list<string>
@@ -301,13 +306,13 @@ final class DindHostBuilder implements HostBuilder
     public function phpBuildArgv(
         EngineAccount $account,
         string $image,
-        string $script,
+        PhpBuildSteps $steps,
         string $appRoot = '',
         bool $withCache = true,
         ?string $manifest = null
     ): array {
         $projectDir = $account->projectDir();
-        self::assertPhpBuildable($projectDir, $image, $script);
+        self::assertPhpBuildable($projectDir, $image, $steps);
 
         $mounts = ['/app' => $projectDir];
         if ($withCache) {
@@ -320,11 +325,11 @@ final class DindHostBuilder implements HostBuilder
 
         return Privileged::docker()->phpBuild(
             $this->container($account, $mounts, PhpHostBuild::workingDir($appRoot), $env, $image),
-            self::reportingOom($script),
+            $steps,
         );
     }
 
-    private static function assertPhpBuildable(string $projectDir, string $image, string $script): void
+    private static function assertPhpBuildable(string $projectDir, string $image, PhpBuildSteps $steps): void
     {
         if (! HostNodeBuild::isSafeProjectDir($projectDir)) {
             throw new \InvalidArgumentException('Refusing host PHP build outside ~/project');
@@ -332,14 +337,15 @@ final class DindHostBuilder implements HostBuilder
         if (! ImageTransfer::isSafeImageRef($image)) {
             throw new \InvalidArgumentException('Unsafe PHP image ref');
         }
-        if (trim($script) === '') {
+        if (! PhpHostBuild::runsAnything($steps)) {
             throw new \InvalidArgumentException('Host PHP build has no commands to run');
         }
     }
 
     /**
      * In the official composer image, pinned to the app's own PHP minor ($phpVersion), with scripts and
-     * plugins disabled; advisories never refuse the build ({@see PhpHostBuild::environment()}).
+     * plugins disabled and extensions ignored, as the image does not carry the app's set; advisories never
+     * refuse the build ({@see PhpHostBuild::environment()}).
      *
      * @return list<string>
      */
@@ -364,30 +370,8 @@ final class DindHostBuilder implements HostBuilder
 
         return Privileged::docker()->composerInstall(
             $this->container($account, ['/app' => $projectDir], PhpHostBuild::workingDir($appRoot), $env, Images::COMPOSER_IMAGE),
-            self::reportingOom(self::composerCommand($phpVersion)),
+            PhpHostBuild::pinnedMinor($phpVersion),
         );
-    }
-
-    /** $script, saying OOM_REPORT on the way out when it failed on an OOM kill. */
-    private static function reportingOom(string $script): string
-    {
-        return 'trap \'rc=$?; if [ "$rc" -ne 0 ] && grep -qs "^oom_kill [1-9]" /sys/fs/cgroup/memory.events; '
-            .'then echo "'.self::OOM_REPORT.'" >&2; fi; exit "$rc"\' EXIT; '.$script;
-    }
-
-    /**
-     * Extensions stay ignored here only: the Composer image does not carry the app's set, whereas the host
-     * build runs in the shared base and checks them for real.
-     */
-    private static function composerCommand(?string $phpVersion): string
-    {
-        $install = 'composer install --no-dev --no-interaction --no-scripts --no-plugins';
-        $pin = PhpHostBuild::platformPin($phpVersion);
-        if ($pin === '') {
-            return $install.' --ignore-platform-reqs';
-        }
-
-        return $pin.' && '.$install." --ignore-platform-req='ext-*'";
     }
 
     /**

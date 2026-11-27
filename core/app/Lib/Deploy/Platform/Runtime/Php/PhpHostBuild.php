@@ -5,19 +5,15 @@ namespace App\Lib\Deploy\Platform\Runtime\Php;
 use App\Lib\Deploy\CacheManager\PhpBaseImage;
 use App\Lib\Deploy\Dind\DindHostBuilder;
 use App\Lib\Deploy\ProjectCache;
+use App\System\Privileged\PhpBuildSteps;
 
 /**
  * A PHP project's build on the host: `composer install` in a throwaway container from the shared base the app is
- * served from, so the PHP minor and extensions are real, writing `vendor/` into the bind-mounted `~/project`.
+ * served from, so the PHP minor and extensions are real, writing `vendor/` into the bind-mounted `~/project`. The
+ * root broker owns the script; this decides its values.
  */
 final class PhpHostBuild
 {
-    /**
-     * Scripts and plugins run customer PHP on the host daemon, so both are off; `--no-plugins` goes only under
-     * the runtime manifest's {@see allowPlugins()}, since for Drupal and the like the plugin is the installer.
-     */
-    public const SAFE_INSTALL_FLAGS = '--no-dev --no-interaction --no-scripts --no-plugins';
-
     /**
      * The plugins the host install lets Composer run, by package name: they write files a project loads
      * (symfony/runtime's `autoload_runtime.php`); a plugin running a build belongs to the manifest's steps.
@@ -50,25 +46,6 @@ final class PhpHostBuild
     }
 
     /**
-     * The install with `--no-plugins` dropped under {@see allowPlugins()}; a manifest's own `composer install`
-     * is otherwise untouched.
-     */
-    public static function installCommand(string $install, bool $pluginsRestricted): string
-    {
-        if ($install === '' || ! $pluginsRestricted) {
-            return $install;
-        }
-
-        return trim((string) preg_replace('/\s*--no-plugins\b/', '', $install));
-    }
-
-    /**
-     * The dependency step when a manifest declares none, as most do; without it they deployed with no `vendor/`.
-     * `--optimize-autoloader` because nothing dumps the autoloader afterwards unless the manifest says so.
-     */
-    public const DEFAULT_INSTALL = 'composer install '.self::SAFE_INSTALL_FLAGS.' --optimize-autoloader';
-
-    /**
      * The manifest copy Composer resolves from, carrying what does not belong in the customer's composer.json,
      * beside it inside the mount so the build container and the account see one file.
      *
@@ -86,26 +63,16 @@ final class PhpHostBuild
     public const MANIFEST_ENV = 'COMPOSER';
 
     /**
-     * `composer config platform.php <minor>.99` (any patch), shared with {@see DindHostBuilder::composerInstallArgv()},
-     * written into the manifest COMPOSER names; '' unless shaped like a minor, as it reaches a shell.
+     * The minor Composer's `platform.php` is pinned to (any patch), shared with {@see DindHostBuilder::composerInstallArgv()};
+     * '' unless shaped like a minor.
      */
-    public static function platformPin(?string $phpVersion): string
+    public static function pinnedMinor(?string $phpVersion): string
     {
         if ($phpVersion === null || preg_match('/^\d+\.\d+$/', $phpVersion) !== 1) {
             return '';
         }
 
-        return 'composer config --no-plugins platform.php '.$phpVersion.'.99';
-    }
-
-    /**
-     * What the deploy log says when the lock contradicts itself, about the project: its lock is out of date.
-     */
-    public static function lockContradictionNote(): string
-    {
-        return 'echo "[panelalpha] this project\'s composer.lock pins a PHP its own '
-            .'packages reject, so the locked set is installed as-is; php is the one '
-            .'requirement not enforced for it" >&2';
+        return $phpVersion;
     }
 
     /**
@@ -179,15 +146,17 @@ final class PhpHostBuild
     }
 
     /**
-     * Creates the classmap directories a checkout lacks, on which the autoload dump throws (ILIAS), or ''.
+     * The classmap directories a checkout may lack, on which the autoload dump throws (ILIAS), each once.
      * Only plain relative directory names, never the vendor dir.
+     *
+     * @return list<string>
      */
-    public static function classmapDirsStep(?string $composerJson): string
+    public static function classmapDirs(?string $composerJson): array
     {
         $decoded = json_decode((string) $composerJson, true);
         $classmap = is_array($decoded) ? ($decoded['autoload']['classmap'] ?? null) : null;
         if (! is_array($classmap)) {
-            return '';
+            return [];
         }
         $vendor = $decoded['config']['vendor-dir'] ?? 'vendor';
         $vendor = is_string($vendor) ? trim((string) preg_replace('#^(\./)+#', '', $vendor), '/') : 'vendor';
@@ -207,29 +176,24 @@ final class PhpHostBuild
             ) {
                 continue;
             }
-            $dirs[] = escapeshellarg($path);
-        }
-        if ($dirs === []) {
-            return '';
+            $dirs[] = $path;
         }
 
-        return 'for d in '.implode(' ', array_unique($dirs)).'; do [ -e "$d" ] || { '
-            .'echo "[panelalpha] creating autoload classmap directory missing from the checkout: $d" >&2; '
-            .'mkdir -p "$d"; }; done';
+        return array_values(array_unique($dirs));
     }
 
     /**
-     * The host container's `sh -e` script: dependency steps, then asset steps, in order, since each needs the
+     * What the host container's `sh -e` script runs: dependency steps, then asset steps, in order, since each needs the
      * last's output; a command is load-bearing unless marked `optional: true` with its own `|| true`.
      *
      * @param  bool  $hasComposer  the application ships a composer.json (osTicket does not)
      * @param  ?string  $phpVersion  the minor to pin the resolve to; null leaves the install as declared
-     * @param  bool  $lockPhpContradicted  the lock pins a PHP its own packages reject; see {@see self::lockContradictionNote()}
+     * @param  bool  $lockPhpContradicted  the lock pins a PHP its own packages reject, so the php requirement is not enforced
      * @param  bool  $pluginsRestricted  Composer reads the runtime manifest; see {@see runtimeManifest()}
      * @param  bool  $mirrorLock  copy the written lock to composer.lock; see {@see mirrorsRuntimeLock()}
-     * @param  ?string  $composerJson  read only for the classmap directories; see {@see classmapDirsStep()}
+     * @param  ?string  $composerJson  read for the classmap directories and the merge plugin
      */
-    public static function script(
+    public static function steps(
         string $install,
         string $build,
         bool $hasComposer = false,
@@ -238,67 +202,24 @@ final class PhpHostBuild
         bool $pluginsRestricted = false,
         bool $mirrorLock = false,
         ?string $composerJson = null
-    ): string {
-        $install = trim($install);
-        if ($install === '' && $hasComposer) {
-            $install = self::DEFAULT_INSTALL;
-        }
-        $install = self::installCommand($install, $pluginsRestricted);
-
-        $steps = [];
-        if ($install !== '') {
-            $steps = self::dependencySteps($install, $phpVersion, $lockPhpContradicted, $pluginsRestricted, $mirrorLock, $composerJson);
-        }
-        if (trim($build) !== '') {
-            $steps[] = 'echo "[panelalpha] build: assets" >&2';
-            if ($pluginsRestricted) {
-                $steps[] = self::restoreProjectAllowPlugins();
-            }
-            $steps[] = trim($build);
-        }
-
-        return implode("\n", $steps);
+    ): PhpBuildSteps {
+        return new PhpBuildSteps(
+            $install,
+            $build,
+            $hasComposer,
+            self::pinnedMinor($phpVersion),
+            $lockPhpContradicted,
+            $pluginsRestricted,
+            $mirrorLock,
+            self::mergesManifests($composerJson),
+            self::classmapDirs($composerJson),
+        );
     }
 
-    /**
-     * The allowed plugins are named, so a project missing a plugin's output can see why, and the platform
-     * pin is written before Composer reads the platform. {@see platformPin()}
-     *
-     * @return list<string>
-     */
-    private static function dependencySteps(
-        string $install,
-        ?string $phpVersion,
-        bool $lockPhpContradicted,
-        bool $pluginsRestricted,
-        bool $mirrorLock,
-        ?string $composerJson
-    ): array {
-        $steps = [];
-        $steps[] = 'echo "[panelalpha] build: dependencies" >&2';
-        if ($pluginsRestricted) {
-            $steps[] = 'echo "[panelalpha] composer plugins allowed: '
-                .implode(', ', self::INSTALLER_PLUGINS).'; any other plugin is installed but not run" >&2';
-        }
-        if (($pin = self::platformPin($phpVersion)) !== '') {
-            $steps[] = $pin;
-        }
-        if (($dirs = self::classmapDirsStep($composerJson)) !== '') {
-            $steps[] = $dirs;
-        }
-        if ($lockPhpContradicted) {
-            $steps[] = self::lockContradictionNote();
-            $install .= ' --ignore-platform-req=php';
-        }
-        $steps[] = $install;
-        if ($pluginsRestricted && self::mergesManifests($composerJson)) {
-            array_push($steps, ...self::mergeSteps($install));
-        }
-        if ($mirrorLock) {
-            $steps[] = '[ -e composer.lock ] || cp '.self::RUNTIME_LOCK_FILE.' composer.lock';
-        }
-
-        return $steps;
+    /** Whether $steps leave anything for the container to run. */
+    public static function runsAnything(PhpBuildSteps $steps): bool
+    {
+        return trim($steps->install) !== '' || $steps->hasComposer || trim($steps->build) !== '';
     }
 
     /** Whether composer.json requires {@see MERGE_PLUGIN}, without which its module manifests are never read. */
@@ -309,69 +230,6 @@ final class PhpHostBuild
         return is_array($decoded)
             && is_array($decoded['require'] ?? null)
             && array_key_exists(self::MERGE_PLUGIN, $decoded['require']);
-    }
-
-    /**
-     * {@see MERGE_PLUGIN} allowed only once installed, then an update that merges its manifests: allowed in the install
-     * that installs it, it re-runs `composer update` in a Composer of its own, with the project's scripts on.
-     *
-     * @return list<string>
-     */
-    private static function mergeSteps(string $install): array
-    {
-        return [
-            'echo "[panelalpha] composer plugin allowed after the install: '.self::MERGE_PLUGIN.'" >&2',
-            self::allowMergePlugin(),
-            'composer update '.implode(' ', self::mergeUpdateFlags($install)),
-        ];
-    }
-
-    /**
-     * The install's dev mode, autoloader and php platform check carried over; `--minimal-changes` keeps every locked
-     * version, so only the merged requirements the lock lacks are resolved.
-     *
-     * @return list<string>
-     */
-    private static function mergeUpdateFlags(string $install): array
-    {
-        $flags = ['--minimal-changes', '--no-interaction', '--no-scripts', '--no-audit'];
-        foreach (['--no-dev', '--optimize-autoloader', '--ignore-platform-req=php'] as $flag) {
-            if (preg_match('/(?<!\S)'.preg_quote($flag, '/').'(?!\S)/', $install) === 1) {
-                $flags[] = $flag;
-            }
-        }
-
-        return $flags;
-    }
-
-    /** Puts {@see MERGE_PLUGIN} ahead of the runtime manifest's allow-plugins, whose `"*": false` would match first. */
-    public static function allowMergePlugin(): string
-    {
-        $code = '$m = getenv("'.self::MANIFEST_ENV.'");'
-            .' $r = json_decode((string) file_get_contents($m));'
-            .' $r->config->{"allow-plugins"} = (object) (["'.self::MERGE_PLUGIN.'" => true] + (array) $r->config->{"allow-plugins"});'
-            .' file_put_contents($m, json_encode($r, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION));';
-
-        return 'php -r '.escapeshellarg($code);
-    }
-
-    /**
-     * Restores the project's allow-plugins in the runtime manifest for the asset half (bolt/project needs its
-     * plugins there); in place, as the lock is filed under the runtime manifest's name.
-     */
-    public static function restoreProjectAllowPlugins(): string
-    {
-        $code = '$m = getenv("'.self::MANIFEST_ENV.'");'
-            .' $p = json_decode((string) file_get_contents("composer.json"));'
-            .' $r = json_decode((string) file_get_contents($m));'
-            .' if (!is_object($r)) { exit(0); }'
-            .' if (!isset($r->config) || !is_object($r->config)) { $r->config = new stdClass(); }'
-            .' if (is_object($p) && isset($p->config) && is_object($p->config) && property_exists($p->config, "allow-plugins")) {'
-            .' $r->config->{"allow-plugins"} = $p->config->{"allow-plugins"}; }'
-            .' else { unset($r->config->{"allow-plugins"}); }'
-            .' file_put_contents($m, json_encode($r, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION));';
-
-        return 'php -r '.escapeshellarg($code);
     }
 
     /**

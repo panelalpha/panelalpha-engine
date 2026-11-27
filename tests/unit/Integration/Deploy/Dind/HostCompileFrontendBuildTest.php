@@ -27,7 +27,7 @@ class HostCompileFrontendBuildTest extends TestCase
 
         $this->assertTrue($ran);
         $this->assertCount(1, $commands);
-        $this->assertStringEndsWith(' && npm run build', LocalRoot::build($commands[0])['script']);
+        $this->assertStringEndsWith(' && npm run build', LocalRoot::buildScript($commands[0]));
     }
 
     /**
@@ -46,7 +46,7 @@ class HostCompileFrontendBuildTest extends TestCase
 
         $this->assertTrue($ran);
         $this->assertCount(1, $commands);
-        $this->assertStringEndsWith(' && npm run build --workspaces --if-present', LocalRoot::build($commands[0])['script']);
+        $this->assertStringEndsWith(' && npm run build --workspaces --if-present', LocalRoot::buildScript($commands[0]));
     }
 
     /** TuraIDC: the workspace's VitePress docs in docs-web/ do not compile, and the PHP app never serves them. */
@@ -88,7 +88,7 @@ class HostCompileFrontendBuildTest extends TestCase
 
         $this->assertTrue($ran);
         $this->assertCount(1, $commands);
-        $script = LocalRoot::build($commands[0])['script'];
+        $script = LocalRoot::buildScript($commands[0]);
         $this->assertStringEndsWith('; fi; } && echo "'.HostNodeBuild::INSTALLED_MARKER.'" && yarn install', $script);
         $this->assertStringNotContainsString('run build', $script);
     }
@@ -97,7 +97,7 @@ class HostCompileFrontendBuildTest extends TestCase
     {
         [, $commands] = $this->runForPhp(['/home/acme/project/package.json' => '{"scripts":{"build":"vite build"}}'], 'npm run production');
 
-        $script = LocalRoot::build($commands[0])['script'];
+        $script = LocalRoot::buildScript($commands[0]);
         $this->assertStringEndsWith(' && npm run production', $script);
         $this->assertStringNotContainsString('npm run build', $script);
     }
@@ -298,7 +298,7 @@ class HostCompileFrontendBuildTest extends TestCase
     {
         [, $commands] = $this->runForPhp(['/home/acme/project/package.json' => '{"scripts":{"build":"vite build"}}'], null);
 
-        $script = LocalRoot::build($commands[0])['script'];
+        $script = LocalRoot::buildScript($commands[0]);
         $this->assertStringStartsWith("trap '", $script);
         $this->assertStringContainsString('/sys/fs/cgroup/memory.events', $script);
     }

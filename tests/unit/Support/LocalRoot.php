@@ -13,9 +13,9 @@ final class LocalRoot
 
     private const ENGINE_API_AREAS = ['account-docker.', 'account-container.', 'account-compose.'];
 
-    private const HOST_BUILDS = ['docker.nodeBuild', 'docker.siteBuild', 'docker.phpBuild', 'docker.composerInstall'];
+    private const HOST_BUILDS = ['docker.nodeBuild', 'docker.commandBuild', 'docker.rustLibraries', 'docker.siteBuild', 'docker.phpBuild', 'docker.composerInstall'];
 
-    /** @var array<string, array{argv: ?list<string>, native: bool}> */
+    /** @var array<string, array{argv: ?list<string>, native: bool, run: ?array<string, mixed>}> */
     private static array $plans = [];
 
     public static function client(): string
@@ -125,11 +125,12 @@ final class LocalRoot
     }
 
     /**
-     * A host build request (`docker.nodeBuild`, `docker.siteBuild`, `docker.phpBuild`, `docker.composerInstall`) as the broker reads it;
-     * [] for any other request. `mounts` are `source:target`, read-only ones `source:target:ro`.
+     * A host build request (`docker.nodeBuild`, `docker.commandBuild`, `docker.rustLibraries`, `docker.siteBuild`,
+     * `docker.phpBuild`, `docker.composerInstall`) as the broker reads it; [] for any other request. `mounts` are
+     * `source:target`, read-only ones `source:target:ro`; `steps` the values the broker builds the script from.
      *
      * @param  list<string>  $argv
-     * @return array{labels: array<string, string>, user: string, memory: string, network: string, mounts: list<string>, workdir: string, environment: array<string, string>, image: string, script: string}
+     * @return array{labels: array<string, string>, user: string, memory: string, network: string, mounts: list<string>, workdir: string, environment: array<string, string>, image: string, steps: list<string>}
      */
     public static function build(array $argv): array
     {
@@ -167,8 +168,23 @@ final class LocalRoot
             'workdir' => $workdir,
             'environment' => $environment,
             'image' => (string) ($values[$at++] ?? ''),
-            'script' => (string) ($values[$at] ?? ''),
+            'steps' => array_map(strval(...), array_slice($values, $at)),
         ];
+    }
+
+    /**
+     * The script the broker's container runs for a host build request, which it builds from the request's steps.
+     *
+     * @param  list<string>  $argv
+     */
+    public static function buildScript(array $argv): string
+    {
+        $cmd = self::plan(self::asked($argv))['run']['Cmd'] ?? null;
+        if (! is_array($cmd) || $cmd === []) {
+            throw new \RuntimeException('the broker runs no host build for '.implode(' ', $argv));
+        }
+
+        return (string) end($cmd);
     }
 
     /**
@@ -360,7 +376,7 @@ final class LocalRoot
 
     /**
      * @param  list<string>  $argv
-     * @return array{argv: ?list<string>, native: bool}
+     * @return array{argv: ?list<string>, native: bool, run: ?array<string, mixed>}
      */
     private static function plan(array $argv, string $mode = 'plan'): array
     {
@@ -371,7 +387,7 @@ final class LocalRoot
 
     /**
      * @param  list<string>  $argv
-     * @return array{argv: ?list<string>, native: bool}
+     * @return array{argv: ?list<string>, native: bool, run: ?array<string, mixed>}
      */
     private static function planned(array $argv, string $mode): array
     {
@@ -391,7 +407,7 @@ final class LocalRoot
         if (proc_close($process) !== 0) {
             throw new \RuntimeException('pa-root-local: '.trim($err));
         }
-        /** @var array{argv: ?list<string>, native: bool} $plan */
+        /** @var array{argv: ?list<string>, native: bool, run: ?array<string, mixed>} $plan */
         $plan = json_decode($out, true, flags: JSON_THROW_ON_ERROR);
 
         return $plan;

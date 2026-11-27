@@ -2,9 +2,13 @@
 
 namespace Tests\Integration\Deploy\Platform\Runtime\Php;
 
+use App\Lib\Deploy\Dind\DindHostBuilder;
+use App\Lib\Deploy\Engine\EngineAccount;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
+use App\System\Privileged\PhpBuildSteps;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
+use Tests\Support\LocalRoot;
 
 /**
  * Which Composer plugins the host install may run: the installers in
@@ -21,7 +25,7 @@ use Symfony\Component\Process\Process;
  */
 class PhpHostBuildPluginTest extends TestCase
 {
-    /** The restore step itself, run for real against a written manifest. */
+    /** The broker's restore step, run for real against a written manifest. */
     public function test_the_restore_step_copies_allow_plugins_from_composer_json(): void
     {
         $dir = sys_get_temp_dir().'/pa-restore-'.bin2hex(random_bytes(4));
@@ -43,7 +47,7 @@ class PhpHostBuildPluginTest extends TestCase
                 );
 
                 $process = Process::fromShellCommandline(
-                    PhpHostBuild::restoreProjectAllowPlugins(),
+                    self::restoreStep(),
                     $dir,
                     [PhpHostBuild::MANIFEST_ENV => PhpHostBuild::RUNTIME_MANIFEST_FILE]
                 );
@@ -72,7 +76,7 @@ class PhpHostBuildPluginTest extends TestCase
             );
 
             Process::fromShellCommandline(
-                PhpHostBuild::allowMergePlugin(),
+                self::allowMergePluginStep(),
                 $dir,
                 [PhpHostBuild::MANIFEST_ENV => PhpHostBuild::RUNTIME_MANIFEST_FILE]
             )->mustRun();
@@ -87,5 +91,37 @@ class PhpHostBuildPluginTest extends TestCase
             array_map('unlink', glob($dir.'/{,.}*.json', GLOB_BRACE) ?: []);
             rmdir($dir);
         }
+    }
+
+    /** The line before the asset command in a restricted build's script. */
+    private static function restoreStep(): string
+    {
+        $lines = self::scriptLines(false, 'php compile.php');
+
+        return $lines[count($lines) - 2];
+    }
+
+    /** The line after the merge plugin is named in a restricted build's script. */
+    private static function allowMergePluginStep(): string
+    {
+        $lines = self::scriptLines(true, '');
+        $named = array_key_last(array_filter($lines, static fn (string $line): bool => str_contains($line, 'allowed after the install')));
+
+        return $lines[(int) $named + 1];
+    }
+
+    /** @return list<string> */
+    private static function scriptLines(bool $merged, string $build): array
+    {
+        $request = (new DindHostBuilder(null, '', null))->phpBuildArgv(
+            new EngineAccount('acme', '/home/acme', '1001:1001'),
+            'panelalpha/php:8.3-cli-bookworm-pa1',
+            new PhpBuildSteps('', $build, true, '8.3', false, true, false, $merged, []),
+            '',
+            true,
+            PhpHostBuild::RUNTIME_MANIFEST_FILE
+        );
+
+        return explode("\n", LocalRoot::buildScript($request));
     }
 }

@@ -103,7 +103,7 @@ class HostBuildTrustStoreTest extends TestCase
         $this->assertArrayNotHasKey('SSL_CERT_FILE', $build['environment']);
         $this->assertNotContains(self::CONTAINER_BUNDLE, $build['mounts']);
         // And the build itself is still built.
-        $this->assertStringContainsString('pnpm build', $build['script']);
+        $this->assertSame('pnpm build', end($build['steps']));
     }
 
     /** A recipe that sets its own still wins: caller env is applied last. */

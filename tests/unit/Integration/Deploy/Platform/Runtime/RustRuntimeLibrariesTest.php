@@ -2,13 +2,16 @@
 
 namespace Tests\Integration\Deploy\Platform\Runtime;
 
+use App\Lib\Deploy\Dind\DindHostBuilder;
+use App\Lib\Deploy\Engine\EngineAccount;
 use App\Lib\Deploy\Platform\Runtime\RustRuntime;
 use App\Lib\Deploy\Platform\Runtime\RustRuntimeLibraries;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\LocalRoot;
 
 /**
  * A Rust binary compiled in rust:1-bookworm links libraries rust:1-slim-bookworm
- * does not have (focus_flow_cloud's diesel links libpq.so.5). The scripts
+ * does not have (focus_flow_cloud's diesel links libpq.so.5). The broker's scripts
  * run here against a fake `ldd` and `ldconfig` that answer from two directories
  * standing in for the two images.
  */
@@ -86,6 +89,16 @@ class RustRuntimeLibrariesTest extends TestCase
         return [$code, implode("\n", $out)];
     }
 
+    /** The script the broker runs for one of the steps. */
+    private static function step(string $step): string
+    {
+        return LocalRoot::buildScript((new DindHostBuilder(null, '', null))->rustLibrariesArgv(
+            new EngineAccount('acme', '/home/acme', '1001:1001'),
+            'rust:1-slim-bookworm',
+            $step
+        ));
+    }
+
     private function inProject(string $path): string
     {
         return $this->project . '/' . $path;
@@ -97,7 +110,7 @@ class RustRuntimeLibrariesTest extends TestCase
         // A previous deploy's bundle must not outlive the binary that needed it.
         mkdir($this->inProject(RustRuntimeLibraries::DIR));
 
-        [$code] = $this->runIn('runtime', RustRuntimeLibraries::checkScript());
+        [$code] = $this->runIn('runtime', self::step(RustRuntimeLibraries::CHECK));
 
         $this->assertSame(0, $code);
         $this->assertDirectoryDoesNotExist($this->inProject(RustRuntimeLibraries::DIR));
@@ -107,7 +120,7 @@ class RustRuntimeLibrariesTest extends TestCase
     {
         $this->binary('app', ['libssl.so.3', 'libpq.so.5', 'libgssapi_krb5.so.2']);
 
-        [$code, $out] = $this->runIn('runtime', RustRuntimeLibraries::checkScript());
+        [$code, $out] = $this->runIn('runtime', self::step(RustRuntimeLibraries::CHECK));
 
         $this->assertSame(0, $code);
         $this->assertSame(
@@ -121,8 +134,8 @@ class RustRuntimeLibrariesTest extends TestCase
     {
         $this->binary('app', ['libssl.so.3', 'libpq.so.5', 'libgssapi_krb5.so.2']);
 
-        $this->runIn('runtime', RustRuntimeLibraries::checkScript());
-        [$code, $out] = $this->runIn('build', RustRuntimeLibraries::bundleScript());
+        $this->runIn('runtime', self::step(RustRuntimeLibraries::CHECK));
+        [$code, $out] = $this->runIn('build', self::step(RustRuntimeLibraries::BUNDLE));
         $this->assertSame(0, $code, $out);
 
         $dir = $this->inProject(RustRuntimeLibraries::DIR);
@@ -130,7 +143,7 @@ class RustRuntimeLibrariesTest extends TestCase
         $this->assertFileExists($dir . '/libgssapi_krb5.so.2');
         $this->assertFileDoesNotExist($dir . '/libssl.so.3', 'the runtime image has its own');
 
-        [$code, $out] = $this->runIn('runtime', RustRuntimeLibraries::verifyScript());
+        [$code, $out] = $this->runIn('runtime', self::step(RustRuntimeLibraries::VERIFY));
         $this->assertSame(0, $code, $out);
         $this->assertSame(['libgssapi_krb5.so.2', 'libpq.so.5'], array_values(array_diff(scandir($dir), ['.', '..'])));
     }
@@ -139,9 +152,9 @@ class RustRuntimeLibrariesTest extends TestCase
     {
         $this->binary('app', ['libssl.so.3', 'libpq.so.5', 'libduckdb.so']);
 
-        $this->runIn('runtime', RustRuntimeLibraries::checkScript());
-        $this->runIn('build', RustRuntimeLibraries::bundleScript());
-        [$code, $out] = $this->runIn('runtime', RustRuntimeLibraries::verifyScript());
+        $this->runIn('runtime', self::step(RustRuntimeLibraries::CHECK));
+        $this->runIn('build', self::step(RustRuntimeLibraries::BUNDLE));
+        [$code, $out] = $this->runIn('runtime', self::step(RustRuntimeLibraries::VERIFY));
 
         $this->assertSame(1, $code);
         $this->assertStringContainsString('PANELALPHA: the Rust binary needs libduckdb.so and neither', $out);

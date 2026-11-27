@@ -32,7 +32,7 @@ class ShellStepTagTest extends TestCase
         $this->assertSame('docker.nodeBuild', LocalRoot::action($tagged));
         $this->assertSame('abc', $build['labels']['panelalpha.step'] ?? null);
         $this->assertSame('node:22', $build['image']);
-        $this->assertSame('npm ci', $build['script']);
+        $this->assertSame(['', 'npm ci'], $build['steps']);
     }
 
     public function test_any_other_command_is_left_alone(): void
@@ -89,11 +89,12 @@ class ShellStepTagTest extends TestCase
     }
 
     /** @return list<string> */
-    private function hostBuild(string $script): array
+    private function hostBuild(string $build): array
     {
         return Privileged::docker()->nodeBuild(
             new BuildContainer('1001:1001', '2g', null, ['/app' => '/home/acme/project'], [], '/app', [], 'node:22'),
-            $script
+            '',
+            $build
         );
     }
 }

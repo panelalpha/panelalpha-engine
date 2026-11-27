@@ -14,7 +14,7 @@ import urllib.parse
 
 import support
 from rootbroker import hostdaemon, protocol
-from rootbroker.actions import hostruns, rootscripts
+from rootbroker.actions import hostbuildscripts, hostruns, rootscripts
 from test_account_docker import Chunks, Hijack, HijackReadingStdin, Raw, frame, serve
 
 CONTAINER_ID = 'c' * 64
@@ -22,6 +22,8 @@ CA = '/etc/ssl/certs/ca-certificates.crt'
 SERIAL = '/usr/local/lsws/conf/serial.no'
 REGISTRY = '127.0.0.1:5000'
 REF = REGISTRY + '/buildcache/github.com/acme/app:main'
+NODE_STEPS = ('npm ci', 'npm run build')
+PHP_STEPS = ('composer', '8.3', '', 'restricted-plugins', '', '', '0', 'composer install --no-dev', '')
 BUILDCTL = ['build', '--progress=plain', '--frontend', 'dockerfile.v0', '--local', 'context=/src',
             '--local', 'dockerfile=/src', '--opt', 'filename=Dockerfile',
             '--export-cache', 'type=local,dest=/out,mode=max,oci-mediatypes=true,image-manifest=true']
@@ -82,7 +84,7 @@ class HostRunsTest(support.Serving):
     def build(self, labels=(('com.panelalpha.deploy.step', 'build'),), user='1001:1001', memory='2048m',
               network='panelalpha-build', mounts=None, read_only=None, workdir='/app',
               environment=(('SSL_CERT_FILE', CA), ('CI', 'true')), image='node:22-bookworm-slim',
-              script='npm ci && npm run build'):
+              steps=NODE_STEPS):
         mounts = [('/app', self.checkout), ('/var/cache/pa-js', self.cache)] if mounts is None else mounts
         read_only = [(CA, CA)] if read_only is None else read_only
         given = [str(len(labels))]
@@ -97,7 +99,7 @@ class HostRunsTest(support.Serving):
         given += [workdir, str(len(environment))]
         for name, value in environment:
             given += [name, value]
-        return [*given, image, script]
+        return [*given, image, *steps]
 
     def build_dockerfile(self, source=None):
         return ['panelalpha-build', '4g', '4096', source or self.work('src'), self.work('out-0a1b2c3d'), '', 'Dockerfile',
@@ -107,6 +109,12 @@ class HostRunsTest(support.Serving):
         return ['panelalpha-build', '4g', '4096', self.work('src'), self.work('plan'), self.work('out-0a1b2c3d')]
 
 
+def php_script():
+    return hostbuildscripts.php_build(
+        '/app/web', True, '8.3', False, True, False, False, [], 'composer install --no-dev', '',
+    )
+
+
 class CreateTest(HostRunsTest):
     def test_a_node_build_creates_the_hardened_container_the_cli_made(self):
         result = self.ask('docker.nodeBuild', *self.build())
@@ -114,7 +122,7 @@ class CreateTest(HostRunsTest):
         self.assertEqual(self.created(), {
             **ATTACHED,
             'Image': 'node:22-bookworm-slim',
-            'Cmd': ['sh', '-c', 'npm ci && npm run build'],
+            'Cmd': ['sh', '-c', hostbuildscripts.node_build('/app', *NODE_STEPS)],
             'Labels': {'com.panelalpha.deploy.step': 'build'},
             'User': '1001:1001',
             'WorkingDir': '/app',
@@ -143,13 +151,13 @@ class CreateTest(HostRunsTest):
         values = self.build(
             user='1001:1002', memory='2g', network='', mounts=[('/app', self.checkout)], read_only=[],
             workdir='/app/web', environment=(('COMPOSER_HOME', '/var/cache/pa-composer'),),
-            image='panelalpha/php:8.3-apache', script='composer install --no-dev',
+            image='panelalpha/php:8.3-apache', steps=PHP_STEPS,
         )
         result = self.ask('docker.phpBuild', *values)
         self.assertEqual(result.returncode, 0, result.stderr)
         body = self.created()
         self.assertEqual((body['Image'], body['Entrypoint'], body['Cmd']), (
-            'panelalpha/php:8.3-apache', ['sh'], ['-e', '-c', 'composer install --no-dev'],
+            'panelalpha/php:8.3-apache', ['sh'], ['-e', '-c', php_script()],
         ))
         self.assertEqual(body['HostConfig'], {
             'AutoRemove': False,
@@ -166,23 +174,24 @@ class CreateTest(HostRunsTest):
     def test_a_composer_install_creates_the_composer_image_under_sh(self):
         values = self.build(
             user='1001:1002', labels=(), mounts=[('/app', self.checkout)], read_only=[], environment=(),
-            image='composer:2', script='composer install --no-scripts',
+            image='composer:2', steps=('8.3',),
         )
         result = self.ask('docker.composerInstall', *values)
         self.assertEqual(result.returncode, 0, result.stderr)
         body = self.created()
         self.assertEqual((body['Entrypoint'], body['Cmd'], body['Labels']), (
-            ['sh'], ['-c', 'composer install --no-scripts'], {},
+            ['sh'], ['-c', hostbuildscripts.composer_install('/app', '8.3')], {},
         ))
         self.assertNotIn('Env', body)
 
     def test_a_site_build_runs_under_sh_past_the_generators_own_entrypoint(self):
-        values = self.build(image='ghcr.io/gohugoio/hugo:v0.170.1', script='hugo --gc --minify --baseURL /')
+        values = self.build(image='ghcr.io/gohugoio/hugo:v0.170.1', steps=('', 'hugo --gc --minify --baseURL /'))
         result = self.ask('docker.siteBuild', *values)
         self.assertEqual(result.returncode, 0, result.stderr)
         body = self.created()
         self.assertEqual((body['Image'], body['Entrypoint'], body['Cmd'], body['User'], body['WorkingDir']), (
-            'ghcr.io/gohugoio/hugo:v0.170.1', ['sh'], ['-c', 'hugo --gc --minify --baseURL /'], '1001:1001', '/app',
+            'ghcr.io/gohugoio/hugo:v0.170.1', ['sh'],
+            ['-c', hostbuildscripts.reporting_oom('hugo --gc --minify --baseURL /')], '1001:1001', '/app',
         ))
         self.assertEqual(body['HostConfig']['SecurityOpt'], ['no-new-privileges'])
 
@@ -326,7 +335,7 @@ class RunTest(HostRunsTest):
         ])
 
     def test_the_output_is_relayed_and_the_exit_code_is_the_containers(self):
-        result = self.ask('docker.composerInstall', *self.build(), code=7,
+        result = self.ask('docker.composerInstall', *self.build(steps=('',)), code=7,
                           out=b'installed\n', err=b'a warning\n')
         self.assertEqual((result.returncode, result.stdout, result.stderr), (7, b'installed\n', b'a warning\n'))
 

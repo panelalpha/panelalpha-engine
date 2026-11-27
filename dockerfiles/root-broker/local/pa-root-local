@@ -5,9 +5,9 @@
 
 Checks the request against the broker's action table, then runs its command as the caller with paths as given. An
 account's daemon is asked through the account container's own docker CLI.
-PA_ROOT_LOCAL=plan prints the command as JSON instead; PA_ROOT_LOCAL=check does so once each path is below a root its
-action allows, as the broker refuses one first. PA_ROOT_LOCAL_ROOTS (JSON) moves the roots, PA_EXCHANGE_DIR and
-PA_PUSH_LOCK the exchange directory and the push lock.
+PA_ROOT_LOCAL=plan prints the command as JSON instead, with the container a run on the host's daemon would create;
+PA_ROOT_LOCAL=check does so once each path is below a root its action allows, as the broker refuses one first.
+PA_ROOT_LOCAL_ROOTS (JSON) moves the roots, PA_EXCHANGE_DIR and PA_PUSH_LOCK the exchange directory and the push lock.
 """
 
 import dataclasses
@@ -21,7 +21,7 @@ import threading
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..'))
 
 from rootbroker import accountdaemon, accounts, client, composefiles, hostdaemon, paths, protocol, sandbox  # noqa: E402
-from rootbroker.actions import ROOTS, Policy, account, registry, rootscripts, sequence  # noqa: E402
+from rootbroker.actions import ROOTS, Policy, account, hostruns, registry, rootscripts, sequence  # noqa: E402
 from rootbroker.channel import Channel  # noqa: E402
 from rootbroker.output import Sent  # noqa: E402
 from rootbroker.refused import Refused  # noqa: E402
@@ -167,6 +167,14 @@ def stdin_frames(conn):
     conn.sendall(protocol.frame(protocol.STDIN_END))
 
 
+def host_run(plan):
+    """The body of the container a native run on the host's daemon would create, or None."""
+    prepared = getattr(plan.native, 'args', ())
+    given = prepared[1] if len(prepared) > 1 and isinstance(prepared[1], tuple) else ()
+    runs = [value for value in given if isinstance(value, hostruns.Spec)]
+    return runs[0].body() if runs else None
+
+
 def run(plan):
     if plan.native is not None:
         return plan.native(Output(plan.passed))
@@ -188,7 +196,8 @@ def main(argv):
         print(f'pa-root-local: refused: {e}', file=sys.stderr)
         return protocol.EXIT_REFUSED
     if os.environ.get('PA_ROOT_LOCAL') in ('plan', 'check'):
-        print(json.dumps({'argv': plan.argv, 'native': plan.native is not None, 'detach': plan.detach}))
+        print(json.dumps({'argv': plan.argv, 'native': plan.native is not None, 'detach': plan.detach,
+                          'run': host_run(plan)}))
         return 0
     return run(plan)
 

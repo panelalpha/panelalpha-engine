@@ -3,7 +3,9 @@
 namespace App\Lib\Deploy\Engine;
 
 use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
+use App\Lib\Deploy\Platform\Runtime\RustRuntimeLibraries;
 use App\System;
+use App\System\Privileged\PhpBuildSteps;
 
 /**
  * Builds on the host, which has the base image and a warm cache a fresh account lacks; argv for {@see System}.
@@ -37,20 +39,27 @@ interface HostBuilder
     ): array;
 
     /**
-     * Run a site generator's $script for the account's ~/project in the generator's own $image, past its entrypoint.
+     * Run one of the {@see RustRuntimeLibraries} steps for the account's ~/project in $image.
      *
-     * @param  array<string, string|int>  $env  as for {@see nodeBuildArgv()}
-     * @param  string  $appRoot  the site's subtree the script runs in, '' for the checkout root
      * @return list<string>
      */
-    public function siteBuildArgv(EngineAccount $account, string $image, string $script, array $env = [], string $appRoot = ''): array;
+    public function rustLibrariesArgv(EngineAccount $account, string $image, string $step): array;
+
+    /**
+     * Run a site generator's $install and $build for the account's ~/project in the generator's own $image, past its entrypoint.
+     *
+     * @param  array<string, string|int>  $env  as for {@see nodeBuildArgv()}
+     * @param  string  $appRoot  the site's subtree the commands run in, '' for the checkout root
+     * @return list<string>
+     */
+    public function siteBuildArgv(EngineAccount $account, string $image, string $install, string $build, array $env = [], string $appRoot = ''): array;
 
     /**
      * Run a PHP project's build-stage commands on the host in its shared base, there being no per-project image;
      * `vendor/` lands in ~/project, the document root, so the running container picks it up without a restart.
      *
      * @param  string  $image  the shared PHP base assigned to this account
-     * @param  string  $script  build steps, already ordered
+     * @param  PhpBuildSteps  $steps  what the build runs ({@see PhpHostBuild::steps()})
      * @param  string  $appRoot  application subtree inside the repository, '' when
      *                           they are the same
      * @param  ?string  $manifest  a manifest for Composer to resolve from
@@ -61,7 +70,7 @@ interface HostBuilder
     public function phpBuildArgv(
         EngineAccount $account,
         string $image,
-        string $script,
+        PhpBuildSteps $steps,
         string $appRoot = '',
         bool $withCache = true,
         ?string $manifest = null

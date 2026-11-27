@@ -85,7 +85,6 @@ class StaleLockfileTest extends TestCase
 
         $this->assertSame('', $provisioning);
         $this->assertSame($unfrozen, $install);
-        $this->assertStringContainsString('else '.$unfrozen.' && {', HostNodeBuild::innerScript($unfrozen, 'npm run build'));
     }
 
     private static function provisioningAfterCorepack(string $install): string
