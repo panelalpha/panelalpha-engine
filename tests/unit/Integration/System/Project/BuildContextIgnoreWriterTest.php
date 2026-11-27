@@ -115,6 +115,22 @@ class BuildContextIgnoreWriterTest extends TestCase
         $this->assertMatchesRegularExpression('/^\.git$/m', $written);
     }
 
+    public function test_the_engines_file_for_a_dockerfile_that_is_gone_is_removed(): void
+    {
+        $this->put('Dockerfile', "FROM nginx\n");
+        $this->put('Dockerfile.a.dockerignore', BuildContextIgnore::MARKER."\n.git\n");
+        $this->put('Dockerfile.b.dockerignore', "secrets\n");
+        $this->put('Dockerfile.c', "FROM nginx\n");
+        $this->put('Dockerfile.c.dockerignore', BuildContextIgnore::MARKER."\n");
+
+        $this->writer()->write($this->project, 'Dockerfile', false, null);
+
+        $this->assertFileDoesNotExist($this->project . '/Dockerfile.a.dockerignore');
+        $this->assertSame("secrets\n", $this->read('Dockerfile.b.dockerignore'), 'the project\'s own file stays');
+        $this->assertFileExists($this->project . '/Dockerfile.c.dockerignore');
+        $this->assertTrue(BuildContextIgnore::isEngineWritten($this->read('Dockerfile.dockerignore')));
+    }
+
     private function writer(): BuildContextIgnoreWriter
     {
         $model = new ModelsUser();
@@ -173,6 +189,16 @@ class BuildContextIgnoreWriterTest extends TestCase
                         file_put_contents($path, $contents);
                     }
                 };
+            }
+
+            public function exec(string|array $cmd, array $env = [], int $timeout = 600): string
+            {
+                $argv = (array) $cmd;
+                if (in_array('files.removeIfExists', $argv, true)) {
+                    @unlink((string) end($argv));
+                }
+
+                return '';
             }
         };
     }

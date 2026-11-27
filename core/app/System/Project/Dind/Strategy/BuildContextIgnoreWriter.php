@@ -5,6 +5,8 @@ namespace App\System\Project\Dind\Strategy;
 use App\Lib\Deploy\Platform\Dockerfile\BuildContextIgnore;
 use App\Lib\Deploy\Platform\Dockerfile\DockerIgnore;
 use App\Lib\Deploy\Platform\Dockerfile\GitHistoryUse;
+use App\Lib\Deploy\Platform\ProjectContext;
+use App\System\Privileged;
 use App\System\Project\Dind as DindProject;
 
 /**
@@ -24,6 +26,7 @@ class BuildContextIgnoreWriter
         $tree = $this->dind->projectTree();
         $logger = $this->dind->shell()->logger();
         $target = BuildContextIgnore::pathFor($dockerfile);
+        $this->removeOrphans($projectDir, $target);
 
         $existing = $tree->readIn($projectDir, $target);
         if ($existing !== null && ! BuildContextIgnore::isEngineWritten($existing)) {
@@ -58,6 +61,32 @@ class BuildContextIgnoreWriter
             ? "Build context: .git and {$engineFiles} left out ({$target})"
             : "Build context: .git kept because {$reason}, so the build cannot reuse its cache "
                 ."past `COPY . .`; {$engineFiles} left out ({$target})");
+    }
+
+    /** The engine's root `<Dockerfile>.dockerignore` files whose Dockerfile is gone; a project's own stay. */
+    private function removeOrphans(string $projectDir, string $target): void
+    {
+        $root = rtrim($projectDir, '/');
+        foreach (ProjectContext::entries($root) as $entry) {
+            if ($entry === $target || ! $this->isOrphan($root, $entry)) {
+                continue;
+            }
+            $this->dind->system()->exec(Privileged::files()->removeIfExists($root.'/'.$entry));
+            $this->dind->shell()->logger()?->info("Removed {$entry}: the Dockerfile it was written for is gone");
+        }
+    }
+
+    private function isOrphan(string $root, string $entry): bool
+    {
+        $dockerfile = str_ends_with($entry, BuildContextIgnore::SUFFIX)
+            ? substr($entry, 0, -strlen(BuildContextIgnore::SUFFIX))
+            : '';
+        if ($dockerfile === '') {
+            return false;
+        }
+
+        return BuildContextIgnore::isEngineWritten($this->dind->projectTree()->readIn($root, $entry))
+            && ! $this->dind->system()->filesystem()->fileExists($root.'/'.$dockerfile);
     }
 
     /**
