@@ -19,7 +19,7 @@ commands:
     stage: build
     when:
       script: build
-    run: 'npm run build'
+    run: '{{js.build:npm run build}}'
     optional: true
   - id: serve
     stage: start
