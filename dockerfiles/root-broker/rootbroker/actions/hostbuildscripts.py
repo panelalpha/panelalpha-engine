@@ -30,6 +30,12 @@ KEPT_LOCKFILES = 'package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock
 LEGACY_OPENSSL = ('{ case "$(node -v 2>/dev/null)" in v1[7-9].*|v[2-9][0-9].*) '
                   'export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--openssl-legacy-provider";; esac; }')
 LEADING_ASSIGNMENT = re.compile(r'''[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S+)\s+''', re.ASCII)
+AND = re.compile(r'\s*&&\s*', re.ASCII)
+TOOLING = re.compile(r"(?:corepack\s|sh -c 'command -v corepack\s|npm\s+install\s+-g\s)", re.ASCII)
+OWN_PROVISIONING = (
+    ('npm install -g corepack', 'npm install -g --prefix /tmp/corepack-npm corepack'),
+    ('corepack enable', 'mkdir -p /tmp/corepack-bin && corepack enable --install-directory /tmp/corepack-bin'),
+)
 STRIP_GIT_HOOKS = (
     "timeout 30 {runner} -e 'const fs=require(\"fs\");const p=JSON.parse(fs.readFileSync(\"package.json\",\"utf8\"));"
     'if(!p.scripts)process.exit(0);'
@@ -280,6 +286,24 @@ def without_leading_assignments(command_text):
     return command_text
 
 
+def split_tooling(install):
+    """The project's own provisioning that leads its install (`corepack enable`, `npm install -g …`), which runs even
+    on a cache hit, and the install itself, which keeps its leading `KEY=value` words."""
+    whole = trimmed(install)
+    body = without_leading_assignments(whole)
+    assignments = whole[:len(whole) - len(body)]
+    segments = AND.split(body)
+    if segments == ['']:
+        return '', ''
+    prepare = []
+    while segments and TOOLING.match(segments[0]):
+        prepare.append(segments.pop(0))
+    rest = ' && '.join(segments)
+    for needle, replacement in OWN_PROVISIONING:
+        prepare = [segment.replace(needle, replacement) for segment in prepare]
+    return ' && '.join(prepare), '' if rest == '' else assignments + rest
+
+
 def keeping_lockfiles(install):
     """The install in its own shell between a copy of the checkout's lockfiles and their return, so an unfrozen
     install leaves them as they were; the install's leading `KEY=value` words stay outside."""
@@ -304,13 +328,15 @@ def js_install(install_steps, ci_env, ignore_yarn_path, keep_lockfiles):
 
 
 def provisioning(spec, install):
-    """corepack's shims and the pnpm it prepares, installed as the account, which cannot write npm's global prefix
-    or /usr/local/bin."""
+    """corepack's shims and the pnpm it prepares, then the install's own provisioning, installed as the account, which
+    cannot write npm's global prefix or /usr/local/bin; and the install that follows."""
+    own, install_rest = split_tooling(install)
     if spec == '':
-        return ''
+        return own, install_rest
     if install == '':
         raise Refused('corepack with no install')
-    return COREPACK if spec == COREPACK_ENABLED else f'{COREPACK} && corepack prepare {spec} --activate'
+    prepare = COREPACK if spec == COREPACK_ENABLED else f'{COREPACK} && corepack prepare {spec} --activate'
+    return ' && '.join(part for part in (prepare, own) if part != ''), install_rest
 
 
 def legacy_build(build, legacy_openssl):
@@ -361,7 +387,7 @@ def node_build(directory, spec, ci_env, ignore_yarn_path, keep_lockfiles, legacy
     build = legacy_build(joined(build_steps), legacy_openssl)
     if install == '' and build == '':
         return runnable('')
-    prepare = provisioning(spec, install)
+    prepare, install = provisioning(spec, install)
     parts = [f'export PATH={PROVISIONED_PATH}:$PATH']
     if prepare != '':
         parts.append(prepare)
@@ -376,8 +402,7 @@ def node_build(directory, spec, ci_env, ignore_yarn_path, keep_lockfiles, legacy
 
 def plain_build(directory, spec, ci_env, ignore_yarn_path, install_steps, build_steps):
     """The install and the build in a recipe's own image, corepack provisioned as the account."""
-    install = js_install(install_steps, ci_env, ignore_yarn_path, False)
-    prepare = provisioning(spec, install)
+    prepare, install = provisioning(spec, js_install(install_steps, ci_env, ignore_yarn_path, False))
     parts = [f'export PATH={PROVISIONED_PATH}:$PATH', prepare] if prepare != '' else []
     parts += [part for part in (install, joined(build_steps)) if part != '']
     return runnable(' && '.join(parts))

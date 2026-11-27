@@ -108,13 +108,6 @@ class ScriptTest(HostBuildTest):
                 script = self.container(action, *self.request(steps=js_values(action, 'npm ci', build))).cmd[-1]
                 self.assertTrue(script.endswith(' && ' + build), script)
 
-    def test_a_projects_own_corepack_line_runs_as_written(self):
-        """Only core's `corepack` value provisions corepack; a line of the project's own is never rewritten."""
-        own = 'corepack enable && corepack prepare pnpm@9 --activate && pnpm install'
-        script = self.container('docker.nodeBuild', *self.request(steps=js_values('docker.nodeBuild', own))).cmd[-1]
-        self.assertIn('else ' + own + ' && {', script)
-        self.assertNotIn('--install-directory', script)
-
     def test_the_options_core_names_are_the_ones_the_script_carries(self):
         given = ['pnpm@9.15.0', 'ci-install-env', '', 'keep-lockfiles', 'legacy-openssl',
                  *support.build_steps('pnpm install --no-frozen-lockfile'), *support.build_steps('pnpm run build')]

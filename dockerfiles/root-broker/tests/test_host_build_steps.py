@@ -129,16 +129,20 @@ class NodeBuildTest(unittest.TestCase):
         with self.assertRaises(Refused):
             scripts.node_build('/app', '', False, False, False, False, run(' '), ())
 
-    def test_a_projects_own_line_is_never_split(self):
-        """The install core sends is the project's line as written: a corepack or global install in it is its own."""
-        for own in ('corepack enable && corepack prepare pnpm@10 --activate && pnpm i',
-                    'npm install -g bun && bun install', "A='x y' B=1 corepack enable && yarn"):
+    def test_a_projects_own_provisioning_runs_as_the_account_ahead_of_the_cached_install(self):
+        """The project's own corepack or global install leading its line runs even on a cache hit, written so the
+        account can run it; the rest is the cached install, its leading `KEY=value` words kept."""
+        path = 'export PATH=/tmp/corepack-bin:/tmp/corepack-npm/bin:$PATH && '
+        enable = 'mkdir -p /tmp/corepack-bin && corepack enable --install-directory /tmp/corepack-bin'
+        for own, prepare, rest in (
+                ('corepack enable && corepack prepare pnpm@10 --activate && pnpm i',
+                 enable + ' && corepack prepare pnpm@10 --activate', 'pnpm i'),
+                ('npm install -g bun && bun install', 'npm install -g bun', 'bun install'),
+                ('A=1 B=2 corepack enable && yarn', enable, 'A=1 B=2 yarn')):
             with self.subTest(install=own):
                 script = node(own, 'npm run build')
-                path = 'export PATH=/tmp/corepack-bin:/tmp/corepack-npm/bin:$PATH'
-                self.assertTrue(script.startswith(path + ' && if [ -f '))
-                self.assertIn('else ' + own + ' && {', script)
-
+                self.assertTrue(script.startswith(path + prepare + ' && if [ -f '), script)
+                self.assertIn('else ' + rest + ' && {', script)
 
 class StepsTest(unittest.TestCase):
     def test_steps_run_one_after_another_and_an_optional_one_may_fail(self):
