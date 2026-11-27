@@ -3,7 +3,9 @@
 namespace App\Lib\Deploy\Detect;
 
 use App\Lib\Deploy\AccountHomeRead;
+use App\Lib\Deploy\Checkout\EngineArtifacts;
 use App\Lib\Deploy\Compose\ComposeFileInspector;
+use App\Lib\Deploy\Platform\Dockerfile\BuildContextIgnore;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Port\InternalPorts;
 use Generator;
@@ -326,17 +328,29 @@ final class DockerfileFinder
     {
         $names = [];
         foreach (array_keys($this->files) as $name) {
-            if (str_starts_with((string) $name, 'dockerfile.')) {
+            if (str_starts_with((string) $name, 'dockerfile.') && ! self::isNeverADockerfile((string) $name)) {
                 $names[(string) $name] = true;
             }
         }
         foreach (ProjectContext::entries($this->projectDir) as $entry) {
-            if (preg_match(self::NAME_PATTERN, $entry) === 1) {
+            if (preg_match(self::NAME_PATTERN, $entry) === 1 && ! self::isNeverADockerfile($entry)) {
                 $names[$entry] = true;
             }
         }
 
         return $names;
+    }
+
+    /**
+     * A `<Dockerfile>.dockerignore` (the engine's own, or one the project keeps beside its Dockerfile) or another file
+     * the engine writes into the checkout: Dockerfile-shaped names that never hold a build.
+     */
+    public static function isNeverADockerfile(string $name): bool
+    {
+        $name = strtolower($name);
+
+        return str_ends_with($name, BuildContextIgnore::SUFFIX)
+            || in_array($name, array_map(strtolower(...), EngineArtifacts::reservedNames()), true);
     }
 
     /**
@@ -404,6 +418,7 @@ final class DockerfileFinder
         foreach (ProjectContext::entries($projectDir) as $entry) {
             if (preg_match('/^(.+)\.(?:dockerfile|containerfile)$/i', $entry, $m) !== 1
                 || preg_match(self::NAME_PATTERN, $entry) === 1
+                || self::isNeverADockerfile($entry)
                 || ! $finder->isUsable($entry)
             ) {
                 continue;

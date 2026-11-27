@@ -3,6 +3,7 @@
 namespace App\Lib\Deploy\Compose;
 
 use App\Lib\Deploy\AccountHomeRead;
+use App\Lib\Deploy\Detect\DockerfileFinder;
 
 /**
  * Where a repository shows it builds a tag its compose file only runs: another compose file that builds it, a
@@ -330,7 +331,7 @@ final class LocalImageEvidence
 
     private static function isDockerfileName(string $file): bool
     {
-        return preg_match('/^dockerfile(\..+)?$|\.dockerfile$/i', $file) === 1;
+        return preg_match('/^dockerfile(\..+)?$|\.dockerfile$/i', $file) === 1 && ! DockerfileFinder::isNeverADockerfile($file);
     }
 
     /** @return array{0: string, 1: string} */

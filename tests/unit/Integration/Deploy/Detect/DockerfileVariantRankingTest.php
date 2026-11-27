@@ -54,6 +54,34 @@ DOCKER
         $this->assertSame('Dockerfile.production', DockerfileFinder::find($root, []));
     }
 
+    /** Dockerfile.a was removed; the engine's Dockerfile.a.dockerignore beside it was then built as a Dockerfile. */
+    public function test_a_dockerignore_beside_a_dockerfile_is_never_taken_for_one(): void
+    {
+        $root = $this->dir . '/' . bin2hex(random_bytes(4));
+        mkdir($root, 0o777, true);
+        file_put_contents($root . '/Dockerfile.a.dockerignore', "# Written by PanelAlpha on every deploy; edits here are overwritten.\n.git\n");
+        file_put_contents($root . '/Dockerfile.dockerignore', "node_modules\n");
+        $listing = ['dockerfile.a.dockerignore' => true, 'dockerfile.dockerignore' => true];
+
+        $this->assertNull(DockerfileFinder::find($root, $listing));
+
+        file_put_contents($root . '/Dockerfile.prod', "FROM nginx:alpine\n");
+        $this->assertSame('Dockerfile.prod', DockerfileFinder::find($root, $listing + ['dockerfile.prod' => true]));
+    }
+
+    public function test_the_engines_own_generated_dockerfile_is_not_a_named_one(): void
+    {
+        $root = $this->dir . '/' . bin2hex(random_bytes(4));
+        mkdir($root, 0o777, true);
+        file_put_contents($root . '/panelalpha.Dockerfile', "FROM node:22\nCOPY . .\n");
+        file_put_contents($root . '/panelalpha.Dockerfile.dockerignore', "# Written by PanelAlpha on every deploy; edits here are overwritten.\n");
+
+        $this->assertNull(DockerfileFinder::findNamed($root));
+
+        file_put_contents($root . '/web.Dockerfile', "FROM nginx:alpine\n");
+        $this->assertSame('web.Dockerfile', DockerfileFinder::findNamed($root));
+    }
+
     /**
      * A fresh tree per call: two repo() calls in one test otherwise share a
      * directory, and the first call's docker/Dockerfile decides the second.
