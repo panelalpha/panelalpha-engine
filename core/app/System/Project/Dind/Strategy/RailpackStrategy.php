@@ -7,8 +7,13 @@ use App\Exceptions\DiskLimitException;
 use App\Lib\Deploy\CacheManager\BuildCache;
 use App\Lib\Deploy\CacheManager\RailpackCache;
 use App\Lib\Deploy\Compose\DeployCompose;
+use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
+use App\Lib\Deploy\DeployLog\FailureOutput;
+use App\Lib\Deploy\Detect\PlaceholderPage;
 use App\Lib\Deploy\Platform\AppConfig\AppConfigDirectory;
 use App\Lib\Deploy\Platform\PlatformManifest;
+use App\Lib\Deploy\Platform\ProjectContext;
+use App\Lib\Deploy\Platform\Runtime\RuntimeRegistry;
 use App\Lib\Deploy\Platform\Strategies;
 use App\System;
 use App\System\Privileged;
@@ -17,8 +22,8 @@ use App\System\Project\Dind\ShellOperations;
 use Illuminate\Support\Facades\Log;
 
 /**
- * The last resort: build with Railpack, else serve a page saying nothing could be built. Only a first deploy gets
- * the page; a failed redeploy or a stopped build fails the deploy, so the running version keeps serving.
+ * The last resort: build with Railpack. A project a toolchain recognises fails the deploy when the build does, with the
+ * build's own reason, and a redeploy keeps the running version; only a project nothing recognises gets the placeholder page.
  */
 class RailpackStrategy
 {
@@ -36,7 +41,14 @@ class RailpackStrategy
     /** Where a project that builds nothing to run keeps the pages it ships, in the order they are tried. */
     public const STATIC_OUTPUT_DIRS = ['dist', 'public', 'build'];
 
+    private const BUILD_FAILED = 'The Railpack build failed';
+
     private DindProject $dind;
+
+    /** Why the last build gave no image to run, in a sentence a deploy can fail with. */
+    protected ?string $failure = null;
+
+    private bool $startsNothing = false;
 
     public function __construct(DindProject $dind)
     {
@@ -45,17 +57,43 @@ class RailpackStrategy
 
     public function applyRailpackOrFallback(string $projectDir, ?string $chown, string $sourceLabel): void
     {
+        $this->failure = null;
+        $this->startsNothing = false;
         if ($this->tryBuild($projectDir, $chown)) {
             return;
         }
         if ($this->servesAnApp()) {
-            throw new \RuntimeException('The Railpack build failed, so the running version was kept. The build output is in the deploy log.');
+            throw new \RuntimeException($this->failure().' The running version was kept.');
+        }
+        if ($this->placeholderIsAllWeHave($projectDir)) {
+            $this->dind->shell()->logger()?->info(
+                'No compose file and automatic build unavailable, generating basic compose'
+            );
+            $this->applyAsUnknown($projectDir, $chown, $sourceLabel);
+
+            return;
         }
 
-        $this->dind->shell()->logger()?->info(
-            'No compose file and automatic build unavailable, generating basic compose'
-        );
-        $this->applyAsUnknown($projectDir, $chown, $sourceLabel);
+        throw new \RuntimeException($this->failure());
+    }
+
+    private function failure(): string
+    {
+        return $this->failure ?? self::BUILD_FAILED.'. The build output is in the deploy log.';
+    }
+
+    /** Nothing recognised the project, or an image that starts nothing leaves the index.html it ships to serve. */
+    private function placeholderIsAllWeHave(string $projectDir): bool
+    {
+        return ! RuntimeRegistry::anyRecognises(ProjectContext::at($projectDir))
+            || ($this->startsNothing && $this->shipsOwnIndex($projectDir));
+    }
+
+    private function shipsOwnIndex(string $projectDir): bool
+    {
+        $index = $projectDir.'/index.html';
+
+        return $this->dind->system()->filesystem()->fileExists($index) && ! PlaceholderPage::isOneOf($index);
     }
 
     /** A stack that cannot be listed counts as serving: the placeholder never replaces what may be running. */
@@ -163,6 +201,7 @@ class RailpackStrategy
         } catch (\Exception $e) {
             Log::info("Railpack not available in dind container for {$username}, skipping railpack build.");
             $logger?->dim('Railpack not available, skipping automatic build');
+            $this->failure = self::BUILD_FAILED.": Railpack is not installed in this account's container.";
 
             return false;
         }
@@ -195,10 +234,8 @@ class RailpackStrategy
         } catch (DiskLimitException|BuildStalledException $e) {
             throw $e;
         } catch (\Exception $e) {
-            Log::info(
-                "Railpack build failed for {$username} (unsupported project or build error), falling back to nginx compose.",
-                ['error' => $e->getMessage()]
-            );
+            Log::info("Railpack build failed for {$username}.", ['error' => $e->getMessage()]);
+            $this->failure = self::BUILD_FAILED.': '.self::buildReason($e->getMessage());
 
             return false;
         } finally {
@@ -206,6 +243,22 @@ class RailpackStrategy
         }
 
         return true;
+    }
+
+    /**
+     * The region a rule of the explainer names, so a full disk or a rate limit reads as one; otherwise what the build said
+     * itself, such as npm's `E404`, rather than the sentence that only a build step failed.
+     */
+    private static function buildReason(string $output): string
+    {
+        $region = FailureOutput::select($output);
+        $rule = DeployFailureExplainer::match($region)['rule'] ?? null;
+        if ($rule !== null && $rule !== DeployFailureExplainer::BUILD_STEP_FAILED) {
+            return $region;
+        }
+        $said = FailureOutput::causeLines($output);
+
+        return $said !== '' ? $said : ($region !== '' ? $region : 'the build output is in the deploy log.');
     }
 
     /** As root, which staged and renamed them in; best effort, so the cleanup never replaces the build's outcome. */
@@ -307,6 +360,8 @@ class RailpackStrategy
         $outputDir = $this->staticOutputDir($projectDir);
         if ($outputDir === null) {
             $logger?->warn('Railpack found no start command, and the project has no index.html to serve instead');
+            $this->startsNothing = true;
+            $this->failure = self::nothingToStart($projectDir);
 
             return false;
         }
@@ -324,6 +379,16 @@ class RailpackStrategy
         );
 
         return true;
+    }
+
+    private static function nothingToStart(string $projectDir): string
+    {
+        $what = ProjectContext::readPackageJson($projectDir) !== null && ProjectContext::at($projectDir)->script('start') === ''
+            ? 'package.json has no start script'
+            : 'its build plan names no start command';
+
+        return 'Railpack built the image, but it starts nothing: '.$what.', and no index.html under '
+            .implode('/, ', self::STATIC_OUTPUT_DIRS).'/ is there to serve instead.';
     }
 
     private function staticOutputDir(string $projectDir): ?string

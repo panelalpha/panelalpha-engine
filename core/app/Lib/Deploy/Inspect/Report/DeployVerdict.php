@@ -45,7 +45,7 @@ final class DeployVerdict
         .'can run it, `railpack` included.';
 
     public const NOTHING_TO_START = 'package.json has no start script, no main and no index.js or index.ts, and '
-        .'nothing builds pages to serve instead, so the deploy would serve the "Project not configured" placeholder page.';
+        .'nothing builds pages to serve instead, so Railpack would build an image that starts nothing and the deploy would fail.';
 
     public const NO_START_SCRIPT = 'package.json has no start script, so nothing says how to run it as a server; '
         .'a package without one is usually a library, which builds but serves nothing.';
@@ -67,7 +67,7 @@ final class DeployVerdict
             $issue !== null => new self(self::NOT_DEPLOYABLE, $issue),
             $strategy === Strategies::FALLBACK => new self(self::PLACEHOLDER, new Finding(self::CODE_UNRECOGNISED, self::unrecognised($context, $decision))),
             $strategy !== Strategies::RAILPACK || ! self::packageWithoutStartScript($context) => new self(self::DEPLOYABLE),
-            self::railpackStartsNothing($context) => new self(self::PLACEHOLDER, new Finding(self::CODE_NOTHING_TO_START, self::NOTHING_TO_START)),
+            self::railpackStartsNothing($context) => new self(self::NOT_DEPLOYABLE, new Finding(self::CODE_NOTHING_TO_START, self::NOTHING_TO_START)),
             default => new self(self::NO_START_COMMAND),
         };
     }
@@ -106,7 +106,7 @@ final class DeployVerdict
 
     /**
      * Railpack's Node provider starts the start script, else `main`, else a root index.js or index.ts; an image that
-     * starts nothing is served from a built or committed dist/, public/ or build/ instead, and otherwise not at all.
+     * starts nothing is served from a built or committed dist/, public/ or build/, or the root index.html, and otherwise fails.
      */
     private static function railpackStartsNothing(ProjectContext $context): bool
     {
@@ -135,6 +135,9 @@ final class DeployVerdict
 
     private static function shipsStaticOutput(ProjectContext $context): bool
     {
+        if ($context->hasFile('index.html')) {
+            return true;
+        }
         foreach (RailpackStrategy::STATIC_OUTPUT_DIRS as $dir) {
             if ($context->isFile($dir.'/index.html')) {
                 return true;

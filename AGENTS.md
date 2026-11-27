@@ -325,8 +325,23 @@ exits and the container restart-loops. Build success is not the signal there.
 A package.json with no start script, no `main` and no root index file
 (`airbnb/javascript`, `koajs/examples`) builds an image that starts nothing.
 The engine then serves a committed `dist/`, `public/` or `build/` index.html as
-a static site, else the placeholder page, and records `static` or `fallback`.
-Inspect predicts the second as `verdict: placeholder`.
+a static site (`static`), or a root index.html the project ships (`fallback`).
+With neither the deploy fails: `Railpack built the image, but it starts
+nothing: package.json has no start script, and no index.html under dist/,
+public/, build/ is there to serve instead.` Inspect predicts it as
+`verdict: not_deployable`, code `node_nothing_to_start`.
+
+A build that fails ends the deploy `failed` with the build's own reason, first
+deploy or redeploy alike: `The Railpack build failed: npm error code E404` and
+the lines after it, cut at BuildKit's `#N ERROR:` line
+(`FailureOutput::causeLines()`). A failure an explainer rule names, such as a
+full disk or a registry limit, is passed to the explainer as the region
+instead, which gives its own sentence. A redeploy adds `The running version was
+kept.` and leaves the running app alone. Only a project
+`RuntimeRegistry::anyRecognises()` says nothing about still gets the
+placeholder and `fallback`, because then nothing claimed it at all; it used to
+be every failed first build, which finished `partial` with `app.status: live`
+and the warning that no recipe recognised it.
 
 ### How a Railpack build runs — and what it takes from the registry cache
 

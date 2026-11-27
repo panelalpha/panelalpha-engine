@@ -81,8 +81,10 @@ final class CreateInspection
             $strategy,
             $label,
             $issue->message ?? 'Detection could not work out how to deploy it.',
-            'Inspect the repository to see what detection found, then deploy it with a recipe from '
-                .'application.candidates or add a panelalpha.yaml that says how to build and start it.',
+            $issue?->code === DeployVerdict::CODE_NOTHING_TO_START
+                ? self::START_SCRIPT_SUGGESTION
+                : 'Inspect the repository to see what detection found, then deploy it with a recipe from '
+                    .'application.candidates or add a panelalpha.yaml that says how to build and start it.',
             code: $issue->code ?? self::REPOSITORY_NOT_DEPLOYABLE,
         );
     }
@@ -94,9 +96,7 @@ final class CreateInspection
             $strategy,
             $label,
             $issue->message ?? DeployVerdict::UNRECOGNISED,
-            $strategy === Strategies::RAILPACK
-                ? self::START_SCRIPT_SUGGESTION
-                : 'Add a Dockerfile, a compose file or a panelalpha.yaml that says how to build and start it.',
+            'Add a Dockerfile, a compose file or a panelalpha.yaml that says how to build and start it.',
             code: $issue->code ?? DeployVerdict::CODE_UNRECOGNISED,
         );
     }

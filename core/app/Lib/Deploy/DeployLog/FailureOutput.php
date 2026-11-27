@@ -42,6 +42,12 @@ final class FailureOutput
     /** Turborepo's stderr line for a task that exited non-zero: the task's own error is on stdout. */
     private const TURBO_TASK_EXIT = '/^[\w@.\/-]+:[a-z][\w:-]*: ERROR: command finished with error:/';
 
+    /** How many lines of the failing region {@see causeLines()} quotes. */
+    private const CAUSE_LINES = 4;
+
+    /** A BuildKit step's `ERROR:` line, its `------` frame, or the `ERROR: failed to solve` summary. */
+    private const STEP_FAILURE_OR_SUMMARY = '/^(?:#\d+ )?ERROR:|^-{6}$/';
+
     /** How many of a failed step's last lines tell a failure no rule names apart. */
     private const STEP_TAIL = 6;
 
@@ -268,6 +274,38 @@ final class FailureOutput
         }
 
         return null;
+    }
+
+    /**
+     * What the failing region says about why, as a sentence can quote it, without BuildKit's prefixes: from the cause it opens
+     * with up to the step's own failure line, or its last lines when nothing announces a cause. At most CAUSE_LINES.
+     */
+    public static function causeLines(string $output): string
+    {
+        $region = self::select($output);
+        $lines = array_values(array_filter(
+            array_map(static fn (string $l): string => trim((string) preg_replace(self::STEP_PREFIX, '', $l)), preg_split('/\r?\n/', $region) ?: []),
+            static fn (string $l): bool => $l !== ''
+        ));
+
+        return implode("\n", self::namesCause($region) ? self::aboveStepFailure($lines) : array_slice($lines, -self::CAUSE_LINES));
+    }
+
+    /**
+     * @param  list<string>  $lines
+     * @return list<string>
+     */
+    private static function aboveStepFailure(array $lines): array
+    {
+        $kept = [];
+        foreach ($lines as $line) {
+            if (preg_match(self::STEP_FAILURE_OR_SUMMARY, $line) === 1 || count($kept) === self::CAUSE_LINES) {
+                break;
+            }
+            $kept[] = $line;
+        }
+
+        return $kept;
     }
 
     /**

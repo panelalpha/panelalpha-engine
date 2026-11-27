@@ -66,12 +66,12 @@ class CreateInspectionTest extends TestCase
         $inspection = CreateInspection::fromReport(self::report([
             'strategy' => 'railpack',
             'label' => 'Railpack',
-            'verdict' => DeployVerdict::PLACEHOLDER,
+            'verdict' => DeployVerdict::NOT_DEPLOYABLE,
             'deployable' => false,
             'issue' => ['code' => DeployVerdict::CODE_NOTHING_TO_START, 'message' => DeployVerdict::NOTHING_TO_START],
         ]));
 
-        $this->assertSame(CreateInspection::PLACEHOLDER, $inspection->verdict);
+        $this->assertSame(CreateInspection::NOT_DEPLOYABLE, $inspection->verdict);
         $this->assertSame(DeployVerdict::NOTHING_TO_START, $inspection->reason);
         $this->assertStringContainsString('start script', (string) $inspection->suggestion);
     }

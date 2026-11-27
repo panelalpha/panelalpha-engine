@@ -264,13 +264,13 @@ class ApplicationReportTest extends ReportTestCase
         $this->assertSame(DeployVerdict::UNRECOGNISED . DeployVerdict::RAILPACK_MAY_BUILD, $report['issue']['message']);
     }
 
-    public function test_a_package_railpack_starts_nothing_from_is_the_placeholder_page(): void
+    public function test_a_package_railpack_starts_nothing_from_does_not_deploy(): void
     {
         $this->write('package.json', '{"name":"lint-config","scripts":{"lint":"eslint ."},"devDependencies":{"eslint":"^9"}}');
 
         $report = $this->report(['strategy' => Strategies::RAILPACK, 'label' => 'Railpack']);
 
-        $this->assertSame(DeployVerdict::PLACEHOLDER, $report['verdict']);
+        $this->assertSame(DeployVerdict::NOT_DEPLOYABLE, $report['verdict']);
         $this->assertFalse($report['deployable']);
         $this->assertSame(['code' => DeployVerdict::CODE_NOTHING_TO_START, 'message' => DeployVerdict::NOTHING_TO_START], $report['issue']);
     }
@@ -287,6 +287,7 @@ class ApplicationReportTest extends ReportTestCase
             'a root index.ts' => [['package.json' => $lint, 'index.ts' => '']],
             'a build that may write pages' => [['package.json' => '{"name":"site","scripts":{"build":"gulp"}}']],
             'pages committed under dist/' => [['package.json' => $lint, 'dist/index.html' => '<title>x</title>']],
+            'a page of its own at the root' => [['package.json' => $lint, 'index.html' => '<title>x</title>']],
             'an Nx workspace' => [['package.json' => $lint, 'nx.json' => '{}']],
             'another runtime Railpack builds first' => [['package.json' => $lint, 'deno.json' => '{}', 'main.ts' => '']],
         ];

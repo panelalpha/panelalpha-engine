@@ -16,8 +16,8 @@ use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
 /**
- * After a Railpack build, the image runs if it starts something, else the shipped pages or
- * the placeholder; a failed build gives the placeholder only where nothing runs yet.
+ * After a Railpack build, the image runs if it starts something, else the shipped pages. A build that gives nothing to
+ * run fails the deploy with its reason; only a project no toolchain recognises gets the placeholder.
  */
 class RailpackStrategyTest extends TestCase
 {
@@ -31,6 +31,8 @@ class RailpackStrategyTest extends TestCase
     private bool $placeholderWritten = true;
 
     private bool $built = true;
+
+    private ?string $buildFailure = null;
 
     private bool $imagesFail = false;
 
@@ -124,7 +126,7 @@ class RailpackStrategyTest extends TestCase
         $this->assertSame(['site'], $this->nginxConfs);
     }
 
-    public function test_a_failed_first_build_falls_back_to_the_placeholder(): void
+    public function test_a_failed_first_build_of_a_project_nothing_recognises_falls_back_to_the_placeholder(): void
     {
         $this->built = false;
 
@@ -132,6 +134,68 @@ class RailpackStrategyTest extends TestCase
 
         $this->assertSame(['placeholder'], $this->nginxConfs);
         $this->assertSame(Strategies::FALLBACK, $this->snapshot['deploy_strategy']);
+    }
+
+    /** A first deploy fails as a redeploy does, with the build's own reason, instead of reporting the placeholder as live. */
+    public function test_a_failed_first_build_of_a_recognised_project_fails_with_the_builds_reason(): void
+    {
+        $this->built = false;
+        $this->buildFailure = "The Railpack build failed: npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/pa-missing - Not found";
+        file_put_contents($this->projectDir.'/package.json', '{"dependencies":{"pa-missing":"^1.0.0"},"scripts":{"start":"node index.js"}}');
+
+        try {
+            $this->apply();
+            $this->fail('the deploy fails');
+        } catch (\RuntimeException $e) {
+            $this->assertSame($this->buildFailure, $e->getMessage());
+        }
+
+        $this->assertNull($this->compose);
+        $this->assertSame([], $this->nginxConfs);
+        $this->assertSame([], $this->snapshot);
+    }
+
+    public function test_a_failed_first_build_with_no_reason_names_the_deploy_log(): void
+    {
+        $this->built = false;
+        file_put_contents($this->projectDir.'/requirements.txt', "flask\n");
+
+        $this->expectExceptionMessage('The Railpack build failed. The build output is in the deploy log.');
+
+        $this->apply();
+    }
+
+    /** lodash/lodash, koajs/examples: a package with nothing to start fails naming the missing start script. */
+    public function test_an_image_a_package_starts_nothing_from_fails_naming_the_missing_start_script(): void
+    {
+        $this->imageCommand = ['/bin/bash'];
+        file_put_contents($this->projectDir.'/package.json', '{"name":"lib","scripts":{"test":"mocha"}}');
+
+        try {
+            $this->apply();
+            $this->fail('the deploy fails');
+        } catch (\RuntimeException $e) {
+            $this->assertSame(
+                'Railpack built the image, but it starts nothing: package.json has no start script, and no index.html '
+                    .'under dist/, public/, build/ is there to serve instead.',
+                $e->getMessage()
+            );
+        }
+
+        $this->assertNull($this->compose);
+    }
+
+    public function test_an_image_that_starts_nothing_serves_the_index_html_the_project_ships(): void
+    {
+        $this->imageCommand = ['/bin/bash'];
+        $this->placeholderWritten = false;
+        file_put_contents($this->projectDir.'/package.json', '{"name":"site","devDependencies":{"eslint":"^9"}}');
+        file_put_contents($this->projectDir.'/index.html', '<!doctype html><title>mine</title>');
+
+        $this->apply();
+
+        $this->assertSame(['site'], $this->nginxConfs);
+        $this->assertContains('./:/usr/share/nginx/html/:ro', $this->appService()['volumes']);
     }
 
     /** The placeholder over a running app would take the site down and keep the deploy from putting it back. */
@@ -144,7 +208,7 @@ class RailpackStrategyTest extends TestCase
             $this->apply();
             $this->fail('the deploy fails');
         } catch (\RuntimeException $e) {
-            $this->assertStringContainsString('running version was kept', $e->getMessage());
+            $this->assertSame('The Railpack build failed. The build output is in the deploy log. The running version was kept.', $e->getMessage());
         }
 
         $this->assertNull($this->compose);
@@ -168,14 +232,18 @@ class RailpackStrategyTest extends TestCase
 
     private function strategy(): RailpackStrategy
     {
-        return new class ($this->dind(), $this->built) extends RailpackStrategy {
-            public function __construct(Dind $dind, private readonly bool $built)
+        return new class ($this->dind(), $this->built, $this->buildFailure) extends RailpackStrategy {
+            public function __construct(Dind $dind, private readonly bool $built, private readonly ?string $reason)
             {
                 parent::__construct($dind);
             }
 
             public function buildImage(string $projectDir, ?string $chown, string $imageName): bool
             {
+                if (! $this->built) {
+                    $this->failure = $this->reason;
+                }
+
                 return $this->built;
             }
         };
