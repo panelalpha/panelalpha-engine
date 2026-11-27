@@ -54,10 +54,6 @@ class HealthSeamTest extends TestCase
         $dind = Mockery::mock(Dind::class);
         $dind->shouldReceive('userAppComposeFileToRun')->andReturn('/home/acme/docker-compose.yml');
         $dind->shouldReceive('userAppDirPath')->andReturn('/home/acme/project');
-        // The argv of the compose call, so composePs() reaches the stub below
-        // rather than throwing on an unexpected method.
-        $dind->shouldReceive('userAppComposeCommand')
-            ->andReturn(['docker', 'compose', '-f', '/home/acme/docker-compose.yml', 'ps', '--format', 'json', '--all']);
 
         // The account's own record, which is where the frozen deploy details
         // live -- the runtime whose checks are asked, and the recipe's checks

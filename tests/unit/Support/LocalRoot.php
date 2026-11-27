@@ -233,17 +233,15 @@ final class LocalRoot
     }
 
     /**
-     * The `docker …` command line an `account-compose.run` request, or its {@see plain()} form, runs; [] for any other
-     * command.
+     * The `docker …` command line an `account-compose` request, or its {@see plain()} form, runs, as the broker builds
+     * it; [] for any other command.
      *
      * @param  list<string>  $argv
      * @return list<string>
      */
     public static function composeCommand(array $argv): array
     {
-        $argv = self::asked($argv);
-
-        return RootAccountCompose::isRunRequest($argv) ? ['docker', ...RootAccountCompose::commandOf($argv)] : [];
+        return self::accountClient($argv)['argv'] ?? [];
     }
 
     /**
@@ -257,7 +255,7 @@ final class LocalRoot
     }
 
     /**
-     * The environment an `account-container.exec` or `account-compose.run` request, or its {@see plain()} form, sets;
+     * The environment an `account-container.exec` or `account-compose` request, or its {@see plain()} form, sets;
      * [] for any other command.
      *
      * @param  list<string>  $argv
@@ -266,14 +264,18 @@ final class LocalRoot
     public static function accountEnvironment(array $argv): array
     {
         $argv = self::asked($argv);
-        $at = match (true) {
-            RootAccountContainer::isExecRequest($argv) => 3,
-            RootAccountCompose::isRunRequest($argv) => 3,
-            default => null,
-        };
-        if ($at === null) {
+        if (RootAccountCompose::isRequest($argv)) {
+            $environment = [];
+            foreach (self::accountClient($argv)['environment'] ?? [] as [$name, $value]) {
+                $environment[$name] = $value;
+            }
+
+            return $environment;
+        }
+        if (! RootAccountContainer::isExecRequest($argv)) {
             return [];
         }
+        $at = 3;
         $values = self::values($argv);
         $environment = [];
         for ($i = 0; $i < (int) ($values[$at] ?? 0); $i++) {
@@ -281,6 +283,20 @@ final class LocalRoot
         }
 
         return $environment;
+    }
+
+    /**
+     * What the broker hands its sandbox for an `account-compose` request: the docker client's argv, its environment as
+     * ordered pairs, its workdir and whether it stands in for root; null for any other command.
+     *
+     * @param  list<string>  $argv
+     * @return ?array{argv: list<string>, environment: list<array{string, string}>, workdir: string, root: bool}
+     */
+    public static function accountClient(array $argv): ?array
+    {
+        $argv = self::asked($argv);
+
+        return RootAccountCompose::isRequest($argv) ? self::plan($argv)['client'] : null;
     }
 
     /**
@@ -376,7 +392,7 @@ final class LocalRoot
 
     /**
      * @param  list<string>  $argv
-     * @return array{argv: ?list<string>, native: bool, run: ?array<string, mixed>}
+     * @return array{argv: ?list<string>, native: bool, run: ?array<string, mixed>, client: ?array{argv: list<string>, environment: list<array{string, string}>, workdir: string, root: bool}}
      */
     private static function plan(array $argv, string $mode = 'plan'): array
     {
@@ -387,7 +403,7 @@ final class LocalRoot
 
     /**
      * @param  list<string>  $argv
-     * @return array{argv: ?list<string>, native: bool, run: ?array<string, mixed>}
+     * @return array{argv: ?list<string>, native: bool, run: ?array<string, mixed>, client: ?array{argv: list<string>, environment: list<array{string, string}>, workdir: string, root: bool}}
      */
     private static function planned(array $argv, string $mode): array
     {
@@ -407,7 +423,7 @@ final class LocalRoot
         if (proc_close($process) !== 0) {
             throw new \RuntimeException('pa-root-local: '.trim($err));
         }
-        /** @var array{argv: ?list<string>, native: bool, run: ?array<string, mixed>} $plan */
+        /** @var array{argv: ?list<string>, native: bool, run: ?array<string, mixed>, client: ?array{argv: list<string>, environment: list<array{string, string}>, workdir: string, root: bool}} $plan */
         $plan = json_decode($out, true, flags: JSON_THROW_ON_ERROR);
 
         return $plan;

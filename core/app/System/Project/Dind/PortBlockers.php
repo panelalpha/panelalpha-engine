@@ -92,7 +92,7 @@ final class PortBlockers
     {
         try {
             $raw = $this->project->shell()->execAsUserQuiet(
-                $this->project->userAppComposeCommand(['config', '--format', 'json']),
+                $this->project->userAppCompose()->config(),
                 [],
                 self::TIMEOUT_SECONDS
             );

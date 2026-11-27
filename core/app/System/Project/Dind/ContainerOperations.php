@@ -73,7 +73,7 @@ final class ContainerOperations
 
         try {
             $this->shell->execAsUser(
-                $this->project->userAppComposeCommand(['stop']),
+                $this->project->userAppCompose()->stop(),
                 [],
                 self::COMPOSE_TIMEOUT,
             );
@@ -90,7 +90,7 @@ final class ContainerOperations
     public function composeStart(): void
     {
         $this->shell->execAsUser(
-            $this->project->userAppComposeCommand(['start']),
+            $this->project->userAppCompose()->start(),
             [],
             self::COMPOSE_TIMEOUT,
         );
@@ -141,9 +141,9 @@ final class ContainerOperations
 
     private function pullAndUp(): string
     {
-        $pullOut = $this->shell->execAsUser($this->project->userAppComposeCommand(['pull']), [], 600);
+        $pullOut = $this->shell->execAsUser($this->project->userAppCompose()->pull(), [], 600);
         $upOut = $this->shell->execAsUser(
-            $this->project->userAppComposeCommand(['up', '-d', '--remove-orphans']),
+            $this->project->userAppCompose()->up(removeOrphans: true),
             [],
             600
         );
@@ -153,14 +153,40 @@ final class ContainerOperations
 
     private function runProjectAction(string $action): string
     {
-        $cmd = $action === 'up'
-            ? $this->project->userAppComposeCommand(['up', '-d', '--remove-orphans'])
-            : $this->project->userAppComposeCommand([$action]);
+        $cmd = $this->projectActionCommand($action);
 
         $stdout = $this->shell->execAsUser($cmd, [], 600);
         $this->cleanUpAfter($action);
 
         return $stdout;
+    }
+
+    /** @return list<string> */
+    private function projectActionCommand(string $action): array
+    {
+        $compose = $this->project->userAppCompose();
+
+        return match ($action) {
+            'up' => $compose->up(removeOrphans: true),
+            'start' => $compose->start(),
+            'stop' => $compose->stop(),
+            'restart' => $compose->restart(),
+            'down' => $compose->down(),
+            default => throw new \InvalidArgumentException("Invalid project action: {$action}"),
+        };
+    }
+
+    /** @return list<string> */
+    private function serviceActionCommand(string $action, string $service): array
+    {
+        $compose = $this->project->userAppCompose();
+
+        return match ($action) {
+            'start' => $compose->start($service),
+            'stop' => $compose->stop($service),
+            'restart' => $compose->restart($service),
+            default => throw new \InvalidArgumentException("Invalid service action: {$action}"),
+        };
     }
 
     /**
@@ -269,7 +295,7 @@ final class ContainerOperations
             }
             $this->refreshWelcomeRunFile();
             $output = $this->shell->execAsUser(
-                $this->project->userAppComposeCommand([$action, '--', $service]),
+                $this->serviceActionCommand($action, $service),
                 [],
                 120
             );
@@ -318,7 +344,7 @@ final class ContainerOperations
 
         try {
             return $this->shell->execAsUser(
-                $this->project->userAppComposeCommand(self::logsArgs($service, $lines, $since, $until, false)),
+                $this->project->userAppCompose()->logs($service, $lines, false, $since, $until),
                 [],
                 $timeout
             );
@@ -366,7 +392,7 @@ final class ContainerOperations
     {
         try {
             $listed = $this->shell->execAsUser(
-                $this->project->userAppComposeCommand(['--profile', '*', 'config', '--services']),
+                $this->project->userAppCompose()->services(),
                 [],
                 60
             );
@@ -416,7 +442,7 @@ final class ContainerOperations
 
         $buffer = '';
         $this->shell->followAsUser(
-            $this->project->userAppComposeCommand(self::logsArgs($service, $lines, $since, null, true)),
+            $this->project->userAppCompose()->logs($service, $lines, true, $since),
             self::FOLLOW_SECONDS,
             function (string $type, string $data) use (&$buffer, $onLine): void {
                 $buffer = self::emitBufferedLines($buffer.$data, $onLine);
@@ -448,28 +474,6 @@ final class ContainerOperations
         }
 
         return $buffer;
-    }
-
-    /**
-     * Arguments of `compose logs`; `--` makes compose read any name as a service, never an option.
-     *
-     * @return list<string>
-     */
-    public static function logsArgs(string $service, int $lines, ?string $since, ?string $until, bool $follow): array
-    {
-        $args = ['logs', "--tail={$lines}", '--no-color'];
-        if ($follow) {
-            array_push($args, '--follow', '--timestamps', '--no-log-prefix');
-        }
-        if ($since !== null && $since !== '') {
-            $args[] = '--since='.$since;
-        }
-        if ($until !== null && $until !== '') {
-            $args[] = '--until='.$until;
-        }
-        array_push($args, '--', $service);
-
-        return $args;
     }
 
     /**

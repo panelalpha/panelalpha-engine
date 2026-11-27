@@ -117,19 +117,13 @@ class AppManagerTest extends TestCase
         touch($dir.'/'.Paths::CLIENT_OVERRIDE_FILENAME);
         touch($dir.'/'.EngineArtifacts::RUN_COMPOSE_OVERRIDE);
 
-        $deployFiles = [];
-        $deploy = $dind->userAppComposeCommand([]);
-        foreach ($deploy as $i => $arg) {
-            if ($arg === '-f') {
-                $deployFiles[] = $deploy[$i + 1];
-            }
-        }
+        $deploy = (new Paths($dind))->composeStack();
 
         $this->assertSame(
-            'COMPOSE_FILE='.implode(':', $deployFiles),
+            'COMPOSE_FILE='.implode(':', $deploy->files),
             $dind->apps()->scriptCommand('info')[1]
         );
-        $this->assertSame($dir, $deploy[array_search('--project-directory', $deploy, true) + 1], 'project directory is the first file\'s directory');
+        $this->assertSame($dir, $deploy->directory, 'project directory is the first file\'s directory');
     }
 
     public function test_the_script_runs_as_the_account_user_inside_dind_with_the_compose_env(): void

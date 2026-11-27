@@ -14,6 +14,7 @@ use App\System\Project\Dind\Generation\PreviousVersion;
 use App\System\Project\Dind\ShellOperations;
 use App\System\Project\Dind\WorkerSettle;
 use Tests\TestCase;
+use Tests\Support\AccountStack;
 
 /**
  * `PreviousVersion::start()` answers null only once the previous version is
@@ -96,7 +97,7 @@ class PreviousVersionTest extends TestCase
         $project->method('userModel')->willReturn($user);
         $project->method('homeDirPath')->willReturn('/home/u');
         $project->method('userAppDirPath')->willReturn('/home/u/project');
-        $project->method('userAppComposeCommand')->willReturn(['docker', 'compose', 'up', '-d']);
+        $project->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose($this->username));
         $project->method('shell')->willReturnCallback(fn (): ShellOperations => new ShellOperations($project));
         $project->method('accountDaemon')->willReturnCallback(fn (): AccountDaemon => new AccountDaemon($project));
         $settle = $this->createStub(WorkerSettle::class);

@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
 use Symfony\Component\Process\Process;
-use Tests\Support\LocalRoot;
+use Tests\Support\AccountStack;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
@@ -160,7 +160,7 @@ class ZeroDowntimeFailedSwitchTest extends TestCase
         $project->method('composeFilePath')->willReturn('/home/u/docker-compose.yml');
         $project->method('homeDirPath')->willReturn('/home/u');
         $project->method('userAppDirPath')->willReturn('/home/u/project');
-        $project->method('userAppComposeCommand')->willReturnCallback(fn (array $rest): array => ['docker', 'compose', ...$rest]);
+        $project->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose($this->username));
         $project->method('shell')->willReturnCallback(fn (): ShellOperations => new ShellOperations($project));
         $project->method('accountDaemon')->willReturnCallback(fn (): AccountDaemon => new AccountDaemon($project));
         $project->method('userAppComposeProjectName')->willReturn('project');
@@ -171,7 +171,7 @@ class ZeroDowntimeFailedSwitchTest extends TestCase
     /** @param list<string> $argv */
     private function account(array $argv): string
     {
-        $line = LocalRoot::composeLine($argv) ?: implode(' ', $argv);
+        $line = AccountStack::bareLine($argv) ?: implode(' ', $argv);
         $this->ran[] = $line;
         if (preg_match('/for port in (\d+); do/', $line, $m) === 1) {
             $port = (int) $m[1];

@@ -45,8 +45,6 @@ class PlaceholderIsUnhealthyTest extends TestCase
         $dind = Mockery::mock(Dind::class);
         $dind->shouldReceive('userAppComposeFileToRun')->andReturn('/home/acme/docker-compose.yml');
         $dind->shouldReceive('userAppDirPath')->andReturn('/home/acme/project');
-        $dind->shouldReceive('userAppComposeCommand')
-            ->andReturn(['docker', 'compose', '-f', '/home/acme/docker-compose.yml', 'ps', '--format', 'json', '--all']);
         $dind->shouldReceive('userModel')->andReturn(new User());
         $dind->shouldReceive('composeFilePath')->andReturn('/home/acme/docker-compose.yml');
         $dind->shouldReceive('homeDirPath')->andReturn('/home/acme');

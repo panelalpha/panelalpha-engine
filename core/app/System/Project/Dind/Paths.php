@@ -7,6 +7,7 @@ use App\Lib\Deploy\Compose\ComposeFileInspector;
 use App\Lib\Deploy\Compose\ComposeProjectName;
 use App\Lib\Deploy\Platform\Strategies;
 use App\System\Privileged;
+use App\System\Privileged\ComposeStack;
 use App\System\Project\Dind as DindProject;
 
 /**
@@ -187,7 +188,7 @@ final class Paths
     }
 
     /**
-     * The project name compose runs the app's stack under, from the files {@see composeCommand()} hands it and the
+     * The project name compose runs the app's stack under, from the files {@see self::composeStack()} hands it and the
      * environment the broker runs root's client with.
      *
      * @throws \InvalidArgumentException where compose refuses the name
@@ -221,36 +222,10 @@ final class Paths
         }
     }
 
-    /**
-     * @param  list<string>  $rest
-     * @return list<string>
-     */
-    public function composeCommand(array $rest): array
+    /** The app's stack as compose runs it: the broker sets PWD to its directory, as compose run by hand from the project has it. */
+    public function composeStack(): ComposeStack
     {
-        $command = $this->composePrefix($this->appDir());
-        foreach ($this->composeFiles() as $file) {
-            $command[] = '-f';
-            $command[] = $file;
-        }
-
-        return array_merge($command, $rest);
-    }
-
-    /**
-     * `docker exec` sets no PWD, so a `${PWD}/data` bind interpolated to
-     * `/data`; compose run by hand from the project has it as the project.
-     *
-     * @return list<string>
-     */
-    private function composePrefix(string $appDir): array
-    {
-        $command = ['env', 'PWD='.$appDir, 'docker', 'compose', '--project-directory', $appDir];
-        foreach ($this->envFiles($appDir) as $file) {
-            $command[] = '--env-file';
-            $command[] = $file;
-        }
-
-        return $command;
+        return new ComposeStack($this->appDir(), $this->envFiles($this->appDir()), $this->composeFiles());
     }
 
     /**
@@ -280,7 +255,7 @@ final class Paths
     }
 
     /**
-     * {@see composeCommand()} as environment for a bare `docker compose` in a script: with the first file in appDir(),
+     * {@see self::composeStack()} as environment for a bare `docker compose` in a script: with the first file in appDir(),
      * compose derives the same project directory and name the deploy used.
      *
      * @return array<string, string> COMPOSE_FILE, COMPOSE_PATH_SEPARATOR and, with {@see envFiles()}, COMPOSE_ENV_FILES
@@ -299,20 +274,12 @@ final class Paths
         return $env;
     }
 
-    /**
-     * @return list<string>
-     */
-    public function composeCommandForDirectory(string $appDir): array
+    /** {@see self::composeStack()} for the compose file found in $appDir. */
+    public function composeStackIn(string $appDir): ComposeStack
     {
         $appDir = rtrim($appDir, '/');
-        $files = $this->composeFilesIn($appDir);
-        $command = $this->composePrefix($appDir);
-        foreach ($files as $file) {
-            $command[] = '-f';
-            $command[] = $file;
-        }
 
-        return $command;
+        return new ComposeStack($appDir, $this->envFiles($appDir), $this->composeFilesIn($appDir));
     }
 
     /**

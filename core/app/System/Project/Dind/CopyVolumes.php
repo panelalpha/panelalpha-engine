@@ -73,7 +73,7 @@ final class CopyVolumes
     public function prepareVolumes(?string $composeDir = null): void
     {
         $dir = $composeDir !== null ? rtrim($composeDir, '/') : $this->paths->appDir();
-        $cmd = array_merge($this->paths->composeCommandForDirectory($dir), ['create']);
+        $cmd = Privileged::accountCompose($this->project->username(), $this->paths->composeStackIn($dir))->create();
         try {
             $this->project->shell()->execAsUser($cmd, [], 600);
         } catch (\Throwable $e) {

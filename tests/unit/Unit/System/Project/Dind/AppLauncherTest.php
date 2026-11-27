@@ -53,17 +53,6 @@ class AppLauncherTest extends TestCase
         );
     }
 
-    public function test_compose_up_reads_the_deploys_registry_logins_when_there_are_any(): void
-    {
-        $command = ['env', 'PWD=/home/a/project', 'docker', 'compose', 'up', '-d'];
-
-        $this->assertSame($command, \App\System\Project\Dind\AppLauncher::withDockerConfig($command, null));
-        $this->assertSame(
-            ['env', 'DOCKER_CONFIG=/home/a/.panelalpha-registry-x', 'PWD=/home/a/project', 'docker', 'compose', 'up', '-d'],
-            \App\System\Project\Dind\AppLauncher::withDockerConfig($command, '/home/a/.panelalpha-registry-x')
-        );
-    }
-
     /** All of it comes from the account's dockerd, a service's output laid out as compose logs. */
     public function test_a_failed_dependency_is_named_with_what_it_printed_and_its_health_check_said(): void
     {

@@ -8,6 +8,7 @@ use App\System\Project\Dind;
 use App\System\Project\Dind\AccountDaemon;
 use App\System\Project\Dind\AppHealth;
 use App\System\Project\Dind\ShellOperations;
+use Tests\Support\AccountStack;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
@@ -72,7 +73,7 @@ class NoPortRestartLoopTest extends TestCase
         $dind->method('shell')->willReturnCallback(fn (): ShellOperations => new ShellOperations($dind));
         $dind->method('accountDaemon')->willReturnCallback(fn (): AccountDaemon => new AccountDaemon($dind));
         $dind->method('userAppComposeProjectName')->willReturn('project');
-        $dind->method('userAppComposeCommand')->willReturnCallback(static fn (array $rest): array => array_merge(['docker', 'compose'], $rest));
+        $dind->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose($this->username));
 
         $health = new class ($dind) extends AppHealth {
             protected function settle(): void

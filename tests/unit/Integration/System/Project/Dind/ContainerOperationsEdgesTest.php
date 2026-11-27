@@ -17,6 +17,7 @@ use App\System\Project\Dind\InnerBuildGuard;
 use App\System\Project\Dind\ShellOperations;
 use Symfony\Component\Process\Process;
 use Symfony\Component\Yaml\Yaml;
+use Tests\Support\AccountStack;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
@@ -175,7 +176,7 @@ class ContainerOperationsEdgesTest extends TestCase
             if (preg_grep('/^build-guard/', $argv)) {
                 return '';
             }
-            $sub = LocalRoot::composeCommand($argv)[2] ?? '?';
+            $sub = AccountStack::subcommand($argv)[0] ?? '?';
             $this->ran[] = 'compose ' . $sub;
             if (in_array($sub, $this->failing, true)) {
                 throw new \RuntimeException('cannot stop: daemon busy');
@@ -229,9 +230,7 @@ class ContainerOperationsEdgesTest extends TestCase
         $project->method('composeFilePath')->willReturn('/opt/users/alice/docker-compose.yml');
         $project->method('userModel')->willReturn($user);
         $project->method('strategy')->willReturn($strategy);
-        $project->method('userAppComposeCommand')->willReturnCallback(
-            static fn (array $rest): array => ['docker', 'compose', ...$rest]
-        );
+        $project->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose('alice'));
         $shell = new ShellOperations($project);
         $project->method('shell')->willReturn($shell);
         $project->method('innerBuildGuard')->willReturn(new InnerBuildGuard($project));

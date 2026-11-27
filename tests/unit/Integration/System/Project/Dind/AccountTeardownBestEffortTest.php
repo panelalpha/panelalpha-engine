@@ -16,6 +16,7 @@ use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\ShellOperations;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
+use Tests\Support\AccountStack;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
@@ -113,7 +114,7 @@ class AccountTeardownBestEffortTest extends TestCase
         $dind->method('engine')->willReturn($engine);
         $dind->method('engineAccount')->willReturn(new EngineAccount(self::USERNAME, '/home/'.self::USERNAME));
         $dind->method('userAppComposeFilePath')->willReturn('/home/'.self::USERNAME.'/project/docker-compose.panelalpha.yml');
-        $dind->method('userAppComposeCommand')->willReturnCallback(static fn (array $rest): array => ['docker', 'compose', ...$rest]);
+        $dind->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose(self::USERNAME));
         $dind->method('shell')->willReturnCallback(fn (): ShellOperations => new ShellOperations($dind));
 
         return $dind;

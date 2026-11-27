@@ -4,6 +4,9 @@ namespace Tests\Unit\System\Project;
 
 use App\Exceptions\DockerErrorException;
 use App\System;
+use App\System\Privileged;
+use App\System\Privileged\ComposeStack;
+use App\System\Privileged\RootAccountCompose;
 use App\System\Project\Dind;
 use App\System\Project\Dind\VolumeArchive;
 use PHPUnit\Framework\TestCase;
@@ -65,9 +68,9 @@ class VolumeArchiveNamedVolumesTest extends TestCase
                 return '/home/test';
             }
 
-            public function userAppComposeCommand(array $rest): array
+            public function userAppCompose(): RootAccountCompose
             {
-                return ['env', 'PWD=/home/test/project', 'docker', 'compose', '--project-directory', '/home/test/project', ...$rest];
+                return Privileged::accountCompose('test', new ComposeStack('/home/test/project', [], ['/home/test/project/docker-compose.yml']));
             }
         };
     }

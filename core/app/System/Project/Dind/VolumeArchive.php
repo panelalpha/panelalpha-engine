@@ -73,7 +73,7 @@ final class VolumeArchive
     public function namedVolumes(): array
     {
         $output = $this->project->shell()->execAsUser(
-            $this->project->userAppComposeCommand(['config', '--format', 'json']),
+            $this->project->userAppCompose()->config(),
             [],
             120,
         );

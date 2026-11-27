@@ -10,6 +10,7 @@ use App\System\Project;
 use App\System\Project\Dind;
 use App\System\Project\Dind\CopyVolumes;
 use Symfony\Component\Process\Process;
+use Tests\Support\AccountStack;
 use Tests\Support\FakeProcess;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
@@ -284,12 +285,10 @@ class DindCopyVolumesTest extends TestCase
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
             {
                 $parts = is_array($cmd) ? $cmd : (preg_split('/\s+/', $cmd) ?: []);
-                $line = implode(' ', $parts);
+                $line = LocalRoot::composeLine($parts) ?: implode(' ', $parts);
                 $this->test->logProcess($line);
 
-                if ($this->test->recordInnerCompose
-                    && in_array('compose', $parts, true)
-                    && in_array('stop', $parts, true)) {
+                if ($this->test->recordInnerCompose && in_array('stop', AccountStack::subcommand($parts), true)) {
                     return FakeProcess::ok();
                 }
 

@@ -16,6 +16,7 @@ use App\System\Project\Dind\ShellOperations;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
+use Tests\Support\AccountStack;
 use Tests\Support\FakeProcess;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
@@ -495,9 +496,9 @@ class DindApplicationOperationsTest extends TestCase
     {
         $downs = [];
         foreach ($this->executed as $cmd) {
-            $at = is_array($cmd) ? array_search('down', $cmd, true) : false;
-            if ($at !== false && in_array('compose', $cmd, true)) {
-                $downs[] = array_values(array_slice($cmd, $at));
+            $subcommand = is_array($cmd) ? AccountStack::subcommand($cmd) : [];
+            if (($subcommand[0] ?? null) === 'down') {
+                $downs[] = $subcommand;
             }
         }
 

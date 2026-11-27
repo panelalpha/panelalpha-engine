@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Sleep;
+use Tests\Support\AccountStack;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
@@ -431,7 +432,7 @@ class GenerationSweepTest extends TestCase
         $project->method('composeFilePath')->willReturn('/home/u/docker-compose.yml');
         $project->method('homeDirPath')->willReturn('/home/u');
         $project->method('userAppDirPath')->willReturn('/home/u/project');
-        $project->method('userAppComposeCommand')->willReturnCallback(fn (array $rest): array => ['docker', 'compose', ...$rest]);
+        $project->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose($this->username));
         $project->method('shell')->willReturn(new ShellOperations($project));
         $project->method('accountDaemon')->willReturn(new AccountDaemon($project));
 
@@ -441,7 +442,7 @@ class GenerationSweepTest extends TestCase
     /** @param list<string> $argv */
     private function account(array $argv): string
     {
-        $line = LocalRoot::composeLine($argv) ?: implode(' ', $argv);
+        $line = AccountStack::bareLine($argv) ?: implode(' ', $argv);
         $this->ran[] = $line;
         $action = LocalRoot::action($argv);
         if ($action !== null && str_starts_with($action, 'account-docker.')) {

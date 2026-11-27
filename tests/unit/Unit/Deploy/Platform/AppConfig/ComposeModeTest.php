@@ -60,8 +60,8 @@ class ComposeModeTest extends TestCase
     public function test_the_command_builder_lists_every_compose_file(): void
     {
         $this->assertStringContainsString(
-            'foreach ($this->composeFiles() as $file)',
-            $this->sourceOf(Paths::class, 'composeCommand'),
+            '$this->composeFiles()',
+            $this->sourceOf(Paths::class, 'composeStack'),
             'the compose command must list every file, not just the base one'
         );
     }

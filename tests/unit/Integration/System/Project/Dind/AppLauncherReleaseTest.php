@@ -19,6 +19,7 @@ use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\RegistryLogin;
 use App\System\Project\Dind\ShellOperations;
 use Symfony\Component\Process\Process;
+use Tests\Support\AccountStack;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
@@ -295,8 +296,7 @@ class AppLauncherReleaseTest extends TestCase
 
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
             {
-                $inner = LocalRoot::composeCommand((array) $cmd);
-                $sub = in_array('--', $inner, true) ? array_slice($inner, (int) array_search('--', $inner, true) + 1) : [];
+                $sub = AccountStack::subcommand((array) $cmd);
                 if ($sub !== []) {
                     $this->ran[] = implode(' ', $sub);
                 }
@@ -342,9 +342,7 @@ class AppLauncherReleaseTest extends TestCase
         $project->method('userModel')->willReturn($user);
         $project->method('userAppComposeFileToRun')->willReturn('/home/acme/.panelalpha/docker-compose.yml');
         // The real command is `env ... docker compose ...`; `--` marks where the subcommand starts here.
-        $project->method('userAppComposeCommand')->willReturnCallback(
-            static fn (array $rest): array => ['docker', 'compose', '--', ...$rest]
-        );
+        $project->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose($user->username));
         $project->method('registryLogin')->willReturn(new RegistryLogin($project));
         $project->method('innerBuildGuard')->willReturn(new InnerBuildGuard($project));
         $project->method('shell')->willReturn(new ShellOperations($project));

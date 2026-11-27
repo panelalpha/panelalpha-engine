@@ -4,6 +4,8 @@ namespace Tests\Unit\System\Project\Dind;
 
 use App\Models\User;
 use App\System;
+use App\System\Privileged;
+use App\System\Privileged\ComposeStack;
 use App\System\Project\Dind;
 use App\System\Project\Dind\ShellOperations;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -11,30 +13,23 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\LocalRoot;
 
 /**
- * A `docker compose` or `docker buildx build` line runs from the broker only with docker first, after an optional
- * `env NAME=value ...`; any other shape is refused, since it would reach the daemon around the broker.
+ * A `docker compose` or `docker buildx build` runs only as one of the broker's `account-compose` actions, which pass
+ * through as they are; a client line in any shape is refused, since it would reach the daemon around the broker.
  */
 class ShellDockerClientLineTest extends TestCase
 {
     /** @var list<list<string>> */
     private array $commands = [];
 
-    /** @return iterable<string, array{list<string>}> */
-    public static function brokerLines(): iterable
-    {
-        yield 'compose' => [['docker', 'compose', 'ps']];
-        yield 'compose after env' => [['env', 'PWD=/home/alice/project', 'docker', 'compose', 'up', '-d']];
-        yield 'buildx build' => [['docker', 'buildx', 'build', '.']];
-    }
-
-    /** @param  list<string>  $cmd */
-    #[DataProvider('brokerLines')]
-    public function test_a_client_line_with_docker_first_runs_from_the_broker(array $cmd): void
+    public function test_a_broker_compose_request_runs_as_it_is_for_root_and_for_the_account(): void
     {
         $shell = new ShellOperations($this->project());
+        $request = Privileged::accountCompose('alice', new ComposeStack('/home/alice/project', [], ['/home/alice/project/docker-compose.yml']))->config();
 
-        $this->assertSame('account-compose.run', LocalRoot::action($shell->wrap($cmd)));
-        $this->assertSame('account-compose.run', LocalRoot::action($shell->wrap($cmd, true)));
+        $this->assertSame($request, $shell->wrap($request));
+        $this->assertSame($request, $shell->wrap($request, true));
+        $shell->execAsUserQuiet($request);
+        $this->assertSame([$request], $this->commands);
     }
 
     /** @return iterable<string, array{list<string>}> */
@@ -58,6 +53,9 @@ class ShellDockerClientLineTest extends TestCase
     /** @return iterable<string, array{list<string>}> */
     public static function refusedLines(): iterable
     {
+        yield 'compose' => [['docker', 'compose', 'ps']];
+        yield 'compose after env' => [['env', 'PWD=/home/alice/project', 'docker', 'compose', 'up', '-d']];
+        yield 'buildx build' => [['docker', 'buildx', 'build', '.']];
         yield 'compose behind timeout' => [['timeout', '60', 'docker', 'compose', 'up']];
         yield 'buildx behind nice' => [['nice', 'docker', 'buildx', 'build', '.']];
         yield 'compose behind another command after env' => [['env', 'A=1', 'timeout', '5', 'docker', 'compose', 'ps']];
@@ -68,18 +66,18 @@ class ShellDockerClientLineTest extends TestCase
 
     /** @param  list<string>  $cmd */
     #[DataProvider('refusedLines')]
-    public function test_a_line_running_a_client_any_other_way_is_refused_as_root(array $cmd): void
+    public function test_a_client_line_is_refused_as_root(array $cmd): void
     {
         $this->expectExceptionObject(new \InvalidArgumentException('Refusing to run '.json_encode(implode(' ', $cmd), JSON_UNESCAPED_SLASHES)
-            .' in the account\'s container: a docker compose or docker buildx build line runs from the root broker,'
-            .' with docker first, after an optional env NAME=value ...'));
+            .' in the account\'s container: docker compose and docker buildx build run from the root broker,'
+            .' as its account-compose actions'));
 
         (new ShellOperations($this->project()))->wrap($cmd);
     }
 
     /** @param  list<string>  $cmd */
     #[DataProvider('refusedLines')]
-    public function test_a_line_running_a_client_any_other_way_is_refused_as_the_account(array $cmd): void
+    public function test_a_client_line_is_refused_as_the_account(array $cmd): void
     {
         $shell = new ShellOperations($this->project());
 

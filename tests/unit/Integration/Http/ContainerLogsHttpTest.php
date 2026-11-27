@@ -639,7 +639,7 @@ class ContainerLogsHttpTest extends TestCase
     {
         $last = end($this->commands);
         $this->assertIsArray($last);
-        $this->assertSame('account-compose.run', LocalRoot::action($last));
+        $this->assertStringStartsWith('account-compose.', (string) LocalRoot::action($last));
         $this->assertSame(['alice', ''], array_slice(LocalRoot::values($last), 0, 2));
 
         return self::insideAccount($last);

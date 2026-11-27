@@ -310,15 +310,9 @@ class RailpackStrategy
         $configDir = $this->dind->registryLogin()->configDir();
         $cacheFrom = (new ProjectBuildCache($this->dind))->cacheFrom($projectDir, BuildCache::RAILPACK);
 
-        return [
-            'env', 'PWD='.$projectDir, ...($configDir === null ? [] : ['DOCKER_CONFIG='.$configDir]),
-            'docker', 'buildx', 'build',
-            '--build-arg', 'BUILDKIT_SYNTAX='.RailpackCache::FRONTEND_IMAGE,
-            ...array_merge(...array_map(static fn (string $from): array => ['--cache-from', $from], $cacheFrom)),
-            '-f', $planPath,
-            '--output', "type=docker,name={$imageName}",
-            '.',
-        ];
+        return Privileged::accountCompose($this->dind->username())
+            ->withDockerConfig($configDir)
+            ->buildPlan($projectDir, RailpackCache::FRONTEND_IMAGE, $cacheFrom, $planPath, $imageName);
     }
 
     /** The plan railpack wrote, or null when it cannot be read; the build still runs, without a preload. */

@@ -13,6 +13,7 @@ use App\System\Project\Dind\AccountDaemon;
 use App\System\Project\Dind\AppPortAlignment;
 use App\System\Project\Dind\ShellOperations;
 use Symfony\Component\Process\Process;
+use Tests\Support\AccountStack;
 use Tests\Support\LocalRoot;
 use Tests\Support\StagedRename;
 use Tests\Support\TestNetwork;
@@ -242,7 +243,7 @@ class AppPortAlignmentRealignTest extends TestCase
 
             public function exec(string|array $cmd, array $env = [], int $timeout = 600): string
             {
-                $line = is_array($cmd) ? implode(' ', $cmd) : $cmd;
+                $line = is_array($cmd) ? (implode(' ', AccountStack::subcommand($cmd)) ?: implode(' ', $cmd)) : $cmd;
                 $this->ran[] = $line;
                 $action = LocalRoot::action((array) $cmd);
                 if ($action === 'account-docker.listeningSockets') {
@@ -296,7 +297,7 @@ class AppPortAlignmentRealignTest extends TestCase
         $dind->method('composeFilePath')->willReturn('/home/acme/docker-compose.yml');
         $dind->method('userAppComposeFilePath')->willReturn(self::RUN_PATH);
         $dind->method('userAppComposeFileToRun')->willReturn(self::RUN_PATH);
-        $dind->method('userAppComposeCommand')->willReturn(['docker', 'compose', 'up', '-d', '--no-build']);
+        $dind->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose($this->username));
         $dind->method('shell')->willReturnCallback(fn (): ShellOperations => new ShellOperations($dind));
         $dind->method('accountDaemon')->willReturnCallback(fn (): AccountDaemon => new AccountDaemon($dind));
         $dind->method('userAppComposeProjectName')->willReturn('project');

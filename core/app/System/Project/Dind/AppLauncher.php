@@ -28,6 +28,7 @@ use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Deploy\Port\ComposePortScan;
 use App\Lib\Deploy\Telemetry\Telemetry;
 use App\Lib\Deploy\Workload\Workload;
+use App\System\Privileged\RootAccountCompose;
 use App\System\Project\Dind as DindProject;
 use App\System\Project\Dind\Generation\CheckoutAside;
 use App\System\Project\Dind\Generation\RoutingSnapshot;
@@ -92,7 +93,7 @@ final class AppLauncher
     {
         try {
             $this->project->shell()->execAsUserQuiet(
-                $this->project->userAppComposeCommand(['config', '--quiet']),
+                $this->project->userAppCompose()->validate(),
                 [],
                 self::VALIDATE_TIMEOUT_SECONDS
             );
@@ -338,9 +339,7 @@ final class AppLauncher
 
     private function upInPlace(bool $skipBuild, bool $forceRecreate, \Closure $reload): Process
     {
-        $flags = $forceRecreate ? ['--force-recreate'] : [];
-        $flags[] = $skipBuild ? '--no-build' : '--build';
-        $command = $this->composeWithLogins(['up', '-d', '--remove-orphans', ...$flags]);
+        $command = $this->composeWithLogins()->up(removeOrphans: true, forceRecreate: $forceRecreate, build: ! $skipBuild);
         $announce = 'Starting application (docker compose up -d)';
 
         return $this->retryOnceIfPortTaken(
@@ -701,7 +700,7 @@ final class AppLauncher
      */
     private function buildForRelease(array $services, ?bool $ranBefore, \Closure $reload): ?array
     {
-        $buildCommand = $this->composeWithLogins(array_merge(['build'], $services));
+        $buildCommand = $this->composeWithLogins()->build(...$services);
         $build = $this->retryOnceIfDiskFull(
             $this->run(
                 $buildCommand,
@@ -727,7 +726,7 @@ final class AppLauncher
     private function runReleaseProcess(string $service, ?bool $ranBefore): ?array
     {
         $process = $this->run(
-            $this->composeWithLogins(['run', '--rm', '-T', $service]),
+            $this->composeWithLogins()->runService($service),
             "Running the Procfile release process (docker compose run {$service})"
         );
         if ($process->getExitCode() === 0) {
@@ -824,30 +823,12 @@ final class AppLauncher
         }
     }
 
-    /**
-     * Point a compose command at the deploy's registry logins: it runs as
-     * root in the account, so it would otherwise read root's own config.
-     *
-     * @param  list<string>  $command  an `env ... docker compose` argv
-     * @return list<string>
-     */
-    public static function withDockerConfig(array $command, ?string $configDir): array
+    /** Compose as root in the account, reading the deploy's registry logins when it has any, else root's own config. */
+    private function composeWithLogins(): RootAccountCompose
     {
-        if ($configDir === null || ($command[0] ?? null) !== 'env') {
-            return $command;
-        }
-        array_splice($command, 1, 0, ['DOCKER_CONFIG='.$configDir]);
+        $configDir = $this->project->registryLogin()->configDir() ?? $this->project->shell()->dockerConfigDir();
 
-        return $command;
-    }
-
-    /**
-     * @param  list<string>  $args
-     * @return list<string>
-     */
-    private function composeWithLogins(array $args): array
-    {
-        return self::withDockerConfig($this->project->userAppComposeCommand($args), $this->project->registryLogin()->configDir());
+        return $this->project->userAppCompose()->asRoot($configDir);
     }
 
     /**
@@ -867,7 +848,7 @@ final class AppLauncher
             return null;
         }
         $process = $this->run(
-            $this->composeWithLogins(array_merge(['pull', '--policy', 'missing'], $services)),
+            $this->composeWithLogins()->pull($services, missingOnly: true),
             'Pulling the images the new version needs while the running one serves (docker compose pull)'
         );
         if ($process->getExitCode() === 0) {
@@ -896,7 +877,7 @@ final class AppLauncher
         }
         $names = implode(', ', $services);
         $process = $this->run(
-            $this->composeWithLogins(array_merge(['pull'], $services)),
+            $this->composeWithLogins()->pull($services),
             "Pulling the published image of {$names} (docker compose pull)"
         );
         if ($process->getExitCode() === 0) {
@@ -944,7 +925,7 @@ final class AppLauncher
         if ($skipBuild) {
             $this->project->shell()->logger()?->info($announce);
         } else {
-            $command = $this->composeWithLogins(['build']);
+            $command = $this->composeWithLogins()->build();
             $process = $this->retryOnceIfDiskFull($this->run($command, $announce.': docker compose build'), $command, $reload);
             if ($process->getExitCode() !== 0) {
                 return self::previousKept($process);
@@ -957,7 +938,7 @@ final class AppLauncher
     /** Behind the second copy: sidecars only when they changed, the app's own services always. */
     private function replaceBehind(ZeroDowntimeRedeploy $swap, bool $forceRecreate): Process
     {
-        $command = $this->composeWithLogins(['up', '-d', '--remove-orphans', '--no-build']);
+        $command = $this->composeWithLogins()->up(removeOrphans: true, build: false);
         $announce = 'Replacing the running app behind the new version (docker compose up -d)';
         $process = $this->retryOnceIfPortTaken($this->run($command, $announce), $command, $announce);
         if ($process->getExitCode() !== 0 || ! $forceRecreate) {
@@ -966,7 +947,7 @@ final class AppLauncher
         $services = $swap->generationServices();
 
         return $this->run(
-            $this->composeWithLogins(array_merge(['up', '-d', '--no-build', '--no-deps', '--force-recreate'], $services)),
+            $this->composeWithLogins()->recreate(...$services),
             'Recreating '.implode(', ', $services).' on the new files (docker compose up -d --force-recreate)'
         );
     }
@@ -1503,12 +1484,7 @@ final class AppLauncher
     {
         try {
             return $this->project->shell()->execAsUserQuiet(
-                $this->project->userAppComposeCommand([
-                    'logs',
-                    '--tail='.self::FAILURE_LOG_LINES,
-                    '--no-color',
-                    '--timestamps',
-                ]),
+                $this->project->userAppCompose()->logTail(self::FAILURE_LOG_LINES),
                 [],
                 self::FAILURE_LOG_TIMEOUT_SECONDS
             );

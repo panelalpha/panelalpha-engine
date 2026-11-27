@@ -52,7 +52,7 @@ final class AppPortAlignment
         }
         try {
             $this->project->shell()->exec(
-                $this->project->userAppComposeCommand(['up', '-d', '--no-build']),
+                $this->project->userAppCompose()->asRoot($this->project->shell()->dockerConfigDir())->up(build: false),
                 [],
                 300
             );

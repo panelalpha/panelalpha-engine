@@ -4,8 +4,10 @@ namespace Tests\Unit\System\Project\Dind;
 
 use App\Models\User;
 use App\System;
+use App\System\Privileged;
+use App\System\Privileged\ComposeStack;
+use App\System\Privileged\RootAccountCompose;
 use App\System\Project\Dind;
-use App\System\Project\Dind\AppLauncher;
 use App\System\Project\Dind\ShellOperations;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\LocalRoot;
@@ -23,36 +25,28 @@ class AccountDockerConfigTest extends TestCase
     /** @var list<list<string>> */
     private array $commands = [];
 
-    public function test_compose_and_build_run_by_root_get_the_engines_config(): void
+    public function test_compose_run_by_root_reads_the_engines_config_in_the_home(): void
     {
         $shell = new ShellOperations($this->project());
 
-        foreach ([['up', '-d', '--build'], ['build'], ['pull', '--policy', 'missing']] as $rest) {
-            $argv = $shell->wrap(['env', 'PWD=/home/alice/project', 'docker', 'compose', ...$rest]);
+        $argv = $shell->wrap($this->compose()->asRoot($shell->dockerConfigDir())->build());
 
-            $this->assertSame([...self::ROOT_CONFIG, 'PWD' => '/home/alice/project'], LocalRoot::accountEnvironment($argv));
-            $this->assertSame(['docker', 'compose', ...$rest], LocalRoot::composeCommand($argv));
-            $this->assertSame('root', LocalRoot::values($argv)[1]);
-        }
+        $this->assertSame([...self::ROOT_CONFIG, 'PWD' => '/home/alice/project'], LocalRoot::accountEnvironment($argv));
+        $this->assertSame('root', LocalRoot::values($argv)[1]);
     }
 
-    public function test_registry_logins_still_win_over_it(): void
+    public function test_registry_logins_take_its_place(): void
     {
-        $shell = new ShellOperations($this->project());
-        $command = AppLauncher::withDockerConfig(['env', 'PWD=/home/alice/project', 'docker', 'compose', 'build'], self::LOGINS);
-
-        $argv = $shell->wrap($command);
+        $argv = $this->compose()->asRoot(self::LOGINS)->build();
 
         $this->assertSame(['DOCKER_CONFIG' => self::LOGINS, 'PWD' => '/home/alice/project'], LocalRoot::accountEnvironment($argv));
-        $this->assertSame(['docker', 'compose', 'build'], LocalRoot::composeCommand($argv));
     }
 
     public function test_commands_run_as_the_account_read_its_own_config(): void
     {
-        $project = $this->project();
-        $shell = new ShellOperations($project);
+        $shell = new ShellOperations($this->project());
 
-        $shell->execAsUserQuiet(['env', 'PWD=/home/alice/project', 'docker', 'compose', 'ps']);
+        $shell->execAsUserQuiet($this->compose()->config());
 
         $this->assertSame(['PWD' => '/home/alice/project'], LocalRoot::accountEnvironment($this->commands[0]));
         $this->assertSame('', LocalRoot::values($this->commands[0])[1]);
@@ -62,6 +56,11 @@ class AccountDockerConfigTest extends TestCase
     public function test_the_directory_is_in_the_home(): void
     {
         $this->assertSame('/home/alice/.panelalpha-docker', (new ShellOperations($this->project()))->dockerConfigDir());
+    }
+
+    private function compose(): RootAccountCompose
+    {
+        return Privileged::accountCompose('alice', new ComposeStack('/home/alice/project', [], ['/home/alice/project/docker-compose.yml']));
     }
 
     private function project(): Dind

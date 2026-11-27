@@ -23,6 +23,7 @@ use Mockery\MockInterface;
 use Symfony\Component\Process\Process;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
+use Tests\Support\AccountStack;
 
 /**
  * Deleting a DinD account wipes its inner Docker store through the account's
@@ -188,7 +189,7 @@ class DataRootWipeTest extends TestCase
         $dind->shouldReceive('userModel')->andReturn($owner);
         $dind->shouldReceive('userAppComposeFilePath')->andReturn('/home/alice/project/docker-compose.panelalpha.yml');
         $dind->shouldReceive('userAppExistingComposeFilePath')->andReturnNull();
-        $dind->shouldReceive('userAppComposeCommand')->andReturn(['docker', 'compose', 'down']);
+        $dind->shouldReceive('userAppCompose')->andReturn(AccountStack::compose('alice'));
         $dind->shouldReceive('engineAccount')->andReturn(new EngineAccount('alice', '/home/alice', '1000:1000'));
         $shell = new ShellOperations($dind);
         $dind->shouldReceive('shell')->andReturn($shell);

@@ -14,6 +14,7 @@ use App\System\Project\Dind\Generation\CancelledGeneration;
 use App\System\Project\Dind\Generation\GenerationState;
 use App\System\Project\Dind\ShellOperations;
 use Symfony\Component\Process\Process;
+use Tests\Support\AccountStack;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
@@ -99,7 +100,7 @@ class CancelledGenerationTest extends TestCase
         (new AccountTeardown($this->dind()))->cancelRunningDeploy();
 
         $this->assertSame([], $this->removal);
-        $this->assertSame([], array_filter($this->ran, static fn (string $line): bool => str_contains($line, '--all') || str_contains($line, 'compose stop')));
+        $this->assertSame([], array_filter($this->ran, static fn (string $line): bool => str_contains($line, '--all') || str_contains($line, 'account-compose.stop')));
         $deploy->finish(DeployLogger::STATUS_CANCELLED);
     }
 
@@ -221,7 +222,7 @@ class CancelledGenerationTest extends TestCase
         (new AccountTeardown($this->dind()))->cancelRunningDeploy();
 
         $this->assertNotEmpty(
-            array_filter($this->ran, static fn (string $line): bool => str_contains($line, 'account-compose.run') && str_ends_with($line, ' compose stop')),
+            array_filter($this->ran, static fn (string $line): bool => str_contains($line, 'account-compose.stop -- ')),
             'the container the redeploy started is stopped again'
         );
         $deploy->finish(DeployLogger::STATUS_CANCELLED);
@@ -254,7 +255,7 @@ class CancelledGenerationTest extends TestCase
         $dind->method('shell')->willReturnCallback(fn (): ShellOperations => new ShellOperations($dind));
         $dind->method('accountDaemon')->willReturnCallback(fn (): AccountDaemon => new AccountDaemon($dind));
         $dind->method('userAppComposeFilePath')->willReturn('/home/u/project/docker-compose.panelalpha.yml');
-        $dind->method('userAppComposeCommand')->willReturnCallback(static fn (array $rest): array => ['docker', 'compose', ...$rest]);
+        $dind->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose($this->username));
         $dind->method('userAppComposeProjectName')->willReturn('project');
 
         return $dind;

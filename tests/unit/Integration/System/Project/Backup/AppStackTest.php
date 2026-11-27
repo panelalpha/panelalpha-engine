@@ -8,6 +8,7 @@ use App\System\Project\Backup\AppStack;
 use App\System\Project\Dind;
 use App\System\Project\Dind\AccountDaemon;
 use App\System\Project\Dind\ShellOperations;
+use Tests\Support\AccountStack;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
@@ -83,9 +84,7 @@ class AppStackTest extends TestCase
         $dind->method('system')->willReturn($system);
         $dind->method('username')->willReturn('alice');
         $dind->method('homeDirPath')->willReturn('/home/alice');
-        $dind->method('userAppComposeCommand')->willReturnCallback(
-            static fn (array $rest): array => ['docker', 'compose', ...$rest]
-        );
+        $dind->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose('alice'));
         $dind->method('userAppComposeProjectName')->willReturn('project');
         $dind->method('accountDaemon')->willReturnCallback(static fn (): AccountDaemon => new AccountDaemon($dind));
         $dind->method('shell')->willReturnCallback(static fn (): ShellOperations => new ShellOperations($dind));

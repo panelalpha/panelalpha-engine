@@ -12,6 +12,7 @@ use App\System\Project\Dind\ShellOperations;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Exception\ProcessSignaledException;
 use Symfony\Component\Process\Process;
+use Tests\Support\AccountStack;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
@@ -131,14 +132,14 @@ class CancelStopsTaggedStepTest extends TestCase
         $logger = DeployLogger::start($this->username);
 
         try {
-            $dind->shell()->exec(['docker', 'compose', 'build']);
+            $dind->shell()->exec(AccountStack::compose($this->username)->asRoot('/home/'.$this->username.'/.panelalpha-docker')->build());
             $this->fail('The cancel was not reported.');
         } catch (DeployCancelledException) {
         } finally {
             $logger->finish(DeployLogger::STATUS_CANCELLED);
         }
 
-        $this->assertSame(['docker', 'compose', 'build'], LocalRoot::composeCommand($streamed[0]));
+        $this->assertSame(AccountStack::line($this->username, "'build'"), LocalRoot::composeLine($streamed[0]));
         $this->assertSame([], $stopped);
     }
 

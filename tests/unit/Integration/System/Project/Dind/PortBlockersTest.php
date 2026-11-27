@@ -8,6 +8,7 @@ use App\System\Project\Dind;
 use App\System\Project\Dind\PortBlockers;
 use App\System\Project\Dind\ShellOperations;
 use Tests\TestCase;
+use Tests\Support\AccountStack;
 
 /**
  * The reported failure: a container the project left behind still publishes
@@ -60,9 +61,7 @@ class PortBlockersTest extends TestCase
         $dind->method('homeDirPath')->willReturn('/home/acme');
         $dind->method('userModel')->willReturn(new User);
         $dind->method('shell')->willReturnCallback(fn (): ShellOperations => new ShellOperations($dind));
-        $dind->method('userAppComposeCommand')->willReturnCallback(
-            static fn (array $rest): array => array_merge(['docker', 'compose'], $rest)
-        );
+        $dind->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose('acme'));
 
         return new PortBlockers($dind);
     }

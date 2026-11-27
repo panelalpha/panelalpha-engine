@@ -5,8 +5,9 @@
 
 Checks the request against the broker's action table, then runs its command as the caller with paths as given. An
 account's daemon is asked through the account container's own docker CLI.
-PA_ROOT_LOCAL=plan prints the command as JSON instead, with the container a run on the host's daemon would create;
-PA_ROOT_LOCAL=check does so once each path is below a root its action allows, as the broker refuses one first.
+PA_ROOT_LOCAL=plan prints the command as JSON instead, with the container a run on the host's daemon would create
+and, for an `account-compose` action, the docker client it hands the sandbox; PA_ROOT_LOCAL=check does so once each path
+is below a root its action allows, and an `account-compose` path in the account's home, as the broker refuses one first.
 PA_ROOT_LOCAL_ROOTS (JSON) moves the roots, PA_EXCHANGE_DIR and PA_PUSH_LOCK the exchange directory and the push lock.
 """
 
@@ -21,7 +22,7 @@ import threading
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..'))
 
 from rootbroker import accountdaemon, accounts, client, composefiles, hostdaemon, paths, protocol, sandbox  # noqa: E402
-from rootbroker.actions import ROOTS, Policy, account, hostruns, registry, rootscripts, sequence  # noqa: E402
+from rootbroker.actions import ROOTS, Policy, account, accountcompose, hostruns, registry, rootscripts, sequence  # noqa: E402
 from rootbroker.channel import Channel  # noqa: E402
 from rootbroker.output import Sent  # noqa: E402
 from rootbroker.refused import Refused  # noqa: E402
@@ -85,10 +86,16 @@ def given_path(path, *rest):
     return path
 
 
+def given_in_home(account, path):
+    return path
+
+
 def as_caller():
     account.FILE_STREAM = os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'pa-file-stream')
     rootscripts.PUSH_LOCK = os.environ.get('PA_PUSH_LOCK') or rootscripts.PUSH_LOCK
-    paths.place = below_its_roots if os.environ.get('PA_ROOT_LOCAL') == 'check' else as_given
+    checking = os.environ.get('PA_ROOT_LOCAL') == 'check'
+    paths.place = below_its_roots if checking else as_given
+    accountcompose.in_home = accountcompose.in_home if checking else given_in_home
     Policy.check_no_links = lambda policy, path, roots: None
     composefiles.place_file = lambda placement, path, policy, words=(): ['-f', path]
     composefiles.place_engine_directory = lambda placement, path, policy, words=(): path
@@ -139,7 +146,16 @@ def planned(argv):
         raise Refused(f'there is no action {name!r}')
     plan = action.plan(action.check(values), policy(), host)
     passed = {variable: os.environ[variable] for variable in passing if variable in os.environ}
-    return dataclasses.replace(plan, passed=passed)
+    return name, dataclasses.replace(plan, passed=passed)
+
+
+def account_client(name, plan):
+    """What an `account-compose` action hands the sandbox: the docker client's argv, its environment in order, its
+    workdir and whether it stands in for root; None for any other action."""
+    if not name.startswith('account-compose.'):
+        return None
+    _, as_root, workdir, environment, argv = plan.native.args[1]
+    return {'argv': ['docker', *argv], 'environment': list(environment.items()), 'workdir': workdir, 'root': as_root}
 
 
 class Output(Sent):
@@ -188,7 +204,7 @@ def run(plan):
 def main(argv):
     as_caller()
     try:
-        plan = planned(argv)
+        name, plan = planned(argv)
     except client.Usage as e:
         print(e, file=sys.stderr)
         return client.EXIT_USAGE
@@ -197,7 +213,7 @@ def main(argv):
         return protocol.EXIT_REFUSED
     if os.environ.get('PA_ROOT_LOCAL') in ('plan', 'check'):
         print(json.dumps({'argv': plan.argv, 'native': plan.native is not None, 'detach': plan.detach,
-                          'run': host_run(plan)}))
+                          'run': host_run(plan), 'client': account_client(name, plan)}))
         return 0
     return run(plan)
 

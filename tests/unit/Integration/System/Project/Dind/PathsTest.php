@@ -139,16 +139,16 @@ class PathsTest extends TestCase
         );
     }
 
-    /** SyncTube binds `${PWD}/user`: compose must see PWD as the project, as by hand. */
-    public function test_every_compose_command_runs_with_pwd_set_to_the_project(): void
+    /** SyncTube binds `${PWD}/user`: compose must see PWD as the project, as by hand, and the broker sets it to the stack's directory. */
+    public function test_every_compose_stack_s_directory_is_the_project(): void
     {
         $dind = $this->dindProject('pia', Strategies::COMPOSE);
         $this->writeRunFile('pia');
         $dir = $this->tmpRoot.'/staging';
         mkdir($dir, 0777, true);
 
-        $this->assertSame(['env', 'PWD='.$this->appDir('pia'), 'docker', 'compose'], array_slice($dind->userAppComposeCommand(['up']), 0, 4));
-        $this->assertSame(['env', 'PWD='.$dir, 'docker', 'compose'], array_slice((new Paths($dind))->composeCommandForDirectory($dir), 0, 4));
+        $this->assertSame($this->appDir('pia'), (new Paths($dind))->composeStack()->directory);
+        $this->assertSame($dir, (new Paths($dind))->composeStackIn($dir)->directory);
     }
 
     /**
@@ -162,19 +162,16 @@ class PathsTest extends TestCase
         $this->writeRunFile('lena');
         $app = $this->appDir('lena');
 
-        $this->assertNotContains('--env-file', $dind->userAppComposeCommand(['up']));
+        $this->assertSame([], (new Paths($dind))->composeStack()->envFiles);
         $this->assertArrayNotHasKey('COMPOSE_ENV_FILES', $dind->userAppComposeEnv());
 
         file_put_contents($app.'/'.EngineArtifacts::ENV_OVERRIDES, "DB_PASSWORD=x\n");
         $this->assertSame([$app.'/'.EngineArtifacts::ENV_OVERRIDES], (new Paths($dind))->envFiles(), 'an absent .env is not named');
 
         file_put_contents($app.'/.env', "SITE=demo\n");
-        $command = $dind->userAppComposeCommand(['up']);
-        $this->assertSame(['env', 'PWD='.$app, 'docker', 'compose'], array_slice($command, 0, 4));
-        $this->assertSame(
-            ['--env-file', $app.'/.env', '--env-file', $app.'/'.EngineArtifacts::ENV_OVERRIDES],
-            array_slice($command, 6, 4)
-        );
+        $stack = (new Paths($dind))->composeStack();
+        $this->assertSame($app, $stack->directory);
+        $this->assertSame([$app.'/.env', $app.'/'.EngineArtifacts::ENV_OVERRIDES], $stack->envFiles);
         $this->assertSame(
             $app.'/.env,'.$app.'/'.EngineArtifacts::ENV_OVERRIDES,
             $dind->userAppComposeEnv()['COMPOSE_ENV_FILES']
@@ -191,7 +188,7 @@ class PathsTest extends TestCase
         file_put_contents($app.'/'.EngineArtifacts::ENV_COMPOSE, "# ; comment\nSITE=demo\n");
 
         $this->assertSame([$app.'/'.EngineArtifacts::ENV_COMPOSE], (new Paths($dind))->envFiles());
-        $this->assertSame(['--env-file', $app.'/'.EngineArtifacts::ENV_COMPOSE], array_slice($dind->userAppComposeCommand(['up']), 6, 2));
+        $this->assertSame([$app.'/'.EngineArtifacts::ENV_COMPOSE], (new Paths($dind))->composeStack()->envFiles);
 
         file_put_contents($app.'/'.EngineArtifacts::ENV_OVERRIDES, "DB_PASSWORD=x\n");
         $this->assertSame(
@@ -211,7 +208,7 @@ class PathsTest extends TestCase
     }
 
     /**
-     * composeCommandForDirectory() (used by CopyVolumes for a staging clone,
+     * composeStackIn() (used by CopyVolumes for a staging clone,
      * a directory that is not the account's own appDir()) layers the same
      * way as composeFiles() (D8) — the run file (or the project's own, before
      * one exists) first, then the client override for compose/PAEMD, then the
@@ -337,7 +334,7 @@ class PathsTest extends TestCase
      */
     private function composeFileArgs(Dind $dind): array
     {
-        return $this->fileArgsFromCommand($dind->userAppComposeCommand([]));
+        return (new Paths($dind))->composeStack()->files;
     }
 
     /**
@@ -345,23 +342,7 @@ class PathsTest extends TestCase
      */
     private function composeDirFileArgs(Dind $dind, string $dir): array
     {
-        return $this->fileArgsFromCommand((new Paths($dind))->composeCommandForDirectory($dir));
-    }
-
-    /**
-     * @param  list<string>  $command
-     * @return list<string>
-     */
-    private function fileArgsFromCommand(array $command): array
-    {
-        $files = [];
-        foreach ($command as $i => $arg) {
-            if ($arg === '-f' && isset($command[$i + 1])) {
-                $files[] = $command[$i + 1];
-            }
-        }
-
-        return $files;
+        return (new Paths($dind))->composeStackIn($dir)->files;
     }
 
     private function dindProject(string $username, string $strategy): Dind

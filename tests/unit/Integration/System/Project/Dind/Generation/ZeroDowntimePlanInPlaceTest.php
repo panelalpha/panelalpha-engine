@@ -9,7 +9,7 @@ use App\System\Project\Dind;
 use App\System\Project\Dind\AccountDaemon;
 use App\System\Project\Dind\Generation\ZeroDowntimeRedeploy;
 use App\System\Project\Dind\ShellOperations;
-use Tests\Support\LocalRoot;
+use Tests\Support\AccountStack;
 use Tests\TestCase;
 
 /** plan() replacing the app in place before anything starts beside it, and the line the deploy log gets. */
@@ -99,7 +99,7 @@ class ZeroDowntimePlanInPlaceTest extends TestCase
         $project->method('composeFilePath')->willReturn('/home/u/docker-compose.yml');
         $project->method('homeDirPath')->willReturn('/home/u');
         $project->method('userAppDirPath')->willReturn('/home/u/project');
-        $project->method('userAppComposeCommand')->willReturnCallback(fn (array $rest): array => ['docker', 'compose', ...$rest]);
+        $project->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose($this->username));
         $project->method('shell')->willReturn(new ShellOperations($project));
         $project->method('accountDaemon')->willReturn(new AccountDaemon($project));
         $project->method('userAppComposeProjectName')->willReturn('project');
@@ -110,7 +110,7 @@ class ZeroDowntimePlanInPlaceTest extends TestCase
     /** @param list<string> $argv */
     private function account(array $argv): string
     {
-        $line = LocalRoot::composeLine($argv) ?: implode(' ', $argv);
+        $line = AccountStack::bareLine($argv) ?: implode(' ', $argv);
         $this->ran[] = $line;
 
         return match (true) {

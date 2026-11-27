@@ -5,6 +5,9 @@ namespace Tests\Unit\System\Project\Backup;
 use App\Support\JobBudget;
 use App\Support\JobDeadline;
 use App\System;
+use App\System\Privileged;
+use App\System\Privileged\ComposeStack;
+use App\System\Privileged\RootAccountCompose;
 use App\System\Project;
 use App\System\Project\Backup\DindRuntime;
 use App\System\Project\Backup\HomeFiles;
@@ -165,9 +168,9 @@ class ProjectVolumesTest extends TestCase
                 return '/home/test';
             }
 
-            public function userAppComposeCommand(array $rest): array
+            public function userAppCompose(): RootAccountCompose
             {
-                return ['env', 'PWD=/home/test/project', 'docker', 'compose', '--project-directory', '/home/test/project', ...$rest];
+                return Privileged::accountCompose('test', new ComposeStack('/home/test/project', [], ['/home/test/project/docker-compose.yml']));
             }
         };
     }

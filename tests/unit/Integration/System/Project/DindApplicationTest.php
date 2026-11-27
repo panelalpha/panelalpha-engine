@@ -5,11 +5,13 @@ namespace Tests\Integration\System\Project;
 use App\Models\User as ModelsUser;
 use App\System;
 use App\System\Filesystem;
+use App\System\Privileged\ComposeStack;
 use App\System\Project\AbstractApplication;
 use App\System\Project as ProjectAggregate;
 use App\System\Project\Dind;
 use App\System\Project\Dind\AbstractApplication as DindApp;
 use App\System\Project\Dind\ContainerOperations;
+use App\System\Project\Dind\Paths;
 use App\System\Project\Dind\ShellOperations;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\LocalRoot;
@@ -123,19 +125,9 @@ class DindApplicationTest extends TestCase
 
         $project = $this->dind($model);
 
-        $this->assertSame(
-            [
-                'env',
-                'PWD=' . $this->homeRoot . '/alice/project',
-                'docker',
-                'compose',
-                '--project-directory',
-                $this->homeRoot . '/alice/project',
-                '-f',
-                $this->homeRoot . '/alice/project/docker-compose.panelalpha.yml',
-                'ps',
-            ],
-            $project->userAppComposeCommand(['ps'])
+        $this->assertEquals(
+            new ComposeStack($this->homeRoot . '/alice/project', [], [$this->homeRoot . '/alice/project/docker-compose.panelalpha.yml']),
+            (new Paths($project))->composeStack()
         );
     }
 

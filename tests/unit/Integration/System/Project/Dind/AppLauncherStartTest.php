@@ -30,6 +30,7 @@ use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Deploy\Workload\WorkloadDecision;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Process\Process;
+use Tests\Support\AccountStack;
 use Tests\Support\ComposePsFixture;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\LocalRoot;
@@ -651,10 +652,7 @@ class AppLauncherStartTest extends TestCase
      */
     private static function composeSubcommand(array $argv): array
     {
-        $inner = LocalRoot::composeCommand($argv);
-        $at = array_search('--', $inner, true);
-
-        return $at === false ? [] : array_values(array_slice($inner, (int) $at + 1));
+        return AccountStack::subcommand($argv);
     }
 
     /** @param array<string, mixed> $details */
@@ -741,9 +739,7 @@ class AppLauncherStartTest extends TestCase
         $project->method('userModel')->willReturn($user);
         $project->method('userAppComposeFileToRun')->willReturn('/home/acme/.panelalpha/docker-compose.yml');
         $project->method('userAppComposeFilesForPorts')->willReturn([$this->portsFile]);
-        $project->method('userAppComposeCommand')->willReturnCallback(
-            static fn (array $rest): array => ['docker', 'compose', '--', ...$rest]
-        );
+        $project->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose($this->username));
         $project->method('registryLogin')->willReturn(new RegistryLogin($project));
         $project->method('innerBuildGuard')->willReturn(new InnerBuildGuard($project));
         $project->method('shell')->willReturn(new ShellOperations($project));

@@ -92,7 +92,7 @@ final class AccountTeardown
 
     private function stopRestartedApp(): void
     {
-        $this->tryStep($this->project->userAppComposeCommand(['stop']), 120, true);
+        $this->tryStep($this->project->userAppCompose()->stop(), 120, true);
     }
 
     /** Decided from the project, not only the routing snapshot, which a redeploy takes a while after it started. */
@@ -108,8 +108,7 @@ final class AccountTeardown
      */
     public function abortRunningDeploy(bool $stopInnerDocker = true, bool $removeVolumes = false): void
     {
-        $down = $removeVolumes ? ['down', '-v', '--remove-orphans'] : ['down', '--remove-orphans'];
-        $this->tryStep($this->project->userAppComposeCommand($down), 120, true);
+        $this->tryStep($this->project->userAppCompose()->down($removeVolumes, removeOrphans: true), 120, true);
         $this->tryDaemonStep('build cache prune', static fn (AccountDaemon $daemon) => $daemon->pruneBuildCache(120));
         if ($stopInnerDocker) {
             $this->tryStep($this->project->engine()->storage()->stopEngineArgv(), 60, false);

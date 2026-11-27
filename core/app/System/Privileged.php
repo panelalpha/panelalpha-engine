@@ -7,6 +7,7 @@ use App\System\Privileged\AccountFileManager;
 use App\System\Privileged\AccountFiles;
 use App\System\Privileged\AccountGit;
 use App\System\Privileged\BrokerRefusal;
+use App\System\Privileged\ComposeStack;
 use App\System\Privileged\HostNamespaces;
 use App\System\Privileged\RootAccountCompose;
 use App\System\Privileged\RootAccountContainer;
@@ -80,10 +81,10 @@ final class Privileged
         return new RootDockerLines;
     }
 
-    /** `docker compose` or `docker buildx build` for $username's stack, run by the broker against its own daemon. */
-    public static function accountCompose(string $username): RootAccountCompose
+    /** `docker compose` of $username's $stack, or `docker buildx build` of its plan, run by the broker against its own daemon. */
+    public static function accountCompose(string $username, ?ComposeStack $stack = null): RootAccountCompose
     {
-        return new RootAccountCompose($username);
+        return new RootAccountCompose($username, $stack);
     }
 
     /** A command in $username's own DinD container, through the host daemon's Engine API. */

@@ -10,6 +10,7 @@ use App\System\Project\Dind\AbstractApplication;
 use App\System\Project\Dind\ContainerOperations;
 use App\System\Project\Dind\ShellOperations;
 use Symfony\Component\Process\Process;
+use Tests\Support\AccountStack;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
@@ -191,9 +192,7 @@ class ContainerOperationsServiceMappingTest extends TestCase
         $project->method('homeDirPath')->willReturn('/home/alice');
         $project->method('composeFilePath')->willReturn(self::COMPOSE);
         $project->method('shell')->willReturn(new ShellOperations($project));
-        $project->method('userAppComposeCommand')->willReturnCallback(
-            static fn (array $rest): array => ['docker', 'compose', ...$rest]
-        );
+        $project->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose('alice'));
         $project->method('userModel')->willReturn($this->createStub(ModelsUser::class));
         $project->method('awaitReady')->willReturnCallback(function (): void {
             $this->awaited++;

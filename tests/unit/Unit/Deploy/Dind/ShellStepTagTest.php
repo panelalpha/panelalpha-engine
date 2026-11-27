@@ -5,6 +5,7 @@ namespace Tests\Unit\Deploy\Dind;
 use App\System;
 use App\System\Privileged;
 use App\System\Privileged\BuildContainer;
+use App\System\Privileged\ComposeStack;
 use App\System\Project\Dind\ShellOperations;
 use Mockery;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
@@ -53,6 +54,9 @@ class ShellStepTagTest extends TestCase
             ShellOperations::stepLabel($this->container()->exec(['docker', 'compose', 'up', '-d', '--build'], environment: ['DOCKER_CONFIG' => '/home/acme/.panelalpha-docker']))
         );
         $this->assertSame('host build: npm ci', ShellOperations::stepLabel($this->hostBuild('npm ci')));
+        $this->assertSame('docker compose up', ShellOperations::stepLabel(
+            Privileged::accountCompose('acme', new ComposeStack('/home/acme/project', [], ['/home/acme/project/docker-compose.yml']))->up(build: true)
+        ));
     }
 
     /** Under sysbox `docker stats` misses BuildKit's CPU, so the account's cgroup is read. */

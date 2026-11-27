@@ -28,8 +28,10 @@ AREAS = {
                        "tenant's, so each is read up to a size and cut down to checked fields."),
     'account-container': ('RootAccountContainer', "The account's own container on the host's daemon: an exec through "
                           "the host's Engine API, and its dockerd's config reload."),
-    'account-compose': ('RootAccountCompose', "`docker compose` or `docker buildx build` run as the account against its "
-                        "own daemon, in a sandbox that sees only the account's home and a relay to that daemon."),
+    'account-compose': ('RootAccountCompose', "`docker compose` of the account's stack and `docker buildx build` of its "
+                        "Railpack plan, one action per operation, the client's argv built by the broker from the values; "
+                        "run as the account against its own daemon, in a sandbox that sees only the account's home and a "
+                        "relay to that daemon."),
     'account-git': ('AccountGit', "One git operation in a Site Git checkout on the host, run as the account in the "
                     "host's namespaces; the broker builds git's environment and the whole command from its values."),
     'docker': ('RootDocker', "The host's own daemon through its Engine API: containers, networks, images, builds, the "

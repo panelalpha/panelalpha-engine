@@ -348,7 +348,7 @@ and the warning that no recipe recognised it.
 `RailpackStrategy::build()` runs `railpack prepare . --plan-out <plan>` inside
 the account, then `docker buildx build --build-arg BUILDKIT_SYNTAX=<frontend>
 -f <plan> --output type=docker,name=<image>`, which the root broker runs as the
-account against the account's own daemon (`account-compose.run`, from
+account against the account's own daemon (`account-compose.buildPlan`, from
 `Shell::execAsUser()`). `RailpackStrategy::buildCommand()` also passes one
 `--cache-from` for the project's plan cache when the registry has it:
 `ProjectBuildCache::cacheFrom($projectDir, BuildCache::RAILPACK)` asks whether

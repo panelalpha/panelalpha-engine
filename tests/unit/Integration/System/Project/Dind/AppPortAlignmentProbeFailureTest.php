@@ -14,6 +14,7 @@ use App\System\Project\Dind\ShellOperations;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
 use Tests\Integration\System\Project\SuccessfulProcess;
+use Tests\Support\AccountStack;
 use Tests\Support\LocalRoot;
 use Tests\Support\StagedRename;
 use Tests\Support\TestNetwork;
@@ -197,7 +198,7 @@ class AppPortAlignmentProbeFailureTest extends TestCase
         $dind->method('composeFilePath')->willReturn('/home/acme/docker-compose.yml');
         $dind->method('userAppComposeFilePath')->willReturn(self::RUN_PATH);
         $dind->method('userAppComposeFileToRun')->willReturn(self::RUN_PATH);
-        $dind->method('userAppComposeCommand')->willReturn(['docker', 'compose', 'up', '-d', '--no-build']);
+        $dind->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose($this->username));
         $dind->method('shell')->willReturnCallback(fn (): ShellOperations => new ShellOperations($dind));
         $dind->method('accountDaemon')->willReturnCallback(fn (): AccountDaemon => new AccountDaemon($dind));
         $dind->method('userAppComposeProjectName')->willReturn('project');

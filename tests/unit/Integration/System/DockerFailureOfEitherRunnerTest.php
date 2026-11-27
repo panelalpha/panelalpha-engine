@@ -11,6 +11,7 @@ use App\System\Project\Dind\ShellOperations;
 use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Process;
+use Tests\Support\AccountStack;
 use Tests\Support\FakeProcess;
 use Tests\TestCase;
 
@@ -61,7 +62,7 @@ class DockerFailureOfEitherRunnerTest extends TestCase
     {
         $logger = DeployLogger::start($this->username);
 
-        $failure = $this->failureOf(fn () => $this->shell(new FailingSystem($output))->exec(['docker', 'compose', 'up', '-d']));
+        $failure = $this->failureOf(fn () => $this->shell(new FailingSystem($output))->exec(AccountStack::compose($this->username)->up()));
 
         $this->assertSame($dockers, $failure instanceof DockerErrorException, $failure::class);
         $this->assertSame($output, $failure->getMessage());

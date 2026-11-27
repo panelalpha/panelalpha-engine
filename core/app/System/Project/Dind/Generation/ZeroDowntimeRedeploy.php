@@ -816,7 +816,7 @@ final class ZeroDowntimeRedeploy
     {
         try {
             $raw = $project->shell()->execAsUserQuiet(
-                $project->userAppComposeCommand(['config', '--format', 'json']),
+                $project->userAppCompose()->config(),
                 [],
                 self::QUICK_TIMEOUT_SECONDS
             );
@@ -860,10 +860,12 @@ final class ZeroDowntimeRedeploy
     {
         $shell = $this->project->shell();
         $process = $shell->streamProcess(
-            $shell->wrap($this->project->userAppComposeCommand([
-                '-f', self::overridePath($this->project), '--project-name', $this->next->projectName(),
-                'up', '-d', '--no-deps', '--no-build', '--pull', 'never', ...($recreate ? ['--force-recreate'] : []), $this->next->service,
-            ])),
+            $this->project->userAppCompose()->asRoot($shell->dockerConfigDir())->upBeside(
+                self::overridePath($this->project),
+                $this->next->projectName(),
+                $this->next->service,
+                $recreate,
+            ),
             [],
             self::COMPOSE_TIMEOUT_SECONDS,
             $this->logger

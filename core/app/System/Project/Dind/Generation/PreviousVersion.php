@@ -62,12 +62,12 @@ class PreviousVersion
      */
     private function composeUp(bool $recreate): ?string
     {
-        $up = ['up', '-d', '--remove-orphans', '--no-build'];
-        if ($recreate) {
-            $up[] = '--force-recreate';
-        }
         try {
-            $this->project->shell()->execAsUserQuiet($this->project->userAppComposeCommand($up), [], self::COMPOSE_TIMEOUT_SECONDS);
+            $this->project->shell()->execAsUserQuiet(
+                $this->project->userAppCompose()->up(removeOrphans: true, forceRecreate: $recreate, build: false),
+                [],
+                self::COMPOSE_TIMEOUT_SECONDS
+            );
         } catch (\Throwable $e) {
             return 'it did not start: '.AppHealth::trimReason($e->getMessage());
         }

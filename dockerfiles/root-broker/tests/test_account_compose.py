@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import socket
@@ -8,7 +9,8 @@ import time
 import unittest
 
 import support  # noqa: F401
-from rootbroker import accountdaemon, protocol, sandbox
+from rootbroker import accountdaemon, accounts, client, protocol, sandbox
+from rootbroker.actions import ROOTS, Policy, registry
 from test_account_run import FakeDaemon
 
 CLIENT = f'''#!{sys.executable}
@@ -79,20 +81,33 @@ class Compose(FakeDaemon):
         os.makedirs(sandbox.RUN, exist_ok=True)
         return super().broker_policy()
 
-    def compose(self, workdir, environment, *argv, timeout=30, as_whom=''):
-        pairs = [value for pair in environment for value in pair]
-        return self.pa_root('account-compose.run', 'u', as_whom, workdir, str(len(environment)), *pairs, *argv,
-                            timeout=timeout)
+    @property
+    def project(self):
+        return f'{self.home}/project'
+
+    def stack(self, as_whom='', docker_config='', directory=None, env_files=(), files=None):
+        directory = self.project if directory is None else directory
+        files = (f'{self.project}/docker-compose.yml',) if files is None else files
+        return [as_whom, docker_config, directory, str(len(env_files)), *env_files, str(len(files)), *files]
+
+    def ask(self, action, *given, timeout=30):
+        return self.pa_root(f'account-compose.{action}', 'u', *given, timeout=timeout)
+
+    def compose(self, action, *given, timeout=30, **stack):
+        return self.ask(action, *self.stack(**stack), *given, timeout=timeout)
+
+    def stop(self, service, timeout=30, **stack):
+        return self.compose('stop', service, timeout=timeout, **stack)
 
 
 class ComposeTest(Compose):
     def test_the_client_talks_to_the_account_s_daemon_and_its_output_streams_back(self):
-        result = self.compose(f'{self.home}/project', [('DOCKER_CONFIG', f'{self.home}/.panelalpha-docker')], 'compose', 'ps')
+        result = self.compose('config', docker_config=f'{self.home}/.panelalpha-docker')
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.decode().splitlines(), [
-            'argv compose ps',
-            f'cwd {self.home}/project',
+            f'argv compose --project-directory {self.project} -f {self.project}/docker-compose.yml config --format json',
+            f'cwd {self.project}',
             f'config {self.home}/.panelalpha-docker',
             'daemon HTTP/1.1 200 OK OK',
         ])
@@ -100,90 +115,151 @@ class ComposeTest(Compose):
         self.assertIn(('GET', '/_ping'), self.asked)
 
     def test_the_exit_code_is_the_client_s(self):
-        self.assertEqual(self.compose('', [], 'compose', 'ps', 'fail').returncode, 7)
+        self.assertEqual(self.stop('fail').returncode, 7)
 
     def test_a_client_standing_in_for_root_is_one_it_runs_too(self):
-        self.assertEqual(self.compose('', [], 'compose', 'ps', as_whom='root').returncode, 0)
-        self.assertEqual(self.compose('', [], 'compose', 'ps', as_whom='admin').returncode, protocol.EXIT_REFUSED)
+        self.assertEqual(self.stop('', as_whom='root').returncode, 0)
+        self.assertEqual(self.stop('', as_whom='admin').returncode, protocol.EXIT_REFUSED)
 
-    def test_without_a_workdir_the_client_starts_in_the_home(self):
-        self.assertIn(f'cwd {self.home}', self.compose('', [], 'buildx', 'build', '.').stdout.decode().splitlines())
-
-    def test_what_it_runs_and_where_is_refused_outside_the_account(self):
-        for workdir, environment, argv in (
-            ('', [], ['ps']),
-            ('', [], ['buildx', 'bake']),
-            ('/etc', [], ['compose', 'ps']),
-            ('', [('DOCKER_HOST', 'tcp://10.0.0.1:2375')], ['compose', 'ps']),
-            ('', [('DOCKER_CONTEXT', 'remote')], ['compose', 'ps']),
-            ('', [('PATH', '/tmp')], ['compose', 'ps']),
-            ('', [('DOCKER_CLI_PLUGIN_ORIGINAL_CLI_COMMAND', 'x')], ['compose', 'ps']),
-            ('', [('DOCKER_CONFIG', '/root/.docker')], ['compose', 'ps']),
-            ('', [('PWD', f'{self.home}/../v')], ['compose', 'ps']),
-        ):
-            with self.subTest(workdir=workdir, environment=environment, argv=argv):
-                result = self.compose(workdir, environment, *argv)
-                self.assertEqual(result.returncode, protocol.EXIT_REFUSED, result.stderr)
-        self.assertNotIn(('GET', '/_ping'), self.asked)
-
-    def test_only_the_variables_the_engine_sets_are_taken(self):
-        project = f'{self.home}/project'
-        result = self.compose('', [('PWD', project), ('DOCKER_CONFIG', f'{self.home}/.docker')], 'compose', 'ps')
+    def test_a_railpack_build_runs_in_the_project_directory_with_the_argv_the_broker_builds(self):
+        result = self.ask('buildPlan', f'{self.home}/.docker', self.project, 'ghcr.io/railwayapp/railpack-frontend:latest',
+                          '1', 'type=registry,ref=panelalpha-cache-registry:5000/panelalpha-cache/a:b',
+                          f'{self.home}/.panelalpha/plan.json', 'panelalpha-u-app:latest')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f'config {self.home}/.docker', result.stdout.decode().splitlines())
-        for name in ('LD_AUDIT', 'DOCKER_API_VERSION', 'COMPOSE_FILE', 'COMPOSE_PROJECT_NAME', 'BUILDX_CONFIG',
-                     'BUILDX_BUILDER', 'HOME', 'Pwd'):
-            with self.subTest(name=name):
-                result = self.compose('', [('PWD', project), (name, project)], 'compose', 'ps')
-                refusal = f"pa-root: refused: client environment variable '{name}' is not allowed\n"
-                self.assertEqual((result.returncode, result.stderr), (protocol.EXIT_REFUSED, refusal.encode()))
+        self.assertEqual(result.stdout.decode().splitlines()[:3], [
+            'argv buildx build --build-arg BUILDKIT_SYNTAX=ghcr.io/railwayapp/railpack-frontend:latest --cache-from '
+            f'type=registry,ref=panelalpha-cache-registry:5000/panelalpha-cache/a:b -f {self.home}/.panelalpha/plan.json '
+            '--output type=docker,name=panelalpha-u-app:latest .',
+            f'cwd {self.project}',
+            f'config {self.home}/.docker',
+        ])
 
-    def test_every_compose_subcommand_the_engine_sends_runs(self):
-        project = f'{self.home}/project'
-        env, file = f'{project}/.env', f'{project}/docker-compose.yml'
-        override = f'{project}/docker-compose.override.yml'
-        for argv in (
-            ['--project-directory', project, '--env-file', env, '-f', file, 'up', '-d', '--remove-orphans'],
-            ['--project-directory', project, '-f', file, 'down', '--remove-orphans'],
-            ['--project-directory', project, '-f', file, 'down', '-v', '--remove-orphans'],
-            ['--project-directory', project, '-f', file, 'stop'],
-            ['--project-directory', project, '-f', file, 'start'],
-            ['--project-directory', project, '-f', file, 'restart', '--', 'app'],
-            ['--project-directory', project, '-f', file, 'pull'],
-            ['--project-directory', project, '-f', file, 'pull', '--policy', 'missing', 'app'],
-            ['--project-directory', project, '-f', file, 'build', 'app'],
-            ['--project-directory', project, '-f', file, 'run', '--rm', '-T', 'app'],
-            ['--project-directory', project, '-f', file, 'create'],
-            ['--project-directory', project, '-f', file, 'ps', '--format', 'json', '--all'],
-            ['--project-directory', project, '-f', file, 'logs', '--tail=200', '--no-color', '--', 'app'],
-            ['--project-directory', project, '-f', file, 'config', '--format', 'json'],
-            ['--project-directory', project, '--profile', '*', '-f', file, 'config', '--services'],
-            ['--project-directory', project, '-f', file, '-f', override, '--project-name', 'app-next', 'up',
-             '-d', '--no-deps', '--no-build', '--pull', 'never', 'app'],
-            ['--project-directory=' + project, '--env-file=' + env, '--ansi', 'never', '--progress', 'plain',
-             '--parallel', '2', '--compatibility', '--dry-run', '-p', 'app', '-f', file, 'ps'],
+    def test_every_operation_the_engine_runs_has_its_own_argv(self):
+        project, home = self.project, self.home
+        file, override = f'{project}/docker-compose.yml', f'{home}/.panelalpha-next-generation.yml'
+        stack = f'compose --project-directory {project} -f {file}'
+        for action, given, words in (
+            ('up', ['remove-orphans', '', ''], 'up -d --remove-orphans'),
+            ('up', ['', '', 'no-build'], 'up -d --no-build'),
+            ('up', ['remove-orphans', 'force-recreate', 'build'], 'up -d --remove-orphans --force-recreate --build'),
+            ('recreate', ['web', 'worker'], 'up -d --no-build --no-deps --force-recreate web worker'),
+            ('upBeside', [override, 'project-next', 'force-recreate', 'web'],
+             f'-f {override} --project-name project-next up -d --no-deps --no-build --pull never --force-recreate web'),
+            ('stop', [''], 'stop'),
+            ('start', ['web'], 'start -- web'),
+            ('restart', [''], 'restart'),
+            ('down', ['', ''], 'down'),
+            ('down', ['volumes', 'remove-orphans'], 'down -v --remove-orphans'),
+            ('pull', ['', ], 'pull'),
+            ('pull', ['missing', 'web', 'worker'], 'pull --policy missing web worker'),
+            ('build', ['release'], 'build release'),
+            ('runService', ['release'], 'run --rm -T release'),
+            ('create', [], 'create'),
+            ('logs', ['web', '200', '', '', ''], 'logs --tail=200 --no-color -- web'),
+            ('logs', ['web', '10', 'follow', '10m', '2026-11-02 10:00'],
+             'logs --tail=10 --no-color --follow --timestamps --no-log-prefix --since=10m --until=2026-11-02 10:00 -- web'),
+            ('logTail', ['60'], 'logs --tail=60 --no-color --timestamps'),
+            ('validate', [], 'config --quiet'),
+            ('config', [], 'config --format json'),
+            ('services', [], '--profile * config --services'),
         ):
-            with self.subTest(argv=argv):
-                result = self.compose(project, [], 'compose', *argv)
+            with self.subTest(action=action, given=given):
+                result = self.compose(action, *given)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout.decode().splitlines()[0], 'argv '+' '.join(['compose', *argv]))
+                self.assertEqual(result.stdout.decode().splitlines()[0], f'argv {stack} {words}')
 
-    def test_a_compose_subcommand_the_engine_never_sends_is_refused(self):
-        for argv in (
-            ['compose'],
-            ['compose', 'exec', '-it', 'app', 'sh'],
-            ['compose', 'cp', 'app:/etc/passwd', '.'],
-            ['compose', 'attach', 'app'],
-            ['compose', 'version'],
-            ['compose', '--verbose', 'ps'],
-            ['compose', '--project-directory'],
+    def test_the_stack_s_env_files_and_compose_files_are_named_in_order(self):
+        project = self.project
+        result = self.compose('create', env_files=(f'{project}/.env.a', f'{project}/.env.b'),
+                              files=(f'{project}/a.yml', f'{project}/b.yml'))
+        self.assertEqual(result.stdout.decode().splitlines()[0], (
+            f'argv compose --project-directory {project} --env-file {project}/.env.a --env-file {project}/.env.b '
+            f'-f {project}/a.yml -f {project}/b.yml create'))
+
+    def test_a_path_outside_the_account_s_home_is_refused(self):
+        home, project = self.home, self.project
+        for stack in (
+            {'directory': '/etc'},
+            {'directory': f'{home}/../v'},
+            {'directory': 'project'},
+            {'docker_config': '/root/.docker'},
+            {'docker_config': f'{home}/../v/.docker'},
+            {'env_files': ('/etc/environment',)},
+            {'files': ('/etc/docker-compose.yml',)},
+            {'files': (f'{project}/a.yml', f'{home}/../v/b.yml')},
+            {'files': (f'{project}/a.yml\n',)},
+            {'files': ()},
         ):
-            with self.subTest(argv=argv):
-                self.assertEqual(self.compose('', [], *argv).returncode, protocol.EXIT_REFUSED)
+            with self.subTest(stack=stack):
+                self.assertEqual(self.compose('config', **stack).returncode, protocol.EXIT_REFUSED)
+        self.assertEqual(self.compose('upBeside', '/tmp/next.yml', 'project-next', '', 'web').returncode,
+                         protocol.EXIT_REFUSED)
+        self.assertEqual(self.ask('buildPlan', '', project, 'ghcr.io/railwayapp/railpack-frontend:latest', '0',
+                                  '/tmp/plan.json', 'app:latest').returncode, protocol.EXIT_REFUSED)
         self.assertNotIn(('GET', '/_ping'), self.asked)
+
+    def test_a_value_that_is_no_name_count_or_flag_the_engine_sends_is_refused(self):
+        home, project = self.home, self.project
+        frontend, plan = 'ghcr.io/railwayapp/railpack-frontend:latest', f'{home}/.panelalpha/plan.json'
+        for action, given in (
+            ('up', ['--remove-orphans', '', '']),
+            ('up', ['', 'yes', '']),
+            ('up', ['', '', '--build']),
+            ('up', ['', '', 'pull']),
+            ('up', ['', '', '', 'web']),
+            ('recreate', []),
+            ('recreate', ['-d']),
+            ('recreate', ['web', '--privileged']),
+            ('upBeside', [f'{home}/n.yml', '-p', '', 'web']),
+            ('upBeside', [f'{home}/n.yml', 'Project', '', 'web']),
+            ('upBeside', [f'{home}/n.yml', 'next', '', '--build']),
+            ('stop', ['--timeout=0']),
+            ('stop', ['web', 'worker']),
+            ('start', ['web\nid']),
+            ('restart', ['-t']),
+            ('down', ['-v', '']),
+            ('down', ['', '--rmi']),
+            ('pull', ['', '--ignore-pull-failures']),
+            ('pull', ['always', 'web']),
+            ('build', ['--no-cache']),
+            ('build', ['--build-arg=X=1']),
+            ('runService', ['-v']),
+            ('runService', ['web', 'sh', '-c', 'id']),
+            ('runService', []),
+            ('create', ['--force-recreate']),
+            ('logs', ['-f', '200', '', '', '']),
+            ('logs', ['web', '-1', '', '', '']),
+            ('logs', ['web', 'all', '', '', '']),
+            ('logs', ['web', '10', '-f', '', '']),
+            ('logs', ['web', '10', '', '10m\n--follow', '']),
+            ('logs', ['web', '10', '', '', 'x\ry']),
+            ('logTail', ['10; id']),
+            ('validate', ['--resolve-image-digests']),
+            ('config', ['--format', 'yaml']),
+            ('services', ['--profile']),
+        ):
+            with self.subTest(action=action, given=given):
+                self.assertEqual(self.compose(action, *given).returncode, protocol.EXIT_REFUSED)
+        for given in (
+            ['', project, '--file', '0', plan, 'app:latest'],
+            ['', project, frontend, '1', 'type=local,src=/', plan, 'app:latest'],
+            ['', project, frontend, '1', 'type=registry,ref=-x', plan, 'app:latest'],
+            ['', project, frontend, '0', plan, '--push'],
+            ['', project, frontend, '0', plan, 'app:latest', '.'],
+            ['root', project, frontend, '0', plan, 'app:latest'],
+        ):
+            with self.subTest(action='buildPlan', given=given):
+                self.assertEqual(self.ask('buildPlan', *given).returncode, protocol.EXIT_REFUSED)
+        self.assertNotIn(('GET', '/_ping'), self.asked)
+
+    def test_a_client_command_from_the_caller_is_no_action(self):
+        for name in ('run', 'exec', 'cp', 'ps', 'attach'):
+            with self.subTest(name=name):
+                result = self.ask(name, '', '', '', '0', 'compose', 'ps')
+                self.assertEqual(result.returncode, protocol.EXIT_REFUSED, result.stderr)
 
     def test_the_client_runs_under_its_limits_and_is_the_first_the_oom_killer_ends(self):
-        result = self.compose('', [], 'compose', 'ps', 'limits')
+        result = self.stop('limits')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.decode().splitlines(), [
             ' '.join(str((value, value)) for _, value in sandbox.LIMITS), str(sandbox.OOM_SCORE_ADJ),
@@ -191,7 +267,7 @@ class ComposeTest(Compose):
 
     def test_a_caller_that_hangs_up_stops_the_client(self):
         with self.assertRaises(subprocess.TimeoutExpired):
-            self.compose('', [], 'compose', 'logs', 'sleep', timeout=2)
+            self.stop('sleep', timeout=2)
 
         pid = int(open(os.path.join(self.home, 'client.pid')).read())
         deadline = time.monotonic() + sandbox.STOP_SECONDS + 5
@@ -200,13 +276,40 @@ class ComposeTest(Compose):
         self.assertFalse(alive(pid), 'the client still runs')
 
 
+class CasesTest(Compose):
+    """Every request in account-compose-cases.json, as the engine's callers send it, plans to the client it pins."""
+
+    def test_each_case_plans_to_the_client_it_pins(self):
+        policy = Policy(dict(ROOTS), accounts_db=CaseAccounts())
+        with open(os.path.join(support.HERE, 'account-compose-cases.json')) as f:
+            cases = json.load(f)
+        for case in cases:
+            with self.subTest(case=case['name']):
+                _, _, _, name, given = client.parse(case['broker'][1:])
+                action = registry()[name]
+                _, as_root, workdir, environment, argv = action.plan(action.check(given), policy).native.args[1]
+                self.assertEqual({'argv': ['docker', *argv], 'environment': [list(pair) for pair in environment.items()],
+                                  'workdir': workdir, 'root': as_root}, case['client'])
+        self.assertEqual({action_name(case) for case in cases},
+                         {name for name in registry() if name.startswith('account-compose.')})
+
+
+class CaseAccounts:
+    def by_name(self, name):
+        return accounts.Account(name, 1001, 1001, f'/home/{name}', '/bin/sh')
+
+
+def action_name(case):
+    return client.parse(case['broker'][1:])[3]
+
+
 class CrowdedRelayTest(Compose):
     """A relay that takes two of the client's connections at once."""
 
     settings = {'CONNECTIONS': 2}
 
     def test_a_connection_past_the_cap_is_closed_and_the_caller_told(self):
-        result = self.compose('', [], 'compose', 'ps', 'crowd')
+        result = self.stop('crowd')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.decode().splitlines(), [
             'third closed True', 'daemon HTTP/1.1 200 OK OK', 'daemon HTTP/1.1 200 OK OK',
@@ -248,14 +351,14 @@ class DeadlineTest(SilentDaemon):
 
     def test_the_deadline_stops_the_client_and_says_so(self):
         started = time.monotonic()
-        result = self.compose('', [], 'compose', 'up', '-d')
+        result = self.compose('up', '', '', '')
         self.assertLess(time.monotonic() - started, 2 + sandbox.STOP_SECONDS)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (
             protocol.EXIT_UNAVAILABLE, b'', b'docker compose for u did not finish within 2s; the broker stopped it\n'))
 
     def test_a_client_that_keeps_writing_is_stopped_at_the_deadline_too(self):
         started = time.monotonic()
-        result = self.compose('', [], 'compose', 'logs', 'chatty')
+        result = self.stop('chatty')
         self.assertLess(time.monotonic() - started, 2 + sandbox.STOP_SECONDS)
         self.assertEqual((result.returncode, result.stderr), (
             protocol.EXIT_UNAVAILABLE, b'docker compose for u did not finish within 2s; the broker stopped it\n'))
@@ -269,7 +372,7 @@ class FullQueueTest(SilentDaemon):
     waiting = 1
 
     def test_the_relay_hangs_up_on_the_client_at_once(self):
-        result = self.compose('', [], 'compose', 'ps', timeout=10)
+        result = self.stop('', timeout=10)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertTrue(result.stderr.endswith(b'ConnectionResetError: [Errno 104] Connection reset by peer\n'),
                         result.stderr)

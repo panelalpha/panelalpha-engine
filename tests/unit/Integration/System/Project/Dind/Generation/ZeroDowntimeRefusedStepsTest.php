@@ -25,6 +25,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
 use Symfony\Component\Process\Process;
+use Tests\Support\AccountStack;
 use Tests\Support\LocalRoot;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
@@ -412,7 +413,7 @@ class ZeroDowntimeRefusedStepsTest extends TestCase
         $project->method('userAppDirPath')->willReturn('/home/u/project');
         $project->method('userAppComposeFilePath')->willReturn(self::RUN_PATH);
         $project->method('userAppComposeFileToRun')->willReturn(self::RUN_PATH);
-        $project->method('userAppComposeCommand')->willReturnCallback(fn (array $rest): array => ['docker', 'compose', ...$rest]);
+        $project->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose($this->username));
         $project->method('shell')->willReturn(new ShellOperations($project));
         $project->method('accountDaemon')->willReturn(new AccountDaemon($project));
         $project->method('userAppComposeProjectName')->willReturn('project');
@@ -423,7 +424,7 @@ class ZeroDowntimeRefusedStepsTest extends TestCase
     /** @param list<string> $argv */
     private function account(array $argv): string
     {
-        $line = LocalRoot::composeLine($argv) ?: implode(' ', $argv);
+        $line = AccountStack::bareLine($argv) ?: implode(' ', $argv);
         $this->ran[] = $line;
         foreach ($this->failing as $needle => $message) {
             if (str_contains($line, $needle)) {

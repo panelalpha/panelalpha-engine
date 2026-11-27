@@ -102,26 +102,23 @@ final class ShellOperations
     }
 
     /**
-     * A compose or buildx line runs from the broker against the account's daemon ({@see RootAccountCompose}),
-     * anything else in the account's container. Root's DOCKER_CONFIG is in the home: unmapped root cannot enter /root.
+     * A broker compose or buildx request ({@see RootAccountCompose}) runs as it is, anything else in the account's
+     * container. Root's DOCKER_CONFIG is in the home: unmapped root cannot enter /root.
      *
      * @param  list<string>  $cmd
      * @return list<string>
      *
-     * @throws \InvalidArgumentException for a line running either client that the broker does not run
+     * @throws \InvalidArgumentException for a line running either client, which only the broker runs
      */
     public function wrap(array $cmd, bool $asUser = false): array
     {
-        if (RootAccountCompose::isRunRequest($cmd)) {
+        if (RootAccountCompose::isRequest($cmd)) {
             return $cmd;
         }
         if (! $asUser && ($cmd[0] ?? null) === 'su') {
             return $this->container()->exec($cmd);
         }
-        $client = $this->accountClient($cmd, $asUser ? [] : ['DOCKER_CONFIG' => $this->dockerConfigDir()], ! $asUser);
-        if ($client !== null) {
-            return $client;
-        }
+        self::refuseDockerClient($cmd);
         if ($asUser) {
             return $this->container()->exec($cmd, (string) $this->project->userModel()->getChownString());
         }
@@ -130,23 +127,18 @@ final class ShellOperations
     }
 
     /**
-     * The broker's run of a compose or buildx line, null for a line that runs neither. Either client run any other
-     * way is refused, as in the account's container it would reach the daemon around the broker.
+     * Either client run in the account's container would reach the daemon around the broker, which runs them as its
+     * `account-compose` actions.
      *
      * @param  list<string>  $cmd
-     * @param  array<string, string>  $environment
-     * @return ?list<string>
      */
-    private function accountClient(array $cmd, array $environment = [], bool $asRoot = false): ?array
+    private static function refuseDockerClient(array $cmd): void
     {
-        $client = $this->accountCompose()->forCommand($cmd, $environment, $asRoot);
-        if ($client === null && self::runsDockerClient($cmd)) {
+        if (self::runsDockerClient($cmd)) {
             throw new \InvalidArgumentException('Refusing to run '.json_encode(implode(' ', $cmd), JSON_UNESCAPED_SLASHES)
-                .' in the account\'s container: a docker compose or docker buildx build line runs from the root broker,'
-                .' with docker first, after an optional env NAME=value ...');
+                .' in the account\'s container: docker compose and docker buildx build run from the root broker,'
+                .' as its account-compose actions');
         }
-
-        return $client;
     }
 
     /** @param  list<string>  $cmd */
@@ -225,10 +217,10 @@ final class ShellOperations
      */
     private function asAccountUser(array $cmd): array
     {
-        $client = $this->accountClient($cmd);
-        if ($client !== null) {
-            return $client;
+        if (RootAccountCompose::isRequest($cmd)) {
+            return $cmd;
         }
+        self::refuseDockerClient($cmd);
         $username = $this->project->username();
         $cmdStr = implode(' ', array_map('escapeshellarg', $cmd));
 
@@ -644,7 +636,7 @@ final class ShellOperations
     public function stepIsBusy(array $cmd, string $tag): bool
     {
         $system = $this->project->system();
-        if ($this->isDindExec($cmd) || RootAccountCompose::isRunRequest($cmd)) {
+        if ($this->isDindExec($cmd) || RootAccountCompose::isRequest($cmd)) {
             $percent = $this->dindCgroupCpuPercent($system);
             if ($percent !== null) {
                 return $percent >= self::BUSY_CPU_PERCENT;
@@ -687,7 +679,7 @@ final class ShellOperations
     {
         $system = $this->project->system();
         try {
-            if ($this->isDindExec($cmd) || RootAccountCompose::isRunRequest($cmd)) {
+            if ($this->isDindExec($cmd) || RootAccountCompose::isRequest($cmd)) {
                 return self::cgroupWork($system->exec($this->wrap(['sh', '-c', self::CGROUP_WORK_SCRIPT]), [], 30));
             }
             if (self::isHostDockerRun($cmd)) {
@@ -798,18 +790,13 @@ final class ShellOperations
         return Privileged::accountContainer($this->project->username());
     }
 
-    private function accountCompose(): RootAccountCompose
-    {
-        return Privileged::accountCompose($this->project->username());
-    }
-
     /**
      * @param  list<string>  $cmd
      */
     public static function stepLabel(array $cmd): string
     {
-        if (RootAccountCompose::isRunRequest($cmd)) {
-            return 'docker '.implode(' ', RootAccountCompose::commandOf($cmd));
+        if (RootAccountCompose::isRequest($cmd)) {
+            return RootAccountCompose::labelOf($cmd);
         }
         if (RootAccountContainer::isExecRequest($cmd)) {
             $cmd = RootAccountContainer::commandOf($cmd);

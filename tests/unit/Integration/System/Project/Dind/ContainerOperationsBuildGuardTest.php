@@ -12,6 +12,7 @@ use App\System\Project\Dind\ContainerOperations;
 use App\System\Project\Dind\InnerBuildGuard;
 use App\System\Project\Dind\ShellOperations;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\AccountStack;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
@@ -64,7 +65,7 @@ class ContainerOperationsBuildGuardTest extends TestCase
                 return '';
             }
             $guard = array_values(preg_grep('/^build-guard/', $argv) ?: []);
-            $this->ran[] = $guard[0] ?? 'compose ' . (LocalRoot::composeCommand($argv)[2] ?? '?');
+            $this->ran[] = $guard[0] ?? 'compose ' . (AccountStack::subcommand($argv)[0] ?? '?');
 
             return '';
         });
@@ -82,9 +83,7 @@ class ContainerOperationsBuildGuardTest extends TestCase
         $project->method('homeDirPath')->willReturn('/home/alice');
         $project->method('composeFilePath')->willReturn('/opt/users/alice/docker-compose.yml');
         $project->method('userModel')->willReturn($user);
-        $project->method('userAppComposeCommand')->willReturnCallback(
-            static fn (array $rest): array => ['docker', 'compose', ...$rest]
-        );
+        $project->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose('alice'));
         $shell = new ShellOperations($project);
         $project->method('shell')->willReturn($shell);
         $project->method('innerBuildGuard')->willReturn(new InnerBuildGuard($project));

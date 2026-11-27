@@ -15,6 +15,7 @@ use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\RegistryLogin;
 use App\System\Project\Dind\ShellOperations;
 use Symfony\Component\Process\Process;
+use Tests\Support\AccountStack;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
@@ -156,10 +157,7 @@ class AppLauncherPortRetryTest extends TestCase
 
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
             {
-                $argv = array_values((array) $cmd);
-                $at = array_search('compose', $argv, true);
-                $sub = $at === false ? [] : array_slice($argv, $at + 1);
-                $sub = array_values(array_filter($sub, static fn (string $a): bool => $a !== '--'));
+                $sub = AccountStack::subcommand(array_values((array) $cmd));
                 if ($sub !== []) {
                     $this->ran[] = implode(' ', $sub);
                 }
@@ -200,9 +198,7 @@ class AppLauncherPortRetryTest extends TestCase
         $project->method('composeFilePath')->willReturn('/users/acme/docker-compose.yml');
         $project->method('userAppComposeFileToRun')->willReturn('/home/acme/.panelalpha/docker-compose.yml');
         $project->method('userAppDirPath')->willReturn('/home/acme/project');
-        $project->method('userAppComposeCommand')->willReturnCallback(
-            static fn (array $rest): array => ['docker', 'compose', '--', ...$rest]
-        );
+        $project->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose($user->username));
         $project->method('registryLogin')->willReturn(new RegistryLogin($project));
         $project->method('shell')->willReturn(new ShellOperations($project));
 

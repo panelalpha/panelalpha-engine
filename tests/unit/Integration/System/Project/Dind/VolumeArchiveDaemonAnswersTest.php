@@ -7,6 +7,7 @@ use App\System\Project\Dind;
 use App\System\Project\Dind\AccountDaemon;
 use App\System\Project\Dind\ShellOperations;
 use App\System\Project\Dind\VolumeArchive;
+use Tests\Support\AccountStack;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
@@ -98,7 +99,7 @@ class VolumeArchiveDaemonAnswersTest extends TestCase
         $dind->method('homeDirPath')->willReturn('/home/acme');
         $dind->method('composeFilePath')->willReturn('/opt/users/acme/docker-compose.yml');
         $dind->method('system')->willReturn($system);
-        $dind->method('userAppComposeCommand')->willReturnCallback(static fn (array $rest): array => ['docker', 'compose', ...$rest]);
+        $dind->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose('acme'));
         $dind->method('accountDaemon')->willReturnCallback(fn (): AccountDaemon => new AccountDaemon($dind));
         $dind->method('shell')->willReturnCallback(fn (): ShellOperations => new ShellOperations($dind));
 

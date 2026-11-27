@@ -475,9 +475,7 @@ trait AppHealthOutputsPinnedFixtures
         $dind = Mockery::mock(Dind::class);
         $dind->shouldReceive('userAppComposeFileToRun')->andReturn('/home/acme/docker-compose.yml');
         $dind->shouldReceive('userAppDirPath')->andReturn('/home/acme/project');
-        $dind->shouldReceive('userAppComposeCommand')->andReturnUsing(
-            static fn (array $args): array => ['docker', 'compose', '-f', '/home/acme/docker-compose.yml', ...$args]
-        );
+        $dind->shouldReceive('userAppCompose')->andReturnUsing(static fn () => AccountStack::compose('acme'));
         $dind->shouldReceive('userModel')->andReturn($user);
         $dind->shouldReceive('composeFilePath')->andReturn('/opt/panelalpha/shared-hosting/users/acme/docker-compose.yml');
         $dind->shouldReceive('homeDirPath')->andReturn('/home/acme');

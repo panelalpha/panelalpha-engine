@@ -12,6 +12,7 @@ use App\Models\Domain as DomainModel;
 use App\Models\User as ModelsUser;
 use App\System;
 use App\System\Privileged;
+use App\System\Privileged\RootAccountCompose;
 use App\System\Project;
 use App\System\Project as ProjectAggregate;
 use App\System\Project\Deployment\DeployableDindProject;
@@ -477,13 +478,10 @@ class Dind implements DeployableDindProject, Runtime
         return $this->paths()->composeFiles();
     }
 
-    /**
-     * @param  list<string>  $rest
-     * @return list<string>
-     */
-    public function userAppComposeCommand(array $rest): array
+    /** The broker's compose of the app's stack, as the account. */
+    public function userAppCompose(): RootAccountCompose
     {
-        return $this->paths()->composeCommand($rest);
+        return Privileged::accountCompose($this->username(), $this->paths()->composeStack());
     }
 
     /** The compose project name the app's stack runs under. */
