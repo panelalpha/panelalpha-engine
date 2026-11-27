@@ -13,6 +13,14 @@ final class ComposeExtends
     private const MAX_DEPTH = 5;
 
     /**
+     * The keys Compose overrides rather than merges in an `extends`: "command, entrypoint and healthcheck.test
+     * are replaced". Appending them handed a service the extended one's command with its own command as trailing
+     * arguments: `migrate` ran the production `migrate.js` the image does not carry instead of the override's
+     * `bun run migrate`.
+     */
+    private const REPLACED = ['command', 'entrypoint', 'healthcheck.test'];
+
+    /**
      * @param  array<string, mixed>  $compose  paths already relative to the project root
      * @param  callable(string): ?string  $read  project-relative path => contents, null when unreadable
      * @return array<string, mixed> the compose with every service's `extends` resolved and removed
@@ -132,18 +140,21 @@ final class ComposeExtends
     }
 
     /**
-     * Compose's `extends` merge: the extending service's keys win; lists are appended (base first),
-     * maps merged one level deeper the same way, so every escaping key lands where the hardener sees it.
-     * A `!reset` or `!override` value takes the key's place instead of merging into it. The same merge layers a
-     * service of a later `-f` file over the earlier one's.
+     * Compose's `extends` merge: the extending service's keys win; lists are appended (base first) without
+     * repeating an entry the base already lists, maps merged one level deeper the same way, so every escaping key
+     * lands where the hardener sees it. `command`, `entrypoint` and `healthcheck.test` replace the base's value
+     * instead of joining it, as Compose documents. A `!reset` or `!override` value takes the key's place instead of
+     * merging into it. The same merge layers a service of a later `-f` file over the earlier one's.
      *
      * @param  array<array-key, mixed>  $base
      * @param  array<array-key, mixed>  $over
+     * @param  string  $path  the key's path inside the service, for {@see self::REPLACED}
      * @return array<array-key, mixed>
      */
-    public static function merge(array $base, array $over): array
+    public static function merge(array $base, array $over, string $path = ''): array
     {
         foreach ($over as $key => $value) {
+            $at = $path === '' ? (string) $key : $path.'.'.$key;
             if (self::isMergeTag($value)) {
                 $base = self::replaced($base, $key, $value);
 
@@ -155,16 +166,40 @@ final class ComposeExtends
                 continue;
             }
             $existing = $base[$key];
-            if (is_array($existing) && is_array($value) && self::isList($existing) && self::isList($value)) {
-                $base[$key] = array_values(array_merge($existing, $value));
+            if (in_array($at, self::REPLACED, true)) {
+                $base[$key] = $value;
+            } elseif (is_array($existing) && is_array($value) && self::isList($existing) && self::isList($value)) {
+                $base[$key] = self::appended($existing, $value);
             } elseif (is_array($existing) && is_array($value)) {
-                $base[$key] = self::merge($existing, $value);
+                $base[$key] = self::merge($existing, $value, $at);
             } else {
                 $base[$key] = $value;
             }
         }
 
         return $base;
+    }
+
+    /**
+     * Compose's list merge: the base's entries first, then the extending service's ones it does not carry yet.
+     * An entry listed by both means no more than one of it, and Compose refuses a sequence holding two identical
+     * items: a service extending one that lists `networks: [studio-network]` and adding `[studio-network, app]`
+     * failed the whole deploy with `services.api.networks items at 0 and 1 are equal`.
+     *
+     * @param  list<mixed>  $base
+     * @param  list<mixed>  $over
+     * @return list<mixed>
+     */
+    private static function appended(array $base, array $over): array
+    {
+        $merged = $base;
+        foreach ($over as $entry) {
+            if (! in_array($entry, $merged, true)) {
+                $merged[] = $entry;
+            }
+        }
+
+        return $merged;
     }
 
     private static function isMergeTag(mixed $value): bool

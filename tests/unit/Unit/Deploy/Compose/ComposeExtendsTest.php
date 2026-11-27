@@ -102,6 +102,86 @@ class ComposeExtendsTest extends TestCase
         $this->assertSame(['NET_RAW', 'CHOWN'], $app['cap_add']);
     }
 
+    /**
+     * `[studio-network]` extended by `[studio-network, app]` listed studio-network twice, and Compose refuses a
+     * sequence with two identical items: `services.api.networks items at 0 and 1 are equal`.
+     */
+    public function test_a_list_entry_the_extended_service_already_lists_is_not_repeated(): void
+    {
+        $compose = [
+            'services' => [
+                'base' => ['image' => 'x', 'networks' => ['studio-network']],
+                'app' => ['extends' => 'base', 'networks' => ['studio-network', 'app']],
+            ],
+        ];
+
+        $app = ComposeExtends::resolve($compose, $this->reader([]))['services']['app'];
+
+        $this->assertSame(['studio-network', 'app'], $app['networks']);
+    }
+
+    /**
+     * Compose replaces `command`, `entrypoint` and `healthcheck.test` instead of appending: appending ran the
+     * extended service's production `migrate.js` with the override's command as trailing arguments.
+     */
+    public function test_command_entrypoint_and_healthcheck_test_replace_the_base_value(): void
+    {
+        $compose = [
+            'services' => [
+                'base' => [
+                    'image' => 'x',
+                    'command' => ['sh', '-c', 'production'],
+                    'entrypoint' => ['/entrypoint.sh'],
+                    'healthcheck' => ['test' => ['CMD', 'curl', 'localhost']],
+                ],
+                'app' => [
+                    'extends' => 'base',
+                    'command' => ['bun', 'run', 'dev'],
+                    'entrypoint' => ['/dev-entrypoint.sh'],
+                    'healthcheck' => ['test' => ['CMD', 'wget', '-q', 'localhost']],
+                ],
+            ],
+        ];
+
+        $app = ComposeExtends::resolve($compose, $this->reader([]))['services']['app'];
+
+        $this->assertSame(['bun', 'run', 'dev'], $app['command']);
+        $this->assertSame(['/dev-entrypoint.sh'], $app['entrypoint']);
+        $this->assertSame(['CMD', 'wget', '-q', 'localhost'], $app['healthcheck']['test']);
+    }
+
+    /** Everything else under `healthcheck` still merges. */
+    public function test_the_rest_of_the_healthcheck_still_merges(): void
+    {
+        $compose = [
+            'services' => [
+                'base' => ['image' => 'x', 'healthcheck' => ['test' => ['CMD', 'true'], 'interval' => '10s']],
+                'app' => ['extends' => 'base', 'healthcheck' => ['retries' => 5]],
+            ],
+        ];
+
+        $healthcheck = ComposeExtends::resolve($compose, $this->reader([]))['services']['app']['healthcheck'];
+
+        $this->assertSame(['CMD', 'true'], $healthcheck['test']);
+        $this->assertSame('10s', $healthcheck['interval']);
+        $this->assertSame(5, $healthcheck['retries']);
+    }
+
+    /** A long-syntax entry equal to one the base lists is the same entry, not a second one. */
+    public function test_repeated_entries_are_compared_by_value_not_by_position(): void
+    {
+        $compose = [
+            'services' => [
+                'base' => ['image' => 'x', 'volumes' => ['./data:/data']],
+                'app' => ['extends' => 'base', 'volumes' => ['./other:/other', './data:/data']],
+            ],
+        ];
+
+        $app = ComposeExtends::resolve($compose, $this->reader([]))['services']['app'];
+
+        $this->assertSame(['./data:/data', './other:/other'], $app['volumes']);
+    }
+
     public function test_extends_file_paths_are_rebased_from_the_files_directory(): void
     {
         $compose = [
