@@ -435,11 +435,17 @@ class ReadingsTest(Scratch):
                      self.path('homes', 'bob', 'public_html', 'blog'))
 
     def test_the_edge_probe_takes_a_plain_name_and_an_address(self):
-        self.plan('host.edgeProbe', 'shop.example.com', '::ffff:203.0.113.7', '4', '')
+        self.plan('host.edgeProbe', 'shop.example.com', '::ffff:203.0.113.7', '4', '', '443')
         for domain, address in (('*.example.com', '203.0.113.7'), ('shop.example.com', '203.0.113.7;id'),
                                 ('shop.example.com', ' 203.0.113.7'), ('shop.example.com', 'fe80::1%eth0')):
             with self.subTest(domain=domain, address=address):
-                self.refused('host.edgeProbe', domain, address, '4', '')
+                self.refused('host.edgeProbe', domain, address, '4', '', '443')
+
+    def test_the_edge_probe_takes_a_port_a_listener_can_have(self):
+        self.plan('host.edgeProbe', 'shop.example.com', '203.0.113.7', '4', 'https', '65535')
+        for port in ('0', '65536', '-443', '443;id', ''):
+            with self.subTest(port=port):
+                self.refused('host.edgeProbe', 'shop.example.com', '203.0.113.7', '4', 'https', port)
 
     def test_a_pid_or_a_timeout_must_be_positive(self):
         self.refused('host.processExists', '0')

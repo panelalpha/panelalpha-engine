@@ -150,6 +150,12 @@ def positive(value):
     return value
 
 
+def port(value):
+    if not 1 <= int(positive(value)) <= 65535:
+        refuse('port', value)
+    return value
+
+
 def cpus(value):
     """Above zero: `docker update --cpus 0` changes nothing."""
     if not DECIMAL.fullmatch(value) or float(value) == 0:

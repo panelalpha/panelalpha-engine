@@ -133,6 +133,8 @@ final class HostBrokerTest extends TestCase
         yield 'app type relative home' => [fn (RootHost $host) => $host->classicAppTypes(['shop' => ['home' => 'home/shop', 'docroot' => '/home/shop/x', 'install' => '']])];
         yield 'edge domain with a space' => [fn (RootHost $host) => $host->edgeProbe('a.com b', TestNetwork::public(7), 4, false)];
         yield 'edge ip that is not one' => [fn (RootHost $host) => $host->edgeProbe('a.com', TestNetwork::public(7).';id', 4, false)];
+        yield 'edge port of zero' => [fn (RootHost $host) => $host->edgeProbe('a.com', TestNetwork::public(7), 4, true, 0)];
+        yield 'edge port past the last' => [fn (RootHost $host) => $host->edgeProbe('a.com', TestNetwork::public(7), 4, true, 65536)];
         yield 'pid zero' => [fn (RootHost $host) => $host->processExists(0)];
         yield 'negative pid' => [fn (RootHost $host) => $host->processExists(-1)];
     }

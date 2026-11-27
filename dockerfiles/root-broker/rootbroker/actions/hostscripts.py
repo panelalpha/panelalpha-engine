@@ -88,9 +88,10 @@ def classic_app_types(docroots):
     return CLASSIC_APP_TYPES.replace('__ARGS__', args).replace('__CORE_FILE__', escapeshellarg(WORDPRESS_VERSION_FILE))
 
 
-def edge_probe(domain, ip, timeout, https):
+def edge_probe(domain, ip, timeout, https, port):
     timeout = max(1, int(timeout))
     host, addr, secure = escapeshellarg(domain), escapeshellarg(ip), 1 if https else 0
+    port_suffix = '' if port == '443' else ':' + port
     return f'''set -u
 host={host}
 addr={addr}
@@ -98,7 +99,7 @@ f=$(mktemp)
 scheme=http
 out=000
 if [ {secure} = 1 ]; then
-  out=$(curl -sS -k -m {timeout} -o "$f" -w '%{{http_code}} %{{redirect_url}}' --resolve "$host:443:$addr" "https://$host/" 2>/dev/null) || out=000
+  out=$(curl -sS -k -m {timeout} -o "$f" -w '%{{http_code}} %{{redirect_url}}' --resolve "$host:{port}:$addr" "https://$host{port_suffix}/" 2>/dev/null) || out=000
   [ "${{out%% *}}" = 000 ] || scheme=https
 fi
 if [ "$scheme" = http ]; then

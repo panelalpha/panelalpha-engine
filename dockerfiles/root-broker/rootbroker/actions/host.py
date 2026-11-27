@@ -370,8 +370,10 @@ ACTIONS = {
     'projectDisk': host(reads(group(values.username, values.path)), project_disk),
     'classicAppTypes': host(reads(group(values.username, values.path, values.path, values.optional(values.path))), classic_app_types),
     'edgeProbe': host(
-        reads(plain_hostname, ip, values.integer, flag('https')),
-        lambda context, domain, address, seconds, https: ['bash', '-c', hostscripts.edge_probe(domain, address, seconds, https)],
+        reads(plain_hostname, ip, values.integer, flag('https'), values.port),
+        lambda context, domain, address, seconds, https, port: [
+            'bash', '-c', hostscripts.edge_probe(domain, address, seconds, https, port),
+        ],
     ),
     'lxcfsFiles': fixed('sh', '-c', hostscripts.lxcfs_files()),
     'prepareProjectCache': host(reads(values.username, cache_owner), prepare_project_cache),

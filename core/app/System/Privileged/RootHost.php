@@ -3,6 +3,7 @@
 namespace App\System\Privileged;
 
 use App\Lib\Deploy\Dind\DindImageStore;
+use App\Lib\Domains\HttpsPorts;
 
 /** Commands in the host's namespaces. */
 final class RootHost
@@ -152,13 +153,16 @@ final class RootHost
     }
 
     /** @return list<string> */
-    public function edgeProbe(string $domain, string $ip, int $timeout, bool $https): array
+    public function edgeProbe(string $domain, string $ip, int $timeout, bool $https, int $httpsPort = HttpsPorts::DEFAULT): array
     {
         if (filter_var($ip, FILTER_VALIDATE_IP) === false) {
             throw InvalidArgument::of('ip', $ip);
         }
+        if ($httpsPort < 1 || $httpsPort > 65535) {
+            throw InvalidArgument::of('port', (string) $httpsPort);
+        }
 
-        return $this->onHost(__FUNCTION__, [Arguments::hostname($domain), $ip, (string) $timeout, $https ? 'https' : '']);
+        return $this->onHost(__FUNCTION__, [Arguments::hostname($domain), $ip, (string) $timeout, $https ? 'https' : '', (string) $httpsPort]);
     }
 
     /** @return list<string> */

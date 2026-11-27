@@ -64,6 +64,7 @@ final class HostBrokerCases
         yield 'projectDisk, two homes' => fn () => $h()->projectDisk(['shop' => '/home/shop', 'blog' => '/home/blog/']);
         yield 'classicAppTypes' => fn () => $h()->classicAppTypes($docroots);
         yield 'edgeProbe' => fn () => $h()->edgeProbe('shop.example.com', TestNetwork::public(7), 4, true);
+        yield 'edgeProbe, on another https port' => fn () => $h()->edgeProbe('shop.example.com', TestNetwork::public(7), 4, true, 10443);
         yield 'edgeProbe, plain http over IPv6' => fn () => $h()->edgeProbe('xn--bcher-kva.example', '2001:db8::7', 0, false);
         yield 'lxcfsFiles' => fn () => $h()->lxcfsFiles();
         yield 'prepareProjectCache' => fn () => (new DindHostBuilder)->prepareCacheArgv(new EngineAccount('alice', '/home/alice', '1001:1002'));
