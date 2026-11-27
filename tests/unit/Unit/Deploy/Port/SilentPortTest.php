@@ -91,6 +91,20 @@ class SilentPortTest extends TestCase
         $this->assertStringNotContainsString('no TCP port', $diagnosis);
     }
 
+    /** OpenSuperBot already listened on 127.0.0.1:4747, and the deploy still waited five minutes for it to bind. */
+    public function test_a_loopback_listener_on_another_port_is_not_waited_for(): void
+    {
+        $this->assertFalse(SilentPort::listensOnNothing(ListeningSockets::fromProcNet(self::procNet('0100007F', 4747)), 3000));
+        $this->assertFalse(SilentPort::listensOnNothing([['addr' => '0100007F', 'port' => 8001], ['addr' => '0B00007F', 'port' => 42273]], 8000));
+        $this->assertFalse(SilentPort::listensOnNothing([['addr' => '00000000', 'port' => 3000]], 8080));
+    }
+
+    public function test_a_process_bound_to_nothing_but_docker_dns_is_still_starting(): void
+    {
+        $this->assertTrue(SilentPort::listensOnNothing([], 3000));
+        $this->assertTrue(SilentPort::listensOnNothing([['addr' => '0B00007F', 'port' => 42273]], 3000));
+    }
+
     public function test_docker_dns_alone_is_still_nothing_listening(): void
     {
         $sockets = [['addr' => '0B00007F', 'port' => 42273]];
