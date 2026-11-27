@@ -28,14 +28,55 @@ final class RootFirewall
     }
 
     /**
-     * {@see HostValues::ufwWords()}
+     * {@see HostValues::ufwRule()}
      *
-     * @param  list<string>  $words
      * @return list<string>
      */
-    public function ufw(array $words): array
+    public function allowRule(string $scope, ?string $direction, ?string $protocol, ?string $source, ?string $destination, ?string $port, ?string $comment): array
     {
-        return $this->onHost(__FUNCTION__, HostValues::ufwWords($words));
+        return $this->onHost(__FUNCTION__, [...HostValues::ufwRule($scope, $direction, $protocol, $source, $destination, $port), HostValues::ufwComment($comment)]);
+    }
+
+    /**
+     * Prepended: ufw takes the first rule that matches, so a deny goes above the allows. {@see HostValues::ufwRule()}
+     *
+     * @return list<string>
+     */
+    public function denyRule(string $scope, ?string $direction, ?string $protocol, ?string $source, ?string $destination, ?string $port, ?string $comment): array
+    {
+        return $this->onHost(__FUNCTION__, [...HostValues::ufwRule($scope, $direction, $protocol, $source, $destination, $port), HostValues::ufwComment($comment)]);
+    }
+
+    /**
+     * {@see HostValues::ufwRule()}
+     *
+     * @return list<string>
+     */
+    public function deleteRule(string $action, string $scope, ?string $direction, ?string $protocol, ?string $source, ?string $destination, ?string $port): array
+    {
+        return $this->onHost(__FUNCTION__, [HostValues::ufwAction($action), ...HostValues::ufwRule($scope, $direction, $protocol, $source, $destination, $port)]);
+    }
+
+    /**
+     * `ufw --force enable`.
+     *
+     * @return list<string>
+     */
+    public function enable(): array
+    {
+        return $this->onHost(__FUNCTION__, []);
+    }
+
+    /** @return list<string> */
+    public function reload(): array
+    {
+        return $this->onHost(__FUNCTION__, []);
+    }
+
+    /** @return list<string> */
+    public function disable(): array
+    {
+        return $this->onHost(__FUNCTION__, []);
     }
 
     /**

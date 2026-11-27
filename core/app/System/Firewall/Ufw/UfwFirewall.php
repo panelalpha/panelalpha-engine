@@ -251,14 +251,12 @@ class UfwFirewall implements ExemptsApiCallers, Firewall
         ]));
     }
 
-    /** ufw takes the first rule that matches, so a deny goes above the allows. */
     private function add(FirewallRule $rule): FirewallRule
     {
-        $position = $rule->action === FirewallRule::DENY ? ['prepend'] : [];
-        $halves = UfwRules::specs($rule, withComment: false);
-        foreach (UfwRules::specs($rule) as $i => $spec) {
+        $halves = UfwRules::halves($rule);
+        foreach ($halves as $i => $half) {
             try {
-                $this->ufw(self::withVerb($position, $spec), rule: true);
+                $this->ufw(self::adding($half), self::describe($half), rule: true);
             } catch (FirewallException $e) {
                 $this->deleteHalves(array_slice($halves, 0, $i));
                 throw $e;
@@ -272,12 +270,12 @@ class UfwFirewall implements ExemptsApiCallers, Firewall
      * Take out the halves of a two-way rule that went in before the rest failed:
      * half of it is not the rule that was asked for.
      *
-     * @param  list<list<string>>  $halves
+     * @param  list<FirewallRule>  $halves
      */
     private function deleteHalves(array $halves): void
     {
         foreach ($halves as $half) {
-            $this->system->runProcessOnHost(Privileged::firewall()->ufw(self::withVerb(['delete'], $half)));
+            $this->system->runProcessOnHost(self::deleting($half));
         }
     }
 
@@ -403,8 +401,8 @@ class UfwFirewall implements ExemptsApiCallers, Firewall
 
     private function delete(FirewallRule $rule): FirewallRule
     {
-        foreach (UfwRules::specs($rule, withComment: false) as $spec) {
-            $this->ufw(self::withVerb(['delete'], $spec), rule: true);
+        foreach (UfwRules::halves($rule) as $half) {
+            $this->ufw(self::deleting($half), 'delete '.self::describe($half), rule: true);
         }
         if ($rule->isBan()) {
             $this->unbanAfterUnlock((string) $rule->source);
@@ -429,19 +427,19 @@ class UfwFirewall implements ExemptsApiCallers, Firewall
     public function enable(): void
     {
         $this->locked(function (): void {
-            $this->ufw(['--force', 'enable']);
-            $this->ufw(['reload']);
+            $this->ufw(Privileged::firewall()->enable(), '--force enable');
+            $this->ufw(Privileged::firewall()->reload(), 'reload');
         });
     }
 
     public function disable(): void
     {
-        $this->locked(fn () => $this->ufw(['disable'], guarded: false));
+        $this->locked(fn () => $this->ufw(Privileged::firewall()->disable(), 'disable', guarded: false));
     }
 
     public function reload(): void
     {
-        $this->locked(fn () => $this->ufw(['reload']));
+        $this->locked(fn () => $this->ufw(Privileged::firewall()->reload(), 'reload'));
     }
 
     public function logs(int $limit = 100, ?string $type = null, ?string $address = null): array
@@ -635,15 +633,33 @@ class UfwFirewall implements ExemptsApiCallers, Firewall
     }
 
     /**
-     * `ufw <verb> allow ...`, or `ufw route <verb> allow ...` for a route rule.
+     * The request that adds one of {@see UfwRules::halves()}.
      *
-     * @param  list<string>  $verb
-     * @param  list<string>  $spec
      * @return list<string>
      */
-    private static function withVerb(array $verb, array $spec): array
+    private static function adding(FirewallRule $half): array
     {
-        return ($spec[0] ?? null) === 'route' ? ['route', ...$verb, ...array_slice($spec, 1)] : [...$verb, ...$spec];
+        $values = [$half->scope, self::directionOf($half), $half->protocol, $half->source, $half->destination, $half->port, $half->comment];
+
+        return $half->action === FirewallRule::DENY
+            ? Privileged::firewall()->denyRule(...$values)
+            : Privileged::firewall()->allowRule(...$values);
+    }
+
+    /**
+     * The request that deletes one of {@see UfwRules::halves()}.
+     *
+     * @return list<string>
+     */
+    private static function deleting(FirewallRule $half): array
+    {
+        return Privileged::firewall()->deleteRule($half->action, $half->scope, self::directionOf($half), $half->protocol, $half->source, $half->destination, $half->port);
+    }
+
+    /** ufw's route rules name no direction. */
+    private static function directionOf(FirewallRule $half): ?string
+    {
+        return $half->scope === FirewallRule::PUBLISHED ? null : $half->direction;
     }
 
     /**
@@ -673,12 +689,12 @@ class UfwFirewall implements ExemptsApiCallers, Firewall
             return $this->turnOffAfterRollBack('could not put the rule files back: '.trim($put->getErrorOutput() ?: $put->getOutput()));
         }
         if (! $this->snapshot) {
-            $this->system->runProcessOnHost(Privileged::firewall()->ufw(['disable']));
+            $this->system->runProcessOnHost(Privileged::firewall()->disable());
 
             return null;
         }
 
-        $reload = $this->system->runProcessOnHost(Privileged::firewall()->ufw(['reload']));
+        $reload = $this->system->runProcessOnHost(Privileged::firewall()->reload());
         $why = trim($reload->getOutput()."\n".$reload->getErrorOutput());
         if ($reload->isSuccessful() && preg_match('/^ERROR/mi', $why) !== 1) {
             return null;
@@ -689,7 +705,7 @@ class UfwFirewall implements ExemptsApiCallers, Firewall
 
     private function turnOffAfterRollBack(string $why): string
     {
-        $this->system->runProcessOnHost(Privileged::firewall()->ufw(['disable']));
+        $this->system->runProcessOnHost(Privileged::firewall()->disable());
 
         return 'ufw could not load its rules again, so it was turned off to keep the host reachable: '.$why
             .'. Fix the rules in '.self::RULES.' and enable the firewall again.';
@@ -699,33 +715,33 @@ class UfwFirewall implements ExemptsApiCallers, Firewall
      * Run ufw, copying the rule files aside first when guarded. Some refusals exit 0: iptables refusing
      * a stored rule prints its error and then "Rule added", as ufw's "Invalid syntax" style refusals do.
      *
-     * @param  list<string>  $args
+     * @param  list<string>  $request
+     * @param  string  $what  what ufw was asked, for an error it gives no words of its own
      */
-    private function ufw(array $args, bool $rule = false, bool $guarded = true): string
+    private function ufw(array $request, string $what, bool $rule = false, bool $guarded = true): string
     {
         if ($guarded) {
             $this->snapshot ??= $this->snapshot();
         }
-        $process = $this->system->runProcessOnHost(Privileged::firewall()->ufw($args));
+        $process = $this->system->runProcessOnHost($request);
         $out = trim($process->getOutput()."\n".$process->getErrorOutput());
         preg_match_all('/^ip6?tables.*$/mi', $out, $refusals);
         if ($process->isSuccessful() && $refusals[0] === [] && preg_match('/^(ERROR|Invalid|Bad)/mi', $out) !== 1) {
             return $out;
         }
 
-        $this->fail($process, $args, $out, $refusals[0], $rule, $guarded);
+        $this->fail($process, $what, $out, $refusals[0], $rule, $guarded);
     }
 
     /**
      * ufw refusing the rule itself (a bad port, mixed IP versions) is the request's fault (422) and wrote nothing. Failing
      * on the host (502) first rolls back what ufw may have written: what is live may differ from the files, or be nothing.
      *
-     * @param  list<string>  $args
      * @param  list<string>  $refusals  iptables lines in the output
      */
-    private function fail(Process $process, array $args, string $out, array $refusals, bool $rule, bool $guarded): never
+    private function fail(Process $process, string $what, string $out, array $refusals, bool $rule, bool $guarded): never
     {
-        $message = self::errorText($process) ?: 'ufw '.implode(' ', $args).' failed';
+        $message = self::errorText($process) ?: 'ufw '.$what.' failed';
         if ($rule && preg_match(self::HOST_FAULT, $out) !== 1) {
             throw new FirewallException($message);
         }

@@ -117,24 +117,6 @@ RULES;
         $this->assertSame('2001:db8::/32', $rules[count($rules) - 1]->source);
     }
 
-    public function test_the_spec_is_what_follows_ufw(): void
-    {
-        $rule = FirewallRule::fromArray(['action' => 'deny', 'protocol' => 'tcp', 'port' => '2011', 'source' => TestNetwork::net('PUBLIC'), 'comment' => "it's me"]);
-
-        $this->assertSame(
-            ['deny', 'in', 'proto', 'tcp', 'from', TestNetwork::net('PUBLIC'), 'to', 'any', 'port', '2011', 'comment', "it's me"],
-            UfwRules::spec($rule)
-        );
-        $this->assertSame(
-            ['deny', 'in', 'proto', 'tcp', 'from', TestNetwork::net('PUBLIC'), 'to', 'any', 'port', '2011'],
-            UfwRules::spec($rule, withComment: false)
-        );
-        $this->assertSame(
-            ['allow', 'out', 'from', 'any', 'to', TestNetwork::public3(4)],
-            UfwRules::spec(FirewallRule::fromArray(['action' => 'allow', 'direction' => 'out', 'destination' => TestNetwork::public3(4)]))
-        );
-    }
-
     public function test_an_inbound_and_outbound_pair_is_one_rule_both_ways(): void
     {
         $c = 'comment=' . bin2hex('spam');
@@ -191,13 +173,13 @@ RULES;
         $rule = FirewallRule::fromArray(['action' => 'deny', 'direction' => 'both', 'protocol' => 'tcp', 'port' => '25', 'source' => TestNetwork::public(7), 'comment' => 'spam']);
 
         $this->assertSame([
-            ['deny', 'in', 'proto', 'tcp', 'from', TestNetwork::public(7), 'to', 'any', 'port', '25', 'comment', 'spam'],
-            ['deny', 'out', 'proto', 'tcp', 'from', 'any', 'to', TestNetwork::public(7), 'port', '25', 'comment', 'spam'],
-            ['route', 'deny', 'proto', 'tcp', 'from', TestNetwork::public(7), 'to', 'any', 'port', '25', 'comment', 'spam'],
-        ], UfwRules::specs($rule));
+            ['host', 'deny', 'in', 'tcp', '25', TestNetwork::public(7), null, 'spam'],
+            ['host', 'deny', 'out', 'tcp', '25', null, TestNetwork::public(7), 'spam'],
+            ['published', 'deny', 'in', 'tcp', '25', TestNetwork::public(7), null, 'spam'],
+        ], self::fields(UfwRules::halves($rule)));
         $allow = FirewallRule::fromArray(['action' => 'allow', 'direction' => 'both', 'protocol' => 'tcp', 'port' => '25', 'source' => TestNetwork::public(7)]);
-        $this->assertCount(2, UfwRules::specs($allow));
-        $this->assertSame([UfwRules::spec($allow->with(['direction' => 'in']))], UfwRules::specs($allow->with(['direction' => 'in'])));
+        $this->assertCount(2, UfwRules::halves($allow));
+        $this->assertEquals([$allow->with(['direction' => 'in'])], UfwRules::halves($allow->with(['direction' => 'in'])));
     }
 
     public function test_a_parsed_rule_keeps_the_id_it_was_added_under(): void
@@ -251,12 +233,11 @@ RULES;
         $this->assertSame(UfwRules::parseTuple('### tuple ### deny tcp 22 ' . TestNetwork::ANY_CIDR . ' any ' . TestNetwork::public(7) . " in {$c}")?->id(), $rules[0]->id(), 'the host half keeps its id');
     }
 
-    public function test_a_route_rule_is_written_with_route_first(): void
+    public function test_a_route_rule_is_written_as_itself(): void
     {
         $rule = FirewallRule::fromArray(['action' => 'allow', 'protocol' => 'tcp', 'port' => '8080', 'source' => TestNetwork::public(7), 'scope' => 'published', 'comment' => 'app']);
 
-        $this->assertSame(['route', 'allow', 'proto', 'tcp', 'from', TestNetwork::public(7), 'to', 'any', 'port', '8080', 'comment', 'app'], UfwRules::spec($rule));
-        $this->assertSame([['route', 'allow', 'proto', 'tcp', 'from', TestNetwork::public(7), 'to', 'any', 'port', '8080']], UfwRules::specs($rule, withComment: false));
+        $this->assertSame([['published', 'allow', 'in', 'tcp', '8080', TestNetwork::public(7), null, 'app']], self::fields(UfwRules::halves($rule)));
     }
 
     public function test_a_rule_that_would_be_listed_as_one_with_another_is_found(): void
@@ -294,5 +275,14 @@ RULES;
         }
         $this->assertSame($deny->id(), UfwRules::clash(FirewallRule::fromArray(['action' => 'allow', 'protocol' => 'tcp', 'port' => '443,80', 'source' => TestNetwork::public3(1)]), $rules)?->id());
         $this->assertNull(UfwRules::clash(FirewallRule::fromArray(['action' => 'allow', 'protocol' => 'tcp', 'port' => '443,8080', 'source' => TestNetwork::public3(1)]), $rules));
+    }
+
+    /**
+     * @param  list<FirewallRule>  $rules
+     * @return list<list<?string>>
+     */
+    private static function fields(array $rules): array
+    {
+        return array_map(static fn (FirewallRule $r): array => [$r->scope, $r->action, $r->direction, $r->protocol, $r->port, $r->source, $r->destination, $r->comment], $rules);
     }
 }

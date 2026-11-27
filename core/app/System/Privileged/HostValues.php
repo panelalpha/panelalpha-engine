@@ -17,9 +17,9 @@ final class HostValues
 
     private const DEVICE = '~\A/dev/[A-Za-z0-9][A-Za-z0-9_.:/-]*\z~';
 
-    private const UFW_COMMANDS = [['--force', 'enable'], ['reload'], ['disable']];
-
     private const UFW_ACTIONS = ['allow', 'deny', 'reject', 'limit'];
+
+    private const RULE_DIRECTIONS = ['in', 'out'];
 
     private const TRUSTED_LINE = '/\A(\S+)(?: # [^\r\n\x00]*)?\z/';
 
@@ -125,20 +125,39 @@ final class HostValues
     }
 
     /**
-     * `--force enable`, `reload`, `disable`, or one rule
-     * `[route] [prepend|delete] ACTION [in|out] [proto P] from A to B [port P] [comment C]`.
+     * A ufw rule's values in the broker's order: scope (`host` or `published`), direction (`in` or `out` on the host,
+     * null on published ports), protocol, source and destination (null for any), ports; '' for a value not given.
      *
-     * @param  array<int, string>  $words
      * @return list<string>
      */
-    public static function ufwWords(array $words): array
+    public static function ufwRule(string $scope, ?string $direction, ?string $protocol, ?string $source, ?string $destination, ?string $port): array
     {
-        $words = array_values($words);
-        if (in_array($words, self::UFW_COMMANDS, true) || self::isUfwRule($words)) {
-            return $words;
+        return [
+            ...self::rulePlace($scope, $direction),
+            $protocol === null ? '' : self::matching(self::PROTOCOL, 'protocol', $protocol),
+            $source === null ? 'any' : self::addressOrNetwork($source),
+            $destination === null ? 'any' : self::addressOrNetwork($destination),
+            $port === null ? '' : self::matching(self::PORTS, 'ports', $port),
+        ];
+    }
+
+    public static function ufwAction(string $action): string
+    {
+        if (! in_array($action, self::UFW_ACTIONS, true)) {
+            throw InvalidArgument::of('firewall rule action', $action);
         }
 
-        throw InvalidArgument::of('ufw command', implode(' ', $words));
+        return $action;
+    }
+
+    /** One line without a ', '' for none. */
+    public static function ufwComment(?string $comment): string
+    {
+        if ($comment !== null && preg_match(self::COMMENT_REFUSED, $comment) === 1) {
+            throw InvalidArgument::of('rule comment', $comment);
+        }
+
+        return $comment ?? '';
     }
 
     /** One `address # comment` line per entry, as UfwFirewall writes it. */
@@ -158,53 +177,19 @@ final class HostValues
         return $list;
     }
 
-    /** @param  list<string>  $words */
-    private static function isUfwRule(array $words): bool
+    /** @return list<string> */
+    private static function rulePlace(string $scope, ?string $direction): array
     {
-        $at = 0;
-        $at += ($words[$at] ?? null) === 'route' ? 1 : 0;
-        $at += in_array($words[$at] ?? null, ['prepend', 'delete'], true) ? 1 : 0;
-        if (! in_array($words[$at++] ?? null, self::UFW_ACTIONS, true)) {
-            return false;
-        }
-        $at += in_array($words[$at] ?? null, ['in', 'out'], true) ? 1 : 0;
-        $checks = [
-            'proto' => fn (string $v): bool => preg_match(self::PROTOCOL, $v) === 1,
-            'from' => self::isRuleAddress(...),
-            'to' => self::isRuleAddress(...),
-            'port' => fn (string $v): bool => preg_match(self::PORTS, $v) === 1,
-            'comment' => fn (string $v): bool => preg_match(self::COMMENT_REFUSED, $v) !== 1,
-        ];
-        foreach ($checks as $keyword => $check) {
-            $required = $keyword === 'from' || $keyword === 'to';
-            if (($words[$at] ?? null) !== $keyword) {
-                if ($required) {
-                    return false;
-                }
-
-                continue;
-            }
-            if (! isset($words[$at + 1]) || ! $check($words[$at + 1])) {
-                return false;
-            }
-            $at += 2;
+        $placed = match ($scope) {
+            'host' => in_array($direction, self::RULE_DIRECTIONS, true),
+            'published' => $direction === null,
+            default => throw InvalidArgument::of('firewall rule scope', $scope),
+        };
+        if (! $placed) {
+            throw InvalidArgument::of('firewall rule direction', (string) $direction);
         }
 
-        return $at === count($words);
-    }
-
-    private static function isRuleAddress(string $value): bool
-    {
-        if ($value === 'any') {
-            return true;
-        }
-        try {
-            self::addressOrNetwork($value);
-
-            return true;
-        } catch (InvalidArgument) {
-            return false;
-        }
+        return [$scope, $direction ?? ''];
     }
 
     private static function matching(string $pattern, string $kind, string $value): string

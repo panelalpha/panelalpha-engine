@@ -83,15 +83,18 @@ final class SystemBrokerCases
 
         yield 'firewall.version' => [fn () => $f()->version(), true];
         yield 'firewall.status' => [fn () => $f()->status(), true];
-        yield 'firewall.ufw, enable' => [fn () => $f()->ufw(['--force', 'enable']), true];
-        yield 'firewall.ufw, reload' => [fn () => $f()->ufw(['reload']), true];
-        yield 'firewall.ufw, disable' => [fn () => $f()->ufw(['disable']), true];
-        yield 'firewall.ufw, a rule' => [
-            fn () => $f()->ufw(['allow', 'in', 'proto', 'tcp', 'from', 'any', 'to', 'any', 'port', '8080,8443:8450', 'comment', 'panelalpha: web "x"']),
+        yield 'firewall.enable' => [fn () => $f()->enable(), true];
+        yield 'firewall.reload' => [fn () => $f()->reload(), true];
+        yield 'firewall.disable' => [fn () => $f()->disable(), true];
+        yield 'firewall.allowRule' => [fn () => $f()->allowRule('host', 'in', 'tcp', null, null, '8080,8443:8450', 'panelalpha: web "x"'), true];
+        yield 'firewall.allowRule, published' => [
+            fn () => $f()->allowRule('published', null, 'tcp', TestNetwork::net('PUBLIC_2'), TestNetwork::container(5), '8080:8090', 'app'),
             true,
         ];
-        yield 'firewall.ufw, a ban first' => [fn () => $f()->ufw(['route', 'prepend', 'deny', 'from', TestNetwork::net('PUBLIC'), 'to', 'any']), true];
-        yield 'firewall.ufw, a delete' => [fn () => $f()->ufw(['delete', 'allow', 'out', 'from', 'any', 'to', '2001:db8::1']), true];
+        yield 'firewall.denyRule' => [fn () => $f()->denyRule('host', 'out', 'udp', null, '2001:db8::9', '53', 'by Fail2Ban after 5 attempts against sshd'), true];
+        yield 'firewall.denyRule, published' => [fn () => $f()->denyRule('published', null, null, TestNetwork::net('PUBLIC'), null, null, null), true];
+        yield 'firewall.deleteRule' => [fn () => $f()->deleteRule('allow', 'host', 'out', null, null, '2001:db8::1', null), true];
+        yield 'firewall.deleteRule, published' => [fn () => $f()->deleteRule('deny', 'published', null, 'udp', '2001:db8::9', null, '53'), true];
         yield 'firewall.refusedRules' => [fn () => $f()->refusedRules(), true];
         yield 'firewall.applyTrustedLists' => [fn () => $f()->applyTrustedLists(), true];
         yield 'firewall.rules' => [fn () => $f()->rules(), true];

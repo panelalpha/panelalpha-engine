@@ -201,18 +201,12 @@ final class UfwRules
     }
 
     /**
-     * The words after `ufw` (or `ufw delete`) for each ufw rule this one is: one, two for a rule in both
+     * The ufw rules this one is written as, each in one direction and one scope: one, two for a rule in both
      * directions, and the route rule of a deny in both scopes.
      *
-     * @return list<list<string>>
+     * @return list<FirewallRule>
      */
-    public static function specs(FirewallRule $rule, bool $withComment = true): array
-    {
-        return array_map(static fn (FirewallRule $r): array => self::spec($r, $withComment), self::halves($rule));
-    }
-
-    /** @return list<FirewallRule> the ufw rules this one is written as, each in one direction and one scope */
-    private static function halves(FirewallRule $rule): array
+    public static function halves(FirewallRule $rule): array
     {
         $host = $rule->scope === FirewallRule::BOTH ? FirewallRule::HOST : $rule->scope;
         $half = static fn (string $direction, ?string $source, ?string $destination, string $scope): FirewallRule => new FirewallRule($rule->action, $direction, $rule->protocol, $rule->port, $source, $destination, $rule->comment, scope: $scope);
@@ -332,28 +326,5 @@ final class UfwRules
             ...($h->scope === FirewallRule::PUBLISHED ? ['route'] : []),
             $h->protocol ?? 'any', $h->port ?? 'any', $address($h->destination), 'any', $address($h->source), $h->direction,
         ]), self::halves($rule));
-    }
-
-    /**
-     * The words after `ufw` (or `ufw delete`) that name one ufw rule; a rule
-     * for published ports starts with `route`, and the verb goes after it.
-     *
-     * @return list<string>
-     */
-    public static function spec(FirewallRule $rule, bool $withComment = true): array
-    {
-        $spec = $rule->scope === FirewallRule::PUBLISHED ? ['route', $rule->action] : [$rule->action, $rule->direction];
-        if ($rule->protocol !== null) {
-            array_push($spec, 'proto', $rule->protocol);
-        }
-        array_push($spec, 'from', $rule->source ?? 'any', 'to', $rule->destination ?? 'any');
-        if ($rule->port !== null) {
-            array_push($spec, 'port', $rule->port);
-        }
-        if ($withComment && $rule->comment !== null) {
-            array_push($spec, 'comment', $rule->comment);
-        }
-
-        return $spec;
     }
 }

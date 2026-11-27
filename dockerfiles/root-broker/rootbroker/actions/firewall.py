@@ -1,7 +1,8 @@
 """The `firewall` area: one action per App\\System\\Privileged\\RootFirewall method, in the host's namespaces only.
 
-ufw takes only its own words and every file is a fixed one. The scripts are in rootbroker.actions.hostscripts, and the
-engine's firewall.sh runs only while root alone can change it and the provider scripts it runs.
+ufw's argv is built here from a rule's checked values and every file is a fixed one. The scripts are in
+rootbroker.actions.hostscripts, and the engine's firewall.sh runs only while root alone can change it and the provider
+scripts it runs.
 """
 
 import contextlib
@@ -12,7 +13,7 @@ from . import hostapi, hostscripts
 from .builders import script
 from .host import engine_script
 from .hosted import fixed, host
-from .sequence import nothing, reads
+from .sequence import nothing, reads, step
 
 RULES = '/etc/ufw/user.rules'
 RULES6 = '/etc/ufw/user6.rules'
@@ -26,10 +27,30 @@ FAIL2BAN_LOG = '/var/log/fail2ban.log'
 UFW_LOG = '/var/log/ufw.log'
 SNAPSHOTTED = (SNAPSHOT, RULES, RULES6, CONF)
 DOCKER_SUBNETS = 'PA_DOCKER_SUBNETS'
+HOST_SCOPE = 'host'
 
 
 trusted_list_path = values.one_of(TRUSTED_LISTS, 'trusted list')
 lock_file = values.one_of(LOCKS, 'firewall lock')
+no_direction = values.one_of(('',), 'published rule direction')
+
+
+def rule_place(given):
+    """A rule's scope and its direction: `in` or `out` on the host, none on published ports, as ufw's route rules."""
+    scope = given.one(hostvalues.rule_scope)
+    return scope, given.one(hostvalues.rule_direction if scope == HOST_SCOPE else no_direction)
+
+
+rule_match = reads(step(rule_place), hostvalues.rule_protocol, hostvalues.rule_address, hostvalues.rule_address,
+                   hostvalues.rule_ports)
+
+
+def ufw_rule(verb, action, place, protocol, source, destination, port, comment=''):
+    """`ufw [VERB] ACTION DIRECTION ...` for a host rule, `ufw route [VERB] ACTION ...` for a published one."""
+    scope, direction = place
+    head = [*verb, action, direction] if scope == HOST_SCOPE else ['route', *verb, action]
+    return ['ufw', *head, *(['proto', protocol] if protocol else []), 'from', source, 'to', destination,
+            *(['port', port] if port else []), *(['comment', comment] if comment else [])]
 
 
 def firewall_script(policy):
@@ -69,7 +90,17 @@ def apply_trusted_lists(daemon, output, path):
 ACTIONS = {
     'version': fixed('ufw', 'version'),
     'status': fixed('ufw', 'status', 'verbose'),
-    'ufw': host(lambda given: (hostvalues.ufw_words(given.rest(values.word)),), lambda context, words: ['ufw', *words]),
+    'allowRule': host(reads(rule_match, hostvalues.rule_comment), lambda context, *rule: ufw_rule((), 'allow', *rule)),
+    'denyRule': host(
+        reads(rule_match, hostvalues.rule_comment), lambda context, *rule: ufw_rule(('prepend',), 'deny', *rule),
+    ),
+    'deleteRule': host(
+        reads(hostvalues.rule_action, rule_match),
+        lambda context, action, *rule: ufw_rule(('delete',), action, *rule),
+    ),
+    'enable': fixed('ufw', '--force', 'enable'),
+    'reload': fixed('ufw', 'reload'),
+    'disable': fixed('ufw', 'disable'),
     'refusedRules': run_firewall_script('--refused'),
     'applyTrustedLists': hostapi.asking(nothing, apply_trusted_lists, prepare=checked_firewall_script, host_only=True),
     'rules': fixed('cat', RULES),

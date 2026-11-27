@@ -1,4 +1,4 @@
-"""Values of host commands: addresses, interfaces, ufw rule words, a fail2ban list.
+"""Values of host commands: addresses, interfaces, a ufw rule's values, a fail2ban list.
 
 The same rules as App\\System\\Privileged\\HostValues, checked again.
 """
@@ -6,7 +6,7 @@ The same rules as App\\System\\Privileged\\HostValues, checked again.
 import ipaddress
 import re
 
-from .values import matching, one_of, refuse
+from .values import matching, one_of, optional, refuse
 
 INTERFACE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:@-]{0,31}')
 PORTS = re.compile(r'[0-9]+(?::[0-9]+)?(?:,[0-9]+(?::[0-9]+)?)*')
@@ -16,8 +16,9 @@ URL = re.compile(r'https?://[^\s\x00-\x1f\x7f]+', re.IGNORECASE | re.ASCII)
 DEVICE = re.compile(r'/dev/[A-Za-z0-9][A-Za-z0-9_.:/-]*')
 MASK = re.compile(r'[0-9]{1,3}')
 TRUSTED_LINE = re.compile(r'(\S+)(?: # [^\r\n\x00]*)?', re.ASCII)
-UFW_COMMANDS = (['--force', 'enable'], ['reload'], ['disable'])
 UFW_ACTIONS = ('allow', 'deny', 'reject', 'limit')
+RULE_SCOPES = ('host', 'published')
+RULE_DIRECTIONS = ('in', 'out')
 
 
 family = one_of(('4', '6'), 'IP family')
@@ -67,55 +68,23 @@ def device(value):
     return value
 
 
+rule_scope = one_of(RULE_SCOPES, 'firewall rule scope')
+rule_direction = one_of(RULE_DIRECTIONS, 'firewall rule direction')
+rule_action = one_of(UFW_ACTIONS, 'firewall rule action')
+rule_protocol = optional(matching(PROTOCOL, 'protocol'))
+rule_ports = optional(matching(PORTS, 'ports'))
+
+
 def rule_address(value):
-    if value == 'any':
-        return True
-    try:
-        address_or_network(value)
-        return True
-    except Exception:
-        return False
+    """`any`, an address or a network."""
+    return value if value == 'any' else address_or_network(value)
 
 
-RULE_PARTS = (
-    ('proto', lambda v: PROTOCOL.fullmatch(v) is not None, False),
-    ('from', rule_address, True),
-    ('to', rule_address, True),
-    ('port', lambda v: PORTS.fullmatch(v) is not None, False),
-    ('comment', lambda v: COMMENT_REFUSED.search(v) is None, False),
-)
-
-
-def word_at(words, at):
-    return words[at] if at < len(words) else None
-
-
-def is_ufw_rule(words):
-    at = 0
-    at += 1 if word_at(words, at) == 'route' else 0
-    at += 1 if word_at(words, at) in ('prepend', 'delete') else 0
-    if word_at(words, at) not in UFW_ACTIONS:
-        return False
-    at += 1
-    at += 1 if word_at(words, at) in ('in', 'out') else 0
-    for keyword, check, required in RULE_PARTS:
-        if word_at(words, at) != keyword:
-            if required:
-                return False
-            continue
-        if word_at(words, at + 1) is None or not check(words[at + 1]):
-            return False
-        at += 2
-    return at == len(words)
-
-
-def ufw_words(words):
-    """ufw's own words: `--force enable`, `reload`, `disable`, or one rule
-    `[route] [prepend|delete] ACTION [in|out] [proto P] from A to B [port P] [comment C]`."""
-    words = list(words)
-    if words in UFW_COMMANDS or is_ufw_rule(words):
-        return words
-    refuse('ufw command', ' '.join(words))
+def rule_comment(value):
+    """One line without a ', or '' for none."""
+    if COMMENT_REFUSED.search(value):
+        refuse('rule comment', value)
+    return value
 
 
 def trusted_list(value):

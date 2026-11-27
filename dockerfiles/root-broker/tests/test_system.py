@@ -98,7 +98,8 @@ class _Given:
 
     def one(self, check):
         for value in ('4', 'alice', '/home/alice', 'eth0', '203.0.113.0/24', '203.0.113.1', 'https://x.example',
-                      '/dev/sda', 'tcp', '/var/tmp', 'debian', 'nginx', firewall.TRUSTED_LISTS[0], firewall.LOCKS[0]):
+                      '/dev/sda', 'tcp', '/var/tmp', 'debian', 'nginx', firewall.TRUSTED_LISTS[0], firewall.LOCKS[0],
+                      'host', 'in', 'allow'):
             try:
                 return check(value)
             except Refused:
@@ -188,16 +189,35 @@ class RefusalsTest(support.Tree):
         self.refused('network.publicAddressLookup', '10.0.0.5', 'https://a.example/ -o /etc/x', '10')
         self.refused('network.publicAddressLookup', '::1', 'https://a.example', '10')
 
-    def test_ufw_takes_only_the_engines_own_words(self):
-        for words in (['--force', 'reset'], ['--dry-run', 'enable'], ['status'], [],
-                      ['allow', 'from', 'any', 'to', 'any', 'port', '22;id'],
-                      ['allow', 'from', 'evil.example', 'to', 'any'],
-                      ['allow', 'from', 'any', 'to', 'any', 'comment', "a'b"],
-                      ['allow', 'from', 'any', 'to', 'any', 'extra'],
-                      ['allow', 'in', 'on', 'eth0', 'from', 'any', 'to', 'any'],
-                      ['insert', '1', 'allow', 'from', 'any', 'to', 'any']):
-            with self.subTest(words=words):
-                self.refused('firewall.ufw', *words)
+    def test_a_ufw_rule_takes_only_its_own_values(self):
+        rule = ['host', 'in', 'tcp', 'any', 'any', '22', 'office']
+        for given in (
+            ['both', *rule[1:]], ['--force', *rule[1:]],
+            ['host', '', *rule[2:]], ['host', '--dry-run', *rule[2:]], ['host', 'on', *rule[2:]],
+            ['published', 'in', *rule[2:]], ['published', '--force', *rule[2:]],
+            [*rule[:2], '-x', *rule[3:]], [*rule[:2], 'tcp udp', *rule[3:]],
+            [*rule[:3], 'evil.example', *rule[4:]], [*rule[:3], '--force', *rule[4:]],
+            [*rule[:3], '10.0.0.0/33', *rule[4:]], [*rule[:3], 'fe80::1%eth0', *rule[4:]], [*rule[:4], '-1', *rule[5:]],
+            [*rule[:5], '22;id', rule[6]], [*rule[:5], '--help', rule[6]], [*rule[:5], '22\n80', rule[6]],
+            [*rule[:6], "a'b"], [*rule[:6], 'a\nreset'], [*rule[:6], 'a\rb'], [*rule[:6], 'a\x00b'],
+            rule[:6], [*rule, 'extra'], [],
+        ):
+            for action in ('firewall.allowRule', 'firewall.denyRule'):
+                with self.subTest(action=action, given=given):
+                    self.refused(action, *given)
+
+    def test_a_deleted_rule_names_a_ufw_action_and_no_comment(self):
+        rule = ['host', 'in', 'tcp', 'any', 'any', '22']
+        for given in (['insert', *rule], ['--force', *rule], ['', *rule], ['allow', *rule, 'office'],
+                      ['allow', 'host', 'in', 'tcp', '../any', 'any', '22'], ['allow', 'published', 'out', *rule[2:]]):
+            with self.subTest(given=given):
+                self.refused('firewall.deleteRule', *given)
+
+    def test_enable_reload_and_disable_take_no_value(self):
+        for action in ('firewall.enable', 'firewall.reload', 'firewall.disable'):
+            for given in (['--force'], ['reset'], ['']):
+                with self.subTest(action=action, given=given):
+                    self.refused(action, *given)
 
     def test_a_firewall_file_is_one_of_the_gateways_and_a_trusted_list_holds_addresses(self):
         self.refused('firewall.readTrustedList', '/etc/shadow')

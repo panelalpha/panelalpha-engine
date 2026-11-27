@@ -12,7 +12,6 @@ use App\System\Firewall\FirewallRule;
 use App\System\Firewall\FirewallStatus;
 use App\System\Firewall\TrustedAddress;
 use App\System\Firewall\Ufw\UfwFirewall;
-use App\System\Firewall\Ufw\UfwRules;
 use App\System\ProcessRunner;
 use App\System\Services\Webserver\NginxProxy;
 use App\System\Services\Webserver\ProxyRulePorts;
@@ -36,7 +35,7 @@ class ProxyRulePortsTest extends TestCase
 
         $this->assertCount(1, $firewall->rules);
         $allow = array_values($firewall->rules)[0];
-        $this->assertSame(['allow', 'in', 'proto', 'tcp', 'from', 'any', 'to', 'any', 'port', '25212', 'comment', 'panelalpha: proxy rule 7'], UfwRules::spec($allow));
+        $this->assertSame(['host', 'allow', 'in', 'tcp', '25212', null, null, 'panelalpha: proxy rule 7'], [$allow->scope, $allow->action, $allow->direction, $allow->protocol, $allow->port, $allow->source, $allow->destination, $allow->comment]);
         $this->assertTrue($allow->managed());
     }
 
