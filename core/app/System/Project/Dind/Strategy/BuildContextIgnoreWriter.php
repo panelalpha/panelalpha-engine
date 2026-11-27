@@ -5,6 +5,7 @@ namespace App\System\Project\Dind\Strategy;
 use App\Lib\Deploy\Platform\Dockerfile\BuildContextIgnore;
 use App\Lib\Deploy\Platform\Dockerfile\DockerIgnore;
 use App\Lib\Deploy\Platform\Dockerfile\GitHistoryUse;
+use App\Lib\Deploy\Platform\ManifestException;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\System\Privileged;
 use App\System\Project\Dind as DindProject;
@@ -40,7 +41,7 @@ class BuildContextIgnoreWriter
         foreach (GitHistoryUse::manifestFiles() as $file) {
             $manifests[$file] = $tree->readIn($projectDir, $file);
         }
-        $reason = GitHistoryUse::reason(
+        $reason = $this->fullHistoryAsked() ? 'the app config asks for the full git history' : GitHistoryUse::reason(
             $generated ? null : $tree->readIn($projectDir, $dockerfile),
             $projectIgnore,
             $manifests,
@@ -87,6 +88,19 @@ class BuildContextIgnoreWriter
 
         return BuildContextIgnore::isEngineWritten($this->dind->projectTree()->readIn($root, $entry))
             && ! $this->dind->system()->filesystem()->fileExists($root.'/'.$dockerfile);
+    }
+
+    /**
+     * `git: {history: full}` is fetched for the build to read it, which it cannot when `.git` stays out of the
+     * context: saasyland's changelog runs `git log` from a Vite plugin no file scan reaches.
+     */
+    private function fullHistoryAsked(): bool
+    {
+        try {
+            return $this->dind->appConfig($this->dind->userModel()->getGitRepo())?->fullGitHistory() ?? false;
+        } catch (ManifestException) {
+            return false;
+        }
     }
 
     /**

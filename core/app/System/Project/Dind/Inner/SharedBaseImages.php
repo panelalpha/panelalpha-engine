@@ -344,8 +344,8 @@ class SharedBaseImages
     }
 
     /**
-     * $image with the node-gyp toolchain the bun build image lacks ({@see NodeBuildToolsImage}), built on demand
-     * on the host only; null means compile in $image itself.
+     * $image with the apt packages the bun build image lacks, the node-gyp toolchain or a program a build reached
+     * for ({@see NodeBuildToolsImage}), built on demand on the host only; null means compile in $image itself.
      *
      * @param  list<string>  $packages
      */
@@ -357,8 +357,8 @@ class SharedBaseImages
             return null;
         }
         $host = $this->inner->host();
-        $host->logInfo('This build compiles a dependency, and '.$image.' carries no toolchain for it; '
-            .'building '.$tag.' with '.implode(', ', $packages));
+        $host->logInfo('This build needs '.implode(', ', $packages).', which '.$image.' does not carry; '
+            .'building '.$tag);
         if ($this->hostHasImage($tag)) {
             return $tag;
         }

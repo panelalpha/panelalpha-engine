@@ -5,6 +5,7 @@ namespace App\Lib\Deploy\Platform\Runtime;
 /**
  * A host Node compile that died because the slim image lacks a program the full `node:<major>-bookworm` image
  * carries: a script or a dependency's postinstall ran git, curl, python3 or make, which no file names in advance.
+ * The bun image has no full variant, so there the program is installed on top ({@see aptPackage()}).
  */
 final class MissingBuildTool
 {
@@ -30,6 +31,7 @@ final class MissingBuildTool
             "~(?:^|[\\s/])(?:[\\w.-]*\\.sh|sh|bash|dash)(?::\\s*(?:\\d+:|line \\d+:))?\\s*({$tools}):\\s*(?:command\\s+)?not found~m",
             "~\\bspawn(?:Sync)? ({$tools}) ENOENT\\b~",
             "~Couldn't find the binary ({$tools})\\b~",
+            "~Executable not found in \\\$PATH:\\s*[\"']({$tools})[\"']~",
         ];
         foreach ($patterns as $pattern) {
             if (preg_match($pattern, $failure, $match) === 1) {
@@ -44,5 +46,14 @@ final class MissingBuildTool
         }
 
         return null;
+    }
+
+    /** The Debian package that installs $tool, as named by {@see in()}. */
+    public static function aptPackage(string $tool): string
+    {
+        return match ($tool) {
+            'xz' => 'xz-utils',
+            default => $tool,
+        };
     }
 }

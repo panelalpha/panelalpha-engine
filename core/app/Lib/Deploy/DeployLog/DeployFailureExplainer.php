@@ -2037,13 +2037,24 @@ class DeployFailureExplainer
 
     /**
      * npm's `syscall spawn git` reads as a dependency problem; the host compile picks its image from what the project declares
-     * (NodeRuntime::needsGitBinary()), so when that misses, this is the only place to say what happened.
+     * (NodeRuntime::needsGitBinary()) and retries a missing program in an image that has it, so when both miss, this is the
+     * only place to say what happened.
      *
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function gitBinaryRules(): array
     {
         return [
+            // Before the binary: an image build has git installed and no `.git`, and its output may carry a host
+            // compile's missing-binary line from a recipe tried earlier. A git command a build only prints is not it.
+            'git-repository-missing' => [
+                '/Command failed: git [^\n]*\n(?:[^\n]*\n)?[^\n]*fatal: not a git repository/i',
+                static fn (): string => 'The build runs git on the repository (here to read its history), and it ran '
+                        .'without one: a deploy clones only the newest commit and leaves .git out of an image build. '
+                        .'If the build needs the history, set `git: {history: full}` in .panelalpha/panelalpha.yaml: '
+                        .'the engine then fetches it and keeps .git in the build.',
+            ],
+
             'git-binary-missing' => [
                 '/(Executable not found in \$PATH:\s*["\']git["\']|syscall spawn git'
                     .'|git dep preparation failed|git: (command )?not found)/i',

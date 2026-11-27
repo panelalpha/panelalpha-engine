@@ -1561,6 +1561,43 @@ OUT;
         );
     }
 
+    /**
+     * saasyland's image build: git is installed, .git is not in the context, and the tanstack-start
+     * output is reported together with an earlier host compile's missing-binary line.
+     */
+    public function test_a_build_that_reads_history_without_a_repository_is_explained(): void
+    {
+        $output = "#11 31.85 fatal: not a git repository (or any of the parent directories): .git\n"
+            . "#11 44.08 Error: Command failed: git rev-parse --is-shallow-repository\n"
+            . "#11 44.08 fatal: not a git repository (or any of the parent directories): .git\n"
+            . "#11 44.08     at git (/app/src/lib/changelog.ts:50:66)\n"
+            . "Error: Executable not found in \$PATH: \"git\"\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('git-repository-missing', $match['rule']);
+        $this->assertStringContainsString('git: {history: full}', $match['message']);
+    }
+
+    /** A build that only prints git's complaint and fails for another reason is not explained by it. */
+    public function test_a_printed_not_a_repository_line_alone_is_not_the_cause(): void
+    {
+        $match = DeployFailureExplainer::match(
+            "fatal: not a git repository (or any of the parent directories): .git\n/bin/sh: 1: git: not found\n"
+        );
+
+        $this->assertSame('git-binary-missing', $match['rule']);
+    }
+
+    /** Bun's wording for a missing git, from `execFileSync('git', …)`. */
+    public function test_buns_wording_for_a_missing_git_is_explained(): void
+    {
+        $this->assertSame(
+            'git-binary-missing',
+            DeployFailureExplainer::match("Error: Executable not found in \$PATH: \"git\"\n    at spawnSync (unknown)\n")['rule']
+        );
+    }
+
     /** An ordinary mention of git is not a missing binary. */
     public function test_a_build_that_merely_runs_git_does_not_match(): void
     {

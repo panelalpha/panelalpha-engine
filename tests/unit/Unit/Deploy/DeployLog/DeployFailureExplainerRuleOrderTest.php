@@ -95,6 +95,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'npm-dependency-tree-crash',
             'dependency-conflict',
             'static-build-several-sites',
+            'git-repository-missing',
             'git-binary-missing',
             'build-command-missing',
             'install-script-tool-missing',

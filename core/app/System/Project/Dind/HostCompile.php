@@ -408,7 +408,7 @@ class HostCompile
         } catch (\Exception $e) {
             $jdkImage = $e instanceof DeployCancelledException ? null : self::retryJdkImage($decision, $e->getMessage());
             $unfrozen = $isNode ? self::unfrozenInstallAfter($e, $installCmd) : null;
-            $toolchainImage = $isNode ? self::toolchainImageAfter($e, $image) : null;
+            $toolchainImage = $isNode ? $this->toolchainImageAfter($e, $image) : null;
             if ($jdkImage !== null) {
                 $this->compileOnOtherJdk($decision, $projectDir, $jdkImage, $installCmd, $buildCmd, $recipeEnv, $appRoot);
             } elseif ($unfrozen !== null) {
@@ -485,15 +485,31 @@ class HostCompile
         $this->runContainer($projectDir, $image, $unfrozen, $build, $env, $isolateNodeModules, true, $appRoot, StaleLockfile::keptSteps($install));
     }
 
-    /** The full image of a slim $image whose compile died on a program only the full one carries. */
-    private static function toolchainImageAfter(\Exception $failure, string $image): ?string
+    /**
+     * The full image of a slim $image whose compile died on a program only the full one carries; for the bun
+     * image, which has no full variant, the bun image with that program installed (bldrs-ai/Share's version
+     * stamp runs `git rev-parse`), on top of the node-gyp toolchain when $image already carried it.
+     */
+    private function toolchainImageAfter(\Exception $failure, string $image): ?string
     {
-        $toolchain = NodeRuntime::toolchainImage($image);
-        if ($toolchain === $image || $failure instanceof DeployCancelledException) {
+        if ($failure instanceof DeployCancelledException) {
             return null;
         }
+        $tool = MissingBuildTool::in($failure->getMessage());
+        if ($tool === null) {
+            return null;
+        }
+        if (HostNodeBuild::isBunImage($image)) {
+            $packages = trim($image) === HostNodeBuild::BUN_IMAGE ? [] : HostNodeBuild::TOOLCHAIN_PACKAGES;
+            $packages[] = MissingBuildTool::aptPackage($tool);
+            $tools = $this->project->innerDocker()->bases()
+                ->ensureNodeBuildTools(HostNodeBuild::BUN_IMAGE, array_values(array_unique($packages)));
 
-        return MissingBuildTool::in($failure->getMessage()) === null ? null : $toolchain;
+            return $tools === $image ? null : $tools;
+        }
+        $toolchain = NodeRuntime::toolchainImage($image);
+
+        return $toolchain === $image ? null : $toolchain;
     }
 
     /**
@@ -510,7 +526,7 @@ class HostCompile
         bool $isolateNodeModules,
         string $appRoot = ''
     ): void {
-        $logger?->info('The build ran '.MissingBuildTool::in($failure->getMessage()).', which the slim image lacks; compiling again in '.$image);
+        $logger?->info('The build ran '.MissingBuildTool::in($failure->getMessage()).', which its image lacks; compiling again in '.$image);
         $this->runContainer($projectDir, $image, $install, $build, $env, $isolateNodeModules, true, $appRoot);
     }
 
@@ -817,7 +833,7 @@ class HostCompile
             $this->runContainer($projectDir, $image, $installCmd, $buildCmd, $recipeEnv, $cached, true, $frontend['root']);
         } catch (\Exception $e) {
             $unfrozen = self::unfrozenInstallAfter($e, $installCmd);
-            $toolchainImage = self::toolchainImageAfter($e, $image);
+            $toolchainImage = $this->toolchainImageAfter($e, $image);
             if ($unfrozen !== null) {
                 $this->compileWithoutFrozenLockfile($logger, $projectDir, $image, $installCmd, $buildCmd, $recipeEnv, $cached, $frontend['root']);
             } elseif ($toolchainImage !== null) {

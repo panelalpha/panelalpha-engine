@@ -199,7 +199,7 @@ git:
   submodules: [vendor/shared-lib]
 ```
 
-- `history: full` fetches the whole history and every tag, for a build that reads its version from them (`git describe --tags`). It costs time on every deploy, so set it only when the build needs it.
+- `history: full` fetches the whole history and every tag, for a build that reads its version from them (`git describe --tags`) or its history (a changelog built from `git log`). `.git` then stays in the build too, also for an image build that leaves it out otherwise. It costs time on every deploy, so set it only when the build needs it.
 - `submodules` lists the only submodules to fetch; `[]` fetches none. Without it, every submodule is fetched: [Git submodules](what-your-repo-needs.md#git-submodules).
 
 ## Waiting for the application
