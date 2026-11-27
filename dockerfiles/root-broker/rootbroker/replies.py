@@ -203,7 +203,7 @@ images = Listing(Record(
     RepoDigests=Nullable(Listing(TEXT, 1024)),
 ), IMAGES).check
 
-VOLUME = Record(Name=NAME, Driver=NAME, Labels=LABELS)
+VOLUME = Record(Name=NAME, Driver=NAME, Labels=LABELS, CreatedAt=NAME)
 history = Listing(Record(Id=TEXT), 1024).check
 created = Record(Id=Required(Text(64, ID))).check
 exec_state = Record(ExitCode=Nullable(INTEGER), Running=BOOLEAN).check

@@ -468,12 +468,13 @@ class RemoveTest(FakeDaemon):
 class StorageTest(FakeDaemon):
     def test_volumes(self):
         self.routes[('POST', '/volumes/create')] = (201, {'Name': 'project_db', 'Driver': 'local', 'Mountpoint': '/x'})
-        self.routes[('GET', '/volumes/project_db')] = (200, {'Name': 'project_db', 'Driver': 'local', 'Labels': None})
+        self.routes[('GET', '/volumes/project_db')] = (200, {'Name': 'project_db', 'Driver': 'local', 'Labels': None,
+                                                             'CreatedAt': '2026-11-27T10:29:36Z', 'Mountpoint': '/x'})
         self.routes[('GET', '/volumes')] = (200, {'Volumes': [{'Name': 'a', 'Driver': 'local'}], 'Warnings': None})
         self.assertEqual(self.ask('createVolume', 'project_db').stdout, b'project_db\n')
         self.assertEqual(self.body_of('POST', '/volumes/create'), {'Name': 'project_db'})
         self.assertEqual(json.loads(self.ask('volumes', 'project_db', 'gone').stdout),
-                         [{'Name': 'project_db', 'Driver': 'local', 'Labels': None}, None])
+                         [{'Name': 'project_db', 'Driver': 'local', 'Labels': None, 'CreatedAt': '2026-11-27T10:29:36Z'}, None])
         self.assertEqual(json.loads(self.ask('listVolumes').stdout), [{'Name': 'a', 'Driver': 'local'}])
 
     def test_system_prune_asks_what_the_cli_does_in_its_order(self):
