@@ -108,7 +108,7 @@ class DomainsDelete extends Command
 
         try {
             $closesPorts = HttpsPorts::hasExtra($domain);
-            $this->projectDomain($domain)->delete();
+            $this->projectDomain($domain)->deleteOnRequest();
             $domain->delete();
             if ($closesPorts) {
                 app(HttpsPortsChange::class)->listenersChanged();

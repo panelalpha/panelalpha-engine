@@ -5,9 +5,9 @@ namespace App\Lib\Ssl;
 use App\Models\User;
 
 /**
- * The certificate a main-domain rename leaves on the name it moves away from, for the panel's primary-domain switch,
- * which adds that name back as an addon moments later. Only inside that window does the name find it again; added any
- * later, the name's leftover material is discarded and it gets a certificate of its own.
+ * The certificate a main-domain rename or a domain delete leaves on the name, for the panel's primary-domain switch,
+ * which adds that name back, or renames the main domain to it, moments later. Only inside that window does the name find
+ * it again; added any later, the name's leftover material is discarded and it gets a certificate of its own.
  */
 final class KeptCertificate
 {

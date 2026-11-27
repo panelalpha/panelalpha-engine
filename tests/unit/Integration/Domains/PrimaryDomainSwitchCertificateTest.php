@@ -78,6 +78,44 @@ class PrimaryDomainSwitchCertificateTest extends TestCase
         $this->assertSame(trim($custom['key']), trim((string) file_get_contents($this->certFile(self::ROOT, 'key'))));
     }
 
+    /** The switch back deletes the addon holding the certificate, then makes it the main domain again. */
+    public function test_a_switch_to_another_domain_and_back_keeps_the_installed_certificate(): void
+    {
+        $user = $this->project();
+        $custom = $this->installCustomCertificate();
+        MainDomainRename::apply($user, 'new.example.test');
+        $user->save();
+        $this->reAddAsAddon($user, self::ROOT);
+
+        $addon = DomainModel::query()->where('domain', self::ROOT)->firstOrFail();
+        app(System::class)->project($user)->domain($addon)->deleteOnRequest();
+        $addon->delete();
+        $user->refresh();
+        MainDomainRename::apply($user, self::ROOT);
+        $user->save();
+        $this->reAddAsAddon($user, 'new.example.test');
+
+        $this->assertSame('Custom Test CA', $this->issuerOf(self::ROOT), 'the domain switched back keeps its certificate');
+        $this->assertSame(trim($custom['key']), trim((string) file_get_contents($this->certFile(self::ROOT, 'key'))));
+    }
+
+    public function test_an_addon_deleted_for_good_gets_a_certificate_of_its_own_when_added_later(): void
+    {
+        $user = $this->project();
+        MainDomainRename::apply($user, 'new.example.test');
+        $user->save();
+        $this->installCustomCertificate();
+        $this->reAddAsAddon($user, self::ROOT);
+
+        $addon = DomainModel::query()->where('domain', self::ROOT)->firstOrFail();
+        app(System::class)->project($user)->domain($addon)->deleteOnRequest();
+        $addon->delete();
+        $this->travel(KeptCertificate::SECONDS + 1)->seconds();
+        $this->reAddAsAddon($user->refresh(), self::ROOT);
+
+        $this->assertSame('PanelAlpha', $this->issuerOf(self::ROOT));
+    }
+
     public function test_a_rename_keeps_the_certificate_material_of_the_name_it_leaves(): void
     {
         $user = $this->project();

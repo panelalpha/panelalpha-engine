@@ -134,6 +134,21 @@ class Domain implements IssuableDomain
     }
 
     /**
+     * A delete the client asked for. The name keeps its certificate for a re-add moments later ({@see KeptCertificate}):
+     * the panel's primary-domain switch deletes the addon it then makes the main domain.
+     */
+    public function deleteOnRequest(): void
+    {
+        $keep = $this->hasSslCertificate();
+        $this->delete(keepCertificate: $keep);
+        if ($keep) {
+            $user = $this->userModel();
+            KeptCertificate::keep($user, $this->model->domain);
+            $user->save();
+        }
+    }
+
+    /**
      * @param  bool  $keepCertificate  The name keeps the certificate material it has, which a rename needs: the name may
      *                                 be added again and must keep the certificate installed on it.
      */

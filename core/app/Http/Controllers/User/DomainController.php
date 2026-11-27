@@ -450,7 +450,7 @@ class DomainController extends Controller
         }
 
         $closesPorts = HttpsPorts::hasExtra($domain);
-        $domain->projectDomain()->delete();
+        $domain->projectDomain()->deleteOnRequest();
         $domain->delete();
         if ($closesPorts) {
             app(HttpsPortsChange::class)->listenersChanged();
