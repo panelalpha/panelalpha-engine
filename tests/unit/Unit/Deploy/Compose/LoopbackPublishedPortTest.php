@@ -150,6 +150,16 @@ final class LoopbackPublishedPortTest extends TestCase
             ],
             'host only' => ['${BIND:-' . TestNetwork::LOOPBACK . '}:8080:80', '8080:80'],
             'the dash form' => ['${BIND-localhost}:8080:80', '8080:80'],
+            // zeroclaw publishes its gateway with the address inside the default: Compose resolves it to
+            // `${HOST_PORT:-<loopback>:42617}`, so the account bound the port on loopback and nothing reached it.
+            'address inside the default' => [
+                '${HOST_PORT:-' . TestNetwork::LOOPBACK . ':42617}:${ZEROCLAW_GATEWAY_PORT:-42617}',
+                '${HOST_PORT:-42617}:${ZEROCLAW_GATEWAY_PORT:-42617}',
+            ],
+            'address inside the dash form default' => [
+                '${HOST_PORT-' . TestNetwork::LOOPBACK . ':42617}:42617',
+                '${HOST_PORT-42617}:42617',
+            ],
         ];
     }
 
@@ -199,6 +209,18 @@ final class LoopbackPublishedPortTest extends TestCase
         ]]);
 
         $this->assertSame(['3000:3000'], $hardened['services']['app']['ports']);
+    }
+
+    /** The same default-of-an-address stays local when another service is the front door. */
+    public function testASidecarWhoseDefaultIsLoopbackKeepsItBesideAWebService(): void
+    {
+        $hardened = ComposeHarden::apply(['services' => [
+            'web' => ['image' => 'acme/web', 'ports' => ['${HTTP_PORT}:80']],
+            'sidecar' => ['image' => 'acme/sidecar', 'ports' => ['${SIDECAR_BIND:-' . TestNetwork::LOOPBACK . ':9000}:9000']],
+        ]]);
+
+        $this->assertSame(['${HTTP_PORT:-80}:80'], $hardened['services']['web']['ports']);
+        $this->assertSame(['${SIDECAR_BIND:-' . TestNetwork::LOOPBACK . ':9000}:9000'], $hardened['services']['sidecar']['ports']);
     }
 
     public function testAnUnsetHostPortVariableDefaultsToTheContainerPort(): void

@@ -323,14 +323,64 @@ final class ServiceHardener
     {
         if (is_string($port)) {
             $port = self::withDefaultedHostPort($port);
-
-            return $keepLoopback ? $port : self::withoutLoopbackHost($port);
-        }
-        if (! $keepLoopback && is_array($port) && isset($port['host_ip']) && self::isLoopbackHost(EnvVarDefault::resolve((string) $port['host_ip']))) {
-            unset($port['host_ip']);
         }
 
-        return $port;
+        return $keepLoopback ? $port : self::withoutLoopbackHost($port);
+    }
+
+    /**
+     * The host port an entry publishes on a loopback host, or null: a literal host (`127.0.0.1:8080:80`),
+     * a long-syntax `host_ip`, or a host whose default is one (`${HOST_PORT:-127.0.0.1:8080}:80`, zeroclaw).
+     * Compose resolves that default when the variable is unset, so the account binds it on loopback.
+     */
+    public static function loopbackHostPort(mixed $port): ?int
+    {
+        if (is_array($port)) {
+            $hostIp = $port['host_ip'] ?? null;
+            if (! is_string($hostIp) || ! self::isLoopbackHost(EnvVarDefault::resolve($hostIp))) {
+                return null;
+            }
+
+            return PortMapping::parse(array_diff_key($port, ['host_ip' => true]))?->hostPort;
+        }
+        if (! is_string($port)) {
+            return null;
+        }
+
+        $parts = self::splitFields(trim($port));
+        if (count($parts) === 3) {
+            return self::isLoopbackHost(EnvVarDefault::resolve(trim($parts[0]))) ? self::portField($parts[1]) : null;
+        }
+        if (count($parts) !== 2) {
+            return null;
+        }
+        [$host, $hostPort] = self::hostAndPortOf(EnvVarDefault::resolve(trim($parts[0])));
+
+        return $host !== null && self::isLoopbackHost($host) ? $hostPort : null;
+    }
+
+    /** A port field's number, or null when it names no number (a variable with no default, a range's text). */
+    private static function portField(string $field): ?int
+    {
+        $port = explode('/', trim($field))[0];
+
+        return ctype_digit($port) ? (int) $port : null;
+    }
+
+    /**
+     * A resolved host field's address and port: `127.0.0.1:8080` gives both, a bare address or a bare
+     * port gives null for the other.
+     *
+     * @return array{0: ?string, 1: ?int}
+     */
+    private static function hostAndPortOf(string $field): array
+    {
+        $pieces = explode(':', trim($field));
+        if (count($pieces) !== 2 || ! ctype_digit($pieces[1])) {
+            return [null, null];
+        }
+
+        return [$pieces[0], (int) $pieces[1]];
     }
 
     /**
@@ -401,11 +451,22 @@ final class ServiceHardener
     }
 
     /**
-     * A short-syntax entry without its loopback host, ports as written. Only a bracketed IPv6 host or
-     * the brace-aware three-field form carries a host.
+     * The same entry without its loopback host, ports as written: `127.0.0.1:8080:80` becomes `8080:80`, the long
+     * form loses `host_ip`, and `${HOST_PORT:-127.0.0.1:8080}:80` keeps its variable while only the default
+     * loses the address, so an operator who sets it still chooses.
      */
-    private static function withoutLoopbackHost(string $port): string
+    public static function withoutLoopbackHost(mixed $port): mixed
     {
+        if (is_array($port)) {
+            if (isset($port['host_ip']) && self::isLoopbackHost(EnvVarDefault::resolve((string) $port['host_ip']))) {
+                unset($port['host_ip']);
+            }
+
+            return $port;
+        }
+        if (! is_string($port)) {
+            return $port;
+        }
         $port = trim($port);
 
         if (preg_match('/^\[([^\]]*)\]:(\d.*)$/', $port, $m) === 1) {
@@ -413,11 +474,30 @@ final class ServiceHardener
         }
 
         $parts = self::splitFields($port);
-        if (count($parts) !== 3 || ! self::isLoopbackHost(EnvVarDefault::resolve($parts[0]))) {
-            return $port;
+        if (count($parts) === 3 && self::isLoopbackHost(EnvVarDefault::resolve($parts[0]))) {
+            return $parts[1].':'.$parts[2];
+        }
+        if (count($parts) === 2 && ($default = self::withoutLoopbackFromDefault($parts[0])) !== null) {
+            $parts[0] = $default;
+
+            return implode(':', $parts);
         }
 
-        return $parts[1].':'.$parts[2];
+        return $port;
+    }
+
+    /** `${HOST_PORT:-127.0.0.1:8080}` with only the loopback address dropped: `${HOST_PORT:-8080}`. */
+    private static function withoutLoopbackFromDefault(string $host): ?string
+    {
+        if (preg_match('/^\$\{([A-Za-z_][A-Za-z0-9_]*)(:?-)([^}]*)\}$/', trim($host), $m) !== 1) {
+            return null;
+        }
+        [$address, $port] = self::hostAndPortOf($m[3]);
+        if ($address === null || ! self::isLoopbackHost($address)) {
+            return null;
+        }
+
+        return '${'.$m[1].$m[2].$port.'}';
     }
 
     /**

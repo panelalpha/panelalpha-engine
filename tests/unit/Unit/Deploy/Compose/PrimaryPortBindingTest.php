@@ -3,7 +3,9 @@
 namespace Tests\Unit\Deploy\Compose;
 
 use App\Lib\Deploy\Compose\PrimaryPortBinding;
+use App\Lib\Deploy\Port\ComposePortScan;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\TestNetwork;
 
 /** The detected primary port is published on the service that only exposes it. */
 class PrimaryPortBindingTest extends TestCase
@@ -32,5 +34,53 @@ class PrimaryPortBindingTest extends TestCase
 
         $this->assertSame(8080, $bound['published']);
         $this->assertSame(['8080:8080'], $bound['compose']['services']['app']['ports']);
+    }
+
+    /**
+     * zeroclaw publishes its gateway on loopback through an env-var default. Adding `42617:42617` next to that
+     * entry asked Docker to bind one host port twice, and the deploy died with `failed to bind host port
+     * the loopback address on 42617: address already in use` on a fresh account.
+     */
+    public function test_a_loopback_publish_of_the_primary_port_loses_its_address_instead_of_being_published_twice(): void
+    {
+        $compose = ['services' => ['app' => [
+            'image' => 'acme/app',
+            'expose' => ['42617'],
+            'ports' => ['${HOST_PORT:-'.TestNetwork::LOOPBACK.':42617}:42617'],
+        ]]];
+
+        $bound = PrimaryPortBinding::apply($compose);
+
+        $this->assertSame(42617, $bound['published']);
+        $this->assertSame(['${HOST_PORT:-42617}:42617'], $bound['compose']['services']['app']['ports']);
+        $this->assertSame(42617, ComposePortScan::ofParsed($bound['compose'])['primary'] ?? null);
+    }
+
+    public function test_a_literal_loopback_publish_of_the_primary_port_is_freed_the_same_way(): void
+    {
+        $compose = ['services' => ['app' => [
+            'image' => 'acme/app',
+            'expose' => ['42617'],
+            'ports' => [TestNetwork::LOOPBACK.':42617:42617'],
+        ]]];
+
+        $bound = PrimaryPortBinding::apply($compose);
+
+        $this->assertSame(42617, $bound['published']);
+        $this->assertSame(['42617:42617'], $bound['compose']['services']['app']['ports']);
+    }
+
+    public function test_a_loopback_publish_of_another_port_stays_local_and_the_primary_is_published_apart(): void
+    {
+        $compose = ['services' => ['app' => [
+            'image' => 'acme/app',
+            'expose' => ['8080'],
+            'ports' => [TestNetwork::LOOPBACK.':9000:9000'],
+        ]]];
+
+        $bound = PrimaryPortBinding::apply($compose);
+
+        $this->assertSame(8080, $bound['published']);
+        $this->assertSame([TestNetwork::LOOPBACK.':9000:9000', '8080:8080'], $bound['compose']['services']['app']['ports']);
     }
 }
