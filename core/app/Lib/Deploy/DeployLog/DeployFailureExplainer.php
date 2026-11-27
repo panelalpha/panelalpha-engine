@@ -1563,9 +1563,10 @@ class DeployFailureExplainer
 
     /**
      * The account daemon's libnetwork socket not answering stops every RUN step (BuildKit's trailing EOF says nothing). A FROM
-     * build argument with no default is one only the repository's CI passes, refused before anything is pulled. A stage image
-     * with more than one layer cannot be mounted as a directory (see stage-mount-refused): the account's Docker mounts it with
-     * `userxattr` over its own overlay-backed store, which the kernel refuses with `invalid argument`.
+     * build argument with no default, as the base image or in `--platform=linux/${ARCH}`, is one only the repository's CI
+     * passes, refused before anything is pulled. A stage image with more than one layer cannot be mounted as a directory (see
+     * stage-mount-refused): the account's Docker mounts it with `userxattr` over its own overlay-backed store, which the kernel
+     * refuses with `invalid argument`.
      *
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
@@ -1589,11 +1590,21 @@ class DeployFailureExplainer
             ],
 
             'build-arg-unset' => [
-                '/base name \(\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\) should not be blank/',
-                static fn (array $m): string => "The project's Dockerfile starts FROM the build argument {$m[1]}, which has no default: it only "
+                '/base name \(\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\) should not be blank'
+                    .'|failed to parse platform [^\s:]*\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?[^\s:]*: "" is an invalid component/',
+                static function (array $m): string {
+                    if (($m[2] ?? '') !== '') {
+                        return "The project's Dockerfile names its platform with the build argument {$m[2]} (FROM --platform=.../\${{$m[2]}}), "
+                            ."which has no default: it only builds when the project's own tooling passes --build-arg {$m[2]}=..., "
+                            .'and nothing in the repository supplies it. It needs a default in the Dockerfile, or BuildKit\'s own '
+                            .'$TARGETARCH in its place, or a PanelAlpha recipe that sets build_args.';
+                    }
+
+                    return "The project's Dockerfile starts FROM the build argument {$m[1]}, which has no default: it only "
                         ."builds when the project's own tooling passes --build-arg {$m[1]}=..., and nothing in the "
                         .'repository supplies it. It needs a PanelAlpha recipe that sets build_args, or a default '
-                        .'in the Dockerfile.',
+                        .'in the Dockerfile.';
+                },
             ],
         ];
     }

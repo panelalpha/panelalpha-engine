@@ -2347,6 +2347,52 @@ OUT;
         $this->assertStringContainsString('build argument BASE_IMAGE', $match['message']);
     }
 
+    /** neutree: `FROM --platform=linux/${ARCH}` with `ARG ARCH` that only its Makefile fills in. */
+    public function test_an_unset_build_arg_in_from_platform_is_named(): void
+    {
+        $output = <<<'OUT'
+#2 WARN: FromAsCasing: 'as' and 'FROM' keywords' casing do not match (line 4)
+#2 DONE 0.1s
+WARNING: current commit information was not captured by the build: git was not found in the system: exec: "git": executable file not found in $PATH
+Dockerfile.api:58
+--------------------
+  56 |         -o neutree-api cmd/neutree-api/neutree-api.go
+  57 |
+  58 | >>> FROM --platform=linux/${ARCH} ubuntu:22.04
+  59 |     ENV NODE_ENV production
+--------------------
+failed to solve: failed to parse platform linux/${ARCH}: "" is an invalid component of "linux/": platform specifier component must match "^[A-Za-z0-9_.-]+$": invalid argument
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-arg-unset', $match['rule'] ?? null);
+        $this->assertStringContainsString('platform with the build argument ARCH (FROM --platform=.../${ARCH})', $match['message']);
+        $this->assertStringContainsString('--build-arg ARCH=...', $match['message']);
+    }
+
+    public function test_an_unset_bare_build_arg_in_from_platform_is_named(): void
+    {
+        $match = DeployFailureExplainer::match(
+            'failed to solve: failed to parse platform $TARGET_OS/amd64: "" is an invalid component of "/amd64": '
+            .'platform specifier component must match "^[A-Za-z0-9_.-]+$": invalid argument'
+        );
+
+        $this->assertSame('build-arg-unset', $match['rule'] ?? null);
+        $this->assertStringContainsString('build argument TARGET_OS', $match['message']);
+    }
+
+    /** A literal platform BuildKit does not know is not a missing argument. */
+    public function test_an_unknown_literal_platform_is_not_an_unset_build_arg(): void
+    {
+        $match = DeployFailureExplainer::match(
+            'failed to solve: failed to parse platform linux/foo bar: "foo bar" is an invalid component of "linux/foo bar": '
+            .'platform specifier component must match "^[A-Za-z0-9_.-]+$": invalid argument'
+        );
+
+        $this->assertNotSame('build-arg-unset', $match['rule'] ?? null);
+    }
+
     /** Damselfly: COPY of `dotnet publish` output nothing in the Dockerfile produces. */
     public function test_a_copy_of_a_path_the_repository_lacks_is_named(): void
     {
