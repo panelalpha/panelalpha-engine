@@ -52,7 +52,7 @@ class AppHealthTest extends TestCase
     }
 
     /** @return array{0: string, 1: string} the fingerprint line, and every curl call */
-    private static function runEdgeProbe(bool $https, string $httpsAnswer, string $httpsBody = 'the-real-page'): array
+    private static function runEdgeProbe(bool $https, string $httpsAnswer, string $httpsBody = 'the-real-page', int $httpsPort = 443): array
     {
         $dir = sys_get_temp_dir() . '/pa-edge-' . bin2hex(random_bytes(4));
         mkdir($dir);
@@ -72,7 +72,7 @@ class AppHealthTest extends TestCase
             esac
             SH);
         chmod($dir . '/curl', 0o755);
-        file_put_contents($dir . '/edge.sh', AppHealth::edgeProbeScript('shop.example.com', TestNetwork::public(10), 4, $https));
+        file_put_contents($dir . '/edge.sh', AppHealth::edgeProbeScript('shop.example.com', TestNetwork::public(10), 4, $https, $httpsPort));
         $raw = (string) shell_exec('PATH=' . escapeshellarg($dir . ':' . getenv('PATH')) . ' bash ' . escapeshellarg($dir . '/edge.sh'));
         $calls = (string) @file_get_contents($dir . '/calls');
         array_map('unlink', glob($dir . '/*') ?: []);
@@ -94,6 +94,18 @@ class AppHealthTest extends TestCase
 
         $verdict = AppHealth::compareFingerprints('shop.example.com', $edge, self::fingerprint(200, $edge['hash']));
         $this->assertSame('Reachable: https://shop.example.com/ answered 200 through the webserver', AppHealth::describeReach($verdict));
+    }
+
+    public function test_the_edge_of_a_domain_on_another_https_port_is_probed_on_it(): void
+    {
+        [$raw, $calls] = self::runEdgeProbe(true, '200', httpsPort: 10443);
+
+        $edge = AppHealth::parseFingerprint($raw);
+        $this->assertSame('https', $edge['scheme']);
+        $this->assertStringContainsString('--resolve shop.example.com:10443:' . TestNetwork::public(10) . ' https://shop.example.com:10443/', $calls);
+
+        $verdict = AppHealth::compareFingerprints('shop.example.com', $edge, self::fingerprint(200, $edge['hash']), httpsPort: 10443);
+        $this->assertSame('Reachable: https://shop.example.com:10443/ answered 200 through the webserver', AppHealth::describeReach($verdict));
     }
 
     public function test_the_edge_falls_back_to_http_when_https_answers_nothing(): void

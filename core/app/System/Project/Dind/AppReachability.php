@@ -2,6 +2,7 @@
 
 namespace App\System\Project\Dind;
 
+use App\Lib\Domains\HttpsPorts;
 use App\Models\User;
 use App\System\Privileged;
 use App\System\Project\Dind;
@@ -56,7 +57,8 @@ final class AppReachability
 
     /**
      * Skipped, not unreachable, when no port served a page, which report() said already. The edge is asked
-     * at the address the vhost listens on, where a visitor arrives: under NAT the local one.
+     * at the address the vhost listens on, where a visitor arrives: under NAT the local one, and over https
+     * on the domain's main HTTPS port.
      *
      * @param  list<array<string, mixed>>  $ports
      * @return array{verdict: string, domain: ?string, http_code: ?int, detail: string}
@@ -75,22 +77,24 @@ final class AppReachability
         }
 
         $ip = User::defaultBindIpAddresses()['ipv4'][0] ?? '127.0.0.1';
+        $httpsPort = HttpsPorts::main($main);
 
         $app = self::parseFingerprint($this->dind->shell()->execQuiet(
-            ['bash', '-c', self::appProbeScript((string) $served['scheme'], (int) $served['port'], $timeout, $domain)],
+            ['bash', '-c', self::appProbeScript((string) $served['scheme'], (int) $served['port'], $timeout, $domain, $httpsPort)],
             [],
             2 * $timeout + 10
         ));
 
         $edgeProbe = fn (bool $https): array => self::parseFingerprint($this->dind->system()->exec(
-            Privileged::host()->edgeProbe($domain, $ip, $timeout, $https),
+            Privileged::host()->edgeProbe($domain, $ip, $timeout, $https, $httpsPort),
         ));
 
         return self::awaitRoute(
             $domain,
             fn (): array => $edgeProbe($main->sslEnabled()),
             $app,
-            secureProbe: $edgeProbe
+            secureProbe: $edgeProbe,
+            httpsPort: $httpsPort
         );
     }
 
@@ -105,19 +109,26 @@ final class AppReachability
      * @param  array{code: int, hash: string, default404: bool}  $app
      * @param  (callable(int): void)|null  $sleep
      * @param  (callable(bool): array<string, mixed>)|null  $secureProbe  the same edge, https forced
+     * @param  int  $httpsPort  the domain's main HTTPS port, where its https redirect sends visitors
      * @return array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
-    public static function awaitRoute(string $domain, callable $probeEdge, array $app, ?callable $sleep = null, ?callable $secureProbe = null): array
-    {
+    public static function awaitRoute(
+        string $domain,
+        callable $probeEdge,
+        array $app,
+        ?callable $sleep = null,
+        ?callable $secureProbe = null,
+        int $httpsPort = HttpsPorts::DEFAULT
+    ): array {
         $sleep ??= static fn (int $seconds) => sleep($seconds);
-        $verdict = self::compareFingerprints($domain, $probeEdge(), $app, $secureProbe);
+        $verdict = self::compareFingerprints($domain, $probeEdge(), $app, $secureProbe, $httpsPort);
 
         foreach (self::EDGE_RETRY_DELAYS as $delay) {
             if (! in_array($verdict['verdict'], [self::NOT_ROUTED, self::UNREACHABLE], true)) {
                 break;
             }
             $sleep($delay);
-            $verdict = self::compareFingerprints($domain, $probeEdge(), $app, $secureProbe);
+            $verdict = self::compareFingerprints($domain, $probeEdge(), $app, $secureProbe, $httpsPort);
         }
 
         return $verdict;
@@ -129,11 +140,11 @@ final class AppReachability
      * @param  (callable(bool): array<string, mixed>)|null  $secureProbe  the same edge, https forced
      * @return array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
-    public static function compareFingerprints(string $domain, array $edge, array $app, ?callable $secureProbe = null): array
+    public static function compareFingerprints(string $domain, array $edge, array $app, ?callable $secureProbe = null, int $httpsPort = HttpsPorts::DEFAULT): array
     {
         $scheme = ($edge['scheme'] ?? '') === 'https' ? 'https' : 'http';
 
-        return self::compare($domain, $edge, $app, $secureProbe) + ['scheme' => $scheme];
+        return self::compare($domain, $edge, $app, $httpsPort, $secureProbe) + ['scheme' => $scheme, 'https_port' => $httpsPort];
     }
 
     /**
@@ -141,7 +152,7 @@ final class AppReachability
      * @param  array{code: int, hash: string, default404: bool}  $app
      * @return array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
-    private static function compare(string $domain, array $edge, array $app, ?callable $secureProbe = null): array
+    private static function compare(string $domain, array $edge, array $app, int $httpsPort, ?callable $secureProbe = null): array
     {
         if ($edge['code'] === 0) {
             return [
@@ -174,9 +185,9 @@ final class AppReachability
             ];
         }
 
-        $upgrade = self::httpsUpgradeVerdict($domain, $edge);
+        $upgrade = self::httpsUpgradeVerdict($domain, $edge, $httpsPort);
         if ($upgrade !== null) {
-            return self::answeredOverHttps($edge) ? $upgrade : self::secureUpgradeVerdict($domain, $edge, $app, $secureProbe);
+            return self::answeredOverHttps($edge) ? $upgrade : self::secureUpgradeVerdict($domain, $edge, $app, $httpsPort, $secureProbe);
         }
 
         return self::localRedirectVerdict($domain, $edge, $app)
@@ -193,10 +204,10 @@ final class AppReachability
      * @param  (callable(bool): array<string, mixed>)|null  $secureProbe
      * @return array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
-    private static function secureUpgradeVerdict(string $domain, array $edge, array $app, ?callable $secureProbe): array
+    private static function secureUpgradeVerdict(string $domain, array $edge, array $app, int $httpsPort, ?callable $secureProbe): array
     {
         if ($secureProbe === null) {
-            return self::httpsUpgradeVerdict($domain, $edge) ?? self::differsVerdict($domain, $edge);
+            return self::httpsUpgradeVerdict($domain, $edge, $httpsPort) ?? self::differsVerdict($domain, $edge);
         }
 
         $secure = $secureProbe(true);
@@ -205,13 +216,13 @@ final class AppReachability
                 'verdict' => self::HTTPS_UNREACHABLE,
                 'domain' => $domain,
                 'http_code' => $edge['code'],
-                'detail' => $edge['code'].' (a redirect to https://'.$domain.'/, and https does not answer)',
+                'detail' => $edge['code'].' (a redirect to '.self::address('https', $domain, $httpsPort).', and https does not answer)',
             ];
         }
 
         $verdict = self::isBlankPage($secure)
             ? self::blankPageVerdict($domain, $secure)
-            : self::compare($domain, $secure, $app);
+            : self::compare($domain, $secure, $app, $httpsPort);
 
         return $verdict + ['scheme' => 'https'];
     }
@@ -274,14 +285,14 @@ final class AppReachability
      * @param  array{code: int, hash: string, default404: bool, scheme?: string, location?: string}  $edge
      * @return ?array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
-    private static function httpsUpgradeVerdict(string $domain, array $edge): ?array
+    private static function httpsUpgradeVerdict(string $domain, array $edge, int $httpsPort): ?array
     {
-        if ($edge['code'] >= 300 && $edge['code'] < 400 && self::upgradesToHttps($domain, (string) ($edge['location'] ?? ''))) {
+        if ($edge['code'] >= 300 && $edge['code'] < 400 && self::upgradesToHttps($domain, (string) ($edge['location'] ?? ''), $httpsPort)) {
             return [
                 'verdict' => self::OK,
                 'domain' => $domain,
                 'http_code' => $edge['code'],
-                'detail' => $edge['code'].' (a redirect to https://'.$domain.'/, where visitors arrive)',
+                'detail' => $edge['code'].' (a redirect to '.self::address('https', $domain, $httpsPort).', where visitors arrive)',
             ];
         }
 
@@ -327,8 +338,8 @@ final class AppReachability
         ];
     }
 
-    /** Whether $location is https://$domain/ -- the edge's own `/`, only upgraded. */
-    private static function upgradesToHttps(string $domain, string $location): bool
+    /** Whether $location is https://$domain/ on its main HTTPS port -- the edge's own `/`, only upgraded. */
+    private static function upgradesToHttps(string $domain, string $location, int $httpsPort): bool
     {
         $url = parse_url($location);
         if (! is_array($url) || strtolower($url['scheme'] ?? '') !== 'https') {
@@ -336,7 +347,7 @@ final class AppReachability
         }
 
         return strtolower($url['host'] ?? '') === strtolower($domain)
-            && in_array($url['port'] ?? 443, [443], true)
+            && ($url['port'] ?? HttpsPorts::DEFAULT) === $httpsPort
             && in_array($url['path'] ?? '/', ['', '/'], true)
             && ! isset($url['query']);
     }
@@ -366,11 +377,11 @@ final class AppReachability
      * The same fetch against the app itself, twice, since CSRF tokens make bodies differ; with the visitor
      * headers the vhost forwards and the edge's Host, or an app needing them answers 403 or 500.
      */
-    public static function appProbeScript(string $scheme, int $port, int $timeout = 5, ?string $domain = null): string
+    public static function appProbeScript(string $scheme, int $port, int $timeout = 5, ?string $domain = null, int $httpsPort = HttpsPorts::DEFAULT): string
     {
         $timeout = max(1, $timeout);
         $scheme = $scheme === 'https' ? 'https' : 'http';
-        $host = AppHealth::visitorHeaders($domain !== '' ? $domain : null);
+        $host = AppHealth::visitorHeaders($domain !== '' ? $domain : null, $httpsPort);
 
         return <<<SH
 set -u
@@ -426,12 +437,33 @@ SH;
      */
     public static function describe(array $result): string
     {
-        $url = ($result['scheme'] ?? 'http').'://'.($result['domain'] ?? '?').'/';
+        $url = self::siteUrl($result);
 
         return match ($result['verdict']) {
             self::OK => "Reachable: {$url} answered {$result['detail']} through the webserver",
             self::SKIPPED => "Reachability check skipped: {$result['detail']}",
             default => "Not reachable: {$url} {$result['detail']}",
         };
+    }
+
+    /**
+     * The address the verdict was reached at, with the domain's HTTPS port when it is not 443.
+     *
+     * @param  array<string, mixed>  $result  as {@see check()} returned it
+     */
+    public static function siteUrl(array $result): string
+    {
+        return self::address(
+            (string) ($result['scheme'] ?? 'http'),
+            (string) ($result['domain'] ?? '?'),
+            (int) ($result['https_port'] ?? HttpsPorts::DEFAULT)
+        );
+    }
+
+    private static function address(string $scheme, string $domain, int $httpsPort): string
+    {
+        $port = $scheme === 'https' && $httpsPort !== HttpsPorts::DEFAULT ? ':'.$httpsPort : '';
+
+        return "{$scheme}://{$domain}{$port}/";
     }
 }

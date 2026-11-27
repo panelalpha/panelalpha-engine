@@ -524,6 +524,48 @@ class AppHealthTest extends TestCase
         $this->assertStringContainsString('-m 4', $script);
     }
 
+    public function test_the_edge_probe_asks_https_on_the_domains_port(): void
+    {
+        $on443 = AppHealth::edgeProbeScript('shop.example.com', TestNetwork::public(10), 4, true);
+        $on10443 = AppHealth::edgeProbeScript('shop.example.com', TestNetwork::public(10), 4, true, 10443);
+
+        $this->assertStringContainsString('--resolve "$host:443:$addr" "https://$host/"', $on443);
+        $this->assertStringContainsString('--resolve "$host:10443:$addr" "https://$host:10443/"', $on10443);
+        $this->assertStringContainsString('-H "Host: $host" "http://$addr/"', $on10443);
+    }
+
+    /** The vhost of a domain answering https only on 10443 sends plain http there, which is where visitors arrive. */
+    public function test_a_redirect_to_the_domains_own_https_port_is_an_upgrade(): void
+    {
+        $verdict = AppHealth::compareFingerprints(
+            'shop.example.com',
+            self::fingerprint(301, 'the-vhosts-redirect') + ['location' => 'https://shop.example.com:10443/'],
+            self::fingerprint(200, 'the-real-page'),
+            httpsPort: 10443
+        );
+
+        $this->assertSame(AppHealth::REACH_OK, $verdict['verdict']);
+        $this->assertStringContainsString('a redirect to https://shop.example.com:10443/', $verdict['detail']);
+    }
+
+    public function test_a_redirect_to_another_https_port_than_the_domains_is_not_an_upgrade(): void
+    {
+        $toAnotherPort = AppHealth::compareFingerprints(
+            'shop.example.com',
+            self::fingerprint(301, 'the-vhosts-redirect') + ['location' => 'https://shop.example.com:10443/'],
+            self::fingerprint(200, 'the-real-page')
+        );
+        $to443 = AppHealth::compareFingerprints(
+            'shop.example.com',
+            self::fingerprint(301, 'the-vhosts-redirect') + ['location' => 'https://shop.example.com/'],
+            self::fingerprint(200, 'the-real-page'),
+            httpsPort: 10443
+        );
+
+        $this->assertSame(AppHealth::REACH_DIFFERS, $toAnotherPort['verdict']);
+        $this->assertSame(AppHealth::REACH_DIFFERS, $to443['verdict']);
+    }
+
     public function test_a_domain_serving_the_application_is_reachable(): void
     {
         $verdict = AppHealth::compareFingerprints(
@@ -728,6 +770,27 @@ class AppHealthTest extends TestCase
         ]);
         $this->assertSame('site-https-unanswered', $noHttps['id']);
         $this->assertSame('warning', $noHttps['severity']);
+        $this->assertStringEndsWith('answers on 443.', (string) $noHttps['fix']);
+
+        $blankOnItsPort = AppHealth::siteCheck([
+            'verdict' => AppHealth::REACH_BLANK_PAGE,
+            'domain' => 'shop.example.com',
+            'http_code' => 200,
+            'detail' => 'answered 200 with an empty page',
+            'scheme' => 'https',
+            'https_port' => 10443,
+        ]);
+        $this->assertSame('https://shop.example.com:10443/', $blankOnItsPort['evidence']['url']);
+
+        $noHttpsOnItsPort = AppHealth::siteCheck([
+            'verdict' => AppHealth::REACH_HTTPS_UNREACHABLE,
+            'domain' => 'shop.example.com',
+            'http_code' => 301,
+            'detail' => '301 (a redirect to https://shop.example.com:10443/, and https does not answer)',
+            'scheme' => 'http',
+            'https_port' => 10443,
+        ]);
+        $this->assertStringEndsWith('answers on 10443.', (string) $noHttpsOnItsPort['fix']);
 
         $this->assertNull(AppHealth::siteCheck([
             'verdict' => AppHealth::REACH_OK,

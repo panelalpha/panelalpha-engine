@@ -18,6 +18,7 @@ use App\Lib\Deploy\Platform\PlatformManifest;
 use App\Lib\Deploy\Platform\PlatformRegistry;
 use App\Lib\Deploy\Platform\SourceRecipes;
 use App\Lib\Deploy\Workload\Workload;
+use App\Lib\Domains\HttpsPorts;
 use App\Lib\Findings\Finding;
 use App\Lib\Project\PublicRouting\ProjectPublicRouting;
 use App\Lib\Project\PublicRouting\PublicPort;
@@ -330,7 +331,8 @@ class AppHealth
             return null;
         }
 
-        $url = ($reach['scheme'] ?? 'http').'://'.$domain.'/';
+        $url = AppReachability::siteUrl($reach);
+        $httpsPort = (int) ($reach['https_port'] ?? HttpsPorts::DEFAULT);
         $blank = $verdict === self::REACH_BLANK_PAGE;
 
         return [
@@ -346,7 +348,7 @@ class AppHealth
                 : "{$url} redirects to https, and nothing answered there. A visitor gets no page.",
             'fix' => $blank
                 ? 'Read the container output to see why the site sends nothing. A route meant to send nothing answers 204.'
-                : 'Check that the domain has a certificate and that the webserver answers on 443.',
+                : "Check that the domain has a certificate and that the webserver answers on {$httpsPort}.",
             'evidence' => ['url' => $url, 'http_code' => $reach['http_code'] ?? null],
         ];
     }
@@ -985,9 +987,15 @@ SH;
      * @param  (callable(bool): array<string, mixed>)|null  $secureProbe
      * @return array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
-    public static function awaitRoute(string $domain, callable $probeEdge, array $app, ?callable $sleep = null, ?callable $secureProbe = null): array
-    {
-        return AppReachability::awaitRoute($domain, $probeEdge, $app, $sleep, $secureProbe);
+    public static function awaitRoute(
+        string $domain,
+        callable $probeEdge,
+        array $app,
+        ?callable $sleep = null,
+        ?callable $secureProbe = null,
+        int $httpsPort = HttpsPorts::DEFAULT
+    ): array {
+        return AppReachability::awaitRoute($domain, $probeEdge, $app, $sleep, $secureProbe, $httpsPort);
     }
 
     /**
@@ -996,19 +1004,19 @@ SH;
      * @param  (callable(bool): array<string, mixed>)|null  $secureProbe
      * @return array{verdict: string, domain: ?string, http_code: ?int, detail: string}
      */
-    public static function compareFingerprints(string $domain, array $edge, array $app, ?callable $secureProbe = null): array
+    public static function compareFingerprints(string $domain, array $edge, array $app, ?callable $secureProbe = null, int $httpsPort = HttpsPorts::DEFAULT): array
     {
-        return AppReachability::compareFingerprints($domain, $edge, $app, $secureProbe);
+        return AppReachability::compareFingerprints($domain, $edge, $app, $secureProbe, $httpsPort);
     }
 
-    public static function edgeProbeScript(string $domain, string $ip, int $timeout = 5, bool $https = false): string
+    public static function edgeProbeScript(string $domain, string $ip, int $timeout = 5, bool $https = false, int $httpsPort = HttpsPorts::DEFAULT): string
     {
-        return (new HostReadings)->edgeProbe($domain, $ip, $timeout, $https);
+        return (new HostReadings)->edgeProbe($domain, $ip, $timeout, $https, $httpsPort);
     }
 
-    public static function appProbeScript(string $scheme, int $port, int $timeout = 5, ?string $domain = null): string
+    public static function appProbeScript(string $scheme, int $port, int $timeout = 5, ?string $domain = null, int $httpsPort = HttpsPorts::DEFAULT): string
     {
-        return AppReachability::appProbeScript($scheme, $port, $timeout, $domain);
+        return AppReachability::appProbeScript($scheme, $port, $timeout, $domain, $httpsPort);
     }
 
     /** @return array{code: int, hash: string, default404: bool, hash2: string, location: string, scheme: string} */
@@ -2132,10 +2140,11 @@ SH;
     }
 
     /**
-     * curl flags for the headers the account vhost adds for a visitor on https: an app insisting on a secure request
-     * (ASP.NET antiforgery in Squidex) answers 500 without them, and one trusting its proxy needs the client address.
+     * curl flags for the headers the account vhost adds for a visitor on https at $httpsPort: an app insisting on a
+     * secure request (ASP.NET antiforgery in Squidex) answers 500 without them, and one trusting its proxy needs the
+     * client address.
      */
-    public static function visitorHeaders(?string $domain): string
+    public static function visitorHeaders(?string $domain, int $httpsPort = HttpsPorts::DEFAULT): string
     {
         if ($domain === null) {
             return '';
@@ -2144,7 +2153,7 @@ SH;
         return implode(' ', array_map(
             static fn (string $header): string => '-H '.escapeshellarg($header),
             [
-                "Host: {$domain}", 'X-Forwarded-Proto: https', "X-Forwarded-Host: {$domain}", 'X-Forwarded-Port: 443',
+                "Host: {$domain}", 'X-Forwarded-Proto: https', "X-Forwarded-Host: {$domain}", "X-Forwarded-Port: {$httpsPort}",
                 'X-Forwarded-For: '.self::PROBE_CLIENT, 'X-Real-IP: '.self::PROBE_CLIENT,
             ]
         )).' ';
