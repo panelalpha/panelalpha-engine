@@ -68,6 +68,16 @@ return [
                 'MYSQL_ALLOW_EMPTY_PASSWORD', 'MARIADB_ALLOW_EMPTY_ROOT_PASSWORD',
                 'MYSQL_RANDOM_ROOT_PASSWORD', 'MARIADB_RANDOM_ROOT_PASSWORD',
             ],
+            // Waivers that say the root credential is not a password at all: the
+            // image gives root what the author asked for, and the scripts the
+            // repository runs inside the container (`mysql -u root`, the seed
+            // script jpatokal/openflights mounts as an initdb script)
+            // authenticate with it. A generated password written over it is a
+            // credential nobody told them about, so nothing is generated here.
+            'waived_passwords' => [
+                'MYSQL_ALLOW_EMPTY_PASSWORD', 'MARIADB_ALLOW_EMPTY_ROOT_PASSWORD',
+                'MYSQL_RANDOM_ROOT_PASSWORD', 'MARIADB_RANDOM_ROOT_PASSWORD',
+            ],
         ],
         // The image refuses remote root connections unless told otherwise, and
         // waits to be asked whether it is ready before the app connects.

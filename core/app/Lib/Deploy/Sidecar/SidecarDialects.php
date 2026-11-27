@@ -94,10 +94,11 @@ final class SidecarDialects
     }
 
     /**
-     * The superuser password a server image refuses to start without, and the
-     * variables that stand in for it (a `_FILE`, trust auth, a random one).
+     * The superuser password a server image refuses to start without, the
+     * variables that stand in for it (a `_FILE`, trust auth, a random one),
+     * and the waivers that make the credential no password at all.
      *
-     * @return array{passwords: list<string>, waivers: list<string>}|null
+     * @return array{passwords: list<string>, waivers: list<string>, waived_passwords: list<string>}|null
      */
     public static function passwordVariablesFor(string $engine): ?array
     {
@@ -107,7 +108,11 @@ final class SidecarDialects
         }
         $list = static fn ($v): array => is_array($v) ? array_values(array_map('strval', $v)) : [];
 
-        return ['passwords' => $list($entry['passwords'] ?? null), 'waivers' => $list($entry['waivers'] ?? null)];
+        return [
+            'passwords' => $list($entry['passwords'] ?? null),
+            'waivers' => $list($entry['waivers'] ?? null),
+            'waived_passwords' => $list($entry['waived_passwords'] ?? null),
+        ];
     }
 
     /**
