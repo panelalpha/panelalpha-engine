@@ -202,4 +202,34 @@ class NextWorkspaceProbeTest extends ProbeTestCase
 
         $this->assertFalse($this->probe()->evaluate($this->context()));
     }
+
+    /** highlight/highlight declares `e2e/*` before its own site, and the e2e Next.js sample was built. */
+    public function test_a_package_in_a_test_or_example_group_is_never_the_app(): void
+    {
+        $this->writeJson('package.json', ['workspaces' => ['e2e/*', 'examples/*', 'highlight.io']]);
+        foreach (['e2e/nextjs', 'examples/with-auth', 'highlight.io'] as $app) {
+            $this->writeJson($app.'/package.json', ['dependencies' => ['next' => '^14.0.0']]);
+            $this->write($app.'/src/app/page.tsx', 'export default function Page() {}');
+        }
+
+        $this->assertSame('highlight.io', $this->probe()->evaluate($this->context())['workspace_relative']);
+    }
+
+    public function test_only_sample_apps_are_no_match(): void
+    {
+        $this->writeJson('package.json', ['workspaces' => ['e2e/*']]);
+        $this->writeJson('e2e/nextjs/package.json', ['dependencies' => ['next' => '^14.0.0']]);
+        $this->write('e2e/nextjs/src/app/page.tsx', 'export default function Page() {}');
+
+        $this->assertFalse($this->probe()->evaluate($this->context()));
+    }
+
+    public function test_a_documentation_package_is_still_an_app_of_its_own(): void
+    {
+        $this->writeJson('package.json', ['workspaces' => ['apps/*']]);
+        $this->writeJson('apps/docs/package.json', ['dependencies' => ['next' => '^14.0.0']]);
+        $this->write('apps/docs/pages/index.tsx', 'export default function Page() {}');
+
+        $this->assertSame('apps/docs', $this->probe()->evaluate($this->context())['workspace_relative']);
+    }
 }

@@ -5,6 +5,7 @@ namespace App\Lib\Deploy\Platform\Probes;
 use App\Lib\Deploy\AccountHomeRead;
 use App\Lib\Deploy\Platform\PlatformProbe;
 use App\Lib\Deploy\Platform\ProjectContext;
+use App\Lib\Deploy\Platform\SampleDirectory;
 
 /**
  * The Next.js app in a workspace below the repository root, by the directory that actually holds `pages/` or
@@ -108,7 +109,8 @@ final class NextWorkspaceProbe implements PlatformProbe
 
     /**
      * The best package below the root, with whether it looks like an app: an app before a package that merely
-     * lists Next, then by name score, then the first found.
+     * lists Next, then by name score, then the first found. A package inside a test or example group (`e2e/nextjs`)
+     * is never the app; one named `docs` keeps its low score.
      *
      * @return ?array{record: array{dir: string, relative: string, package: array<mixed>}, app: bool}
      */
@@ -120,7 +122,7 @@ final class NextWorkspaceProbe implements PlatformProbe
         $bestScore = PHP_INT_MIN;
 
         foreach (self::candidateDirectories($projectDir) as $relative) {
-            $candidate = self::candidate($projectDir.'/'.$relative, $relative);
+            $candidate = SampleDirectory::contains(dirname($relative)) ? null : self::candidate($projectDir.'/'.$relative, $relative);
             if ($candidate === null) {
                 continue;
             }
