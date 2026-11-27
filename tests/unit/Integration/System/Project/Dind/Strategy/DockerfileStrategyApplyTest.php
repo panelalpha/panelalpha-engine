@@ -5,6 +5,7 @@ namespace Tests\Integration\System\Project\Dind\Strategy;
 use App\Lib\Deploy\DetectProjectStrategy;
 use App\System\Project\Dind\Strategy\DockerfileStrategy;
 use Tests\TestCase;
+use Tests\Unit\Deploy\Compose\RepositoryImageServiceTest;
 
 /**
  * Pins the compose file and the log {@see DockerfileStrategy::apply()} writes for a repository
@@ -52,5 +53,18 @@ class DockerfileStrategyApplyTest extends TestCase
         (new DockerfileStrategy($this->harnessDind([], null, null, null, null, null)))->apply($decision, $this->dir, null);
 
         $this->assertMatchesGolden('dockerfile-plain');
+    }
+
+    public function test_a_dockerfile_without_expose_runs_as_the_compose_service_running_its_image(): void
+    {
+        $this->putFile('docker/Dockerfile', "FROM node:24 AS frontend-builder\nFROM ghcr.io/dispatcharr/dispatcharr:base AS final\nENTRYPOINT [\"/app/docker/entrypoint.sh\"]\n");
+        foreach (RepositoryImageServiceTest::dispatcharrFiles() as $path => $yaml) {
+            $this->putFile($path, $yaml);
+        }
+        $decision = DetectProjectStrategy::detect($this->dir, 'https://github.com/Dispatcharr/Dispatcharr');
+
+        (new DockerfileStrategy($this->harnessDind([], null, null, null, null, null)))->apply($decision, $this->dir, null);
+
+        $this->assertMatchesGolden('dockerfile-image-service');
     }
 }

@@ -3,7 +3,6 @@
 namespace App\Lib\Deploy\Compose;
 
 use App\Lib\Deploy\Sidecar\ServiceRole;
-use Symfony\Component\Yaml\Yaml;
 
 /**
  * The `tty` / `stdin_open` a repository's own compose gives the service that runs its Dockerfile:
@@ -20,13 +19,13 @@ final class RepositoryAppTerminal
      */
     public static function settings(string $dockerfile, array $composeFiles, ?string $projectIdentity = null): array
     {
-        $dockerfile = self::normalise($dockerfile);
+        $dockerfile = RepositoryImageService::normalise($dockerfile);
         foreach ($composeFiles as $path => $raw) {
-            $services = self::services($raw);
+            $services = RepositoryImageService::servicesIn($raw);
             if ($services === []) {
                 continue;
             }
-            $service = self::buildingService($services, dirname((string) $path), $dockerfile)
+            $service = (RepositoryImageService::buildingService($services, dirname((string) $path), $dockerfile)[1] ?? null)
                 ?? self::applicationService($services, $projectIdentity);
             if ($service !== null) {
                 return self::terminalOf($service);
@@ -34,49 +33,6 @@ final class RepositoryAppTerminal
         }
 
         return [];
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private static function services(?string $raw): array
-    {
-        if ($raw === null || trim($raw) === '') {
-            return [];
-        }
-        try {
-            $parsed = Yaml::parse($raw);
-        } catch (\Throwable) {
-            return [];
-        }
-
-        return is_array($parsed) && is_array($parsed['services'] ?? null) ? $parsed['services'] : [];
-    }
-
-    /**
-     * The service whose `build:` resolves to $dockerfile.
-     *
-     * @param  array<string, mixed>  $services
-     * @return array<string, mixed>|null
-     */
-    private static function buildingService(array $services, string $composeDir, string $dockerfile): ?array
-    {
-        foreach ($services as $service) {
-            if (! is_array($service) || ! isset($service['build'])) {
-                continue;
-            }
-            $build = $service['build'];
-            $context = is_array($build) ? ($build['context'] ?? '.') : $build;
-            $file = is_array($build) ? ($build['dockerfile'] ?? 'Dockerfile') : 'Dockerfile';
-            if (! is_string($context) || ! is_string($file)) {
-                continue;
-            }
-            if (self::normalise($composeDir.'/'.$context.'/'.$file) === $dockerfile) {
-                return $service;
-            }
-        }
-
-        return null;
     }
 
     /**
@@ -113,24 +69,5 @@ final class RepositoryAppTerminal
         }
 
         return $settings;
-    }
-
-    /** `./docker/../docker/Dockerfile` and `docker/Dockerfile` compare equal. */
-    private static function normalise(string $path): string
-    {
-        $parts = [];
-        foreach (explode('/', str_replace('\\', '/', $path)) as $part) {
-            if ($part === '' || $part === '.') {
-                continue;
-            }
-            if ($part === '..') {
-                array_pop($parts);
-
-                continue;
-            }
-            $parts[] = $part;
-        }
-
-        return implode('/', $parts);
     }
 }

@@ -24,11 +24,6 @@ final class DockerfileNamedProbe implements PlatformProbe
             return false;
         }
 
-        $port = DockerfileFinder::exposedPort($context->path($dockerfile));
-
-        return array_filter(
-            ['dockerfile' => $dockerfile, 'port_hint' => $port],
-            static fn ($value): bool => $value !== null
-        );
+        return DockerfileProbeData::of($context, $dockerfile);
     }
 }

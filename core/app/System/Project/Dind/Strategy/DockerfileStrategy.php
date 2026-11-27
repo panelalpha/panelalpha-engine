@@ -6,8 +6,10 @@ use App\Lib\Deploy\CacheManager\BuildCache;
 use App\Lib\Deploy\Compose\ComposeHarden;
 use App\Lib\Deploy\Compose\DeployCompose;
 use App\Lib\Deploy\Compose\RepositoryAppTerminal;
+use App\Lib\Deploy\Compose\RepositoryImageService;
 use App\Lib\Deploy\Detect\DockerfileFinder;
 use App\Lib\Deploy\Detect\DockerfileStages;
+use App\Lib\Deploy\Platform\Probes\DockerfileProbeData;
 use App\Lib\Deploy\Source\GitUrl;
 use App\System\Project\Dind as DindProject;
 use App\System\Project\Dind\Paths;
@@ -40,16 +42,80 @@ class DockerfileStrategy
     }
 
     /**
-     * The paths the Dockerfile declares as volumes, named so Docker does not invent anonymous ones the engine
-     * cannot keep. Read through the account's file layer: the checkout is not readable as www-data.
+     * The paths the Dockerfile declares as volumes, then those the repository's compose service running its image
+     * mounts, each named so Docker does not invent anonymous ones the engine cannot keep. Read through the account's
+     * file layer: the checkout is not readable as www-data.
      *
+     * @param  array<string, mixed>  $decision
      * @return list<string>
      */
-    private function declaredVolumes(string $projectDir, string $dockerfile): array
+    private function declaredVolumes(array $decision, string $projectDir, string $dockerfile): array
     {
         $contents = $this->dind->projectTree()->readIn($projectDir, $dockerfile);
+        $declared = $contents === null ? [] : DockerfileFinder::declaredVolumesIn($contents);
 
-        return $contents === null ? [] : DockerfileFinder::declaredVolumesIn($contents);
+        return array_values(array_unique(array_merge($declared, self::imageServiceVolumes($decision))));
+    }
+
+    /**
+     * @param  array<string, mixed>  $decision
+     * @return list<string>
+     */
+    private static function imageServiceVolumes(array $decision): array
+    {
+        $volumes = $decision[DockerfileProbeData::IMAGE_SERVICE]['volumes'] ?? null;
+
+        return is_array($volumes) ? array_values(array_filter($volumes, 'is_string')) : [];
+    }
+
+    /**
+     * Names the file and service the port and volumes came from, as
+     * {@see DockerfileProbeData} found them; the port only when the deploy uses it.
+     *
+     * @param  array<string, mixed>  $decision
+     */
+    private function logImageService(array $decision): void
+    {
+        $service = $decision[DockerfileProbeData::IMAGE_SERVICE] ?? null;
+        if (! is_array($service)) {
+            return;
+        }
+        $taken = array_filter([
+            self::takenPort($service, $decision),
+            self::takenVolumes(self::imageServiceVolumes($decision)),
+        ]);
+        if ($taken === []) {
+            return;
+        }
+        $how = ($service['matched_by'] ?? null) === RepositoryImageService::MATCHED_BY_BUILD
+            ? 'which builds this Dockerfile'
+            : 'which runs the image this Dockerfile builds';
+        $this->dind->shell()->logger()?->info(
+            'Using '.implode(' and ', $taken).' from '.$service['file'].' (service '.$service['service'].'), '.$how
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $service
+     * @param  array<string, mixed>  $decision
+     */
+    private static function takenPort(array $service, array $decision): ?string
+    {
+        $port = $service['port'] ?? null;
+
+        return is_int($port) && $port === ($decision['port_hint'] ?? null) ? "port {$port}" : null;
+    }
+
+    /**
+     * @param  list<string>  $volumes
+     */
+    private static function takenVolumes(array $volumes): ?string
+    {
+        return match (count($volumes)) {
+            0 => null,
+            1 => 'volume '.$volumes[0],
+            default => 'volumes '.implode(', ', $volumes),
+        };
     }
 
     /**
@@ -62,6 +128,7 @@ class DockerfileStrategy
         $strategy = $this->dind->strategy();
         $dockerfile = $decision['dockerfile'] ?? 'Dockerfile';
         $port = $this->port($decision);
+        $this->logImageService($decision);
 
         $sidecars = $strategy->sidecars()->runtimeSidecarsFromProject($projectDir);
         $database = $strategy->database()->forService($decision, $sidecars['services']);
@@ -114,7 +181,7 @@ class DockerfileStrategy
                 $this->environment($projectDir),
                 $this->dind->strategy()->entrypoint()->deployPhaseEnvironment()
             ),
-            'dockerfile_volumes' => $this->declaredVolumes($projectDir, $dockerfile),
+            'dockerfile_volumes' => $this->declaredVolumes($decision, $projectDir, $dockerfile),
         ] + (isset($database['extra_hosts']) ? ['extra_hosts' => $database['extra_hosts']] : [])
             + $this->terminal($projectDir, $dockerfile);
     }

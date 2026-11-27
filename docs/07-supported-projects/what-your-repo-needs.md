@@ -54,6 +54,8 @@ The engine keeps `.git` in the build when your build reads git history: the Dock
 
 To decide this yourself, put `!.git` in your `.dockerignore` to keep `.git`. You can also commit your own `Dockerfile.dockerignore`. The engine then uses your file as it is.
 
+**The port and the folders it keeps.** The app is reached on the port your Dockerfile's `EXPOSE` names. Each `VOLUME` it declares gets a volume of the project, kept across redeploys. Your compose files can add to this when they run the image the Dockerfile builds. The engine takes the service whose `build:` names this Dockerfile, or else the one whose `image:` is the image your repository publishes (`ghcr.io/<owner>/<repo>` or `<owner>/<repo>` on Docker Hub, any tag). It looks next to the Dockerfile first, then at the top level, and reads `compose.yml` or `docker-compose.yml` before the others. A file with `dev`, `debug`, `test` or `override` in its name is read only when no other file names the image. When the built stage of the Dockerfile exposes no port, the app is reached on the container port of that service's first `ports:` entry. Every folder the service mounts, from a named volume or from a path, gets a volume of the project at the same path, kept across redeploys. A mount of the repository itself (`.:/app`, `../:/app`), of a single file, or of a server path onto the same path (`/etc/localtime`, the Docker socket) is skipped, and nothing on the server is ever mounted. The deploy log names the file and the service it used.
+
 ## Workers and release commands: a Procfile
 
 A `Procfile` at the top level can name more processes than the web server. Each line other than `web:` runs beside your application, from the same image, with the same environment and files, and without a public port:

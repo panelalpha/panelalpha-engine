@@ -7,8 +7,8 @@ use App\Lib\Deploy\Platform\PlatformProbe;
 use App\Lib\Deploy\Platform\ProjectContext;
 
 /**
- * A Dockerfile the repository intends to be built, with its path and EXPOSEd port; a probe since
- * the name varies, its casing must be kept, and a uid/gid-mapping one is a workstation file.
+ * A Dockerfile the repository intends to be built, with its path and port ({@see DockerfileProbeData}); a probe
+ * since the name varies, its casing must be kept, and a uid/gid-mapping one is a workstation file.
  */
 final class DockerfileProbe implements PlatformProbe
 {
@@ -24,11 +24,6 @@ final class DockerfileProbe implements PlatformProbe
             return false;
         }
 
-        $port = DockerfileFinder::exposedPort($context->path($dockerfile));
-
-        return array_filter(
-            ['dockerfile' => $dockerfile, 'port_hint' => $port],
-            static fn ($value): bool => $value !== null
-        );
+        return DockerfileProbeData::of($context, $dockerfile);
     }
 }

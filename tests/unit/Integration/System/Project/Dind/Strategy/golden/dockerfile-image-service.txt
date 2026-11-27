@@ -1,0 +1,31 @@
+[2 log lines] process /usr/local/lib/panelalpha/pa-root docker.networkSubnetsAndGateways -- pash-tenants
+
+
+[2 log lines] compose {dir} chown=
+services:
+  app:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    ports:
+      - '9191:9191'
+    restart: unless-stopped
+    labels:
+      panelalpha.generated: dockerfile
+    env_file:
+      - .env
+    volumes:
+      - 'data-data:/data'
+    environment:
+      PA_DEPLOY_PHASE: install
+      PA_INSTANCE_SECRET: '0000000000000000000000000000000000000000000000000000000000000000'
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: '3' }
+volumes:
+  data-data: null
+
+
+== log
+#0 info: Starting stage: running
+#1 info: Using port 9191 and volume /data from docker/docker-compose.yml (service web), which runs the image this Dockerfile builds

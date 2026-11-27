@@ -3,6 +3,8 @@
 namespace Tests\Integration\Deploy\Platform\Probes;
 
 use App\Lib\Deploy\Platform\Probes\DockerfileProbe;
+use App\Lib\Deploy\Platform\ProjectContext;
+use Tests\Unit\Deploy\Compose\RepositoryImageServiceTest;
 
 /**
  * Is there a Dockerfile here the repository means to be built?
@@ -112,5 +114,84 @@ class DockerfileProbeTest extends ProbeTestCase
         $this->write('package.json', '{}');
 
         $this->assertFalse($this->probe()->evaluate($this->context()));
+    }
+
+    public function test_dispatcharr_takes_port_and_data_from_the_compose_service_running_its_image(): void
+    {
+        $this->writeDispatcharr();
+
+        $this->assertSame([
+            'dockerfile' => 'docker/Dockerfile',
+            'port_hint' => 9191,
+            'image_service' => [
+                'file' => 'docker/docker-compose.yml',
+                'service' => 'web',
+                'matched_by' => 'image',
+                'port' => 9191,
+                'volumes' => ['/data'],
+            ],
+        ], $this->probe()->evaluate($this->fromRepository('https://github.com/Dispatcharr/Dispatcharr.git')));
+    }
+
+    public function test_an_exposed_port_wins_over_the_compose_service(): void
+    {
+        $this->write('Dockerfile', "FROM node:20 AS build\nFROM nginx:alpine\nEXPOSE 3000\n");
+        $this->write('docker-compose.yml', "services:\n  web:\n    image: ghcr.io/acme/shop:latest\n    ports: ['9191:9191']\n");
+
+        $this->assertSame(
+            ['dockerfile' => 'Dockerfile', 'port_hint' => 3000],
+            $this->probe()->evaluate($this->fromRepository('https://github.com/acme/shop'))
+        );
+    }
+
+    public function test_an_expose_only_in_a_build_stage_gives_way_to_the_compose_port(): void
+    {
+        $this->write('Dockerfile', "FROM node:20 AS build\nEXPOSE 3000\nFROM nginx:alpine\n");
+        $this->write('docker-compose.yml', "services:\n  web:\n    build: .\n    ports: ['8080:9191']\n");
+
+        $this->assertSame(9191, $this->probe()->evaluate($this->context())['port_hint']);
+    }
+
+    public function test_the_compose_service_building_the_dockerfile_gives_its_port_and_volumes(): void
+    {
+        $this->write('docker/Dockerfile', "FROM python:3.12\n");
+        $this->write('compose.yml', "services:\n  app:\n    build:\n      context: .\n      dockerfile: docker/Dockerfile\n    ports: ['8000:8000']\n    volumes: ['.:/app', 'media:/app/media']\nvolumes:\n  media:\n");
+
+        $this->assertSame([
+            'dockerfile' => 'docker/Dockerfile',
+            'port_hint' => 8000,
+            'image_service' => ['file' => 'compose.yml', 'service' => 'app', 'matched_by' => 'build', 'port' => 8000, 'volumes' => ['/app/media']],
+        ], $this->probe()->evaluate($this->context()));
+    }
+
+    public function test_no_service_running_the_image_changes_nothing(): void
+    {
+        $this->write('Dockerfile', "FROM nginx:alpine\n");
+        $this->write('docker-compose.yml', "services:\n  web:\n    image: nginx:alpine\n    ports: ['9191:80']\n    volumes: ['./data:/data']\n");
+
+        $this->assertSame(['dockerfile' => 'Dockerfile'], $this->probe()->evaluate($this->fromRepository('https://github.com/acme/shop')));
+    }
+
+    public function test_the_engines_own_compose_file_is_never_read(): void
+    {
+        $this->write('Dockerfile', "FROM nginx:alpine\n");
+        $this->write('docker-compose.panelalpha.yml', "services:\n  app:\n    build: .\n    ports: ['8080:80']\n    volumes: ['data-data:/data']\n");
+
+        $this->assertSame(['dockerfile' => 'Dockerfile'], $this->probe()->evaluate($this->context()));
+    }
+
+    private function writeDispatcharr(): void
+    {
+        $this->write('docker/Dockerfile', "FROM node:24 AS frontend-builder\nFROM ghcr.io/dispatcharr/dispatcharr:base AS final\nENTRYPOINT [\"/app/docker/entrypoint.sh\"]\n");
+        foreach (RepositoryImageServiceTest::dispatcharrFiles() as $path => $yaml) {
+            $this->write($path, $yaml);
+        }
+    }
+
+    private function fromRepository(string $url): ProjectContext
+    {
+        $context = $this->context();
+
+        return ProjectContext::make($context->projectDir, $context->files, $url);
     }
 }

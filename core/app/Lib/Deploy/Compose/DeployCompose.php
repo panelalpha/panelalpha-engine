@@ -623,8 +623,8 @@ class DeployCompose
     }
 
     /**
-     * Give every `VOLUME` the Dockerfile declares a named volume: anonymous ones are
-     * orphaned by a recreate, and a bind mount would hide what the image ships there.
+     * Give every `VOLUME` the Dockerfile declares, and every path the repository's compose service running its image
+     * mounts, a named volume: anonymous ones are orphaned by a recreate, and a bind mount would hide what the image ships there.
      * A path something already mounts is left as it is; two paths folding onto one
      * slug get a volume each.
      *
