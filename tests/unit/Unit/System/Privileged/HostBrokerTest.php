@@ -19,7 +19,7 @@ final class HostBrokerTest extends TestCase
 
     public function test_the_cases_the_broker_is_checked_against_are_the_gateways_own(): void
     {
-        $this->assertSame(array_map(static fn (array $case): array => array_diff_key($case, ['sudo' => true]), $this->recorded()), HostBrokerCases::all());
+        $this->assertSame(array_map(static fn (array $case): array => array_diff_key($case, ['sudo' => true, 'container' => true]), $this->recorded()), HostBrokerCases::all());
     }
 
     public function test_every_case_asks_the_broker_and_none_runs_sudo(): void
@@ -151,14 +151,36 @@ final class HostBrokerTest extends TestCase
     /** @return iterable<string, array{\Closure(RootBuildCache): mixed}> */
     public static function refusedBuildCache(): iterable
     {
-        yield 'network that is an option' => [fn (RootBuildCache $cache) => $cache->buildKit('--privileged', '4g', 1, [], [], [])];
-        yield 'network with a space' => [fn (RootBuildCache $cache) => $cache->buildKit('a b', '4g', 1, [], [], [])];
-        yield 'memory with an option' => [fn (RootBuildCache $cache) => $cache->buildKit(null, '4g --privileged', 1, [], [], [])];
-        yield 'no pids' => [fn (RootBuildCache $cache) => $cache->buildKit(null, '4g', 0, [], [], [])];
-        yield 'mount source with a colon' => [fn (RootBuildCache $cache) => $cache->buildKit(null, '4g', 1, ['/src' => '/:/host'], [], [])];
-        yield 'relative mount source' => [fn (RootBuildCache $cache) => $cache->buildKit(null, '4g', 1, [], ['/out' => 'out'], [])];
-        yield 'mount source climbing out' => [fn (RootBuildCache $cache) => $cache->buildKit(null, '4g', 1, ['/src' => '/w/../../'], [], [])];
-        yield 'relative mount target' => [fn (RootBuildCache $cache) => $cache->buildKit(null, '4g', 1, ['src' => '/w/src'], [], [])];
+        $dockerfile = static fn (array $change): \Closure => static fn (RootBuildCache $cache) => $cache->buildDockerfile(...[
+            'network' => null, 'memory' => '4g', 'pids' => 1, 'source' => '/w/src', 'out' => '/w/out', 'context' => '',
+            'dockerfile' => 'Dockerfile', 'target' => null, 'args' => [], 'layouts' => [], ...$change,
+        ]);
+        $layout = ['ref' => 'acme/a:1', 'tag' => '1', 'digest' => 'sha256:'.str_repeat('0a', 32), 'dir' => '/w/layout'];
+        yield 'network that is an option' => [$dockerfile(['network' => '--privileged'])];
+        yield 'network with a space' => [$dockerfile(['network' => 'a b'])];
+        yield 'memory with an option' => [$dockerfile(['memory' => '4g --privileged'])];
+        yield 'no pids' => [$dockerfile(['pids' => 0])];
+        yield 'checkout with a colon' => [$dockerfile(['source' => '/:/host'])];
+        yield 'relative export dir' => [$dockerfile(['out' => 'out'])];
+        yield 'checkout climbing out' => [$dockerfile(['source' => '/w/../../'])];
+        yield 'context that is an option' => [$dockerfile(['context' => '--output=type=local,dest=/out'])];
+        yield 'absolute context' => [$dockerfile(['context' => '/etc'])];
+        yield 'context climbing out' => [$dockerfile(['context' => 'web/../..'])];
+        yield 'context with a line break' => [$dockerfile(['context' => "web\n--allow"])];
+        yield 'no Dockerfile' => [$dockerfile(['dockerfile' => ''])];
+        yield 'Dockerfile that is an option' => [$dockerfile(['dockerfile' => '-f'])];
+        yield 'Dockerfile climbing out' => [$dockerfile(['dockerfile' => '../Dockerfile'])];
+        yield 'target that is an option' => [$dockerfile(['target' => '-x'])];
+        yield 'target with a space' => [$dockerfile(['target' => 'run --allow'])];
+        yield 'build argument name with an equals sign' => [$dockerfile(['args' => ['A=B' => '1']])];
+        yield 'build argument name that is an option' => [$dockerfile(['args' => ['-A' => '1']])];
+        yield 'build argument value with a NUL' => [$dockerfile(['args' => ['A' => "1\0"]])];
+        yield 'layout image that is an option' => [$dockerfile(['layouts' => [['ref' => '--help'] + $layout]])];
+        yield 'layout tag with a path' => [$dockerfile(['layouts' => [['tag' => '1/../x'] + $layout]])];
+        yield 'layout digest that is not one' => [$dockerfile(['layouts' => [['digest' => 'sha256:abc'] + $layout]])];
+        yield 'build layout dir with a colon' => [$dockerfile(['layouts' => [['dir' => '/w/l:/etc'] + $layout]])];
+        yield 'railpack plan dir with a colon' => [fn (RootBuildCache $cache) => $cache->buildRailpack(null, '4g', 1, '/w/src', '/w/p:/etc', '/w/out')];
+        yield 'railpack network that is an option' => [fn (RootBuildCache $cache) => $cache->buildRailpack('--privileged', '4g', 1, '/w/src', '/w/plan', '/w/out')];
         yield 'account image that is an option' => [fn (RootBuildCache $cache) => $cache->railpackPrepare(null, '4g', 1, '--privileged', '/w/src', '/w/plan')];
         yield 'account image with a space' => [fn (RootBuildCache $cache) => $cache->railpackPrepare(null, '4g', 1, 'a b', '/w/src', '/w/plan')];
         yield 'plan dir with a colon' => [fn (RootBuildCache $cache) => $cache->railpackPrepare(null, '4g', 1, 'acme/a:1', '/w/src', '/w/p:/etc')];

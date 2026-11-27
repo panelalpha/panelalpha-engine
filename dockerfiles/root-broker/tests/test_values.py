@@ -61,7 +61,8 @@ class ValuesTest(unittest.TestCase):
             ('docker.limitCpu', 'c', '-1'), ('docker.limitCpu', 'c', '0'),
             ('docker.pruneBuildCacheAbove', '-1'), ('docker.pruneBuildCacheUntilFree', '-1'),
             ('host.processExists', '-1'), ('host.projectStats', '-1', 'u'), ('firewall.fail2banLog', '-5'),
-            ('firewall.ufwLog', '-5'), ('firewall.kernelBlockLog', '-5'), ('build-cache.buildKit', '', '512m', '-1', '0', '0'),
+            ('firewall.ufwLog', '-5'), ('firewall.kernelBlockLog', '-5'),
+            ('build-cache.buildDockerfile', '', '512m', '-1', '/w/src', '/w/out', '', 'Dockerfile', '', '0', '0'),
             ('compose.ftpSetQuota', file, 'u', '-1'), ('compose.ftpAddUser', file, 'u', '-1', '1001', '/home/ftpuser/u', ''),
         ]
         for name, *taken in given:

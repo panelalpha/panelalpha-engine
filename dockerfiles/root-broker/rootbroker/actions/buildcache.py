@@ -1,7 +1,8 @@
 """The `build-cache` area: one action per App\\System\\Privileged\\RootBuildCache method, under the same name.
 
 The containers run a repository's Dockerfile, so every bind-mount source must be one build's work directory below
-the build-cache root, walked right before the run. BuildKit gets only BuildCacheBuilder's own options.
+the build-cache root, walked right before the run. Core names a build by its values; the broker writes buildctl's
+words itself.
 """
 
 import re
@@ -9,9 +10,9 @@ import re
 from .. import dockerapi, paths, values
 from ..refused import Refused
 from . import hostapi, hostruns
-from .docker import build_network, mount_pairs
+from .docker import build_network
 from .rootscripts import BUILD_CACHE_RUN, BUILD_CACHE_WORK, HOST_CACHE_REGISTRY, PUBLISH_IMAGE
-from .sequence import reads, rest
+from .sequence import group, reads
 
 BUILDKIT_IMAGE = 'moby/buildkit:v0.34.1'
 RAILPACK_PLAN = 'railpack-plan-tmp.json'
@@ -24,16 +25,21 @@ MOUNTS = {
     '/oci': re.compile(r'layout-[0-9a-f]{8}'),
     'layouts': re.compile(r'layout-[0-9a-f]{8}'),
 }
-BUILDCTL_HEAD = ['build', '--progress=plain', '--frontend', 'dockerfile.v0']
-BUILDCTL_TAIL = ['--export-cache', 'type=local,dest=/out,mode=max,oci-mediatypes=true,image-manifest=true']
-BUILD_ARG = re.compile(r'build-arg:[^=\x00]+=[^\x00]*')
-LAYOUT_CONTEXT = re.compile(r'context:([^=\x00]+)=oci-layout://(base[0-9]+):([^@\x00]+)@([^\x00]+)')
+BUILDCTL_HEAD = ('build', '--progress=plain', '--frontend', 'dockerfile.v0')
+BUILDCTL_TAIL = ('--export-cache', 'type=local,dest=/out,mode=max,oci-mediatypes=true,image-manifest=true')
+RAILPACK_FRONTEND = 'ghcr.io/railwayapp/railpack-frontend:latest'
+STAGE = re.compile(r'[A-Za-z][A-Za-z0-9_.-]*')
+BUILD_ARG_NAME = re.compile(r'[^\s=\x00-][^\s=\x00]*')
+DIGEST = re.compile(values.IMAGE_DIGEST)
 
 
 memory = values.matching(values.MEMORY, 'memory limit')
 tag = values.matching(TAG, 'tag')
 read_sandbox = reads(build_network, memory, values.positive)
 registry = values.one_of((HOST_CACHE_REGISTRY,), 'registry')
+stage = values.optional(values.matching(STAGE, 'build stage'))
+build_arg_name = values.matching(BUILD_ARG_NAME, 'build argument')
+digest = values.matching(DIGEST, 'image digest')
 
 
 class Work:
@@ -59,63 +65,70 @@ class Work:
         return [self.source(target, source) + ':' + target + suffix for target, source in pairs]
 
 
-def directory_operand(value, allowed):
-    path = values.path(value)
-    if path not in allowed and not path.startswith('/src/'):
-        values.refuse('build directory', value)
-    return path
+def below_checkout(value, kind):
+    """A path inside the checkout, as a deploy names it: relative, never climbing out, never an option."""
+    if value.startswith('-'):
+        values.refuse(kind, value)
+    try:
+        return values.relative_path(value)
+    except Refused:
+        values.refuse(kind, value)
 
 
-def buildctl(arguments, stores):
-    """Accepts only the build BuildCacheBuilder::buildctl() writes."""
-    head, tail = arguments[:len(BUILDCTL_HEAD)], arguments[len(arguments) - len(BUILDCTL_TAIL):]
-    middle = arguments[len(BUILDCTL_HEAD):len(arguments) - len(BUILDCTL_TAIL)]
-    if head != BUILDCTL_HEAD or tail != BUILDCTL_TAIL or len(middle) < 4 or len(middle) % 2:
-        raise Refused('not a build the engine runs')
-    if middle[0] != '--local' or not middle[1].startswith('context=') or middle[2] != '--local' \
-            or not middle[3].startswith('dockerfile='):
-        raise Refused('not a build the engine runs')
-    directory_operand(middle[1].removeprefix('context='), ('/src',))
-    directory_operand(middle[3].removeprefix('dockerfile='), ('/src', '/plan'))
-    for flag, value in zip(middle[4::2], middle[5::2]):
-        option(flag, value, stores)
-    return arguments
+def context_directory(value):
+    return '/src' if value == '' else '/src/' + below_checkout(value, 'build context')
 
 
-def option(flag, value, stores):
-    if flag == '--oci-layout':
-        store, _, path = value.partition('=')
-        if store not in stores or path != '/layouts/' + store:
-            values.refuse('OCI layout', value)
-    elif flag != '--opt' or not frontend_option(value, stores):
-        values.refuse('build option', f'{flag} {value}')
+def dockerfile(value):
+    return below_checkout(value, 'Dockerfile')
 
 
-def frontend_option(value, stores):
-    if value.startswith(('filename=', 'target=')):
-        return '\0' not in value
-    if BUILD_ARG.fullmatch(value):
-        return True
-    layout = LAYOUT_CONTEXT.fullmatch(value)
-    if layout is None or layout.group(2) not in stores:
-        return False
-    values.image(layout.group(1))
-    tag(layout.group(3))
-    return re.fullmatch(values.IMAGE_DIGEST, layout.group(4)) is not None
+build_args = group(build_arg_name, values.text)
+layouts = group(values.image, tag, digest, values.mount_path)
 
 
-def build_kit(context, name, limit, pids, read_only, writable, arguments):
+def buildctl(context, dockerfile_directory, options):
+    """`buildctl build` of one Dockerfile frontend run, exporting only its cache to /out."""
+    return (*BUILDCTL_HEAD, '--local', 'context=' + context, '--local', 'dockerfile=' + dockerfile_directory, *options,
+            *BUILDCTL_TAIL)
+
+
+def frontend_options(filename, target, args):
+    target_option = ('--opt', 'target=' + target) if target else ()
+    arg_options = tuple(word for name, value in args for word in ('--opt', f'build-arg:{name}={value}'))
+    return ('--opt', 'filename=' + filename, *target_option, *arg_options)
+
+
+def layout_options(layouts):
+    """Each operator base as the store `base<n>` and the named context its `FROM` resolves to."""
+    options = ()
+    for index, (ref, layout_tag, layout_digest, _) in enumerate(layouts):
+        store = f'base{index}'
+        options += ('--oci-layout', f'{store}=/layouts/{store}',
+                    '--opt', f'context:{ref}=oci-layout://{store}:{layout_tag}@{layout_digest}')
+    return options
+
+
+def build_kit(context, name, limit, pids, read_only, out, cmd):
     work = Work(context)
-    if any(target not in ('/src', '/plan') and not target.startswith('/layouts/') for target, _ in read_only):
-        raise Refused('a build reads only its checkout, its plan and its layouts')
-    if [target for target, _ in writable] != ['/out']:
-        raise Refused('a build writes only its export')
-    stores = {target.removeprefix('/layouts/') for target, _ in read_only if target.startswith('/layouts/')}
     return (hostruns.Spec(
-        image=BUILDKIT_IMAGE, cmd=tuple(buildctl(arguments, stores)), entrypoint=('buildctl-daemonless.sh',),
-        binds=(*work.mounts(read_only, ':ro'), *work.mounts(writable, '')), network=name, runtime=dockerapi.SYSBOX_RUNTIME,
-        memory=hostruns.memory_bytes(limit), pids_limit=int(pids),
+        image=BUILDKIT_IMAGE, cmd=cmd, entrypoint=('buildctl-daemonless.sh',),
+        binds=(*work.mounts(read_only, ':ro'), *work.mounts([('/out', out)], '')), network=name,
+        runtime=dockerapi.SYSBOX_RUNTIME, memory=hostruns.memory_bytes(limit), pids_limit=int(pids),
     ),)
+
+
+def build_dockerfile(context, name, limit, pids, source, out, directory, filename, target, args, layouts):
+    stores = [(f'/layouts/base{index}', layout[3]) for index, layout in enumerate(layouts)]
+    options = (*frontend_options(filename, target, args), *layout_options(layouts))
+    cmd = buildctl(directory, directory, options)
+    return build_kit(context, name, limit, pids, [('/src', source), *stores], out, cmd)
+
+
+def build_railpack(context, name, limit, pids, source, plan, out):
+    options = frontend_options(RAILPACK_PLAN, '', [('BUILDKIT_SYNTAX', RAILPACK_FRONTEND)])
+    cmd = buildctl('/src', '/plan', options)
+    return build_kit(context, name, limit, pids, [('/src', source), ('/plan', plan)], out, cmd)
 
 
 def railpack_prepare(context, name, limit, pids, image, source, plan):
@@ -138,8 +151,14 @@ def copy_image_to_layout(context, address, ref, directory, name):
 
 
 ACTIONS = {
-    'buildKit': hostapi.asking(
-        reads(read_sandbox, mount_pairs, mount_pairs, rest(values.word)), hostruns.run_container, build_kit,
+    'buildDockerfile': hostapi.asking(
+        reads(read_sandbox, values.mount_path, values.mount_path, context_directory, dockerfile, stage, build_args,
+              layouts),
+        hostruns.run_container, build_dockerfile,
+    ),
+    'buildRailpack': hostapi.asking(
+        reads(read_sandbox, values.mount_path, values.mount_path, values.mount_path), hostruns.run_container,
+        build_railpack,
     ),
     'railpackPrepare': hostapi.asking(
         reads(read_sandbox, values.image, values.mount_path, values.mount_path),

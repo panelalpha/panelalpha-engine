@@ -113,16 +113,14 @@ class BuildCacheTest extends TestCase
 
     public function test_a_compose_service_builds_in_its_own_context_and_stage(): void
     {
-        $build = LocalRoot::buildKit((new BuildCacheBuilder(null))->buildArgv(
+        $build = LocalRoot::buildDockerfile((new BuildCacheBuilder(null))->buildArgv(
             self::WORK.'/src',
             self::WORK.'/out-00000001',
             ['context' => 'web', 'dockerfile' => 'Dockerfile.prod', 'target' => 'runtime', 'args' => []]
         ));
-        $line = implode(' ', $build['arguments']);
 
-        $this->assertStringContainsString('--local context=/src/web --local dockerfile=/src/web', $line);
-        $this->assertStringContainsString('--opt filename=Dockerfile.prod --opt target=runtime', $line);
-        $this->assertContains(self::WORK.'/out-00000001:/out', $build['mounts']);
+        $this->assertSame(['web', 'Dockerfile.prod', 'runtime'], [$build['context'], $build['dockerfile'], $build['target']]);
+        $this->assertSame([self::WORK.'/src', self::WORK.'/out-00000001'], [$build['source'], $build['out']]);
     }
 
     /** The account runs `railpack prepare .` and `buildx -f plan --build-arg BUILDKIT_SYNTAX=…`; so does the host. */
@@ -130,18 +128,18 @@ class BuildCacheTest extends TestCase
     {
         $builder = new BuildCacheBuilder('panelalpha-build');
         $prepare = $builder->railpackPrepareArgv('ghcr.io/panelalpha/engine-user-dind:v1', self::WORK.'/src', self::WORK.'/plan');
-        $build = LocalRoot::buildKit($builder->railpackBuildArgv(self::WORK.'/src', self::WORK.'/plan', self::WORK.'/out-0000000f'));
-        $line = implode(' ', $build['arguments']);
+        $build = $builder->railpackBuildArgv(self::WORK.'/src', self::WORK.'/plan', self::WORK.'/out-0000000f');
 
         $this->assertSame('build-cache.railpackPrepare', LocalRoot::action($prepare));
         $this->assertSame(
             ['panelalpha-build', '4g', '4096', 'ghcr.io/panelalpha/engine-user-dind:v1', self::WORK.'/src', self::WORK.'/plan'],
             LocalRoot::values($prepare)
         );
-        $this->assertStringContainsString('--local context=/src --local dockerfile=/plan --opt filename=railpack-plan-tmp.json', $line);
-        $this->assertStringContainsString('--opt build-arg:BUILDKIT_SYNTAX=ghcr.io/railwayapp/railpack-frontend', $line);
-        $this->assertContains(self::WORK.'/src:/src:ro', $build['mounts']);
-        $this->assertContains(self::WORK.'/plan:/plan:ro', $build['mounts']);
+        $this->assertSame('build-cache.buildRailpack', LocalRoot::action($build));
+        $this->assertSame(
+            ['panelalpha-build', '4g', '4096', self::WORK.'/src', self::WORK.'/plan', self::WORK.'/out-0000000f'],
+            LocalRoot::values($build)
+        );
     }
 
     public function test_only_build_caches_are_cache_refs(): void

@@ -1,8 +1,10 @@
-"""Plans each host-cases.json `broker` request on a scratch tree and compares it word for word with its `sudo` argv.
+"""Plans each host-cases.json `broker` request on a scratch tree and compares it word for word with its `sudo` argv,
+or a run on the host's daemon field for field with its `container` specs.
 
 Run as a script, it prints the comparison as a Markdown table.
 """
 
+import dataclasses
 import json
 import os
 import shlex
@@ -81,6 +83,11 @@ def entered(case):
 
 def resolved_argv(scratch, plan):
     return [scratch.outside(word) for word in plan.argv]
+
+
+def containers(scratch, plan):
+    """Each container a native host-daemon run starts, every field as the spec names it."""
+    return [json.loads(scratch.outside(json.dumps(dataclasses.asdict(spec)))) for spec in plan.native.args[1]]
 
 
 def namespaces(action):

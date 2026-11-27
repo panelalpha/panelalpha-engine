@@ -99,16 +99,12 @@ class HostRunsTest(support.Serving):
             given += [name, value]
         return [*given, image, script]
 
-    def build_kit(self, read_only=None, writable=None, network='panelalpha-build', limit='4g', arguments=None):
-        read_only = [('/src', self.work('src'))] if read_only is None else read_only
-        writable = [('/out', self.work('out-0a1b2c3d'))] if writable is None else writable
-        given = [network, limit, '4096', str(len(read_only))]
-        for target, source in read_only:
-            given += [target, source]
-        given.append(str(len(writable)))
-        for target, source in writable:
-            given += [target, source]
-        return [*given, *(BUILDCTL if arguments is None else arguments)]
+    def build_dockerfile(self, source=None):
+        return ['panelalpha-build', '4g', '4096', source or self.work('src'), self.work('out-0a1b2c3d'), '', 'Dockerfile',
+                '', '0', '0']
+
+    def build_railpack(self):
+        return ['panelalpha-build', '4g', '4096', self.work('src'), self.work('plan'), self.work('out-0a1b2c3d')]
 
 
 class CreateTest(HostRunsTest):
@@ -216,7 +212,7 @@ class CreateTest(HostRunsTest):
         })
 
     def test_a_buildkit_run_gets_the_sysbox_runtime_and_the_build_network(self):
-        result = self.ask('build-cache.buildKit', *self.build_kit())
+        result = self.ask('build-cache.buildDockerfile', *self.build_dockerfile())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.created(), {
             **ATTACHED,
@@ -234,8 +230,29 @@ class CreateTest(HostRunsTest):
             },
         })
 
+    def test_a_railpack_build_reads_its_plan_with_the_railpack_frontend(self):
+        result = self.ask('build-cache.buildRailpack', *self.build_railpack())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.created(), {
+            **ATTACHED,
+            'Image': 'moby/buildkit:v0.34.1',
+            'Cmd': [*BUILDCTL[:6], '--local', 'dockerfile=/plan', '--opt', 'filename=railpack-plan-tmp.json',
+                    '--opt', 'build-arg:BUILDKIT_SYNTAX=ghcr.io/railwayapp/railpack-frontend:latest', *BUILDCTL[-2:]],
+            'Entrypoint': ['buildctl-daemonless.sh'],
+            'Labels': {},
+            'HostConfig': {
+                'AutoRemove': False,
+                'Binds': [f"{self.work('src')}:/src:ro", f"{self.work('plan')}:/plan:ro",
+                          f"{self.work('out-0a1b2c3d')}:/out"],
+                'NetworkMode': 'panelalpha-build',
+                'Runtime': 'sysbox-runc',
+                'Memory': 4 << 30,
+                'PidsLimit': 4096,
+            },
+        })
+
     def test_a_finished_run_is_removed_with_its_anonymous_volumes(self):
-        result = self.ask('build-cache.buildKit', *self.build_kit())
+        result = self.ask('build-cache.buildDockerfile', *self.build_dockerfile())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(('DELETE', f'/containers/{CONTAINER_ID}?force=1&v=1'), self.asked)
 
@@ -461,7 +478,8 @@ class RefusalTest(HostRunsTest):
             ('docker.nodeBuild', self.build(mounts=[('/app', '/etc')])),
             ('docker.nodeBuild', self.build(read_only=[('/app', CA)])),
             ('docker.checkLiteSpeedSerial', ['0', '/etc/shadow']),
-            ('build-cache.buildKit', self.build_kit(read_only=[('/src', self.checkout)])),
+            ('build-cache.buildDockerfile', self.build_dockerfile(source=self.checkout)),
+            ('build-cache.buildRailpack', [*self.build_railpack()[:3], self.checkout, *self.build_railpack()[4:]]),
             ('build-cache.railpackPrepare',
              ['panelalpha-build', '4g', '4096', 'acme/a:1', self.checkout, self.work('plan')]),
             ('build-cache.copyImageToLayout',

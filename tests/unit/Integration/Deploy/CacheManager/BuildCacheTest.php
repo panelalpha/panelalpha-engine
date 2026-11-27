@@ -16,25 +16,20 @@ class BuildCacheTest extends TestCase
 
     private const DIGEST = 'sha256:abcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabca';
 
-    public function test_the_build_runs_isolated_with_the_checkout_read_only_and_no_image_output(): void
+    public function test_the_build_is_named_by_its_values_alone(): void
     {
         $request = (new BuildCacheBuilder('panelalpha-build'))->buildArgv(
             self::WORK.'/src',
             self::WORK.'/out-0000000f',
             ['context' => '', 'dockerfile' => 'docker/Dockerfile', 'target' => null, 'args' => ['VERSION' => '1']]
         );
-        $build = LocalRoot::buildKit($request);
-        $line = implode(' ', $build['arguments']);
 
-        $this->assertSame('build-cache.buildKit', LocalRoot::action($request));
-        $this->assertSame('panelalpha-build', $build['network']);
-        $this->assertContains(self::WORK.'/src:/src:ro', $build['mounts']);
-        $this->assertStringContainsString('--opt filename=docker/Dockerfile', $line);
-        $this->assertStringContainsString('--opt build-arg:VERSION=1', $line);
-        $this->assertStringContainsString('--export-cache type=local,dest=/out,mode=max', $line);
-        $this->assertStringNotContainsString('--output', $line);
-        $this->assertStringNotContainsString('docker.sock', $line);
-        $this->assertStringNotContainsString('--privileged', $line);
+        $this->assertSame('build-cache.buildDockerfile', LocalRoot::action($request));
+        $this->assertSame([
+            'network' => 'panelalpha-build', 'memory' => '4g', 'pids' => '4096', 'source' => self::WORK.'/src',
+            'out' => self::WORK.'/out-0000000f', 'context' => '', 'dockerfile' => 'docker/Dockerfile', 'target' => '',
+            'args' => ['VERSION' => '1'], 'layouts' => [],
+        ], LocalRoot::buildDockerfile($request));
         $this->assertSame([], LocalRoot::plain($request));
     }
 
@@ -54,16 +49,14 @@ class BuildCacheTest extends TestCase
     public function test_an_operator_base_is_a_read_only_named_layout_context(): void
     {
         $builder = new BuildCacheBuilder(null);
-        $build = LocalRoot::buildKit($builder->buildArgv(
+        $build = LocalRoot::buildDockerfile($builder->buildArgv(
             self::WORK.'/src',
             self::WORK.'/out-0000000f',
             ['context' => '', 'dockerfile' => 'Dockerfile', 'target' => null, 'args' => []],
             ['acme/base:1.2' => ['dir' => self::WORK.'/layout-0000000a', 'digest' => self::DIGEST]]
         ));
-        $line = implode(' ', $build['arguments']);
 
-        $this->assertContains(self::WORK.'/layout-0000000a:/layouts/base0:ro', $build['mounts']);
-        $this->assertStringContainsString('--oci-layout base0=/layouts/base0 --opt context:acme/base:1.2=oci-layout://base0:1.2@'.self::DIGEST, $line);
+        $this->assertSame([['acme/base:1.2', '1.2', self::DIGEST, self::WORK.'/layout-0000000a']], $build['layouts']);
         $export = $builder->exportLayoutArgv('acme/base:1.2', self::WORK.'/layout-0000000a');
         $this->assertSame('build-cache.copyImageToLayout', LocalRoot::action($export));
         $this->assertSame(

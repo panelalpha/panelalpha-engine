@@ -17,6 +17,7 @@ use App\System\Privileged\Root;
 use Symfony\Component\Process\Process;
 use Tests\Support\FakeProcess;
 use Tests\Support\InMemoryDatabase;
+use Tests\Support\LocalRoot;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
@@ -91,7 +92,7 @@ class BuildCacheProducerBuildsTest extends TestCase
 
         $ref = (string) BuildCache::ref(self::REPOSITORY, 'main', 'Dockerfile');
         $this->assertSame([$ref], $refs);
-        $this->assertSame(['build-cache.buildKit', 'scripts.publishBuildCache'], $host->actions());
+        $this->assertSame(['build-cache.buildDockerfile', 'scripts.publishBuildCache'], $host->actions());
         $this->assertContains(BuildCache::hostRef($ref), $host->call('scripts.publishBuildCache'));
         $this->assertSame("Building {$ref}", $this->said[0]);
         $this->assertMatchesRegularExpression('/^Published '.preg_quote($ref, '/').': build \d+\.\ds, publish \d+\.\ds$/', $this->said[1]);
@@ -100,7 +101,7 @@ class BuildCacheProducerBuildsTest extends TestCase
     public function test_a_build_that_fails_is_said_and_publishes_nothing(): void
     {
         $this->clone(['Dockerfile' => "FROM alpine\n"]);
-        $host = new ProducerHost(failing: ['build-cache.buildKit' => "#5 RUN make\nerror: one\nerror: two\nerror: three\n"]);
+        $host = new ProducerHost(failing: ['build-cache.buildDockerfile' => "#5 RUN make\nerror: one\nerror: two\nerror: three\n"]);
 
         $this->assertSame([], $this->buildAll($host));
 
@@ -137,7 +138,7 @@ class BuildCacheProducerBuildsTest extends TestCase
         $host = new ProducerHost;
 
         $this->assertCount(1, $this->buildAll($host));
-        $this->assertSame(['build-cache.buildKit', 'scripts.publishBuildCache'], $host->actions());
+        $this->assertSame(['build-cache.buildDockerfile', 'scripts.publishBuildCache'], $host->actions());
     }
 
     public function test_a_compose_file_below_the_root_builds_its_paths_from_its_own_folder(): void
@@ -214,12 +215,13 @@ class BuildCacheProducerBuildsTest extends TestCase
     {
         OperatorImage::query()->create(['ref' => 'whmcs-dev-base:php8.3', 'source' => 'pull', 'status' => OperatorImage::STATUS_READY]);
         $this->clone(['Dockerfile' => "FROM whmcs-dev-base:php8.3\nCOPY . .\n"]);
-        $host = new ProducerHost(layoutDigest: 'sha256:abc');
+        $digest = 'sha256:'.str_repeat('ab', 32);
+        $host = new ProducerHost(layoutDigest: $digest);
 
         $this->assertCount(1, $this->buildAll($host));
 
-        $this->assertSame(['build-cache.copyImageToLayout', 'build-cache.buildKit', 'scripts.publishBuildCache'], $host->actions());
-        $this->assertContains('context:whmcs-dev-base:php8.3=oci-layout://base0:php8.3@sha256:abc', $host->call('build-cache.buildKit'));
+        $this->assertSame(['build-cache.copyImageToLayout', 'build-cache.buildDockerfile', 'scripts.publishBuildCache'], $host->actions());
+        $this->assertSame([['whmcs-dev-base:php8.3', 'php8.3', $digest, $this->work.'/layout-'.substr(sha1('whmcs-dev-base:php8.3'), 0, 8)]], LocalRoot::buildDockerfile($host->call('build-cache.buildDockerfile'))['layouts']);
     }
 
     public function test_an_operator_image_the_registry_cannot_hand_out_is_said_and_built_without(): void
@@ -231,7 +233,7 @@ class BuildCacheProducerBuildsTest extends TestCase
         $this->assertCount(1, $this->buildAll($host));
 
         $this->assertSame('Could not copy whmcs-dev-base:php8.3 out of the cache registry; the build cannot start FROM it.', $this->said[0]);
-        $this->assertSame([], array_filter($host->call('build-cache.buildKit'), static fn (string $word): bool => str_contains($word, 'oci-layout')));
+        $this->assertSame([], LocalRoot::buildDockerfile($host->call('build-cache.buildDockerfile'))['layouts']);
     }
 
     public function test_the_default_branch_is_the_one_the_clone_checked_out(): void
@@ -262,7 +264,7 @@ class BuildCacheProducerBuildsTest extends TestCase
         $prepare = array_values(array_filter($host->calls, static fn (array $argv): bool => Root::askedAction($argv) === 'build-cache.railpackPrepare'));
         $this->assertCount(1, $prepare);
         $this->assertContains(AccountImage::REF, Root::askedValues($prepare[0]));
-        $this->assertContains('scripts.publishBuildCache', $host->actions());
+        $this->assertSame(['build-cache.railpackPrepare', 'build-cache.buildRailpack', 'scripts.publishBuildCache'], $host->actions());
     }
 
     public function test_a_repository_deployed_with_the_railpack_recipe_gets_its_railpack_cache(): void

@@ -172,36 +172,33 @@ final class LocalRoot
     }
 
     /**
-     * A `build-cache.buildKit` request as the broker reads it; [] for any other request. `mounts` are
-     * `source:target`, read-only ones `source:target:ro`.
+     * A `build-cache.buildDockerfile` request's values by name, as the broker reads them; [] for any other request.
+     * Each layout is `[ref, tag, digest, dir]`.
      *
      * @param  list<string>  $argv
-     * @return array{network: string, memory: string, pids: string, mounts: list<string>, arguments: list<string>}
+     * @return array{network?: string, memory?: string, pids?: string, source?: string, out?: string, context?: string, dockerfile?: string, target?: string, args?: array<string, string>, layouts?: list<list<string>>}
      */
-    public static function buildKit(array $argv): array
+    public static function buildDockerfile(array $argv): array
     {
-        if (self::action($argv) !== 'build-cache.buildKit') {
+        if (self::action($argv) !== 'build-cache.buildDockerfile') {
             return [];
         }
-        $values = self::values($argv);
-        $at = 0;
-        $network = (string) ($values[$at++] ?? '');
-        $memory = (string) ($values[$at++] ?? '');
-        $pids = (string) ($values[$at++] ?? '');
-        $mounts = [];
-        foreach (self::pairs($values, $at) as [$target, $source]) {
-            $mounts[] = $source.':'.$target.':ro';
+        $values = array_map(strval(...), self::values($argv));
+        $at = 8;
+        $args = [];
+        foreach (self::pairs($values, $at) as [$name, $value]) {
+            $args[$name] = $value;
         }
-        foreach (self::pairs($values, $at) as [$target, $source]) {
-            $mounts[] = $source.':'.$target;
+        $layouts = [];
+        for ($count = (int) ($values[$at++] ?? 0); $count > 0; $count--) {
+            $layouts[] = array_slice($values, $at, 4);
+            $at += 4;
         }
 
         return [
-            'network' => $network,
-            'memory' => $memory,
-            'pids' => $pids,
-            'mounts' => $mounts,
-            'arguments' => array_map(strval(...), array_slice($values, $at)),
+            ...array_combine(['network', 'memory', 'pids', 'source', 'out', 'context', 'dockerfile', 'target'], array_slice($values, 0, 8)),
+            'args' => $args,
+            'layouts' => $layouts,
         ];
     }
 

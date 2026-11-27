@@ -17,9 +17,6 @@ use App\System\Privileged\RootScripts;
  */
 final class BuildCacheBuilder
 {
-    /** The file name the account's Railpack build reads its plan from. */
-    public const RAILPACK_PLAN = 'railpack-plan-tmp.json';
-
     /** {@see BuildCache::repositoryPath()} takes a public https URL only. */
     private const CLONE_SCHEMES = ['https'];
 
@@ -73,7 +70,7 @@ final class BuildCacheBuilder
 
     /**
      * `railpack prepare .` in the checkout, as the account runs it, writing
-     * the plan to $planDir under {@see RAILPACK_PLAN}.
+     * the plan into $planDir, where {@see railpackBuildArgv()} reads it.
      *
      * @return list<string>
      */
@@ -92,27 +89,23 @@ final class BuildCacheBuilder
      */
     public function buildArgv(string $source, string $out, array $build, array $layouts = []): array
     {
-        $context = $build['context'] === '' ? '/src' : '/src/'.$build['context'];
-        $mounts = ['/src' => $source];
-        $opts = ['--opt', 'filename='.$build['dockerfile']];
-        if ($build['target'] !== null) {
-            array_push($opts, '--opt', 'target='.$build['target']);
-        }
-        foreach ($build['args'] as $name => $value) {
-            array_push($opts, '--opt', "build-arg:{$name}={$value}");
-        }
-        $index = 0;
+        $named = [];
         foreach ($layouts as $ref => $layout) {
-            $store = 'base'.$index++;
-            $mounts["/layouts/{$store}"] = $layout['dir'];
-            array_push(
-                $opts,
-                '--oci-layout', "{$store}=/layouts/{$store}",
-                '--opt', "context:{$ref}=oci-layout://{$store}:".self::layoutTag($ref).'@'.$layout['digest']
-            );
+            $named[] = ['ref' => $ref, 'tag' => self::layoutTag($ref), 'digest' => $layout['digest'], 'dir' => $layout['dir']];
         }
 
-        return $this->buildctl($mounts, $out, $context, $context, $opts);
+        return Privileged::buildCache()->buildDockerfile(
+            $this->network,
+            $this->memory,
+            $this->pids,
+            $source,
+            $out,
+            $build['context'],
+            $build['dockerfile'],
+            $build['target'],
+            $build['args'],
+            $named,
+        );
     }
 
     /**
@@ -122,13 +115,7 @@ final class BuildCacheBuilder
      */
     public function railpackBuildArgv(string $source, string $planDir, string $out): array
     {
-        return $this->buildctl(
-            ['/src' => $source, '/plan' => $planDir],
-            $out,
-            '/src',
-            '/plan',
-            ['--opt', 'filename='.self::RAILPACK_PLAN, '--opt', 'build-arg:BUILDKIT_SYNTAX='.RailpackCache::FRONTEND_IMAGE]
-        );
+        return Privileged::buildCache()->buildRailpack($this->network, $this->memory, $this->pids, $source, $planDir, $out);
     }
 
     /**
@@ -169,22 +156,6 @@ final class BuildCacheBuilder
         return $colon !== false && ($slash === false || $colon > $slash)
             ? (string) preg_replace('/[^A-Za-z0-9_.-]/', '-', substr($ref, $colon + 1))
             : 'latest';
-    }
-
-    /**
-     * @param  array<string, string>  $mounts  container path => host path, read-only
-     * @param  list<string>  $opts
-     * @return list<string>
-     */
-    private function buildctl(array $mounts, string $out, string $context, string $dockerfileDir, array $opts): array
-    {
-        return Privileged::buildCache()->buildKit($this->network, $this->memory, $this->pids, $mounts, ['/out' => $out], [
-            'build', '--progress=plain',
-            '--frontend', 'dockerfile.v0',
-            '--local', 'context='.$context, '--local', 'dockerfile='.$dockerfileDir,
-            ...$opts,
-            '--export-cache', 'type=local,dest=/out,mode=max,oci-mediatypes=true,image-manifest=true',
-        ]);
     }
 
     /** The writer's address, as {@see BuildCache::hostRef()} names it. */

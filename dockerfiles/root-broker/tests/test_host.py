@@ -22,9 +22,11 @@ from rootbroker.server import Broker
 PRIVILEGED = os.path.join(support.HERE, '..', '..', '..', 'core', 'app', 'System', 'Privileged')
 GATEWAYS = {'host': 'RootHost.php', 'build-cache': 'RootBuildCache.php'}
 WORK = '/opt/panelalpha/shared-hosting/data/build-cache/0a1b2c3d4e5f'
-BUILDCTL = ['build', '--progress=plain', '--frontend', 'dockerfile.v0', '--local', 'context=/src', '--local', 'dockerfile=/src',
+DOCKERFILE = 'build-cache.buildDockerfile'
+RAILPACK = 'build-cache.buildRailpack'
+BUILDCTL = ('build', '--progress=plain', '--frontend', 'dockerfile.v0', '--local', 'context=/src', '--local', 'dockerfile=/src',
             '--opt', 'filename=Dockerfile',
-            '--export-cache', 'type=local,dest=/out,mode=max,oci-mediatypes=true,image-manifest=true']
+            '--export-cache', 'type=local,dest=/out,mode=max,oci-mediatypes=true,image-manifest=true')
 
 
 class CasesTest(unittest.TestCase):
@@ -42,6 +44,18 @@ class CasesTest(unittest.TestCase):
                         self.assertEqual(hostwork.resolved_argv(scratch, plan), expected)
                     self.assertEqual(passing, [])
                     dockerwork.close(plan)
+                finally:
+                    scratch.close()
+
+    def test_each_container_case_runs_its_container_field_for_field(self):
+        for case in hostwork.load():
+            if 'container' not in case:
+                continue
+            with self.subTest(case=case['name']):
+                scratch = hostwork.Scratch()
+                try:
+                    plan, _, _ = hostwork.plan_case(scratch, case)
+                    self.assertEqual(hostwork.containers(scratch, plan), case['container'])
                 finally:
                     scratch.close()
 
@@ -482,65 +496,116 @@ class BuildCacheTest(Scratch):
     def work(self, leaf, directory='0a1b2c3d4e5f'):
         return os.path.join(self.roots['engine'], 'data', 'build-cache', directory, leaf)
 
-    def build(self, read_only=None, writable=None, arguments=None, network='panelalpha-build', limit='4g'):
-        read_only = [('/src', self.work('src'))] if read_only is None else read_only
-        writable = [('/out', self.work('out-0a1b2c3d'))] if writable is None else writable
-        given = [network, limit, '4096', str(len(read_only))]
-        for pair in read_only:
+    def dockerfile(self, source=None, out=None, context='', dockerfile='Dockerfile', target='', args=(), layouts=(),
+                   network='panelalpha-build', limit='4g'):
+        given = [network, limit, '4096', source or self.work('src'), out or self.work('out-0a1b2c3d'), context,
+                 dockerfile, target, str(len(args))]
+        for pair in args:
             given += pair
-        given.append(str(len(writable)))
-        for pair in writable:
-            given += pair
-        return [*given, *(BUILDCTL if arguments is None else arguments)]
+        given.append(str(len(layouts)))
+        for layout in layouts:
+            given += layout
+        return given
+
+    def railpack(self, source=None, plan=None, out=None, network='panelalpha-build', limit='4g'):
+        return [network, limit, '4096', source or self.work('src'), plan or self.work('plan'),
+                out or self.work('out-0a1b2c3d')]
+
+    def layout(self, ref='acme/base:1', tag='1', digest='sha256:' + '0a' * 32, directory=None):
+        return ref, tag, digest, directory or self.work('layout-0a1b2c3d')
+
+    def container(self, name, given):
+        action = registry()[name]
+        return action.plan(action.check(given), self.policy, False).native.args[1][0]
 
     def test_a_build_of_its_own_work_directory_runs(self):
-        self.plan('build-cache.buildKit', *self.build(), host=False)
+        self.plan('build-cache.buildDockerfile', *self.dockerfile(), host=False)
+        self.plan('build-cache.buildRailpack', *self.railpack(), host=False)
+
+    def test_the_broker_writes_every_buildctl_word(self):
+        spec = self.container('build-cache.buildDockerfile', self.dockerfile(
+            context='web', dockerfile='docker/Dockerfile', target='run', args=[('A', '1')], layouts=[self.layout()]))
+        self.assertEqual(spec.cmd, (
+            'build', '--progress=plain', '--frontend', 'dockerfile.v0', '--local', 'context=/src/web',
+            '--local', 'dockerfile=/src/web', '--opt', 'filename=docker/Dockerfile', '--opt', 'target=run',
+            '--opt', 'build-arg:A=1', '--oci-layout', 'base0=/layouts/base0',
+            '--opt', 'context:acme/base:1=oci-layout://base0:1@sha256:' + '0a' * 32, *BUILDCTL[-2:]))
+        self.assertEqual(spec.binds, (f"{self.work('src')}:/src:ro", f"{self.work('layout-0a1b2c3d')}:/layouts/base0:ro",
+                                      f"{self.work('out-0a1b2c3d')}:/out"))
+        railpack = self.container('build-cache.buildRailpack', self.railpack())
+        self.assertEqual(railpack.cmd, (
+            *BUILDCTL[:6], '--local', 'dockerfile=/plan', '--opt', 'filename=railpack-plan-tmp.json',
+            '--opt', 'build-arg:BUILDKIT_SYNTAX=ghcr.io/railwayapp/railpack-frontend:latest', *BUILDCTL[-2:]))
+
+    def test_the_railpack_frontend_is_the_one_core_names(self):
+        with open(os.path.join(PRIVILEGED, '..', '..', 'Lib', 'Deploy', 'CacheManager', 'RailpackCache.php')) as f:
+            self.assertIn(f"FRONTEND_IMAGE = '{buildcache.RAILPACK_FRONTEND}';", f.read())
 
     def test_a_mount_from_anywhere_else_is_refused(self):
-        for read_only, writable in (
-            ([('/src', self.path('homes', 'alice', 'project'))], None),
-            ([('/src', '/')], None),
-            ([('/src', self.work('plan'))], None),
-            ([('/src', self.work('src', 'ffffffffffff'))], None),
-            ([('/src', self.work('src')), ('/etc', self.work('src'))], None),
-            (None, [('/out', self.work('out-0a1b2c3d')), ('/src', self.work('src'))]),
-            (None, [('/out', self.work('src'))]),
-            (None, []),
-            ([('/layouts/../x', self.work('layout-0a1b2c3d'))], None),
+        for name, given in (
+            (DOCKERFILE, self.dockerfile(source=self.path('homes', 'alice', 'project'))),
+            (DOCKERFILE, self.dockerfile(source='/')),
+            (DOCKERFILE, self.dockerfile(source=self.work('plan'))),
+            (DOCKERFILE, self.dockerfile(source=self.work('src', 'ffffffffffff'))),
+            (DOCKERFILE, self.dockerfile(out=self.work('src'))),
+            (DOCKERFILE, self.dockerfile(out=self.work('out-0a1b2c3d', 'ffffffffffff'))),
+            (DOCKERFILE, self.dockerfile(layouts=[self.layout(directory=self.work('src'))])),
+            (DOCKERFILE, self.dockerfile(layouts=[self.layout(directory=self.work('layout-0a1b2c3d', 'ffffffffffff'))])),
+            (RAILPACK, self.railpack(plan=self.work('src'))),
+            (RAILPACK, self.railpack(plan=self.work('out-0a1b2c3d'))),
         ):
-            with self.subTest(read_only=read_only, writable=writable):
-                self.refused('build-cache.buildKit', *self.build(read_only, writable), host=False)
+            with self.subTest(given=given):
+                self.refused(name, *given, host=False)
 
     def test_a_symlinked_source_is_refused(self):
         os.makedirs(os.path.dirname(self.work('src')))
         os.symlink('/', self.work('src'))
-        self.refused('build-cache.buildKit', *self.build(), host=False, why='symlink')
+        self.refused('build-cache.buildDockerfile', *self.dockerfile(), host=False, why='symlink')
+        self.refused('build-cache.buildRailpack', *self.railpack(), host=False, why='symlink')
 
-    def test_no_buildkit_option_but_the_engines_own(self):
-        tail = BUILDCTL[-2:]
-        head = BUILDCTL[:8]
-        for arguments in (
-            [],
-            ['build', '--progress=plain', '--allow', 'security.insecure', *BUILDCTL[2:]],
-            [*head, '--output', 'type=local,dest=/out', *tail],
-            [*head, '--opt', 'filename=Dockerfile', '--opt', 'source=evil/frontend', *tail],
-            [*head, '--oci-layout', 'base0=/etc', *tail],
-            [*BUILDCTL[:5], 'context=/etc', *BUILDCTL[6:]],
-            [*BUILDCTL[:-1], 'type=registry,ref=evil'],
+    def test_no_value_reaches_buildctl_as_an_option_or_outside_the_checkout(self):
+        for name, given in (
+            (DOCKERFILE, self.dockerfile(context='--output=type=local,dest=/out')),
+            (DOCKERFILE, self.dockerfile(context='/etc')),
+            (DOCKERFILE, self.dockerfile(context='../..')),
+            (DOCKERFILE, self.dockerfile(context='web/../../etc')),
+            (DOCKERFILE, self.dockerfile(context='web\n--allow=security.insecure')),
+            (DOCKERFILE, self.dockerfile(dockerfile='')),
+            (DOCKERFILE, self.dockerfile(dockerfile='-f')),
+            (DOCKERFILE, self.dockerfile(dockerfile='/etc/passwd')),
+            (DOCKERFILE, self.dockerfile(dockerfile='../Dockerfile')),
+            (DOCKERFILE, self.dockerfile(dockerfile='Dockerfile\r')),
+            (DOCKERFILE, self.dockerfile(target='-x')),
+            (DOCKERFILE, self.dockerfile(target='run --allow')),
+            (DOCKERFILE, self.dockerfile(target='run\n')),
+            (DOCKERFILE, self.dockerfile(args=[('A=B', '1')])),
+            (DOCKERFILE, self.dockerfile(args=[('-A', '1')])),
+            (DOCKERFILE, self.dockerfile(args=[('A B', '1')])),
+            (DOCKERFILE, self.dockerfile(args=[('', '1')])),
+            (DOCKERFILE, self.dockerfile(args=[('A', '1\x00')])),
+            (DOCKERFILE, self.dockerfile(layouts=[self.layout(ref='--help')])),
+            (DOCKERFILE, self.dockerfile(layouts=[self.layout(ref='acme/base:1=oci-layout://x')])),
+            (DOCKERFILE, self.dockerfile(layouts=[self.layout(tag='1@sha256:x')])),
+            (DOCKERFILE, self.dockerfile(layouts=[self.layout(tag='-1')])),
+            (DOCKERFILE, self.dockerfile(layouts=[self.layout(digest='sha256:abc')])),
+            (DOCKERFILE, self.dockerfile(layouts=[self.layout(digest='sha256:' + '0a' * 32 + ',type=registry')])),
+            (DOCKERFILE, [*self.dockerfile(), 'type=registry,ref=evil']),
+            (DOCKERFILE, self.dockerfile()[:-1]),
+            (RAILPACK, [*self.railpack(), '--allow']),
+            (RAILPACK, self.railpack()[:-1]),
         ):
-            with self.subTest(arguments=arguments):
-                self.refused('build-cache.buildKit', *self.build(arguments=arguments), host=False)
+            with self.subTest(given=given):
+                self.refused(name, *given, host=False)
 
-    def test_a_layout_context_names_a_mounted_store(self):
-        layout = [('/src', self.work('src')), ('/layouts/base0', self.work('layout-0a1b2c3d'))]
-        context = '--opt', 'context:acme/base:1=oci-layout://base0:1@sha256:' + '0a' * 32
-        arguments = [*BUILDCTL[:8], '--oci-layout', 'base0=/layouts/base0', *context, *BUILDCTL[-2:]]
-        self.plan('build-cache.buildKit', *self.build(layout, arguments=arguments), host=False)
-        self.refused('build-cache.buildKit', *self.build(arguments=arguments), host=False)
+    def test_a_build_argument_value_is_one_word_however_it_reads(self):
+        spec = self.container('build-cache.buildDockerfile', self.dockerfile(args=[('NOTE', "it's\nlong --allow")]))
+        self.assertIn("build-arg:NOTE=it's\nlong --allow", spec.cmd)
 
     def test_the_host_network_and_no_memory_limit_are_refused(self):
-        self.refused('build-cache.buildKit', *self.build(network='host'), host=False)
-        self.refused('build-cache.buildKit', *self.build(limit='0'), host=False)
+        self.refused('build-cache.buildDockerfile', *self.dockerfile(network='host'), host=False)
+        self.refused('build-cache.buildDockerfile', *self.dockerfile(limit='0'), host=False)
+        self.refused('build-cache.buildRailpack', *self.railpack(network='host'), host=False)
+        self.refused('build-cache.buildRailpack', *self.railpack(limit='0'), host=False)
         self.refused('build-cache.railpackPrepare', 'host', '4g', '4096', 'acme/a:1', self.work('src'), self.work('plan'), host=False)
 
     def test_the_layout_copy_reaches_only_the_writer(self):
