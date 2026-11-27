@@ -64,6 +64,12 @@ final class AppLauncher
     /** Set with RELEASE_FAILED: whether any app container was running before the release (null: unknown). */
     public const RAN_BEFORE_RELEASE = 'ran_before_release';
 
+    /**
+     * Follows `Port <n>` in the sentence {@see portConflictCause()} writes; the explainer's `port-held-in-account` rule
+     * reads it back, so telemetry reports the failure as explained.
+     */
+    public const PORT_HELD_IN_ACCOUNT = 'is already allocated inside the account';
+
     /** A swap that gave up beside the running version for a volume both copies write to: it gates the in-place start. */
     private ?ZeroDowntimeRedeploy $inPlaceFor = null;
 
@@ -593,13 +599,13 @@ final class AppLauncher
         }
         $holder = (new PortBlockers($this->project))->holderOf($port);
         if ($holder === null) {
-            return "Port {$port} is already allocated inside the account and no container of this project "
+            return "Port {$port} ".self::PORT_HELD_IN_ACCOUNT.' and no container of this project '
                 .'publishes it, so the new version could not start. Another container in the account holds it: '
                 .'stop it and deploy again.';
         }
         $origin = $holder['service'] === '' ? '' : " (service '{$holder['service']}' of the compose project '{$holder['project']}')";
 
-        return "Port {$port} is already allocated inside the account by the container {$holder['name']}{$origin}, "
+        return "Port {$port} ".self::PORT_HELD_IN_ACCOUNT." by the container {$holder['name']}{$origin}, "
             .'so the new version could not start. Stop that container and deploy again.';
     }
 

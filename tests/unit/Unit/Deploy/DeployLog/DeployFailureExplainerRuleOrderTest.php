@@ -23,6 +23,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'step-timed-out',
             'dependency-failed',
             'new-version-empty-page',
+            'port-held-in-account',
             'sysbox-not-running',
             'sysbox-fs-connection-lost',
             'go-toolchain-too-old',

@@ -684,8 +684,8 @@ class DeployFailureExplainer
     }
 
     /**
-     * What the engine words itself (watchdog stops, timeouts, submodules, dependencies, the switch gate, whose sentence passes
-     * as is). First, because each quotes a command line or another program's output that later rules would otherwise claim.
+     * What the engine words itself (watchdog stops, timeouts, submodules, dependencies, the switch gate and a held port, whose
+     * sentences pass as is). First, because each quotes a command line or another program's output that later rules would otherwise claim.
      *
      * @see StepWatchdog
      * @see DependencyFailure
@@ -780,6 +780,13 @@ class DeployFailureExplainer
 
             'new-version-empty-page' => [
                 '/'.preg_quote(self::EMPTY_NEW_VERSION, '/').'[^\n]*/',
+                static fn (array $m): string => $m[0],
+            ],
+
+            // A host port another container in the account publishes: the sentence names that container, or says no
+            // container of the project holds it, and Docker's bind error under it names neither.
+            'port-held-in-account' => [
+                '/\bPort \d+ '.preg_quote(AppLauncher::PORT_HELD_IN_ACCOUNT, '/').'\b[^\n]*/',
                 static fn (array $m): string => $m[0],
             ],
         ];
