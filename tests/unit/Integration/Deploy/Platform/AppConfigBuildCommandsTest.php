@@ -254,6 +254,38 @@ class AppConfigBuildCommandsTest extends TestCase
     }
 
     /**
+     * The platform's own `{{js.install}}` and `{{js.build:…}}` reached the build verbatim once an app config added a
+     * build step beside them, as only the app config's commands were resolved.
+     */
+    public function test_the_platforms_js_placeholders_are_resolved_beside_an_app_config_build_step(): void
+    {
+        $dir = sys_get_temp_dir() . '/pa-js-platform-' . bin2hex(random_bytes(6));
+        $files = [
+            'package.json' => (string) json_encode(['scripts' => ['build' => 'tsc', 'start' => 'node dist/index.js']]),
+            'package-lock.json' => '{"lockfileVersion": 3}',
+            AppConfigDirectory::DIRNAME . '/' . AppConfigDirectory::CONFIG => "commands:\n  - id: generate\n    stage: build\n    run: 'node scripts/generate.js'\n",
+        ];
+        foreach ($files as $path => $contents) {
+            @mkdir(dirname($dir . '/' . $path), 0777, true);
+            file_put_contents($dir . '/' . $path, $contents);
+        }
+
+        try {
+            $decision = DetectProjectStrategy::detect($dir, 'https://github.com/acme/app');
+        } finally {
+            foreach (array_keys($files) as $path) {
+                @unlink($dir . '/' . $path);
+            }
+            @rmdir($dir . '/' . AppConfigDirectory::DIRNAME);
+            @rmdir($dir);
+        }
+
+        $this->assertSame('node', $decision['strategy']);
+        $this->assertSame('HUSKY=0 LEFTHOOK=0 CI=1 npm ci --no-audit --no-fund', $decision['install_command']);
+        $this->assertSame('{ { npm run build; } || true; } && node scripts/generate.js', $decision['build_command']);
+    }
+
+    /**
      * Oriveo: the Next app is an npm workspace under web/ and the repository
      * root has no package.json. `extends: nextjs` + `app_root: web` handed
      * `{{js.install}}` to the host build verbatim.

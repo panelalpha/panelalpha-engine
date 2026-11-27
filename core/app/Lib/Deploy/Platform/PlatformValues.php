@@ -277,7 +277,8 @@ final class PlatformValues
 
     /**
      * `install_command`/`build_command` with an app config's build commands folded in, as the host build reads only
-     * those; a resolver answers for the manifest's command, never for the app config's replacement of it.
+     * those; a resolver answers for the manifest's command, never for the app config's replacement of it, and a JS
+     * placeholder is resolved in either.
      *
      * @param  array<string, mixed>  $decision
      * @return array<string, mixed>
@@ -299,7 +300,7 @@ final class PlatformValues
         foreach (StageResolver::commandsFor(PlatformStage::BUILD, $manifest, $appConfig, null, $context) as $command) {
             $run = in_array($command, $own, true)
                 ? self::resolveJsPlaceholder($manifest, $context, $command->run, $decision)
-                : ($resolved[$command->id] ?? $command->run);
+                : ($resolved[$command->id] ?? self::resolveJsPlaceholder($manifest, $context, $command->run, $decision));
             if (trim($run) === '') {
                 continue;
             }

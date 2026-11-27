@@ -51,7 +51,7 @@ commands:
     stage: build
     when:
       script: build
-    run: 'npm run build'
+    run: '{{js.build:npm run build}}'
     optional: true
     description: 'Only when package.json defines a build script; a plain server has nothing to build.'
   - id: serve

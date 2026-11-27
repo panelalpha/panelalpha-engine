@@ -169,6 +169,56 @@ class AppInspectorTest extends TestCase
         $this->assertStringContainsString('npm ci', implode(' ', $runs));
     }
 
+    /**
+     * Fallomai/openui builds `client/` with `bun run --cwd client build`: the deploy installs client/ first, and the
+     * build stage has to say so rather than the generic `npm run build` the platform falls back to.
+     */
+    public function test_a_sub_package_build_is_the_same_command_in_the_stage_and_the_decision(): void
+    {
+        $this->writeSubPackageProject();
+
+        $app = AppInspector::inspect($this->tmpDir)['application'];
+        $build = array_column($app['stages']['build'], 'run', 'id');
+
+        $this->assertSame('node', $app['strategy']);
+        $this->assertSame("(cd 'client' && HUSKY=0 LEFTHOOK=0 CI=1 bun install) && bun run build", $app['commands']['build']);
+        $this->assertSame($app['commands']['build'], $build['npm-build']);
+        $this->assertSame($app['commands']['install'], $build['npm-install']);
+    }
+
+    public function test_an_app_config_build_step_leaves_each_platform_command_named_as_it_runs(): void
+    {
+        $this->writeSubPackageProject();
+        $this->writeFile('panelalpha.yaml', <<<YAML
+        commands:
+          - id: generate
+            stage: build
+            run: 'node scripts/generate.js'
+        YAML);
+
+        $app = AppInspector::inspect($this->tmpDir)['application'];
+        $build = array_column($app['stages']['build'], 'run', 'id');
+
+        $this->assertSame('HUSKY=0 LEFTHOOK=0 CI=1 bun install', $build['npm-install']);
+        $this->assertSame("(cd 'client' && HUSKY=0 LEFTHOOK=0 CI=1 bun install) && bun run build", $build['npm-build']);
+        $this->assertSame('node scripts/generate.js', $build['generate']);
+        $this->assertSame('HUSKY=0 LEFTHOOK=0 CI=1 bun install', $app['commands']['install']);
+        $this->assertStringContainsString($build['npm-build'], (string) $app['commands']['build']);
+    }
+
+    private function writeSubPackageProject(): void
+    {
+        $this->writeFile('package.json', (string) json_encode([
+            'scripts' => ['build' => 'bun run --cwd client build', 'start' => 'bun server.ts'],
+        ]));
+        $this->writeFile('bun.lock', '{}');
+        $this->writeFile('client/package.json', (string) json_encode([
+            'devDependencies' => ['typescript' => '^5', 'vite' => '^6'],
+            'scripts' => ['build' => 'tsc && vite build'],
+        ]));
+        $this->writeFile('client/bun.lock', '{}');
+    }
+
     public function test_a_compose_projects_plan_names_the_port_its_deploy_routes_to(): void
     {
         $this->writeFile('docker-compose.yml', "services:\n  web:\n    image: myapp:latest\n    ports:\n      - \"5173:5173\"\n");

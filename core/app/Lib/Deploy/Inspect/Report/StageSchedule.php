@@ -10,6 +10,7 @@ use App\Lib\Deploy\Platform\PlatformCommand;
 use App\Lib\Deploy\Platform\PlatformManifest;
 use App\Lib\Deploy\Platform\PlatformSelector;
 use App\Lib\Deploy\Platform\PlatformStage;
+use App\Lib\Deploy\Platform\PlatformValues;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\StageResolver;
 
@@ -68,7 +69,7 @@ final class StageSchedule
             $commands = $this->commandsFor($hit['manifest'], $stage);
             if ($commands !== [] || StageResolver::isOverridden($stage, $this->plan)) {
                 $stages[$stage] = array_map(
-                    fn (PlatformCommand $c): array => $this->describe($c, $stage),
+                    fn (PlatformCommand $c): array => $this->describe($c, $stage, $hit['manifest']),
                     $commands
                 );
             }
@@ -137,11 +138,11 @@ final class StageSchedule
      *
      * @return array<string, mixed>
      */
-    private function describe(PlatformCommand $command, string $stage): array
+    private function describe(PlatformCommand $command, string $stage, ?PlatformManifest $manifest = null): array
     {
         return [
             'id' => $command->id,
-            'run' => $this->resolvedRun($command),
+            'run' => $this->resolvedRun($command, $manifest),
             'source' => StageResolver::sourceOf(
                 $command,
                 $stage,
@@ -158,24 +159,33 @@ final class StageSchedule
      * A command's text as it will actually run: a `{{js.install}}` placeholder shows what the decision
      * resolved it to for this project's lockfile.
      */
-    private function resolvedRun(PlatformCommand $command): string
+    private function resolvedRun(PlatformCommand $command, ?PlatformManifest $manifest): string
     {
         $resolved = $this->decision['resolved_commands'] ?? [];
         if (is_array($resolved) && is_string($resolved[$command->id] ?? null)) {
             return $resolved[$command->id];
         }
 
-        return $this->fromDecision($command->run) ?? $command->run;
+        return $this->fromDecision($command->run, $manifest) ?? $command->run;
     }
 
-    private function fromDecision(string $run): ?string
+    private function fromDecision(string $run, ?PlatformManifest $manifest): ?string
     {
         if (preg_match(self::JS_PLACEHOLDER, trim($run), $matches) !== 1) {
             return null;
+        }
+        if ($manifest !== null && $matches[1] !== 'start' && $this->appConfigBuilds()) {
+            return PlatformValues::resolveJsPlaceholder($manifest, $this->context, $run, $this->decision);
         }
         $field = self::PLACEHOLDER_FIELDS[$matches[1]] ?? null;
         $value = $field === null ? null : ($this->decision[$field] ?? null);
 
         return is_string($value) && trim($value) !== '' ? $value : null;
+    }
+
+    /** An app config's build commands join the decision's install and build fields, which then name no single command. */
+    private function appConfigBuilds(): bool
+    {
+        return ($this->appConfig?->commands(PlatformStage::BUILD) ?? []) !== [];
     }
 }
