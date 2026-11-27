@@ -2,6 +2,8 @@
 
 namespace App\Lib\Deploy\Platform\Runtime\Php;
 
+use App\System\Privileged\BuildStep;
+
 /**
  * The artisan asset publishes a project registers in `post-update-cmd`/`post-create-project-cmd`, which `install`
  * never runs, so vendor assets (Filament's CSS) would not reach public/. Only allow-listed arguments are taken.
@@ -56,6 +58,20 @@ final class AssetPublish
         }
 
         return implode('; ', $lines);
+    }
+
+    /**
+     * {@see buildCommand()} as the step a host build takes, by the text it stands for: the root broker writes the same
+     * lines from the publishes. None when the project registers none.
+     *
+     * @param  array<string, mixed>|null  $composer
+     * @return array<string, BuildStep>
+     */
+    public static function buildSteps(?array $composer): array
+    {
+        $commands = self::commands($composer);
+
+        return $commands === [] ? [] : [self::buildCommand($composer) => BuildStep::publish($commands)];
     }
 
     /** One bad argument drops the whole entry: publishing without the tag it named publishes something else. */

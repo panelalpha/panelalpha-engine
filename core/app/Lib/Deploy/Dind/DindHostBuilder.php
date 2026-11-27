@@ -13,6 +13,7 @@ use App\Lib\Deploy\Platform\Runtime\Images;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
 use App\Lib\Deploy\ProjectCache;
 use App\System\Privileged;
+use App\System\Privileged\BuildCommands;
 use App\System\Privileged\BuildContainer;
 use App\System\Privileged\PhpBuildSteps;
 
@@ -115,8 +116,7 @@ final class DindHostBuilder implements HostBuilder
     public function nodeBuildArgv(
         EngineAccount $account,
         string $image,
-        string $install,
-        string $build,
+        BuildCommands $commands,
         array $env = [],
         bool $isolateNodeModules = true,
         bool $isNode = true,
@@ -124,7 +124,7 @@ final class DindHostBuilder implements HostBuilder
     ): array {
         $projectDir = $account->projectDir();
         $workdir = PhpHostBuild::workingDir($appRoot);
-        $this->assertBuildable($projectDir, $image, $install, $build);
+        $this->assertBuildable($projectDir, $image, $commands->runsNothing());
         $cache = HostNodeBuild::cacheDirFor($account->username);
         $mounts = ['/app' => $projectDir, '/var/cache/pa-js' => $cache];
         if ($isolateNodeModules) {
@@ -136,8 +136,8 @@ final class DindHostBuilder implements HostBuilder
         $container = $this->container($account, $mounts, $workdir, $env, $image, $this->trustStoreMounts());
 
         return $isNode
-            ? Privileged::docker()->nodeBuild($container, $install, $build)
-            : Privileged::docker()->commandBuild($container, $install, $build);
+            ? Privileged::docker()->nodeBuild($container, $commands)
+            : Privileged::docker()->commandBuild($container, $commands);
     }
 
     /**
@@ -148,7 +148,7 @@ final class DindHostBuilder implements HostBuilder
     public function rustLibrariesArgv(EngineAccount $account, string $image, string $step): array
     {
         $projectDir = $account->projectDir();
-        $this->assertBuildable($projectDir, $image, '', $step);
+        $this->assertBuildable($projectDir, $image, false);
         $mounts = ['/app' => $projectDir, '/var/cache/pa-js' => HostNodeBuild::cacheDirFor($account->username)];
         $env = [...$this->trustStoreEnv(), ...$this->toolchainEnv()];
 
@@ -164,22 +164,21 @@ final class DindHostBuilder implements HostBuilder
      * @param  array<string, string|int>  $env
      * @return list<string>
      */
-    public function siteBuildArgv(EngineAccount $account, string $image, string $install, string $build, array $env = [], string $appRoot = ''): array
+    public function siteBuildArgv(EngineAccount $account, string $image, BuildCommands $commands, array $env = [], string $appRoot = ''): array
     {
         $projectDir = $account->projectDir();
-        $this->assertBuildable($projectDir, $image, $install, $build);
+        $this->assertBuildable($projectDir, $image, $commands->runsNothing());
         $mounts = ['/app' => $projectDir, '/var/cache/pa-js' => HostNodeBuild::cacheDirFor($account->username)];
         $env = [...$this->trustStoreEnv(), ...$this->toolchainEnv(), ...$this->callerEnv($env)];
 
         return Privileged::docker()->siteBuild(
             $this->container($account, $mounts, PhpHostBuild::workingDir($appRoot), $env, $image, $this->trustStoreMounts()),
-            $install,
-            $build,
+            $commands,
         );
     }
 
     /** Outside ~/project, a bad image reference or nothing to run is not recoverable, so it throws instead of returning a partial argv. */
-    private function assertBuildable(string $projectDir, string $image, string $install, string $build): void
+    private function assertBuildable(string $projectDir, string $image, bool $runsNothing): void
     {
         if (! HostNodeBuild::isSafeProjectDir($projectDir)) {
             throw new \InvalidArgumentException('Refusing host Node build outside ~/project');
@@ -187,7 +186,7 @@ final class DindHostBuilder implements HostBuilder
         if (! ImageTransfer::isSafeImageRef($image)) {
             throw new \InvalidArgumentException('Unsafe Node image ref');
         }
-        if (trim($install) === '' && trim($build) === '') {
+        if ($runsNothing) {
             throw new \InvalidArgumentException('Host Node build has no install/build command');
         }
     }

@@ -3,6 +3,7 @@
 namespace Tests\Unit\Deploy\Dind;
 
 use App\Lib\Deploy\Dind\DindHostBuilder;
+use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\Lib\Deploy\Platform\Runtime\Images;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\HostBuildTrustStoreFixtures;
@@ -43,8 +44,7 @@ class HostBuildTrustStoreTest extends TestCase
         return LocalRoot::build((new DindHostBuilder(null, $caBundle))->nodeBuildArgv(
             $this->account(),
             Images::NODE_IMAGE,
-            'pnpm install --frozen-lockfile',
-            'pnpm build'
+            HostBuildCommands::of('pnpm install --frozen-lockfile', 'pnpm build')
         ));
     }
 
@@ -112,8 +112,7 @@ class HostBuildTrustStoreTest extends TestCase
         $build = LocalRoot::build((new DindHostBuilder(null, self::HOST_BUNDLE))->nodeBuildArgv(
             $this->account(),
             Images::NODE_IMAGE,
-            'pnpm install',
-            'pnpm build',
+            HostBuildCommands::of('pnpm install', 'pnpm build'),
             ['SSL_CERT_FILE' => '/app/certs/custom.pem']
         ));
 

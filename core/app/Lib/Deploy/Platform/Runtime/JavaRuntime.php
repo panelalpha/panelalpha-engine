@@ -4,6 +4,7 @@ namespace App\Lib\Deploy\Platform\Runtime;
 
 use App\Lib\Deploy\AccountHomeRead;
 use App\Lib\Deploy\Platform\ProjectContext;
+use App\System\Privileged\BuildStep;
 
 /**
  * Java, where the build tool picks the image: a Gradle project built in the
@@ -401,6 +402,19 @@ final class JavaRuntime implements Runtime
             && is_file($projectDir.'/gradlew')
             && is_file($projectDir.'/gradle/wrapper/gradle-wrapper.jar')
             && is_file($projectDir.'/gradle/wrapper/gradle-wrapper.properties');
+    }
+
+    /**
+     * The steps a host build takes for {@see gradleBuildCommand()} through the project's wrapper and for
+     * {@see artifactCheckCommand()}, by the text each stands for; a build without the wrapper is one plain command.
+     *
+     * @return array<string, BuildStep>
+     */
+    public static function buildSteps(string $projectDir): array
+    {
+        $steps = [self::artifactCheckCommand() => BuildStep::javaArtifact()];
+
+        return self::hasGradleWrapper($projectDir) ? [self::gradleBuildCommand($projectDir) => BuildStep::gradleWrapper(), ...$steps] : $steps;
     }
 
     /**

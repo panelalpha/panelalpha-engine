@@ -6,6 +6,7 @@ use App\Lib\Deploy\Dind\BuildNetwork;
 use App\Lib\Deploy\Dind\DindEngine;
 use App\Lib\Deploy\Dind\DindHostBuilder;
 use App\Lib\Deploy\Engine\EngineAccount;
+use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\Lib\Deploy\Platform\Runtime\Images;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
 use Tests\Support\LocalRoot;
@@ -29,7 +30,7 @@ class BuildNetworkTest extends TestCase
     private function allBuilds(DindHostBuilder $builder): array
     {
         return array_map(LocalRoot::build(...), [
-            'node' => $builder->nodeBuildArgv($this->account(), Images::NODE_IMAGE, 'npm ci', 'npm run build'),
+            'node' => $builder->nodeBuildArgv($this->account(), Images::NODE_IMAGE, HostBuildCommands::of('npm ci', 'npm run build')),
             'php' => $builder->phpBuildArgv($this->account(), 'panelalpha/php:8.3-cli-bookworm-pa1', PhpHostBuild::steps('composer install', '', true)),
             'composer' => $builder->composerInstallArgv($this->account()),
         ]);

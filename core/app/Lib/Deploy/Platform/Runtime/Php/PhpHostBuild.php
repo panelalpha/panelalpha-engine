@@ -4,6 +4,7 @@ namespace App\Lib\Deploy\Platform\Runtime\Php;
 
 use App\Lib\Deploy\CacheManager\PhpBaseImage;
 use App\Lib\Deploy\Dind\DindHostBuilder;
+use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\Lib\Deploy\ProjectCache;
 use App\System\Privileged\PhpBuildSteps;
 
@@ -191,7 +192,7 @@ final class PhpHostBuild
      * @param  bool  $lockPhpContradicted  the lock pins a PHP its own packages reject, so the php requirement is not enforced
      * @param  bool  $pluginsRestricted  Composer reads the runtime manifest; see {@see runtimeManifest()}
      * @param  bool  $mirrorLock  copy the written lock to composer.lock; see {@see mirrorsRuntimeLock()}
-     * @param  ?string  $composerJson  read for the classmap directories and the merge plugin
+     * @param  ?string  $composerJson  read for the classmap directories, the merge plugin and the artisan publishes
      */
     public static function steps(
         string $install,
@@ -204,8 +205,8 @@ final class PhpHostBuild
         ?string $composerJson = null
     ): PhpBuildSteps {
         return new PhpBuildSteps(
-            $install,
-            $build,
+            HostBuildCommands::steps($install),
+            HostBuildCommands::steps($build, AssetPublish::buildSteps(self::composer($composerJson))),
             $hasComposer,
             self::pinnedMinor($phpVersion),
             $lockPhpContradicted,
@@ -219,7 +220,15 @@ final class PhpHostBuild
     /** Whether $steps leave anything for the container to run. */
     public static function runsAnything(PhpBuildSteps $steps): bool
     {
-        return trim($steps->install) !== '' || $steps->hasComposer || trim($steps->build) !== '';
+        return $steps->install !== [] || $steps->hasComposer || $steps->build !== [];
+    }
+
+    /** @return array<string, mixed>|null */
+    private static function composer(?string $composerJson): ?array
+    {
+        $decoded = json_decode((string) $composerJson, true);
+
+        return is_array($decoded) ? $decoded : null;
     }
 
     /** Whether composer.json requires {@see MERGE_PLUGIN}, without which its module manifests are never read. */

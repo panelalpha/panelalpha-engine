@@ -3,6 +3,7 @@
 namespace Tests\Unit\Deploy\Dind;
 
 use App\Lib\Deploy\Engine\EngineAccount;
+use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\Lib\Deploy\Platform\Runtime\Images;
 use App\Lib\Deploy\ProjectCache;
 use PHPUnit\Framework\TestCase;
@@ -24,8 +25,7 @@ class DindHostBuilderTest extends TestCase
         $build = LocalRoot::build($this->builder()->nodeBuildArgv(
             $this->account('saasstarterts', '1003:1003'),
             Images::NODE_IMAGE,
-            'npm ci',
-            'npx vite build',
+            HostBuildCommands::of('npm ci', 'npx vite build'),
             [],
             false
         ));
@@ -44,8 +44,7 @@ class DindHostBuilderTest extends TestCase
         $build = LocalRoot::build($this->builder()->nodeBuildArgv(
             $this->account('groupoffice'),
             Images::NODE_IMAGE,
-            'npm ci',
-            'npm run build',
+            HostBuildCommands::of('npm ci', 'npm run build'),
             [],
             true,
             true,
@@ -55,7 +54,7 @@ class DindHostBuilderTest extends TestCase
         $this->assertContains('/home/groupoffice/project:/app', $build['mounts']);
         $this->assertSame('/app/www', $build['workdir']);
         $this->assertContains(ProjectCache::dirFor('groupoffice').'/node_modules:/app/www/node_modules', $build['mounts']);
-        $this->assertSame(['npm ci', 'npm run build'], $build['steps']);
+        $this->assertSame(['', '', '', '', '', '1', 'command', '', 'npm ci', '1', 'command', '', 'npm run build'], $build['steps']);
     }
 
     public function test_the_composer_pass_runs_in_the_app_root(): void
@@ -72,8 +71,7 @@ class DindHostBuilderTest extends TestCase
         $this->builder()->nodeBuildArgv(
             new EngineAccount('evil', '/srv/evil'),
             Images::NODE_IMAGE,
-            'npm ci',
-            'npm run build'
+            HostBuildCommands::of('npm ci', 'npm run build')
         );
     }
 
@@ -83,17 +81,16 @@ class DindHostBuilderTest extends TestCase
         $this->builder()->nodeBuildArgv(
             $this->account('landingpagebolt'),
             'node:20; rm -rf /',
-            'npm ci',
-            'npm run build'
+            HostBuildCommands::of('npm ci', 'npm run build')
         );
     }
 
     public function test_a_command_runtime_asks_for_its_own_build_not_a_node_one(): void
     {
-        $request = $this->builder()->nodeBuildArgv($this->account('pyapp'), 'python:3.12-slim', 'pip install -r requirements.txt', '', [], false, false);
+        $request = $this->builder()->nodeBuildArgv($this->account('pyapp'), 'python:3.12-slim', HostBuildCommands::of('pip install -r requirements.txt', ''), [], false, false);
 
         $this->assertSame('docker.commandBuild', LocalRoot::action($request));
-        $this->assertSame(['pip install -r requirements.txt', ''], LocalRoot::build($request)['steps']);
+        $this->assertSame(['', '', '', '1', 'command', '', 'pip install -r requirements.txt', '0'], LocalRoot::build($request)['steps']);
     }
 
     public function test_the_rust_library_steps_are_named_not_scripted(): void
@@ -111,8 +108,7 @@ class DindHostBuilderTest extends TestCase
         $this->builder()->nodeBuildArgv(
             $this->account('landingpagebolt'),
             Images::NODE_IMAGE,
-            '',
-            ''
+            HostBuildCommands::of('', '')
         );
     }
 

@@ -9,6 +9,7 @@ use App\Lib\Deploy\Platform\Runtime\Python\ApplicationObject;
 use App\Lib\Deploy\Platform\Runtime\Python\StreamlitScript;
 use App\Lib\Deploy\Platform\SampleDirectory;
 use App\Lib\Deploy\Platform\TomlTable;
+use App\System\Privileged\BuildStep;
 
 /**
  * Python, versioned by `.python-version` when it pins one, else by `requires-python` in pyproject.toml; requirements.txt pins
@@ -319,6 +320,39 @@ final class PythonRuntime implements Runtime
     }
 
     /**
+     * {@see installCommand()} as the step a host build takes, by the text it stands for: the root broker writes that
+     * line from what is installed.
+     *
+     * @param  array<string, true>  $files
+     * @return array<string, BuildStep>
+     */
+    public static function installSteps(array $files, ?string $pyproject = null): array
+    {
+        return [self::installCommand($files, $pyproject) => self::installStep($files, $pyproject)];
+    }
+
+    /** @param  array<string, true>  $files */
+    private static function installStep(array $files, ?string $pyproject): BuildStep
+    {
+        if (isset($files['requirements.txt'])) {
+            return BuildStep::python('requirements');
+        }
+        if (isset($files['pipfile'])) {
+            return BuildStep::python(isset($files['pipfile.lock']) ? 'pipenv-sync' : 'pipenv-deploy');
+        }
+        if (self::isNonPackagePoetry($pyproject)) {
+            return BuildStep::python('poetry');
+        }
+        if (isset($files['uv.lock'])) {
+            [$group, $allGroups] = self::uvGroups($pyproject);
+
+            return BuildStep::python('uv', $group, $allGroups, self::isUvPackage($pyproject));
+        }
+
+        return BuildStep::python(self::declaresNothingToInstall($files, $pyproject) ? 'venv' : 'project');
+    }
+
+    /**
      * A committed Pipfile.lock is installed as-is, like `uv sync --frozen`: `install --deploy` aborts when the lock's hash lags
      * the Pipfile, though the project's own image installs it with `pipenv sync`.
      *
@@ -363,21 +397,36 @@ final class PythonRuntime implements Runtime
      */
     private static function uvGroupOption(?string $pyproject): string
     {
+        [$group, $allGroups] = self::uvGroups($pyproject);
+        if ($group !== '') {
+            return ' --group '.$group;
+        }
+
+        return $allGroups ? ' --all-groups' : '';
+    }
+
+    /**
+     * The server group a plain sync should take, or every group.
+     *
+     * @return array{string, bool}
+     */
+    private static function uvGroups(?string $pyproject): array
+    {
         if ($pyproject === null || ! self::declaresNoDependencies($pyproject)
             || preg_match('/^[ \t]*default-groups[ \t]*=/m', (string) TomlTable::body($pyproject, 'tool.uv')) === 1) {
-            return '';
+            return ['', false];
         }
         $groups = array_values(array_diff(self::dependencyGroups($pyproject), ['dev']));
         if ($groups === []) {
-            return '';
+            return ['', false];
         }
         foreach (self::UV_SERVER_GROUPS as $server) {
             if (in_array($server, $groups, true)) {
-                return ' --group '.$server;
+                return [$server, false];
             }
         }
 
-        return ' --all-groups';
+        return ['', true];
     }
 
     private static function declaresNoDependencies(string $pyproject): bool

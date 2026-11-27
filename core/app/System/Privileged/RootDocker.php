@@ -332,24 +332,32 @@ final class RootDocker
     }
 
     /**
-     * A Node project's $install, reusing node_modules, then its $build, under `sh -c` behind the image's own entrypoint;
+     * A Node project's install, reusing node_modules, then its build, under `sh -c` behind the image's own entrypoint;
      * the broker owns the script around both.
      *
      * @return list<string>
      */
-    public function nodeBuild(BuildContainer $container, string $install, string $build): array
+    public function nodeBuild(BuildContainer $container, BuildCommands $commands): array
     {
-        return $this->hostBuild(__FUNCTION__, $container, $this->commands($install, $build));
+        return $this->hostBuild(__FUNCTION__, $container, [
+            ...$commands->jsValues(),
+            $commands->keepLockfiles ? 'keep-lockfiles' : '',
+            $commands->legacyOpenssl ? 'legacy-openssl' : '',
+            ...BuildStep::listed(self::stepsOf($commands->install, [])),
+            ...BuildStep::listed(self::stepsOf($commands->build, [])),
+        ]);
     }
 
     /**
-     * A command runtime's $install and $build in the image it runs in, under `sh -c` behind the image's own entrypoint.
+     * A command runtime's install and build in the image it runs in, under `sh -c` behind the image's own entrypoint.
      *
      * @return list<string>
      */
-    public function commandBuild(BuildContainer $container, string $install, string $build): array
+    public function commandBuild(BuildContainer $container, BuildCommands $commands): array
     {
-        return $this->hostBuild(__FUNCTION__, $container, $this->commands($install, $build));
+        return $this->hostBuild(__FUNCTION__, $container, $this->plainSteps($commands, [BuildStep::PYTHON, BuildStep::RUST_PACKAGES], [
+            BuildStep::GO, BuildStep::CARGO_LOCKED, BuildStep::GRADLE_WRAPPER, BuildStep::JAVA_ARTIFACT,
+        ]));
     }
 
     /**
@@ -367,13 +375,14 @@ final class RootDocker
     }
 
     /**
-     * $install and $build under `--entrypoint sh`, for a site generator's image whose entrypoint runs the generator itself (Hugo's).
+     * The install and build under `--entrypoint sh`, for a site generator's image whose entrypoint runs the generator
+     * itself (Hugo's).
      *
      * @return list<string>
      */
-    public function siteBuild(BuildContainer $container, string $install, string $build): array
+    public function siteBuild(BuildContainer $container, BuildCommands $commands): array
     {
-        return $this->hostBuild(__FUNCTION__, $container, $this->commands($install, $build));
+        return $this->hostBuild(__FUNCTION__, $container, $this->plainSteps($commands, [], []));
     }
 
     /**
@@ -392,7 +401,8 @@ final class RootDocker
             $steps->mergesManifests ? 'merged-manifests' : '',
             (string) count($steps->classmapDirs),
             ...array_map(self::classmapDirectory(...), $steps->classmapDirs),
-            ...$this->commands($steps->install, $steps->build),
+            ...BuildStep::listed(self::stepsOf($steps->install, [])),
+            ...BuildStep::listed(self::stepsOf($steps->build, [BuildStep::PUBLISH])),
         ]);
     }
 
@@ -466,13 +476,39 @@ final class RootDocker
     }
 
     /**
-     * The project's own commands, each one line.
+     * A build in an image of its own, which neither keeps lockfiles nor turns on legacy OpenSSL: those are a Node build's.
      *
+     * @param  list<string>  $installKinds  the steps its install may hold besides commands
+     * @param  list<string>  $buildKinds  the steps its build may hold besides commands
      * @return list<string>
      */
-    private function commands(string $install, string $build): array
+    private function plainSteps(BuildCommands $commands, array $installKinds, array $buildKinds): array
     {
-        return [Arguments::operand($install), Arguments::operand($build)];
+        if ($commands->keepLockfiles || $commands->legacyOpenssl) {
+            throw InvalidArgument::of('build option', $commands->keepLockfiles ? 'keep-lockfiles' : 'legacy-openssl');
+        }
+
+        return [
+            ...$commands->jsValues(),
+            ...BuildStep::listed(self::stepsOf($commands->install, $installKinds)),
+            ...BuildStep::listed(self::stepsOf($commands->build, $buildKinds)),
+        ];
+    }
+
+    /**
+     * @param  list<BuildStep>  $steps
+     * @param  list<string>  $kinds  the kinds allowed besides commands
+     * @return list<BuildStep>
+     */
+    private static function stepsOf(array $steps, array $kinds): array
+    {
+        foreach ($steps as $step) {
+            if ($step->kind !== BuildStep::COMMAND && ! in_array($step->kind, $kinds, true)) {
+                throw InvalidArgument::of('build step', $step->kind);
+            }
+        }
+
+        return $steps;
     }
 
     private static function phpMinor(string $minor): string

@@ -1,8 +1,10 @@
 """The scripts the `docker` area's host build containers run, built from the values core sends.
 
 The project's own install and build commands are its shell, spliced in as they are once checked to be one line each;
-everything around them is the broker's: provisioning as the account, the git-hook strip, node_modules reuse, the PHP
-dependency steps and the report of an OOM kill. Each builder takes the container's working directory first.
+everything around them is the broker's: provisioning as the account, corepack and the environment core asks for by
+name, the steps core names (a Go build, artisan publishes) and how a step may fail, the git-hook strip, node_modules
+reuse, the lockfiles kept through an unfrozen install, the PHP dependency steps and the report of an OOM kill. Each
+builder takes the container's working directory first.
 """
 
 import hashlib
@@ -18,13 +20,16 @@ INSTALLED_MARKER = 'node_modules installed, building'
 PROVISIONED_PATH = '/tmp/corepack-bin:/tmp/corepack-npm/bin'
 MANIFEST_BACKUP = '/tmp/pa-package.json'
 LOCKFILES = ('package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock')
-PROVISIONING = (
-    ('npm install -g corepack', 'npm install -g --prefix /tmp/corepack-npm corepack'),
-    ('corepack enable', 'mkdir -p /tmp/corepack-bin && corepack enable --install-directory /tmp/corepack-bin'),
-)
+COREPACK = ("sh -c 'command -v corepack >/dev/null 2>&1 || npm install -g --prefix /tmp/corepack-npm corepack'"
+            ' && mkdir -p /tmp/corepack-bin && corepack enable --install-directory /tmp/corepack-bin')
+COREPACK_ENABLED = 'enable'
+COREPACK_SPEC = re.compile(r'pnpm@[0-9]+(?:\.[0-9]+){0,2}', re.ASCII)
+CI_INSTALL_ENV = 'HUSKY=0 LEFTHOOK=0 CI=1 '
+IGNORED_YARN_PATH = 'YARN_IGNORE_PATH=1 '
+KEPT_LOCKFILES = 'package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock'
+LEGACY_OPENSSL = ('{ case "$(node -v 2>/dev/null)" in v1[7-9].*|v[2-9][0-9].*) '
+                  'export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--openssl-legacy-provider";; esac; }')
 LEADING_ASSIGNMENT = re.compile(r'''[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S+)\s+''', re.ASCII)
-AND = re.compile(r'\s*&&\s*', re.ASCII)
-TOOLING = re.compile(r"(?:corepack\s|sh -c 'command -v corepack\s|npm\s+install\s+-g\s)", re.ASCII)
 STRIP_GIT_HOOKS = (
     "timeout 30 {runner} -e 'const fs=require(\"fs\");const p=JSON.parse(fs.readFileSync(\"package.json\",\"utf8\"));"
     'if(!p.scripts)process.exit(0);'
@@ -35,6 +40,42 @@ STRIP_GIT_HOOKS = (
     'if(typeof s!=="string")continue;const rest=cut(s);if(rest===""){delete p.scripts[k];removed=true;continue;}'
     'if(rest!==s.trim()){p.scripts[k]=rest;removed=true;}}'
     "if(removed)fs.writeFileSync(\"package.json\",JSON.stringify(p));' || true"
+)
+ARTISAN_PUBLISHES = ('vendor:publish', 'filament:assets')
+ARTISAN_WORD = re.compile(r'[A-Za-z0-9_=:./\\-]+', re.ASCII)
+GO_OUTPUT = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*', re.ASCII)
+GO_DIRECTORY = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.+@-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.+@-]*)*', re.ASCII)
+GO_GIT = '{ command -v git >/dev/null 2>&1 || apk add --no-cache git >/dev/null 2>&1; } || true'
+VENV = 'python -m venv .venv'
+PIP = '.venv/bin/pip install '
+PYTHON_INSTALLS = {
+    'requirements': PIP + '-r requirements.txt',
+    'pipenv-sync': PIP + 'pipenv && .venv/bin/pipenv sync',
+    'pipenv-deploy': PIP + 'pipenv && .venv/bin/pipenv install --deploy',
+    'poetry': PIP + 'poetry && VIRTUAL_ENV="$PWD/.venv" .venv/bin/poetry install --no-root --no-interaction',
+    'uv': (PIP + 'uv && UV_PYTHON_DOWNLOADS=never UV_PYTHON="$(command -v python)" VIRTUAL_ENV="$PWD/.venv"'
+           ' .venv/bin/uv sync --frozen'),
+    'project': PIP + '.',
+    'venv': '',
+}
+UV_GROUP = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*', re.ASCII)
+RUST_PACKAGES = ('{ command -v c++ && command -v make && command -v pkg-config; } >/dev/null 2>&1'
+                 ' || { apt-get update && apt-get install -y --no-install-recommends build-essential pkg-config'
+                 ' libssl-dev ca-certificates && rm -rf /var/lib/apt/lists/*; } || true')
+CARGO_LOCKED = 'cargo build --release --locked || cargo build --release'
+GRADLE_WRAPPER = 'chmod +x ./gradlew && ./gradlew --no-daemon assemble'
+JAVA_ARTIFACT = (
+    '( first() { find . -name "$1" -not -path "./.git/*" -print -quit 2>/dev/null; };'
+    ' if [ -e .panelalpha ] || [ -e panelalpha.yaml ] || [ -e panelalpha.md ]; then'
+    ' echo "PANELALPHA: this repository describes its own deploy; not checking what the build produced"; exit 0; fi;'
+    ' if [ -n "$(first "*.jar")" ]; then exit 0; fi;'
+    ' war="$(first "*.war")";'
+    ' if [ -n "$war" ]; then'
+    ' echo "PANELALPHA: the build produced a WAR ($war) and no jar, and the Java strategy runs a jar'
+    ' with java -jar. A WAR needs a servlet container: add a Dockerfile, or a source recipe that deploys it.";'
+    ' else echo "PANELALPHA: the build produced no jar, so there is nothing to run with java -jar.'
+    ' Add a Dockerfile, or a source recipe, that builds and serves this project."; fi;'
+    ' exit 1 )'
 )
 
 INSTALLER_PLUGINS = ('composer/installers', 'drupal/core-composer-scaffold', 'drupal/core-recipe-unpack',
@@ -85,6 +126,85 @@ def classmap_directory(value):
     return value
 
 
+def corepack(value):
+    """'' for none, `enable` for corepack's shims, or the pnpm it prepares as well."""
+    if value not in ('', COREPACK_ENABLED) and not COREPACK_SPEC.fullmatch(value):
+        values.refuse('corepack', value)
+    return value
+
+
+def artisan_publish(value):
+    """An artisan publish as core reads it from the project's composer.json: its command and allow-listed words."""
+    words = value.split(' ')
+    if words[0] not in ARTISAN_PUBLISHES or not all(ARTISAN_WORD.fullmatch(word) for word in words):
+        values.refuse('artisan publish', value)
+    return value
+
+
+go_output = values.matching(GO_OUTPUT, 'Go output')
+
+
+def go_package(value):
+    """The Go package built: the module root or a directory below it."""
+    if value != '.' and not (value.startswith('./') and GO_DIRECTORY.fullmatch(value[2:])):
+        values.refuse('Go package', value)
+    return value
+
+
+go_directory = values.matching(GO_DIRECTORY, 'Go package directory')
+
+
+def command_payload(given):
+    return (given.one(command),)
+
+
+def publish_payload(given):
+    return (tuple(publish for (publish,) in given.group(artisan_publish)),)
+
+
+def go_payload(given):
+    return (given.one(go_output), given.one(go_package), given.flag('cgo'),
+            tuple(directory for (directory,) in given.group(go_directory)))
+
+
+def python_payload(given):
+    install = given.one(values.one_of(tuple(PYTHON_INSTALLS), 'Python install'))
+    group, all_groups, project = given.one(values.optional(uv_group)), given.flag('all-groups'), given.flag('project')
+    if (install != 'uv' and (group or all_groups or project)) or (group and all_groups):
+        raise Refused(f'a {install} install takes no uv group or project')
+    return install, group, all_groups, project
+
+
+uv_group = values.matching(UV_GROUP, 'uv group')
+
+
+def nothing_more(given):
+    return ()
+
+
+PAYLOADS = {'command': command_payload, 'publish': publish_payload, 'go': go_payload, 'python': python_payload,
+            'rust-packages': nothing_more, 'cargo-locked': nothing_more, 'gradle-wrapper': nothing_more,
+            'java-artifact': nothing_more}
+
+
+def build_steps(*kinds):
+    """A list of steps, each its kind, `optional` or '', and what that kind takes: `command` the project's own
+    line, `publish` the artisan publishes, `go` the output, the package, `cgo` or '' and the packages it was picked
+    among, `python` what goes into the virtualenv and uv's group, `all-groups` and `project`; the Rust packages, the
+    locked cargo build, the Gradle wrapper and the Java artifact check take nothing."""
+    def take(given):
+        count = int(given.one(values.count))
+        if count > len(given.given) - given.at:
+            raise Refused('too few values')
+        return tuple(build_step(given, kinds) for _ in range(count))
+    return take
+
+
+def build_step(given, kinds):
+    kind = given.one(values.one_of(kinds, 'build step'))
+    return (kind, given.flag('optional'), *PAYLOADS[kind](given))
+
+
 def trimmed(text):
     return text.strip(TRIMMED)
 
@@ -102,6 +222,56 @@ def runnable(script):
     return reporting_oom(script)
 
 
+def publishes(commands):
+    """Each publish logged and allowed to fail on its own; backslashed words quoted, `--no-interaction` added."""
+    lines = []
+    for publish in commands:
+        label = f"'[panelalpha] build: php artisan {publish}"
+        words = [f"'{word}'" if '\\' in word else word for word in publish.split(' ')]
+        if '--no-interaction' not in words and '-n' not in words:
+            words.append('--no-interaction')
+        lines += [f"echo {label}' >&2",
+                  f"php artisan {' '.join(words)} || echo {label} failed (optional, continuing)' >&2"]
+    return '; '.join(lines)
+
+
+def go_build(output, package, cgo, ambiguous):
+    """`go build` of `package` into `output`, with git for modules fetched from a VCS, failing when it built no
+    program; naming the packages it picked among."""
+    note = '' if not ambiguous else 'echo ' + escapeshellarg(
+        f'PANELALPHA: several Go main packages ({", ".join(ambiguous)}); building {package}. '
+        'Set the build command to choose another.') + ' && '
+    return (f'{note}{GO_GIT} && {"CGO_ENABLED=1 " if cgo else ""}go build -o {output} {package}'
+            f' && {{ [ -x {output} ] || {{ echo "PANELALPHA: no runnable Go program found"; exit 1; }}; }}')
+
+
+def python_install(install, group, all_groups, project):
+    """The project's virtualenv and what goes into it; uv with the group a server runs, or every group."""
+    if install == 'venv':
+        return VENV
+    options = ''
+    if install == 'uv':
+        options = (f' --group {group}' if group else ' --all-groups' if all_groups else '') + (
+            '' if project else ' --no-install-project')
+    return f'{VENV} && {PYTHON_INSTALLS[install]}{options}'
+
+
+RENDERED = {'command': lambda run: run, 'publish': publishes, 'go': go_build, 'python': python_install,
+            'rust-packages': lambda: RUST_PACKAGES, 'cargo-locked': lambda: CARGO_LOCKED,
+            'gradle-wrapper': lambda: GRADLE_WRAPPER, 'java-artifact': lambda: JAVA_ARTIFACT}
+
+
+def rendered(step):
+    kind, optional, *payload = step
+    text = RENDERED[kind](*payload)
+    return f'{{ {{ {text}; }} || true; }}' if optional else text
+
+
+def joined(steps):
+    """The steps one after another, each only when the one before it succeeded."""
+    return trimmed(' && '.join(rendered(step) for step in steps))
+
+
 def without_leading_assignments(command_text):
     """The command without its leading `KEY=value` words."""
     command_text = trimmed(command_text)
@@ -110,28 +280,46 @@ def without_leading_assignments(command_text):
     return command_text
 
 
-def split_tooling(install):
-    """The install as its provisioning (`corepack enable`), which runs even on a cache hit, and the install itself,
-    which keeps the leading `HUSKY=0 …` words."""
-    whole = trimmed(install)
-    body = without_leading_assignments(whole)
-    assignments = whole[:len(whole) - len(body)]
-    segments = AND.split(body)
-    if segments == ['']:
-        return '', ''
-    prepare = []
-    while segments and TOOLING.match(segments[0]):
-        prepare.append(segments.pop(0))
-    rest = ' && '.join(segments)
-    return ' && '.join(prepare), '' if rest == '' else assignments + rest
+def keeping_lockfiles(install):
+    """The install in its own shell between a copy of the checkout's lockfiles and their return, so an unfrozen
+    install leaves them as they were; the install's leading `KEY=value` words stay outside."""
+    body = without_leading_assignments(install)
+    if "'" in body:
+        raise Refused('an install whose lockfiles are kept cannot hold a single quote')
+    return (install[:len(install) - len(body)] + f"sh -c 'for f in {KEPT_LOCKFILES}; do if [ -f \"$f\" ]; then "
+            f'cp "$f" "/tmp/pa-lock.$f"; fi; done; {body}; s=$?; for f in {KEPT_LOCKFILES}; do '
+            f'if [ -f "/tmp/pa-lock.$f" ]; then cp "/tmp/pa-lock.$f" "$f"; fi; done; exit $s\'')
 
 
-def provisioning(install):
-    """The provisioning run as the account, which cannot write npm's global prefix or /usr/local/bin."""
-    prepare, _ = split_tooling(install)
-    for needle, replacement in PROVISIONING:
-        prepare = prepare.replace(needle, replacement)
-    return prepare
+def js_install(install_steps, ci_env, ignore_yarn_path, keep_lockfiles):
+    """The install with the environment core asked for in front: CI and no git hooks, Yarn's own release ignored."""
+    install = joined(install_steps)
+    if install == '':
+        if ci_env or ignore_yarn_path or keep_lockfiles:
+            raise Refused('an install option with no install')
+        return ''
+    if keep_lockfiles:
+        install = keeping_lockfiles(install)
+    return (CI_INSTALL_ENV if ci_env else '') + (IGNORED_YARN_PATH if ignore_yarn_path else '') + install
+
+
+def provisioning(spec, install):
+    """corepack's shims and the pnpm it prepares, installed as the account, which cannot write npm's global prefix
+    or /usr/local/bin."""
+    if spec == '':
+        return ''
+    if install == '':
+        raise Refused('corepack with no install')
+    return COREPACK if spec == COREPACK_ENABLED else f'{COREPACK} && corepack prepare {spec} --activate'
+
+
+def legacy_build(build, legacy_openssl):
+    """The build, on Node 17 and later with OpenSSL's legacy provider, which webpack 4's MD4 hashing needs."""
+    if not legacy_openssl:
+        return build
+    if build == '':
+        raise Refused('the legacy OpenSSL provider with no build')
+    return LEGACY_OPENSSL + ' && ' + build
 
 
 def install_key(install):
@@ -167,13 +355,13 @@ def install_step(install, directory):
     return strip_git_hooks_step(install, manifest) + ' && ' + restoring
 
 
-def node_build(directory, install, build):
+def node_build(directory, spec, ci_env, ignore_yarn_path, keep_lockfiles, legacy_openssl, install_steps, build_steps):
     """A Node project's install, reusing node_modules, then its build, in the application's `directory`."""
-    if trimmed(install) == '' and trimmed(build) == '':
+    install = js_install(install_steps, ci_env, ignore_yarn_path, keep_lockfiles)
+    build = legacy_build(joined(build_steps), legacy_openssl)
+    if install == '' and build == '':
         return runnable('')
-    build = trimmed(build)
-    prepare = provisioning(install)
-    _, install = split_tooling(install)
+    prepare = provisioning(spec, install)
     parts = [f'export PATH={PROVISIONED_PATH}:$PATH']
     if prepare != '':
         parts.append(prepare)
@@ -186,12 +374,12 @@ def node_build(directory, install, build):
     return runnable(' && '.join(parts))
 
 
-def plain_build(directory, install, build):
-    """The install and the build in a recipe's own image, the install's provisioning run as the account."""
-    prepare = provisioning(install)
-    _, install = split_tooling(install)
+def plain_build(directory, spec, ci_env, ignore_yarn_path, install_steps, build_steps):
+    """The install and the build in a recipe's own image, corepack provisioned as the account."""
+    install = js_install(install_steps, ci_env, ignore_yarn_path, False)
+    prepare = provisioning(spec, install)
     parts = [f'export PATH={PROVISIONED_PATH}:$PATH', prepare] if prepare != '' else []
-    parts += [part for part in (trimmed(install), trimmed(build)) if part != '']
+    parts += [part for part in (install, joined(build_steps)) if part != '']
     return runnable(' && '.join(parts))
 
 
@@ -234,20 +422,22 @@ def dependency_steps(install, minor, contradicted, restricted, mirrored, merged,
     return steps
 
 
-def php_build(directory, composer, minor, contradicted, restricted, mirrored, merged, directories, install, build):
+def php_build(directory, composer, minor, contradicted, restricted, mirrored, merged, directories, install_steps,
+              build_steps):
     """A PHP project's dependency steps, then its asset steps, under `sh -e`: Composer pinned to the served PHP minor,
     plugins only under the runtime manifest's list, the merge plugin's update and the lock mirror when asked."""
-    install = trimmed(install)
+    install = joined(install_steps)
+    build = joined(build_steps)
     if install == '' and composer:
         install = DEFAULT_INSTALL
     if install != '' and restricted:
         install = trimmed(NO_PLUGINS.sub('', install))
     steps = dependency_steps(install, minor, contradicted, restricted, mirrored, merged, directories) if install else []
-    if trimmed(build) != '':
+    if build != '':
         steps.append('echo "[panelalpha] build: assets" >&2')
         if restricted:
             steps.append('php -r ' + escapeshellarg(RESTORE_ALLOW_PLUGINS))
-        steps.append(trimmed(build))
+        steps.append(build)
     return runnable('\n'.join(steps))
 
 

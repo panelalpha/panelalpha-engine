@@ -6,6 +6,7 @@ use App\Lib\Deploy\CacheManager\PhpBaseImage;
 use App\Lib\Deploy\Dind\DindHostBuilder;
 use App\Lib\Deploy\Engine\EngineAccount;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
+use App\System\Privileged\BuildStep;
 use App\System\Privileged\PhpBuildSteps;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\DindHostBuilderPhpFixtures;
@@ -87,10 +88,10 @@ class DindHostBuilderPhpTest extends TestCase
     /** The broker builds the script; the request carries the manifest's commands and the flags it reads. */
     public function test_the_build_sends_its_steps_as_values(): void
     {
-        $this->assertSame(['composer', '8.3', '', 'restricted-plugins', '', 'merged-manifests', '1', 'legacy', 'composer install --no-dev', ''], LocalRoot::build((new DindHostBuilder)->phpBuildArgv(
+        $this->assertSame(['composer', '8.3', '', 'restricted-plugins', '', 'merged-manifests', '1', 'legacy', '1', 'command', '', 'composer install --no-dev', '0'], LocalRoot::build((new DindHostBuilder)->phpBuildArgv(
             $this->account(),
             self::IMAGE,
-            new PhpBuildSteps('composer install --no-dev', '', true, '8.3', false, true, false, true, ['legacy'])
+            new PhpBuildSteps([BuildStep::command('composer install --no-dev')], [], true, '8.3', false, true, false, true, ['legacy'])
         ))['steps']);
     }
 

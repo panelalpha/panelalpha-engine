@@ -22,8 +22,9 @@ CA = '/etc/ssl/certs/ca-certificates.crt'
 SERIAL = '/usr/local/lsws/conf/serial.no'
 REGISTRY = '127.0.0.1:5000'
 REF = REGISTRY + '/buildcache/github.com/acme/app:main'
-NODE_STEPS = ('npm ci', 'npm run build')
-PHP_STEPS = ('composer', '8.3', '', 'restricted-plugins', '', '', '0', 'composer install --no-dev', '')
+NODE_STEPS = support.node_values('npm ci', 'npm run build')
+PHP_STEPS = ('composer', '8.3', '', 'restricted-plugins', '', '', '0', *support.build_steps('composer install --no-dev'),
+             '0')
 BUILDCTL = ['build', '--progress=plain', '--frontend', 'dockerfile.v0', '--local', 'context=/src',
             '--local', 'dockerfile=/src', '--opt', 'filename=Dockerfile',
             '--export-cache', 'type=local,dest=/out,mode=max,oci-mediatypes=true,image-manifest=true']
@@ -111,7 +112,7 @@ class HostRunsTest(support.Serving):
 
 def php_script():
     return hostbuildscripts.php_build(
-        '/app/web', True, '8.3', False, True, False, False, [], 'composer install --no-dev', '',
+        '/app/web', True, '8.3', False, True, False, False, [], (('command', False, 'composer install --no-dev'),), (),
     )
 
 
@@ -122,7 +123,10 @@ class CreateTest(HostRunsTest):
         self.assertEqual(self.created(), {
             **ATTACHED,
             'Image': 'node:22-bookworm-slim',
-            'Cmd': ['sh', '-c', hostbuildscripts.node_build('/app', *NODE_STEPS)],
+            'Cmd': ['sh', '-c', hostbuildscripts.node_build(
+                '/app', '', False, False, False, False, (('command', False, 'npm ci'),),
+                (('command', False, 'npm run build'),),
+            )],
             'Labels': {'com.panelalpha.deploy.step': 'build'},
             'User': '1001:1001',
             'WorkingDir': '/app',
@@ -185,7 +189,8 @@ class CreateTest(HostRunsTest):
         self.assertNotIn('Env', body)
 
     def test_a_site_build_runs_under_sh_past_the_generators_own_entrypoint(self):
-        values = self.build(image='ghcr.io/gohugoio/hugo:v0.170.1', steps=('', 'hugo --gc --minify --baseURL /'))
+        values = self.build(image='ghcr.io/gohugoio/hugo:v0.170.1',
+                            steps=support.plain_values('', 'hugo --gc --minify --baseURL /'))
         result = self.ask('docker.siteBuild', *values)
         self.assertEqual(result.returncode, 0, result.stderr)
         body = self.created()

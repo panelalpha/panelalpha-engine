@@ -5,6 +5,7 @@ namespace Tests\Integration\Deploy\Platform\Runtime\Php;
 use App\Lib\Deploy\Dind\DindHostBuilder;
 use App\Lib\Deploy\Engine\EngineAccount;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
+use App\System\Privileged\BuildStep;
 use App\System\Privileged\PhpBuildSteps;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
@@ -116,7 +117,7 @@ class PhpHostBuildPluginTest extends TestCase
         $request = (new DindHostBuilder(null, '', null))->phpBuildArgv(
             new EngineAccount('acme', '/home/acme', '1001:1001'),
             'panelalpha/php:8.3-cli-bookworm-pa1',
-            new PhpBuildSteps('', $build, true, '8.3', false, true, false, $merged, []),
+            new PhpBuildSteps([], $build === '' ? [] : [BuildStep::command($build)], true, '8.3', false, true, false, $merged, []),
             '',
             true,
             PhpHostBuild::RUNTIME_MANIFEST_FILE

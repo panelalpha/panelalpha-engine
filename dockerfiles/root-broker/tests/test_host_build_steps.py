@@ -7,24 +7,27 @@ from rootbroker.actions import hostbuildscripts as scripts
 from rootbroker.refused import Refused
 
 TRAP = scripts.reporting_oom('')
-ENSURE_COREPACK = "sh -c 'command -v corepack >/dev/null 2>&1 || npm install -g corepack' && corepack enable"
-PNPM = (f'HUSKY=0 LEFTHOOK=0 CI=1 {ENSURE_COREPACK} && corepack prepare pnpm@10 --activate'
-        ' && pnpm install --frozen-lockfile')
-YARN = f'HUSKY=0 LEFTHOOK=0 CI=1 {ENSURE_COREPACK} && yarn install --frozen-lockfile --ignore-engines'
+PNPM_INSTALL = 'pnpm install --frozen-lockfile'
+YARN_INSTALL = 'yarn install --frozen-lockfile --ignore-engines'
 
 
-def node(install, build, directory='/app'):
-    return scripts.node_build(directory, install, build).removeprefix(TRAP)
+def run(command):
+    """The project's own line as its only step."""
+    return () if command == '' else (('command', False, command),)
 
 
-def plain(install, build):
-    return scripts.plain_build('/app', install, build).removeprefix(TRAP)
+def node(install, build, directory='/app', corepack='', ci=False, yarn=False, keep=False, legacy=False):
+    return scripts.node_build(directory, corepack, ci, yarn, keep, legacy, run(install), run(build)).removeprefix(TRAP)
+
+
+def plain(install, build, corepack='', ci=False):
+    return scripts.plain_build('/app', corepack, ci, False, run(install), run(build)).removeprefix(TRAP)
 
 
 def php(install='', build='', composer=True, minor='', contradicted=False, restricted=False, mirrored=False,
         merged=False, directories=()):
     script = scripts.php_build('/app', composer, minor, contradicted, restricted, mirrored, merged,
-                               [(directory,) for directory in directories], install, build)
+                               [(directory,) for directory in directories], run(install), run(build))
     return script.removeprefix(TRAP)
 
 
@@ -72,7 +75,7 @@ class NodeBuildTest(unittest.TestCase):
         self.assertIn('timeout 30 node -e ', node('npm ci', 'npm run build'))
 
     def test_package_manager_setup_runs_even_on_a_node_modules_cache_hit(self):
-        script = node(PNPM, 'pnpm run build')
+        script = node(PNPM_INSTALL, 'pnpm run build', corepack='pnpm@10', ci=True)
         self.assertTrue(script.startswith('export PATH=/tmp/corepack-bin:/tmp/corepack-npm/bin:$PATH && sh -c '))
         self.assertIn('corepack enable --install-directory /tmp/corepack-bin && corepack prepare pnpm@10 --activate'
                       ' && if [ -f /app/package.json ]', script)
@@ -80,48 +83,96 @@ class NodeBuildTest(unittest.TestCase):
         self.assertNotIn('hit"; else corepack', script)
 
     def test_corepack_is_provisioned_as_the_account_even_behind_the_install_environment(self):
-        """Matching the raw install never recognised a yarn or pnpm `corepack enable` behind `HUSKY=0 …`, and the
-        build died with `EACCES … -> '/usr/local/bin/pnpm'`."""
-        for install in (PNPM, YARN):
-            with self.subTest(install=install):
-                script = node(install, 'pnpm run build')
+        """corepack enabled into /usr/local/bin as the account died with `EACCES … -> '/usr/local/bin/pnpm'`."""
+        for corepack, install in (('pnpm@10', PNPM_INSTALL), ('enable', YARN_INSTALL)):
+            with self.subTest(corepack=corepack):
+                script = node(install, 'pnpm run build', corepack=corepack, ci=True)
                 self.assertIn('corepack enable --install-directory /tmp/corepack-bin', script)
                 self.assertIn('npm install -g --prefix /tmp/corepack-npm corepack', script)
                 self.assertNotIn('corepack enable && ', script)
                 self.assertNotIn('npm install -g corepack', script)
-                self.assertIn('else HUSKY=0 LEFTHOOK=0 CI=1 ', script)
+                self.assertIn('else HUSKY=0 LEFTHOOK=0 CI=1 ' + install + ' && {', script)
+        self.assertNotIn('corepack prepare', node(YARN_INSTALL, 'yarn build', corepack='enable'))
 
-    def test_an_unfrozen_install_stays_one_step(self):
-        unfrozen = ("HUSKY=0 LEFTHOOK=0 CI=1 sh -c 'for f in package-lock.json npm-shrinkwrap.json; do "
-                    "[ -f \"$f\" ] && rm -f \"$f\"; done; true' && npm install --no-audit --no-fund")
-        self.assertIn('else ' + unfrozen + ' && {', node(unfrozen, 'npm run build'))
+    def test_the_install_environment_leads_the_install_and_yarns_ignored_release_follows(self):
+        script = node('yarn install --immutable', 'yarn build', corepack='enable', ci=True, yarn=True)
+        self.assertIn('else HUSKY=0 LEFTHOOK=0 CI=1 YARN_IGNORE_PATH=1 yarn install --immutable && {', script)
+        self.assertEqual(scripts.install_key('HUSKY=0 LEFTHOOK=0 CI=1 YARN_IGNORE_PATH=1 yarn install --immutable'),
+                         script.split('grep -qsx ')[1].split(' ')[0])
+
+    def test_an_unfrozen_install_keeps_the_checkouts_lockfiles_and_stays_one_step(self):
+        script = node('npm install --no-audit --no-fund', 'npm run build', ci=True, keep=True)
+        lockfiles = 'for f in package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock; '
+        kept = (f"HUSKY=0 LEFTHOOK=0 CI=1 sh -c '{lockfiles}"
+                'do if [ -f "$f" ]; then cp "$f" "/tmp/pa-lock.$f"; fi; done; npm install --no-audit --no-fund; s=$?; '
+                f'{lockfiles}do if [ -f "/tmp/pa-lock.$f" ]; '
+                "then cp \"/tmp/pa-lock.$f\" \"$f\"; fi; done; exit $s'")
+        self.assertIn('else ' + kept + ' && {', script)
+
+    def test_the_installs_own_environment_stays_outside_the_kept_lockfiles(self):
+        script = node('YARN_NODE_LINKER=node-modules yarn install --no-immutable', 'vite build', corepack='enable',
+                      keep=True)
+        self.assertIn("else YARN_NODE_LINKER=node-modules sh -c 'for f in ", script)
+        self.assertIn('done; yarn install --no-immutable; s=$?;', script)
+
+    def test_legacy_openssl_leads_the_build_only(self):
+        script = node('npm ci', 'npm run build && npm run docs', legacy=True)
+        expected = f'echo "{scripts.INSTALLED_MARKER}" && {scripts.LEGACY_OPENSSL} && npm run build && npm run docs'
+        self.assertTrue(script.endswith(expected), script)
+        self.assertNotIn('openssl', node('npm ci', 'npm run build'))
 
     def test_only_the_declared_half_runs(self):
         self.assertEqual(node('', 'npm run build'),
                          'export PATH=/tmp/corepack-bin:/tmp/corepack-npm/bin:$PATH && npm run build')
         self.assertTrue(node('npm ci', '').endswith('then exit $pa_install_status; fi; }'))
         self.assertNotIn(scripts.INSTALLED_MARKER, node('npm ci', ''))
-        self.assertEqual(node('corepack enable', 'yarn build'),
-                         'export PATH=/tmp/corepack-bin:/tmp/corepack-npm/bin:$PATH && mkdir -p /tmp/corepack-bin && '
-                         'corepack enable --install-directory /tmp/corepack-bin && yarn build')
         with self.assertRaises(Refused):
-            scripts.node_build('/app', ' ', '')
+            scripts.node_build('/app', '', False, False, False, False, run(' '), ())
 
-    def test_the_tooling_split_keeps_the_install_environment_on_the_install(self):
-        self.assertEqual(scripts.split_tooling('corepack enable && corepack prepare pnpm@10 --activate && pnpm i'),
-                         ('corepack enable && corepack prepare pnpm@10 --activate', 'pnpm i'))
-        self.assertEqual(scripts.split_tooling('npm install -g bun && bun install'),
-                         ('npm install -g bun', 'bun install'))
-        self.assertEqual(scripts.split_tooling('npm ci --no-audit'), ('', 'npm ci --no-audit'))
-        self.assertEqual(scripts.split_tooling("A='x y' B=1 corepack enable && yarn"),
-                         ('corepack enable', "A='x y' B=1 yarn"))
-        self.assertEqual(scripts.split_tooling('  '), ('', ''))
+    def test_a_projects_own_line_is_never_split(self):
+        """The install core sends is the project's line as written: a corepack or global install in it is its own."""
+        for own in ('corepack enable && corepack prepare pnpm@10 --activate && pnpm i',
+                    'npm install -g bun && bun install', "A='x y' B=1 corepack enable && yarn"):
+            with self.subTest(install=own):
+                script = node(own, 'npm run build')
+                path = 'export PATH=/tmp/corepack-bin:/tmp/corepack-npm/bin:$PATH'
+                self.assertTrue(script.startswith(path + ' && if [ -f '))
+                self.assertIn('else ' + own + ' && {', script)
+
+
+class StepsTest(unittest.TestCase):
+    def test_steps_run_one_after_another_and_an_optional_one_may_fail(self):
+        self.assertEqual(scripts.joined((('command', False, 'npm run build'), ('command', True, 'npm run docs'))),
+                         'npm run build && { { npm run docs; } || true; }')
+        self.assertEqual(scripts.joined(()), '')
+
+    def test_each_publish_is_logged_and_may_fail_on_its_own(self):
+        self.assertEqual(scripts.publishes(('vendor:publish --tag=laravel-assets --ansi --force',
+                                            'vendor:publish --provider=A\\B -n')), (
+            "echo '[panelalpha] build: php artisan vendor:publish --tag=laravel-assets --ansi --force' >&2; "
+            'php artisan vendor:publish --tag=laravel-assets --ansi --force --no-interaction || '
+            "echo '[panelalpha] build: php artisan vendor:publish --tag=laravel-assets --ansi --force failed "
+            "(optional, continuing)' >&2; "
+            "echo '[panelalpha] build: php artisan vendor:publish --provider=A\\B -n' >&2; "
+            "php artisan vendor:publish '--provider=A\\B' -n || "
+            "echo '[panelalpha] build: php artisan vendor:publish --provider=A\\B -n failed (optional, continuing)' >&2"
+        ))
+
+    def test_a_go_build_fails_without_a_program_and_names_what_it_picked_among(self):
+        self.assertEqual(scripts.go_build('app', '.', False, ()), (
+            f'{scripts.GO_GIT} && go build -o app . && {{ [ -x app ] || '
+            '{ echo "PANELALPHA: no runnable Go program found"; exit 1; }; }'
+        ))
+        script = scripts.go_build('server', './cmd/api', True, ('cmd/api', 'cmd/worker'))
+        self.assertTrue(script.startswith("echo 'PANELALPHA: several Go main packages (cmd/api, cmd/worker); building "
+                                          "./cmd/api. Set the build command to choose another.' && "), script)
+        self.assertIn('CGO_ENABLED=1 go build -o server ./cmd/api && { [ -x server ] ||', script)
 
 
 class PlainBuildTest(unittest.TestCase):
     def test_a_site_build_provisions_corepack_like_a_node_build(self):
         """VitePress's `{{js.install}}` in a generator image died with `EACCES … -> '/usr/local/bin/pnpm'`."""
-        script = plain(PNPM, 'npx vitepress build docs')
+        script = plain(PNPM_INSTALL, 'npx vitepress build docs', corepack='pnpm@10', ci=True)
         self.assertTrue(script.startswith('export PATH=/tmp/corepack-bin:/tmp/corepack-npm/bin:$PATH && '))
         self.assertIn('corepack enable --install-directory /tmp/corepack-bin', script)
         self.assertIn('npm install -g --prefix /tmp/corepack-npm corepack', script)
@@ -134,7 +185,7 @@ class PlainBuildTest(unittest.TestCase):
                          'bundle install --jobs 4 --retry 3 && bundle exec jekyll build')
         self.assertEqual(plain('', 'hugo --gc --minify --baseURL /'), 'hugo --gc --minify --baseURL /')
         with self.assertRaises(Refused):
-            scripts.plain_build('/app', '', '')
+            scripts.plain_build('/app', '', False, False, (), ())
 
 
 class PhpBuildTest(unittest.TestCase):

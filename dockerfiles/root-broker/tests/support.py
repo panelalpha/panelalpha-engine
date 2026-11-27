@@ -35,6 +35,24 @@ SECONDS = 120
 # a group-writable file is one the broker refuses.
 os.umask(0o022)
 OTHER_UID = 1006
+NO_JS_OPTIONS = ('', '', '')
+
+
+def build_steps(*commands):
+    """A host build's steps as core sends them, each the project's own line: their count, then `command`, '' and the
+    line of each; an empty line is no step."""
+    commands = [command for command in commands if command != '']
+    return [str(len(commands)), *(value for command in commands for value in ('command', '', command))]
+
+
+def node_values(install='', build=''):
+    """nodeBuild's values for the project's own install and build, none of its options on."""
+    return [*NO_JS_OPTIONS, '', '', *build_steps(install), *build_steps(build)]
+
+
+def plain_values(install='', build=''):
+    """commandBuild's and siteBuild's values for the project's own install and build, none of their options on."""
+    return [*NO_JS_OPTIONS, *build_steps(install), *build_steps(build)]
 
 
 def passwd_lines(homes):

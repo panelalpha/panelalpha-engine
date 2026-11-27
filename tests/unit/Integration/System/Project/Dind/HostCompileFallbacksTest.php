@@ -25,6 +25,7 @@ use App\Models\User;
 use App\System;
 use App\System\Filesystem as SystemFilesystem;
 use App\System\Privileged;
+use App\System\Privileged\BuildCommands;
 use App\System\Project\Dind;
 use App\System\Project\Dind\ComposeWriter;
 use App\System\Project\Dind\HostCompile;
@@ -32,6 +33,7 @@ use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\ProjectFiles;
 use App\System\Project\Dind\ShellOperations;
 use Symfony\Component\Process\Process;
+use Tests\Support\BuildCommandsText;
 use Tests\Support\FakeProcess;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
@@ -777,16 +779,16 @@ class HostCompileFallbacksTest extends TestCase
         $builder->method('memoryLimitMb')->willReturn(2048);
         $builder->method('memoryOrigin')->willReturn(new BuildMemory('2048m'));
         $builder->method('siteBuildArgv')->willReturnCallback(
-            static fn (EngineAccount $account, string $image, string $install, string $build, array $env = [], string $appRoot = ''): array => [
-                'site-build', $account->projectDir(), $image, $install, $build, (string) json_encode($env), $appRoot,
+            static fn (EngineAccount $account, string $image, BuildCommands $commands, array $env = [], string $appRoot = ''): array => [
+                'site-build', $account->projectDir(), $image, BuildCommandsText::install($commands), BuildCommandsText::build($commands), (string) json_encode($env), $appRoot,
             ]
         );
         $builder->method('rustLibrariesArgv')->willReturnCallback(
             static fn (EngineAccount $account, string $image, string $step): array => ['rust-libraries', $account->projectDir(), $image, $step]
         );
         $builder->method('nodeBuildArgv')->willReturnCallback(
-            static fn (EngineAccount $account, string $image, string $install, string $build, array $env = [], bool $isolate = true, bool $isNode = true, string $appRoot = ''): array => [
-                'node-build', $account->projectDir(), $image, $install, $build, (string) json_encode($env), $isolate ? 'isolated' : 'shared', $isNode ? 'node' : 'plain', $appRoot,
+            static fn (EngineAccount $account, string $image, BuildCommands $commands, array $env = [], bool $isolate = true, bool $isNode = true, string $appRoot = ''): array => [
+                'node-build', $account->projectDir(), $image, BuildCommandsText::install($commands), BuildCommandsText::build($commands), (string) json_encode($env), $isolate ? 'isolated' : 'shared', $isNode ? 'node' : 'plain', $appRoot,
             ]
         );
         $engine = $this->createStub(ContainerEngine::class);

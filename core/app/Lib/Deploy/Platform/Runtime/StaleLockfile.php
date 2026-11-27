@@ -2,6 +2,8 @@
 
 namespace App\Lib\Deploy\Platform\Runtime;
 
+use App\System\Privileged\BuildCommands;
+
 /**
  * A lockfile the frozen install refused because it no longer matches package.json, and the same install without
  * the freeze: the dependencies the project declares are the ones it builds with, as a plain `npm install` would.
@@ -34,9 +36,6 @@ final class StaleLockfile
         '/^(yarn install\b.*?)\s--immutable\b/' => '$1 --no-immutable',
     ];
 
-    /** The lockfiles an unfrozen install may rewrite, put back after it. */
-    private const LOCKFILES = 'package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock';
-
     public static function refusedBy(string $failure): bool
     {
         foreach (self::REFUSALS as $pattern) {
@@ -48,46 +47,25 @@ final class StaleLockfile
         return false;
     }
 
-    /** $install with its frozen step installing from package.json, or null when no step is frozen. */
+    /**
+     * $install installing from package.json instead of its lockfile, or null when it is not one frozen install; the
+     * host build keeps the lockfiles the install rewrites ({@see BuildCommands::withKeptLockfiles()}).
+     */
     public static function unfrozen(string $install): ?string
     {
-        $segments = preg_split('/\s+&&\s+/', trim($install)) ?: [];
-        $changed = false;
-        foreach ($segments as $i => $segment) {
-            $unfrozen = self::unfrozenSegment($segment);
-            if ($unfrozen !== null) {
-                $segments[$i] = $unfrozen;
-                $changed = true;
-            }
+        [$prefix, $command] = HostBuildCommands::jsCommand(trim($install));
+        if (preg_match('/\s&&\s/', $command) === 1) {
+            return null;
         }
-
-        return $changed ? implode(' && ', $segments) : null;
-    }
-
-    /** One `&&` step, keeping its leading `KEY=value` env, or null when it is not a frozen install. */
-    private static function unfrozenSegment(string $segment): ?string
-    {
-        $command = HostNodeBuild::stripLeadingEnvAssignments($segment);
-        $env = substr(trim($segment), 0, strlen(trim($segment)) - strlen($command));
-        $unfrozen = $command;
+        $body = HostNodeBuild::stripLeadingEnvAssignments($command);
+        $unfrozen = $body;
         foreach (self::UNFROZEN as $pattern => $replacement) {
             $unfrozen = (string) preg_replace($pattern, $replacement, $unfrozen, 1);
         }
-        if ($unfrozen === $command || str_contains($unfrozen, "'")) {
+        if ($unfrozen === $body || str_contains($unfrozen, "'")) {
             return null;
         }
 
-        return $env.self::keepingLockfiles($unfrozen);
-    }
-
-    /** $command in its own shell, the checkout's lockfiles copied aside first and back after, its exit code kept. */
-    private static function keepingLockfiles(string $command): string
-    {
-        $lockfiles = self::LOCKFILES;
-
-        return "sh -c 'for f in {$lockfiles}; do if [ -f \"\$f\" ]; then cp \"\$f\" \"/tmp/pa-lock.\$f\"; fi; done; "
-            .$command.'; s=$?; '
-            ."for f in {$lockfiles}; do if [ -f \"/tmp/pa-lock.\$f\" ]; then cp \"/tmp/pa-lock.\$f\" \"\$f\"; fi; done; "
-            ."exit \$s'";
+        return $prefix.substr($command, 0, strlen($command) - strlen($body)).$unfrozen;
     }
 }

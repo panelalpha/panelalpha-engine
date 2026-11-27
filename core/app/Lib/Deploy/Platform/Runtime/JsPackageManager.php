@@ -276,6 +276,9 @@ class JsPackageManager
             : 'yarn';
     }
 
+    /** Leads an install: git hooks off, which fail without .git, and CI on, which skips interactive postinstall prompts. */
+    public const CI_INSTALL_ENV = 'HUSKY=0 LEFTHOOK=0 CI=1 ';
+
     /**
      * Installs corepack on Node 25+, which does not bundle it.
      * Its own `sh -c`, so the `||` cannot swallow a failure earlier in an `&&` chain.
@@ -331,7 +334,7 @@ class JsPackageManager
             return $command;
         }
 
-        return 'HUSKY=0 LEFTHOOK=0 CI=1 '.$command;
+        return self::CI_INSTALL_ENV.$command;
     }
 
     /**

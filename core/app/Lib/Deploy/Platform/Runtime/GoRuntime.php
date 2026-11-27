@@ -4,6 +4,8 @@ namespace App\Lib\Deploy\Platform\Runtime;
 
 use App\Lib\Deploy\AccountHomeRead;
 use App\Lib\Deploy\Platform\ProjectContext;
+use App\System\Privileged\BuildStep;
+use App\System\Privileged\InvalidArgument;
 
 /**
  * Go, versioned by the `go` directive in go.mod.
@@ -17,6 +19,9 @@ final class GoRuntime implements Runtime
     public const MINORS = ['1.21', '1.22', '1.23', '1.24', '1.25', '1.26'];
 
     public const DEFAULT_MINOR = '1.22';
+
+    /** The program the build writes, which the start command runs. */
+    private const OUTPUT = 'app';
 
     public const IMAGE_VARIANT = 'alpine';
 
@@ -210,8 +215,26 @@ final class GoRuntime implements Runtime
         [$package, $ambiguous] = self::resolveMainPackage($projectDir, $sourceUrl);
 
         return self::ambiguityNote($package, $ambiguous).'{ command -v git >/dev/null 2>&1 || apk add --no-cache git >/dev/null 2>&1; } || true'
-            .' && '.self::cgoPrefix(ProjectContext::at($projectDir)).'go build -o app '.$package
-            .' && { [ -x app ] || { echo "PANELALPHA: no runnable Go program found"; exit 1; }; }';
+            .' && '.self::cgoPrefix(ProjectContext::at($projectDir)).'go build -o '.self::OUTPUT.' '.$package
+            .' && { [ -x '.self::OUTPUT.' ] || { echo "PANELALPHA: no runnable Go program found"; exit 1; }; }';
+    }
+
+    /**
+     * {@see buildCommand()} as the step a host build takes, by the text it stands for: the root broker writes that line
+     * from the step's values. None when the package is no name the broker takes, and the text then runs as written.
+     *
+     * @return array<string, BuildStep>
+     */
+    public static function buildSteps(string $projectDir, ?string $sourceUrl = null): array
+    {
+        [$package, $ambiguous] = self::resolveMainPackage($projectDir, $sourceUrl);
+        try {
+            $step = BuildStep::go(self::OUTPUT, $package, self::needsCgo(ProjectContext::at($projectDir)), $ambiguous);
+        } catch (InvalidArgument) {
+            return [];
+        }
+
+        return [self::buildCommand($projectDir, $sourceUrl) => $step];
     }
 
     /**

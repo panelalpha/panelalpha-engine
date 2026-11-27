@@ -49,10 +49,23 @@ read_container = reads(
     labels, build_user, memory, build_network, mount_pairs, mount_pairs, values.path,
     group(values.environment_name, values.text), values.image,
 )
-read_commands = reads(hostbuildscripts.command, hostbuildscripts.command)
+
+
+def build_steps(*kinds):
+    return step(hostbuildscripts.build_steps('command', *kinds))
+
+
+read_js = reads(hostbuildscripts.corepack, flag('ci-install-env'), flag('ignore-yarn-path'))
+read_node_steps = reads(read_js, flag('keep-lockfiles'), flag('legacy-openssl'), build_steps(), build_steps())
+read_command_steps = reads(
+    read_js, build_steps('python', 'rust-packages'),
+    build_steps('go', 'cargo-locked', 'gradle-wrapper', 'java-artifact'),
+)
+read_site_steps = reads(read_js, build_steps(), build_steps())
 read_php_steps = reads(
     flag('composer'), hostbuildscripts.php_minor, flag('lock-contradicted'), flag('restricted-plugins'),
-    flag('mirrored-lock'), flag('merged-manifests'), group(hostbuildscripts.classmap_directory), read_commands,
+    flag('mirrored-lock'), flag('merged-manifests'), group(hostbuildscripts.classmap_directory), build_steps(),
+    build_steps('publish'),
 )
 
 
@@ -178,13 +191,13 @@ BUILDS = {
 }
 
 RUNS = {
-    'nodeBuild': host_build((), ('sh', '-c'), read_commands, hostbuildscripts.node_build),
-    'commandBuild': host_build((), ('sh', '-c'), read_commands, hostbuildscripts.plain_build),
+    'nodeBuild': host_build((), ('sh', '-c'), read_node_steps, hostbuildscripts.node_build),
+    'commandBuild': host_build((), ('sh', '-c'), read_command_steps, hostbuildscripts.plain_build),
     'phpBuild': host_build(('sh',), ('-e', '-c'), read_php_steps, hostbuildscripts.php_build),
     'composerInstall': host_build(
         ('sh',), ('-c',), reads(hostbuildscripts.php_minor), hostbuildscripts.composer_install,
     ),
-    'siteBuild': host_build(('sh',), ('-c',), read_commands, hostbuildscripts.plain_build),
+    'siteBuild': host_build(('sh',), ('-c',), read_site_steps, hostbuildscripts.plain_build),
     'rustLibraries': host_build(
         (), ('sh', '-c'), reads(hostbuildscripts.rust_library_step), hostbuildscripts.rust_libraries,
     ),

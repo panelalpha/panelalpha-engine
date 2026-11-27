@@ -24,6 +24,8 @@ use App\Lib\Deploy\Platform\PlatformManifest;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\RecipeChoiceContext;
 use App\Lib\Deploy\Platform\Runtime\GoEmbeddedFrontends;
+use App\Lib\Deploy\Platform\Runtime\GoRuntime;
+use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\Lib\Deploy\Platform\Runtime\HostNodeBuild;
 use App\Lib\Deploy\Platform\Runtime\HostRunProject;
 use App\Lib\Deploy\Platform\Runtime\Images;
@@ -35,6 +37,7 @@ use App\Lib\Deploy\Platform\Runtime\MissingBuildTool;
 use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
 use App\Lib\Deploy\Platform\Runtime\PhpRuntime;
+use App\Lib\Deploy\Platform\Runtime\PythonRuntime;
 use App\Lib\Deploy\Platform\Runtime\Requirement;
 use App\Lib\Deploy\Platform\Runtime\Ruby\RubyApp;
 use App\Lib\Deploy\Platform\Runtime\Ruby\SystemPackages;
@@ -60,6 +63,7 @@ use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Deploy\Platform\WorkspaceBuild;
 use App\Lib\Deploy\Platform\WorkspaceDocsSite;
 use App\System\Privileged;
+use App\System\Privileged\BuildStep;
 use App\System\Privileged\PhpBuildSteps;
 use App\System\Project\Dind as DindProject;
 use App\System\Project\Dind\Source\GitRepository;
@@ -276,8 +280,9 @@ class HostCompile
         $account = $this->project->engineAccount();
         $env = is_array($decision['env'] ?? null) ? $decision['env'] : [];
         $image = $this->hostImage($image);
+        $commands = HostBuildCommands::of($install, $build);
         $process = $this->runHostBuild(
-            static fn (HostBuilder $builder): array => $builder->siteBuildArgv($account, $image, $install, $build, $env, $appRoot),
+            static fn (HostBuilder $builder): array => $builder->siteBuildArgv($account, $image, $commands, $env, $appRoot),
             self::NODE_BUILD_TIMEOUT_SECONDS
         );
         if (! $process->isSuccessful()) {
@@ -399,7 +404,7 @@ class HostCompile
         [$installCmd, $buildCmd] = self::commandsForImage($image, $install, $build);
         $recipeEnv = is_array($decision['env'] ?? null) ? $decision['env'] : [];
         try {
-            $this->runContainer($projectDir, $image, $installCmd, $buildCmd, $recipeEnv, $isolateNodeModules, $isNode, $appRoot);
+            $this->runContainer($projectDir, $image, $installCmd, $buildCmd, $recipeEnv, $isolateNodeModules, $isNode, $appRoot, false, $this->engineSteps($decision, $projectDir));
         } catch (\Exception $e) {
             $jdkImage = $e instanceof DeployCancelledException ? null : self::retryJdkImage($decision, $e->getMessage());
             $unfrozen = $isNode ? self::unfrozenInstallAfter($e, $installCmd) : null;
@@ -416,6 +421,33 @@ class HostCompile
                 $this->retryOnNode($logger, $e, $projectDir, $nodeImage, $install, $build, $recipeEnv, $isolateNodeModules);
             }
         }
+    }
+
+    /**
+     * The steps the engine resolved for this project that the root broker writes itself, by the text the decision holds
+     * for each, resolved in the application's directory: the Go build, the Rust packages and locked build, the Gradle
+     * wrapper and the Java artifact check, the Python virtualenv.
+     *
+     * @param  array<string, mixed>  $decision
+     * @return array<string, BuildStep>
+     */
+    private function engineSteps(array $decision, string $projectDir): array
+    {
+        $appDir = AppRoot::path($projectDir, $decision);
+
+        return match ($decision['strategy'] ?? null) {
+            Strategies::GO => GoRuntime::buildSteps($appDir, $this->project->userModel()->getGitRepo()),
+            Strategies::RUST => RustRuntime::buildSteps($appDir),
+            Strategies::JAVA => JavaRuntime::buildSteps($appDir),
+            Strategies::PYTHON, Strategies::DJANGO => self::pythonSteps(ProjectContext::at($appDir)),
+            default => [],
+        };
+    }
+
+    /** @return array<string, BuildStep> */
+    private static function pythonSteps(ProjectContext $context): array
+    {
+        return PythonRuntime::installSteps($context->files, $context->contents('pyproject.toml'));
     }
 
     /**
@@ -447,7 +479,7 @@ class HostCompile
         string $appRoot = ''
     ): void {
         $logger?->warn('The lockfile does not match package.json, so the frozen install refused it; installing from package.json instead: '.$install);
-        $this->runContainer($projectDir, $image, $install, $build, $env, $isolateNodeModules, true, $appRoot);
+        $this->runContainer($projectDir, $image, $install, $build, $env, $isolateNodeModules, true, $appRoot, true);
     }
 
     /** The full image of a slim $image whose compile died on a program only the full one carries. */
@@ -1055,7 +1087,7 @@ class HostCompile
             "The build refused the JDK in {$declared}; compiling again with {$jdkImage}, the JDK it asked for"
         );
         $image = $this->commandRuntimeImage(['image' => $jdkImage] + $decision, $projectDir);
-        $this->runContainer($projectDir, $image, $install, $build, $env, false, false, $appRoot);
+        $this->runContainer($projectDir, $image, $install, $build, $env, false, false, $appRoot, false, $this->engineSteps($decision, $projectDir));
         $this->project->composeWriter()->replaceAppImage(
             $declared,
             $jdkImage,
@@ -1452,6 +1484,8 @@ class HostCompile
 
     /**
      * @param  array<string, mixed>  $env
+     * @param  bool  $keepLockfiles  the install is an unfrozen one, whose rewritten lockfiles the checkout does not keep
+     * @param  array<string, BuildStep>  $engineSteps  the steps the engine resolved for the project, by their text
      */
     private function runContainer(
         string $projectDir,
@@ -1461,21 +1495,24 @@ class HostCompile
         array $env = [],
         bool $isolateNodeModules = true,
         bool $isNode = true,
-        string $appRoot = ''
+        string $appRoot = '',
+        bool $keepLockfiles = false,
+        array $engineSteps = []
     ): void {
         $account = $this->compilingAccount($projectDir);
+        $commands = HostBuildCommands::of($install, $build, $engineSteps);
+        $commands = $keepLockfiles ? $commands->withKeptLockfiles() : $commands;
         if ($isNode) {
             $env = $this->withNodeModulesLinker($env, $projectDir, $appRoot);
             $env = $this->withoutUnusableYarnPath($env, $projectDir, $appRoot);
-            $build = $this->withLegacyOpenssl($build, $projectDir, $appRoot);
+            $commands = $this->usesLegacyOpenssl($build, $projectDir, $appRoot) ? $commands->withLegacyOpenssl() : $commands;
         }
         $image = $this->hostImage($image);
         $this->runCompile(
             static fn (HostBuilder $builder): array => $builder->nodeBuildArgv(
                 $account,
                 $image,
-                $install,
-                $build,
+                $commands,
                 $env,
                 $isolateNodeModules,
                 $isNode,
@@ -1572,11 +1609,11 @@ class HostCompile
     }
 
     /** Webpack 4 hashes with MD4, which Node 17+ refuses without the legacy OpenSSL provider. */
-    private function withLegacyOpenssl(string $build, string $projectDir, string $appRoot): string
+    private function usesLegacyOpenssl(string $build, string $projectDir, string $appRoot): bool
     {
         $buildDir = rtrim($projectDir, '/').(trim($appRoot, '/') === '' ? '' : '/'.trim($appRoot, '/'));
-        $legacy = NodeRuntime::withLegacyOpenssl($build, $buildDir);
-        if ($legacy !== $build) {
+        $legacy = NodeRuntime::withLegacyOpenssl($build, $buildDir) !== $build;
+        if ($legacy) {
             $this->project->shell()->logger()?->info('Webpack 4 build: enabling the OpenSSL legacy provider');
         }
 

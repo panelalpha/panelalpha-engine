@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Deploy\Dind;
 
+use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\Lib\Deploy\Platform\Runtime\Images;
 use App\Lib\Deploy\ProjectCache;
 use PHPUnit\Framework\TestCase;
@@ -23,8 +24,7 @@ class DindHostBuilderTest extends TestCase
         $request = $this->builder()->nodeBuildArgv(
             $this->account('landingpagebolt'),
             Images::NODE_IMAGE,
-            'npm ci --no-audit --no-fund',
-            'PATH=/app/node_modules/.bin:$PATH astro build',
+            HostBuildCommands::of('npm ci --no-audit --no-fund', 'PATH=/app/node_modules/.bin:$PATH astro build'),
             ['NITRO_PRESET' => 'node-server']
         );
         $build = LocalRoot::build($request);
@@ -50,8 +50,7 @@ class DindHostBuilderTest extends TestCase
         $build = LocalRoot::build($this->builder()->siteBuildArgv(
             $this->account('jekyll'),
             'ruby:3.3-bookworm',
-            '',
-            'gem install github-pages --no-document',
+            HostBuildCommands::of('', 'gem install github-pages --no-document'),
             [],
             'docs'
         ));

@@ -4,6 +4,7 @@ namespace Tests\Unit\Deploy\Dind;
 
 use App\Lib\Deploy\Dind\DindHostBuilder;
 use App\Lib\Deploy\Engine\EngineAccount;
+use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\Lib\Deploy\Platform\Runtime\Images;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\LocalRoot;
@@ -18,8 +19,7 @@ class DindHostBuilderCallerEnvTest extends TestCase
         $build = LocalRoot::build((new DindHostBuilder)->nodeBuildArgv(
             new EngineAccount('acme', '/home/acme', '1001:1002'),
             Images::NODE_IMAGE,
-            'npm ci',
-            'npm run build',
+            HostBuildCommands::of('npm ci', 'npm run build'),
             ['lower' => 'x', 'BAD KEY' => 'y', '--privileged' => 'z', 'LIST' => ['a'], 'FLAG' => true, 'PORT' => 8080, 'MODE' => 'prod']
         ));
 

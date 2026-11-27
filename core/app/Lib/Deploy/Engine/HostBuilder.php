@@ -2,9 +2,11 @@
 
 namespace App\Lib\Deploy\Engine;
 
+use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
 use App\Lib\Deploy\Platform\Runtime\RustRuntimeLibraries;
 use App\System;
+use App\System\Privileged\BuildCommands;
 use App\System\Privileged\PhpBuildSteps;
 
 /**
@@ -14,9 +16,10 @@ use App\System\Privileged\PhpBuildSteps;
 interface HostBuilder
 {
     /**
-     * Run $install then $build for the account's JS project in $image.
+     * Run the install then the build of $commands for the account's JS project in $image.
      *
      * @param  string  $image  compiler image the recipe picked (Node or bun)
+     * @param  BuildCommands  $commands  what the build runs ({@see HostBuildCommands::of()})
      * @param  array<string, string|int>  $env  extra environment the recipe asked
      *                                          for (NITRO_PRESET, NODE_ENV, …); keys that are not plain
      *                                          SHOUTING_CASE are dropped
@@ -30,8 +33,7 @@ interface HostBuilder
     public function nodeBuildArgv(
         EngineAccount $account,
         string $image,
-        string $install,
-        string $build,
+        BuildCommands $commands,
         array $env = [],
         bool $isolateNodeModules = true,
         bool $isNode = true,
@@ -46,13 +48,13 @@ interface HostBuilder
     public function rustLibrariesArgv(EngineAccount $account, string $image, string $step): array;
 
     /**
-     * Run a site generator's $install and $build for the account's ~/project in the generator's own $image, past its entrypoint.
+     * Run a site generator's install and build for the account's ~/project in the generator's own $image, past its entrypoint.
      *
      * @param  array<string, string|int>  $env  as for {@see nodeBuildArgv()}
      * @param  string  $appRoot  the site's subtree the commands run in, '' for the checkout root
      * @return list<string>
      */
-    public function siteBuildArgv(EngineAccount $account, string $image, string $install, string $build, array $env = [], string $appRoot = ''): array;
+    public function siteBuildArgv(EngineAccount $account, string $image, BuildCommands $commands, array $env = [], string $appRoot = ''): array;
 
     /**
      * Run a PHP project's build-stage commands on the host in its shared base, there being no per-project image;

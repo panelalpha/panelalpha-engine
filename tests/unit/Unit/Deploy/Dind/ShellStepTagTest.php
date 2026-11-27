@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Deploy\Dind;
 
+use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\System;
 use App\System\Privileged;
 use App\System\Privileged\BuildContainer;
@@ -33,7 +34,7 @@ class ShellStepTagTest extends TestCase
         $this->assertSame('docker.nodeBuild', LocalRoot::action($tagged));
         $this->assertSame('abc', $build['labels']['panelalpha.step'] ?? null);
         $this->assertSame('node:22', $build['image']);
-        $this->assertSame(['', 'npm ci'], $build['steps']);
+        $this->assertSame(['', '', '', '', '', '0', '1', 'command', '', 'npm ci'], $build['steps']);
     }
 
     public function test_any_other_command_is_left_alone(): void
@@ -97,8 +98,7 @@ class ShellStepTagTest extends TestCase
     {
         return Privileged::docker()->nodeBuild(
             new BuildContainer('1001:1001', '2g', null, ['/app' => '/home/acme/project'], [], '/app', [], 'node:22'),
-            '',
-            $build
+            HostBuildCommands::of('', $build)
         );
     }
 }

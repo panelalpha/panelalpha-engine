@@ -5,6 +5,7 @@ namespace Tests\Integration\System\Project\Dind;
 use App\Exceptions\BuildStalledException;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\StepWatchdog;
+use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\System;
 use App\System\Privileged;
 use App\System\Privileged\BuildContainer;
@@ -150,8 +151,7 @@ class ShellOperationsHostStepTest extends TestCase
     {
         return Privileged::docker()->nodeBuild(
             new BuildContainer('1001:1001', '2g', null, ['/app' => '/home/'.$this->username.'/project'], [], '/app', [], 'node:22'),
-            'npm ci',
-            ''
+            HostBuildCommands::of('npm ci', '')
         );
     }
 

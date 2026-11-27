@@ -4,7 +4,9 @@ namespace Tests\Unit\Deploy\Platform\Runtime\Php;
 
 use App\Lib\Deploy\CacheManager\PhpBaseImage;
 use App\Lib\Deploy\ProjectCache;
+use App\Lib\Deploy\Platform\Runtime\Php\AssetPublish;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
+use App\System\Privileged\BuildStep;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -28,8 +30,8 @@ class PhpHostBuildTest extends TestCase
     {
         $steps = PhpHostBuild::steps('composer install --prefer-dist', 'composer run-script dump || true', true, '8.2', true, true, true);
 
-        $this->assertSame('composer install --prefer-dist', $steps->install);
-        $this->assertSame('composer run-script dump || true', $steps->build);
+        $this->assertEquals([BuildStep::command('composer install --prefer-dist')], $steps->install);
+        $this->assertEquals([BuildStep::command('composer run-script dump || true')], $steps->build);
         $this->assertTrue($steps->hasComposer);
         $this->assertSame('8.2', $steps->phpMinor);
         $this->assertTrue($steps->lockPhpContradicted);
@@ -37,6 +39,30 @@ class PhpHostBuildTest extends TestCase
         $this->assertTrue($steps->mirrorLock);
         $this->assertFalse($steps->mergesManifests);
         $this->assertSame([], $steps->classmapDirs);
+    }
+
+    /** The `optional` wrapper the manifest's joined commands carry, and the artisan publishes, are the broker's to write. */
+    public function test_an_optional_command_and_the_artisan_publishes_are_steps_the_broker_writes(): void
+    {
+        $composer = ['scripts' => ['post-update-cmd' => ['@php artisan vendor:publish --tag=laravel-assets --ansi --force']]];
+        $build = '{ { composer run-script --no-interaction post-autoload-dump; } || true; } && { { '.AssetPublish::buildCommand($composer).'; } || true; } && php artisan optimize';
+
+        $steps = PhpHostBuild::steps('composer install --no-dev', $build, true, '8.3', false, false, false, (string) json_encode($composer));
+
+        $this->assertEquals([
+            BuildStep::command('composer run-script --no-interaction post-autoload-dump')->optional(),
+            BuildStep::publish(['vendor:publish --tag=laravel-assets --ansi --force'])->optional(),
+            BuildStep::command('php artisan optimize'),
+        ], $steps->build);
+        $this->assertEquals([BuildStep::command('composer install --no-dev')], $steps->install);
+    }
+
+    /** A publish the project does not register is the manifest's own command, run as it is written. */
+    public function test_publish_text_the_project_does_not_register_stays_a_command(): void
+    {
+        $build = AssetPublish::buildCommand(['scripts' => ['post-update-cmd' => ['@php artisan filament:assets']]]);
+
+        $this->assertEquals([BuildStep::command($build)], PhpHostBuild::steps('', $build, true, '8.3', false, false, false, '{}')->build);
     }
 
     /** YOURLS pins `8.1.0` while requiring `^8.4`: the engine's minor is what Composer is pinned to, any patch. */

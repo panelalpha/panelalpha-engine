@@ -2,8 +2,8 @@
 
 namespace Tests\Integration\System\Project\Dind;
 
-use App\Lib\Deploy\Dind\DindImageStore;
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Dind\DindImageStore;
 use App\Lib\Deploy\Engine\BuildMemory;
 use App\Lib\Deploy\Engine\ContainerEngine;
 use App\Lib\Deploy\Engine\EngineAccount;
@@ -12,12 +12,14 @@ use App\Models\User;
 use App\System;
 use App\System\Filesystem as SystemFilesystem;
 use App\System\Privileged;
+use App\System\Privileged\BuildCommands;
 use App\System\Project\Dind;
 use App\System\Project\Dind\HostCompile;
 use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\ProjectFiles;
 use App\System\Project\Dind\ShellOperations;
 use Symfony\Component\Process\Process;
+use Tests\Support\BuildCommandsText;
 use Tests\Support\HostCommand;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
@@ -322,11 +324,11 @@ class HostCompileRunTest extends TestCase
         $builder->method('memoryOrigin')->willReturn(new BuildMemory('8192'));
         $flags = $build;
         $builder->method('nodeBuildArgv')->willReturnCallback(
-            static fn (EngineAccount $account, string $image, string $install, string $command, array $env = [], bool $isolate = true, bool $isNode = true, string $appRoot = ''): array => ($flags['streamBuild'] ?? false)
+            static fn (EngineAccount $account, string $image, BuildCommands $commands, array $env = [], bool $isolate = true, bool $isNode = true, string $appRoot = ''): array => ($flags['streamBuild'] ?? false)
                 // An open deploy log streams the build for real; this argv is what the test's host can run.
                 ? ['sh', '-c', 'for f; do mkdir -p "${f%/*}" && : > "$f"; done', 'sh', ...$flags['writes']]
                 : [
-                    'node-build', $account->projectDir(), $image, $install, $command, json_encode($env), $isolate ? 'isolated' : 'shared', $isNode ? 'node' : 'plain', $appRoot,
+                    'node-build', $account->projectDir(), $image, BuildCommandsText::install($commands), BuildCommandsText::build($commands), json_encode($env), $isolate ? 'isolated' : 'shared', $isNode ? 'node' : 'plain', $appRoot,
                 ]
         );
         $engine = $this->createStub(ContainerEngine::class);

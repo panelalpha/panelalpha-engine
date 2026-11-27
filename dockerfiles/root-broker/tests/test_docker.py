@@ -106,8 +106,8 @@ class Scratch(support.Tree):
         return self.path('engine', 'docker-compose.yml')
 
 
-NODE_STEPS = ('npm ci', 'npm run build')
-PHP_STEPS = ('composer', '8.3', '', 'restricted-plugins', '', '', '0', '', '')
+NODE_STEPS = support.node_values('npm ci', 'npm run build')
+PHP_STEPS = ('composer', '8.3', '', 'restricted-plugins', '', '', '0', '0', '0')
 COMPOSER_STEPS = ('8.3',)
 
 

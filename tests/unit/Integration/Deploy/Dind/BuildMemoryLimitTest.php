@@ -4,6 +4,7 @@ namespace Tests\Integration\Deploy\Dind;
 
 use App\Lib\Deploy\Dind\DindEngine;
 use App\Lib\Deploy\Engine\EngineAccount;
+use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\Lib\Host\HostMemory;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\BuildMemoryLimitFixtures;
@@ -30,8 +31,7 @@ class BuildMemoryLimitTest extends TestCase
         $request = DindEngine::builderFor('', new HostMemory(3790))->nodeBuildArgv(
             new EngineAccount('demo', '/home/demo', '1001:1001'),
             'node:24-bookworm-slim',
-            'npm ci',
-            'npm run build'
+            HostBuildCommands::of('npm ci', 'npm run build')
         );
         $build = LocalRoot::build($request);
 
