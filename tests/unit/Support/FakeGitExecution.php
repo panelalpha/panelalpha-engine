@@ -4,6 +4,7 @@ namespace Tests\Support;
 
 use App\Lib\Deploy\Source\GitUrl;
 use App\System\Project\Git\Exception as GitException;
+use App\System\Project\Git\GitCommand;
 
 /**
  * Runs git through a fake instead of the host or the DinD shell, and skips the
@@ -16,11 +17,9 @@ trait FakeGitExecution
     /** @var (callable(list<string>, ?string, int): string)|FakeGitRunner */
     private $execute;
 
-    /**
-     * @param list<string> $gitCommand
-     */
-    protected function execute(array $gitCommand, ?string $token = null, int $timeout = 600): string
+    protected function execute(GitCommand $command, ?string $token = null, int $timeout = 600): string
     {
+        $gitCommand = $command->argv();
         try {
             if ($this->execute instanceof FakeGitRunner) {
                 return $this->execute->run($gitCommand, $token, $timeout);

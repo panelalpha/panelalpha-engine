@@ -4,14 +4,11 @@ Paths lie under the account's `home` and `account-engine` roots, plus the engine
 exchange directory. AccountFileManager paths are `as-given`, since the file manager follows links on purpose.
 """
 
-import posixpath
-import re
-
 from .. import values
 from ..paths import (AS_GIVEN, CREATE, CREATE_PRIVATE, ENTRY, EXISTING, MOVE_TARGET, NOFOLLOW, PARENTS, RESOLVE,
                      ROOT_ITSELF, TAGGED)
 from ..refused import Refused
-from . import ACCOUNT, USER, Action, Param, home, scripts
+from . import ACCOUNT, Action, Param, home, scripts
 from .builders import entry_types, nitro_server_entries, on_paths, script
 from .params import every, every_path, path, plain
 
@@ -27,15 +24,6 @@ FILE_STREAM = '/usr/local/lib/panelalpha/pa-file-stream'
 UTF8_UNZIP = ['env', 'LC_ALL=C.UTF-8', 'unzip']
 
 GIT_OVERRIDES = ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false']
-GIT_SUBCOMMANDS = ('rev-parse', 'config', 'log')
-GIT_OPTIONS = ('--is-inside-work-tree', '--is-shallow-repository', '--abbrev-ref', '--get', '-1')
-GIT_ENVIRONMENT = ('GIT_ALLOW_PROTOCOL', 'GIT_TERMINAL_PROMPT', 'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_SSH_COMMAND')
-SAFE_PATH = r'[A-Za-z0-9_./-]+'
-CREDENTIAL_PREFIXES = ('.panelalpha-git-askpass-', '.panelalpha-git-ssh-')
-SSH_COMMAND = re.compile(
-    f'ssh -i ({SAFE_PATH}) -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes'
-    f' -o UserKnownHostsFile=({SAFE_PATH}) -o GlobalKnownHostsFile=/dev/null'
-)
 
 
 def given(roots):
@@ -56,75 +44,14 @@ def within(candidate, directory):
     return candidate == directory or candidate.startswith(directory + '/')
 
 
-def git_read(arguments):
-    subcommand = arguments[0] if arguments else ''
-    if subcommand not in GIT_SUBCOMMANDS or (subcommand == 'config' and arguments[1:2] != ['--get']):
-        raise Refused(f'git {" ".join(arguments)!r} is not a read this action runs')
-    for argument in arguments[1:]:
-        if argument not in GIT_OPTIONS and not (argument.startswith('--format=') and '%G' not in argument):
-            values.operand(argument)
-    return arguments
-
-
-def git_on_checkout(checkout, arguments):
-    return ['git', '-c', 'safe.directory=' + checkout, *GIT_OVERRIDES, '-C', checkout, *git_read(arguments)]
+def checkout_read(*words):
+    """One read of a checkout's facts, with the config settings a read could use to run a program overridden."""
+    return as_account((given(HOME),), lambda c: ['git', '-c', 'safe.directory=' + c, *GIT_OVERRIDES, '-C', c, *words])
 
 
 def owned_by_the_account(account, _path, owner):
     if owner != f'{account.uid}:{account.gid}':
         raise Refused(f'owner {owner!r} is not uid:gid of {account.name}')
-
-
-def git_command(account, command):
-    program = environment_end(command)
-    if command[:1] != ['env'] or command[program:program + 1] != ['git']:
-        raise Refused('the command must be `env NAME=value... git ...`')
-    for assignment in command[1:program]:
-        git_assignment(account, assignment)
-    for index, word in enumerate(command[program:], program):
-        if word == '-C' and index + 1 == len(command):
-            raise Refused('-C names no directory')
-        if word == '-C':
-            git_directory(account, command[index + 1])
-
-
-def environment_end(command):
-    index = 1
-    while index < len(command) and '=' in command[index] and command[index] != 'git':
-        index += 1
-    return index
-
-
-def git_assignment(account, assignment):
-    name, value = assignment.split('=', 1)
-    if name not in GIT_ENVIRONMENT:
-        raise Refused(f'{name} is not part of the git environment')
-    if name == 'GIT_SSH_COMMAND':
-        ssh_command(account, value)
-    elif name == 'GIT_ASKPASS' and value != '/bin/false':
-        credential_file(account, value)
-
-
-def ssh_command(account, value):
-    match = SSH_COMMAND.fullmatch(value)
-    if match is None:
-        raise Refused('GIT_SSH_COMMAND is not the engine\'s ssh line')
-    for credential in match.groups():
-        credential_file(account, credential)
-
-
-def credential_file(account, value):
-    if not re.fullmatch(SAFE_PATH, value) or '..' in value.split('/'):
-        raise Refused(f'{value!r} is not a credential file the engine installs')
-    directory, name = posixpath.split(value)
-    beside_the_home = directory == posixpath.dirname(account.home)
-    if not name.startswith(CREDENTIAL_PREFIXES) or not (within(directory, account.home) or beside_the_home):
-        raise Refused(f'{value!r} is not a credential file the engine installs for {account.name}')
-
-
-def git_directory(account, directory):
-    if not within(posixpath.normpath(directory), account.home):
-        raise Refused(f"'{directory}' is not below {account.home}")
 
 
 def zip_command(zip_path, entry, level, from_date):
@@ -177,11 +104,11 @@ ACCOUNT_COMMANDS = {
          path(NOFOLLOW, ('home', 'account-engine'))),
         lambda given, mode, p, root: [FILE_STREAM, mode, p, given[2], root], with_values=True,
     ),
-    'gitOnAccountCheckout': as_account((given(HOME), every(values.word)), git_on_checkout),
-    'gitOnHost': Action(
-        (plain(values.username), every(values.word)), lambda command: command,
-        identity=USER, host_only=True, verify=git_command,
-    ),
+    'checkoutIsWorkTree': checkout_read('rev-parse', '--is-inside-work-tree'),
+    'checkoutRemoteUrl': checkout_read('config', '--get', 'remote.origin.url'),
+    'checkoutHeadCommit': checkout_read('log', '-1', '--format=%H %ct'),
+    'checkoutBranch': checkout_read('rev-parse', '--abbrev-ref', 'HEAD'),
+    'checkoutIsShallow': checkout_read('rev-parse', '--is-shallow-repository'),
     'copyReplacingAsAccount': as_account(
         (path(ENTRY, HOME), path(ENTRY, HOME)), lambda a, b: ['cp', '-P', '--remove-destination', '--', a, b],
     ),

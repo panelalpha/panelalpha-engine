@@ -124,7 +124,20 @@ The broker reaches Docker through the Engine API, never a docker CLI, except for
 | `up`, `down`, `build`, `pull` of a project | `compose`, `lines` | `docker compose`, an Engine API client run by the broker; a project's file is checked (`composefiles.py`) and an account's rendered against the templates' shape (`composepolicy.py`) |
 
 An action on the host's daemon prints what the docker CLI printed for the same command, so core parses its output
-unchanged. `relay.py` splits Docker's 8-byte-headed stream frames, and relays a hijacked exec or attach stream both
+unchanged.
+
+## Git
+
+| Where | Area | How |
+|---|---|---|
+| A Site Git checkout of a project that runs on the host | `account-git` | one action per git operation (`status`, `fetchBranch`, `push`, …), run as the account in the host's namespaces |
+| Facts of an account's `~/project` for a deploy report | `account` | `checkoutIsWorkTree`, `checkoutRemoteUrl`, `checkoutHeadCommit`, `checkoutBranch`, `checkoutIsShallow`, as the account |
+
+An `account-git` action takes the account, the checkout and the operation's own values (a branch, a ref, a URL, a
+count). One that talks to the remote also takes the askpass, deploy key and known_hosts files core installed for that
+one command (paths only, each checked to be the engine's own beside the checkout, or in the home outside one), its
+`--resolve` address pins and an HTTP/1.1 flag. The broker builds the rest: `GIT_ALLOW_PROTOCOL`, prompts off,
+`GIT_SSH_COMMAND`, redirects refused, the subcommand and its options. A DinD account runs git in its own shell. `relay.py` splits Docker's 8-byte-headed stream frames, and relays a hijacked exec or attach stream both
 ways, the client's stdin included.
 
 ## Adding an action

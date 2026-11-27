@@ -14,13 +14,29 @@ final class CheckoutFacts
     /** Longest branch name kept. Longer than any branch anybody types. */
     public const MAX_BRANCH_BYTES = 120;
 
+    /** `rev-parse --is-inside-work-tree` */
+    public const IS_WORK_TREE = 'isWorkTree';
+
+    /** `config --get remote.origin.url` */
+    public const REMOTE_URL = 'remoteUrl';
+
+    /** `log -1 --format=%H %ct` */
+    public const HEAD_COMMIT = 'headCommit';
+
+    /** `rev-parse --abbrev-ref HEAD` */
+    public const BRANCH = 'branch';
+
+    /** `rev-parse --is-shallow-repository` */
+    public const IS_SHALLOW = 'isShallow';
+
     /** What `rev-parse --abbrev-ref HEAD` prints when nothing is checked out. */
     private const DETACHED = 'HEAD';
 
     /**
      * Read one checkout.
      *
-     * @param  callable(list<string>): ?string  $run  runs a git argv and returns its stdout, or null when it failed
+     * @param  callable(string, string): ?string  $run  runs one of the reads above in a directory and returns its stdout,
+     *                                                  or null when it failed
      * @return array{
      *   present: bool,
      *   remote?: ?string,
@@ -42,7 +58,7 @@ final class CheckoutFacts
 
         $git = self::gitIn($dir, $run);
 
-        if ($git(['rev-parse', '--is-inside-work-tree']) !== 'true') {
+        if ($git(self::IS_WORK_TREE) !== 'true') {
             return ['present' => false];
         }
 
@@ -56,22 +72,20 @@ final class CheckoutFacts
             'detached' => $branch === null && $commit !== null,
             'commit' => $commit,
             'committed_at' => $committedAt,
-            'shallow' => $git(['rev-parse', '--is-shallow-repository']) === 'true',
+            'shallow' => $git(self::IS_SHALLOW) === 'true',
             'submodules' => self::isFile($dir.'/.gitmodules'),
             'lfs' => self::usesLfs($dir.'/.gitattributes'),
         ];
     }
 
     /**
-     * safe.directory, as the tree's top directory may not be the runner's own.
-     *
-     * @param  callable(list<string>): ?string  $run
-     * @return \Closure(list<string>): ?string
+     * @param  callable(string, string): ?string  $run
+     * @return \Closure(string): ?string
      */
     private static function gitIn(string $dir, callable $run): \Closure
     {
-        return static function (array $args) use ($run, $dir): ?string {
-            $out = $run(['git', '-c', 'safe.directory='.$dir, '-C', $dir, ...$args]);
+        return static function (string $read) use ($run, $dir): ?string {
+            $out = $run($read, $dir);
 
             return is_string($out) ? trim($out) : null;
         };
@@ -81,11 +95,11 @@ final class CheckoutFacts
      * The remote, with any embedded credential stripped: an uploaded repository may have
      * `https://user:token@host/...` written into it, and that string must not survive being read.
      *
-     * @param  callable(list<string>): ?string  $git
+     * @param  callable(string): ?string  $git
      */
     private static function remote(callable $git): ?string
     {
-        $url = $git(['config', '--get', 'remote.origin.url']);
+        $url = $git(self::REMOTE_URL);
         if ($url === null || $url === '') {
             return null;
         }
@@ -97,12 +111,12 @@ final class CheckoutFacts
      * HEAD's commit and the second it was committed, in one call: an unborn HEAD (a `git init` nothing
      * was committed into) fails the whole command rather than half of it.
      *
-     * @param  callable(list<string>): ?string  $git
+     * @param  callable(string): ?string  $git
      * @return array{0: ?string, 1: ?int}
      */
     private static function head(callable $git): array
     {
-        $line = $git(['log', '-1', '--format=%H %ct']);
+        $line = $git(self::HEAD_COMMIT);
         if ($line === null || preg_match('/^([0-9a-f]{40}) (\d+)$/', $line, $m) !== 1) {
             return [null, null];
         }
@@ -114,11 +128,11 @@ final class CheckoutFacts
      * The checked-out branch, or null when HEAD is detached, as a deploy of a tag or a commit is; `detached`
      * tells that normal case apart from a branch nobody could read.
      *
-     * @param  callable(list<string>): ?string  $git
+     * @param  callable(string): ?string  $git
      */
     private static function branch(callable $git): ?string
     {
-        $branch = $git(['rev-parse', '--abbrev-ref', 'HEAD']);
+        $branch = $git(self::BRANCH);
         if ($branch === null || $branch === '' || $branch === self::DETACHED) {
             return null;
         }

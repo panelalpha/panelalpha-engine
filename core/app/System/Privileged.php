@@ -5,6 +5,7 @@ namespace App\System;
 use App\System\Privileged\AccountCommands;
 use App\System\Privileged\AccountFileManager;
 use App\System\Privileged\AccountFiles;
+use App\System\Privileged\AccountGit;
 use App\System\Privileged\BrokerRefusal;
 use App\System\Privileged\HostNamespaces;
 use App\System\Privileged\RootAccountCompose;
@@ -204,6 +205,12 @@ final class Privileged
     public static function accountFiles(int $uid, int $gid): AccountFiles
     {
         return new AccountFiles($uid, $gid);
+    }
+
+    /** Git operations in a checkout on the host, as the account $username. */
+    public static function accountGit(string $username): AccountGit
+    {
+        return new AccountGit($username);
     }
 
     /** File manager commands as $uid:$gid on paths a user names inside the home. */

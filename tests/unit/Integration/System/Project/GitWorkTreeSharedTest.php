@@ -28,7 +28,7 @@ class GitWorkTreeSharedTest extends TestCase
     private const HOOKS = ['user', 'system', 'homeDirPath', 'runCommand', 'runQuietCommand', 'runsOnHost'];
 
     /** Hooks with a default in WorkTree that only one subclass replaces. */
-    private const OPTIONAL_HOOKS = ['fetchAndSyncFreshInit'];
+    private const OPTIONAL_HOOKS = ['fetchAndSyncFreshInit', 'runGit'];
 
     protected function setUp(): void
     {

@@ -110,13 +110,25 @@ final class AccountBrokerTest extends TestCase
             fn () => Privileged::account()->readInHome('/home/u', '/home/u/my dir/.env'),
             self::asked('readInHome', '/home/u', '/home/u/my dir/.env'),
         ];
-        yield 'gitOnAccountCheckout' => [
-            fn () => Privileged::account()->gitOnAccountCheckout(1004, 1005, '/home/u/my project', ['log', '-1', '--format=%H %ct']),
-            self::asked('gitOnAccountCheckout', '1004', '1005', '/home/u/my project', 'log', '-1', '--format=%H %ct'),
+        yield 'checkoutIsWorkTree' => [
+            fn () => Privileged::account()->checkoutIsWorkTree(1004, 1005, '/home/u/my project'),
+            self::asked('checkoutIsWorkTree', '1004', '1005', '/home/u/my project'),
         ];
-        yield 'gitOnHost' => [
-            fn () => Privileged::account()->gitOnHost('u', ['env', 'GIT_TERMINAL_PROMPT=0', 'GIT_ASKPASS=/bin/false', 'SSH_ASKPASS=/bin/false', 'git', '-c', 'safe.directory=/home/u/public html', '-C', '/home/u/public html', 'status', '--porcelain']),
-            [self::CLIENT, '--host', 'account.gitOnHost', '--', 'u', 'env', 'GIT_TERMINAL_PROMPT=0', 'GIT_ASKPASS=/bin/false', 'SSH_ASKPASS=/bin/false', 'git', '-c', 'safe.directory=/home/u/public html', '-C', '/home/u/public html', 'status', '--porcelain'],
+        yield 'checkoutRemoteUrl' => [
+            fn () => Privileged::account()->checkoutRemoteUrl(1004, 1005, '/home/u/my project'),
+            self::asked('checkoutRemoteUrl', '1004', '1005', '/home/u/my project'),
+        ];
+        yield 'checkoutHeadCommit' => [
+            fn () => Privileged::account()->checkoutHeadCommit(1004, 1005, '/home/u/my project'),
+            self::asked('checkoutHeadCommit', '1004', '1005', '/home/u/my project'),
+        ];
+        yield 'checkoutBranch' => [
+            fn () => Privileged::account()->checkoutBranch(1004, 1005, '/home/u/my project'),
+            self::asked('checkoutBranch', '1004', '1005', '/home/u/my project'),
+        ];
+        yield 'checkoutIsShallow' => [
+            fn () => Privileged::account()->checkoutIsShallow(1004, 1005, '/home/u/my project'),
+            self::asked('checkoutIsShallow', '1004', '1005', '/home/u/my project'),
         ];
         yield 'copyReplacingAsAccount' => [
             fn () => Privileged::account()->copyReplacingAsAccount(1004, 1005, '/home/u/.pre-push/my site/wp-config.php', '/home/u/my site/wp-config.php'),
@@ -355,21 +367,10 @@ final class AccountBrokerTest extends TestCase
         yield 'rename target climbing out' => [fn (AccountCommands $commands) => $commands->renameInHome('/home', '/home/.stage/a', '/home/alice/../bob/x')];
         yield 'relative homes dir' => [fn (AccountCommands $commands) => $commands->renameInHome('home', '/home/.stage/a', '/home/alice/x')];
         yield 'read path climbing out' => [fn (AccountCommands $commands) => $commands->readInHome('/home/alice', '/home/alice/../../etc/shadow')];
-        yield 'git checkout that is an option' => [fn (AccountCommands $commands) => $commands->gitOnAccountCheckout(1004, 1005, '--exec-path=/tmp', ['rev-parse', 'HEAD'])];
-        yield 'git checkout climbing out' => [fn (AccountCommands $commands) => $commands->gitOnAccountCheckout(1004, 1005, '/home/a/../b', ['rev-parse', 'HEAD'])];
-        yield 'git leading option' => [fn (AccountCommands $commands) => $commands->gitOnAccountCheckout(1004, 1005, '/home/a', ['-c', 'core.pager=id', 'log'])];
-        yield 'git exec path' => [fn (AccountCommands $commands) => $commands->gitOnAccountCheckout(1004, 1005, '/home/a', ['--exec-path=/tmp', 'log'])];
-        yield 'git subcommand that writes' => [fn (AccountCommands $commands) => $commands->gitOnAccountCheckout(1004, 1005, '/home/a', ['config', 'core.fsmonitor', '/tmp/x'])];
-        yield 'git subcommand that fetches' => [fn (AccountCommands $commands) => $commands->gitOnAccountCheckout(1004, 1005, '/home/a', ['fetch', '--upload-pack=id'])];
-        yield 'git upload-pack' => [fn (AccountCommands $commands) => $commands->gitOnAccountCheckout(1004, 1005, '/home/a', ['log', '--upload-pack=id'])];
-        yield 'git option after the subcommand' => [fn (AccountCommands $commands) => $commands->gitOnAccountCheckout(1004, 1005, '/home/a', ['log', '-c', 'core.pager=id'])];
-        yield 'git external diff' => [fn (AccountCommands $commands) => $commands->gitOnAccountCheckout(1004, 1005, '/home/a', ['log', '-p', '--ext-diff'])];
-        yield 'git signature format' => [fn (AccountCommands $commands) => $commands->gitOnAccountCheckout(1004, 1005, '/home/a', ['log', '-1', '--format=%G?'])];
-        yield 'git with nothing to run' => [fn (AccountCommands $commands) => $commands->gitOnAccountCheckout(1004, 1005, '/home/a', [])];
-        yield 'git as a negative uid' => [fn (AccountCommands $commands) => $commands->gitOnAccountCheckout(-1, 1005, '/home/a', ['rev-parse', 'HEAD'])];
-        yield 'git on the host as a user with a space' => [fn (AccountCommands $commands) => $commands->gitOnHost('alice root', ['env', 'git'])];
-        yield 'git on the host with nothing to run' => [fn (AccountCommands $commands) => $commands->gitOnHost('alice', [])];
-        yield 'git on the host running an option' => [fn (AccountCommands $commands) => $commands->gitOnHost('alice', ['-i'])];
+        yield 'git checkout that is an option' => [fn (AccountCommands $commands) => $commands->checkoutBranch(1004, 1005, '--exec-path=/tmp')];
+        yield 'git checkout climbing out' => [fn (AccountCommands $commands) => $commands->checkoutRemoteUrl(1004, 1005, '/home/a/../b')];
+        yield 'git checkout over two lines' => [fn (AccountCommands $commands) => $commands->checkoutHeadCommit(1004, 1005, "/home/a\nb")];
+        yield 'git as a negative uid' => [fn (AccountCommands $commands) => $commands->checkoutIsWorkTree(-1, 1005, '/home/a')];
         yield 'copy as the account, a relative source' => [fn (AccountCommands $commands) => $commands->copyReplacingAsAccount(1004, 1005, 'wp-config.php', '/home/a/wp-config.php')];
         yield 'copy as the account, a target that is an option' => [fn (AccountCommands $commands) => $commands->copyReplacingAsAccount(1004, 1005, '/home/a/.pre-push/wp-config.php', '--target-directory=/etc')];
         yield 'copy as the account, a target climbing out' => [fn (AccountCommands $commands) => $commands->copyReplacingAsAccount(1004, 1005, '/home/a/x', '/home/a/../b/x')];
@@ -401,7 +402,6 @@ final class AccountBrokerTest extends TestCase
         yield 'log handed to an owner by name' => [fn () => Privileged::account()->ensureLogFile(1004, 1005, '/opt/x/log', 'root root')];
         yield 'staged archive that is relative' => [fn () => Privileged::account()->extractZip(1004, 1005, 'archive.zip', '/home/u/x')];
         yield 'regular file that climbs' => [fn () => Privileged::account()->readRegularFile(1004, 1005, '/home/u/../v/x.zip')];
-        yield 'git on the host as a user that is an option' => [fn () => Privileged::account()->gitOnHost('-s', ['env', 'git'])];
     }
 
     /** @param  \Closure(): mixed  $build */

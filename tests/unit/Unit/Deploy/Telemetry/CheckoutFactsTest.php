@@ -41,7 +41,7 @@ class CheckoutFactsTest extends TestCase
         $facts = CheckoutFacts::read(self::DIR, $this->runner([], $seen));
 
         $this->assertSame(['present' => false], $facts);
-        $this->assertSame(['rev-parse --is-inside-work-tree'], $seen);
+        $this->assertSame([CheckoutFacts::IS_WORK_TREE], $seen);
     }
 
     public function test_no_directory_is_not_a_repository_either(): void
@@ -59,28 +59,21 @@ class CheckoutFactsTest extends TestCase
 
     public function test_every_read_runs_inside_the_directory_it_was_given(): void
     {
-        $argvs = [];
-        CheckoutFacts::read(self::DIR, function (array $argv) use (&$argvs): ?string {
-            $argvs[] = $argv;
+        $dirs = [];
+        CheckoutFacts::read(self::DIR.'/', function (string $read, string $dir) use (&$dirs): ?string {
+            $dirs[] = $dir;
 
-            return $argv[5] === '--is-inside-work-tree' ? 'true' : null;
+            return $read === CheckoutFacts::IS_WORK_TREE ? 'true' : null;
         });
 
-        foreach ($argvs as $argv) {
-            $this->assertSame('git', $argv[0]);
-            // safe.directory: the tree belongs to the account user and this
-            // does not run as them. Without it git refuses every read and
-            // every field comes back null on a real install.
-            $this->assertSame('-c', $argv[1]);
-            $this->assertSame('safe.directory=' . self::DIR, $argv[2]);
-            $this->assertSame(['-C', self::DIR], [$argv[3], $argv[4]]);
-        }
+        $this->assertCount(5, $dirs);
+        $this->assertSame([self::DIR], array_values(array_unique($dirs)));
     }
 
     public function test_a_detached_head_reports_no_branch_and_says_why(): void
     {
         $facts = CheckoutFacts::read(self::DIR, $this->runner($this->repository([
-            'rev-parse --abbrev-ref HEAD' => "HEAD\n",
+            CheckoutFacts::BRANCH => "HEAD\n",
         ])));
 
         $this->assertNull($facts['branch']);
@@ -94,8 +87,8 @@ class CheckoutFactsTest extends TestCase
     public function test_an_unborn_head_loses_the_commit_but_not_the_repository(): void
     {
         $facts = CheckoutFacts::read(self::DIR, $this->runner($this->repository([
-            'log -1 --format=%H %ct' => null,
-            'rev-parse --abbrev-ref HEAD' => "HEAD\n",
+            CheckoutFacts::HEAD_COMMIT => null,
+            CheckoutFacts::BRANCH => "HEAD\n",
         ])));
 
         $this->assertTrue($facts['present']);
@@ -110,7 +103,7 @@ class CheckoutFactsTest extends TestCase
     {
         foreach (['deadbeef 1756000000', 'not a sha at all', '', '0d2f3a4b5c6d7e8f90a1b2c3d4e5f60718293a4b'] as $line) {
             $facts = CheckoutFacts::read(self::DIR, $this->runner($this->repository([
-                'log -1 --format=%H %ct' => $line,
+                CheckoutFacts::HEAD_COMMIT => $line,
             ])));
 
             $this->assertNull($facts['commit'], "accepted: {$line}");
@@ -126,7 +119,7 @@ class CheckoutFactsTest extends TestCase
     public function test_a_credential_in_the_remote_does_not_leave_the_checkout(): void
     {
         $facts = CheckoutFacts::read(self::DIR, $this->runner($this->repository([
-            'config --get remote.origin.url' => "https://acme:ghp_secrettoken@github.com/acme/portal.git\n",
+            CheckoutFacts::REMOTE_URL => "https://acme:ghp_secrettoken@github.com/acme/portal.git\n",
         ])));
 
         $this->assertSame('https://github.com/acme/portal.git', $facts['remote']);
@@ -136,7 +129,7 @@ class CheckoutFactsTest extends TestCase
     public function test_a_repository_with_no_remote_is_still_a_repository(): void
     {
         $facts = CheckoutFacts::read(self::DIR, $this->runner($this->repository([
-            'config --get remote.origin.url' => "\n",
+            CheckoutFacts::REMOTE_URL => "\n",
         ])));
 
         $this->assertTrue($facts['present']);
@@ -146,7 +139,7 @@ class CheckoutFactsTest extends TestCase
     public function test_a_branch_name_nobody_could_have_typed_is_truncated(): void
     {
         $facts = CheckoutFacts::read(self::DIR, $this->runner($this->repository([
-            'rev-parse --abbrev-ref HEAD' => str_repeat('b', 400),
+            CheckoutFacts::BRANCH => str_repeat('b', 400),
         ])));
 
         $this->assertSame(CheckoutFacts::MAX_BRANCH_BYTES, strlen((string) $facts['branch']));

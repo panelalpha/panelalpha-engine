@@ -2,18 +2,9 @@
 
 namespace App\System\Privileged;
 
-use App\Lib\Deploy\Telemetry\CheckoutFacts;
-
 /** The broker's `account` actions. The broker checks the account against the host's passwd and becomes it. */
 final class AccountCommands
 {
-    /** The read-only git subcommands {@see CheckoutFacts} runs, and the only options they take. */
-    private const GIT_SUBCOMMANDS = ['rev-parse', 'config', 'log'];
-
-    private const GIT_OPTIONS = ['--is-inside-work-tree', '--is-shallow-repository', '--abbrev-ref', '--get', '-1'];
-
-    private const GIT_FORMAT = '--format=';
-
     private const CERTIFICATE_SUBJECT = '~\A/[^\x00-\x1f\x7f]*\z~';
 
     /** @return list<string> */
@@ -61,25 +52,42 @@ final class AccountCommands
     }
 
     /**
-     * The broker overrides the config settings a read could use to run a program.
+     * Whether $checkout is in a work tree. Each checkout read runs with the config settings a read could use to run a
+     * program overridden.
      *
-     * @param  array<int, string>  $arguments  the subcommand and its arguments
      * @return list<string>
      */
-    public function gitOnAccountCheckout(int $uid, int $gid, string $checkout, array $arguments): array
+    public function checkoutIsWorkTree(int $uid, int $gid, string $checkout): array
     {
-        return $this->onAccount(__FUNCTION__, $uid, $gid, [Arguments::path($checkout), ...$this->gitRead(array_values($arguments))]);
+        return $this->onAccount(__FUNCTION__, $uid, $gid, [Arguments::path($checkout)]);
+    }
+
+    /** @return list<string> */
+    public function checkoutRemoteUrl(int $uid, int $gid, string $checkout): array
+    {
+        return $this->onAccount(__FUNCTION__, $uid, $gid, [Arguments::path($checkout)]);
     }
 
     /**
-     * As the account in the host's namespaces, so git hooks run as the tenant.
+     * HEAD's commit and the second it was committed, on one line.
      *
-     * @param  list<string>  $command  `env` with git's environment, then `git` and its arguments
      * @return list<string>
      */
-    public function gitOnHost(string $username, array $command): array
+    public function checkoutHeadCommit(int $uid, int $gid, string $checkout): array
     {
-        return Root::action('account', __FUNCTION__, [Arguments::username($username), ...$this->program($command)], true);
+        return $this->onAccount(__FUNCTION__, $uid, $gid, [Arguments::path($checkout)]);
+    }
+
+    /** @return list<string> */
+    public function checkoutBranch(int $uid, int $gid, string $checkout): array
+    {
+        return $this->onAccount(__FUNCTION__, $uid, $gid, [Arguments::path($checkout)]);
+    }
+
+    /** @return list<string> */
+    public function checkoutIsShallow(int $uid, int $gid, string $checkout): array
+    {
+        return $this->onAccount(__FUNCTION__, $uid, $gid, [Arguments::path($checkout)]);
     }
 
     /**
@@ -226,51 +234,6 @@ final class AccountCommands
         }
 
         return (string) $id;
-    }
-
-    /**
-     * @param  array<int, string>  $command
-     * @return list<string>
-     */
-    private function program(array $command): array
-    {
-        if ($command === []) {
-            throw InvalidArgument::of('command', '');
-        }
-        Arguments::operand($command[0]);
-
-        return array_values($command);
-    }
-
-    /**
-     * @param  list<string>  $arguments
-     * @return list<string>
-     */
-    private function gitRead(array $arguments): array
-    {
-        $subcommand = $arguments[0] ?? '';
-        if (! in_array($subcommand, self::GIT_SUBCOMMANDS, true) || ($subcommand === 'config' && ($arguments[1] ?? null) !== '--get')) {
-            throw InvalidArgument::of('git subcommand', implode(' ', $arguments));
-        }
-        foreach (array_slice($arguments, 1) as $argument) {
-            $this->gitArgument($argument);
-        }
-
-        return $arguments;
-    }
-
-    private function gitArgument(string $argument): void
-    {
-        if (in_array($argument, self::GIT_OPTIONS, true) || $this->isGitFormat($argument)) {
-            return;
-        }
-        Arguments::operand($argument);
-    }
-
-    /** `%G` verifies a signature, which runs the program the checkout's config names. */
-    private function isGitFormat(string $argument): bool
-    {
-        return str_starts_with($argument, self::GIT_FORMAT) && ! str_contains($argument, '%G');
     }
 
     private function certificateSubject(string $subject): string

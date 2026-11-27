@@ -146,57 +146,15 @@ class AccountCheckTest(support.Serving):
         result = self.pa_root('account.resolvedFile', U, G, inside)
         self.assertEqual((result.returncode, result.stdout.decode().strip()), (0, self.mine), result.stderr)
 
-    def test_git_on_the_host_must_ask_for_the_host(self):
-        self.assertIn(b'host', self.refused('account.gitOnHost', 'u', 'env', 'git', 'status'))
+    def test_a_checkout_read_takes_the_checkout_and_nothing_to_run(self):
+        self.refused('account.checkoutRemoteUrl', U, G, self.theirs)
+        self.refused('account.checkoutHeadCommit', U, G, self.home, '--format=%G?')
+        self.refused('account.checkoutBranch', U, G, '--exec-path=/tmp')
 
     def test_the_audit_line_names_the_account_values(self):
         self.pa_root('account.read', U, G, self.mine)
         entry = json.loads(self.audit_lines()[-1].removeprefix('pa-root-audit '))
         self.assertEqual((entry['action'], entry['values'][:2], entry['exit']), ('account.read', [U, G], 0))
-
-
-class GitOnHostTest(support.Tree):
-    def plan(self, *command):
-        action = registry()['account.gitOnHost']
-        return action.plan(action.check(['u', *command]), self.policy, host=True)
-
-    def test_the_engines_git_commands_run_as_given(self):
-        askpass = self.path('homes', 'u', '.panelalpha-git-askpass-ab12')
-        key = self.path('homes', 'u', '.panelalpha-git-ssh-key-ab12')
-        known = self.path('homes', 'u', '.panelalpha-git-ssh-known-hosts-ab12')
-        ssh = (f'ssh -i {key} -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes'
-               f' -o UserKnownHostsFile={known} -o GlobalKnownHostsFile=/dev/null')
-        commands = [
-            ['env', 'GIT_TERMINAL_PROMPT=0', 'GIT_ASKPASS=/bin/false', 'SSH_ASKPASS=/bin/false', 'git', '-C',
-             self.path('homes', 'u', 'public html'), 'status', '--porcelain'],
-            ['env', 'GIT_ALLOW_PROTOCOL=https', 'GIT_TERMINAL_PROMPT=0', 'SSH_ASKPASS=/bin/false', 'GIT_ASKPASS=' + askpass,
-             'git', 'ls-remote', '--heads', 'https://example.com/r.git'],
-            ['env', 'GIT_SSH_COMMAND=' + ssh, 'GIT_TERMINAL_PROMPT=0', 'git', 'commit', '-m', 'two\nlines'],
-        ]
-        for command in commands:
-            with self.subTest(command=command):
-                plan = self.plan(*command)
-                self.assertEqual(plan.argv, command)
-                self.assertEqual(plan.environment['HOME'], self.path('homes', 'u'))
-                self.assertEqual(plan.environment['USER'], 'u')
-
-    def test_anything_but_env_then_git_is_refused(self):
-        refused = [
-            ['sh', '-c', 'id'], ['git', 'status'], ['env', 'bash'], ['env', 'LD_PRELOAD=/tmp/x.so', 'git', 'log'],
-            ['env', 'GIT_ASKPASS=/tmp/evil', 'git', 'fetch'], ['env', 'GIT_ASKPASS=' + self.path('homes', 'v', '.panelalpha-git-askpass-1'), 'git', 'fetch'],
-            ['env', 'GIT_SSH_COMMAND=sh -c id', 'git', 'fetch'],
-            ['env', 'GIT_TERMINAL_PROMPT=0', 'git', '-C', self.path('homes', 'v'), 'status'],
-            ['env', 'GIT_TERMINAL_PROMPT=0', 'git', '-C'], ['env', 'git', 'status', '-C'],
-        ]
-        for command in refused:
-            with self.subTest(command=command), self.assertRaises(Refused):
-                self.plan(*command)
-
-    def test_an_account_named_that_is_none_is_refused(self):
-        action = registry()['account.gitOnHost']
-        for name in ('root', 'nobody', 'nosuch', 'low'):
-            with self.subTest(name=name), self.assertRaises(Refused):
-                action.plan(action.check([name, 'env', 'git', 'status']), self.policy, host=True)
 
 
 class FileManagerTest(support.Serving):

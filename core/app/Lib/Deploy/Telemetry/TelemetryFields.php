@@ -174,27 +174,39 @@ final class TelemetryFields
     }
 
     /**
-     * Runs a {@see CheckoutFacts} git argv as the account. Null on failure or for an account without a uid and gid.
+     * Runs a {@see CheckoutFacts} read as the account. Null on failure or for an account without a uid and gid.
      *
-     * @return callable(list<string>): ?string
+     * @return callable(string, string): ?string
      */
     private function gitRunner(): callable
     {
         $system = app(System::class);
         $ids = self::safely(fn (): ?array => $this->user?->linuxIds(), null);
 
-        return static function (array $argv) use ($system, $ids): ?string {
-            $at = array_search('-C', $argv, true);
-            if ($ids === null || ! is_int($at) || ! isset($argv[$at + 1])) {
+        return static function (string $read, string $dir) use ($system, $ids): ?string {
+            if ($ids === null) {
                 return null;
             }
             try {
-                $git = Privileged::account()->gitOnAccountCheckout($ids[0], $ids[1], $argv[$at + 1], array_slice($argv, $at + 2));
-
-                return $system->exec($git, [], self::GIT_TIMEOUT);
+                return $system->exec(self::checkoutRead($read, $ids[0], $ids[1], $dir), [], self::GIT_TIMEOUT);
             } catch (\Throwable $e) {
                 return null;
             }
+        };
+    }
+
+    /** @return list<string> */
+    private static function checkoutRead(string $read, int $uid, int $gid, string $dir): array
+    {
+        $account = Privileged::account();
+
+        return match ($read) {
+            CheckoutFacts::IS_WORK_TREE => $account->checkoutIsWorkTree($uid, $gid, $dir),
+            CheckoutFacts::REMOTE_URL => $account->checkoutRemoteUrl($uid, $gid, $dir),
+            CheckoutFacts::HEAD_COMMIT => $account->checkoutHeadCommit($uid, $gid, $dir),
+            CheckoutFacts::BRANCH => $account->checkoutBranch($uid, $gid, $dir),
+            CheckoutFacts::IS_SHALLOW => $account->checkoutIsShallow($uid, $gid, $dir),
+            default => throw new \InvalidArgumentException('Not a checkout read: '.$read),
         };
     }
 

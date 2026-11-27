@@ -347,7 +347,7 @@ class GitRepository extends WorkTree
     private function declaredSubmodules(string $rev, ?array $paths): ?array
     {
         try {
-            $out = $this->quietly(fn (): string => $this->git(['config', '--blob', $rev.':.gitmodules', '-z', '--get-regexp', '^submodule\..*\.path$']));
+            $out = $this->quietly(fn (): string => $this->git($this->commands()->submodulePathsAt($rev)));
         } catch (GitException) {
             return null;
         }
@@ -375,7 +375,7 @@ class GitRepository extends WorkTree
             return [];
         }
         try {
-            $files = explode("\0", $this->quietly(fn (): string => $this->git(['--literal-pathspecs', 'ls-files', '--recurse-submodules', '-z', '--', ...$paths])));
+            $files = explode("\0", $this->quietly(fn (): string => $this->git($this->commands()->filesWithSubmodules($paths))));
         } catch (GitException) {
             return null;
         }

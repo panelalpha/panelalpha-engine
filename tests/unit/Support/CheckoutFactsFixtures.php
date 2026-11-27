@@ -2,24 +2,24 @@
 
 namespace Tests\Support;
 
+use App\Lib\Deploy\Telemetry\CheckoutFacts;
+
 trait CheckoutFactsFixtures
 {
     /**
-     * A runner that answers from a table of git subcommands.
+     * A runner that answers from a table of checkout reads.
      *
-     * @param array<string, ?string> $answers keyed by the arguments after `-C <dir>`
-     * @return callable(list<string>): ?string
+     * @param array<string, ?string> $answers keyed by the read's name
+     * @return callable(string, string): ?string
      */
     private function runner(array $answers, ?array &$seen = null): callable
     {
         $seen = [];
 
-        return static function (array $argv) use ($answers, &$seen): ?string {
-            $index = array_search('-C', $argv, true);
-            $key = implode(' ', array_slice($argv, (int) $index + 2));
-            $seen[] = $key;
+        return static function (string $read) use ($answers, &$seen): ?string {
+            $seen[] = $read;
 
-            return $answers[$key] ?? null;
+            return $answers[$read] ?? null;
         };
     }
 
@@ -29,11 +29,11 @@ trait CheckoutFactsFixtures
     private function repository(array $overrides = []): array
     {
         return array_replace([
-            'rev-parse --is-inside-work-tree' => "true\n",
-            'config --get remote.origin.url' => "https://github.com/vercel/next.js.git\n",
-            'log -1 --format=%H %ct' => "0d2f3a4b5c6d7e8f90a1b2c3d4e5f60718293a4b 1756000000\n",
-            'rev-parse --abbrev-ref HEAD' => "main\n",
-            'rev-parse --is-shallow-repository' => "true\n",
+            CheckoutFacts::IS_WORK_TREE => "true\n",
+            CheckoutFacts::REMOTE_URL => "https://github.com/vercel/next.js.git\n",
+            CheckoutFacts::HEAD_COMMIT => "0d2f3a4b5c6d7e8f90a1b2c3d4e5f60718293a4b 1756000000\n",
+            CheckoutFacts::BRANCH => "main\n",
+            CheckoutFacts::IS_SHALLOW => "true\n",
         ], $overrides);
     }
 

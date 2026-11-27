@@ -54,11 +54,11 @@ class TelemetryFieldsCheckoutTest extends TestCase
     public function gitAnswers(string|array $cmd): string
     {
         $this->commands[] = $cmd;
-        $last = is_array($cmd) ? (string) end($cmd) : $cmd;
+        $action = is_array($cmd) ? (string) ($cmd[1] ?? '') : $cmd;
 
-        return match ($last) {
-            '--is-inside-work-tree' => "true\n",
-            '--is-shallow-repository' => "false\n",
+        return match ($action) {
+            'account.checkoutIsWorkTree' => "true\n",
+            'account.checkoutIsShallow' => "false\n",
             default => throw new \RuntimeException('not a repository answer'),
         };
     }
@@ -74,9 +74,10 @@ class TelemetryFieldsCheckoutTest extends TestCase
         $this->assertFalse($checkout['shallow']);
         $this->assertNull($checkout['commit']);
         $this->assertSame(
-            Privileged::account()->gitOnAccountCheckout(1001, 1002, $dir, ['rev-parse', '--is-inside-work-tree']),
+            Privileged::account()->checkoutIsWorkTree(1001, 1002, $dir),
             $this->commands[0]
         );
+        $this->assertSame(Privileged::account()->checkoutIsShallow(1001, 1002, $dir), $this->commands[4]);
     }
 
     public function test_an_account_without_ids_runs_no_git_and_reports_no_checkout(): void

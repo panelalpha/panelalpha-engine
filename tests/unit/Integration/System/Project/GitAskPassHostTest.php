@@ -5,6 +5,7 @@ namespace Tests\Integration\System\Project;
 use App\Models\User as ModelsUser;
 use App\System as EngineSystem;
 use App\System\Project\Git as ProjectGit;
+use App\System\Project\Git\GitCommand;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
 use Tests\Support\LocalRoot;
@@ -40,7 +41,7 @@ class GitAskPassHostTest extends TestCase
     {
         $system = new AskPassCapturingSystem();
 
-        (new AskPassHostGit($system, $this->home))->callExecute(['git', '-C', $this->home . '/project', 'reset', '--hard'], 'ghp_secret');
+        (new AskPassHostGit($system, $this->home))->callExecute(GitCommand::shellOnly(['-C', $this->home . '/project', 'reset', '--hard']), 'ghp_secret');
 
         $this->assertSame('ghp_secret', $this->answer($system->script, "Password for 'https://git@github.com':"));
         $this->assertNull($this->answer($system->script, "Password for 'https://evil.example':"));
@@ -68,10 +69,9 @@ final class AskPassHostGit extends ProjectGit
         $this->pathKey = 'project';
     }
 
-    /** @param list<string> $argv */
-    public function callExecute(array $argv, ?string $token = null): string
+    public function callExecute(GitCommand $command, ?string $token = null): string
     {
-        return $this->execute($argv, $token);
+        return $this->execute($command, $token);
     }
 
     protected function user(): ModelsUser
@@ -96,6 +96,11 @@ final class AskPassHostGit extends ProjectGit
     protected function runCommand(array $cmd, int $timeout): string
     {
         return '';
+    }
+
+    protected function runsOnHost(): bool
+    {
+        return false;
     }
 }
 

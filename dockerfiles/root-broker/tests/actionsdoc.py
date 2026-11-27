@@ -30,6 +30,8 @@ AREAS = {
                           "the host's Engine API, and its dockerd's config reload."),
     'account-compose': ('RootAccountCompose', "`docker compose` or `docker buildx build` run as the account against its "
                         "own daemon, in a sandbox that sees only the account's home and a relay to that daemon."),
+    'account-git': ('AccountGit', "One git operation in a Site Git checkout on the host, run as the account in the "
+                    "host's namespaces; the broker builds git's environment and the whole command from its values."),
     'docker': ('RootDocker', "The host's own daemon through its Engine API: containers, networks, images, builds, the "
                "registry containers and the host build containers."),
     'compose': ('RootCompose, RootEngineCompose, RootEngineComposeLines, RootEngineServices', "Compose projects on the "
@@ -57,7 +59,7 @@ RENAMED = {
     'lines.composePull': 'RootComposeLines::pull',
     'lines.composeBuild': 'RootComposeLines::build',
 }
-CASES = ('account-cases.json', 'docker-cases.json', 'host-cases.json', 'rootfiles-cases.json', 'scripts-cases.json',
+CASES = ('account-cases.json', 'accountgit-cases.json', 'docker-cases.json', 'host-cases.json', 'rootfiles-cases.json', 'scripts-cases.json',
          'system-cases.json')
 ENGINE_API = {
     hostapi.FAILURES: "Engine API, the host's daemon",

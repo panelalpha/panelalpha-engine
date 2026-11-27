@@ -37,12 +37,6 @@ abstract class WorkTree
 
     public const string STRATEGY_PUSH_FIRST = 'push_first';
 
-    /** HEAD before a pull or push, kept for a person to go back to; the restore uses the commit it read itself. */
-    protected const string BACKUP_REF = 'refs/panelalpha/backup';
-
-    /** Set in .git/config while connect() fetches, so other calls can say "wait" rather than "not connected". */
-    private const string CONNECTING_KEY = 'panelalpha.connecting';
-
     /** A marker older than this outlived its request (git's own limit is 600 s per command). */
     private const int CONNECTING_STALE_SECONDS = 1300;
 
@@ -88,7 +82,7 @@ abstract class WorkTree
     abstract protected function homeDirPath(): string;
 
     /**
-     * Run a fully built argv as the project's user.
+     * Run a fully built argv as the project's user in its DinD account.
      *
      * @param  list<string>  $cmd
      */
@@ -143,7 +137,7 @@ abstract class WorkTree
     public function localExcludePath(): ?string
     {
         try {
-            $out = $this->git(['rev-parse', '--show-prefix', '--git-path', 'info/exclude']);
+            $out = $this->git($this->commands()->localExclude());
         } catch (GitException) {
             return null;
         }
@@ -172,7 +166,7 @@ abstract class WorkTree
             return false;
         }
 
-        return trim($this->git(['diff', '--name-only', 'HEAD', '--', $relativePath])) !== '';
+        return trim($this->git($this->commands()->differsFromHead($relativePath))) !== '';
     }
 
     /**
@@ -181,14 +175,14 @@ abstract class WorkTree
      */
     public function restoreFromHead(string $relativePath): void
     {
-        $this->git(['checkout', 'HEAD', '--', $relativePath]);
+        $this->git($this->commands()->restoreFromHead($relativePath));
     }
 
     /** $relativePath's content at HEAD, or null when HEAD has no such path. */
     public function readFromHead(string $relativePath): ?string
     {
         try {
-            return $this->git(['show', 'HEAD:'.$relativePath]);
+            return $this->git($this->commands()->showAtHead($relativePath));
         } catch (GitException) {
             return null;
         }
@@ -204,7 +198,7 @@ abstract class WorkTree
             return [];
         }
 
-        $out = $this->git(['-c', 'core.quotepath=off', '--literal-pathspecs', 'ls-files', '--', ...$paths]);
+        $out = $this->git($this->commands()->trackedAmong($paths));
         $tracked = [];
         foreach (explode("\n", str_replace("\r", '', $out)) as $line) {
             if ($line !== '') {
@@ -255,16 +249,11 @@ abstract class WorkTree
 
         $this->assertUrlSafeForToken($repoUrl, $token);
 
-        $cmd = ['git', '-c', 'safe.directory='.$target, 'clone', '--depth=1'];
         if ($branch !== null && $branch !== '') {
             GitRef::assertName($branch);
-            $cmd[] = '--branch';
-            $cmd[] = $branch;
         }
-        $cmd[] = $repoUrl;
-        $cmd[] = $target;
 
-        $this->executeOverNetwork($cmd, $token, self::cloneTimeout());
+        $this->executeOverNetwork(Commands::clone($repoUrl, $branch, $target), $token, self::cloneTimeout());
     }
 
     /** DEPLOY_CLONE_TIMEOUT, in seconds; 600 when unset or not positive. */
@@ -298,7 +287,7 @@ abstract class WorkTree
         $this->requireRepository();
 
         $shallow = $this->isShallowRepository();
-        $this->gitOverNetwork($shallow ? ['fetch', '--unshallow', '--tags', 'origin'] : ['fetch', '--tags', 'origin'], $token);
+        $this->gitOverNetwork($shallow ? $this->commands()->fetchUnshallow() : $this->commands()->fetchTags(), $token);
     }
 
     /**
@@ -319,15 +308,7 @@ abstract class WorkTree
             return false;
         }
 
-        $this->executeOverNetwork([
-            'git',
-            '-c', 'safe.directory='.$this->absolutePath,
-            ...$this->submoduleUrlRewrites(),
-            '-C', $this->absolutePath,
-            'submodule', 'update', '--init', '--recursive', '--depth=1',
-            ...($checkout ? ['--force'] : []),
-            ...($paths === null ? [] : ['--', ...$paths]),
-        ], $token);
+        $this->executeOverNetwork($this->commands()->submoduleUpdate($this->submoduleUrlRewrites(), $checkout, $paths), $token);
 
         return true;
     }
@@ -370,13 +351,13 @@ abstract class WorkTree
 
     public function assertHeadReadable(): void
     {
-        $this->git(['rev-parse', 'HEAD']);
+        $this->git($this->commands()->headCommit());
     }
 
     public function readHeadCommit(): ?string
     {
         try {
-            $commit = trim($this->git(['rev-parse', 'HEAD']));
+            $commit = trim($this->git($this->commands()->headCommit()));
 
             return $commit !== '' ? $commit : null;
         } catch (GitException) {
@@ -496,7 +477,7 @@ abstract class WorkTree
     {
         return $this->quietly(function (): bool {
             try {
-                return trim($this->git(['rev-parse', '--is-inside-work-tree'])) === 'true';
+                return trim($this->git($this->commands()->isInsideWorkTree())) === 'true';
             } catch (CouldNotRun $e) {
                 throw $e;
             } catch (GitException) {
@@ -542,12 +523,7 @@ abstract class WorkTree
     /** Local and origin refs, one `for-each-ref` line each. */
     private function localAndOriginRefs(): string
     {
-        return trim($this->git([
-            'for-each-ref',
-            '--format=%(refname)%1f%(refname:short)%1f%(upstream:short)%1f%(HEAD)',
-            'refs/heads/',
-            'refs/remotes/origin/',
-        ]));
+        return trim($this->git($this->commands()->branchRefs()));
     }
 
     /**
@@ -603,7 +579,7 @@ abstract class WorkTree
         }
 
         try {
-            $out = $this->gitOverNetwork(['ls-remote', '--heads', 'origin'], $siteGit['token'] ?? null);
+            $out = $this->gitOverNetwork($this->commands()->originHeads(), $siteGit['token'] ?? null);
         } catch (GitException $e) {
             Log::warning('git_branches: could not list the remote branches', [
                 'path' => $this->absolutePath,
@@ -675,8 +651,7 @@ abstract class WorkTree
         }
 
         try {
-            $this->gitOverNetwork(['-c', 'fetch.recurseSubmodules=false', 'fetch', '--deepen='.$missing, 'origin',
-                '+refs/heads/'.$branch.':refs/remotes/origin/'.$branch], $token);
+            $this->gitOverNetwork($this->commands()->deepen($missing, $branch), $token);
 
             return true;
         } catch (GitException $e) {
@@ -699,7 +674,7 @@ abstract class WorkTree
      */
     private function loggedCommits(int $limit, ?string $revision): array
     {
-        $output = trim($this->git(self::logArgs($limit, $revision)));
+        $output = trim($this->git(self::logOf($this->commands(), $limit, $revision)));
         if ($output === '') {
             return [];
         }
@@ -770,20 +745,13 @@ abstract class WorkTree
             .'stored token still reads it, then try again.', 422, 'git_branch_not_fetched');
     }
 
-    /**
-     * The branch goes in as a revision range, not a pathspec, so no `--` before it.
-     *
-     * @return list<string>
-     */
-    private static function logArgs(int $limit, ?string $branch): array
+    private static function logOf(Commands $commands, int $limit, ?string $branch): GitCommand
     {
-        $args = ['log', '-n', (string) $limit, '--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI'];
         if ($branch !== null && $branch !== '') {
             GitRef::assertName($branch);
-            $args[] = $branch;
         }
 
-        return $args;
+        return $commands->log($limit, $branch);
     }
 
     /**
@@ -839,7 +807,7 @@ abstract class WorkTree
     private function commitIsHere(string $ref): bool
     {
         try {
-            $this->git(['rev-parse', '--verify', '--quiet', '--end-of-options', $ref.'^{commit}']);
+            $this->git($this->commands()->verifyCommit($ref));
 
             return true;
         } catch (GitException) {
@@ -860,7 +828,7 @@ abstract class WorkTree
         $token = $siteGit['token'] ?? null;
 
         try {
-            $this->gitOverNetwork(['fetch', '--depth=1', 'origin', $ref], $token);
+            $this->gitOverNetwork($this->commands()->fetchShallow($ref), $token);
             if ($this->commitIsHere($ref)) {
                 return;
             }
@@ -872,13 +840,13 @@ abstract class WorkTree
 
     private function isShallowRepository(): bool
     {
-        return trim($this->git(['rev-parse', '--is-shallow-repository'])) === 'true';
+        return trim($this->git($this->commands()->isShallow())) === 'true';
     }
 
     private function assertHeadToRevertTo(): void
     {
         try {
-            $this->git(['rev-parse', '--verify', 'HEAD']);
+            $this->git($this->commands()->verifyHead());
         } catch (GitException) {
             throw new GitException('Nothing to revert', 422);
         }
@@ -887,8 +855,8 @@ abstract class WorkTree
     /** reset --hard to $ref, then drop untracked files. */
     private function resetHardTo(string $ref): void
     {
-        $this->git(['reset', '--hard', $ref]);
-        $this->git(['clean', '-fd']);
+        $this->git($this->commands()->resetHard($ref));
+        $this->git($this->commands()->clean());
     }
 
     public function connect(string $repoUrl, string $branch, ?string $token, bool $repair = false): array
@@ -1015,7 +983,7 @@ abstract class WorkTree
     /** `ls-remote` outside the checkout, which a first connect has not made yet; its credentials go in the home. */
     private function lsRemoteOutsideCheckout(string $repoUrl, ?string $token): string
     {
-        return $this->executeOverNetwork(['git', 'ls-remote', '--heads', $repoUrl], $token);
+        return $this->executeOverNetwork(Commands::headsAt($repoUrl), $token);
     }
 
     /**
@@ -1069,7 +1037,7 @@ abstract class WorkTree
         $pointUnbornHead = $this->keepCurrentBranch($branch);
         $this->ensureOriginMatches($repoUrl);
         if ($pointUnbornHead) {
-            $this->git(['symbolic-ref', 'HEAD', 'refs/heads/'.$branch]);
+            $this->git($this->commands()->pointHeadAt($branch));
         }
 
         if ($this->headCommitExists()) {
@@ -1091,7 +1059,7 @@ abstract class WorkTree
     {
         $this->ensureWorkTreeDirectory();
         $this->initRepository($branch, $repoUrl);
-        $this->git(['config', self::CONNECTING_KEY, (string) time()]);
+        $this->git($this->commands()->markConnecting(time()));
 
         return $this->fetchAndSyncFreshInit($branch, $token);
     }
@@ -1119,8 +1087,8 @@ abstract class WorkTree
     protected function fetchAndSyncFreshInit(string $branch, ?string $token): ?string
     {
         try {
-            $this->gitOverNetwork(['fetch', '--depth=1', 'origin', $branch], $token);
-            $this->git(['reset', '--hard', 'origin/'.$branch]);
+            $this->gitOverNetwork($this->commands()->fetchShallow($branch), $token);
+            $this->git($this->commands()->resetHard('origin/'.$branch));
             $this->setUpstreamTracking($branch);
 
             return null;
@@ -1160,7 +1128,7 @@ abstract class WorkTree
     /** The checked-out branch, '' when HEAD is detached. */
     private function currentBranchName(): string
     {
-        return trim($this->git(['branch', '--show-current']));
+        return trim($this->git($this->commands()->currentBranch()));
     }
 
     /**
@@ -1171,19 +1139,18 @@ abstract class WorkTree
      */
     private function fetchBranch(string $branch, ?string $token, bool $allowMissing = false): void
     {
-        $fetch = ['-c', 'fetch.recurseSubmodules=false', 'fetch', 'origin'];
         if ($branch === '') {
-            $this->gitOverNetwork($fetch, $token);
+            $this->gitOverNetwork($this->commands()->fetchOrigin(), $token);
 
             return;
         }
         try {
-            $this->gitOverNetwork([...$fetch, '+refs/heads/'.$branch.':refs/remotes/origin/'.$branch], $token);
+            $this->gitOverNetwork($this->commands()->fetchBranch($branch), $token);
         } catch (GitException $e) {
             if (! $allowMissing || ! self::remoteLacksBranch($e)) {
                 throw $e;
             }
-            $this->gitOverNetwork($fetch, $token);
+            $this->gitOverNetwork($this->commands()->fetchOrigin(), $token);
         }
     }
 
@@ -1208,7 +1175,7 @@ abstract class WorkTree
     /** When the running connect started, or null when none is running. */
     private function connectingSince(): ?int
     {
-        $since = (int) $this->configValue(self::CONNECTING_KEY);
+        $since = (int) $this->configValue(Commands::CONNECTING_KEY);
 
         return $since > 0 && time() - $since < self::CONNECTING_STALE_SECONDS ? $since : null;
     }
@@ -1217,7 +1184,7 @@ abstract class WorkTree
     private function clearConnecting(): void
     {
         try {
-            $this->git(['config', '--unset', self::CONNECTING_KEY]);
+            $this->git($this->commands()->clearConnecting());
         } catch (GitException) {
         }
     }
@@ -1250,7 +1217,7 @@ abstract class WorkTree
         }
 
         try {
-            $this->git(['remote', 'remove', 'origin']);
+            $this->git($this->commands()->removeOrigin());
         } catch (GitException) {
         }
     }
@@ -1396,7 +1363,7 @@ abstract class WorkTree
             $this->commitAll();
         }
         try {
-            $this->git(['push', 'origin', 'HEAD:'.$branch], $token);
+            $this->git($this->commands()->push($branch), $token);
         } catch (GitException $e) {
             throw PushRefused::of($e);
         }
@@ -1445,7 +1412,7 @@ abstract class WorkTree
     {
         $heads = [];
         try {
-            foreach (explode("\n", $this->git(['ls-remote', '--heads', 'origin'], $token)) as $line) {
+            foreach (explode("\n", $this->git($this->commands()->originHeads(), $token)) as $line) {
                 if (preg_match('#^[0-9a-f]{40,64}\s+refs/heads/(\S+)$#', trim($line), $m) === 1) {
                     $heads[] = $m[1];
                 }
@@ -1467,7 +1434,7 @@ abstract class WorkTree
         $this->assertOriginHasBranch($branch);
 
         $this->addToOriginFetch($branch);
-        $this->git(['checkout', '-B', $branch, 'origin/'.$branch]);
+        $this->git($this->commands()->switchBranch($branch));
         $this->setUpstreamTracking($branch);
 
         $this->saveConnection($siteGit['repo_url'], $branch, $siteGit['token']);
@@ -1491,7 +1458,7 @@ abstract class WorkTree
     private function assertOriginHasBranch(string $branch): void
     {
         try {
-            $this->git(['rev-parse', '--verify', '--end-of-options', 'origin/'.$branch]);
+            $this->git($this->commands()->verifyRemoteBranch($branch));
         } catch (GitException) {
             throw new GitException('Branch does not exist on remote.', 422);
         }
@@ -1536,7 +1503,7 @@ abstract class WorkTree
         }
 
         try {
-            $this->git(['rev-parse', '--verify', '--quiet', '--end-of-options', $ref.'^{commit}']);
+            $this->git($this->commands()->verifyCommit($ref));
         } catch (GitException) {
             throw new GitException('Nothing to revert', 422);
         }
@@ -1573,7 +1540,7 @@ abstract class WorkTree
     /** One round trip: the remote answers, and has `$branch`. */
     private function assertRemoteHasBranch(string $branch, ?string $token): void
     {
-        $heads = $this->gitOverNetwork(['ls-remote', '--heads', 'origin', 'refs/heads/'.$branch], $token);
+        $heads = $this->gitOverNetwork($this->commands()->originHead($branch), $token);
         if (preg_match('#\srefs/heads/'.preg_quote($branch, '#').'$#m', $heads) !== 1) {
             throw $this->branchNotFound($branch, $token);
         }
@@ -1586,7 +1553,7 @@ abstract class WorkTree
     private function addToOriginFetch(string $branch): void
     {
         try {
-            $specs = preg_split('/\R/', trim($this->git(['config', '--get-all', 'remote.origin.fetch']))) ?: [];
+            $specs = preg_split('/\R/', trim($this->git($this->commands()->originFetchSpecs()))) ?: [];
         } catch (GitException) {
             $specs = [];
         }
@@ -1596,7 +1563,7 @@ abstract class WorkTree
             }
         }
 
-        $this->git(['remote', 'set-branches', '--add', 'origin', $branch]);
+        $this->git($this->commands()->addOriginBranch($branch));
     }
 
     private function assertNotDeployManaged(string $message): void
@@ -1624,9 +1591,9 @@ abstract class WorkTree
     {
         $this->headBackup = $this->headCommit();
         $this->workTreeBackup = null;
-        $this->indexBackup = trim($this->git(['write-tree']));
+        $this->indexBackup = trim($this->git($this->commands()->writeTree()));
         if ($this->headBackup !== null) {
-            $this->git(['update-ref', self::BACKUP_REF, $this->headBackup]);
+            $this->git($this->commands()->keepBackup($this->headBackup));
         }
     }
 
@@ -1636,7 +1603,7 @@ abstract class WorkTree
      */
     private function backUpWorkTree(): void
     {
-        $this->workTreeBackup = $this->headBackup === null ? null : trim($this->git(['rev-parse', '--verify', 'HEAD']));
+        $this->workTreeBackup = $this->headBackup === null ? null : trim($this->git($this->commands()->verifyHead()));
     }
 
     private function headCommitExists(): bool
@@ -1647,7 +1614,7 @@ abstract class WorkTree
     private function headCommit(): ?string
     {
         try {
-            $commit = trim($this->git(['rev-parse', '--verify', 'HEAD']));
+            $commit = trim($this->git($this->commands()->verifyHead()));
 
             return $commit !== '' ? $commit : null;
         } catch (GitException) {
@@ -1667,16 +1634,16 @@ abstract class WorkTree
         if ($this->configValue('branch.'.$branch.'.merge') !== '') {
             return;
         }
-        $this->git(['config', 'branch.'.$branch.'.remote', 'origin']);
-        $this->git(['config', 'branch.'.$branch.'.merge', 'refs/heads/'.$branch]);
+        $this->git($this->commands()->setBranchRemote($branch));
+        $this->git($this->commands()->setBranchMerge($branch));
     }
 
     /** Best-effort: origin/<branch> may not exist yet. */
     private function setUpstreamTracking(string $branch): void
     {
         try {
-            $this->git(['rev-parse', '--verify', '--end-of-options', 'origin/'.$branch]);
-            $this->git(['branch', '--set-upstream-to=origin/'.$branch, $branch]);
+            $this->git($this->commands()->verifyRemoteBranch($branch));
+            $this->git($this->commands()->setUpstream($branch));
         } catch (GitException) {
         }
     }
@@ -1689,15 +1656,15 @@ abstract class WorkTree
     {
         try {
             if ($this->workTreeBackup !== null) {
-                $this->git(['reset', '--keep', $this->workTreeBackup]);
+                $this->git($this->commands()->resetKeep($this->workTreeBackup));
             }
             if ($this->headBackup !== null) {
-                $this->git(['reset', '--quiet', $this->headBackup]);
+                $this->git($this->commands()->resetQuiet($this->headBackup));
             } elseif ($this->headCommitExists()) {
-                $this->git(['update-ref', '-d', 'HEAD']);
+                $this->git($this->commands()->deleteHead());
             }
             if ($this->indexBackup !== null) {
-                $this->git(['read-tree', $this->indexBackup]);
+                $this->git($this->commands()->readTree($this->indexBackup));
             }
         } catch (GitException) {
         }
@@ -1705,33 +1672,33 @@ abstract class WorkTree
 
     private function hasWorkingTreeChanges(): bool
     {
-        return trim($this->git(['status', '--porcelain'])) !== '';
+        return trim($this->git($this->commands()->status())) !== '';
     }
 
     private function isBehindUpstream(): bool
     {
-        $behind = $this->upstreamCount('HEAD..@{upstream}');
+        $behind = $this->upstreamCount($this->commands()->countBehind());
 
         return $behind !== null && $behind > 0;
     }
 
     private function isAheadOfUpstream(): bool
     {
-        $ahead = $this->upstreamCount('@{upstream}..HEAD');
+        $ahead = $this->upstreamCount($this->commands()->countAhead());
 
         return $ahead !== null && $ahead > 0;
     }
 
-    /** Commits in $range against the upstream, null when there is no upstream. */
-    private function upstreamCount(string $range): ?int
+    /** What $range counts against the upstream, null when there is no upstream. */
+    private function upstreamCount(GitCommand $range): ?int
     {
         try {
-            $upstream = trim($this->git(['rev-parse', '--abbrev-ref', '@{upstream}']));
+            $upstream = trim($this->git($this->commands()->upstream()));
             if ($upstream === '') {
                 return null;
             }
 
-            return (int) trim($this->git(['rev-list', '--count', $range]));
+            return (int) trim($this->git($range));
         } catch (GitException) {
             return null;
         }
@@ -1760,7 +1727,7 @@ abstract class WorkTree
     private function mergeOrigin(string $branch): void
     {
         try {
-            $this->git(['merge', 'origin/'.$branch]);
+            $this->git($this->commands()->merge($branch));
         } catch (GitException $e) {
             throw $this->abortedMerge($e);
         }
@@ -1787,7 +1754,7 @@ abstract class WorkTree
     private function unmergedPaths(): string
     {
         try {
-            return trim($this->git(['diff', '--name-only', '--diff-filter=U']));
+            return trim($this->git($this->commands()->unmergedPaths()));
         } catch (GitException) {
             return '';
         }
@@ -1797,7 +1764,7 @@ abstract class WorkTree
     private function abortMerge(): void
     {
         try {
-            $this->git(['merge', '--abort']);
+            $this->git($this->commands()->abortMerge());
         } catch (GitException) {
         }
     }
@@ -1810,22 +1777,18 @@ abstract class WorkTree
     {
         $untracked = $this->untrackedInstallLockfiles();
 
-        $this->git(['add', '-A']);
+        $this->git($this->commands()->addAll());
         if ($untracked !== []) {
-            $this->git(['--literal-pathspecs', 'reset', '--quiet', '--', ...$untracked]);
+            $this->git($this->commands()->unstage($untracked));
         }
 
-        if (trim($this->git(['-c', 'core.quotepath=off', 'diff', '--cached', '--name-only'])) === '') {
+        if (trim($this->git($this->commands()->stagedPaths())) === '') {
             return;
         }
 
         [$name, $email] = $this->commitIdentity();
 
-        $this->git([
-            '-c', 'user.name='.$name,
-            '-c', 'user.email='.$email,
-            'commit', '-m', 'Sync from PanelAlpha',
-        ]);
+        $this->git($this->commands()->commit($name, $email));
     }
 
     /**
@@ -1935,9 +1898,9 @@ abstract class WorkTree
 
     private function initRepository(string $branch, string $repoUrl): void
     {
-        $this->git(['init']);
-        $this->git(['symbolic-ref', 'HEAD', 'refs/heads/'.$branch]);
-        $this->git(['remote', 'add', 'origin', $repoUrl]);
+        $this->git($this->commands()->init());
+        $this->git($this->commands()->pointHeadAt($branch));
+        $this->git($this->commands()->addOrigin($repoUrl));
     }
 
     /**
@@ -1958,7 +1921,7 @@ abstract class WorkTree
         $originUrl = $this->configValue('remote.origin.url');
 
         if ($originUrl === '') {
-            $this->git(['remote', 'add', 'origin', $repoUrl]);
+            $this->git($this->commands()->addOrigin($repoUrl));
 
             return;
         }
@@ -1967,14 +1930,14 @@ abstract class WorkTree
             throw new GitException('Remote URL does not match the existing origin.', 422);
         }
 
-        $this->git(['remote', 'set-url', 'origin', $repoUrl]);
+        $this->git($this->commands()->setOriginUrl($repoUrl));
     }
 
     /** A git config value, '' when it is not set. */
     private function configValue(string $key): string
     {
         try {
-            return trim($this->git(['config', '--get', $key]));
+            return trim($this->git($this->commands()->configValue($key)));
         } catch (GitException) {
             return '';
         }
@@ -2041,63 +2004,53 @@ abstract class WorkTree
         return $url;
     }
 
-    /**
-     * @param  list<string>  $args
-     */
-    protected function git(array $args, ?string $token = null): string
+    /** The commands this work tree runs, in its checkout. */
+    protected function commands(): Commands
     {
-        return $this->execute(
-            ['git', '-c', 'safe.directory='.$this->absolutePath, '-C', $this->absolutePath, ...$args],
-            $token,
-        );
+        return new Commands($this->absolutePath);
     }
 
-    /**
-     * @param  list<string>  $args
-     */
-    private function gitOverNetwork(array $args, ?string $token = null): string
+    protected function git(GitCommand $command, ?string $token = null): string
     {
-        return $this->executeOverNetwork(
-            ['git', '-c', 'safe.directory='.$this->absolutePath, '-C', $this->absolutePath, ...$args],
-            $token,
-        );
+        return $this->execute($command, $token);
+    }
+
+    private function gitOverNetwork(GitCommand $command, ?string $token = null): string
+    {
+        return $this->executeOverNetwork($command, $token);
     }
 
     /**
      * execute() for a command that talks to the remote. GitHub's edge at times refuses older git's HTTP/2 fingerprint
      * once the refs are listed, and lets the same request through over HTTP/1.1, so that one failure is retried so.
-     *
-     * @param  list<string>  $gitCommand  full argv starting with `git`
      */
-    private function executeOverNetwork(array $gitCommand, ?string $token, int $timeout = 600): string
+    private function executeOverNetwork(GitCommand $command, ?string $token, int $timeout = 600): string
     {
         try {
-            return $this->execute($gitCommand, $token, $timeout);
+            return $this->execute($command, $token, $timeout);
         } catch (GitException $e) {
             if (! GitUrl::refusedOverHttp2($e->getMessage())) {
                 throw $e;
             }
 
-            return $this->execute(GitUrl::overHttp11($gitCommand), $token, $timeout);
+            return $this->execute($command->overHttp11(), $token, $timeout);
         }
     }
 
     /**
-     * Run a git argv as the project's user, with its credentials installed for
+     * Run a git command as the project's user, with its credentials installed for
      * the one command, and every failure turned into a GitException.
-     *
-     * @param  list<string>  $gitCommand  full argv starting with `git`
      */
-    protected function execute(array $gitCommand, ?string $token = null, int $timeout = 600): string
+    protected function execute(GitCommand $command, ?string $token = null, int $timeout = 600): string
     {
         $system = $this->system();
         $key = null;
 
         try {
-            CredentialFiles::sweep($system, $this->credentialDir($gitCommand));
-            $key = $this->deployKeyFor($gitCommand);
+            CredentialFiles::sweep($system, $this->credentialDir($command->argv()));
+            $key = $this->deployKeyFor($command->argv());
 
-            return $this->runWithCredentials($system, $gitCommand, $token, $key, $timeout);
+            return $this->runWithCredentials($system, $command, $token, $key, $timeout);
         } catch (DeployCancelledException $e) {
             throw $e;
         } catch (GitException $e) {
@@ -2123,31 +2076,31 @@ abstract class WorkTree
     }
 
     /**
-     * Run $gitCommand with GIT_ASKPASS for a token and the deploy key installed, both
+     * Run $command with GIT_ASKPASS for a token and the deploy key installed, both
      * removed afterwards. Prompts are off either way: the tokenless case is the one that prompts.
      *
-     * @param  list<string>  $gitCommand
      * @param  array<string, mixed>|null  $key
      */
-    private function runWithCredentials(EngineSystem $system, array $gitCommand, ?string $token, ?array $key, int $timeout): string
+    private function runWithCredentials(EngineSystem $system, GitCommand $command, ?string $token, ?array $key, int $timeout): string
     {
         $askPass = null;
         $sshFiles = [];
 
         try {
-            $command = $this->outboundCommand($gitCommand);
+            $command = $this->outboundCommand($command);
+            $argv = $command->argv();
             $protocols = GitTransport::schemes($key !== null);
-            $cmd = GitUrl::withoutPrompts($command, $protocols);
+            $cmd = GitUrl::withoutPrompts($argv, $protocols);
             if ($token !== null && $token !== '') {
-                $askPass = $this->installAskPass($system, $token, $command);
-                $cmd = GitUrl::withAskPass($command, $askPass, $protocols);
+                $askPass = $this->installAskPass($system, $token, $argv);
+                $cmd = GitUrl::withAskPass($argv, $askPass, $protocols);
             }
             if ($key !== null) {
-                $sshFiles = $this->installSshKey($system, $key['private_key'], $command);
+                $sshFiles = $this->installSshKey($system, $key['private_key'], $argv);
                 $cmd = GitUrl::withSshKey($cmd, $sshFiles[0], $sshFiles[1]);
             }
 
-            return $this->quiet ? $this->runQuietCommand($cmd, $timeout) : $this->runCommand($cmd, $timeout);
+            return $this->runGit($command, $askPass, $sshFiles, $cmd, $timeout);
         } finally {
             foreach ([$askPass, ...$sshFiles] as $path) {
                 if ($path !== null) {
@@ -2158,38 +2111,43 @@ abstract class WorkTree
     }
 
     /**
+     * $command in full, $argv, run in the account's shell; quietly when the read must stay out of a deploy log.
+     *
+     * @param  array{0: string, 1: string}|array{}  $sshFiles  the deploy key and known_hosts installed for it
+     * @param  list<string>  $argv
+     */
+    protected function runGit(GitCommand $command, ?string $askPass, array $sshFiles, array $argv, int $timeout): string
+    {
+        return $this->quiet ? $this->runQuietCommand($argv, $timeout) : $this->runCommand($argv, $timeout);
+    }
+
+    /**
      * A remote command with redirects off, or the command unchanged when it does not talk to a remote: a redirecting
      * remote must be refused rather than silently lead the connection to another host.
-     *
-     * @param  list<string>  $gitCommand
-     * @return list<string>
      */
-    private function outboundCommand(array $gitCommand): array
+    private function outboundCommand(GitCommand $command): GitCommand
     {
-        return self::talksToRemote($gitCommand)
-            ? $this->pinnedOnHost(GitUrl::withoutRedirects($gitCommand))
-            : $gitCommand;
+        return self::talksToRemote($command->argv())
+            ? $this->pinnedOnHost($command->withoutRedirects())
+            : $command;
     }
 
     /**
      * A host command pinned to the addresses the egress guard accepts, resolved here, so a
      * DNS answer that changed since the connect check cannot steer it to an internal address.
      *
-     * @param  list<string>  $command
-     * @return list<string>
-     *
      * @throws GitException 422 when a host no longer resolves, resolves to an address core must not
      *                      contact, or needs a pin the host's git is too old to honour
      */
-    private function pinnedOnHost(array $command): array
+    private function pinnedOnHost(GitCommand $command): GitCommand
     {
         if (! $this->runsOnHost()) {
             return $command;
         }
 
         try {
-            foreach ($this->addressedUrls($command) as $url) {
-                $command = GitUrl::withResolve($command, $this->hostPin($url));
+            foreach ($this->addressedUrls($command->argv()) as $url) {
+                $command = $command->pinnedTo($this->hostPin($url));
             }
         } catch (\InvalidArgumentException $e) {
             throw new GitException(GitUrl::sanitize($e->getMessage()), 422, EgressRefusedException::CODE);
@@ -2236,7 +2194,7 @@ abstract class WorkTree
     private function originUrls(bool $push): array
     {
         try {
-            $out = $this->git(['remote', 'get-url', '--all', ...($push ? ['--push'] : []), 'origin']);
+            $out = $this->git($push ? $this->commands()->originPushUrls() : $this->commands()->originUrls());
         } catch (GitException) {
             return [];
         }
@@ -2504,11 +2462,11 @@ abstract class WorkTree
         $ahead = null;
         $behind = null;
         try {
-            $upstream = trim($this->git(['rev-parse', '--abbrev-ref', '@{upstream}']));
+            $upstream = trim($this->git($this->commands()->upstream()));
             if ($upstream !== '') {
                 $tracking = $upstream;
-                $ahead = (int) trim($this->git(['rev-list', '--count', '@{upstream}..HEAD']));
-                $behind = (int) trim($this->git(['rev-list', '--count', 'HEAD..@{upstream}']));
+                $ahead = (int) trim($this->git($this->commands()->countAhead()));
+                $behind = (int) trim($this->git($this->commands()->countBehind()));
             }
         } catch (GitException) {
         }

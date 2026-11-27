@@ -4,7 +4,8 @@ namespace App\System\Project\Git;
 
 /**
  * The `ff` pull strategy, `git merge --ff-only` after a fetch: git alone judges the tree, and its refusal leaves
- * the checkout as it was, so the caller must not run its backup restore. Users provide `git(array, ?string)`.
+ * the checkout as it was, so the caller must not run its backup restore. Users provide `git(GitCommand, ?string)`
+ * and `commands()`.
  */
 trait FastForwardPull
 {
@@ -18,26 +19,25 @@ trait FastForwardPull
      */
     private function fastForwardOnly(string $branch): void
     {
-        $ref = 'origin/'.$branch;
-
         try {
-            $this->git(['merge', '--ff-only', $ref]);
+            $this->git($this->commands()->mergeFastForward($branch));
         } catch (Exception $refusal) {
-            throw $this->explainRefusedFastForward($ref, $refusal);
+            throw $this->explainRefusedFastForward($branch, $refusal);
         }
     }
 
     /** A checkout with no commits yet has no history to have diverged from. */
-    private function explainRefusedFastForward(string $ref, Exception $refusal): Exception
+    private function explainRefusedFastForward(string $branch, Exception $refusal): Exception
     {
         try {
-            $this->git(['rev-parse', '--verify', '--end-of-options', $ref]);
+            $this->git($this->commands()->verifyRemoteBranch($branch));
         } catch (Exception) {
             return new Exception('Branch does not exist on remote.', 422);
         }
 
+        $ref = 'origin/'.$branch;
         $hasHead = $this->headCommitExists();
-        if ($hasHead && ! $this->headIsAncestorOf($ref)) {
+        if ($hasHead && ! $this->headIsAncestorOf($branch)) {
             return new FastForwardRefused(
                 'Cannot fast-forward: the local branch and '.$ref.' have diverged '
                 .'(the remote history was rewritten, or this checkout has commits the remote does not). '
@@ -46,7 +46,7 @@ trait FastForwardPull
             );
         }
 
-        $blocking = $this->pathsBlockingFastForward($ref, $hasHead);
+        $blocking = $this->pathsBlockingFastForward($branch, $hasHead);
         if ($blocking !== []) {
             $named = array_slice($blocking, 0, self::FF_MAX_NAMED_PATHS);
             $more = count($blocking) - count($named);
@@ -62,10 +62,10 @@ trait FastForwardPull
         return $refusal;
     }
 
-    private function headIsAncestorOf(string $ref): bool
+    private function headIsAncestorOf(string $branch): bool
     {
         try {
-            $this->git(['merge-base', '--is-ancestor', 'HEAD', $ref]);
+            $this->git($this->commands()->headIsAncestorOf($branch));
 
             return true;
         } catch (Exception) {
@@ -79,9 +79,9 @@ trait FastForwardPull
      *
      * @return list<string>
      */
-    private function pathsBlockingFastForward(string $ref, bool $hasHead): array
+    private function pathsBlockingFastForward(string $branch, bool $hasHead): array
     {
-        $incoming = $this->incomingPaths($ref, $hasHead);
+        $incoming = $this->incomingPaths($branch, $hasHead);
         if ($incoming === []) {
             return [];
         }
@@ -108,15 +108,15 @@ trait FastForwardPull
     }
 
     /**
-     * The paths $ref changes; without a HEAD there is nothing to diff against, so everything in it.
+     * The paths origin's $branch changes; without a HEAD there is nothing to diff against, so everything in it.
      *
      * @return list<string>
      */
-    private function incomingPaths(string $ref, bool $hasHead): array
+    private function incomingPaths(string $branch, bool $hasHead): array
     {
         return $hasHead
-            ? $this->nulSeparated(['diff', '--name-only', '--no-renames', '-z', 'HEAD', $ref])
-            : $this->nulSeparated(['ls-tree', '-r', '--name-only', '-z', $ref]);
+            ? $this->nulSeparated($this->commands()->incomingPaths($branch))
+            : $this->nulSeparated($this->commands()->treePaths($branch));
     }
 
     /**
@@ -128,9 +128,9 @@ trait FastForwardPull
     {
         return [
             ...($hasHead
-                ? $this->nulSeparated(['diff', '--name-only', '--no-renames', '-z', 'HEAD'])
-                : $this->nulSeparated(['ls-files', '-z'])),
-            ...$this->nulSeparated(['ls-files', '--others', '--exclude-standard', '-z']),
+                ? $this->nulSeparated($this->commands()->changedPaths())
+                : $this->nulSeparated($this->commands()->indexPaths())),
+            ...$this->nulSeparated($this->commands()->untrackedPaths()),
         ];
     }
 
@@ -164,12 +164,9 @@ trait FastForwardPull
         }
     }
 
-    /**
-     * @param  list<string>  $args
-     * @return list<string>
-     */
-    private function nulSeparated(array $args): array
+    /** @return list<string> */
+    private function nulSeparated(GitCommand $command): array
     {
-        return array_values(array_filter(explode("\0", $this->git($args)), static fn (string $p): bool => $p !== ''));
+        return array_values(array_filter(explode("\0", $this->git($command)), static fn (string $p): bool => $p !== ''));
     }
 }
