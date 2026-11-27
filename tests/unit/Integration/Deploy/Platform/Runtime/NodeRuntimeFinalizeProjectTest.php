@@ -2,6 +2,8 @@
 
 namespace Tests\Integration\Deploy\Platform\Runtime;
 
+use App\Lib\Deploy\Platform\Dockerfile\BuildRecipe;
+use App\Lib\Deploy\Platform\Dockerfile\NodeDockerfile;
 use Tests\Support\TestNetwork;
 use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -74,5 +76,49 @@ class NodeRuntimeFinalizeProjectTest extends TestCase
         }
 
         $this->assertSame($expected, NodeRuntime::finalizeProject($partial, $dir, $listed));
+    }
+
+    /** oppia's `.yarnrc` names `../oppia_tools/yarn-1.22.15/bin/yarn`; `yarn start` re-ran it and crash-looped. */
+    public function test_a_yarn_path_outside_the_checkout_is_ignored_by_the_install_the_build_and_the_start(): void
+    {
+        $files = ['package.json' => true, 'yarn.lock' => true, '.yarnrc' => true];
+        $dir = $this->tree([
+            'package.json' => '{"scripts":{"build":"node build.js","start":"node server.js"}}',
+            'yarn.lock' => "# yarn lockfile v1\n",
+            '.yarnrc' => "yarn-path \"../oppia_tools/yarn-1.22.15/bin/yarn\"\n",
+        ]);
+
+        $resolved = NodeRuntime::finalizeProject(self::yarnServer(), $dir, $files);
+        $dockerfile = (new NodeDockerfile(new BuildRecipe($resolved, $files, $dir)))->render();
+
+        $this->assertSame('1', $resolved['env']['YARN_IGNORE_PATH']);
+        $this->assertStringContainsString('corepack enable && YARN_IGNORE_PATH=1 yarn install', $resolved['install_command']);
+        $this->assertSame('yarn start', $resolved['start_command']);
+        $this->assertLessThan(
+            strpos($dockerfile, 'RUN yarn build'),
+            strpos($dockerfile, 'ENV YARN_IGNORE_PATH=1')
+        );
+    }
+
+    public function test_a_yarn_release_committed_in_the_checkout_is_run_as_asked(): void
+    {
+        $dir = $this->tree([
+            'package.json' => '{"scripts":{"start":"node server.js"}}',
+            'yarn.lock' => "# yarn lockfile v1\n",
+            '.yarnrc' => "yarn-path \".yarn/releases/yarn-1.22.19.cjs\"\n",
+            '.yarn/releases/yarn-1.22.19.cjs' => "#!/usr/bin/env node\n",
+        ]);
+
+        $resolved = NodeRuntime::finalizeProject(self::yarnServer(), $dir, ['package.json' => true, 'yarn.lock' => true, '.yarnrc' => true]);
+
+        $this->assertArrayNotHasKey('YARN_IGNORE_PATH', $resolved['env']);
+        $this->assertStringNotContainsString('YARN_IGNORE_PATH', $resolved['install_command']);
+    }
+
+    /** @return array<string, mixed> */
+    private static function yarnServer(): array
+    {
+        return ['strategy' => 'express', 'label' => 'Express', 'runtime' => 'node', 'port_hint' => 3000,
+            'default_start' => 'node index.js', 'default_build' => ''];
     }
 }

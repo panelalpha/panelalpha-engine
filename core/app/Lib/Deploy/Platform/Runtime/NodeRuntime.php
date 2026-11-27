@@ -1102,8 +1102,28 @@ final class NodeRuntime implements Runtime
         );
 
         $resolved['build_command'] = SubPackageInstall::before((string) $resolved['build_command'], $pm, $context);
+        if ($pm === 'yarn') {
+            $resolved = self::withoutUnusableYarnPath($resolved, $context->projectDir);
+        }
 
         return $pm === 'bun' ? self::withBunStart($resolved) : $resolved;
+    }
+
+    /**
+     * The build and the app's own `yarn start` run the image's Yarn when the release the checkout names cannot be
+     * reached ({@see YarnPath}); a value the project set itself stays.
+     *
+     * @param  array<string, mixed>  $resolved
+     * @return array<string, mixed>
+     */
+    private static function withoutUnusableYarnPath(array $resolved, string $projectDir): array
+    {
+        $env = is_array($resolved['env'] ?? null) ? $resolved['env'] : [];
+        if (! array_key_exists(YarnPath::IGNORE_ENV, $env) && YarnPath::unusableIn($projectDir) !== null) {
+            $resolved['env'] = $env + [YarnPath::IGNORE_ENV => '1'];
+        }
+
+        return $resolved;
     }
 
     /**

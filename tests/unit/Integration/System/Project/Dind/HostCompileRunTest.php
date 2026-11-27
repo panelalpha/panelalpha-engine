@@ -200,6 +200,27 @@ class HostCompileRunTest extends TestCase
         );
     }
 
+    /** Detection already sets YARN_IGNORE_PATH for the app; the host build still says why it runs another Yarn. */
+    public function test_a_yarn_path_outside_the_checkout_is_ignored_and_named_once(): void
+    {
+        $dir = $this->home . '/project';
+        $this->viteProject(builds: true);
+        unlink($dir . '/package-lock.json');
+        file_put_contents($dir . '/yarn.lock', "# yarn lockfile v1\n");
+        file_put_contents($dir . '/.yarnrc', "yarn-path \"../oppia_tools/yarn-1.22.15/bin/yarn\"\n");
+        $logger = DeployLogger::start($this->username);
+        $logger->stage(DeployLogger::STAGE_RUNNING);
+
+        $this->compile(['streamBuild' => true]);
+        $logger->finish(DeployLogger::STATUS_SUCCESS, 'done');
+
+        $named = array_filter(
+            array_column($logger->read()['lines'], 'msg'),
+            static fn (string $line): bool => str_starts_with($line, 'Running the build image\'s Yarn instead of the one .yarnrc names')
+        );
+        $this->assertCount(1, $named);
+    }
+
     public function test_a_failed_compile_reports_the_build_output(): void
     {
         $this->viteProject(builds: true);

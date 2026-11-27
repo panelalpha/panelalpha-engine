@@ -33,4 +33,39 @@ class YarnPathTest extends TestCase
         $this->assertNull(YarnPath::insideCheckout('', '/usr/local/bin/yarn'));
         $this->assertNull(YarnPath::insideCheckout('', '~/yarn.js'));
     }
+
+    public function test_the_app_roots_config_is_read_before_the_checkout_roots(): void
+    {
+        $files = [
+            'web/.yarnrc' => "yarn-path ../../tools/yarn.js\n",
+            '.yarnrc' => "yarn-path .yarn/releases/yarn-1.22.19.cjs\n",
+            '.yarn/releases/yarn-1.22.19.cjs' => '',
+        ];
+
+        $this->assertSame(
+            'Running the build image\'s Yarn instead of the one .yarnrc names (yarn-path ../../tools/yarn.js): it is outside the checkout',
+            self::unusable($files, 'web')
+        );
+        $this->assertNull(self::unusable($files));
+    }
+
+    public function test_a_release_the_checkout_does_not_hold_is_unusable_and_no_config_is_not(): void
+    {
+        $this->assertSame(
+            'Running the build image\'s Yarn instead of the one .yarnrc.yml names (yarnPath .yarn/releases/yarn-4.5.1.cjs): the checkout has no such file',
+            self::unusable(['.yarnrc.yml' => "yarnPath: .yarn/releases/yarn-4.5.1.cjs\n"])
+        );
+        $this->assertNull(self::unusable(['.yarnrc' => "registry \"https://registry.yarnpkg.com\"\n"]));
+        $this->assertNull(self::unusable([]));
+    }
+
+    /** @param  array<string, string>  $files */
+    private static function unusable(array $files, string $appRoot = ''): ?string
+    {
+        return YarnPath::unusable(
+            static fn (string $path): ?string => $files[$path] ?? null,
+            static fn (string $path): bool => isset($files[$path]),
+            $appRoot
+        );
+    }
 }

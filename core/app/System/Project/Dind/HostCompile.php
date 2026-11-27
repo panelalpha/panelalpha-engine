@@ -1525,7 +1525,7 @@ class HostCompile
      */
     private function withoutUnusableYarnPath(array $env, string $projectDir, string $appRoot): array
     {
-        $ignored = array_key_exists(YarnPath::IGNORE_ENV, $env) ? null : $this->unusableYarnPath($projectDir, $appRoot);
+        $ignored = ($env[YarnPath::IGNORE_ENV] ?? '1') === '1' ? $this->unusableYarnPath($projectDir, $appRoot) : null;
         if ($ignored === null) {
             return $env;
         }
@@ -1542,23 +1542,13 @@ class HostCompile
     private function unusableYarnPath(string $projectDir, string $appRoot): ?string
     {
         $tree = $this->project->projectTree();
-        foreach (array_unique([trim($appRoot, '/'), '']) as $directory) {
-            foreach (YarnPath::RC_FILES as $rcFile => $key) {
-                $contents = $tree->readIn($projectDir, self::subtreePrefix($directory).$rcFile);
-                $declared = $contents === null ? null : YarnPath::declared($rcFile, $contents);
-                if ($declared === null) {
-                    continue;
-                }
-                $inside = YarnPath::insideCheckout($directory, $declared);
-                if ($inside !== null && $this->project->system()->filesystem()->fileExists(rtrim($projectDir, '/').'/'.$inside)) {
-                    return null;
-                }
+        $filesystem = $this->project->system()->filesystem();
 
-                return YarnPath::ignoredLine($rcFile, $key.' '.$declared, $inside === null);
-            }
-        }
-
-        return null;
+        return YarnPath::unusable(
+            static fn (string $path): ?string => $tree->readIn($projectDir, $path),
+            static fn (string $path): bool => $filesystem->fileExists(rtrim($projectDir, '/').'/'.$path),
+            $appRoot
+        );
     }
 
     /** Webpack 4 hashes with MD4, which Node 17+ refuses without the legacy OpenSSL provider. */

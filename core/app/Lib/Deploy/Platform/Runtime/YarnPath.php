@@ -2,6 +2,8 @@
 
 namespace App\Lib\Deploy\Platform\Runtime;
 
+use App\Lib\Deploy\Platform\ProjectContext;
+
 /**
  * The Yarn release a project's `.yarnrc` (`yarn-path`, Yarn 1) or `.yarnrc.yml` (`yarnPath`, Yarn 2+) hands every
  * `yarn` call to. Yarn runs that file with Node whether or not it exists, so one outside the checkout or missing from it
@@ -50,6 +52,42 @@ final class YarnPath
         }
 
         return $segments === [] ? null : implode('/', $segments);
+    }
+
+    /**
+     * Why the release the nearest Yarn config declares cannot run, $appRoot's before the checkout root's; null when
+     * none is declared or it can. Both callables take a path relative to the checkout root.
+     *
+     * @param  callable(string): ?string  $read
+     * @param  callable(string): bool  $exists
+     */
+    public static function unusable(callable $read, callable $exists, string $appRoot = ''): ?string
+    {
+        foreach (array_unique([trim($appRoot, '/'), '']) as $directory) {
+            foreach (self::RC_FILES as $rcFile => $key) {
+                $contents = $read(($directory === '' ? '' : $directory.'/').$rcFile);
+                $declared = $contents === null ? null : self::declared($rcFile, $contents);
+                if ($declared === null) {
+                    continue;
+                }
+                $inside = self::insideCheckout($directory, $declared);
+
+                return $inside !== null && $exists($inside) ? null : self::ignoredLine($rcFile, $key.' '.$declared, $inside === null);
+            }
+        }
+
+        return null;
+    }
+
+    /** {@see unusable()} for a checkout read straight from disk, as detection reads it. */
+    public static function unusableIn(string $projectDir): ?string
+    {
+        if (trim($projectDir) === '') {
+            return null;
+        }
+        $context = ProjectContext::make($projectDir, []);
+
+        return self::unusable($context->contents(...), $context->isFile(...));
     }
 
     /** The deploy log line for a release path not followed. */

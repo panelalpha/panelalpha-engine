@@ -268,6 +268,14 @@ class JsPackageManager
         return null;
     }
 
+    /** `yarn`, told to skip a release path the checkout's Yarn config names but no build can reach ({@see YarnPath}). */
+    private static function yarnFor(?string $projectDir): string
+    {
+        return $projectDir !== null && YarnPath::unusableIn($projectDir) !== null
+            ? YarnPath::IGNORE_ENV.'=1 yarn'
+            : 'yarn';
+    }
+
     /**
      * Installs corepack on Node 25+, which does not bundle it.
      * Its own `sh -c`, so the `||` cannot swallow a failure earlier in an `&&` chain.
@@ -301,7 +309,7 @@ class JsPackageManager
             $flags = trim($flags.' '.self::yarnEnginesFlag($files, $package, $projectDir));
 
             return self::withCiInstallEnv(
-                self::ENSURE_COREPACK.' && corepack enable && yarn install'.($flags === '' ? '' : ' '.$flags)
+                self::ENSURE_COREPACK.' && corepack enable && '.self::yarnFor($projectDir).' install'.($flags === '' ? '' : ' '.$flags)
             );
         }
 
