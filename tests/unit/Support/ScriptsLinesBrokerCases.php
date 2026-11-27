@@ -69,8 +69,21 @@ final class ScriptsLinesBrokerCases
         yield 'pushQuietly' => [fn () => $d()->pushQuietly(TestNetwork::LOOPBACK.':5000/'.self::BASE), false];
         yield 'tag' => [fn () => $d()->tag($published, self::BASE), false];
         yield 'removeImage' => [fn () => $d()->removeImage($published), false];
-        yield 'buildFromStdin' => [fn () => $d()->buildFromStdin(self::BASE, true), false];
-        yield 'buildFromStdin, no pull' => [fn () => $d()->buildFromStdin(self::BASE, false), false];
+        yield 'buildPhpBaseImage' => [fn () => $d()->buildPhpBaseImage('panelalpha/php:8.3-apache-bookworm-pa20261007', true, 'php:8.3-apache-bookworm', [], []), false];
+        yield 'buildPhpBaseImage, a variant without a pull' => [
+            fn () => $d()->buildPhpBaseImage('panelalpha/php:8.4-apache-bookworm-pa20261007-x22eecd45', false, 'php:8.4-apache-bookworm', ['imap'], ['mediainfo']),
+            false,
+        ];
+        yield 'buildRubyBaseImage' => [
+            fn () => $d()->buildRubyBaseImage('panelalpha/ruby:3.3-slim-bookworm-paa8965b04', true, 'ruby:3.3-slim-bookworm', ['build-essential', 'curl', 'git', 'libjemalloc2', 'libpq-dev', 'libyaml-dev']),
+            false,
+        ];
+        yield 'buildPythonBaseImage' => [
+            fn () => $d()->buildPythonBaseImage('panelalpha/python:3.12-slim-pa2a0d75ad', true, 'python:3.12-slim', ['build-essential', 'curl', 'git', 'libpq-dev', 'pkg-config']),
+            false,
+        ];
+        yield 'buildNodeBuildImage' => [fn () => $d()->buildNodeBuildImage('panelalpha/build-node:gradle-8-jdk21-pac5cbf98b', true, 'gradle:8-jdk21', 'node:22-bookworm-slim'), false];
+        yield 'buildToolsImage' => [fn () => $d()->buildToolsImage('panelalpha/build-rust:rust-1-bookworm-pac78c6cee', true, 'rust:1-bookworm', ['libprotobuf-dev', 'protobuf-compiler']), false];
         yield 'buildQuietly' => [fn () => $d()->buildQuietly(AccountImage::REF, self::ENGINE.'/templates/user/dind/project'), false];
         yield 'isRunning' => [fn () => $d()->isRunning('panelalpha-cache-registry-writer'), false];
     }

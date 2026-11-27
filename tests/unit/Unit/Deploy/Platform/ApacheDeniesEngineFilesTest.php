@@ -30,7 +30,7 @@ class ApacheDeniesEngineFilesTest extends TestCase
 {
     private function stub(): string
     {
-        $path = __DIR__ . '/../../../../../core/resources/deploy/templates/apache-vhost.stub';
+        $path = __DIR__ . '/../../../../../dockerfiles/root-broker/recipes/php-base/apache-vhost.stub';
         $contents = file_get_contents($path);
         $this->assertIsString($contents, 'apache-vhost.stub is unreadable');
 

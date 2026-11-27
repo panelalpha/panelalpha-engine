@@ -117,7 +117,7 @@ YAML);
                 continue;
             }
             $this->assertNotNull(
-                BuiltImage::dockerfile($item['ref'], $item['extensions'], $item['packages']),
+                BuiltImage::recipe($item['ref'], $item['extensions'], $item['packages'])?->dockerfile(),
                 "{$item['id']} names {$item['ref']} but nothing here can build it"
             );
         }

@@ -116,7 +116,7 @@ class PrewarmImagesCommandTest extends TestCase
         $this->assertMatchesRegularExpression('/over budget\s*\|\s*' . preg_quote($this->builds[0]['ref'], '/') . '\s*\|\s*build\s*\|\s*\d+\s*\|\s*1\.5G/', $output);
         $this->assertSame([], $this->called('forceRemoveImages'));
         $this->assertSame([], $this->called('removeImages'));
-        $this->assertSame([], $this->called('buildFromStdin'));
+        $this->assertSame([], $this->called('buildPhpBaseImage'));
         $this->assertSame([], $this->called('pruneBuildCache'));
     }
 
@@ -194,7 +194,7 @@ class PrewarmImagesCommandTest extends TestCase
         $this->host([AccountImage::REF, $this->sibling], free: 50 * self::GB);
         config(['deploy.prewarm_images' => "{$first['id']},{$second['id']}"]);
         $this->answer('diskFreeInKilobytes', [$this->df(50), $this->df(50), $this->df(50), $this->df(50), $this->df(50), $this->df(48)]);
-        $this->answer('buildFromStdin', [['out' => 'no space left on device', 'code' => 1], ['out' => '']]);
+        $this->answer('buildPhpBaseImage', [['out' => 'no space left on device', 'code' => 1], ['out' => '']]);
         $this->answer('imageNames', [
             $this->listing([AccountImage::REF, $this->sibling]),
             $this->listing([AccountImage::REF, $this->sibling, $second['ref']]),
@@ -221,7 +221,7 @@ class PrewarmImagesCommandTest extends TestCase
         $this->assertStringContainsString('Published 1 image(s) to the cache registry', $output);
         $this->assertStringContainsString("removed from the cache registry: {$repository}:old", $output);
         $this->assertStringContainsString('Cache registry garbage-collected: 2G → 1G', $output);
-        $this->assertCount(2, $this->called('buildFromStdin'));
+        $this->assertCount(2, $this->called('buildPhpBaseImage'));
         $this->assertSame([DindImageStore::HOST_CACHE_REGISTRY . '/' . $second['ref']], array_slice($this->values('pushQuietly')[0] ?? [], 0, 1));
         $this->assertCount(1, $this->called('registryGarbageCollect'));
         $this->assertSame([['gone/repo']], array_map(static fn (array $v): array => array_slice($v, -1), $this->values('removeRegistryRepository')));
@@ -260,7 +260,7 @@ class PrewarmImagesCommandTest extends TestCase
         $this->assertStringContainsString('41G of disk', $output);
         $this->assertStringContainsString("Stopping before {$second['ref']}: 9G free against a 10G reserve", $output);
         $this->assertStringContainsString('Warmed 1 image(s)', $output);
-        $this->assertCount(1, $this->called('buildFromStdin'));
+        $this->assertCount(1, $this->called('buildPhpBaseImage'));
     }
 
     public function test_it_stops_once_the_budget_is_spent(): void
@@ -275,7 +275,7 @@ class PrewarmImagesCommandTest extends TestCase
         Artisan::call('system:image:prewarm', ['--budget' => '2G', '--reserve' => '10G']);
 
         $this->assertStringContainsString("Stopping before {$second['ref']}: spent 3G of a 2G budget", Artisan::output());
-        $this->assertCount(1, $this->called('buildFromStdin'));
+        $this->assertCount(1, $this->called('buildPhpBaseImage'));
     }
 
     public function test_refresh_renews_present_images_one_at_a_time_and_drops_what_each_replaced(): void
@@ -286,7 +286,7 @@ class PrewarmImagesCommandTest extends TestCase
         $this->answer('imageId ' . AccountImage::REF, ['out' => 'No such image', 'code' => 1]);
         $this->answer('imageId ' . $first['ref'], [['out' => 'sha256:old'], ['out' => 'sha256:new']]);
         $this->answer('removeImages sha256:old', ['out' => 'in use by a container', 'code' => 1]);
-        $this->answer('buildFromStdin', [['out' => ''], ['out' => 'network down', 'code' => 1]]);
+        $this->answer('buildPhpBaseImage', [['out' => ''], ['out' => 'network down', 'code' => 1]]);
         $this->answer('isRunning', ['out' => 'false']);
 
         $this->assertSame(0, Artisan::call('system:image:prewarm', ['--refresh' => true, '--runtimes' => 'php,static,account']));

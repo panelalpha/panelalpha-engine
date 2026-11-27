@@ -66,13 +66,13 @@ final class BuiltImage
     }
 
     /**
-     * The Dockerfile that produces this tag, or null when nothing here can; a variant needs the
+     * The broker's recipe that produces this tag, or null when nothing here can; a variant needs the
      * $extensions set its hash came from.
      *
      * @param  list<string>  $extensions
      * @param  list<string>  $packages
      */
-    public static function dockerfile(string $tag, array $extensions = [], array $packages = []): ?string
+    public static function recipe(string $tag, array $extensions = [], array $packages = []): ?HostImageRecipe
     {
         $source = self::sourceImage($tag);
         if ($source === null || (! self::isRebuildableFromTag($tag) && $extensions === [] && $packages === [])) {
@@ -80,9 +80,9 @@ final class BuiltImage
         }
 
         return match (self::runtimeFor($tag)) {
-            'php' => PhpBaseImage::dockerfile($source, $extensions, $packages),
-            'python' => $packages === [] ? null : PythonBaseImage::dockerfile($source, $packages),
-            'ruby' => $packages === [] ? null : RubyBaseImage::dockerfile($source, $packages),
+            'php' => PhpBaseImage::recipe($source, $extensions, $packages),
+            'python' => $packages === [] ? null : PythonBaseImage::recipe($source, $packages),
+            'ruby' => $packages === [] ? null : RubyBaseImage::recipe($source, $packages),
             default => null,
         };
     }

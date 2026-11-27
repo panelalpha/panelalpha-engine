@@ -3,6 +3,7 @@
 namespace Tests\Integration\Deploy\Dind;
 
 use App\Lib\Deploy\CacheManager\BuiltImage;
+use App\Lib\Deploy\CacheManager\HostImageRecipe;
 use App\Lib\Deploy\CacheManager\HostPrewarmPlan;
 use App\Lib\Deploy\CacheManager\PublishedBaseImage;
 use App\Lib\Deploy\Dind\DindImageStore;
@@ -19,7 +20,7 @@ class HostPullPublishedTest extends TestCase
 
     private string $tag;
 
-    private string $dockerfile;
+    private HostImageRecipe $recipe;
 
     protected function setUp(): void
     {
@@ -27,7 +28,9 @@ class HostPullPublishedTest extends TestCase
         config(['deploy.base_image_registry' => 'ghcr.io/panelalpha']);
         $item = $this->catalogueBuild();
         $this->tag = $item['ref'];
-        $this->dockerfile = (string) BuiltImage::dockerfile($item['ref'], $item['extensions']);
+        $recipe = BuiltImage::recipe($item['ref'], $item['extensions']);
+        $this->assertNotNull($recipe);
+        $this->recipe = $recipe;
 
         $this->dir = sys_get_temp_dir().'/host-pull-published-'.bin2hex(random_bytes(4));
         mkdir($this->dir.'/bin', 0700, true);
@@ -79,14 +82,14 @@ SH);
         $this->assertNull(PublishedBaseImage::ref($this->tag));
         config(['deploy.base_image_registry' => '']);
         $this->assertNull(PublishedBaseImage::ref($this->tag));
-        $this->assertStringNotContainsString('docker pull', (new DindImageStore())->hostBuildCommand($this->tag, $this->dockerfile));
+        $this->assertStringNotContainsString('docker pull', (new DindImageStore())->hostBuildCommand($this->tag, $this->recipe));
     }
 
     public function test_the_published_copy_is_used_when_it_was_built_from_this_dockerfile(): void
     {
-        $this->publish(PublishedBaseImage::dockerfileSha($this->dockerfile));
+        $this->publish(PublishedBaseImage::dockerfileSha($this->recipe->dockerfile()));
 
-        [$code, $out] = $this->shell((new DindImageStore())->hostBuildCommand($this->tag, $this->dockerfile));
+        [$code, $out] = $this->shell((new DindImageStore())->hostBuildCommand($this->tag, $this->recipe));
 
         $this->assertSame(0, $code);
         $this->assertTrue($this->hostHas($this->tag));
@@ -99,7 +102,7 @@ SH);
     {
         $this->publish(str_repeat('0', 64));
 
-        [$code] = $this->shell((new DindImageStore())->hostBuildCommand($this->tag, $this->dockerfile));
+        [$code] = $this->shell((new DindImageStore())->hostBuildCommand($this->tag, $this->recipe));
 
         $this->assertSame(0, $code);
         $this->assertFileExists($this->dir.'/state/built');
@@ -109,7 +112,7 @@ SH);
 
     public function test_an_unpublished_tag_is_built(): void
     {
-        [$code] = $this->shell((new DindImageStore())->hostBuildCommand($this->tag, $this->dockerfile));
+        [$code] = $this->shell((new DindImageStore())->hostBuildCommand($this->tag, $this->recipe));
 
         $this->assertSame(0, $code);
         $this->assertFileExists($this->dir.'/state/built');
@@ -118,9 +121,9 @@ SH);
     public function test_a_host_that_has_the_tag_neither_pulls_nor_builds(): void
     {
         touch($this->dir.'/state/host/'.$this->key($this->tag));
-        $this->publish(PublishedBaseImage::dockerfileSha($this->dockerfile));
+        $this->publish(PublishedBaseImage::dockerfileSha($this->recipe->dockerfile()));
 
-        $this->shell((new DindImageStore())->hostBuildCommand($this->tag, $this->dockerfile));
+        $this->shell((new DindImageStore())->hostBuildCommand($this->tag, $this->recipe));
 
         $this->assertStringNotContainsString('pull', (string) @file_get_contents($this->dir.'/state/calls'));
         $this->assertFileDoesNotExist($this->dir.'/state/built');
@@ -129,9 +132,9 @@ SH);
     public function test_a_refresh_follows_the_republished_copy_instead_of_compiling(): void
     {
         touch($this->dir.'/state/host/'.$this->key($this->tag));
-        $this->publish(PublishedBaseImage::dockerfileSha($this->dockerfile));
+        $this->publish(PublishedBaseImage::dockerfileSha($this->recipe->dockerfile()));
 
-        [$code] = $this->shell((new DindImageStore())->hostBuildCommand($this->tag, $this->dockerfile, true));
+        [$code] = $this->shell((new DindImageStore())->hostBuildCommand($this->tag, $this->recipe, true));
 
         $this->assertSame(0, $code);
         $this->assertStringContainsString('pull -q -- '.$this->published(), (string) file_get_contents($this->dir.'/state/calls'));

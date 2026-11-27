@@ -181,8 +181,8 @@ final class DockerComposeBrokerTest extends TestCase
         yield 'tag time of an option' => [fn (RootDocker $d) => $d->imagesLastTagTime('a:1', '--size')];
         yield 'removal of an image option' => [fn (RootDocker $d) => $d->removeImages('--force')];
         yield 'forced removal of a quote' => [fn (RootDocker $d) => $d->forceRemoveImages("a'b")];
-        yield 'build tag that is an option' => [fn (RootDocker $d) => $d->buildFromStdin('--network=host', [], false)];
-        yield 'build arg name with a space' => [fn (RootDocker $d) => $d->buildFromStdin('reg/x:1', ['A B' => '1'], false)];
+        yield 'build tag that is an option' => [fn (RootDocker $d) => $d->buildOperatorImage('--network=host', [], false)];
+        yield 'build arg name with a space' => [fn (RootDocker $d) => $d->buildOperatorImage('reg/x:1', ['A B' => '1'], false)];
         yield 'node build image that is an option' => [fn (RootDocker $d) => $d->nodeBuild($build(['image' => '--privileged']), 'true')];
         yield 'node build user with a space' => [fn (RootDocker $d) => $d->nodeBuild($build(['user' => 'root root']), 'true')];
         yield 'node build memory that is an option' => [fn (RootDocker $d) => $d->nodeBuild($build(['memory' => '--privileged']), 'true')];

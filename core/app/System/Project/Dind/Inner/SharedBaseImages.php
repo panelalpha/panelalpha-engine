@@ -4,6 +4,7 @@ namespace App\System\Project\Dind\Inner;
 
 use App\Exceptions\DeployCancelledException;
 use App\Lib\Deploy\CacheManager\BuiltImage;
+use App\Lib\Deploy\CacheManager\HostImageRecipe;
 use App\Lib\Deploy\CacheManager\ImageTransfer;
 use App\Lib\Deploy\CacheManager\NodeBuildImage;
 use App\Lib\Deploy\CacheManager\NodeBuildToolsImage;
@@ -154,19 +155,19 @@ class SharedBaseImages
             return $tag;
         }
 
-        $dockerfile = RubyBaseImage::dockerfile($rubyImage, $packages);
-        if ($dockerfile === null) {
+        $recipe = RubyBaseImage::recipe($rubyImage, $packages);
+        if ($recipe === null) {
             return null;
         }
 
         if (! $this->hostHasImage($tag)) {
-            $this->queueBackgroundBuild('Ruby', $tag, $dockerfile);
+            $this->queueBackgroundBuild('Ruby', $tag, $recipe);
 
             return null;
         }
 
         try {
-            $this->buildAndLoad('Ruby', $tag, $dockerfile);
+            $this->buildAndLoad('Ruby', $tag, $recipe);
         } catch (\Exception $e) {
             $this->inner->host()->logInfo("Could not provide {$tag}: ".$e->getMessage());
 
@@ -192,27 +193,27 @@ class SharedBaseImages
             return $tag;
         }
 
-        $dockerfile = PythonBaseImage::dockerfile($pythonImage, $packages);
-        if ($dockerfile === null) {
+        $recipe = PythonBaseImage::recipe($pythonImage, $packages);
+        if ($recipe === null) {
             return null;
         }
 
         $announced = ! $this->hostHasImage($tag);
-        if ($announced && ! $this->waitsForPythonBuild($tag, $dockerfile)) {
+        if ($announced && ! $this->waitsForPythonBuild($tag, $recipe)) {
             return null;
         }
 
-        return $this->loadPythonBase($tag, $dockerfile, $announced);
+        return $this->loadPythonBase($tag, $recipe, $announced);
     }
 
     /**
      * The catalogue decides whether a deploy waits; Python does, the base being the only place the headers
      * exist: deferred, a first deploy failed on `pg_config executable not found`.
      */
-    private function waitsForPythonBuild(string $tag, string $dockerfile): bool
+    private function waitsForPythonBuild(string $tag, HostImageRecipe $recipe): bool
     {
         if (! RuntimeImageCatalog::runnable('python')) {
-            $this->queueBackgroundBuild('Python', $tag, $dockerfile);
+            $this->queueBackgroundBuild('Python', $tag, $recipe);
 
             return false;
         }
@@ -233,10 +234,10 @@ class SharedBaseImages
      * Not fatal when it fails: the stock image installs whatever ships a wheel, and the rest get a clear pip
      * error rather than a deploy refused up front.
      */
-    private function loadPythonBase(string $tag, string $dockerfile, bool $announced): ?string
+    private function loadPythonBase(string $tag, HostImageRecipe $recipe, bool $announced): ?string
     {
         try {
-            $this->buildAndLoad('Python', $tag, $dockerfile, $announced);
+            $this->buildAndLoad('Python', $tag, $recipe, $announced);
         } catch (\Exception $e) {
             $host = $this->inner->host();
             $host->failDeployIfDiskFull($e->getMessage());
@@ -282,8 +283,8 @@ class SharedBaseImages
     public function ensureNodeBuild(string $image, string $nodeImage): ?string
     {
         $tag = NodeBuildImage::tag($image, $nodeImage);
-        $dockerfile = NodeBuildImage::dockerfile($image, $nodeImage);
-        if ($tag === null || $dockerfile === null) {
+        $recipe = NodeBuildImage::recipe($image, $nodeImage);
+        if ($tag === null || $recipe === null) {
             return null;
         }
         $host = $this->inner->host();
@@ -295,7 +296,7 @@ class SharedBaseImages
         $pull = ! $this->hostHasImage($image);
         try {
             $host->cancellable(
-                $this->inner->imageStore()->hostBuildArgv($tag, $dockerfile, $pull),
+                $this->inner->imageStore()->hostBuildArgv($tag, $recipe, $pull),
                 self::BUILD_TIMEOUT_SECONDS
             );
         } catch (\Exception $e) {
@@ -317,8 +318,8 @@ class SharedBaseImages
     public function ensureRustBuild(string $image, array $packages): ?string
     {
         $tag = RustBuildToolsImage::tag($image, $packages);
-        $dockerfile = RustBuildToolsImage::dockerfile($image, $packages);
-        if ($tag === null || $dockerfile === null) {
+        $recipe = RustBuildToolsImage::recipe($image, $packages);
+        if ($tag === null || $recipe === null) {
             return null;
         }
         $host = $this->inner->host();
@@ -329,7 +330,7 @@ class SharedBaseImages
 
         try {
             $host->cancellable(
-                $this->inner->imageStore()->hostBuildArgv($tag, $dockerfile, ! $this->hostHasImage($image)),
+                $this->inner->imageStore()->hostBuildArgv($tag, $recipe, ! $this->hostHasImage($image)),
                 self::BUILD_TIMEOUT_SECONDS
             );
         } catch (\Exception $e) {
@@ -351,8 +352,8 @@ class SharedBaseImages
     public function ensureNodeBuildTools(string $image, array $packages): ?string
     {
         $tag = NodeBuildToolsImage::tag($image, $packages);
-        $dockerfile = NodeBuildToolsImage::dockerfile($image, $packages);
-        if ($tag === null || $dockerfile === null) {
+        $recipe = NodeBuildToolsImage::recipe($image, $packages);
+        if ($tag === null || $recipe === null) {
             return null;
         }
         $host = $this->inner->host();
@@ -364,7 +365,7 @@ class SharedBaseImages
 
         try {
             $host->cancellable(
-                $this->inner->imageStore()->hostBuildArgv($tag, $dockerfile, ! $this->hostHasImage($image)),
+                $this->inner->imageStore()->hostBuildArgv($tag, $recipe, ! $this->hostHasImage($image)),
                 self::BUILD_TIMEOUT_SECONDS
             );
         } catch (\Exception $e) {
@@ -399,13 +400,13 @@ class SharedBaseImages
             return true;
         }
 
-        $dockerfile = PhpBaseImage::dockerfile($phpImage, $extras, $packages);
-        if ($dockerfile === null) {
+        $recipe = PhpBaseImage::recipe($phpImage, $extras, $packages);
+        if ($recipe === null) {
             return false;
         }
 
         if ($this->defersPhpVariant($tag, $extras, $packages, $required)) {
-            $this->queueBackgroundBuild('PHP', $tag, $dockerfile);
+            $this->queueBackgroundBuild('PHP', $tag, $recipe);
 
             return false;
         }
@@ -414,7 +415,7 @@ class SharedBaseImages
             $this->announcePhpBuild($tag, $packages, $required);
         }
 
-        return $this->loadPhpBase($tag, $dockerfile, $announced);
+        return $this->loadPhpBase($tag, $recipe, $announced);
     }
 
     /**
@@ -448,10 +449,10 @@ class SharedBaseImages
         );
     }
 
-    private function loadPhpBase(string $tag, string $dockerfile, bool $announced): bool
+    private function loadPhpBase(string $tag, HostImageRecipe $recipe, bool $announced): bool
     {
         try {
-            $this->buildAndLoad('PHP', $tag, $dockerfile, $announced);
+            $this->buildAndLoad('PHP', $tag, $recipe, $announced);
         } catch (\Exception $e) {
             $host = $this->inner->host();
             $host->failDeployIfDiskFull($e->getMessage());
@@ -483,27 +484,27 @@ class SharedBaseImages
      * Hand the build to the background and let this deploy use the stock image; a failure costs only a retry
      * by the next deploy.
      */
-    private function queueBackgroundBuild(string $language, string $tag, string $dockerfile): void
+    private function queueBackgroundBuild(string $language, string $tag, HostImageRecipe $recipe): void
     {
         $host = $this->inner->host();
         $host->logInfo(
             "Building shared {$language} base image {$tag} in the background; this deploy uses the stock image"
         );
-        $host->inBackground($this->inner->imageStore()->hostBuildInBackgroundArgv($tag, $dockerfile));
+        $host->inBackground($this->inner->imageStore()->hostBuildInBackgroundArgv($tag, $recipe));
     }
 
     /**
      * Build on the host and push it through the cache registry into the account, throwing for the caller to
      * answer; the `Preparing` line stays the image_transfer marker, dim once the caller said it is building.
      */
-    private function buildAndLoad(string $language, string $tag, string $dockerfile, bool $announced = false): void
+    private function buildAndLoad(string $language, string $tag, HostImageRecipe $recipe, bool $announced = false): void
     {
         $host = $this->inner->host();
         $store = $this->inner->imageStore();
 
         $preparing = "Preparing shared {$language} base image {$tag}";
         $announced ? $host->logDim($preparing) : $host->logInfo($preparing);
-        $host->cancellable($store->hostBuildArgv($tag, $dockerfile), self::BUILD_TIMEOUT_SECONDS);
+        $host->cancellable($store->hostBuildArgv($tag, $recipe), self::BUILD_TIMEOUT_SECONDS);
         $host->cancellable(
             $store->loadFromHostArgv($this->inner->dind()->engineAccount(), $tag),
             self::LOAD_TIMEOUT_SECONDS
@@ -511,7 +512,7 @@ class SharedBaseImages
     }
 
     /**
-     * Rebuild a missing base image from the Dockerfile prewarm uses and publish it, so this deploy and the
+     * Rebuild a missing base image from the recipe prewarm uses and publish it, so this deploy and the
      * accounts after it find it by name.
      *
      * @param  list<string>  $extensions
@@ -519,15 +520,15 @@ class SharedBaseImages
      */
     private function rebuildOnHost(string $image, array $extensions, array $packages): void
     {
-        $dockerfile = BuiltImage::dockerfile($image, $extensions, $packages);
-        if ($dockerfile === null) {
+        $recipe = BuiltImage::recipe($image, $extensions, $packages);
+        if ($recipe === null) {
             return;
         }
 
         $this->inner->host()->logInfo("Base image {$image} was not on this server; building it now");
         try {
             $this->inner->host()->cancellable(
-                $this->inner->imageStore()->hostRebuildArgv($image, $dockerfile),
+                $this->inner->imageStore()->hostRebuildArgv($image, $recipe),
                 self::BUILD_TIMEOUT_SECONDS
             );
         } catch (\Throwable $e) {

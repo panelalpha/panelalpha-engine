@@ -3,7 +3,6 @@
 namespace App\Lib\Deploy\CacheManager;
 
 use App\Lib\Deploy\Platform\Runtime\RuntimeImageCatalog;
-use App\Lib\Deploy\Template\Template;
 
 /**
  * A PanelAlpha-owned derivative of a runtime's official slim image, with the apt packages a source
@@ -98,14 +97,20 @@ abstract class RuntimeBaseImage
      */
     public static function dockerfile(string $image, array $packages): ?string
     {
-        $stub = static::stubName();
-        if ($stub === null) {
+        return static::recipe($image, $packages)?->dockerfile();
+    }
+
+    /**
+     * The broker's `<runtime>-base` recipe for it, or null when the catalogue describes no build.
+     *
+     * @param  list<string>  $packages
+     */
+    public static function recipe(string $image, array $packages): ?RuntimeBaseRecipe
+    {
+        if (static::stubName() === null) {
             return null;
         }
 
-        return Template::named($stub)->render([
-            static::RUNTIME.'_image' => $image,
-            'packages' => implode(' ', static::normalizePackages($packages)),
-        ]);
+        return new RuntimeBaseRecipe(static::RUNTIME, $image, static::normalizePackages($packages));
     }
 }

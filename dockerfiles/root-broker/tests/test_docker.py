@@ -195,8 +195,8 @@ class BuildRefusalsTest(Scratch):
     def test_labels_and_lists_cannot_be_misread(self):
         self.refused('docker.nodeBuild', '1', '--privileged', 'x', *build_values()[1:])
         self.refused('docker.readFileFromImage', '5', 'nginx:1', '/etc/passwd')
-        self.refused('docker.buildFromStdin', 'acme/x:1', 'yes', '0')
-        self.refused('docker.buildFromStdin', 'acme/x:1', '', '1', 'A B', '1')
+        self.refused('docker.buildOperatorImage', 'acme/x:1', 'yes', '0')
+        self.refused('docker.buildOperatorImage', 'acme/x:1', '', '1', 'A B', '1')
 
 
 class ComposeFileTest(Scratch):

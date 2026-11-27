@@ -8,7 +8,7 @@ source by name, so each is walked without following links right before the run.
 from .. import paths, values
 from ..refused import Refused
 from . import hostapi, hostbuilds, hostcontainers, hostimages, hostruns
-from .sequence import constant, flag, group, nothing, reads, rest
+from .sequence import flag, group, nothing, reads, rest, step
 
 LITESPEED_IMAGE = 'litespeedtech/litespeed'
 LITESPEED_SERIAL = '/usr/local/lsws/conf/serial.no'
@@ -17,6 +17,9 @@ CA_BUNDLE = '/etc/ssl/certs/ca-certificates.crt'
 CA_BUNDLES = ('/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/ca-bundle.pem',
               '/etc/ssl/cert.pem')
 PROJECT_CACHES = ('node_modules', 'npm', 'pnpm', 'yarn', 'bun', 'composer')
+RESERVED_PREFIXES = ('panelalpha/',)
+BUILD_ARGUMENTS = 50
+BUILD_ARGUMENT_LIMIT = 1024
 
 
 def build_user(value):
@@ -48,10 +51,30 @@ read_build = reads(
 )
 
 
-def stdin_build(pull, no_cache, build_args):
-    """`docker build -` of the tag read first, then whether to pull, whether to rebuild every layer and the build
-    arguments, each read by its reader."""
-    return hostapi.asking(reads(values.image, pull, no_cache, build_args), hostbuilds.stdin_build)
+def operator_image(value):
+    """An operator image's name: lowercase with a tag, no digest and no registry host, and none of the engine's."""
+    name, _, tag = values.image(value).rpartition(':')
+    first, slash, _ = name.partition('/')
+    if not name or '/' in tag or '@' in value or value != value.lower():
+        values.refuse('operator image', value)
+    if slash and ('.' in first or ':' in first or first == 'localhost'):
+        values.refuse('operator image with a registry host', value)
+    if hostbuilds.plain_name(value).startswith(RESERVED_PREFIXES):
+        values.refuse('engine image', value)
+    return value
+
+
+def build_argument_value(value):
+    if len(values.text(value)) > BUILD_ARGUMENT_LIMIT:
+        values.refuse('build argument value', value[:64] + '...')
+    return value
+
+
+def build_arguments(given):
+    found = given.group(values.environment_name, build_argument_value)
+    if len(found) > BUILD_ARGUMENTS or len({name for name, _ in found}) != len(found):
+        raise Refused(f'more than {BUILD_ARGUMENTS} build arguments, or one named twice')
+    return found
 
 
 def host_build(entrypoint, command):
@@ -142,7 +165,9 @@ IMAGES = {
 
 BUILDS = {
     'inspectManifest': hostbuilds.inspect_manifest(reads(values.image)),
-    'buildFromStdin': stdin_build(constant(True), flag('no-cache'), group(values.environment_name, values.text)),
+    'buildOperatorImage': hostapi.asking(
+        reads(operator_image, flag('no-cache'), step(build_arguments)), hostbuilds.operator_build,
+    ),
 }
 
 RUNS = {

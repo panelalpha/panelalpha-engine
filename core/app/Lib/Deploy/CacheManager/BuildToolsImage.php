@@ -16,6 +16,16 @@ final class BuildToolsImage
      */
     public static function dockerfile(string $image, array $packages): ?string
     {
+        return self::recipe($image, $packages)?->dockerfile();
+    }
+
+    /**
+     * The broker's `build-tools` recipe for it, null as {@see dockerfile()} is.
+     *
+     * @param  list<string>  $packages
+     */
+    public static function recipe(string $image, array $packages): ?BuildToolsRecipe
+    {
         $image = trim($image);
         if (! ImageTransfer::isSafeImageRef($image) || $packages === []) {
             return null;
@@ -28,11 +38,6 @@ final class BuildToolsImage
         $packages = array_values(array_unique($packages));
         sort($packages);
 
-        return implode("\n", [
-            "FROM {$image}",
-            'RUN apt-get update && apt-get install -y --no-install-recommends '.implode(' ', $packages)
-                .' && rm -rf /var/lib/apt/lists/*',
-            '',
-        ]);
+        return new BuildToolsRecipe($image, $packages);
     }
 }

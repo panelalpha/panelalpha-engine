@@ -2,6 +2,7 @@
 
 namespace App\Lib\Deploy\Engine;
 
+use App\Lib\Deploy\CacheManager\HostImageRecipe;
 use App\Lib\Deploy\CacheManager\ImageTransfer;
 use App\System;
 
@@ -21,24 +22,24 @@ use App\System;
 interface ImageStore
 {
     /**
-     * Build a context-free Dockerfile on the **host** under $tag, once; idempotent,
+     * Build one of the broker's recipes, its Dockerfile alone, on the **host** under $tag, once; idempotent,
      * since a deploy calls it on every run. $pull false builds FROM an image only this host has.
      */
-    public function hostBuildCommand(string $tag, string $dockerfile, bool $rebuild = false, bool $pull = true): string;
+    public function hostBuildCommand(string $tag, HostImageRecipe $recipe, bool $rebuild = false, bool $pull = true): string;
 
     /**
      * {@see hostBuildCommand()} as root, for a deploy that waits for it.
      *
      * @return list<string>
      */
-    public function hostBuildArgv(string $tag, string $dockerfile, bool $pull = true): array;
+    public function hostBuildArgv(string $tag, HostImageRecipe $recipe, bool $pull = true): array;
 
     /**
      * {@see hostBuildCommand()} as root and detached, for a deploy that does not wait.
      *
      * @return list<string>
      */
-    public function hostBuildInBackgroundArgv(string $tag, string $dockerfile): array;
+    public function hostBuildInBackgroundArgv(string $tag, HostImageRecipe $recipe): array;
 
     /**
      * Push a host image to where accounts pull shared images from, so an
@@ -119,7 +120,7 @@ interface ImageStore
     public function hostEnsureImageArgv(string $image): array;
 
     /**
-     * On the engine: rebuild $image on the host from $dockerfile and push it
+     * On the engine: rebuild $image on the host from $recipe and push it
      * to the cache registry when the host and the registry both lack it. Holds
      * a lock of that image's own, so a second deploy waits and then finds the
      * image the first one built instead of building it again; only the push
@@ -127,7 +128,7 @@ interface ImageStore
      *
      * @return list<string>
      */
-    public function hostRebuildArgv(string $image, string $dockerfile): array;
+    public function hostRebuildArgv(string $image, HostImageRecipe $recipe): array;
 
     /**
      * Pull a public base image the account already holds again, so a moving

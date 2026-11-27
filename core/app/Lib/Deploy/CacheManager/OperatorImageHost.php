@@ -58,7 +58,7 @@ class OperatorImageHost
      */
     public static function buildCommand(string $ref, string $dockerfile, array $buildArgs, bool $fresh): string
     {
-        $argv = Privileged::docker()->buildFromStdin($ref, $buildArgs, $fresh);
+        $argv = Privileged::docker()->buildOperatorImage($ref, $buildArgs, $fresh);
 
         return 'printf %s '.escapeshellarg($dockerfile).' | '.implode(' ', array_map('escapeshellarg', $argv));
     }

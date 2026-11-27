@@ -183,7 +183,7 @@ final class RuntimeImageCatalog
         return self::buildString($runtime, 'repository', self::isSafeRef(...));
     }
 
-    /** The Dockerfile stub the engine builds that image from. */
+    /** The stub that says the engine builds that image; the root broker's recipe for the runtime is its Dockerfile. */
     public static function stub(string $runtime): ?string
     {
         return self::buildString($runtime, 'stub', self::isSafeStub(...));
@@ -303,7 +303,7 @@ final class RuntimeImageCatalog
         return preg_match('#^[a-z0-9][a-z0-9._/-]*(?::[a-z0-9][a-z0-9._-]*)?$#i', $ref) === 1;
     }
 
-    /** A stub is a path under `resources/deploy/templates/` and may not climb out. */
+    /** A stub is a relative name and may not climb out. */
     private static function isSafeStub(string $stub): bool
     {
         return ! str_contains($stub, '..')

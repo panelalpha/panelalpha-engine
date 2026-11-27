@@ -2,6 +2,7 @@
 
 namespace App\System\Privileged\Scripts;
 
+use App\Lib\Deploy\CacheManager\HostImageRecipe;
 use App\Lib\Deploy\CacheManager\PublishedBaseImage;
 use App\Lib\Deploy\Dind\DindImageStore;
 use App\System\Privileged\Arguments;
@@ -16,25 +17,24 @@ final class ImagePipelines
     private const HOLDING_PUSH_LOCK = '( touch %s 2>/dev/null; exec 9<%s && flock -s 9 && { %s; } )';
 
     /** Tries $published first. */
-    public function hostBuild(string $tag, string $dockerfile, ?string $published, bool $rebuild, bool $pull): string
+    public function hostBuild(string $tag, HostImageRecipe $recipe, ?string $published, bool $rebuild, bool $pull): string
     {
         $docker = new RootDockerLines;
-        $stdin = "printf '%s' ".Root::shellWord($dockerfile).' | ';
-        $build = $stdin.$docker->buildFromStdin($tag, $pull);
+        $build = $recipe->buildLine($tag, $pull);
         if ($published !== null) {
-            $build = "{ {$this->hostPullPublished($tag, $published, $dockerfile)}; } || { {$build}; }";
+            $build = "{ {$this->hostPullPublished($tag, $published, $recipe)}; } || { {$build}; }";
         }
 
         return $rebuild ? $build : "{$docker->inspectImage($tag)} >/dev/null 2>&1 || { {$build}; }";
     }
 
-    /** Tags $published as $tag only when its label holds the hash of $dockerfile. */
-    public function hostPullPublished(string $tag, string $published, string $dockerfile): string
+    /** Tags $published as $tag only when its label holds the hash of the Dockerfile $recipe builds. */
+    public function hostPullPublished(string $tag, string $published, HostImageRecipe $recipe): string
     {
         $docker = new RootDockerLines;
         $img = Root::shellWord(Arguments::image($tag));
         $pub = Root::shellWord(Arguments::image($published));
-        $sha = Root::shellWord(PublishedBaseImage::dockerfileSha($dockerfile));
+        $sha = Root::shellWord(PublishedBaseImage::dockerfileSha($recipe->dockerfile()));
         $label = $docker->imageLabel($published, PublishedBaseImage::DOCKERFILE_LABEL);
 
         return "{$docker->pullQuietly($published)} >/dev/null 2>&1"
@@ -54,13 +54,13 @@ final class ImagePipelines
     }
 
     /** Skips the build when a concurrent build already made $image. Only the push holds the push lock. */
-    public function hostRebuild(string $image, string $dockerfile, ?string $published): string
+    public function hostRebuild(string $image, HostImageRecipe $recipe, ?string $published): string
     {
         $has = (new RootDockerLines)->inspectImage($image).' >/dev/null 2>&1';
         $lock = Root::shellWord(DindImageStore::buildLockPath($image));
 
         return "( touch {$lock} 2>/dev/null; exec 8<{$lock} && flock -x 8"
-            ." && if ! {$has}; then { {$this->hostBuild($image, $dockerfile, $published, false, true)}; }"
+            ." && if ! {$has}; then { {$this->hostBuild($image, $recipe, $published, false, true)}; }"
             ." && {$this->hostPublish($image)}; fi )";
     }
 

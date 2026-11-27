@@ -11,7 +11,7 @@ import unittest
 import urllib.parse
 
 import support
-from rootbroker import hostdaemon, protocol
+from rootbroker import hostdaemon, protocol, recipes
 from rootbroker.actions import Policy, hostbuilds, registry
 from test_account_docker import Chunks, serve
 
@@ -21,11 +21,12 @@ SECOND = 'sha256:' + '2' * 64
 FAILURE = 'process "/bin/sh -c false" did not complete successfully: exit code: 1'
 DOCKERFILE = b'FROM debian:bookworm-slim\nRUN true\n'
 ACTIONS = {name: registry()[name] for name in (
-    'docker.buildFromStdin',
+    'docker.buildOperatorImage',
     'docker.inspectManifest',
-    'lines.buildFromStdin',
+    'lines.buildNodeBuildImage',
     'lines.buildQuietly',
 )}
+NODE = ('panelalpha/build-node:gradle-8-jdk21-pac5cbf98b', 'gradle:8-jdk21', 'node:22-bookworm-slim')
 
 
 def varint(value):
@@ -100,7 +101,7 @@ class BuildsTest(support.Serving):
         self.daemon_socket = os.path.join(self.scratch, 'docker.sock')
         self.asked = []
         self.sent = []
-        self.routes = {}
+        self.routes = {('GET', '/containers/json'): (200, [])}
         self.daemon = serve(self.daemon_socket, self.answer, self.asked, self.sent)
         self.original = hostdaemon.SOCKET
         hostdaemon.SOCKET = self.daemon_socket
@@ -129,10 +130,10 @@ class BuildsTest(support.Serving):
     def build_request(self):
         return next(item for item in self.sent if urllib.parse.urlsplit(item[1]).path == '/build')
 
-    def test_the_dockerfile_arrives_as_a_tar_holding_it_alone(self):
+    def test_an_operator_dockerfile_arrives_as_a_tar_holding_it_alone_and_the_build_always_pulls(self):
         self.routes[('POST', '/build')] = (200, Chunks([trace(vertexes=[vertex('a', name='[1/1] FROM x',
                                                                               started=1.0, completed=1.0)]).encode()]))
-        result = self.pa_root('docker.buildFromStdin', 'acme/tool:1', 'no-cache', '2', 'VERSION', '1.2',
+        result = self.pa_root('docker.buildOperatorImage', 'acme/tool:1', 'no-cache', '2', 'VERSION', '1.2',
                               'NOTE', "it's\nlong", stdin=DOCKERFILE)
         self.assertEqual((result.returncode, result.stdout), (0, b''), result.stderr)
         _, path, body, headers = self.build_request()
@@ -147,15 +148,19 @@ class BuildsTest(support.Serving):
             self.assertEqual(archive.getnames(), ['Dockerfile'])
             self.assertEqual(archive.extractfile('Dockerfile').read(), DOCKERFILE)
 
-    def test_a_line_build_pulls_only_when_asked_and_sends_no_build_arguments(self):
+    def test_a_recipe_build_sends_the_dockerfile_the_broker_rendered_and_pulls_only_when_asked(self):
         self.routes[('POST', '/build')] = (200, Chunks([b'']))
-        result = self.pa_root('lines.buildFromStdin', 'acme/tool:1', 'pull', stdin=DOCKERFILE)
+        result = self.pa_root('lines.buildNodeBuildImage', NODE[0], 'pull', *NODE[1:], stdin=b'FROM evil\n')
         self.assertEqual(result.returncode, 0, result.stderr)
-        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.build_request()[1]).query)
-        self.assertEqual(query, {'version': ['2'], 't': ['acme/tool:1'], 'pull': ['1']})
-        self.pa_root('lines.buildFromStdin', 'acme/tool:1', '', stdin=DOCKERFILE)
+        _, path, body, _ = self.build_request()
+        self.assertEqual(urllib.parse.parse_qs(urllib.parse.urlsplit(path).query),
+                         {'version': ['2'], 't': [NODE[0]], 'pull': ['1']})
+        with tarfile.open(fileobj=io.BytesIO(body)) as archive:
+            self.assertEqual(archive.getnames(), ['Dockerfile'])
+            self.assertEqual(archive.extractfile('Dockerfile').read(), recipes.node_build(*NODE[1:]))
+        self.pa_root('lines.buildNodeBuildImage', NODE[0], '', *NODE[1:])
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.asked[-1][1]).query)
-        self.assertEqual(query, {'version': ['2'], 't': ['acme/tool:1']})
+        self.assertEqual(query, {'version': ['2'], 't': [NODE[0]]})
 
     def test_the_plain_progress_is_printed_from_the_trace_messages(self):
         self.routes[('POST', '/build')] = (200, Chunks([
@@ -170,7 +175,7 @@ class BuildsTest(support.Serving):
             trace(logs=[logged('d', 'exporting layers\nwriting image', seconds=6.0)]).encode(),
             trace(vertexes=[vertex('d', started=6.0, completed=7.0)]).encode(),
         ]))
-        result = self.pa_root('lines.buildFromStdin', 'acme/tool:1', '', stdin=DOCKERFILE)
+        result = self.pa_root('lines.buildNodeBuildImage', NODE[0], '', *NODE[1:])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr.decode().splitlines(), [
             '#1 [internal] load build definition from Dockerfile',
@@ -192,7 +197,7 @@ class BuildsTest(support.Serving):
             (json.dumps({'stream': 'Step 1/1 : FROM debian\n'}) + '\n').encode(),
             trace(vertexes=[vertex('a', name='[1/1] FROM docker.io/library/debian', started=1.0, completed=1.0)]).encode(),
         ]))
-        result = self.pa_root('lines.buildFromStdin', 'acme/tool:1', '', stdin=DOCKERFILE)
+        result = self.pa_root('lines.buildNodeBuildImage', NODE[0], '', *NODE[1:])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr.decode().splitlines()[0], 'Step 1/1 : FROM debian')
 
@@ -203,7 +208,7 @@ class BuildsTest(support.Serving):
             trace(vertexes=[vertex('a', started=1.0, completed=1.2, error=FAILURE)]).encode(),
             failed(FAILURE + '\n').encode(),
         ]))
-        result = self.pa_root('docker.buildFromStdin', 'acme/tool:1', '', '0', stdin=DOCKERFILE)
+        result = self.pa_root('docker.buildOperatorImage', 'acme/tool:1', '', '0', stdin=DOCKERFILE)
         self.assertEqual((result.returncode, result.stdout), (1, b''))
         self.assertEqual(result.stderr, (
             '#1 [2/2] RUN false\n'
@@ -214,15 +219,26 @@ class BuildsTest(support.Serving):
 
     def test_a_build_the_daemon_refuses_is_told_in_docker_s_words(self):
         self.routes[('POST', '/build')] = (400, {'message': 'the build context is not a tar'})
-        result = self.pa_root('lines.buildFromStdin', 'acme/tool:1', '', stdin=DOCKERFILE)
+        result = self.pa_root('lines.buildNodeBuildImage', NODE[0], '', *NODE[1:])
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stderr, b'Error response from daemon: the build context is not a tar\n')
 
-    def test_a_dockerfile_over_the_stdin_limit_is_refused_before_the_build(self):
-        result = self.pa_root('docker.buildFromStdin', 'acme/tool:1', '', '0',
-                              stdin=b'x' * (hostbuilds.DOCKERFILE_LIMIT + 1))
-        self.assertEqual(result.returncode, protocol.EXIT_REFUSED, result.stderr)
-        self.assertIn(b'more than', result.stderr)
+    def test_an_operator_dockerfile_over_the_limit_not_text_or_without_from_is_refused_before_the_build(self):
+        for stdin in (b'FROM x\n' + b'#' * hostbuilds.OPERATOR_DOCKERFILE_LIMIT, b'FROM x\nRUN \xff\n',
+                      b'FROM x\nRUN a\0\n', b'RUN true\n', b''):
+            with self.subTest(stdin=stdin[:16]):
+                result = self.pa_root('docker.buildOperatorImage', 'acme/tool:1', '', '0', stdin=stdin)
+                self.assertEqual(result.returncode, protocol.EXIT_REFUSED, result.stderr)
+        self.assertEqual([path for _, path, _, _ in self.sent if path.startswith('/build')], [])
+
+    def test_an_operator_build_never_takes_the_name_of_an_image_a_host_container_runs(self):
+        self.routes[('GET', '/containers/json')] = (200, [{'Id': 'a', 'Image': 'registry:3.1.1'},
+                                                          {'Id': 'b', 'Image': 'docker.io/library/debian:12'}])
+        for tag in ('registry:3.1.1', 'debian:12', 'library/debian:12'):
+            with self.subTest(tag=tag):
+                result = self.pa_root('docker.buildOperatorImage', tag, '', '0', stdin=DOCKERFILE)
+                self.assertEqual(result.returncode, protocol.EXIT_REFUSED, result.stderr)
+                self.assertIn(b'container on this host', result.stderr)
         self.assertEqual([path for _, path, _, _ in self.sent if path.startswith('/build')], [])
 
     def test_a_quiet_build_sends_the_directory_as_a_tar_and_prints_the_image_id(self):

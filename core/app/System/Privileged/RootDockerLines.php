@@ -37,10 +37,42 @@ final class RootDockerLines
         return $this->docker(__FUNCTION__, [Arguments::image($image)]);
     }
 
-    /** The Dockerfile comes on stdin. */
-    public function buildFromStdin(string $tag, bool $pull): string
+    /**
+     * The broker renders the shared PHP base's Dockerfile from these values.
+     *
+     * @param  list<string>  $extras
+     * @param  list<string>  $packages
+     */
+    public function buildPhpBaseImage(string $tag, bool $pull, string $phpImage, array $extras, array $packages): string
     {
-        return $this->docker(__FUNCTION__, [Arguments::image($tag), $pull ? 'pull' : '']);
+        return $this->build(__FUNCTION__, $tag, $pull, [
+            Arguments::image($phpImage),
+            ...ActionValues::items(array_map(Arguments::name(...), $extras)),
+            ...ActionValues::items(array_map(Arguments::aptPackage(...), $packages)),
+        ]);
+    }
+
+    /** @param  list<string>  $packages */
+    public function buildRubyBaseImage(string $tag, bool $pull, string $rubyImage, array $packages): string
+    {
+        return $this->build(__FUNCTION__, $tag, $pull, $this->withPackages($rubyImage, $packages));
+    }
+
+    /** @param  list<string>  $packages */
+    public function buildPythonBaseImage(string $tag, bool $pull, string $pythonImage, array $packages): string
+    {
+        return $this->build(__FUNCTION__, $tag, $pull, $this->withPackages($pythonImage, $packages));
+    }
+
+    public function buildNodeBuildImage(string $tag, bool $pull, string $image, string $nodeImage): string
+    {
+        return $this->build(__FUNCTION__, $tag, $pull, [Arguments::image($image), Arguments::image($nodeImage)]);
+    }
+
+    /** @param  list<string>  $packages */
+    public function buildToolsImage(string $tag, bool $pull, string $image, array $packages): string
+    {
+        return $this->build(__FUNCTION__, $tag, $pull, $this->withPackages($image, $packages));
     }
 
     public function buildQuietly(string $tag, string $context): string
@@ -51,6 +83,21 @@ final class RootDockerLines
     public function isRunning(string $container): string
     {
         return $this->docker(__FUNCTION__, [Arguments::name($container)]);
+    }
+
+    /** @param  list<string>  $values */
+    private function build(string $action, string $tag, bool $pull, array $values): string
+    {
+        return $this->docker($action, [Arguments::image($tag), $pull ? 'pull' : '', ...$values]);
+    }
+
+    /**
+     * @param  list<string>  $packages
+     * @return list<string>
+     */
+    private function withPackages(string $image, array $packages): array
+    {
+        return [Arguments::image($image), ...ActionValues::items(array_map(Arguments::aptPackage(...), $packages))];
     }
 
     /** @param  list<string>  $values */

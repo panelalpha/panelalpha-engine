@@ -20,7 +20,7 @@ class OperatorImageHostTest extends TestCase
     {
         $command = OperatorImageHost::buildCommand('whmcs-dev-base:php8.3', "FROM debian:12\nRUN echo '\$HOME'\n", ['PHP' => '8.3'], true);
 
-        $this->assertStringStartsWith("printf %s 'FROM debian:12\nRUN echo '\\''\$HOME'\\''\n' | '".LocalRoot::CLIENT."' 'docker.buildFromStdin'", $command);
+        $this->assertStringStartsWith("printf %s 'FROM debian:12\nRUN echo '\\''\$HOME'\\''\n' | '".LocalRoot::CLIENT."' 'docker.buildOperatorImage'", $command);
         $this->assertSame(['whmcs-dev-base:php8.3', 'no-cache', '1', 'PHP', '8.3'], LocalRoot::values($this->piped($command)));
         $this->assertSame([], LocalRoot::plain($this->piped($command)));
         $this->assertSame(['a:1', '', '0'], LocalRoot::values($this->piped(OperatorImageHost::buildCommand('a:1', "FROM x\n", [], false))));

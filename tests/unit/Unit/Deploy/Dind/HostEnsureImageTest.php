@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Deploy\Dind;
 
+use App\Lib\Deploy\CacheManager\PhpBaseRecipe;
 use App\Lib\Deploy\Dind\DindImageStore;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\HostEnsureImageFixtures;
@@ -26,9 +27,9 @@ class HostEnsureImageTest extends TestCase
 
     public function test_our_missing_image_is_rebuilt_under_its_own_lock_and_published_under_the_push_lock(): void
     {
-        $script = (new DindImageStore())->hostRebuildCommand(self::IMAGE, "FROM php:8.3-apache-bookworm\n");
+        $script = (new DindImageStore())->hostRebuildCommand(self::IMAGE, new PhpBaseRecipe('php:8.3-apache-bookworm', [], []));
 
-        $this->assertStringContainsString('lines.buildFromStdin -- ' . self::IMAGE, $script);
+        $this->assertStringContainsString('lines.buildPhpBaseImage -- ' . self::IMAGE . ' pull php:8.3-apache-bookworm 0 0', $script);
         $this->assertStringContainsString('lines.pushQuietly -- '
             . DindImageStore::HOST_CACHE_REGISTRY . '/' . self::IMAGE, $script);
         // Two deploys cannot build the same image: the build holds a lock of

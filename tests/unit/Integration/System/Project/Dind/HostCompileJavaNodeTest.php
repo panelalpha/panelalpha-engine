@@ -89,8 +89,8 @@ class HostCompileJavaNodeTest extends TestCase
 
         $this->assertSame(NodeBuildImage::tag('gradle:9-jdk25', 'node:20-bookworm-slim'), $tag);
         $this->assertCount(1, $commands->built);
-        $this->assertStringContainsString(LocalRoot::CLIENT.' lines.buildFromStdin -- '.$tag.' ', $commands->built[0]);
-        $this->assertStringContainsString('COPY --from=node /usr/local/bin/', $commands->built[0]);
+        $this->assertStringContainsString(LocalRoot::CLIENT.' lines.buildNodeBuildImage -- '.$tag.' ', $commands->built[0]);
+        $this->assertStringContainsString(' gradle:9-jdk25 node:20-bookworm-slim;', $commands->built[0]);
     }
 
     public function test_node_build_image_already_on_the_host_is_not_rebuilt(): void

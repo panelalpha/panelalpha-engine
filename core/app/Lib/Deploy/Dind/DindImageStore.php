@@ -3,6 +3,7 @@
 namespace App\Lib\Deploy\Dind;
 
 use App\Lib\Deploy\CacheManager\BuiltImage;
+use App\Lib\Deploy\CacheManager\HostImageRecipe;
 use App\Lib\Deploy\CacheManager\ImageTransfer;
 use App\Lib\Deploy\CacheManager\PublishedBaseImage;
 use App\Lib\Deploy\Engine\EngineAccount;
@@ -94,12 +95,12 @@ final class DindImageStore implements ImageStore
     private const PULL_THROUGH = ['ghcr.io' => self::GHCR_PROXY_CONTAINER];
 
     /**
-     * The host's daemon builds the Dockerfile alone, with no provenance or SBOM, so an account can pull the image.
+     * The host's daemon builds the recipe's Dockerfile alone, with no provenance or SBOM, so an account can pull the image.
      * Idempotent, so safe per deploy; $rebuild is prewarm's weekly refresh: same tag, fresh upstream layers.
      */
-    public function hostBuildCommand(string $tag, string $dockerfile, bool $rebuild = false, bool $pull = true): string
+    public function hostBuildCommand(string $tag, HostImageRecipe $recipe, bool $rebuild = false, bool $pull = true): string
     {
-        return (new ImagePipelines)->hostBuild($tag, $dockerfile, PublishedBaseImage::ref($tag), $rebuild, $pull);
+        return (new ImagePipelines)->hostBuild($tag, $recipe, PublishedBaseImage::ref($tag), $rebuild, $pull);
     }
 
     /**
@@ -107,9 +108,9 @@ final class DindImageStore implements ImageStore
      *
      * @return list<string>
      */
-    public function hostBuildArgv(string $tag, string $dockerfile, bool $pull = true): array
+    public function hostBuildArgv(string $tag, HostImageRecipe $recipe, bool $pull = true): array
     {
-        return Privileged::scripts()->buildImageOnHost($tag, $dockerfile, PublishedBaseImage::ref($tag), $pull);
+        return Privileged::scripts()->buildImageOnHost($tag, $recipe, PublishedBaseImage::ref($tag), $pull);
     }
 
     /**
@@ -117,18 +118,18 @@ final class DindImageStore implements ImageStore
      *
      * @return list<string>
      */
-    public function hostBuildInBackgroundArgv(string $tag, string $dockerfile): array
+    public function hostBuildInBackgroundArgv(string $tag, HostImageRecipe $recipe): array
     {
-        return Privileged::scripts()->buildImageOnHostInBackground($tag, $dockerfile, PublishedBaseImage::ref($tag));
+        return Privileged::scripts()->buildImageOnHostInBackground($tag, $recipe, PublishedBaseImage::ref($tag));
     }
 
     /**
-     * Pull $published and name it $tag, but only when its label holds the hash of $dockerfile: a copy built from
+     * Pull $published and name it $tag, but only when its label holds the hash of $recipe's Dockerfile: a copy built from
      * other code is removed again and the caller builds.
      */
-    public function hostPullPublishedCommand(string $tag, string $published, string $dockerfile): string
+    public function hostPullPublishedCommand(string $tag, string $published, HostImageRecipe $recipe): string
     {
-        return (new ImagePipelines)->hostPullPublished($tag, $published, $dockerfile);
+        return (new ImagePipelines)->hostPullPublished($tag, $published, $recipe);
     }
 
     /** Push a host image to the cache registry under its own name. */
@@ -145,9 +146,9 @@ final class DindImageStore implements ImageStore
      * Only the push holds {@see PUSH_LOCK}, shared, which is all a
      * garbage-collect needs.
      */
-    public function hostRebuildCommand(string $image, string $dockerfile): string
+    public function hostRebuildCommand(string $image, HostImageRecipe $recipe): string
     {
-        return (new ImagePipelines)->hostRebuild($image, $dockerfile, PublishedBaseImage::ref($image));
+        return (new ImagePipelines)->hostRebuild($image, $recipe, PublishedBaseImage::ref($image));
     }
 
     /**
@@ -155,9 +156,9 @@ final class DindImageStore implements ImageStore
      *
      * @return list<string>
      */
-    public function hostRebuildArgv(string $image, string $dockerfile): array
+    public function hostRebuildArgv(string $image, HostImageRecipe $recipe): array
     {
-        return Privileged::scripts()->rebuildImageOnHost($image, $dockerfile, PublishedBaseImage::ref($image));
+        return Privileged::scripts()->rebuildImageOnHost($image, $recipe, PublishedBaseImage::ref($image));
     }
 
     /** One lock file per image, in core's /tmp, where every build runs. */

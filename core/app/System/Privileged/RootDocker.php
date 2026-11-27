@@ -291,12 +291,12 @@ final class RootDocker
     }
 
     /**
-     * `docker build -` with the Dockerfile on stdin, no provenance or SBOM.
+     * The operator's Dockerfile comes on stdin and is the whole context; the broker always pulls.
      *
      * @param  array<string, string>  $buildArgs
      * @return list<string>
      */
-    public function buildFromStdin(string $tag, array $buildArgs, bool $noCache): array
+    public function buildOperatorImage(string $tag, array $buildArgs, bool $noCache): array
     {
         return $this->docker(__FUNCTION__, [Arguments::image($tag), $noCache ? 'no-cache' : '', ...$this->environment($buildArgs)]);
     }

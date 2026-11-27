@@ -26,6 +26,17 @@ final class ActionValues
     }
 
     /**
+     * `count, item, item, …` in the list's order.
+     *
+     * @param  list<string>  $items
+     * @return list<string>
+     */
+    public static function items(array $items): array
+    {
+        return [(string) count($items), ...$items];
+    }
+
+    /**
      * Puts $pair first in the pair list whose count is at $at.
      *
      * @param  list<string>  $values

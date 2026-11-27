@@ -12,10 +12,6 @@ final class NodeBuildImage
 
     public const REPOSITORY = 'panelalpha/build-node';
 
-    /** apt only where the library is missing and apt exists; an image that has neither fails at `node --version`. */
-    private const LIBATOMIC = 'RUN ldconfig -p | grep -q libatomic.so.1 || ! command -v apt-get >/dev/null'
-        .' || { apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*; }';
-
     /**
      * Null when either reference is not one we would put in a Dockerfile; the Dockerfile fingerprint in the tag
      * keeps another toolchain and Node pair's image from being served.
@@ -38,21 +34,18 @@ final class NodeBuildImage
      */
     public static function dockerfile(string $image, string $nodeImage): ?string
     {
+        return self::recipe($image, $nodeImage)?->dockerfile();
+    }
+
+    /** The broker's `node-build` recipe for it, or null for a reference we would not put in a Dockerfile. */
+    public static function recipe(string $image, string $nodeImage): ?NodeBuildRecipe
+    {
         $image = trim($image);
         $nodeImage = trim($nodeImage);
         if (! ImageTransfer::isSafeImageRef($image) || ! ImageTransfer::isSafeImageRef($nodeImage)) {
             return null;
         }
 
-        return implode("\n", [
-            "FROM {$nodeImage} AS node",
-            "FROM {$image}",
-            'COPY --from=node /usr/local/bin/ /usr/local/bin/',
-            'COPY --from=node /usr/local/lib/node_modules/ /usr/local/lib/node_modules/',
-            'COPY --from=node /opt/ /opt/',
-            self::LIBATOMIC,
-            'RUN node --version && npm --version && { ! command -v corepack >/dev/null || corepack enable pnpm; }',
-            '',
-        ]);
+        return new NodeBuildRecipe($image, $nodeImage);
     }
 }

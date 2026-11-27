@@ -2,6 +2,7 @@
 
 namespace App\System\Privileged;
 
+use App\Lib\Deploy\CacheManager\HostImageRecipe;
 use App\System\Privileged\Scripts\ImagePipelines;
 
 /**
@@ -69,9 +70,9 @@ final class RootScripts
      *
      * @return list<string>
      */
-    public function buildImageOnHost(string $tag, string $dockerfile, ?string $published, bool $pull): array
+    public function buildImageOnHost(string $tag, HostImageRecipe $recipe, ?string $published, bool $pull): array
     {
-        return $this->pipeline((new ImagePipelines)->hostBuild($tag, $dockerfile, $published, false, $pull));
+        return $this->pipeline((new ImagePipelines)->hostBuild($tag, $recipe, $published, false, $pull));
     }
 
     /**
@@ -79,9 +80,9 @@ final class RootScripts
      *
      * @return list<string>
      */
-    public function buildImageOnHostInBackground(string $tag, string $dockerfile, ?string $published): array
+    public function buildImageOnHostInBackground(string $tag, HostImageRecipe $recipe, ?string $published): array
     {
-        $build = (new ImagePipelines)->hostBuild($tag, $dockerfile, $published, false, true);
+        $build = (new ImagePipelines)->hostBuild($tag, $recipe, $published, false, true);
 
         return $this->pipeline('nohup sh -c '.Root::shellWord($build).' >/dev/null 2>&1 &');
     }
@@ -91,9 +92,9 @@ final class RootScripts
      *
      * @return list<string>
      */
-    public function rebuildImageOnHost(string $image, string $dockerfile, ?string $published): array
+    public function rebuildImageOnHost(string $image, HostImageRecipe $recipe, ?string $published): array
     {
-        return $this->pipeline((new ImagePipelines)->hostRebuild($image, $dockerfile, $published));
+        return $this->pipeline((new ImagePipelines)->hostRebuild($image, $recipe, $published));
     }
 
     /**

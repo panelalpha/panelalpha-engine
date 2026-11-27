@@ -31,4 +31,10 @@ final class NodeBuildToolsImage
     {
         return BuildToolsImage::dockerfile($image, $packages);
     }
+
+    /** @param list<string> $packages */
+    public static function recipe(string $image, array $packages): ?BuildToolsRecipe
+    {
+        return BuildToolsImage::recipe($image, $packages);
+    }
 }

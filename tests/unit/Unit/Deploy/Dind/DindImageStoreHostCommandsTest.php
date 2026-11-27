@@ -2,6 +2,8 @@
 
 namespace Tests\Unit\Deploy\Dind;
 
+use App\Lib\Deploy\CacheManager\BuildToolsRecipe;
+use App\Lib\Deploy\CacheManager\PhpBaseRecipe;
 use App\Lib\Deploy\CacheManager\PublishedBaseImage;
 use App\Lib\Deploy\Dind\DindImageStore;
 use App\Lib\Deploy\Engine\EngineAccount;
@@ -23,17 +25,17 @@ class DindImageStoreHostCommandsTest extends TestCase
     {
         $tag = 'panelalpha/php:8.3-cli-bookworm-pa1234567890';
 
-        $argv = (new DindImageStore)->hostBuildInBackgroundArgv($tag, "FROM php:8.3-cli-bookworm\n");
+        $argv = (new DindImageStore)->hostBuildInBackgroundArgv($tag, new PhpBaseRecipe('php:8.3-cli-bookworm', [], []));
 
-        $this->assertSame(Privileged::scripts()->buildImageOnHostInBackground($tag, "FROM php:8.3-cli-bookworm\n", PublishedBaseImage::ref($tag)), $argv);
+        $this->assertSame(Privileged::scripts()->buildImageOnHostInBackground($tag, new PhpBaseRecipe('php:8.3-cli-bookworm', [], []), PublishedBaseImage::ref($tag)), $argv);
         $this->assertStringContainsString(PublishedBaseImage::ref($tag) ?? $tag, implode(' ', $argv));
     }
 
     public function test_pulling_a_published_base_is_the_pipelines_check_of_its_label(): void
     {
         $this->assertSame(
-            (new ImagePipelines)->hostPullPublished('panelalpha/php:8.3', 'ghcr.io/panelalpha/php:8.3', "FROM x\n"),
-            (new DindImageStore)->hostPullPublishedCommand('panelalpha/php:8.3', 'ghcr.io/panelalpha/php:8.3', "FROM x\n")
+            (new ImagePipelines)->hostPullPublished('panelalpha/php:8.3', 'ghcr.io/panelalpha/php:8.3', new BuildToolsRecipe('x', ['git'])),
+            (new DindImageStore)->hostPullPublishedCommand('panelalpha/php:8.3', 'ghcr.io/panelalpha/php:8.3', new BuildToolsRecipe('x', ['git']))
         );
     }
 

@@ -2,13 +2,7 @@
 
 namespace App\Lib\Deploy\CacheManager;
 
-use App\Lib\Deploy\Platform\Runtime\Images;
-use App\Lib\Deploy\Platform\Runtime\Php\PhpApacheConfig;
-use App\Lib\Deploy\Platform\Runtime\Php\PhpIniDefaults;
-use App\Lib\Deploy\Platform\Runtime\Php\PhpProxyHeaders;
 use App\Lib\Deploy\Platform\Runtime\RuntimeImageCatalog;
-use App\Lib\Deploy\Template\Template;
-use App\Lib\Deploy\Template\TemplateLoader;
 
 /**
  * A PanelAlpha-owned official-php derivative with the extensions almost every PHP app asks for
@@ -25,7 +19,7 @@ class PhpBaseImage
         return RuntimeImageCatalog::repository('php');
     }
 
-    /** The Dockerfile stub it is built from. */
+    /** Whether the catalogue describes a build: the broker's `php-base` recipe is what it builds from. */
     public static function stubName(): ?string
     {
         return RuntimeImageCatalog::stub('php');
@@ -263,37 +257,21 @@ class PhpBaseImage
      */
     public static function dockerfile(string $phpImage, array $extras = [], array $packages = []): ?string
     {
-        $stub = self::stubName();
-        if ($stub === null) {
+        return self::recipe($phpImage, $extras, $packages)?->dockerfile();
+    }
+
+    /**
+     * The broker's recipe for it, or null when the catalogue describes no PHP build.
+     *
+     * @param  list<string>  $extras
+     * @param  list<string>  $packages
+     */
+    public static function recipe(string $phpImage, array $extras = [], array $packages = []): ?PhpBaseRecipe
+    {
+        if (self::stubName() === null) {
             return null;
         }
 
-        return Template::named($stub)->render([
-            'php_image' => $phpImage,
-            'installer_image' => Images::PHP_EXTENSION_INSTALLER_IMAGE,
-            'extensions' => implode(' ', self::EXTENSIONS),
-            'extras' => implode(' ', self::normalizeExtras($extras)),
-            'system_packages' => implode(' ', self::normalizeSystemPackages($packages)),
-            'composer_image' => Images::COMPOSER_IMAGE,
-            'composer_cache_dir' => self::COMPOSER_CACHE_DIR,
-            'apache_modules' => PhpApacheConfig::modules(),
-            'ports_path' => PhpApacheConfig::PORTS_PATH,
-            'ports_conf' => PhpApacheConfig::ports(self::PORT),
-            'vhost_path' => PhpApacheConfig::VHOST_PATH,
-            'vhost_conf' => PhpApacheConfig::vhost(self::PORT),
-            'php_ini_path' => PhpIniDefaults::INI_PATH,
-            'php_ini' => PhpIniDefaults::ini(),
-            'proxy_script_dir' => PhpProxyHeaders::IMAGE_DIR,
-            'proxy_script_path' => PhpProxyHeaders::IMAGE_PATH,
-            'proxy_script' => rtrim(PhpProxyHeaders::script()),
-            'proxy_ini_path' => PhpProxyHeaders::INI_PATH,
-            'proxy_ini' => PhpProxyHeaders::ini(PhpProxyHeaders::IMAGE_PATH),
-            'empty_docroot' => self::EMPTY_DOCROOT,
-            'serve_path' => self::SERVE_PATH,
-            'serve_script' => rtrim(TemplateLoader::asset(self::SERVE_ASSET)),
-            'entrypoint_path' => self::ENTRYPOINT_PATH,
-            'entrypoint_script' => rtrim(TemplateLoader::asset(self::ENTRYPOINT_ASSET)),
-            'port' => self::PORT,
-        ]);
+        return new PhpBaseRecipe($phpImage, self::normalizeExtras($extras), self::normalizeSystemPackages($packages));
     }
 }

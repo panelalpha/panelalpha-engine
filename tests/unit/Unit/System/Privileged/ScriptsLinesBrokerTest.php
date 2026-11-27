@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\System\Privileged;
 
+use App\Lib\Deploy\CacheManager\PhpBaseRecipe;
 use App\Lib\Deploy\Dind\AccountImage;
 use App\Lib\Deploy\Dind\DindImageStore;
 use App\Lib\Deploy\Engine\EngineAccount;
@@ -67,7 +68,10 @@ final class ScriptsLinesBrokerTest extends TestCase
             self::CLIENT.' lines.imageLabel -- ghcr.io/a/b:1 panelalpha.dockerfile.sha256',
             Privileged::dockerLines()->imageLabel('ghcr.io/a/b:1', 'panelalpha.dockerfile.sha256')
         );
-        $this->assertSame(self::CLIENT." lines.buildFromStdin -- a:1 ''", Privileged::dockerLines()->buildFromStdin('a:1', false));
+        $this->assertSame(
+            self::CLIENT." lines.buildToolsImage -- a:1 '' rust:1 2 g++ make",
+            Privileged::dockerLines()->buildToolsImage('a:1', false, 'rust:1', ['g++', 'make'])
+        );
         $this->assertSame(
             self::CLIENT." lines.emptyDirectory -- '/opt/my engine/users/a/apache-sites'",
             Privileged::fileLines()->emptyDirectory('/opt/my engine/users/a/apache-sites')
@@ -80,8 +84,8 @@ final class ScriptsLinesBrokerTest extends TestCase
         $pipelines = new ImagePipelines;
 
         foreach ([
-            [$scripts->buildImageOnHost(self::IMAGE, "FROM 'php'", 'ghcr.io/'.self::IMAGE, true), $pipelines->hostBuild(self::IMAGE, "FROM 'php'", 'ghcr.io/'.self::IMAGE, false, true)],
-            [$scripts->rebuildImageOnHost(self::IMAGE, 'FROM php', null), $pipelines->hostRebuild(self::IMAGE, 'FROM php', null)],
+            [$scripts->buildImageOnHost(self::IMAGE, self::recipe(), 'ghcr.io/'.self::IMAGE, true), $pipelines->hostBuild(self::IMAGE, self::recipe(), 'ghcr.io/'.self::IMAGE, false, true)],
+            [$scripts->rebuildImageOnHost(self::IMAGE, self::recipe(), null), $pipelines->hostRebuild(self::IMAGE, self::recipe(), null)],
             [$scripts->loadImageFromHost('alice', self::IMAGE), $pipelines->loadFromHost('alice', self::IMAGE)],
         ] as [$argv, $script]) {
             $this->assertSame(['sh', '-c', $script], $argv);
@@ -89,18 +93,18 @@ final class ScriptsLinesBrokerTest extends TestCase
             $this->assertStringContainsString(self::CLIENT.' lines.', $script);
         }
         $this->assertStringContainsString(
-            '| /usr/local/lib/panelalpha/pa-root lines.buildFromStdin -- '.self::IMAGE.' pull; }',
-            $pipelines->hostBuild(self::IMAGE, 'FROM php', null, false, true)
+            '|| { /usr/local/lib/panelalpha/pa-root lines.buildPhpBaseImage -- '.self::IMAGE.' pull php:8.3-cli-bookworm 1 imap 0; }',
+            $pipelines->hostBuild(self::IMAGE, self::recipe(), null, false, true)
         );
     }
 
     public function test_a_background_build_is_detached_by_the_caller_and_its_lines_go_to_the_broker(): void
     {
-        $build = (new ImagePipelines)->hostBuild(self::IMAGE, 'FROM php', null, false, true);
+        $build = (new ImagePipelines)->hostBuild(self::IMAGE, self::recipe(), null, false, true);
 
         $this->assertSame(
             ['sh', '-c', 'nohup sh -c '.escapeshellarg($build).' >/dev/null 2>&1 &'],
-            Privileged::scripts()->buildImageOnHostInBackground(self::IMAGE, 'FROM php', null)
+            Privileged::scripts()->buildImageOnHostInBackground(self::IMAGE, self::recipe(), null)
         );
         $this->assertStringNotContainsString('sudo', $build);
     }
@@ -118,13 +122,18 @@ final class ScriptsLinesBrokerTest extends TestCase
             $store->operatorSeedCommand($account, 'node:22'),
             $store->refreshCommand($account, 'node:22'),
             $store->parallelImportCommand($account, ['node:22', 'ghcr.io/acme/app:1'], 2),
-            $store->hostBuildCommand(self::IMAGE, 'FROM php', true, false),
+            $store->hostBuildCommand(self::IMAGE, self::recipe(), true, false),
             $store->hostPublishCommand(self::IMAGE),
             AccountImage::ensureCommand('/opt/panelalpha/shared-hosting/templates/user/dind/project'),
             AccountImage::refreshCommand(),
         ] as $script) {
             $this->assertStringNotContainsString('sudo', $script);
         }
+    }
+
+    private static function recipe(): PhpBaseRecipe
+    {
+        return new PhpBaseRecipe('php:8.3-cli-bookworm', ['imap'], []);
     }
 
     /** @return iterable<string, array{\Closure(RootScripts): mixed}> */
@@ -164,8 +173,14 @@ final class ScriptsLinesBrokerTest extends TestCase
         yield 'tag source with a space' => [fn (RootDockerLines $d) => $d->tag('a b', 'c:1')];
         yield 'tag target that is an option' => [fn (RootDockerLines $d) => $d->tag('a:1', '-f')];
         yield 'removal of uppercase' => [fn (RootDockerLines $d) => $d->removeImage('Nginx')];
-        yield 'build tag that is an option' => [fn (RootDockerLines $d) => $d->buildFromStdin('--network=host', true)];
-        yield 'build of a command' => [fn (RootDockerLines $d) => $d->buildFromStdin('x$(id)', false)];
+        yield 'build tag that is an option' => [fn (RootDockerLines $d) => $d->buildNodeBuildImage('--network=host', true, 'gradle:8', 'node:22')];
+        yield 'build of a command' => [fn (RootDockerLines $d) => $d->buildNodeBuildImage('x$(id)', false, 'gradle:8', 'node:22')];
+        yield 'php base image that is an option' => [fn (RootDockerLines $d) => $d->buildPhpBaseImage('a:1', true, '--pull', [], [])];
+        yield 'php base extension with a newline' => [fn (RootDockerLines $d) => $d->buildPhpBaseImage('a:1', true, 'php:8.3', ["imap\nRUN id"], [])];
+        yield 'php base package with a second command' => [fn (RootDockerLines $d) => $d->buildPhpBaseImage('a:1', true, 'php:8.3', [], ['ffmpeg;id'])];
+        yield 'ruby base package that is an option' => [fn (RootDockerLines $d) => $d->buildRubyBaseImage('a:1', true, 'ruby:3.3', ['--allow-downgrades'])];
+        yield 'python base image climbing out' => [fn (RootDockerLines $d) => $d->buildPythonBaseImage('a:1', true, '../python:3', ['gcc'])];
+        yield 'build tools package with a space' => [fn (RootDockerLines $d) => $d->buildToolsImage('a:1', true, 'rust:1', ['a b'])];
         yield 'quiet build of a relative context' => [fn (RootDockerLines $d) => $d->buildQuietly('a:1', 'ctx')];
         yield 'quiet build of a context climbing out' => [fn (RootDockerLines $d) => $d->buildQuietly('a:1', '/opt/../etc')];
         yield 'running check of a second command' => [fn (RootDockerLines $d) => $d->isRunning('reg; sudo id')];

@@ -25,13 +25,13 @@ class HostPrewarmPlanFormatTest extends TestCase
         $this->assertSame([], HostPrewarmPlan::staleBuiltImages([42, null, 'redis:7']));
     }
 
-    public function test_a_variant_tag_without_its_extensions_has_no_dockerfile(): void
+    public function test_a_variant_tag_without_its_extensions_has_no_recipe(): void
     {
         $variant = (string) PhpBaseImage::tag('php:8.3-apache-bookworm', ['imagick']);
 
-        $this->assertNull(BuiltImage::dockerfile($variant));
-        $this->assertNull(BuiltImage::dockerfile('redis:7'));
-        $this->assertNotNull(BuiltImage::dockerfile($variant, ['imagick']));
+        $this->assertNull(BuiltImage::recipe($variant));
+        $this->assertNull(BuiltImage::recipe('redis:7'));
+        $this->assertNotNull(BuiltImage::recipe($variant, ['imagick']));
     }
 
     public function test_only_php_has_one_current_fingerprint(): void

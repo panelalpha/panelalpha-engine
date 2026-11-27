@@ -125,7 +125,7 @@ class ArgumentsTest extends TestCase
             '/usr/local/lib/panelalpha/pa-root lines.removeScriptsIfAny -- /home/alice/entrypoint.d/',
             Root::actionLine('lines', 'removeScriptsIfAny', ['/home/alice/entrypoint.d/'])
         );
-        $this->assertSame("/usr/local/lib/panelalpha/pa-root lines.buildFromStdin -- a:1 ''", Root::actionLine('lines', 'buildFromStdin', ['a:1', '']));
+        $this->assertSame("/usr/local/lib/panelalpha/pa-root lines.buildNodeBuildImage -- a:1 ''", Root::actionLine('lines', 'buildNodeBuildImage', ['a:1', '']));
         $this->assertSame("/usr/local/lib/panelalpha/pa-root lines.tag -- 'it'\\''s' b:1", Root::actionLine('lines', 'tag', ["it's", 'b:1']));
     }
 }

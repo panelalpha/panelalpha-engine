@@ -177,8 +177,8 @@ class LineRefusalsTest(Scratch):
         self.refused('lines.inspectImage', '--size')
         self.refused('lines.imageLabel', 'nginx:1', 'x" }}{{ .Os')
         self.refused('lines.tag', 'a:1', '-f')
-        self.refused('lines.buildFromStdin', 'a:1', '--pull')
-        self.refused('lines.buildFromStdin', 'x$(id)', '')
+        self.refused('lines.buildPhpBaseImage', 'a:1', '--pull', 'php:8.3', '0', '0')
+        self.refused('lines.buildPhpBaseImage', 'x$(id)', '', 'php:8.3', '0', '0')
         self.refused('lines.isRunning', 'reg; id')
 
 

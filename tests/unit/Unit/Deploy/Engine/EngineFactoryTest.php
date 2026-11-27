@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Deploy\Engine;
 
+use App\Lib\Deploy\CacheManager\HostImageRecipe;
 use App\Lib\Deploy\Dind\DindEngine;
 use App\Lib\Deploy\Engine\AccountStorage;
 use App\Lib\Deploy\Engine\BuildMemory;
@@ -101,17 +102,17 @@ final class FakeEngine implements ContainerEngine
     public function images(): ImageStore
     {
         return new class implements ImageStore {
-            public function hostBuildCommand(string $tag, string $dockerfile, bool $rebuild = false, bool $pull = true): string
+            public function hostBuildCommand(string $tag, HostImageRecipe $recipe, bool $rebuild = false, bool $pull = true): string
             {
                 return 'buildah bud';
             }
 
-            public function hostBuildArgv(string $tag, string $dockerfile, bool $pull = true): array
+            public function hostBuildArgv(string $tag, HostImageRecipe $recipe, bool $pull = true): array
             {
                 return ['buildah', 'bud'];
             }
 
-            public function hostBuildInBackgroundArgv(string $tag, string $dockerfile): array
+            public function hostBuildInBackgroundArgv(string $tag, HostImageRecipe $recipe): array
             {
                 return ['buildah', 'bud'];
             }
@@ -161,7 +162,7 @@ final class FakeEngine implements ContainerEngine
                 return ['true'];
             }
 
-            public function hostRebuildArgv(string $image, string $dockerfile): array
+            public function hostRebuildArgv(string $image, HostImageRecipe $recipe): array
             {
                 return ['true'];
             }

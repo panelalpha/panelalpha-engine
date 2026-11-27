@@ -29,6 +29,8 @@ final class Arguments
 
     private const ENVIRONMENT_NAME = '/\A[A-Za-z_][A-Za-z0-9_]*\z/';
 
+    private const APT_PACKAGE = '/\A[a-z0-9][a-z0-9.+-]*\z/';
+
     private const SETTING_VALUE = '~\A[A-Za-z0-9_./@:,*+-]{0,16384}\z~';
 
     private const HOSTNAME = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*';
@@ -130,6 +132,12 @@ final class Arguments
         $pattern = '/\A(?=.{1,253}\z)'.($wildcard ? '(?:\*\.)?' : '').self::HOSTNAME.'\z/';
 
         return self::matching($pattern, 'hostname', $name);
+    }
+
+    /** A Debian package name, as apt-get install takes one. */
+    public static function aptPackage(string $name): string
+    {
+        return self::matching(self::APT_PACKAGE, 'apt package', $name);
     }
 
     /** An environment variable or build argument name. */

@@ -3,9 +3,10 @@
 namespace Tests\Unit\Deploy\CacheManager;
 
 use App\Lib\Deploy\CacheManager\PhpBaseImage;
+use App\Lib\Deploy\CacheManager\PhpBaseRecipe;
+use App\Lib\Deploy\CacheManager\RecipeFiles;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpApacheConfig;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpIniDefaults;
-use App\Lib\Deploy\Template\TemplateLoader;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -174,7 +175,7 @@ class RecipeDateBumpTest extends TestCase
     {
         $actual = sha1(
             PhpBaseImage::EMPTY_DOCROOT . "\n"
-            . rtrim(TemplateLoader::asset(PhpBaseImage::SERVE_ASSET))
+            . rtrim(PhpBaseRecipe::asset(PhpBaseImage::SERVE_ASSET))
         );
 
         if ($actual !== self::SERVE_FINGERPRINT) {
@@ -207,7 +208,7 @@ class RecipeDateBumpTest extends TestCase
      */
     public function test_the_recipe_date_was_bumped_with_the_stub(): void
     {
-        $actual = sha1(TemplateLoader::stub((string) PhpBaseImage::stubName()));
+        $actual = sha1(RecipeFiles::contents(PhpBaseRecipe::STUB));
 
         if ($actual !== self::STUB_FINGERPRINT) {
             $this->assertNotSame(

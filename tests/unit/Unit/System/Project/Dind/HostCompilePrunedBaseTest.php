@@ -42,7 +42,7 @@ class HostCompilePrunedBaseTest extends TestCase
         $bases->ensureOnHost(self::IMAGE, [], []);
 
         $this->assertCount(1, $commands->built);
-        $this->assertStringContainsString(LocalRoot::CLIENT.' lines.buildFromStdin -- '.self::IMAGE.' ', $commands->built[0]);
+        $this->assertStringContainsString(LocalRoot::CLIENT.' lines.buildPhpBaseImage -- '.self::IMAGE.' ', $commands->built[0]);
         $this->assertStringContainsString(LocalRoot::CLIENT.' lines.pushQuietly -- ', $commands->built[0]);
         $this->assertStringContainsString('flock -x', $commands->built[0]);
     }

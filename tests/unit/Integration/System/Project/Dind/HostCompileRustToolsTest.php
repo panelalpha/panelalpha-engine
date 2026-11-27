@@ -143,8 +143,8 @@ class HostCompileRustToolsTest extends TestCase
 
         $this->assertSame(RustBuildToolsImage::tag('rust:1-bookworm', ['cmake']), $tag);
         $this->assertCount(1, $commands->built);
-        $this->assertStringContainsString(LocalRoot::CLIENT.' lines.buildFromStdin -- '.$tag.' pull', $commands->built[0]);
-        $this->assertStringContainsString('apt-get install -y --no-install-recommends cmake', $commands->built[0]);
+        $this->assertStringContainsString(LocalRoot::CLIENT.' lines.buildToolsImage -- '.$tag.' pull', $commands->built[0]);
+        $this->assertStringContainsString(' rust:1-bookworm 1 cmake;', $commands->built[0]);
     }
 
     public function test_tools_image_already_on_the_host_is_not_rebuilt(): void

@@ -573,16 +573,16 @@ class PrewarmImages extends Command
                 return true;
             }
             if ($item['kind'] === HostPrewarmPlan::KIND_BUILD) {
-                $dockerfile = BuiltImage::dockerfile(
+                $recipe = BuiltImage::recipe(
                     $ref,
                     is_array($item['extensions'] ?? null) ? $item['extensions'] : [],
                     is_array($item['packages'] ?? null) ? $item['packages'] : []
                 );
-                if ($dockerfile === null) {
+                if ($recipe === null) {
                     return false;
                 }
                 $system->exec(
-                    EngineFactory::default()->images()->hostBuildCommand($ref, $dockerfile, $refresh),
+                    EngineFactory::default()->images()->hostBuildCommand($ref, $recipe, $refresh),
                     [],
                     2400
                 );

@@ -4,13 +4,13 @@ Each is one request a caller pastes into a larger script as a line, so only that
 build lines go to the host's daemon through its Engine API; the rest are commands.
 """
 
-from .. import values
+from .. import recipes, values
 from ..paths import EXISTING
 from . import Action, Param, docker, hostapi, hostbuilds, hostimages
 from .builders import script
 from .compose import in_account
 from .rootscripts import in_cache_registry
-from .sequence import constant, flag, reads
+from .sequence import flag, reads, step
 
 ENGINE = ('engine',)
 
@@ -37,8 +37,52 @@ IMAGES = {
     'isRunning': docker.CONTAINERS['isRunning'],
 }
 
+def listed(check):
+    """A counted list of single values, checked as a whole by `check`."""
+    return step(lambda given: check([value for value, in given.group(str)]))
+
+
+def php_base(context, tag, pull, php_image, extras, packages):
+    dockerfile = recipes.php_base(php_image, extras, packages)
+    return recipes.check_php_tag(tag, php_image, extras, packages), pull, dockerfile
+
+
+def runtime_base(runtime):
+    def prepare(context, tag, pull, image, packages):
+        dockerfile = recipes.runtime_base(runtime, image, packages)
+        return recipes.check_runtime_tag(tag, image, packages), pull, dockerfile
+    return prepare
+
+
+def node_build(context, tag, pull, image, node_image):
+    dockerfile = recipes.node_build(image, node_image)
+    return recipes.check_fingerprinted_tag(tag, (recipes.NODE_BUILD_REPOSITORY,), image, dockerfile), pull, dockerfile
+
+
+def build_tools(context, tag, pull, image, packages):
+    dockerfile = recipes.build_tools(image, packages)
+    return recipes.check_fingerprinted_tag(tag, recipes.BUILD_TOOLS_REPOSITORIES, image, dockerfile), pull, dockerfile
+
+
+def recipe_build(read, prepare):
+    """A build of one of the broker's recipes: the tag and whether to pull, then the recipe's values."""
+    return hostapi.asking(reads(values.image, flag('pull'), read), hostbuilds.recipe_build, prepare)
+
+
+def runtime_recipe(runtime):
+    return recipe_build(
+        reads(recipes.tagged_image, listed(recipes.runtime_packages(runtime))), runtime_base(runtime),
+    )
+
+
 BUILDS = {
-    'buildFromStdin': docker.stdin_build(flag('pull'), constant(False), constant(())),
+    'buildPhpBaseImage': recipe_build(
+        reads(recipes.tagged_image, listed(recipes.php_extras), listed(recipes.php_packages)), php_base,
+    ),
+    'buildRubyBaseImage': runtime_recipe('ruby'),
+    'buildPythonBaseImage': runtime_recipe('python'),
+    'buildNodeBuildImage': recipe_build(reads(values.image, values.image), node_build),
+    'buildToolsImage': recipe_build(reads(values.image, listed(recipes.tool_packages)), build_tools),
     'buildQuietly': hostapi.asking(reads(values.image, values.path), hostbuilds.quiet_build, hostbuilds.quiet_context),
 }
 

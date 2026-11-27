@@ -53,13 +53,14 @@ class DeclaredReadersTest(unittest.TestCase):
                     self.check(name, *given)
                 self.assertEqual(str(caught.exception), 'nothing to run')
 
-    def test_a_build_from_stdin_reads_what_its_declaration_does_not_fix(self):
-        self.assertEqual(self.check('docker.buildFromStdin', 'gt/a:1', 'no-cache', '1', 'A', 'b'),
-                         ('gt/a:1', True, True, [('A', 'b')]))
-        self.assertEqual(self.check('docker.buildFromStdin', 'gt/a:1', '', '0'), ('gt/a:1', True, False, []))
-        self.assertEqual(self.check('lines.buildFromStdin', 'gt/a:1', 'pull'), ('gt/a:1', True, False, ()))
-        self.assertEqual(self.check('lines.buildFromStdin', 'gt/a:1', ''), ('gt/a:1', False, False, ()))
-
+    def test_a_build_reads_its_tag_and_flags_then_its_recipe_values(self):
+        self.assertEqual(self.check('docker.buildOperatorImage', 'gt/a:1', 'no-cache', '1', 'A', 'b'),
+                         ('gt/a:1', True, [('A', 'b')]))
+        self.assertEqual(self.check('docker.buildOperatorImage', 'gt/a:1', '', '0'), ('gt/a:1', False, []))
+        self.assertEqual(self.check('lines.buildPhpBaseImage', 'gt/a:1', 'pull', 'php:8.3', '1', 'imap', '0'),
+                         ('gt/a:1', True, 'php:8.3', ['imap'], []))
+        self.assertEqual(self.check('lines.buildToolsImage', 'gt/a:1', '', 'rust:1', '2', 'a', 'b'),
+                         ('gt/a:1', False, 'rust:1', ['a', 'b']))
 
 if __name__ == '__main__':
     unittest.main()

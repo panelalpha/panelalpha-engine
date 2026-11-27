@@ -41,7 +41,8 @@ final class HostImageLines
           lines.tag) exec docker tag -- "$1" "$2" ;;
           lines.removeImage) exec docker image rm -- "$1" ;;
           lines.isRunning) exec docker inspect --format '{{.State.Running}}' -- "$1" ;;
-          lines.buildFromStdin) p=; [ "$2" = pull ] && p=--pull; exec docker build $p -t "$1" - ;;
+          lines.buildPhpBaseImage|lines.buildRubyBaseImage|lines.buildPythonBaseImage|lines.buildNodeBuildImage|lines.buildToolsImage)
+            p=; [ "$2" = pull ] && p=--pull; exec docker build $p -t "$1" - </dev/null ;;
           lines.buildQuietly) exec docker build -q -t "$1" "$2" ;;
           probes.hostImage) exec docker image inspect -- "$1" ;;
           host.refreshPublicImage) docker pull -q -- "$1" >/dev/null 2>&1; exit 0 ;;

@@ -2,7 +2,7 @@
 
 namespace App\Lib\Deploy\Platform\Runtime\Php;
 
-use App\Lib\Deploy\Template\TemplateLoader;
+use App\Lib\Deploy\CacheManager\PhpBaseRecipe;
 
 /**
  * Restores the https scheme, which TLS termination at the proxy hides from Apache, from the
@@ -24,7 +24,7 @@ final class PhpProxyHeaders
 
     public static function script(): string
     {
-        return TemplateLoader::asset('proxy-headers.php');
+        return PhpBaseRecipe::asset('proxy-headers.php');
     }
 
     public static function ini(string $path): string

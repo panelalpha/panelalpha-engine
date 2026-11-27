@@ -1,0 +1,7 @@
+FROM {{ node_image }} AS node
+FROM {{ image }}
+COPY --from=node /usr/local/bin/ /usr/local/bin/
+COPY --from=node /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
+COPY --from=node /opt/ /opt/
+RUN ldconfig -p | grep -q libatomic.so.1 || ! command -v apt-get >/dev/null || { apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*; }
+RUN node --version && npm --version && { ! command -v corepack >/dev/null || corepack enable pnpm; }

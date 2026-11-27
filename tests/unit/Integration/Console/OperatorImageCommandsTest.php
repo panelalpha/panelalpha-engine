@@ -246,13 +246,13 @@ class OperatorImageCommandsTest extends TestCase
         $this->assertSame(0, $code, $out);
         $this->assertStringEndsWith('mybase:1 rebuilt; the cache registry serves '.self::DIGEST.".\n", $out);
         $this->assertSame(['PHP' => '8.4', 'EXTRA' => 'a=b'], OperatorImage::findByRef('mybase:1')->build_args);
-        $this->assertContains('docker.buildFromStdin', $this->root->actions());
+        $this->assertContains('docker.buildOperatorImage', $this->root->actions());
     }
 
     public function test_dropping_the_build_arguments_rebuilds_and_a_failed_build_keeps_the_registry_copy(): void
     {
         $this->image(['ref' => 'mybase:1', 'source' => 'build', 'dockerfile' => self::DOCKERFILE, 'build_args' => ['PHP' => '8.3']]);
-        $this->root->on('docker.buildFromStdin', "ERROR: failed to solve\n", 1);
+        $this->root->on('docker.buildOperatorImage', "ERROR: failed to solve\n", 1);
 
         [$code, $out] = $this->run_('system:image:update', ['ref' => 'mybase:1', '--no-build-args' => true]);
 

@@ -178,6 +178,7 @@ moving the roots, and a native action against `DOCKER_HOST`'s daemon.
 | `actions/params.py`, `actions/builders.py`, `actions/shell.py` | the `files` and `account` areas' values, the argv builders actions share (`script`: a shell script reading its values as `$1...`), shell words quoted as the engine's PHP quotes them |
 | `actions/engineservices.py` | the engine's services: their containers (`Service`) and the fixed commands core runs in them (`EngineExec`) |
 | `actions/hostruns.py`, `actions/hostbuilds.py` | a run on the host's daemon (`HostRun` of a `Spec`), a build (`Build` of a `ContextArchive`), a manifest read |
+| `recipes.py`, `recipes/` | our host images' Dockerfiles (the PHP, Ruby and Python bases, the Node and build-tools images), rendered from the values core sends; core renders the same files only to name an image and check a published copy |
 | `values.py`, `paths.py`, `realpaths.py`, `filestream.py`, `hostvalues.py` | value checks, the one linkless `Walk`, `realpath -e` below a root, the file stream |
 | `accounts.py`, `innerprocesses.py`, `registrylogin.py`, `tarballs.py` | the host's accounts, an account's processes, a pull's registry login, a file out of an archive |
 | `dockerapi.py`, `hostdaemon.py`, `accountdaemon.py`, `replies.py` | the Engine API client with its `Containers`, `Images`, `Volumes` and `Networks`, the host's and an account's daemon, reply checks |

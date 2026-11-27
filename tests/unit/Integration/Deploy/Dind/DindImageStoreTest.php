@@ -2,6 +2,8 @@
 
 namespace Tests\Integration\Deploy\Dind;
 
+use App\Lib\Deploy\CacheManager\BuildToolsRecipe;
+use App\Lib\Deploy\CacheManager\NodeBuildRecipe;
 use App\Lib\Deploy\Dind\DindImageStore;
 use App\Lib\Deploy\Engine\EngineAccount;
 use App\System\Project\Dind\Inner\ImageSeeding;
@@ -826,7 +828,7 @@ SH);
     /** A garbage-collect holding the push lock holds up a rebuild's push, never its build. */
     public function test_a_rebuild_builds_while_the_push_lock_is_held_and_only_its_push_waits(): void
     {
-        $rebuild = (new DindImageStore())->hostRebuildCommand(self::IMAGE, 'FROM php:8.3');
+        $rebuild = (new DindImageStore())->hostRebuildCommand(self::IMAGE, self::recipe('php:8.3'));
 
         $gc = $this->lockExclusively(DindImageStore::pushLock());
         try {
@@ -850,8 +852,8 @@ SH);
 
         $first = $this->lockExclusively(DindImageStore::buildLockPath(self::IMAGE));
         try {
-            $proc = $this->start($store->hostRebuildCommand(self::IMAGE, 'FROM php:8.3'));
-            [$code] = $this->sh($store->hostRebuildCommand($other, 'FROM ruby:3.3'));
+            $proc = $this->start($store->hostRebuildCommand(self::IMAGE, self::recipe('php:8.3')));
+            [$code] = $this->sh($store->hostRebuildCommand($other, self::recipe('ruby:3.3')));
             $this->assertSame(0, $code);
             $this->assertTrue($this->hostHas($other), 'another image is not held up');
             usleep(300000);
@@ -870,13 +872,13 @@ SH);
     {
         $store = new DindImageStore();
 
-        $this->assertStringStartsWith(LocalRoot::CLIENT . ' lines.inspectImage -- panelalpha/php:x ', $store->hostBuildCommand('panelalpha/php:x', 'FROM php'));
-        $this->assertStringStartsWith("printf '%s'", $store->hostBuildCommand('panelalpha/php:x', 'FROM php', true));
-        $this->assertSame(0, $this->sh($store->hostBuildCommand('panelalpha/php:x', 'FROM php', true))[0]);
+        $this->assertStringStartsWith(LocalRoot::CLIENT . ' lines.inspectImage -- panelalpha/php:x ', $store->hostBuildCommand('panelalpha/php:x', self::recipe('php')));
+        $this->assertStringStartsWith(LocalRoot::CLIENT . ' lines.buildToolsImage -- panelalpha/php:x pull php ', $store->hostBuildCommand('panelalpha/php:x', self::recipe('php'), true));
+        $this->assertSame(0, $this->sh($store->hostBuildCommand('panelalpha/php:x', self::recipe('php'), true))[0]);
         $this->assertStringContainsString('--pull', $this->calls());
         // FROM a base only this host has: --pull would ask Docker Hub for it.
         unlink($this->dir . '/state/calls');
-        $this->assertSame(0, $this->sh($store->hostBuildCommand('panelalpha/build-node:x', 'FROM panelalpha/php:y', false, false))[0]);
+        $this->assertSame(0, $this->sh($store->hostBuildCommand('panelalpha/build-node:x', new NodeBuildRecipe('panelalpha/php:y', 'node:22'), false, false))[0]);
         $this->assertStringContainsString('build ', $this->calls());
         $this->assertStringNotContainsString('--pull', $this->calls());
     }
@@ -954,5 +956,10 @@ SH);
             DindImageStore::CACHE_REGISTRY_CONTAINER . ':',
             DindImageStore::CACHE_REGISTRY
         );
+    }
+
+    private static function recipe(string $image): BuildToolsRecipe
+    {
+        return new BuildToolsRecipe($image, ['git']);
     }
 }

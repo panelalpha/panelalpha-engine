@@ -37,7 +37,7 @@
 #                                   # one. Omit it and the compile uses `from`.
 #         build:                    # omit for a runtime we only pull
 #           repository: panelalpha/php
-#           stub: dockerfile/php-base             # resources/deploy/templates/
+#           stub: dockerfile/php-base             # says the runtime has a build
 #           recipe: "2026-09-09"    # stamped into the tag; bump on a change
 #           runnable: true          # the derivative *is* the runtime, so a
 #                                   # deploy waits for it rather than falling
@@ -91,10 +91,12 @@
 #
 # Two things about editing `build`:
 #
-#   Changing `stub` does NOT change the tag by itself. The tag carries the
-#   `recipe` date declared beside it, so pointing the build at a different
-#   Dockerfile and leaving the date alone serves the image built from the old
-#   one. Bump `recipe` in the same edit.
+#   `stub` does not choose the Dockerfile. The root broker builds each runtime
+#   from its own recipe (dockerfiles/root-broker/recipes/, the runtime's
+#   `-base.stub`), and core renders the same file to name and check the image;
+#   a `stub` here only says the runtime has a build. Changing that recipe does
+#   NOT change the tag by itself either: the tag carries the `recipe` date
+#   declared beside it, so bump `recipe` in the same change.
 #
 #   Changing `repository` retires what you have already built. New builds go to
 #   the new name, nothing asks for the old one again, and images under it stop

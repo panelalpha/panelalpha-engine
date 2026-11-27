@@ -85,8 +85,8 @@ final class DockerBrokerCases
         yield 'imageNamesWithSizes' => [fn () => $d()->imageNamesWithSizes(), false];
         yield 'removeImages' => [fn () => $d()->removeImages('sha256:'.str_repeat('0a', 32)), false];
         yield 'forceRemoveImages' => [fn () => $d()->forceRemoveImages('panelalpha/php:8.2-cli', 'node:20'), false];
-        yield 'buildFromStdin' => [fn () => $d()->buildFromStdin('acme/tool:1', ['VERSION' => '1.2', 'NOTE' => "it's\nlong"], true), false];
-        yield 'buildFromStdin, no arguments' => [fn () => $d()->buildFromStdin('acme/tool:1', [], false), false];
+        yield 'buildOperatorImage' => [fn () => $d()->buildOperatorImage('acme/tool:1', ['VERSION' => '1.2', 'NOTE' => "it's\nlong"], true), false];
+        yield 'buildOperatorImage, no arguments' => [fn () => $d()->buildOperatorImage('acme/tool:1', [], false), false];
         yield 'pruneBuildCache' => [fn () => $d()->pruneBuildCache(), false];
         yield 'pruneBuildCacheUnusedFor' => [fn () => $d()->pruneBuildCacheUnusedFor(3600), false];
         yield 'pruneBuildCacheAbove' => [fn () => $d()->pruneBuildCacheAbove(10737418240), false];
