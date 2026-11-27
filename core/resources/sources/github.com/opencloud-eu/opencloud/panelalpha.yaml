@@ -24,6 +24,10 @@ description: >-
   admin, the account IDM creates.
 credentials:
   login_path: /
+  # IDM's idm.boltdb: the admin takes the password only when IDM creates it.
+  # resetpassword needs the server stopped (exclusive access to the database).
+  database_volume: data
+  password_reset: cd ~/project && docker compose -f docker-compose.panelalpha.yml stop opencloud && docker compose -f docker-compose.panelalpha.yml run --rm opencloud -c 'opencloud idm resetpassword -u admin' && docker compose -f docker-compose.panelalpha.yml start opencloud
   fields:
     OPENCLOUD_ADMIN_USERNAME: {kind: username, value: admin}
     IDM_ADMIN_PASSWORD: {kind: password}

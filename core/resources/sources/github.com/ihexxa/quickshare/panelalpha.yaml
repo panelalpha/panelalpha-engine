@@ -15,6 +15,9 @@ description: >-
   overwritten. The login form keeps upstream's captcha.
 credentials:
   login_path: /
+  # quickshare.sqlite: the admin is created only with it. QuickShare has no
+  # command to reset an admin's password.
+  database_volume: quickshare-root
   fields:
     DEFAULTADMIN: {kind: username}
     DEFAULTADMINPWD: {kind: password}

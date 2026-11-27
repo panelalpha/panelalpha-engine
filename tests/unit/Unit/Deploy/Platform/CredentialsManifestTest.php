@@ -98,6 +98,10 @@ class CredentialsManifestTest extends TestCase
             'escaping adopt' => [['adopt_from' => '../other/.env', 'fields' => ['X' => ['kind' => 'password']]], 'adopt_from'],
             'absolute written by app' => [['written_by_app' => '/etc/shadow', 'fields' => ['X' => ['kind' => 'password']]], 'written_by_app'],
             'escaping written by app' => [['written_by_app' => '.panelalpha/../../x.env', 'fields' => ['X' => ['kind' => 'password']]], 'written_by_app'],
+            'bad database volume' => [['database_volume' => '../db', 'fields' => ['X' => ['kind' => 'password']]], 'database_volume'],
+            'reset without volume' => [['password_reset' => 'app reset admin', 'fields' => ['X' => ['kind' => 'password']]], 'only with database_volume'],
+            'reset with a backtick' => [['database_volume' => 'db', 'password_reset' => 'app `reset`', 'fields' => ['X' => ['kind' => 'password']]], 'password_reset'],
+            'reset over two lines' => [['database_volume' => 'db', 'password_reset' => "app\nreset", 'fields' => ['X' => ['kind' => 'password']]], 'password_reset'],
         ];
     }
 
@@ -119,6 +123,51 @@ class CredentialsManifestTest extends TestCase
         $this->assertSame('.panelalpha/kanidm/admins.env', $spec?->writtenByApp);
         $this->assertNull($spec?->adoptFrom);
         $this->assertSame('.panelalpha/kanidm/admins.env', CredentialSpec::fromArray($spec?->toArray())?->writtenByApp, 'It survives the decision array.');
+    }
+
+    public function test_a_login_the_app_takes_with_its_database_names_the_volume_and_the_reset(): void
+    {
+        $spec = $this->make(['credentials' => [
+            'database_volume' => 'db',
+            'password_reset' => 'docker compose exec app app-cli reset-password admin',
+            'fields' => ['ADMIN_PASSWORD' => ['kind' => 'password']],
+        ]])->credentials;
+
+        $this->assertSame('db', $spec?->databaseVolume);
+        $this->assertSame('docker compose exec app app-cli reset-password admin', $spec?->passwordReset);
+        $back = CredentialSpec::fromArray($spec?->toArray());
+        $this->assertSame(['db', 'docker compose exec app app-cli reset-password admin'], [$back?->databaseVolume, $back?->passwordReset]);
+    }
+
+    /** @return array<string, array{string, string, string, ?string}> */
+    public static function recipesSeededWithTheirDatabase(): array
+    {
+        return [
+            'peertube' => ['github.com/chocobozzz/peertube', 'db', 'postgres', 'npm run reset-password -- -u root'],
+            'quickshare' => ['github.com/ihexxa/quickshare', 'quickshare-root', 'app', null],
+            'opencloud' => ['github.com/opencloud-eu/opencloud', 'data', 'opencloud', 'opencloud idm resetpassword -u admin'],
+        ];
+    }
+
+    /**
+     * Each takes its admin password only while it creates its database, so the volume named is the one that holds it,
+     * declared by the recipe's compose file and mounted by the service that keeps the database.
+     */
+    #[DataProvider('recipesSeededWithTheirDatabase')]
+    public function test_a_recipe_seeded_with_its_database_names_that_volume(string $recipe, string $volume, string $service, ?string $reset): void
+    {
+        $dir = SourceRecipes::defaultDirectory() . '/' . $recipe;
+        $spec = AppConfig::fromYaml((string) file_get_contents($dir . '/panelalpha.yaml'))?->credentials();
+        $compose = Yaml::parse((string) file_get_contents($dir . '/overrides/docker-compose.yml'));
+
+        $this->assertSame($volume, $spec?->databaseVolume, $recipe);
+        $this->assertArrayHasKey($volume, $compose['volumes'] ?? [], $recipe);
+        $this->assertArrayNotHasKey('name', (array) $compose['volumes'][$volume], 'Its docker name is <project>_<key>.');
+        $mounted = array_map(static fn (string $m): string => explode(':', $m)[0], $compose['services'][$service]['volumes'] ?? []);
+        $this->assertContains($volume, $mounted, $recipe);
+        $reset === null
+            ? $this->assertNull($spec?->passwordReset, $recipe)
+            : $this->assertStringContainsString($reset, (string) $spec?->passwordReset, $recipe);
     }
 
     public function test_a_compose_recipe_declares_it_without_describing_a_manifest(): void

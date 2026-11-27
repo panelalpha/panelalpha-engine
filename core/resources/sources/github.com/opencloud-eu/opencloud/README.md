@@ -32,5 +32,12 @@ and sign in with the login the engine generates: `OPENCLOUD_ADMIN_USERNAME`
 
 - An account deployed before this recipe already has its IDM database, whose
   admin keeps the random password `init` printed then (also in
-  `opencloud.yaml`, `idm.service_user_passwords.admin_password`); the login
-  the engine reports is only the real one on a new install.
+  `opencloud.yaml`, `idm.service_user_passwords.admin_password`). The engine
+  reports the password only once a deploy has seen the `data` volume, which
+  holds `idm.boltdb`, created after it generated the login; for an older
+  account app-credentials leaves the password out and its `note` says to use
+  that password or reset it. Upstream's reset needs the server stopped, so
+  against the account's compose file, `F=docker-compose.panelalpha.yml`:
+  `cd ~/project && docker compose -f $F stop opencloud && docker compose -f $F
+  run --rm opencloud -c 'opencloud idm resetpassword -u admin' && docker
+  compose -f $F start opencloud`. The engine never resets it.

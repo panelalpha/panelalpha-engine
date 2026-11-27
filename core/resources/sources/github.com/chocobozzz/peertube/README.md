@@ -13,6 +13,15 @@ engine: read them with `GET /projects/{name}/app-credentials` (MCP
 with those names, set before the first deploy, are used instead. SMTP, object
 storage and the other options take the upstream `PEERTUBE_*` variables.
 
+PeerTube creates `root` only together with its database (the `db` volume), so
+the password is reported once a deploy has seen that volume created after the
+engine generated the login. An account deployed before this recipe has an
+older database whose `root` keeps the password it had then: app-credentials
+leaves the password out and its `note` says to use that password or reset it
+with upstream's command, run against the account's compose file:
+`cd ~/project && docker compose -f docker-compose.panelalpha.yml exec -u peertube peertube npm run reset-password -- -u root`.
+The engine never resets it.
+
 ## What the recipe does
 
 - The repository root is the pnpm source tree; the plain deploy restart-loops

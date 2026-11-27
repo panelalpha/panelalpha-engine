@@ -16,6 +16,13 @@ or a redeploy. Without a password it used to generate one and print
 `password is generated: ...` only to the container's log, which nobody
 deploying it was told.
 
+The password is reported once a deploy has seen the `quickshare-root` volume
+created after the engine generated the login. An account deployed before this
+recipe has an older database whose admin keeps the password it had then:
+app-credentials leaves the password out and its `note` says to use that
+password. QuickShare has no command to reset it, and an admin's password
+cannot be force-set from another account either. The engine never resets it.
+
 ## What the recipe does
 
 - `overrides/docker-compose.yml` runs the release image
