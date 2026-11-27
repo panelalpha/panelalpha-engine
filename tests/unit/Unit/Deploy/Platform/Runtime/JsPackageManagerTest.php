@@ -341,7 +341,7 @@ class JsPackageManagerTest extends TestCase
         $this->assertSame('', JsPackageManager::withCiInstallEnv(''));
     }
 
-    public function test_is_git_hook_installer_script_matches_known_tools_only(): void
+    public function test_is_git_hook_installer_script_matches_known_tools(): void
     {
         $this->assertTrue(JsPackageManager::isGitHookInstallerScript('lefthook install'));
         $this->assertTrue(JsPackageManager::isGitHookInstallerScript('husky install'));
@@ -351,6 +351,42 @@ class JsPackageManagerTest extends TestCase
         $this->assertTrue(JsPackageManager::isGitHookInstallerScript('pre-commit install'));
         $this->assertFalse(JsPackageManager::isGitHookInstallerScript('prisma generate'));
         $this->assertFalse(JsPackageManager::isGitHookInstallerScript(''));
+    }
+
+    /** Hook wiring written by hand, which no tool name covers: a build has no `.git` and may have no git binary. */
+    public function test_is_git_hook_installer_script_matches_hand_written_hook_wiring(): void
+    {
+        $this->assertTrue(JsPackageManager::isGitHookInstallerScript('git config core.hooksPath .githooks', true));
+        $this->assertTrue(JsPackageManager::isGitHookInstallerScript('git config --local core.hooksPath .vite-hooks/_', true));
+        $this->assertTrue(JsPackageManager::isGitHookInstallerScript('git -c core.hooksPath=hooks status', true));
+        $this->assertTrue(JsPackageManager::isGitHookInstallerScript('bun scripts/verify-git-hooks.ts', true));
+        $this->assertTrue(JsPackageManager::isGitHookInstallerScript('node scripts/install_git_hooks.js', true));
+        $this->assertTrue(JsPackageManager::isGitHookInstallerScript('sh ./githooks/setup.sh', true));
+        $this->assertFalse(JsPackageManager::isGitHookInstallerScript('git describe --tags --always > VERSION', true));
+        $this->assertFalse(JsPackageManager::isGitHookInstallerScript('bun run generate:cn && bun run content', true));
+        $this->assertFalse(JsPackageManager::isGitHookInstallerScript('node scripts/digit-hooks.js', true));
+    }
+
+    /** saasyland: only the hook check goes; the Vite+ config and the content steps around it still run. */
+    public function test_a_hand_written_hook_check_is_cut_out_of_the_script_it_sits_in(): void
+    {
+        $this->assertSame(
+            'vp config --no-agent && bun run generate:cn && bun run content',
+            JsPackageManager::stripGitHookInstallerScript(
+                'vp config --no-agent && bun scripts/verify-git-hooks.ts && bun run generate:cn && bun run content'
+            )
+        );
+        $this->assertSame(
+            'tsc -b',
+            JsPackageManager::stripGitHookInstallerScript('git config core.hooksPath .githooks; tsc -b', true)
+        );
+
+        $stripped = JsPackageManager::stripGitHookInstallerScripts([
+            'scripts' => ['prepare' => 'git config core.hooksPath .githooks', 'build' => 'vite build'],
+        ], true);
+
+        $this->assertArrayNotHasKey('prepare', $stripped['scripts']);
+        $this->assertSame('vite build', $stripped['scripts']['build']);
     }
 
     public function test_strip_git_hook_installer_scripts_removes_only_matching_lifecycle_scripts(): void

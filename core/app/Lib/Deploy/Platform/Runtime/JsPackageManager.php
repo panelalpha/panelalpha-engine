@@ -368,14 +368,21 @@ class JsPackageManager
         return ! $sourcePresent && self::referencesLocalScript($remaining) ? null : $remaining;
     }
 
+    /**
+     * A hook tool by name, or the same wiring written out: `core.hooksPath`, a `.githooks` directory, or a
+     * repository script named for git hooks. Shared by PHP and the strip command so both cut the same segments.
+     */
+    private const GIT_HOOK_SCRIPT = '\b(?:husky|lefthook|simple-git-hooks|yorkie|pre-commit|core\.hooksPath)\b'
+        .'|(?:^|[^a-z0-9])git[-_.]?hooks?\b';
+
     private static function referencesGitHookTool(string $script): bool
     {
-        $script = strtolower(trim($script));
+        $script = trim($script);
         if ($script === '') {
             return false;
         }
 
-        return preg_match('/\b(husky|lefthook|simple-git-hooks|yorkie|pre-commit)\b/', $script) === 1;
+        return preg_match('/'.self::GIT_HOOK_SCRIPT.'/i', $script) === 1;
     }
 
     /**
@@ -449,7 +456,7 @@ class JsPackageManager
         $js = 'const fs=require("fs");'
             .'const p=JSON.parse(fs.readFileSync("package.json","utf8"));'
             .'if(!p.scripts)process.exit(0);'
-            .'const re=/\\b(husky|lefthook|simple-git-hooks|yorkie|pre-commit)\\b/i;'
+            .'const re=/'.self::GIT_HOOK_SCRIPT.'/i;'
             .$localRule
             .'const cut=s=>s.split(/\\s*(?:&&|;|\\n)\\s*/).map(v=>v.trim()).filter(v=>v!==""&&!re.test(v)).join(" && ");'
             .'let removed=false;'

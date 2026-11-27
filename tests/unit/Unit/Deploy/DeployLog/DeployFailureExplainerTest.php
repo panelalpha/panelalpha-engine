@@ -1650,6 +1650,21 @@ OUT;
         $this->assertStringContainsString('its entrypoint (/app/server)', $match['message']);
     }
 
+    /** agentboard: an image with git and no `.git`; bun reports the failed `git config core.hooksPath` as 128. */
+    public function test_a_prepare_script_that_could_not_write_git_hooks_is_explained(): void
+    {
+        $output = "#10 [stage-0 6/9] RUN HUSKY=0 LEFTHOOK=0 CI=1 bun install\n"
+            ."#10 32.79 \$ git config core.hooksPath .githooks\n"
+            ."#10 32.83 fatal: not in a git directory\n"
+            ."#10 32.83 error: prepare script from \"agentboard\" exited with 128\n"
+            .'#10 ERROR: process "/bin/sh -c HUSKY=0 LEFTHOOK=0 CI=1 bun install" did not complete successfully: exit code: 128';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('prepare-script-failed', $match['rule'] ?? null);
+        $this->assertStringContainsString('no git repository', $match['message']);
+    }
+
     public function test_a_build_step_missing_git_is_a_failed_build_not_an_entrypoint(): void
     {
         $output = "#12 7.068 . prepare\$ lefthook install\n"

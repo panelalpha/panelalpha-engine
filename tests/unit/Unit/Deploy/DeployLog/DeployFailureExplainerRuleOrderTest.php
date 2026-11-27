@@ -195,8 +195,9 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
     {
         $this->assertSame([
             'rule' => 'prepare-script-failed',
-            'message' => 'A package.json "prepare" script failed during install. Git hook installers (husky/lefthook) '
-                .'cannot run in the build image.',
+            'message' => 'A package.json "prepare" script failed during install. A build has no git repository and '
+                .'may have no git binary, so a script wiring or checking git hooks (husky, lefthook, '
+                .'`git config core.hooksPath`) cannot run there.',
         ], DeployFailureExplainer::match("error: prepare script from \"site\" exited with 1\n"));
     }
 

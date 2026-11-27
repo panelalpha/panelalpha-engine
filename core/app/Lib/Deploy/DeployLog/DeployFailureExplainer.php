@@ -1938,9 +1938,10 @@ class DeployFailureExplainer
             ],
 
             'prepare-script-failed' => [
-                '/prepare script from .+ exited with 1/i',
+                '/prepare script from .+ exited with \d+/i',
                 static fn (): string => 'A package.json "prepare" script failed during install. '
-                        .'Git hook installers (husky/lefthook) cannot run in the build image.',
+                        .'A build has no git repository and may have no git binary, so a script wiring or '
+                        .'checking git hooks (husky, lefthook, `git config core.hooksPath`) cannot run there.',
             ],
 
             'git-exec-failed' => [
