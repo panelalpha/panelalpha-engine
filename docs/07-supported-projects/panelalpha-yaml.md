@@ -206,7 +206,7 @@ health:
   start_period: 900
 ```
 
-The seconds a container that runs, but listens on no port yet, may take to start answering, after the deploy's own wait has run out. The default is 300, the most is 1800, and 0 turns the wait off. Set it for an application that installs itself on its first start.
+The seconds a container that runs, but listens on no port yet, may take to start answering, after the deploy's own wait has run out. The default is 300, the most is 1800, and 0 turns the wait off. Set it for an application that installs itself on its first start. A container that already listens, but only on 127.0.0.1 or on another port, is not waited for: the deploy fails at its first check and names the port it listens on.
 
 ## Public ports and the server's own name
 
