@@ -879,6 +879,83 @@ OUT;
         );
     }
 
+    /**
+     * A repository Dockerfile `FROM node:20-bookworm-slim` for `engines.node >=22`: the failure
+     * region is step #8's own lines and stops above BuildKit's `Dockerfile:4`, so the sentence lost its FROM-line advice. The
+     * full output it was selected from carries the file.
+     */
+    public function test_a_yarn_node_engine_refusal_finds_the_dockerfile_outside_the_failure_region(): void
+    {
+        $output = <<<'OUT'
+#4 [1/4] FROM docker.io/library/node:20-bookworm-slim
+#4 DONE 10.1s
+#6 [2/4] WORKDIR /app
+#6 DONE 0.1s
+#7 [3/4] COPY package.json ./
+#7 DONE 0.1s
+#8 [4/4] RUN yarn install && yarn cache clean
+#8 1.396 yarn install v1.22.22
+#8 1.419 info No lockfile found.
+#8 1.426 [1/5] Validating package.json...
+#8 1.431 error fxt-yarn@1.0.0: The engine "node" is incompatible with this module. Expected version ">=22". Got "20.20.2"
+#8 1.442 error Found incompatible module.
+#8 1.442 info Visit https://yarnpkg.com/en/docs/cli/install for documentation about this command.
+#8 ERROR: process "/bin/sh -c yarn install && yarn cache clean" did not complete successfully: exit code: 1
+------
+ > [4/4] RUN yarn install && yarn cache clean:
+1.396 yarn install v1.22.22
+1.419 info No lockfile found.
+1.426 [1/5] Validating package.json...
+1.431 error fxt-yarn@1.0.0: The engine "node" is incompatible with this module. Expected version ">=22". Got "20.20.2"
+1.442 error Found incompatible module.
+1.442 info Visit https://yarnpkg.com/en/docs/cli/install for documentation about this command.
+------
+Dockerfile:4
+--------------------
+   2 |     WORKDIR /app
+   3 |     COPY package.json ./
+   4 | >>> RUN yarn install && yarn cache clean
+   5 |     CMD ["node","index.js"]
+   6 |
+--------------------
+failed to solve: process "/bin/sh -c yarn install && yarn cache clean" did not complete successfully: exit code: 1
+OUT;
+        $region = FailureOutput::select($output);
+        $this->assertStringNotContainsString('Dockerfile:4', $region);
+
+        $this->assertSame(
+            'This project needs Node >=22, but the build ran Node 20.20.2.',
+            DeployFailureExplainer::explain($region)
+        );
+        $this->assertSame(
+            ['rule' => 'node-engine-mismatch', 'message' => 'This project needs Node >=22, but the build ran Node 20.20.2. '
+                ."The Node version comes from the base image in the repository's Dockerfile: change its FROM line "
+                .'to a Node image that satisfies >=22, then deploy again.'],
+            DeployFailureExplainer::match($region, $output)
+        );
+    }
+
+    /** The engine's own generated Dockerfile: it chose the Node image, so there is no repository FROM line to change. */
+    public function test_a_yarn_node_engine_refusal_in_the_engines_generated_dockerfile_names_no_from_line(): void
+    {
+        $output = <<<'OUT'
+#9 0.503 error my-app@1.0.0: The engine "node" is incompatible with this module. Expected version ">=24". Got "22.21.1"
+#9 0.511 error Found incompatible module.
+#9 ERROR: process "/bin/sh -c yarn install" did not complete successfully: exit code: 1
+------
+panelalpha.Dockerfile:7
+OUT;
+
+        $this->assertSame(
+            'This project needs Node >=24, but the build ran Node 22.21.1.',
+            DeployFailureExplainer::explain($output)
+        );
+        $this->assertSame(
+            'This project needs Node >=24, but the build ran Node 22.21.1.',
+            DeployFailureExplainer::explain(FailureOutput::select($output), $output)
+        );
+    }
+
     /** Outside a repository Dockerfile the engine chose the Node, so there is no FROM line to point at. */
     public function test_explains_a_yarn_node_engine_refusal_in_a_host_build(): void
     {

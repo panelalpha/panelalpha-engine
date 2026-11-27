@@ -561,7 +561,7 @@ final class DeploymentWorkflow
             }
             $full = self::startFailure($message, DeployFailureExplainer::imageBuildFailed($raw)).($hint !== null ? " | {$hint}" : '');
             $region = trim(FailureOutput::select($raw));
-            $match = ($region !== '' ? DeployFailureExplainer::match($region) : null) ?? DeployFailureExplainer::match($raw);
+            $match = ($region !== '' ? DeployFailureExplainer::match($region, $raw) : null) ?? DeployFailureExplainer::match($raw);
             $failure = DeployFailureExplainer::failure($raw, $match, DeployFailureExplainer::APP_DID_NOT_START, $full);
             $stage = $deployLogger?->currentStage();
             $deployLogger?->finishFailed($failure);
@@ -662,7 +662,7 @@ final class DeploymentWorkflow
         if ($region === '' && ! $this->explainNoiseOnlyOutput) {
             return trim($output);
         }
-        $explanation = DeployFailureExplainer::explain($region !== '' ? $region : $output);
+        $explanation = $region !== '' ? DeployFailureExplainer::explain($region, $output) : DeployFailureExplainer::explain($output);
         if ($explanation !== null) {
             return $explanation;
         }

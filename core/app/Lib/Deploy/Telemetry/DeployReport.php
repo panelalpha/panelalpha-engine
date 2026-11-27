@@ -439,7 +439,7 @@ class DeployReport
 
         $region = FailureOutput::select($error);
         $focus = $region !== '' ? $region : $error;
-        $match = DeployFailureExplainer::match($focus) ?? DeployFailureExplainer::match($error);
+        $match = DeployFailureExplainer::match($focus, $error) ?? DeployFailureExplainer::match($error);
 
         return [
             'stage' => $stage,

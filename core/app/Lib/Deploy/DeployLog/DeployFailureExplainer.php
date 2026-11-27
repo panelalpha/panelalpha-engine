@@ -5,6 +5,7 @@ namespace App\Lib\Deploy\DeployLog;
 use App\Lib\Deploy\CacheManager\BuiltImage;
 use App\Lib\Deploy\Compose\ComposeProjectName;
 use App\Lib\Deploy\Dind\RegistryAuth;
+use App\Lib\Deploy\Platform\DockerfileBuilder;
 use App\Lib\Deploy\Platform\Runtime\GoRuntime;
 use App\Lib\Findings\Finding;
 use App\Lib\Findings\FindingException;
@@ -141,20 +142,24 @@ class DeployFailureExplainer
     private const HEALTH_CHECK_SAID_NOTHING = ' Its own health check never passed and printed nothing, so the reason is '
         .'not in it: check that its command exists in the image, probes the port the service serves, and gets time to start.';
 
-    public static function explain(string $output): ?string
+    /** $context: the whole output $output was selected from ({@see match()}). */
+    public static function explain(string $output, string $context = ''): ?string
     {
-        $match = self::match($output);
+        $match = self::match($output, $context);
 
         return $match === null ? null : $match['message'];
     }
 
     /**
      * The matching rule and the sentence it produced.
-     * A rule's builder gets the whole output too, for context beyond its own match (base-image-unavailable).
+     * A rule's builder gets the whole output too, for context beyond its own match (base-image-unavailable), and $context:
+     * the full output $output was selected from ({@see FailureOutput::select()}), for what the selected region leaves out. A
+     * failed BuildKit step's region is that step's own lines, so the `Dockerfile:4` BuildKit prints under it is only there.
+     * Rules match $output alone: $context never decides which rule names the failure, only what its sentence can add.
      *
      * @return ?array{rule: string, message: string}
      */
-    public static function match(string $output): ?array
+    public static function match(string $output, string $context = ''): ?array
     {
         if (trim($output) === '') {
             return null;
@@ -162,7 +167,7 @@ class DeployFailureExplainer
 
         foreach (self::rules() as $rule => [$pattern, $build]) {
             if (preg_match($pattern, $output, $m) === 1) {
-                $sentence = $build($m, $output);
+                $sentence = $build($m, $output, $context);
                 if ($sentence !== null) {
                     return ['rule' => $rule, 'message' => $sentence];
                 }
@@ -700,7 +705,7 @@ class DeployFailureExplainer
     }
 
     /**
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function rules(): array
     {
@@ -741,7 +746,7 @@ class DeployFailureExplainer
      * @see StepWatchdog
      * @see DependencyFailure
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function engineMarkerRules(): array
     {
@@ -849,7 +854,7 @@ class DeployFailureExplainer
      *
      * @see SysboxDaemons
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function sysboxRules(): array
     {
@@ -883,15 +888,15 @@ class DeployFailureExplainer
      * `go.mod` asks for, and the fix is that `FROM` line. Only the engine's own Go build chooses the image
      * ({@see GoRuntime}), and there the sentence stays as it was.
      */
-    private static function goToolchainMessage(string $required, string $built, string $output): string
+    private static function goToolchainMessage(string $required, string $built, string $output, string $context): string
     {
         $sentence = "This project needs Go {$required}, but it was built with Go {$built}.";
-
-        if (preg_match('/^(?:#\d+ )?(\S*(?:[Dd]ockerfile|[Cc]ontainerfile)\S*):\d+\s*$/m', $output, $file) !== 1) {
+        $file = self::repositoryBuildFile($output, $context);
+        if ($file === null) {
             return $sentence;
         }
 
-        return $sentence." The Go version comes from the base image in the repository's ".basename($file[1])
+        return $sentence." The Go version comes from the base image in the repository's {$file}"
             .": change its `FROM golang:` line to one that ships Go {$required} or newer, then deploy again. "
             .'The official Go images set GOTOOLCHAIN=local, so they never download a newer toolchain themselves.';
     }
@@ -900,14 +905,14 @@ class DeployFailureExplainer
      * Toolchains older than the project declares, or missing a tool: `javac`'s own line is matched, not the plugin goal relaying
      * it, and a missing tool is named, as "does not compile: `quote`" would send the reader to their own code.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function toolchainRules(): array
     {
         return [
             'go-toolchain-too-old' => [
                 '/go\.mod requires go >= ([0-9.]+).*?running go ([0-9.]+)/is',
-                static fn (array $m, string $output = ''): string => self::goToolchainMessage($m[1], $m[2], $output),
+                static fn (array $m, string $output = '', string $context = ''): string => self::goToolchainMessage($m[1], $m[2], $output, $context),
             ],
 
             'java-release-too-new' => [
@@ -1051,7 +1056,7 @@ class DeployFailureExplainer
      * Composer resolves against the runtime image, so a missing extension (`ext-x` to older Composers, `PHP extension ext-x` to 2) is
      * absent from it; a locked package's PHP need is not the project's. A package no source has outranks the conflict sharing its header.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function composerRules(): array
     {
@@ -1105,7 +1110,7 @@ class DeployFailureExplainer
      * a Containerfile on `node:20.19.2` for a package.json asking for `>=22`). Its `warning`/`info` form, for an
      * optional dependency, does not stop the install and is left out.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function nodeEngineRules(): array
     {
@@ -1115,9 +1120,9 @@ class DeployFailureExplainer
                     .'required:\s*\{?\s*node:\s*\'?([^\'",}]+)'
                     .'|(?:^|[\s:])error [^\n]*: The engine "node" is incompatible with this module\.'
                     .' Expected version "([^"\n]+)"\. Got "([^"\n]+)"/im',
-                static fn (array $m, string $output = ''): string => ($m[1] ?? '') !== ''
+                static fn (array $m, string $output = '', string $context = ''): string => ($m[1] ?? '') !== ''
                     ? 'This project needs Node '.trim($m[1]).', which does not match the version used to build it.'
-                    : self::yarnNodeEngineMessage(trim($m[2]), trim($m[3]), $output),
+                    : self::yarnNodeEngineMessage(trim($m[2]), trim($m[3]), $output, $context),
             ],
         ];
     }
@@ -1126,13 +1131,12 @@ class DeployFailureExplainer
      * Yarn names the Node that ran. In a repository Dockerfile build (BuildKit's `<file>:<line>` under the failed step) that
      * Node comes from the file's own base image, so the fix is in the FROM line, not in anything the engine picks.
      */
-    private static function yarnNodeEngineMessage(string $required, string $got, string $output): string
+    private static function yarnNodeEngineMessage(string $required, string $got, string $output, string $context): string
     {
         $sentence = "This project needs Node {$required}, but the build ran Node {$got}.";
-        if (preg_match('/^(?:#\d+ )?(\S*(?:Dockerfile|Containerfile)\S*):\d+\s*$/m', $output, $file) === 1) {
-            $name = basename($file[1]);
-
-            return $sentence." The Node version comes from the base image in the repository's {$name}: "
+        $file = self::repositoryBuildFile($output, $context);
+        if ($file !== null) {
+            return $sentence." The Node version comes from the base image in the repository's {$file}: "
                 ."change its FROM line to a Node image that satisfies {$required}, then deploy again.";
         }
 
@@ -1140,10 +1144,29 @@ class DeployFailureExplainer
     }
 
     /**
+     * The repository's own Dockerfile or Containerfile a failed BuildKit step came from: BuildKit's `<file>:<line>` under the
+     * step, looked for in the explained region, then in the whole output it was selected from (a `#N ERROR:` region is the
+     * step's own lines and stops above it: fxt-yarn's `Dockerfile:4`). Null outside such a build,
+     * and for the engine's own generated {@see DockerfileBuilder::FILENAME}, whose base image the engine chose.
+     */
+    private static function repositoryBuildFile(string $output, string $context): ?string
+    {
+        foreach ([$output, $context] as $text) {
+            if (preg_match('/^(?:#\d+ )?(\S*(?:[Dd]ockerfile|[Cc]ontainerfile)\S*):\d+\s*$/m', $text, $file) === 1) {
+                $name = basename($file[1]);
+
+                return $name === DockerfileBuilder::FILENAME ? null : $name;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Disk, and owners an account cannot hold: its user namespace maps ids 0-65535 only, so restoring a higher one fails with
      * EINVAL, which Flutter blames on the network.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function resourceRules(): array
     {
@@ -1169,7 +1192,7 @@ class DeployFailureExplainer
      * A JVM or V8 refusing to allocate inside the heap the engine sized, not the kernel killing a cgroup. Above out-of-memory, as one
      * Maven log can carry both, and above build-step-failed, as Maven ends on an unrelated successful reactor summary.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function heapRules(): array
     {
@@ -1200,7 +1223,7 @@ class DeployFailureExplainer
      * The kernel's own forms only: npm prints `killed: false` on any failure, the cgroup writes `out of memory` bare. A lone `Killed`
      * is a host build, which prints no exit code and runs outside the account's cgroup (one inside it is held by InnerBuildGuard).
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function outOfMemoryRules(): array
     {
@@ -1275,7 +1298,7 @@ class DeployFailureExplainer
      * Below out-of-memory: a Java build's frontend step usually failed by running the JVM out of memory, and only Maven's goal
      * failure reaches these.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function javaPluginRules(): array
     {
@@ -1299,7 +1322,7 @@ class DeployFailureExplainer
      * that probes pkg-config for a system library is the image lacking the library, and the probe names it (and its floor); the
      * generic build-script rule takes what the specific ones leave: scripts also panic on missing assets or inputs.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function rustRules(): array
     {
@@ -1368,7 +1391,7 @@ class DeployFailureExplainer
      * uppercase first component, which the daemon reads as a registry host and fails to look up; and a registry lookup DNS
      * did not answer, above the entrypoint rule that would quote compose's "git" warning printed beside it.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function registryRules(): array
     {
@@ -1496,7 +1519,7 @@ class DeployFailureExplainer
      * it must win. runc's PATH search skips a non-executable file; exit 0 is a finished one-shot and 137 is out-of-memory's.
      * BuildKit's warning that git is missing from its own PATH says the same words on any build of a context without git.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function containerStartRules(): array
     {
@@ -1544,7 +1567,7 @@ class DeployFailureExplainer
      * with more than one layer cannot be mounted as a directory (see stage-mount-refused): the account's Docker mounts it with
      * `userxattr` over its own overlay-backed store, which the kernel refuses with `invalid argument`.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function buildDaemonRules(): array
     {
@@ -1580,7 +1603,7 @@ class DeployFailureExplainer
      * `curl -s` it guards failing silently. Last before the last resort, since the same guard heads build steps whose own failure
      * a specific rule above already names.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function buildArgGuardRules(): array
     {
@@ -1600,7 +1623,7 @@ class DeployFailureExplainer
      * Docker Hub's `pull access denied` is left to base-image-unavailable, as it says that for a missing repository too. That rule
      * skips the benign pull of a tag the same log builds ({@see tagBuiltLocally()}) and keeps one slug for telemetry's history.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function baseImageRules(): array
     {
@@ -1632,7 +1655,7 @@ class DeployFailureExplainer
      * to fetch the Node headers ahead of the toolchain rule whose `gyp ERR!` it also prints, and a JS package manager that
      * could not download a dependency at all — after the headers rule, which owns the same codes under `gyp ERR!`.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function packageDownloadRules(): array
     {
@@ -1725,7 +1748,7 @@ class DeployFailureExplainer
      * `redis-memory-server`'s make harness stops with `Cannot find python3 interpreter` and calls `cmake`, so a shell saying the
      * tool is not there is the same missing toolchain.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function nodeBuildRules(): array
     {
@@ -1832,7 +1855,7 @@ class DeployFailureExplainer
      * Embedded assets precede the marker rule, which a build missing its frontend never reaches; the marker counts only on a BuildKit
      * output line, as the echoed RUN holds the same words. A constrained dependency means cgo; the constrained package itself does not.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function goRules(): array
     {
@@ -1876,7 +1899,7 @@ class DeployFailureExplainer
      * The app rejecting its own settings, almost always a secret left for the operator, and a datastore an earlier deploy created,
      * which keeps its first password: the env var is read only at first start.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function configurationRules(): array
     {
@@ -1911,7 +1934,7 @@ class DeployFailureExplainer
      * form only, and ERESOLVE as a case-sensitive word (Vite's `--debug` dump prints `createResolver`). npm crashing on its own tree
      * comes before both, as it prints no reason the other two would read.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function projectSetupRules(): array
     {
@@ -2005,7 +2028,7 @@ class DeployFailureExplainer
      * npm's `syscall spawn git` reads as a dependency problem; the host compile picks its image from what the project declares
      * (NodeRuntime::needsGitBinary()), so when that misses, this is the only place to say what happened.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function gitBinaryRules(): array
     {
@@ -2026,7 +2049,7 @@ class DeployFailureExplainer
      * A build script that calls a program the image does not carry: the shell says which, and the deploy stops on exit code 127. Git has its
      * own rule above; this one names everything else (superserve's monorepo `build` runs turbo over a Python package and calls `uv`).
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function missingCommandRules(): array
     {
@@ -2062,7 +2085,7 @@ class DeployFailureExplainer
      * BuildKit often omits bun's own note and shows only the RUN and its exit code. The Poetry rule is telemetry (the engine installs
      * those with `poetry install --no-root`); the shell's own error line is preferred to BuildKit's generic exit code.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function installRules(): array
     {
@@ -2181,7 +2204,7 @@ class DeployFailureExplainer
      * A remote that listed its refs is readable, since a private or missing repository is refused before that line, so a stop after
      * it is the git host dropping requests.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function repositoryRules(): array
     {
@@ -2212,7 +2235,7 @@ class DeployFailureExplainer
      * address that does not parse, no database address at all, an image that carries the lockfile but not the gems). Last, because a release also starts
      * its dependencies and fails for the same reasons a build does: those rules name those better.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function releaseRules(): array
     {
@@ -2346,7 +2369,7 @@ class DeployFailureExplainer
      * where a relative source is resolved from that stage's root and the checkout's own copy of the file does not help.
      * build-step-failed is the last resort, still better than the dump.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function lastResortRules(): array
     {
