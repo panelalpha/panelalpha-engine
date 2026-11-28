@@ -85,7 +85,8 @@ if [ ! -f "${CONF}" ]; then
         | php /app/admin/install/index.php "${CONF}"
 
     # Step 2 - schema, super-admin, default blog, first post. Prompt order:
-    # first name, last name, mail, login, password, password confirm, blog URL.
+    # first name, last name, mail, login, password, password confirm, blog URL,
+    # URL scan method (query_string: index.php?post/..., no rewrite needed).
     printf '%s\n' \
         "" \
         "Administrator" \
@@ -94,6 +95,7 @@ if [ ! -f "${CONF}" ]; then
         "${ADMPW}" \
         "${ADMPW}" \
         "${BASEURL}" \
+        "query_string" \
         | php /app/admin/install/index.php "${CONF}"
 
     echo "panelalpha/dotclear: installed with driver ${DRIVER}" >&2
