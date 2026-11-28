@@ -112,6 +112,13 @@ DOCKER_NETWORK_MTU=''
 IN_CONTAINER=0
 # Populated by the TUI wrapper (panelalpha-installer.sh). Empty = no progress UI.
 RUN_DIR=''
+# 1 when the wrapper keeps stdout in RUN_DIR and shows the operator only its ready screen (--background).
+INSTALLER_BACKGROUND=0
+# A secret reaches the operator here, never the run directory: the ready screen lives
+# in tmpfs for SCREEN_KEEP_SECONDS after the run ends, a foreground run writes to the terminal.
+SCREEN_DIR='/run/panelalpha/installer'
+SCREEN_KEEP_SECONDS=60
+OPERATOR_TTY='/dev/tty'
 CONFIGURE_MODE=0
 # install | update — set from --software-op or detected from an existing tree.
 ENGINE_OP=''
@@ -478,7 +485,11 @@ while true; do
         shift
         shift
         ;;
-    --software=* | --entry=* | --self-update-url=* | --get-base=* | --background | --no-tui | --no-self-update | --no-script-update | --attach | --ask-email)
+    --background)
+        INSTALLER_BACKGROUND=1
+        shift
+        ;;
+    --software=* | --entry=* | --self-update-url=* | --get-base=* | --no-tui | --no-self-update | --no-script-update | --attach | --ask-email)
         shift
         ;;
     --reinstall)
@@ -2694,6 +2705,64 @@ panel_awaits_setup() {
     [ "${DEPLOY_FULL_PRIVILEGES:-0}" = 1 ] && [ "${DEPLOY_UPDATED:-0}" != 1 ] && [ "${DEPLOY_FAILED:-0}" != 1 ]
 }
 
+# Where a secret is shown: stdout when no wrapper keeps it, the wrapper's ready screen
+# under --background, the terminal of a foreground run, and nowhere without one.
+secret_screen() {
+    if [ -z "${RUN_DIR:-}" ] || [ ! -d "$RUN_DIR" ]; then
+        echo stdout
+    elif [ "${INSTALLER_BACKGROUND:-0}" = 1 ]; then
+        echo outro
+    elif { : >>"$OPERATOR_TTY"; } 2>/dev/null; then
+        echo tty
+    else
+        echo none
+    fi
+}
+
+# A line holding a secret; the wrapper's log gets the note instead.
+say_secret() { # say_secret <line> <note>
+    case "${SECRET_SCREEN:-stdout}" in
+    stdout) echo_info "$1" ;;
+    tty)
+        SCREEN_LINES+=("$1")
+        echo_info "$2"
+        ;;
+    *) echo_info "$2" ;;
+    esac
+}
+
+show_screen_lines() {
+    [ "${SECRET_SCREEN:-stdout}" = tty ] || return 0
+    printf '%s\n' ${SCREEN_LINES[@]+"${SCREEN_LINES[@]}"} >>"$OPERATOR_TTY" 2>/dev/null || true
+    SCREEN_LINES=()
+}
+
+# The wrapper paints its ready screen once it records the exit code, and never reads it again.
+# Fd 200 is the wrapper's lock: held on, it would refuse the next install.
+forget_screen_once_shown() { # <screen file>
+    setsid sh -c 'i=0; while [ ! -e "$1/exit_code" ] && [ "$i" -lt 600 ]; do sleep 1; i=$((i + 1)); done; sleep "$3"; rm -f "$2"' \
+        forget-screen "$RUN_DIR" "$1" "$SCREEN_KEEP_SECONDS" </dev/null >/dev/null 2>&1 200>&- &
+}
+
+# Earlier runs kept the Claude Code token and the site password in their logs.
+forget_secrets_of_earlier_runs() {
+    local run f
+    rm -f "$SCREEN_DIR"/outro.* 2>/dev/null || true
+    for run in "$LOG_DIR"/engine-installs/*/ "$LOG_DIR"/engine-updates/*/; do
+        run=${run%/}
+        [ -d "$run" ] && [ ! -L "$run" ] || continue
+        if [ -n "${RUN_DIR:-}" ] && [ "$run" -ef "$RUN_DIR" ]; then
+            continue
+        fi
+        rm -f "$run/outro" "$run/outro.tmp" 2>/dev/null || true
+        for f in stdout stdout.clean stderr stderr.clean; do
+            [ -f "$run/$f" ] && [ ! -L "$run/$f" ] || continue
+            sed -i -E 's/[0-9]+\|[A-Za-z0-9]{40,}/<removed>/g; s/(Password: )[^[:cntrl:]]+/\1<removed>/g' "$run/$f" 2>/dev/null || true
+        done
+    done
+    return 0
+}
+
 # Where the repository ended up — stdout for logs, and the same lines in the
 # TUI's ready screen. The outro writers live inside finish_installation, so
 # this is called from there and nowhere else.
@@ -2730,7 +2799,8 @@ report_deployed_project() {
     echo_info "${DEPLOY_REPO_LABEL} available at: ${DEPLOY_PROJECT_URL}"
     echo_info "Project: ${DEPLOY_PROJECT_NAME}    logs: pae project:deploy:log ${DEPLOY_PROJECT_NAME}"
     if [ "$DEPLOY_PASSWORD_SET" = 1 ] && [ -n "$DEPLOY_SITE_PASSWORD" ]; then
-        echo_info "Password: ${DEPLOY_SITE_PASSWORD}"
+        say_secret "Password: ${DEPLOY_SITE_PASSWORD}" \
+            "Password: shown once on screen, not kept in this log (a new one: pae project:set-password --project ${DEPLOY_PROJECT_NAME})"
     fi
     if [ -n "${PANEL_HUB_CODE:-}" ]; then
         echo_info "The panel connects to PanelAlpha Hub on its first start; watch the Hub page you copied the command from."
@@ -3013,7 +3083,8 @@ _persist_repo_deploy_choice() {
 finish_installation() {
     # Stdout: verbose for --no-tui / logs / legacy sed fallback.
     # $RUN_DIR/outro: mockup-shaped ANSI body for the TUI ready screen only
-    # (wrapper already draws logo, success line, and 100% bar).
+    # (wrapper already draws logo, success line, and 100% bar). It links to a
+    # tmpfs file under SCREEN_DIR, removed once shown: it holds the secrets.
     # repo_deploy_failed: wrapper drops "and deployed" from the success banner
     # when the engine is up but project:create failed (exit stays 0 on install).
     if [ -n "${RUN_DIR:-}" ] && [ -d "$RUN_DIR" ]; then
@@ -3022,10 +3093,11 @@ finish_installation() {
             printf '%s\n' "$HUB_FAILED" >"$RUN_DIR/hub_failed"
         fi
     fi
+    SECRET_SCREEN=$(secret_screen)
+    SCREEN_LINES=()
     local outro_tmp=""
-    if [ -n "$RUN_DIR" ] && [ -d "$RUN_DIR" ]; then
-        outro_tmp="$RUN_DIR/outro.tmp"
-        : >"$outro_tmp"
+    if [ -n "$RUN_DIR" ] && [ -d "$RUN_DIR" ] && mkdir -p -m 0700 "$SCREEN_DIR" 2>/dev/null; then
+        outro_tmp=$(mktemp "$SCREEN_DIR/outro.XXXXXX" 2>/dev/null) || outro_tmp=""
     fi
 
     outro_c() { # outro_c <256-color> <text>  — no newline
@@ -3042,8 +3114,10 @@ finish_installation() {
     }
     finish_commit() {
         if [ -n "$outro_tmp" ] && [ -f "$outro_tmp" ]; then
-            mv -f "$outro_tmp" "$RUN_DIR/outro"
+            ln -sfn "$outro_tmp" "$RUN_DIR/outro"
+            forget_screen_once_shown "$outro_tmp"
         fi
+        show_screen_lines
     }
 
     echo_info ""
@@ -3099,6 +3173,15 @@ finish_installation() {
         return
     fi
 
+    # A token minted here would be seen by nobody.
+    if [ "$SECRET_SCREEN" = none ]; then
+        echo_info "For the Claude Code command, run this on the server: pae mcp:connect:claude"
+        echo_info ""
+        outro_nl
+        finish_commit
+        return
+    fi
+
     # One MCP token for Claude Code, minted now so the last lines are commands to paste.
     # Keep each command on its own line: `&&` fails in Windows PowerShell 5.1, and
     # joining with a space would turn two commands into one broken argv.
@@ -3123,7 +3206,14 @@ finish_installation() {
         echo_info "Self-signed certificate: copy crt/server.cert to your computer and start Claude Code"
         echo_info "with NODE_EXTRA_CA_CERTS=/path/to/server.cert, or it will not connect."
     fi
-    printf '%s\n' "$connect"
+    if [ "$SECRET_SCREEN" = stdout ]; then
+        printf '%s\n' "$connect"
+    else
+        if [ "$SECRET_SCREEN" = tty ]; then
+            SCREEN_LINES+=('Claude Code command (contains a token, keep it private):' "$connect")
+        fi
+        echo_info "  shown once on screen, not kept in this log (a new token: pae mcp:connect:claude)"
+    fi
     echo_info ""
 
     # Mockup Screen 3 body (INSTALLER-SPEC / installer-ui.sh).
@@ -3178,6 +3268,7 @@ fi
 
 define_variables
 resolve_app_uid
+forget_secrets_of_earlier_runs
 
 case "$ENGINE_OP" in
 install | update) ;;

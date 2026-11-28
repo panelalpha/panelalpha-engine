@@ -76,7 +76,7 @@ Or connect an assistant and ask in chat: [Put your project online](../README.md#
 
 ## 2. Connect your AI assistant
 
-Connecting happens on **your own computer**, not on your VPS. After install you get a screen like this, with a ready-made command for Claude Code. Copy that command and run it on your computer.
+Connecting happens on **your own computer**, not on your VPS. After install you get a screen like this, with a ready-made command for Claude Code. Copy that command and run it on your computer. It holds a token and is shown only this once. The install log in `/opt/panelalpha/log/engine-installs/` keeps neither the command nor the site password, and the next install or update blanks them out of older logs.
 
 <img src="../assets/installer-success.jpg" alt="Installer finished: copy the Claude Code command it printed" style="max-width: 100%; height: auto; margin-top: 1.5em; margin-bottom: 1.5em;">
 
@@ -273,7 +273,7 @@ Something else on the VPS is already handling web-address lookups. This is a sig
 Do not run it again on top. [Remove the engine](uninstall.md), restart the VPS, then install again.
 
 **The installer did not print a Claude Code command.**
-The token step did not finish. Create one yourself:
+The token step did not finish, or the installer ran with `--no-tui` and no terminal to show it on. Create one yourself:
 
 ```bash
 pae connect claude

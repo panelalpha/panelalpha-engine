@@ -580,11 +580,15 @@ docker() {
     [[ "$*" == *mcp:connect:claude* ]] && echo 'claude mcp add engine --token T'
     return 0
 }
+SCREEN_DIR="${WORK_DIR}/screens"
+SCREEN_KEEP_SECONDS=3
+OPERATOR_TTY="${WORK_DIR}/no-such-dir/tty"
 finish_run() { # finish_run <full privileges 0|1>: the outro the TUI shows
     local run_dir="${WORK_DIR}/run-$1"
     mkdir -p "$run_dir"
+    touch "$run_dir/exit_code"
     : >"$DOCKER_LOG"
-    RUN_DIR="$run_dir" DEPLOY_FULL_PRIVILEGES="$1" DEPLOY_ONLY=0 HUB_ONLY=0 HUB_CODE='' \
+    RUN_DIR="$run_dir" INSTALLER_BACKGROUND=1 DEPLOY_FULL_PRIVILEGES="$1" DEPLOY_ONLY=0 HUB_ONLY=0 HUB_CODE='' \
         ENGINE_OP=install ENGINE_CERT_IP='' ENGINE_CERT_DOMAIN=example.com \
         API_URL=https://example.com:2011/api MCP_URL=https://example.com:2011/mcp \
         finish_installation >/dev/null
@@ -596,6 +600,97 @@ expect 'panel install ends without the command to paste' '0' "$(printf '%s\n' "$
 outro=$(finish_run 0)
 expect 'engine install mints a Claude Code token' '1' "$(grep -c 'mcp:connect:claude' "$DOCKER_LOG")"
 expect 'engine install ends with the command to paste' '1' "$(printf '%s\n' "$outro" | grep -c 'Run this in your Claude Code')"
+
+# The Claude Code token and the site password: shown once on the operator's screen,
+# never kept in a file under the downloader's run directory.
+TOKEN='7|testsecretvaluetestsecretvaluetestsecret'
+SITE_PASSWORD='testsecretpassword'
+docker() {
+    echo "$*" >>"$DOCKER_LOG"
+    [[ "$*" == *mcp:connect:claude* ]] &&
+        printf '%s\n' 'claude plugin marketplace add panelalpha/agent-skills' \
+            "claude plugin install engine@panelalpha --config \"api_token=${TOKEN}\""
+    return 0
+}
+eval "$(sed -n '/^report_deployed_project() {/,/^}$/p' "${SCRIPT_DIR}/installer.sh")"
+holds_secret() { # holds_secret <text>
+    case "$1" in *"$TOKEN"* | *"$SITE_PASSWORD"*) echo yes ;; *) echo no ;; esac
+}
+logged_secret() { # logged_secret <run dir>: what a copy of the directory would carry
+    grep -rlF -e "$TOKEN" -e "$SITE_PASSWORD" "$1" >/dev/null && echo yes || echo no
+}
+secret_run() { # secret_run <name> <background 0|1> [RUN_DIR]: the run's stdout lands in its directory, as the downloader keeps it
+    local run_dir="${WORK_DIR}/secret-$1"
+    mkdir -p "$run_dir"
+    touch "$run_dir/exit_code"
+    : >"$DOCKER_LOG"
+    RUN_DIR="${3-$run_dir}" INSTALLER_BACKGROUND="$2" DEPLOY_FULL_PRIVILEGES=0 DEPLOY_ONLY=0 HUB_ONLY=0 HUB_CODE='' \
+        DEPLOY_REPO=https://github.com/acme/app DEPLOY_REPO_LABEL=acme/app DEPLOY_FAILED=0 DEPLOY_UPDATED=0 \
+        DEPLOY_PROJECT_NAME=app1 DEPLOY_PROJECT_URL=https://app1.example.com PANEL_HUB_CODE='' \
+        DEPLOY_PASSWORD_SET=1 DEPLOY_SITE_PASSWORD="$SITE_PASSWORD" \
+        ENGINE_OP=install ENGINE_CERT_IP='' ENGINE_CERT_DOMAIN=example.com \
+        API_URL=https://example.com:2011/api MCP_URL=https://example.com:2011/mcp \
+        finish_installation >"$run_dir/stdout"
+}
+
+secret_run tui 1
+expect 'TUI run: stdout keeps no secret' 'no' "$(holds_secret "$(cat "${WORK_DIR}/secret-tui/stdout")")"
+expect 'TUI run: no file in the run directory keeps a secret' 'no' "$(logged_secret "${WORK_DIR}/secret-tui")"
+outro=$(cat "${WORK_DIR}/secret-tui/outro")
+expect 'TUI run: the ready screen shows the token' '1' "$(printf '%s\n' "$outro" | grep -cF "$TOKEN")"
+expect 'TUI run: the ready screen shows the password' '1' "$(printf '%s\n' "$outro" | grep -cF "$SITE_PASSWORD")"
+screen=$(readlink "${WORK_DIR}/secret-tui/outro" || true)
+for _ in $(seq 1 50); do
+    [ -n "$screen" ] && [ -e "$screen" ] || break
+    sleep 0.2
+done
+expect 'TUI run: the ready screen is gone once shown' 'no' "$([ -n "$screen" ] && [ ! -e "$screen" ] && echo no || echo yes)"
+LOCK="${WORK_DIR}/installer.lock"
+(
+    exec 200>"$LOCK"
+    flock -n 200
+    secret_run locked 1
+)
+expect 'TUI run: the next install is not refused while the screen waits' 'free' "$(flock -n "$LOCK" true && echo free || echo held)"
+
+OPERATOR_TTY="${WORK_DIR}/tty"
+: >"$OPERATOR_TTY"
+secret_run terminal 0
+expect 'terminal run: stdout keeps no secret' 'no' "$(holds_secret "$(cat "${WORK_DIR}/secret-terminal/stdout")")"
+expect 'terminal run: no file in the run directory keeps a secret' 'no' "$(logged_secret "${WORK_DIR}/secret-terminal")"
+expect 'terminal run: the terminal shows the token' '1' "$(grep -cF "$TOKEN" "$OPERATOR_TTY")"
+expect 'terminal run: the terminal shows the password' '1' "$(grep -cF "$SITE_PASSWORD" "$OPERATOR_TTY")"
+
+OPERATOR_TTY="${WORK_DIR}/no-such-dir/tty"
+secret_run unattended 0
+expect 'unattended run: no token is minted for nobody to see' '0' "$(grep -c 'mcp:connect:claude' "$DOCKER_LOG")"
+expect 'unattended run: no file in the run directory keeps a secret' 'no' "$(logged_secret "${WORK_DIR}/secret-unattended")"
+expect 'unattended run: stdout says how to get the command' '1' "$(grep -c 'pae mcp:connect:claude' "${WORK_DIR}/secret-unattended/stdout")"
+
+secret_run direct 0 ''
+expect 'a run without the downloader prints the command on stdout' '1' "$(grep -cF "$TOKEN" "${WORK_DIR}/secret-direct/stdout")"
+
+# An earlier run's directory: its token and password are blanked on the next run, the
+# rest of its log stays, and the run in progress is left alone.
+LOG_DIR="${WORK_DIR}/log"
+mkdir -p "$LOG_DIR/engine-installs/100" "$LOG_DIR/engine-updates/200" "$LOG_DIR/engine-installs/300" "$SCREEN_DIR"
+old_log=$(printf '%s\n' '>>> PanelAlpha engine has been successfully installed!' \
+    "$(printf '>>> \e[32mPassword: %s\e[39m' "$SITE_PASSWORD")" \
+    "claude plugin install engine@panelalpha --config \"api_token=${TOKEN}\"")
+for f in stdout stdout.clean stderr; do printf '%s\n' "$old_log" >"$LOG_DIR/engine-installs/100/$f"; done
+printf '%s\n' "$old_log" >"$LOG_DIR/engine-installs/100/outro"
+printf '%s\n' "$old_log" >"$LOG_DIR/engine-updates/200/stdout"
+printf '%s\n' "$old_log" >"$LOG_DIR/engine-installs/300/stdout"
+ln -sfn "$LOG_DIR/engine-installs/300" "$LOG_DIR/engine-installs/latest"
+printf '%s\n' "$old_log" >"$SCREEN_DIR/outro.left-behind"
+RUN_DIR="$LOG_DIR/engine-installs/300" forget_secrets_of_earlier_runs
+expect 'earlier install run keeps no secret' 'no' "$(logged_secret "$LOG_DIR/engine-installs/100")"
+expect 'earlier update run keeps no secret' 'no' "$(logged_secret "$LOG_DIR/engine-updates/200")"
+expect 'earlier run keeps the rest of its log' '1' "$(grep -c 'successfully installed' "$LOG_DIR/engine-installs/100/stdout")"
+expect 'earlier run says what was removed' '1' "$(grep -c 'Password: <removed>' "$LOG_DIR/engine-installs/100/stdout.clean")"
+expect 'earlier run loses its ready screen' 'no' "$([ -e "$LOG_DIR/engine-installs/100/outro" ] && echo yes || echo no)"
+expect 'the run in progress is left alone' '1' "$(grep -cF "$TOKEN" "$LOG_DIR/engine-installs/300/stdout")"
+expect 'a ready screen left behind is removed' 'no' "$([ -e "$SCREEN_DIR/outro.left-behind" ] && echo yes || echo no)"
 
 help_err=$(bash "${SCRIPT_DIR}/installer.sh" --help 2>&1 >/dev/null)
 expect '--help exits 0' '0' "$?"
