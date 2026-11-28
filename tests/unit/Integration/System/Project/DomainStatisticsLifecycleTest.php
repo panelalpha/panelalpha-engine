@@ -28,7 +28,8 @@ class DomainStatisticsLifecycleTest extends TestCase
     {
         $fake = new FakeStatistics();
         $this->app->instance(Statistics::class, $fake);
-        [$project, $domainModel, $tmpRoot] = $this->dindFixture();
+        [$project, $domainModel, $tmpRoot, $driver] = $this->dindFixture();
+        $driver->expects($this->once())->method('addDomain')->with($domainModel);
 
         try {
             $project->domain($domainModel)->create();

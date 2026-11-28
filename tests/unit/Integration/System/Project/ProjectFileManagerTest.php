@@ -94,7 +94,7 @@ class ProjectFileManagerTest extends TestCase
         $model = $this->getMockBuilder(ModelsUser::class)
             ->onlyMethods(['getHomeDir'])
             ->getMock();
-        $model->method('getHomeDir')->willReturn($this->homeDir);
+        $model->expects($this->atLeastOnce())->method('getHomeDir')->willReturn($this->homeDir);
         $model->username = 'alice';
 
         $system = $this->systemWithDirectFilesystem();

@@ -136,7 +136,7 @@ class DindInnerRuntimeTest extends TestCase
             ->getMock();
         $user->forceFill(['username' => 'alice']);
         $user->setDetails(['template' => 'dind']);
-        $user->method('getMainDomain')->willReturn($domain);
+        $user->expects($this->atLeastOnce())->method('getMainDomain')->willReturn($domain);
 
         $project = $this->dind($user);
 

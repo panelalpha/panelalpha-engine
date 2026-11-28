@@ -66,10 +66,9 @@ class ProjectDomainTest extends TestCase
         $user->method('hasGitProject')->willReturn(false);
         $user->method('getTemplate')->willReturn('dind');
 
-        $domainModel = $this->getMockBuilder(DomainModel::class)->onlyMethods(['sslEnabled', 'getDocumentRoot'])->getMock();
-        $domainModel->method('sslEnabled')->willReturn(false);
-        $domainModel->method('getDocumentRoot')->willReturn('/public_html');
+        $domainModel = new DomainModel;
         $domainModel->domain = 'app.example.test';
+        $domainModel->details = ['ssl_disabled' => true, 'document_root' => '/public_html'];
 
         $driver = $this->createMock(WebserverInterface::class);
         $driver->expects($this->once())->method('addDomain')->with($domainModel);
