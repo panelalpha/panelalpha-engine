@@ -1314,4 +1314,113 @@ NPMUSAGE;
         $this->assertStringContainsString("The project's Rust crate `kwnt v0.10.10 (/app)`", $match['message']);
         $this->assertStringContainsString('It said: CHANGELOG.md is in the kwant manual: Os { code: 2, kind: NotFound', $match['message']);
     }
+
+    /**
+     * chirpstack: cargo's `could not compile` was the first cause in the window, so the region and the
+     * telemetry signature were the summary and the `dwell_time_400ms` warnings cargo printed after it. The error is rustc's,
+     * forty lines up: the `#[derive(RustEmbed)]` folder `../ui/build`, a frontend build output the repository does not hold.
+     */
+    public function test_rustcs_error_leads_over_cargos_summary_and_the_warnings_after_it(): void
+    {
+        $region = FailureOutput::select((string) file_get_contents(self::fixture('chirpstack.stderr')));
+
+        $this->assertStringStartsWith("error: #[derive(RustEmbed)] folder '/app/chirpstack/../ui/build' does not exist.", $region);
+        $this->assertStringContainsString('#[folder = "../ui/build"]', $region);
+        $this->assertStringContainsString('error: could not compile `chirpstack` (bin "chirpstack") due to 2 previous errors', $region);
+        $this->assertStringNotContainsString('dwell_time_400ms', $region);
+        $match = DeployFailureExplainer::match($region);
+        $this->assertSame('rust-compile-failed', $match['rule'] ?? null);
+        $this->assertStringContainsString('`chirpstack`', $match['message'] ?? '');
+    }
+
+    /** omni: a coded rustc error three lines above the summary, then cargo's unused-dependency warnings. */
+    public function test_a_coded_rustc_error_leads_and_cargos_warning_blocks_are_dropped(): void
+    {
+        $region = FailureOutput::select((string) file_get_contents(self::fixture('omni.stderr')));
+
+        $this->assertStringStartsWith('error[E0063]: missing field `admin_access` in initializer of `SearchRequest`', $region);
+        $this->assertStringContainsString('--> benchmarks/src/search_client/mod.rs:84:5', $region);
+        $this->assertStringContainsString('error: could not compile `omni-benchmarks` (bin "benchmark") due to 1 previous error', $region);
+        $this->assertStringNotContainsString('unused dependency', $region);
+        $this->assertStringNotContainsString('build failed, waiting for other jobs', $region);
+        $this->assertSame('rust-compile-failed', DeployFailureExplainer::match($region)['rule'] ?? null);
+    }
+
+    /**
+     * artcraft-services: cargo 1.100 prints its manifest warnings after the summary, enough of them to fill
+     * the whole window, so nothing in it announced a cause and the signature was eighty lines of `unused dependency`.
+     */
+    public function test_a_crate_whose_summary_the_warnings_pushed_out_of_the_window_is_still_reported_by_its_error(): void
+    {
+        $lines = [
+            'Compiling mysql_queries v0.1.0 (/app/crates/lib/mysql_queries)',
+            'error: error communicating with database: Connection refused (os error 111)',
+            '  --> crates/lib/mysql_queries/src/queries/users/get_user.rs:42:15',
+            '   |',
+            '42 |     let row = sqlx::query_as!(',
+            '   |               ^^^^^^^^^^^^^^^',
+            '   = note: this error originates in the macro `$crate::sqlx_macros::expand_query` (in Nightly builds, run with -Z macro-backtrace for more info)',
+            'error: could not compile `mysql_queries` (lib) due to 503 previous errors',
+            'warning: build failed, waiting for other jobs to finish...',
+        ];
+        for ($i = 0; $i < 22; $i++) {
+            array_push(
+                $lines,
+                "warning: unused dependency `crate{$i}`",
+                "--> crates/workspace-build-acceleration/Cargo.toml:{$i}:1",
+                '|',
+                "{$i} | crate{$i} = \"1\"",
+                '| ^^^^^^^^^^^^',
+                '|',
+                "help: consider removing the dependency on `crate{$i}`",
+            );
+        }
+
+        $region = FailureOutput::select(implode("\n", $lines));
+
+        $this->assertStringStartsWith('error: error communicating with database: Connection refused (os error 111)', $region);
+        $this->assertStringContainsString('error: could not compile `mysql_queries` (lib)', $region);
+        $this->assertStringNotContainsString('unused dependency', $region);
+        $this->assertSame('rust-compile-failed', DeployFailureExplainer::match($region)['rule'] ?? null);
+    }
+
+    /** In an image build the step's own failure lines below the summary stay in the region, BuildKit's prefixes included. */
+    public function test_a_rustc_error_in_an_image_build_keeps_the_steps_failure_below_it(): void
+    {
+        $output = "#14 61.2    Compiling app v0.1.0 (/src)\n"
+            ."#14 63.0 error[E0425]: cannot find value `config` in this scope\n"
+            ."#14 63.0   --> src/main.rs:12:5\n"
+            ."#14 63.0    |\n"
+            ."#14 63.0 12 |     config.port\n"
+            ."#14 63.0    |     ^^^^^^ not found in this scope\n"
+            ."#14 63.1 warning: unused import: `std::env`\n"
+            ."#14 63.1  --> src/main.rs:1:5\n"
+            ."#14 63.2 error: could not compile `app` (bin \"app\") due to 1 previous error\n"
+            ."#14 ERROR: process \"/bin/sh -c cargo build --release\" did not complete successfully: exit code: 101\n"
+            ."------\n"
+            .'failed to solve: process "/bin/sh -c cargo build --release" did not complete successfully: exit code: 101';
+
+        $region = FailureOutput::select($output);
+
+        $this->assertStringStartsWith('#14 63.0 error[E0425]: cannot find value `config` in this scope', $region);
+        $this->assertStringContainsString('#14 ERROR: process', $region);
+        $this->assertStringNotContainsString('unused import', $region);
+        $this->assertSame('rust-compile-failed', DeployFailureExplainer::match($region)['rule'] ?? null);
+    }
+
+    /** A summary with no rustc error above it (a linker or a killed rustc says why below it) keeps the region it always had. */
+    public function test_a_summary_with_no_rustc_error_above_keeps_its_region(): void
+    {
+        $output = "Compiling app v0.1.0 (/app)\n"
+            ."error: could not compile `app` (bin \"app\")\n"
+            ."Caused by:\n"
+            ."process didn't exit successfully: `rustc --crate-name app src/main.rs` (signal: 9, SIGKILL: kill)";
+
+        $this->assertStringStartsWith('error: could not compile `app` (bin "app")', FailureOutput::select($output));
+    }
+
+    private static function fixture(string $name): string
+    {
+        return dirname(__DIR__, 3).'/fixtures/failure-output/'.$name;
+    }
 }

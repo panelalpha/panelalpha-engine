@@ -129,6 +129,24 @@ final class FailureOutput
     private const SUMMARY_CONTEXT = 24;
 
     /**
+     * Cargo's line for a crate rustc failed. It names the crate and nothing else: why is in what rustc printed above it, and
+     * cargo 1.100 follows it with `build failed, waiting for other jobs` and every other crate's warnings (chirpstack, omni).
+     */
+    private const CARGO_COMPILE_FAILED = '/^error: could not compile `[^`]+`/';
+
+    /** rustc's own error, with or without a code (`error[E0599]: …`, `error: proc macro panicked`); not cargo's summary or rustc's count. */
+    private const RUSTC_ERROR = '/^error(?:\[E\d{4}\])?: (?!could not compile `|aborting due to )/';
+
+    /** A rustc or cargo warning, which opens a block like an error does. */
+    private const RUSTC_WARNING = '/^warning(?:\[[\w-]+\])?: /';
+
+    /** A line under a rustc diagnostic's header: its location, source excerpt, gutter, notes and help. */
+    private const RUSTC_DETAIL = '/^\s*(?:-->|:::|\||\d+\s*\||=\s|help:|note:|\.\.\.\s*$)/';
+
+    /** How far above cargo's summary the crate's first rustc error can sit: a crate's errors run to dozens of lines each (docs.rs). */
+    private const RUSTC_LINES = 160;
+
+    /**
      * A task runner reporting that the script it ran exited, which repeats the exit code and names no cause of its own. Bun
      * prints `error: script "build" exited with code 127` after the script's own output, Turborepo `ERROR  run failed: command
      * exited (127)`. Both announce a cause to {@see isCause()} and then cut off the lines above them, which is where the cause is
@@ -224,7 +242,27 @@ final class FailureOutput
             }
         }
 
-        return self::causeRegion($lines, $window) ?? self::summaryRegion($window) ?? trim(implode("\n", $window));
+        return self::causeRegion($lines, $window)
+            ?? self::cargoRegionAboveWindow($lines)
+            ?? self::summaryRegion($window)
+            ?? trim(implode("\n", $window));
+    }
+
+    /**
+     * Cargo's warnings can fill the whole window after a crate failed (artcraft-services: 80 lines of `unused dependency`
+     * blocks), so no cause is left in it while cargo's summary sits above it: the region is that crate's, from rustc's error.
+     *
+     * @param  list<string>  $lines
+     */
+    private static function cargoRegionAboveWindow(array $lines): ?string
+    {
+        for ($k = count($lines) - 1; $k >= 0; $k--) {
+            if (preg_match(self::CARGO_COMPILE_FAILED, trim((string) preg_replace(self::STEP_PREFIX, '', $lines[$k]))) === 1) {
+                return self::rustcRegion($lines, $k);
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -278,6 +316,7 @@ final class FailureOutput
 
                 return self::stepCause($lines, $at)
                     ?? self::scriptBlock($lines, $at)
+                    ?? self::rustcRegion($lines, $at)
                     ?? trim(implode("\n", array_slice($lines, self::npmBlockStart($lines, $at), self::CONTEXT)));
             }
         }
@@ -475,6 +514,67 @@ final class FailureOutput
         }
 
         return trim(implode("\n", array_slice($lines, $start, $at - $start + 1)));
+    }
+
+    /**
+     * A Rust crate that did not compile: rustc's first error for the crate, with its location and notes, then cargo's summary and
+     * what followed it without the warning blocks. Leading with the summary reported `could not compile` and the warnings cargo
+     * prints after it (chirpstack's unused `dwell_time_400ms`, omni's unused dependencies) while the error was above the region.
+     * Null when $at is neither the summary nor a rustc error with a summary below it, or no rustc error sits above the summary.
+     *
+     * @param  list<string>  $lines
+     */
+    private static function rustcRegion(array $lines, int $at): ?string
+    {
+        $bare = static fn (int $i): string => trim((string) preg_replace(self::STEP_PREFIX, '', $lines[$i]));
+        if (preg_match(self::CARGO_COMPILE_FAILED, $bare($at)) !== 1 && preg_match(self::RUSTC_ERROR, $bare($at)) !== 1) {
+            return null;
+        }
+        $summary = null;
+        for ($k = $at; $k < count($lines) && $k - $at <= self::RUSTC_LINES; $k++) {
+            if (preg_match(self::CARGO_COMPILE_FAILED, $bare($k)) === 1) {
+                $summary = $k;
+                break;
+            }
+        }
+        if ($summary === null) {
+            return null;
+        }
+
+        $first = null;
+        for ($k = $summary - 1; $k >= 0 && $summary - $k <= self::RUSTC_LINES; $k--) {
+            if (preg_match(self::CARGO_COMPILE_FAILED, $bare($k)) === 1) {
+                break;
+            }
+            if (preg_match(self::RUSTC_ERROR, $bare($k)) === 1) {
+                $first = $k;
+            }
+        }
+        if ($first === null) {
+            return null;
+        }
+
+        $region = [$lines[$first]];
+        for ($k = $first + 1; $k < $summary && count($region) < self::CONTEXT - 1 && preg_match(self::RUSTC_DETAIL, $bare($k)) === 1; $k++) {
+            $region[] = $lines[$k];
+        }
+
+        $after = [];
+        $inWarning = false;
+        for ($k = $summary; $k < count($lines) && count($after) < self::CONTEXT; $k++) {
+            if (preg_match(self::RUSTC_WARNING, $bare($k)) === 1) {
+                $inWarning = true;
+
+                continue;
+            }
+            if ($inWarning && preg_match(self::RUSTC_DETAIL, $bare($k)) === 1) {
+                continue;
+            }
+            $inWarning = false;
+            $after[] = $lines[$k];
+        }
+
+        return trim(implode("\n", [...$region, ...$after]));
     }
 
     /**
