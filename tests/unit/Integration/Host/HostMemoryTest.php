@@ -184,6 +184,25 @@ class HostMemoryTest extends TestCase
         $this->assertSame(3297, $request->validated()['memory_limit']);
     }
 
+    /** MemTotal reading 100 MB lower once the default is taken does not refuse that default. */
+    public function test_a_created_project_without_a_limit_is_checked_against_the_reading_its_default_came_from(): void
+    {
+        HostMemoryProbe::fake(new HostMemory(24446));
+        $request = new class extends UserStoreRequest
+        {
+            protected function prepareForValidation(): void
+            {
+                parent::prepareForValidation();
+                HostMemoryProbe::fake(new HostMemory(24346));
+            }
+        };
+        $request = $request::create('/api/users', 'POST', ['username' => 'shop4a2f', 'email' => 'ops@example.com']);
+        $request->setContainer($this->app);
+        $request->validateResolved();
+
+        $this->assertSame(23934, $request->validated()['memory_limit']);
+    }
+
     /** Through the create request: the maximum passes, one MB more does not. */
     public function test_the_create_request_refuses_only_above_the_maximum(): void
     {

@@ -6,6 +6,7 @@ use App\Lib\Deploy\Source\GitRepoInput;
 use App\Lib\Deploy\Source\GitTokenInput;
 use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\DomainPlan;
+use App\Lib\Host\HostMemory;
 use App\Lib\Host\ProjectMemory;
 use App\Rules\AccountCpuLimit;
 use App\Rules\AccountMemoryLimit;
@@ -30,9 +31,10 @@ final class NewProjectRules
      * becomes the default, since every project has one; a schemeless `git_repo` (`github.com/owner/repo`) is accepted.
      *
      * @param  array<string, mixed>  $input
+     * @param  ?HostMemory  $memory  the reading {@see rules()} checks the default against
      * @return array{0: array<string, mixed>, 1: string}
      */
-    public static function normalised(array $input): array
+    public static function normalised(array $input, ?HostMemory $memory = null): array
     {
         [$changes, $nameField] = self::normalisedName($input);
 
@@ -41,7 +43,7 @@ final class NewProjectRules
         }
 
         if (($input['memory_limit'] ?? null) === null) {
-            $changes['memory_limit'] = ProjectMemory::defaultMb();
+            $changes['memory_limit'] = ProjectMemory::defaultMb($memory);
         }
 
         $gitRepo = $input['git_repo'] ?? null;
@@ -102,9 +104,10 @@ final class NewProjectRules
      * @param  mixed  $domain  the normalised `domain` field
      * @param  bool  $container  whether the create makes a container project ({@see createsContainer()})
      * @param  bool  $sshWithKey  the create carries a deploy key, so `git_repo` may be an SSH remote
+     * @param  ?HostMemory  $memory  the reading {@see normalised()} took the default from
      * @return array<string, mixed>
      */
-    public static function rules(string $nameField, mixed $domain, bool $container, bool $sshWithKey = false, mixed $tunnel = null): array
+    public static function rules(string $nameField, mixed $domain, bool $container, bool $sshWithKey = false, mixed $tunnel = null, ?HostMemory $memory = null): array
     {
         return [
             'username' => self::nameRules($nameField),
@@ -112,7 +115,7 @@ final class NewProjectRules
             'domain_redirect_url' => ['url', 'nullable', new RedirectUrl],
             'email' => 'email',
             'disk_space_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
-            'memory_limit' => ['integer', new AccountMemoryLimit(container: $container)],
+            'memory_limit' => ['integer', new AccountMemoryLimit($memory, $container)],
             'cpu_limit' => ['numeric', 'nullable', new UnlimitedOrAtLeastZero, new AccountCpuLimit],
             'device_read_bps' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'device_write_bps' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],

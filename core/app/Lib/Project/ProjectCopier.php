@@ -118,7 +118,7 @@ class ProjectCopier
         $system = new System;
         $newUsername = $this->copyName($source, $name, $system);
         $copyDomain = $this->copyDomain($source, $domain, $newUsername);
-        ProjectMemory::assertFits(ProjectMemory::forCopy($source->getMemoryLimit()), Projects::isDind($source));
+        ProjectMemory::assertCopyFits($source->getMemoryLimit(), Projects::isDind($source));
         Projects::assertDatabaseNamesFit($source, $newUsername.'_');
         $this->assertHostingFree($source, $newUsername, $system);
 

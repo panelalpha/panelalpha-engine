@@ -29,7 +29,7 @@ class ProjectCreateRequest extends UserStoreRequest
         $this->body = CreateBody::forCreate($this->all());
         $this->body->assertWellFormed();
         $flat = $this->body->flat();
-        [$changes] = NewProjectRules::normalised($flat);
+        [$changes] = NewProjectRules::normalised($flat, $this->hostMemory());
         $this->replace(array_replace($flat, $changes));
     }
 
@@ -37,7 +37,7 @@ class ProjectCreateRequest extends UserStoreRequest
     {
         return $this->body === null
             ? parent::rules()
-            : NewProjectRules::rules('name', $this->input('domain'), NewProjectRules::createsContainer($this->all()), $this->body->source()->deployKey() !== null, $this->input('tunnel'));
+            : NewProjectRules::rules('name', $this->input('domain'), NewProjectRules::createsContainer($this->all()), $this->body->source()->deployKey() !== null, $this->input('tunnel'), $this->hostMemory());
     }
 
     public function nameField(): string

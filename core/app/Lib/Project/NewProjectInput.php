@@ -2,6 +2,7 @@
 
 namespace App\Lib\Project;
 
+use App\Lib\Host\HostMemoryProbe;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
@@ -34,12 +35,13 @@ final class NewProjectInput
      */
     public static function fromArray(array $input): self
     {
-        [$changes, $nameField] = NewProjectRules::normalised($input);
+        $memory = HostMemoryProbe::current();
+        [$changes, $nameField] = NewProjectRules::normalised($input, $memory);
         $input = array_replace($input, $changes);
 
         $params = Validator::make(
             $input,
-            NewProjectRules::rules($nameField, $input['domain'] ?? null, NewProjectRules::createsContainer($input), tunnel: $input['tunnel'] ?? null),
+            NewProjectRules::rules($nameField, $input['domain'] ?? null, NewProjectRules::createsContainer($input), tunnel: $input['tunnel'] ?? null, memory: $memory),
             [],
             ['username' => $nameField],
         )->validate();

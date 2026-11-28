@@ -46,8 +46,16 @@ final class ProjectMemory
     public static function forCopy(?int $limitMb, ?HostMemory $memory = null): int
     {
         $memory ??= HostMemoryProbe::current();
+        $own = $limitMb !== null && $limitMb > 0 ? $limitMb : self::defaultMb($memory);
 
-        return min(self::resolve($limitMb), $memory->maxProjectMb());
+        return min($own, $memory->maxProjectMb());
+    }
+
+    /** @throws ProblemException when a copy of a project with $limitMb is below the floor of its kind */
+    public static function assertCopyFits(?int $limitMb, bool $container): void
+    {
+        $memory = HostMemoryProbe::current();
+        self::assertFits(self::forCopy($limitMb, $memory), $container, $memory);
     }
 
     /**
@@ -102,9 +110,9 @@ final class ProjectMemory
     }
 
     /** @throws ProblemException when a project of this kind may not have $limitMb */
-    public static function assertFits(int $limitMb, bool $container = false): void
+    public static function assertFits(int $limitMb, bool $container = false, ?HostMemory $memory = null): void
     {
-        $problem = self::problem($limitMb, container: $container);
+        $problem = self::problem($limitMb, $memory, $container);
         if ($problem !== null) {
             throw ProblemException::of([$problem]);
         }

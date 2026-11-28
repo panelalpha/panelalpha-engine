@@ -5,6 +5,8 @@ namespace App\Http\Requests;
 use App\Exceptions\ProblemException;
 use App\Http\Requests\Concerns\BuildsNewProjectInput;
 use App\Http\Requests\Concerns\ReportsProblems;
+use App\Lib\Host\HostMemory;
+use App\Lib\Host\HostMemoryProbe;
 use App\Lib\Project\NewProjectRules;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -16,6 +18,8 @@ class UserStoreRequest extends FormRequest
     /** What the caller called the project name: problems are reported under it. */
     private string $nameField = 'username';
 
+    private ?HostMemory $hostMemory = null;
+
     public function authorize(): bool
     {
         return true;
@@ -26,7 +30,7 @@ class UserStoreRequest extends FormRequest
         $this->refuseUnknownFields();
 
         // `name` is accepted for `username`; see NewProjectRules::normalised().
-        [$changes, $this->nameField] = NewProjectRules::normalised($this->all());
+        [$changes, $this->nameField] = NewProjectRules::normalised($this->all(), $this->hostMemory());
         if ($changes !== []) {
             $this->merge($changes);
         }
@@ -52,7 +56,13 @@ class UserStoreRequest extends FormRequest
 
     public function rules(): array
     {
-        return NewProjectRules::rules($this->nameField, $this->input('domain'), NewProjectRules::createsContainer($this->all()), tunnel: $this->input('tunnel'));
+        return NewProjectRules::rules($this->nameField, $this->input('domain'), NewProjectRules::createsContainer($this->all()), tunnel: $this->input('tunnel'), memory: $this->hostMemory());
+    }
+
+    /** One reading for the default memory limit and its check: MemTotal can move between two. */
+    protected function hostMemory(): HostMemory
+    {
+        return $this->hostMemory ??= HostMemoryProbe::current();
     }
 
     /** A container project: template dind or a git_repo; anything else is classic hosting. */
