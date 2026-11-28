@@ -89,7 +89,7 @@ class TenantNetworkTest extends TestCase
             $this->assertStringContainsString($var . '="$prefix.0.' . $host . '"', $script);
         }
         // Compose's default is the script's first candidate.
-        $this->assertStringContainsString('for b in $(seq 200 219)', $script);
+        $this->assertStringContainsString('for candidate in $(seq 200 219 | sed s/^/10./) ', $script);
         // The rules follow the network that exists, not a prefix edited later.
         $this->assertStringContainsString("docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}'", $script);
         $this->assertStringContainsString('prefix=$actual', $script);
