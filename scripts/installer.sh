@@ -3222,10 +3222,11 @@ finish_installation() {
     outro_c 215 "$connect"
     outro_nl
     outro_nl
-    outro_c 221 '! this command contains a token, keep it private. Use '
-    outro_c 15 'pae reconnect'
+    outro_c 221 '! this command contains a token, keep it private. A new one: '
+    outro_c 15 'pae connect claude'
     outro_nl
-    outro_say 221 '  to revoke and generate new'
+    outro_c 221 '  revoke the old one: '
+    outro_c 15 'pae mcp:token:revoke <id>'
     outro_nl
     outro_c 250 'Want to connect different AI agent? Type: '
     outro_c 15 'pae connect'
