@@ -29,6 +29,17 @@ done
 
 [ -n "$TARGET" ] || { echo "Usage: $0 [user@]host [--remote-dir DIR] [--dry-run] [-- bootstrap args]" >&2; exit 1; }
 
+# The upload carries no history, so without this list the bootstrap cannot tell a rule file an earlier
+# release shipped from an operator's edit, and replaces none. Listed as installer.sh lists it from its clone.
+shipped_modsecurity_list() { # <list to write>
+    local list
+    list=$(sed -n '/^list_shipped_modsecurity_rules() {/,/^}/p' "$ENGINE_DIR/scripts/installer.sh")
+    [ -n "$list" ] || return 0
+    echo_warning() { echo ">>> $1" >&2; }
+    eval "$list"
+    list_shipped_modsecurity_rules "$ENGINE_DIR" "$1"
+}
+
 # Host state the installer/bootstrap generates. rsync protects excluded paths
 # from --delete, so these survive every upload.
 #
@@ -105,9 +116,20 @@ else
     ssh "$TARGET" "rm -f $(printf '%q' "${REMOTE_DIR}/version")"
 fi
 
+SHIPPED_LIST=$(mktemp)
+trap 'rm -f "$SHIPPED_LIST"' EXIT
+shipped_modsecurity_list "$SHIPPED_LIST"
+CLEANUP=''
+if [ -s "$SHIPPED_LIST" ]; then
+    REMOTE_SHIPPED=$(ssh "$TARGET" mktemp)
+    ssh "$TARGET" "cat >$(printf '%q' "$REMOTE_SHIPPED")" <"$SHIPPED_LIST"
+    BOOTSTRAP_ARGS+=(--modsecurity-shipped "$REMOTE_SHIPPED")
+    CLEANUP="; status=\$?; rm -f $(printf '%q' "$REMOTE_SHIPPED"); exit \$status"
+fi
+
 echo ">>> Bootstrapping on ${TARGET}"
 # ssh joins its arguments into one string for the remote shell, so quote each
 # bootstrap argument: `--services "core mail"` must arrive as two words, not three.
 REMOTE_ARGS=''
 [ ${#BOOTSTRAP_ARGS[@]} -gt 0 ] && REMOTE_ARGS=$(printf ' %q' "${BOOTSTRAP_ARGS[@]}")
-ssh -t "$TARGET" "bash $(printf '%q' "${REMOTE_DIR}/scripts/bootstrap-from-source.sh")${REMOTE_ARGS}"
+ssh -t "$TARGET" "bash $(printf '%q' "${REMOTE_DIR}/scripts/bootstrap-from-source.sh")${REMOTE_ARGS}${CLEANUP}"

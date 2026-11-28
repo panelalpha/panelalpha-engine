@@ -14,6 +14,7 @@
 #                                         [--dind-runtime privileged] [--mtu 1400]
 #                                         [--domain panel.example.com]
 #                                         [--no-quota]
+#                                         [--modsecurity-shipped <list>]
 
 set -euo pipefail
 
@@ -58,6 +59,8 @@ PROFILES=''
 SET_PROFILES=0
 DIND_RUNTIME=''
 DOCKER_NETWORK_MTU=1500
+# The ModSecurity rule file versions earlier releases shipped, as installer.sh lists them from its clone's history.
+MODSECURITY_SHIPPED=''
 
 parse_args() {
     while [ $# -gt 0 ]; do
@@ -75,7 +78,8 @@ parse_args() {
         --core-only) PROFILES=''; SET_PROFILES=1; shift ;;
         --dind-runtime) DIND_RUNTIME="$2"; shift 2 ;;
         --mtu) DOCKER_NETWORK_MTU="$2"; shift 2 ;;
-        -h | --help) sed -n '2,15p' "$0"; exit 0 ;;
+        --modsecurity-shipped) MODSECURITY_SHIPPED="$2"; shift 2 ;;
+        -h | --help) sed -n '2,17p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
         esac
     done
@@ -284,7 +288,7 @@ seed_config_dirs() {
     copy_missing templates/config/logrotate config/logrotate
     cp templates/config/logrotate/{apache,apache-users,nginx,nginx-proxy,php}.conf config/logrotate/
     copy_missing templates/config/exim config/exim
-    bash scripts/seed-modsecurity.sh "$PWD"
+    bash scripts/seed-modsecurity.sh "$PWD" "${MODSECURITY_SHIPPED:-}"
 }
 
 generate_sftp_host_keys() {

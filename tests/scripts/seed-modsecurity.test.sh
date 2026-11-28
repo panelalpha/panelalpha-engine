@@ -99,6 +99,14 @@ echo older >>"$e/config/modsecurity/rulesets/owasp-crs/rules/php-errors.data"
 out=$(cd "$e" && seed_config_dirs 2>&1)
 check "a source tree has no history to tell a shipped copy by, so bootstrap replaces nothing and says so" "older|1" \
     "$(tail -n1 "$e/config/modsecurity/rulesets/owasp-crs/rules/php-errors.data")|$(grep -c 'none was replaced' <<<"$out")"
+printf '%s owasp-crs/rules/php-errors.data\n' \
+    "$(GIT_DIR=/nonexistent git hash-object --no-filters "$e/config/modsecurity/rulesets/owasp-crs/rules/php-errors.data")" >"$TMP/bootstrap-shipped"
+eval "$(sed -n '/^parse_args() {/,/^}/p' "$SCRIPT_DIR/bootstrap-from-source.sh")"
+parse_args --modsecurity-shipped "$TMP/bootstrap-shipped"
+out=$(cd "$e" && seed_config_dirs 2>&1)
+check "given the versions the engine shipped, bootstrap brings an earlier release's copy up to date" "same|1" \
+    "$(cmp -s "$e/templates/config/modsecurity/rulesets/owasp-crs/rules/php-errors.data" "$e/config/modsecurity/rulesets/owasp-crs/rules/php-errors.data" && echo same)|$(grep -c 'updated: ' <<<"$out")"
+MODSECURITY_SHIPPED=''
 
 # With the versions the engine shipped: a host copy that is one of them is brought
 # up to date, anything else stays and is listed.
@@ -173,6 +181,18 @@ git clone -q --depth 1 "file://$REPO" "$TMP/shallow" 2>/dev/null
 out=$(list_shipped_modsecurity_rules "$TMP/shallow" "$TMP/list")
 check "a shallow clone is reported and lists nothing" "warn:Could not read the engine's history; ModSecurity rule files an earlier release shipped are not brought up to date|no" \
     "$out|$(has "$TMP/list")"
+
+cp "$SCRIPT_DIR/installer.sh" "$REPO/scripts/"
+list_shipped_modsecurity_rules "$REPO" "$TMP/installer-list"
+out=$(
+    ENGINE_DIR="$REPO"
+    eval "$(sed -n '/^shipped_modsecurity_list() {/,/^}/p' "$SCRIPT_DIR/tools/deploy-from-source.sh")"
+    shipped_modsecurity_list "$TMP/upload-list" 2>&1
+)
+check "deploy-from-source lists the versions from its tree's history as the installer does" "|$(cat "$TMP/installer-list")" \
+    "$out|$(cat "$TMP/upload-list" 2>/dev/null)"
+check "and hands them to the bootstrap" "1" \
+    "$(grep -c '^    BOOTSTRAP_ARGS+=(--modsecurity-shipped "$REMOTE_SHIPPED")$' "$SCRIPT_DIR/tools/deploy-from-source.sh")"
 
 check "the installer seeds through the same script, with the versions it listed" "1|1" \
     "$(grep -c 'scripts/seed-modsecurity.sh /opt/panelalpha/shared-hosting "$INSTALL_DIR/modsecurity-shipped"$' "$SCRIPT_DIR/installer.sh")|$(grep -c '^    list_shipped_modsecurity_rules "$INSTALL_DIR/src" "$INSTALL_DIR/modsecurity-shipped"$' "$SCRIPT_DIR/installer.sh")"
