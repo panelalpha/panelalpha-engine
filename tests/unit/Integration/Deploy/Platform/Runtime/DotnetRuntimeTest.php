@@ -393,6 +393,61 @@ XML);
         $this->assertSame('global.json sdk.version', (new DotnetRuntime())->resolve($this->context())?->source);
     }
 
+    /**
+     * CalcpadCE pins 10.0.114 with rollForward disable, NodePilot 10.0.111 with latestPatch; sdk:10.0 ships only
+     * 10.0.404 and MCR has no image for the 1xx band, so the build died with exit 155 before restore.
+     */
+    public function test_a_pinned_sdk_the_image_lacks_falls_back_to_the_images_sdk(): void
+    {
+        $this->write('Web/Web.csproj', '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>');
+        $this->write('global.json', '{"sdk":{"version":"10.0.114","rollForward":"disable"}}');
+
+        $build = DotnetRuntime::buildCommand($this->dir);
+
+        $this->assertStringStartsWith(
+            "{ dotnet --version >/dev/null 2>&1 || { echo '{}' > global.json && echo \"global.json pins .NET SDK 10.0.114, "
+                . 'which this image does not have; building with SDK $(dotnet --version)" >&2; }; } && echo ',
+            $build
+        );
+        $this->assertStringContainsString(" && dotnet publish 'Web/Web.csproj'", $build);
+    }
+
+    /** Only the version and its roll-forward policy go: msbuild-sdks and the prerelease switch still apply. */
+    public function test_the_fallback_keeps_the_rest_of_global_json(): void
+    {
+        $this->write('Web/Web.csproj', '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>');
+        $this->write('global.json', '{"sdk":{"version":"10.0.111","rollForward":"latestPatch","allowPrerelease":false},'
+            . '"msbuild-sdks":{"Microsoft.Build.Traversal":"4.1.0"}}');
+
+        $this->assertStringContainsString(
+            "echo '{\"sdk\":{\"allowPrerelease\":false},\"msbuild-sdks\":{\"Microsoft.Build.Traversal\":\"4.1.0\"}}' > global.json",
+            DotnetRuntime::buildCommand($this->dir)
+        );
+    }
+
+    /** No sdk.version, or a global.json PHP cannot read: the build is the one it always was. */
+    #[DataProvider('globalJsonWithoutAPin')]
+    public function test_without_a_readable_sdk_pin_the_build_is_unchanged(string $globalJson): void
+    {
+        $this->write('Web/Web.csproj', '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>');
+        $plain = DotnetRuntime::buildCommand($this->dir);
+        $this->write('global.json', $globalJson);
+
+        $this->assertSame($plain, DotnetRuntime::buildCommand($this->dir));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function globalJsonWithoutAPin(): array
+    {
+        return [
+            'tools.dotnet only' => ['{"tools":{"dotnet":"11.0.100"},"sdk":{"paths":[".dotnet","$host$"]}}'],
+            'not JSON' => ['{"sdk": {"version": "10.0.114", // pinned' . "\n}}"],
+            'not a version' => ['{"sdk":{"version":"10.0.1\"; rm -rf /"}}'],
+        ];
+    }
+
     public function test_a_project_with_no_readable_target_still_resolves_to_the_default(): void
     {
         $this->write('App.sln', $this->solution('App\\App.csproj'));

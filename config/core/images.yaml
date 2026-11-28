@@ -470,8 +470,9 @@ runtimes:
     # The target framework a project declares, not an SDK release: a .csproj
     # says net8.0 and the SDK has to be able to target it. Newer SDKs build
     # older targets, so the list is walked oldest-first and the lowest that
-    # satisfies wins -- but a global.json pinning an SDK is meant literally and
-    # is honoured over the target.
+    # satisfies wins -- but a global.json pinning an SDK is honoured over the
+    # target. The tag carries only the newest feature band (10.0.4xx), so a pin
+    # to an older band builds with the image's SDK (DotnetRuntime::pinFallback).
     default: "8.0"
     image:
       # The SDK image, which both builds and runs. The runtime-only image is far
