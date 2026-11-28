@@ -545,7 +545,7 @@ final class SourceWordpressClient
             );
         }
 
-        if (($response['success'] ?? false) === true && ($response['transferred'] ?? false) === false) {
+        if ($response['success'] === true && ($response['transferred'] ?? false) === false) {
             return false;
         }
 

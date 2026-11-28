@@ -130,12 +130,11 @@ class ProxyRuleCreateCommand extends Command
     private function scope(): ?string
     {
         $scope = $this->option('scope');
-        if (! in_array($scope, ['system', 'user'])) {
+        if (! in_array($scope, ['system', 'user'], true)) {
             $this->error("Scope must be 'system' or 'user'.");
 
             return null;
         }
-        assert(is_string($scope));
 
         return $scope;
     }

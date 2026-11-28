@@ -107,7 +107,7 @@ final class StageSchedule
         foreach ($this->plan?->stages() ?? [] as $stage) {
             $stages[$stage] = array_map(
                 fn (PlatformCommand $c): array => $this->describe($c, $stage),
-                $this->plan?->commandsFor($stage) ?? []
+                $this->plan->commandsFor($stage)
             );
         }
 

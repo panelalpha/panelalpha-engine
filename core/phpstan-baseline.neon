@@ -1021,18 +1021,6 @@ parameters:
 			path: app/Lib/Deploy/Platform/Runtime/PythonRuntime.php
 
 		-
-			message: '#^Offset 2 on \*NEVER\* on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Lib/Deploy/Platform/Runtime/Ruby/Gemfile.php
-
-		-
-			message: '#^Strict comparison using \!\=\= between non\-falsy\-string and '''' will always evaluate to true\.$#'
-			identifier: notIdentical.alwaysTrue
-			count: 2
-			path: app/Lib/Deploy/Platform/Runtime/Ruby/Gemfile.php
-
-		-
 			message: '#^Using nullsafe property access "\?\-\>from" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1
