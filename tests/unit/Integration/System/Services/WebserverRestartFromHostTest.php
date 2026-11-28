@@ -18,13 +18,9 @@ use Tests\TestCase;
  */
 class WebserverRestartFromHostTest extends TestCase
 {
-    private const LATEST = '/opt/panelalpha/log/change-webserver/latest';
-
     protected function tearDown(): void
     {
         (new \ReflectionProperty(Webserver::class, 'currentWebserver'))->setValue(null, null);
-        @unlink(self::LATEST.'/pid');
-        @rmdir(self::LATEST);
         parent::tearDown();
     }
 
@@ -124,22 +120,22 @@ class WebserverRestartFromHostTest extends TestCase
 
     public function test_a_pid_file_that_holds_no_pid_is_not_running(): void
     {
-        if (! @mkdir(self::LATEST, 0777, true) && ! is_dir(self::LATEST)) {
-            $this->markTestSkipped('Cannot create the change-webserver log dir under /opt/panelalpha');
-        }
-        $host = $this->host('nginx', FakeProcess::ok(), latestExists: true);
-
         foreach (["not-a-pid\n", "0\n"] as $pid) {
-            file_put_contents(self::LATEST.'/pid', $pid);
+            $host = $this->host('nginx', FakeProcess::ok(), latestExists: true, pid: $pid);
+
             $this->assertFalse($host->webserver()->isChangeWebserverScriptRunning(), $pid);
+            $this->assertSame([], $host->actions());
         }
-        $this->assertSame([], $host->actions());
     }
 
-    /** A host whose sites-http runs $webserver (null: compose cannot tell) and whose host commands answer $answer. */
-    private function host(?string $webserver, Process|\Throwable $answer, bool $latestExists = false): System
+    /**
+     * A host whose sites-http runs $webserver (null: compose cannot tell) and whose host commands answer $answer;
+     * the change-webserver run's pid file holds $pid, null when there is none.
+     */
+    private function host(?string $webserver, Process|\Throwable $answer, bool $latestExists = false, ?string $pid = null): System
     {
-        return new class ($webserver, $answer, $latestExists) extends System {
+        return new class($webserver, $answer, $latestExists, $pid) extends System
+        {
             public function runProcessWithCallbacks(
                 string|array $cmd,
                 array $env = [],
@@ -154,7 +150,7 @@ class WebserverRestartFromHostTest extends TestCase
             /** @var list<list<string>> */
             public array $commands = [];
 
-            public function __construct(private ?string $webserver, private Process|\Throwable $answer, private bool $latestExists) {}
+            public function __construct(private ?string $webserver, private Process|\Throwable $answer, private bool $latestExists, private ?string $pid) {}
 
             public function engineDirPath(): string
             {
@@ -182,8 +178,9 @@ class WebserverRestartFromHostTest extends TestCase
 
             public function filesystem(): Filesystem
             {
-                return new class ($this, $this->latestExists) extends Filesystem {
-                    public function __construct(System $system, private bool $latestExists)
+                return new class($this, $this->latestExists, $this->pid) extends Filesystem
+                {
+                    public function __construct(System $system, private bool $latestExists, private ?string $pid)
                     {
                         parent::__construct($system);
                     }
@@ -191,6 +188,11 @@ class WebserverRestartFromHostTest extends TestCase
                     public function directoryExists(string $path): bool
                     {
                         return $this->latestExists;
+                    }
+
+                    public function cat(string $path): ?string
+                    {
+                        return str_ends_with($path, '/latest/pid') ? $this->pid : null;
                     }
                 };
             }

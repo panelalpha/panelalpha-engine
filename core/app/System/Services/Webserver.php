@@ -307,17 +307,12 @@ class Webserver implements WebserverInterface
     public function isChangeWebserverScriptRunning(): bool
     {
         $latestLink = '/opt/panelalpha/log/change-webserver/latest';
-        if (! $this->system->filesystem()->directoryExists($latestLink)) {
+        $fs = $this->system->filesystem();
+        if (! $fs->directoryExists($latestLink)) {
             return false;
         }
 
-        $pidFile = "$latestLink/pid";
-        if (! file_exists($pidFile)) {
-            return false;
-        }
-
-        $pid = trim(file_get_contents($pidFile));
-
+        $pid = trim((string) $fs->cat("$latestLink/pid"));
         if (! ctype_digit($pid) || (int) $pid < 1) {
             return false;
         }

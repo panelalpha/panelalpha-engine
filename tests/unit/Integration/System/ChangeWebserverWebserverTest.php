@@ -182,25 +182,21 @@ class ChangeWebserverWebserverTest extends TestCase
 
     public function test_is_change_webserver_script_running_uses_kill_zero_on_pid(): void
     {
-        $latestLink = '/opt/panelalpha/log/change-webserver/latest';
-        if (!@mkdir($latestLink, 0777, true) && !is_dir($latestLink)) {
-            $this->markTestSkipped('Cannot create change-webserver log dir under /opt/panelalpha');
-        }
-        file_put_contents("{$latestLink}/pid", "99\n");
+        mkdir($this->logRoot.'/latest', 0777, true);
+        file_put_contents($this->logRoot.'/latest/pid', "99\n");
 
-        try {
-            $logRoot = dirname($latestLink);
-            $system = $this->systemWithLogRoot($logRoot, killZeroExitCode: 0);
-            $this->assertTrue($system->webserver()->isChangeWebserverScriptRunning());
+        $system = $this->systemWithLogRoot($this->logRoot, killZeroExitCode: 0);
+        $this->assertTrue($system->webserver()->isChangeWebserverScriptRunning());
 
-            $system = $this->systemWithLogRoot($logRoot, killZeroExitCode: 1);
-            $this->assertFalse($system->webserver()->isChangeWebserverScriptRunning());
-        } finally {
-            @unlink("{$latestLink}/pid");
-            @rmdir($latestLink);
-            @rmdir(dirname($latestLink));
-            @rmdir(dirname(dirname($latestLink)));
-        }
+        $system = $this->systemWithLogRoot($this->logRoot, killZeroExitCode: 1);
+        $this->assertFalse($system->webserver()->isChangeWebserverScriptRunning());
+    }
+
+    public function test_is_change_webserver_script_running_false_without_a_pid(): void
+    {
+        mkdir($this->logRoot.'/latest', 0777, true);
+
+        $this->assertFalse($this->systemWithLogRoot($this->logRoot, killZeroExitCode: 0)->webserver()->isChangeWebserverScriptRunning());
     }
 
     private function systemWithLogRoot(string $logRoot, ?int $killZeroExitCode = null): System
@@ -284,7 +280,7 @@ class ChangeWebserverWebserverTest extends TestCase
 
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
             {
-                if ($this->killZeroExitCode !== null && is_array($cmd) && ($cmd[5] ?? '') === 'kill') {
+                if ($this->killZeroExitCode !== null && is_array($cmd) && LocalRoot::action($cmd) === 'host.processExists') {
                     $process = Process::fromShellCommandline('exit ' . $this->killZeroExitCode);
                     $process->run();
 
