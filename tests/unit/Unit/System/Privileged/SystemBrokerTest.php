@@ -91,6 +91,10 @@ final class SystemBrokerTest extends TestCase
         yield 'webserver.queueReload, nginx' => [fn () => Privileged::webserver()->queueReload(self::ENGINE_FILE, 'nginx-proxy', false), self::onHost('webserver.queueReload', '/opt/panelalpha/shared-hosting/docker-compose.yml', 'nginx')];
         yield 'webserver.queueReload, nginx rebinding' => [fn () => Privileged::webserver()->queueReload(self::ENGINE_FILE, 'nginx', true), self::onHost('webserver.queueReload', '/opt/panelalpha/shared-hosting/docker-compose.yml', 'nginx-rebind')];
         yield 'webserver.queueReload, apache' => [fn () => Privileged::webserver()->queueReload(self::ENGINE_FILE, 'apache', false), self::onHost('webserver.queueReload', '/opt/panelalpha/shared-hosting/docker-compose.yml', 'apache')];
+        yield 'acme.removeChallenges' => [fn () => Privileged::acmeChallenges()->removeChallenges('shop.example.com'), self::inCore('acme.removeChallenges', 'shop.example.com')];
+        yield 'acme.removeChallenges, two domains' => [fn () => Privileged::acmeChallenges()->removeChallenges('shop.example.com', 'xn--bcher-kva.example'), self::inCore('acme.removeChallenges', 'shop.example.com', 'xn--bcher-kva.example')];
+        yield 'acme.removeStaleChallenges' => [fn () => Privileged::acmeChallenges()->removeStaleChallenges(60, 'gone.example.com'), self::inCore('acme.removeStaleChallenges', '60', 'gone.example.com')];
+        yield 'acme.removeStaleChallenges, two domains' => [fn () => Privileged::acmeChallenges()->removeStaleChallenges(60, 'gone.example.com', 'old.example.org'), self::inCore('acme.removeStaleChallenges', '60', 'gone.example.com', 'old.example.org')];
     }
 
     /**
@@ -113,10 +117,11 @@ final class SystemBrokerTest extends TestCase
         $this->assertCount(iterator_count(self::requests()), SystemBrokerCases::all());
     }
 
-    public function test_a_host_area_runs_in_the_hosts_namespaces_and_the_backup_store_in_cores(): void
+    public function test_a_host_area_runs_in_the_hosts_namespaces_and_the_backup_store_and_challenges_in_cores(): void
     {
         foreach (SystemBrokerCases::all() as $case) {
-            $this->assertSame(! str_starts_with($case['name'], 'backup-store.'), $case['host'], $case['name']);
+            $inCore = str_starts_with($case['name'], 'backup-store.') || str_starts_with($case['name'], 'acme.');
+            $this->assertSame(! $inCore, $case['host'], $case['name']);
             $this->assertSame([self::CLIENT, ...($case['host'] ? ['--host'] : [])], array_slice($case['broker'], 0, $case['host'] ? 2 : 1), $case['name']);
             $this->assertNotContains('sudo', array_slice($case['broker'], 0, 3), $case['name']);
         }
@@ -156,6 +161,12 @@ final class SystemBrokerTest extends TestCase
     public static function refused(): iterable
     {
         yield 'username that is an option' => [fn () => Privileged::users()->uid('-a')];
+        yield 'challenge domain that is a path' => [fn () => Privileged::acmeChallenges()->removeChallenges('shop.example.com/../../crt')];
+        yield 'challenge domain that climbs out' => [fn () => Privileged::acmeChallenges()->removeChallenges('..')];
+        yield 'challenge domain that is a wildcard' => [fn () => Privileged::acmeChallenges()->removeChallenges('*.example.com')];
+        yield 'challenge domain that is an option' => [fn () => Privileged::acmeChallenges()->removeChallenges('shop.example.com', '-rf')];
+        yield 'stale challenges of no age' => [fn () => Privileged::acmeChallenges()->removeStaleChallenges(0, 'gone.example.com')];
+        yield 'stale challenge domain that is a find operator' => [fn () => Privileged::acmeChallenges()->removeStaleChallenges(60, '(')];
         yield 'home that climbs out' => [fn () => Privileged::users()->create('alice', '/home/../etc')];
         yield 'negative quota' => [fn () => Privileged::users()->setQuota('alice', -1, 0, '/')];
         yield 'quota on a relative mount point' => [fn () => Privileged::users()->setQuota('alice', 1, 1, 'home')];

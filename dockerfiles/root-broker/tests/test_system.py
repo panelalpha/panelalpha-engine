@@ -14,7 +14,7 @@ from rootbroker.refused import Refused
 PRIVILEGED = os.path.join(support.HERE, '..', '..', '..', 'core', 'app', 'System', 'Privileged')
 GATEWAYS = {
     'users': 'RootUsers.php', 'network': 'RootNetwork.php', 'firewall': 'RootFirewall.php', 'probes': 'RootProbes.php',
-    'backup-store': 'RootBackupStore.php', 'webserver': 'RootWebserver.php',
+    'backup-store': 'RootBackupStore.php', 'webserver': 'RootWebserver.php', 'acme': 'RootAcmeChallenges.php',
 }
 NOT_ACTIONS = set()
 HOST_ONLY = ('users', 'network', 'firewall', 'probes', 'webserver')

@@ -13,6 +13,7 @@ use App\System\Privileged\RootAccountCompose;
 use App\System\Privileged\RootAccountContainer;
 use App\System\Privileged\RootAccountDocker;
 use App\System\Privileged\RootAccountDockerLines;
+use App\System\Privileged\RootAcmeChallenges;
 use App\System\Privileged\RootBackupStore;
 use App\System\Privileged\RootBuildCache;
 use App\System\Privileged\RootCompose;
@@ -194,6 +195,12 @@ final class Privileged
     public static function webserver(): RootWebserver
     {
         return new RootWebserver;
+    }
+
+    /** Removes a domain's HTTP-01 challenge files. */
+    public static function acmeChallenges(): RootAcmeChallenges
+    {
+        return new RootAcmeChallenges;
     }
 
     /** Commands run as an account, or as root for it. */

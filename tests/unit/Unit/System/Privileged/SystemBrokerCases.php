@@ -37,6 +37,7 @@ final class SystemBrokerCases
         yield from self::probes();
         yield from self::backupStore();
         yield from self::webserver();
+        yield from self::acmeChallenges();
     }
 
     /** @return iterable<string, array{\Closure(): list<string>, bool}> */
@@ -149,5 +150,16 @@ final class SystemBrokerCases
         yield 'webserver.queueReload, nginx' => [fn () => $w()->queueReload(self::ENGINE_FILE, 'nginx-proxy', false), true];
         yield 'webserver.queueReload, nginx rebinding' => [fn () => $w()->queueReload(self::ENGINE_FILE, 'nginx', true), true];
         yield 'webserver.queueReload, apache' => [fn () => $w()->queueReload(self::ENGINE_FILE, 'apache', false), true];
+    }
+
+    /** @return iterable<string, array{\Closure(): list<string>, bool}> */
+    private static function acmeChallenges(): iterable
+    {
+        $a = static fn () => Privileged::acmeChallenges();
+
+        yield 'acme.removeChallenges' => [fn () => $a()->removeChallenges('shop.example.com'), false];
+        yield 'acme.removeChallenges, two domains' => [fn () => $a()->removeChallenges('shop.example.com', 'xn--bcher-kva.example'), false];
+        yield 'acme.removeStaleChallenges' => [fn () => $a()->removeStaleChallenges(60, 'gone.example.com'), false];
+        yield 'acme.removeStaleChallenges, two domains' => [fn () => $a()->removeStaleChallenges(60, 'gone.example.com', 'old.example.org'), false];
     }
 }

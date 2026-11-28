@@ -52,6 +52,7 @@ AREAS = {
     'probes': ('RootProbes', "Read-only facts of the host."),
     'backup-store': ('RootBackupStore', "The backup store's files."),
     'webserver': ('RootWebserver', "The web server's reload, run once the request is answered."),
+    'acme': ('RootAcmeChallenges', "The HTTP-01 challenge files of a domain, named by the domain alone."),
 }
 RENAMED = {
     'compose.engineUpWithoutDependencies': 'RootEngineCompose::upWithoutDependencies',

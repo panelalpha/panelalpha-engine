@@ -50,7 +50,7 @@ class Scratch:
             f.write(f"root:x:0:0:root:/root:/bin/bash\nalice:x:1004:1005::{self.roots['homes']}/alice:/usr/sbin/nologin\n")
         self.policy = Policy(self.roots, accounts_db=Accounts(passwd, self.roots['homes']), host_root='',
                              script_owners={os.getuid()})
-        os.makedirs(os.path.join(self.roots['engine']), exist_ok=True)
+        os.makedirs(os.path.join(self.roots['engine'], 'data', 'webserver', 'acme-challenges'), exist_ok=True)
 
     def close(self):
         shutil.rmtree(self.base, ignore_errors=True)

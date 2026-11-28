@@ -76,6 +76,7 @@ AREAS = {
     'probes': ('probes',),
     'backup-store': ('backupstore',),
     'webserver': ('webserver',),
+    'acme': ('acme',),
 }
 
 
