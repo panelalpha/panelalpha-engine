@@ -85,7 +85,8 @@ export const SUPPORTED_APPS: readonly SupportedApp[] = [
     'Servas',
     'https://github.com/beromir/Servas',
     'php',
-    /data-page="\{&quot;component&quot;:/
+    // Inertia 3 moved the page object from the attribute into a JSON script.
+    /data-page="\{&quot;component&quot;:|<script data-page="app" type="application\/json">\{"component":"[^"]+"[^<]*"appName":"Servas"/
   ),
   app(
     340,
