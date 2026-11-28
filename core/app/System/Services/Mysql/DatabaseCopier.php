@@ -272,10 +272,11 @@ class DatabaseCopier
 
     /**
      * The row goes when the database cannot be created: that database is not
-     * the push's to drop, but the target must not own it either.
+     * the copy's or the push's to drop, but the target must not own it either.
      */
-    private function createTargetDatabase(User $target, string $database): void
+    public function createTargetDatabase(User $target, string $database): void
     {
+        Mysql::assertDatabaseName($database);
         $row = MysqlDatabase::create(['user_id' => $target->id, 'database' => $database]);
         try {
             $this->mysql->databases()->createDatabase($database);
@@ -388,7 +389,8 @@ class DatabaseCopier
 
     /**
      * The row is written before the data: a dump that dies mid-stream must
-     * still leave a database the destination's teardown can drop.
+     * still leave a database the destination's teardown can drop. One the
+     * server already holds is never the copy's, so it gets no row.
      *
      * @return array<string, string> source database => destination database
      */
@@ -398,9 +400,7 @@ class DatabaseCopier
         foreach ($source->mysqlDatabases as $row) {
             $from = $row->database;
             $to = self::mapName($from, $fromPrefix, $toPrefix);
-            Mysql::assertDatabaseName($to);
-            MysqlDatabase::create(['user_id' => $dest->id, 'database' => $to]);
-            $this->mysql->databases()->createDatabase($to);
+            $this->createTargetDatabase($dest, $to);
             $databases[$from] = $to;
         }
 
@@ -430,13 +430,24 @@ class DatabaseCopier
             $to = self::mapName($from, $fromPrefix, $toPrefix);
             $password = AppCredentials::generatePassword();
 
-            MysqlUser::create(['user_id' => $dest->id, 'user' => $to]);
-            $this->mysql->users()->createUser($to, $password);
+            $this->createTargetUser($dest, $to, $password);
             $log("Copying MySQL user {$from} to {$to}");
 
             $users[$from] = $to;
             $passwords[$to] = $password;
             $this->copyGrants($from, $to, $databases, $warnings);
+        }
+    }
+
+    /** As {@see createTargetDatabase()}: a user the server refused, one already there among them, is not the copy's to drop. */
+    private function createTargetUser(User $target, string $name, string $password): void
+    {
+        $row = MysqlUser::create(['user_id' => $target->id, 'user' => $name]);
+        try {
+            $this->mysql->users()->createUser($name, $password);
+        } catch (\Throwable $e) {
+            $row->delete();
+            throw $e;
         }
     }
 

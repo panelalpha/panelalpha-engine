@@ -911,10 +911,10 @@ class Projects
         string $dest,
         array &$created,
     ): array {
-        MysqlDatabase::create(['user_id' => $to->id, 'database' => $dest]);
+        $copier->createTargetDatabase($to, $dest);
         $created[] = $dest;
         $warnings = $copier->grantCreatedDatabase($source, $dest, $userMap);
-        $copier->copyDatabase($source, $dest, $this->system->mysql()->importAccount($to, $dest));
+        $copier->copyInto($source, $dest, $this->system->mysql()->importAccount($to, $dest));
 
         return $warnings;
     }

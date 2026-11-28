@@ -118,6 +118,22 @@ class ProjectsPushRollbackTest extends TestCase
         $this->assertFalse(User::findByUsernameOrFail('live')->mysqlDatabases()->where('database', 'live_extra')->exists());
     }
 
+    public function test_a_database_the_server_already_holds_under_a_created_name_survives_the_rollback(): void
+    {
+        $record = $this->recorder();
+        $record->taken = 'live_extra';
+        $record->privileges = ['stg_wp' => ['stg_wp' => 'ALL PRIVILEGES', 'stg_extra' => 'SELECT, INSERT']];
+        [$stg] = $this->stagingPair();
+        $stg->mysqlDatabases()->create(['database' => 'stg_extra']);
+
+        $this->pushFails($record, "Can't create database 'live_extra'");
+
+        $this->assertNotContains('live_extra', $record->deleted);
+        $this->assertNotContains(['live_wp', 'live_extra', 'SELECT, INSERT'], $record->grants);
+        $this->assertSame([], $record->revoked);
+        $this->assertFalse(User::findByUsernameOrFail('live')->mysqlDatabases()->where('database', 'live_extra')->exists());
+    }
+
     public function test_a_failed_restore_keeps_the_rollback_dumps_and_says_so(): void
     {
         $record = $this->recorder(failStart: true, failRestore: true);
@@ -218,6 +234,7 @@ class ProjectsPushRollbackTest extends TestCase
             'privileges' => [],
             'grants' => [],
             'revoked' => [],
+            'taken' => null,
         ];
     }
 
@@ -389,7 +406,12 @@ class PushRollbackMysql extends Mysql
                 parent::__construct(new PDO('sqlite::memory:'));
             }
 
-            public function createDatabase(string $name): void {}
+            public function createDatabase(string $name): void
+            {
+                if ($name === $this->record->taken) {
+                    throw new \PDOException("SQLSTATE[HY000]: General error: 1007 Can't create database '{$name}'; database exists");
+                }
+            }
 
             public function deleteDatabase(string $name): void
             {

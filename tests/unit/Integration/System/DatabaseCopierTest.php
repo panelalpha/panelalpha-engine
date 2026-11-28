@@ -167,6 +167,43 @@ class DatabaseCopierTest extends TestCase
         );
     }
 
+    public function test_a_copy_whose_user_name_the_server_already_holds_never_owns_that_user(): void
+    {
+        $source = $this->sourceWithDatabaseAndUser('alice');
+        $dest = $this->makeUser('bob', ['mysql_prefix' => 'bob_']);
+        $record = $this->recorder();
+        $record->takenUsers = ['bob_wp'];
+
+        $this->copyFails(new DatabaseCopier($this->mysqlDouble($record)), $source, $dest, "Operation CREATE USER failed for 'bob_wp'");
+
+        $this->assertSame([], $dest->mysqlUsers()->pluck('user')->all());
+        $this->assertSame(['bob_wp'], $dest->mysqlDatabases()->pluck('database')->all());
+    }
+
+    public function test_a_copy_whose_database_name_the_server_already_holds_never_owns_that_database(): void
+    {
+        $source = $this->sourceWithDatabaseAndUser('alice');
+        $source->mysqlDatabases()->create(['database' => 'alice_shop']);
+        $dest = $this->makeUser('bob', ['mysql_prefix' => 'bob_']);
+        $record = $this->recorder();
+        $record->takenDatabases = ['bob_shop'];
+
+        $this->copyFails(new DatabaseCopier($this->mysqlDouble($record)), $source->refresh(), $dest, "Can't create database 'bob_shop'");
+
+        $this->assertSame(['bob_wp'], $dest->mysqlDatabases()->pluck('database')->all());
+        $this->assertSame([], $dest->mysqlUsers()->pluck('user')->all());
+    }
+
+    private function copyFails(DatabaseCopier $copier, User $source, User $dest, string $message): void
+    {
+        try {
+            $copier->copyProjectDatabases($source, $dest, fn (string $line) => null);
+            $this->fail('the copy should have failed');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString($message, $e->getMessage());
+        }
+    }
+
     private function account(): ImportAccount
     {
         return new ImportAccount('bob_wp');
@@ -207,6 +244,8 @@ class DatabaseCopierTest extends TestCase
             'imports' => [],
             'sourcePrivileges' => $sourcePrivileges,
             'targetPrivileges' => $targetPrivileges,
+            'takenDatabases' => [],
+            'takenUsers' => [],
         ];
     }
 
@@ -234,6 +273,9 @@ class DatabaseCopierTest extends TestCase
 
                     public function createDatabase(string $name): void
                     {
+                        if (in_array($name, $this->record->takenDatabases, true)) {
+                            throw new \PDOException("SQLSTATE[HY000]: General error: 1007 Can't create database '{$name}'; database exists");
+                        }
                         $this->record->created[] = $name;
                     }
 
@@ -257,6 +299,9 @@ class DatabaseCopierTest extends TestCase
 
                     public function createUser(string $name, string $password): void
                     {
+                        if (in_array($name, $this->record->takenUsers, true)) {
+                            throw new \RuntimeException("Creating MySQL user '{$name}' failed: SQLSTATE[HY000]: General error: 1396 Operation CREATE USER failed for '{$name}'@'%'");
+                        }
                         $this->record->users[] = $name;
                     }
                 };
