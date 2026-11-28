@@ -62,7 +62,6 @@ class VaultSecretFieldTest extends VaultTestCase
         $request->setRouteResolver(fn () => $route);
 
         $method = new ReflectionMethod($class, 'prepareForValidation');
-        $method->setAccessible(true);
         $method->invoke($request);
 
         return $request;

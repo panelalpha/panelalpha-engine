@@ -192,7 +192,6 @@ class HostCompileSharedManifestTest extends TestCase
         $system2 = $this->stubbedSystem($files, $copiedFromRunComposer);
         $hostCompile2 = new HostCompile($this->stubbedProject($system2));
         $method = new ReflectionMethod(HostCompile::class, 'runComposer');
-        $method->setAccessible(true);
         $method->invoke($hostCompile2);
 
         $this->assertArrayHasKey($manifestPath, $copiedFromRunComposer, 'runComposer() never wrote a runtime manifest');

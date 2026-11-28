@@ -695,7 +695,6 @@ class PhpDirectivesHttpTest extends TestCase
     private function setCurrentWebserver(?string $webserver): void
     {
         $property = (new ReflectionClass(Webserver::class))->getProperty('currentWebserver');
-        $property->setAccessible(true);
         $property->setValue(null, $webserver);
     }
 

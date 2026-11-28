@@ -131,7 +131,6 @@ class UserSecretDetailsTest extends TestCase
 
         $resource = new UserResource($user);
         $method = new \ReflectionMethod($resource, 'publicDetails');
-        $method->setAccessible(true);
         $details = $method->invoke($resource, $user);
 
         $this->assertArrayNotHasKey('git_token', $details);
@@ -176,7 +175,6 @@ class UserSecretDetailsTest extends TestCase
         ];
         $resource = new UserResource($user);
         $method = new \ReflectionMethod($resource, 'publicDetails');
-        $method->setAccessible(true);
         $details = $method->invoke($resource, $user);
         $this->assertArrayNotHasKey('site_git', $details);
     }

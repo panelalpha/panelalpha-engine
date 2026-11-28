@@ -92,7 +92,6 @@ class ApiToolArgumentTypesTest extends TestCase
     private function rules(object $tool): array
     {
         $method = new \ReflectionMethod($tool, 'rules');
-        $method->setAccessible(true);
 
         return $method->invoke($tool);
     }

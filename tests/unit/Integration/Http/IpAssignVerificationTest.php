@@ -187,7 +187,6 @@ class IpAssignVerificationTest extends TestCase
     {
         foreach (['defaultIpv4Route', 'defaultIpv6Route'] as $property) {
             $ref = new \ReflectionProperty(\App\System\Network::class, $property);
-            $ref->setAccessible(true);
             $ref->setValue(null, null);
         }
     }

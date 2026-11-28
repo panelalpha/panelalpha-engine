@@ -120,7 +120,6 @@ class GitToolsTest extends TestCase
 
         $server = new EngineServer(new FakeTransporter());
         $merged = (new ReflectionClass($server))->getProperty('tools');
-        $merged->setAccessible(true);
         /** @var array<int, class-string> $registered */
         $registered = $merged->getValue($server);
 

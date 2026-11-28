@@ -119,7 +119,6 @@ class UserStoreRequestSecurityTest extends TestCase
             $request->setContainer($this->app);
 
             $prepare = new \ReflectionMethod($request, 'prepareForValidation');
-            $prepare->setAccessible(true);
             $prepare->invoke($request);
 
             $validator = Validator::make($request->all(), $request->rules());
@@ -136,7 +135,6 @@ class UserStoreRequestSecurityTest extends TestCase
         $request->setContainer($this->app);
 
         $prepare = new \ReflectionMethod($request, 'prepareForValidation');
-        $prepare->setAccessible(true);
         $prepare->invoke($request);
 
         $validator = Validator::make($request->all(), $request->rules());

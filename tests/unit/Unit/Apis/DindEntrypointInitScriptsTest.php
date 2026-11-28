@@ -35,7 +35,6 @@ class DindEntrypointInitScriptsTest extends TestCase
 
         $template = (new \ReflectionClass(AccountTemplate::class))->newInstanceWithoutConstructor();
         $property = new \ReflectionProperty(AccountTemplate::class, 'project');
-        $property->setAccessible(true);
         $property->setValue($template, $dind);
 
         return $template;

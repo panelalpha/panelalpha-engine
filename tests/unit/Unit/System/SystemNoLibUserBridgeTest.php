@@ -26,16 +26,17 @@ final class SystemNoLibUserBridgeTest extends TestCase
     public function test_webserver_drivers_do_not_call_connect(): void
     {
         $paths = [
-            $this->systemRoot . '/Webserver/Apache.php',
-            $this->systemRoot . '/Webserver/Nginx.php',
-            $this->systemRoot . '/Webserver/Litespeed.php',
-            $this->systemRoot . '/Webserver/Openlitespeed.php',
-            $this->systemRoot . '/Webserver/NginxProxy.php',
-            $this->systemRoot . '/Webserver/RoutingCompiler.php',
+            $this->systemRoot.'/Services/Webserver/Apache.php',
+            $this->systemRoot.'/Services/Webserver/Nginx.php',
+            $this->systemRoot.'/Services/Webserver/Litespeed.php',
+            $this->systemRoot.'/Services/Webserver/Openlitespeed.php',
+            $this->systemRoot.'/Services/Webserver/NginxProxy.php',
+            $this->systemRoot.'/Services/Webserver/RoutingCompiler.php',
             $this->systemRoot . '/Project/PhpHosting/FpmApacheStack.php',
         ];
 
         foreach ($paths as $path) {
+            $this->assertFileExists($path);
             $source = file_get_contents($path);
             $active = preg_replace('/^\s*\/\/.*$/m', '', $source) ?? $source;
             $this->assertStringNotContainsString('->connect()', $active, $path);

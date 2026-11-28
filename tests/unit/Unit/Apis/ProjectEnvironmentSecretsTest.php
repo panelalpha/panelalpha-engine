@@ -28,7 +28,6 @@ class ProjectEnvironmentSecretsTest extends TestCase
     private function fill(string $contents, string $seed = 'seed-alice'): string
     {
         $method = new \ReflectionMethod(ProjectEnvironment::class, 'withGeneratedSecrets');
-        $method->setAccessible(true);
 
         return $method->invoke(null, $contents, $seed);
     }

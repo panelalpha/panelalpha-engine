@@ -11,7 +11,7 @@ use Tests\TestCase;
 /** system:exim:rebuild has to exit non-zero when the rebuild fails (engine#796). */
 class RebuildEximConfigCommandTest extends TestCase
 {
-    private function stub(\Throwable $failure = null): void
+    private function stub(?\Throwable $failure = null): void
     {
         $this->app->instance(System::class, new class ($failure) extends System {
             public function __construct(private ?\Throwable $failure)

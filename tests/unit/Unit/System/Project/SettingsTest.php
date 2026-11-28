@@ -42,7 +42,7 @@ class SettingsTest extends TestCase
 
     public function test_get_redacts_secret_and_reports_set(): void
     {
-        $user = $this->userWithToken('abcdefghijklmnop');
+        $user = $this->readingUser('abcdefghijklmnop');
 
         $row = (new Settings($this->projectFor($user)))->get(Settings::KEY_CLOUDFLARE_API_TOKEN);
 
@@ -54,7 +54,7 @@ class SettingsTest extends TestCase
 
     public function test_get_reports_unset_secret(): void
     {
-        $user = $this->userWithToken(null);
+        $user = $this->readingUser(null);
 
         $row = (new Settings($this->projectFor($user)))->get(Settings::KEY_CLOUDFLARE_API_TOKEN);
 
@@ -65,7 +65,7 @@ class SettingsTest extends TestCase
 
     public function test_list_returns_every_known_key(): void
     {
-        $user = $this->userWithToken(null);
+        $user = $this->readingUser(null);
 
         $rows = (new Settings($this->projectFor($user)))->list();
 
@@ -75,7 +75,7 @@ class SettingsTest extends TestCase
 
     public function test_get_reports_empty_string_as_unset(): void
     {
-        $user = $this->userWithToken('');
+        $user = $this->readingUser('');
 
         $row = (new Settings($this->projectFor($user)))->get(Settings::KEY_CLOUDFLARE_API_TOKEN);
 
@@ -99,7 +99,7 @@ class SettingsTest extends TestCase
 
     public function test_registry_auth_is_a_secret_and_read_back_redacted(): void
     {
-        $user = $this->userWithToken(null);
+        $user = $this->readingUser(null);
         $user->method('getRegistryAuth')->willReturn('ghcr.io acme ghp_abcdefghijklmnop');
 
         $row = (new Settings($this->projectFor($user)))->get(Settings::KEY_REGISTRY_AUTH);
@@ -250,13 +250,28 @@ class SettingsTest extends TestCase
         $this->assertFileDoesNotExist($this->coreAppRoot.'/System/Project/AbstractProject.php');
     }
 
+    /** A git project's user whose writes a test expects; getCloudflareApiToken() is the stored value, never a resolved global. */
     private function userWithToken(?string $token): ModelsUser
     {
-        $user = $this->createMock(ModelsUser::class);
+        return $this->gitProjectUser($this->createMock(ModelsUser::class), $token);
+    }
+
+    /** {@see userWithToken()} for a test that only reads. */
+    private function readingUser(?string $token): ModelsUser
+    {
+        return $this->gitProjectUser($this->createStub(ModelsUser::class), $token);
+    }
+
+    /**
+     * @template T of ModelsUser
+     *
+     * @param  T  $user
+     * @return T
+     */
+    private function gitProjectUser(ModelsUser $user, ?string $token): ModelsUser
+    {
         $user->username = 'alice';
         $user->method('hasGitProject')->willReturn(true);
-        $user->method('getCloudflareApiToken')->willReturn($token);
-        // What Settings reports: the stored value, never a resolved global.
         $user->method('getCloudflareApiToken')->willReturn($token);
 
         return $user;
@@ -264,6 +279,6 @@ class SettingsTest extends TestCase
 
     private function projectFor(ModelsUser $user): Project
     {
-        return new Project($this->createMock(System::class), $user);
+        return new Project($this->createStub(System::class), $user);
     }
 }

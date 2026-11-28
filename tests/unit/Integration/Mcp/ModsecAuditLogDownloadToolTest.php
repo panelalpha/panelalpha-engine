@@ -17,7 +17,6 @@ class ModsecAuditLogDownloadToolTest extends TestCase
     private function invoke(ModsecAuditLogDownloadTool $tool, string $method): mixed
     {
         $m = new ReflectionMethod($tool, $method);
-        $m->setAccessible(true);
 
         return $m->invoke($tool);
     }

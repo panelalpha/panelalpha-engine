@@ -28,7 +28,6 @@ class GeneratedApiToolsTest extends TestCase
     private function invoke(ApiTool $tool, string $method, mixed ...$args): mixed
     {
         $m = new ReflectionMethod($tool, $method);
-        $m->setAccessible(true);
 
         return $m->invoke($tool, ...$args);
     }
@@ -370,7 +369,6 @@ class GeneratedApiToolsTest extends TestCase
 
         $server = new \App\Mcp\Servers\EngineServer(new \Laravel\Mcp\Server\Transport\FakeTransporter());
         $merged = (new ReflectionClass($server))->getProperty('tools');
-        $merged->setAccessible(true);
 
         $this->assertCount(count($this->generated()) + 2, $merged->getValue($server));
     }
