@@ -5,6 +5,8 @@ namespace App\Lib;
 use App\Models\Domain;
 use App\System;
 use App\System\Privileged;
+use App\System\Privileged\Arguments;
+use App\System\Privileged\InvalidArgument;
 use InvalidArgumentException;
 
 class HttpAcmeChallengeStore
@@ -19,6 +21,11 @@ class HttpAcmeChallengeStore
     public const MAX_CONTENT_LENGTH = 512;
 
     public const DEFAULT_TTL_HOURS = 24;
+
+    /** Longer than any issuance, so a name being renamed onto, whose row is not saved yet, keeps its token. */
+    public const ORPHAN_STALE_MINUTES = 60;
+
+    private const ORPHANS_PER_REQUEST = 100;
 
     protected System $system;
 
@@ -183,8 +190,7 @@ class HttpAcmeChallengeStore
             return ['became_disabled' => false, 'deleted_count' => 0];
         }
 
-        $dir = $this->domainDir($primaryDomain);
-        $this->system->exec(Privileged::files()->removeTree($dir));
+        $this->deleteDomainDir($primaryDomain);
 
         return [
             'became_disabled' => true,
@@ -194,14 +200,25 @@ class HttpAcmeChallengeStore
 
     public function deleteDomainDir(string $primaryDomain): void
     {
-        $dir = $this->domainDir($primaryDomain);
-        if ($this->system->directoryExists($dir)) {
-            $this->system->exec(Privileged::files()->removeTree($dir));
-        }
+        $this->deleteDomainDirs([$primaryDomain]);
     }
 
     /**
-     * Remove challenge files older than TTL; returns the domains whose ACME vhost block should be disabled.
+     * Every challenge of these domains, whoever wrote it: the broker makes each directory from the name.
+     *
+     * @param  list<string>  $primaryDomains
+     */
+    public function deleteDomainDirs(array $primaryDomains): void
+    {
+        if ($primaryDomains === []) {
+            return;
+        }
+        $this->system->exec(Privileged::acmeChallenges()->removeChallenges(...$primaryDomains));
+    }
+
+    /**
+     * Remove challenge files older than TTL, and the directory of a name no domain has once it is stale; returns the
+     * domains whose ACME vhost block should be disabled.
      *
      * @return list<string>
      */
@@ -216,6 +233,7 @@ class HttpAcmeChallengeStore
         $this->deleteExpired($base, $mmin);
 
         $domainsNeedingRebuild = [];
+        $orphans = [];
         $process = $this->system->runProcess(Privileged::files()->listAllNames($base));
         if ($process->getExitCode() !== 0) {
             return [];
@@ -226,12 +244,45 @@ class HttpAcmeChallengeStore
                 continue;
             }
 
-            if ($this->removedEmptyDomainDir($domainName) && Domain::findByName($domainName)) {
+            if (! Domain::existsByName($domainName)) {
+                $orphans[] = $domainName;
+
+                continue;
+            }
+
+            if ($this->removedEmptyDomainDir($domainName)) {
                 $domainsNeedingRebuild[] = $domainName;
             }
         }
 
+        $this->removeStaleOrphans($orphans);
+
         return $domainsNeedingRebuild;
+    }
+
+    /**
+     * A directory left by a domain that is gone answers for whoever is given the name next. One whose name is no
+     * hostname was never a domain's, so it is left.
+     *
+     * @param  list<string>  $names
+     */
+    private function removeStaleOrphans(array $names): void
+    {
+        $hostnames = array_values(array_filter($names, self::isHostname(...)));
+        foreach (array_chunk($hostnames, self::ORPHANS_PER_REQUEST) as $chunk) {
+            $this->system->exec(Privileged::acmeChallenges()->removeStaleChallenges(self::ORPHAN_STALE_MINUTES, ...$chunk));
+        }
+    }
+
+    private static function isHostname(string $name): bool
+    {
+        try {
+            Arguments::hostname($name);
+
+            return true;
+        } catch (InvalidArgument) {
+            return false;
+        }
     }
 
     private function deleteExpired(string $base, int $mmin): void
@@ -251,7 +302,7 @@ class HttpAcmeChallengeStore
             return false;
         }
 
-        $this->system->exec(Privileged::files()->removeTree($dir));
+        $this->deleteDomainDir($domainName);
 
         return true;
     }
@@ -279,9 +330,8 @@ class HttpAcmeChallengeStore
             return;
         }
 
-        $dir = $this->domainDir($primaryDomain);
-        if ($this->system->directoryExists($dir)) {
-            $this->system->exec(Privileged::files()->removeTree($dir));
+        if ($this->system->directoryExists($this->domainDir($primaryDomain))) {
+            $this->deleteDomainDir($primaryDomain);
         }
     }
 }

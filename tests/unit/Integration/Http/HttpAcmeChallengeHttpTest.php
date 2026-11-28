@@ -112,6 +112,7 @@ class HttpAcmeChallengeHttpTest extends TestCase
         $this->deleteJson('/api/domains/shop.test/http-acme-challenges')->assertNoContent();
 
         $this->assertSame([], $this->broker->valuesOf('files.removeTree'));
+        $this->assertSame([], $this->broker->valuesOf('acme.removeChallenges'));
     }
 
     public function test_deleting_one_of_two_challenges_keeps_them_served(): void

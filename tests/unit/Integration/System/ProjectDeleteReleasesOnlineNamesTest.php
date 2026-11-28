@@ -2,10 +2,12 @@
 
 namespace Tests\Integration\System;
 
+use App\Models\Domain;
 use App\Models\Setting;
 use App\Models\Tunnel;
 use App\Models\User;
 use App\System;
+use App\System\Privileged;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -93,19 +95,18 @@ class ProjectDeleteReleasesOnlineNamesTest extends TestCase
         Http::fake();
         $user = $this->makeUser('acme1280', ['template' => 'default'], 'shop.example.com');
         $this->makeMainDomain($user, 'shop.example.com');
-        $removed = [];
+        Domain::create(['user_id' => $user->id, 'domain' => 'blog.example.com', 'type' => 'addon', 'details' => ['document_root' => '/blog.example.com/public_html']]);
+        $ran = [];
         $system = Mockery::mock(System::class)->makePartial();
-        $system->shouldReceive('engineDirPath')->andReturn('/opt/engine');
-        $system->shouldReceive('directoryExists')->andReturn(true);
-        $system->shouldReceive('exec')->andReturnUsing(function (array $cmd) use (&$removed): string {
-            $removed[] = implode(' ', $cmd);
+        $system->shouldReceive('exec')->andReturnUsing(function (array $cmd) use (&$ran): string {
+            $ran[] = $cmd;
 
             return '';
         });
 
         $this->destroyUntilTheDomains($user, $system);
 
-        $this->assertCount(1, array_filter($removed, static fn (string $cmd): bool => str_contains($cmd, '/opt/engine/data/webserver/acme-challenges/shop.example.com')));
+        $this->assertContains(Privileged::acmeChallenges()->removeChallenges('shop.example.com', 'blog.example.com'), $ran);
     }
 
     /** A project on its own panelalpha.online name with a sibling name beside it. */
@@ -128,7 +129,10 @@ class ProjectDeleteReleasesOnlineNamesTest extends TestCase
     /** Runs the real delete up to the first step that works on the host's web server, and stops it there. */
     private function destroyUntilTheDomains(User $user, ?System $system = null): void
     {
-        $system ??= Mockery::mock(System::class)->makePartial();
+        if ($system === null) {
+            $system = Mockery::mock(System::class)->makePartial();
+            $system->shouldReceive('exec')->andReturn('');
+        }
         $system->shouldReceive('webserver')->andThrow(new RuntimeException(self::STOP));
 
         try {

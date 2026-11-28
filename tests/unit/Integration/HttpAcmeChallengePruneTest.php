@@ -101,7 +101,7 @@ class HttpAcmeChallengePruneTest extends TestCase
         ], $system->commands);
     }
 
-    public function test_emptied_directories_are_removed_and_known_domains_reported(): void
+    public function test_emptied_directories_of_domains_are_removed_and_reported_and_stale_orphans_swept(): void
     {
         $this->makeMainDomain($this->makeUser('alice'), 'empty.test');
         $this->makeMainDomain($this->makeUser('bob'), 'kept.test');
@@ -121,9 +121,22 @@ class HttpAcmeChallengePruneTest extends TestCase
             Privileged::files()->listAllNames(self::BASE),
             Privileged::files()->listAllNames(self::BASE.'/kept.test'),
             Privileged::files()->listAllNames(self::BASE.'/empty.test'),
-            Privileged::files()->removeTree(self::BASE.'/empty.test'),
-            Privileged::files()->listAllNames(self::BASE.'/orphan.test'),
-            Privileged::files()->removeTree(self::BASE.'/orphan.test'),
+            Privileged::acmeChallenges()->removeChallenges('empty.test'),
+            Privileged::acmeChallenges()->removeStaleChallenges(60, 'gone.test', 'orphan.test'),
+        ], $system->commands);
+    }
+
+    public function test_orphans_go_a_hundred_names_per_request_and_a_name_no_domain_could_have_stays(): void
+    {
+        $names = array_map(static fn (int $n): string => "gone{$n}.test", range(1, 101));
+        $system = self::host([self::BASE], [self::BASE => implode("\n", [...$names, 'not_a_host', '*.wild.test', '-rf'])."\n"]);
+
+        $this->assertSame([], (new HttpAcmeChallengeStore($system))->prune());
+        $this->assertSame([
+            Privileged::files()->deleteFilesTwoLevelsDownOlderThan(self::BASE, 1440),
+            Privileged::files()->listAllNames(self::BASE),
+            Privileged::acmeChallenges()->removeStaleChallenges(60, ...array_slice($names, 0, 100)),
+            Privileged::acmeChallenges()->removeStaleChallenges(60, 'gone101.test'),
         ], $system->commands);
     }
 

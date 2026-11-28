@@ -49,6 +49,7 @@ class DomainSslResetTest extends TestCase
 
         $this->root = sys_get_temp_dir().'/pa-ssl-reset-'.bin2hex(random_bytes(4));
         mkdir($this->root.'/engine', 0777, true);
+        putenv('PA_ROOT_LOCAL_ROOTS='.json_encode(['engine' => $this->root.'/engine']));
         $this->calls = new ArrayObject();
         $this->host = $this->createStub(WebserverInterface::class);
         $this->bindSystem();
@@ -56,6 +57,7 @@ class DomainSslResetTest extends TestCase
 
     protected function tearDown(): void
     {
+        putenv('PA_ROOT_LOCAL_ROOTS');
         $this->removeTree($this->root);
         parent::tearDown();
     }

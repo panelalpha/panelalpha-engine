@@ -66,16 +66,18 @@ class HttpAcmeChallengeStoreTest extends TestCase
         $this->assertSame([], $system->commands);
     }
 
-    public function test_delete_domain_dir_runs_only_when_the_directory_exists(): void
+    public function test_delete_domain_dir_names_the_domain_to_the_broker_whether_or_not_core_sees_the_directory(): void
     {
         $system = self::host();
         $store = new HttpAcmeChallengeStore($system);
         $store->deleteDomainDir('site.test');
-        $this->assertSame([], $system->commands);
+        $store->deleteDomainDirs(['site.test', 'other.test']);
+        $store->deleteDomainDirs([]);
 
-        $system->dirs = [self::DIR];
-        $store->deleteDomainDir('site.test');
-        $this->assertSame([Privileged::files()->removeTree(self::DIR)], $system->commands);
+        $this->assertSame([
+            Privileged::acmeChallenges()->removeChallenges('site.test'),
+            Privileged::acmeChallenges()->removeChallenges('site.test', 'other.test'),
+        ], $system->commands);
     }
 
     /** @return iterable<string, array{string}> */

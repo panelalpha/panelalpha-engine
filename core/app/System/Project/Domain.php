@@ -62,6 +62,7 @@ class Domain implements IssuableDomain
     {
         $carried = $this->carriesKeptCertificate();
         try {
+            $this->forgetAcmeChallenges();
             if (! $carried) {
                 $this->replaceLeftoverCertificate();
             }
@@ -154,6 +155,7 @@ class Domain implements IssuableDomain
      */
     public function delete(bool $keepCertificate = false): void
     {
+        $this->forgetAcmeChallenges();
         $this->tearDownTunnel();
         $this->deleteOwnProxyRules();
         $this->forgetStatistics();
@@ -165,6 +167,14 @@ class Domain implements IssuableDomain
         if (! $keepCertificate) {
             $this->deleteCertificates();
         }
+    }
+
+    /**
+     * Challenges this name holds from before: another project's, or its own from a delete that stopped half way. First
+     * on create, so the vhost is written with none of them, and first on delete, so a later step failing keeps none.
+     */
+    private function forgetAcmeChallenges(): void
+    {
         (new HttpAcmeChallengeStore($this->system()))->deleteDomainDir($this->model->domain);
     }
 
@@ -303,7 +313,7 @@ class Domain implements IssuableDomain
     public function resetCertificate(): void
     {
         $this->generateCertificate();
-        (new HttpAcmeChallengeStore($this->system()))->deleteDomainDir($this->model->domain);
+        $this->forgetAcmeChallenges();
 
         $this->project->reloadWebserver();
         $this->hostWebserver()->reload();

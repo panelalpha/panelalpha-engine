@@ -83,8 +83,10 @@ trait HttpAcmeChallengeStoreFixtures
                 $this->commands[] = $cmd;
                 $action = is_array($cmd) ? LocalRoot::action($cmd) : null;
                 foreach ($action === null ? [] : LocalRoot::values($cmd) as $path) {
+                    $path = $action === 'acme.removeChallenges' ? $this->engineDirPath().'/data/webserver/acme-challenges/'.$path : $path;
+                    $tree = in_array($action, ['files.removeTree', 'acme.removeChallenges'], true);
                     foreach (array_keys($this->files) as $file) {
-                        if ($file === $path || ($action === 'files.removeTree' && str_starts_with($file, $path.'/'))) {
+                        if ($file === $path || ($tree && str_starts_with($file, $path.'/'))) {
                             unset($this->files[$file]);
                         }
                     }

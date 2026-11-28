@@ -384,10 +384,7 @@ class Project
      */
     private function forgetAcmeChallenges(array $domainNames): void
     {
-        $challenges = new HttpAcmeChallengeStore($this->system);
-        foreach ($domainNames as $name) {
-            $challenges->deleteDomainDir($name);
-        }
+        (new HttpAcmeChallengeStore($this->system))->deleteDomainDirs($domainNames);
     }
 
     /**

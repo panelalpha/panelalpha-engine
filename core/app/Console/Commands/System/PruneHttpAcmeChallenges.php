@@ -14,7 +14,7 @@ class PruneHttpAcmeChallenges extends Command
 
     protected $signature = 'acme:challenge:prune {--ttl-hours= : Override TTL in hours (default 24)}';
 
-    protected $description = 'Prune expired HTTP-01 ACME challenge files and rebuild vhosts when directories become empty';
+    protected $description = 'Prune expired HTTP-01 ACME challenge files, remove the stale directories of domains that are gone, and rebuild vhosts when directories become empty';
 
     public function handle(): int
     {

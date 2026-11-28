@@ -57,7 +57,7 @@ class HttpAcmeChallengeStoreTest extends TestCase
 
         $this->assertSame(['became_disabled' => true, 'deleted' => true], $store->delete('site.test', 'alpha'));
         $this->assertContains(Privileged::files()->removeIfExists(self::DIR.'/alpha'), $system->commands);
-        $this->assertContains(Privileged::files()->removeTree(self::DIR), $system->commands);
+        $this->assertContains(Privileged::acmeChallenges()->removeChallenges('site.test'), $system->commands);
         $this->assertSame([], $system->dirs);
     }
 
@@ -67,7 +67,7 @@ class HttpAcmeChallengeStoreTest extends TestCase
         $store = new HttpAcmeChallengeStore($system);
 
         $this->assertSame(['became_disabled' => false, 'deleted' => true], $store->delete('site.test', 'alpha'));
-        $this->assertNotContains(Privileged::files()->removeTree(self::DIR), $system->commands);
+        $this->assertNotContains(Privileged::acmeChallenges()->removeChallenges('site.test'), $system->commands);
         $this->assertSame(['beta'], $store->listTokens('site.test'));
     }
 
