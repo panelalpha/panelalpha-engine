@@ -2,6 +2,7 @@ import { expect, test } from '@/fixtures/test-options';
 import { CleanupSteps } from '@/helpers/cleanup-step';
 import { expectOneOf } from '@/helpers/expect-one-of';
 import { randomIpv4 } from '@/helpers/random';
+import { skipUnless } from '@/helpers/test-helpers';
 import { testNetwork } from '@/helpers/test-network';
 
 /**
@@ -17,8 +18,14 @@ import { testNetwork } from '@/helpers/test-network';
 const NON_LOCAL_IPV4 = testNetwork.public(50);
 
 test.describe('IPv4 NAT maps', () => {
+  /** The engine refuses a map for a local address the host does not hold, so it maps the sites' own. */
   test('a map is created, listed and deleted', async ({ api }) => {
-    const localIp = randomIpv4();
+    const localIp = (await api.getSystemInfo()).data.default_ipv4 ?? '';
+    skipUnless(localIp, 'The engine has no default_ipv4, the address its sites are bound to.');
+    test.skip(
+      (await api.getIpv4NatMaps()).data.some((map) => map.local_ip === localIp),
+      `${localIp} is already NAT-mapped; the upsert would replace that map and the test would delete it.`
+    );
     const publicIp = randomIpv4();
 
     const created = await api.upsertIpv4NatMap({ local_ip: localIp, public_ip: publicIp });
