@@ -12,6 +12,7 @@ use App\Lib\DeployHook\CheckoutSync;
 use App\Lib\DeployHook\GitCheckoutSync;
 use App\Lib\Project\ProvisionEnvironment;
 use App\Lib\Project\SystemProvisionEnvironment;
+use App\Mcp\LegacyProtocolHeaders;
 use App\Models\PersonalAccessToken;
 use App\Models\Setting;
 use App\Support\BooleanWordsValidator;
@@ -26,6 +27,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Factory as ValidationFactory;
 use InvalidArgumentException;
+use Laravel\Mcp\Server\Middleware\ValidateMcpHeaders;
 use Laravel\Sanctum\Sanctum;
 
 class AppServiceProvider extends ServiceProvider
@@ -43,6 +45,8 @@ class AppServiceProvider extends ServiceProvider
         );
 
         $this->app->bind(ProvisionEnvironment::class, SystemProvisionEnvironment::class);
+
+        $this->app->bind(ValidateMcpHeaders::class, LegacyProtocolHeaders::class);
 
         $this->callAfterResolving('validator', static function (ValidationFactory $validation): void {
             $validation->resolver(static fn (Translator $translator, array $data, array $rules, array $messages, array $attributes): BooleanWordsValidator => new BooleanWordsValidator($translator, $data, $rules, $messages, $attributes));

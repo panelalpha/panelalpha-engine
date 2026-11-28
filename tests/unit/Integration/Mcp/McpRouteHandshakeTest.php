@@ -34,6 +34,7 @@ class McpRouteHandshakeTest extends TestCase
     {
         return [
             '2024-11-05, which sends no version header' => ['2024-11-05', []],
+            '2024-11-05 behind mcp-remote, which sends the version it negotiated' => ['2024-11-05', ['MCP-Protocol-Version' => '2024-11-05']],
             '2025-03-26' => ['2025-03-26', []],
             '2025-06-18' => ['2025-06-18', ['MCP-Protocol-Version' => '2025-06-18']],
             '2025-11-25' => ['2025-11-25', ['MCP-Protocol-Version' => '2025-11-25']],
@@ -66,6 +67,14 @@ class McpRouteHandshakeTest extends TestCase
         $handshake = $this->rpc('initialize', ['protocolVersion' => '2023-01-01', 'capabilities' => []])->assertOk();
 
         $this->assertSame('2025-11-25', $handshake->json('result.protocolVersion'));
+    }
+
+    public function test_a_version_header_naming_an_unknown_version_is_refused(): void
+    {
+        $this->rpc('tools/list', [], ['MCP-Protocol-Version' => '2023-01-01'])
+            ->assertStatus(400)
+            ->assertJsonPath('error.message', 'Unsupported protocol version')
+            ->assertJsonPath('error.data.requested', '2023-01-01');
     }
 
     public function test_a_request_without_an_origin_is_answered(): void
