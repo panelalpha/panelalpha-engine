@@ -16,7 +16,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Description(<<<'MARKDOWN'
     Install a WordPress theme
 
-    Installs a theme by slug. Optional `force` reinstalls over an existing copy. Optional `path` selects the install. A field the body does not take is refused with 422 (`unknown_field`), naming it, rather than ignored.
+    Installs a theme from exactly one of `slug` (wordpress.org), `url` (an HTTPS URL to a ZIP, fetched by the engine through its outbound guard) or `file` (a ZIP in the project home, such as one put there with files/upload, read as the file manager reads a path and removed after the install). A ZIP must hold one folder, the theme's slug, with its style.css and header. Optional `force` replaces an installed copy in place, so a theme that was active stays active. From a ZIP the answer says whether the theme was `installed` or `updated`, with its version and status before and after; a WP-CLI failure is a 422 whose `message` is WP-CLI's own. Optional `path` selects the install. On a project running in its own containers the ZIP is handed to WordPress through the checkout, which the engine's WordPress mounts at /var/www/html. A field the body does not take is refused with 422 (`unknown_field`), naming it, rather than ignored.
     MARKDOWN)]
 #[IsDestructive]
 class WpThemeInstallTool extends ApiTool
@@ -48,6 +48,8 @@ class WpThemeInstallTool extends ApiTool
     {
         return [
             'slug',
+            'url',
+            'file',
             'force',
             'path',
             'service',
@@ -72,7 +74,9 @@ class WpThemeInstallTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'slug' => $schema->string()->description('Example: twentytwentyfour.')->required(),
+            'slug' => $schema->string()->description('wordpress.org slug. Not with `url` or `file`. Example: twentytwentyfour.'),
+            'url' => $schema->string()->description('HTTPS URL of a theme ZIP, at most 256 MB. Not with `slug` or `file`. Example: https://panel.example.com/packages/my-theme.zip.'),
+            'file' => $schema->string()->description('Theme ZIP in the project home, absolute or relative to it, at most 256 MB; removed after the install. Not with `slug` or `url`. Example: my-theme.zip.'),
             'force' => $schema->boolean()->description('Reinstall over an existing copy.'),
             'path' => $schema->string()->description('WordPress directory. On PHP hosting it is inside the project home, read as the file manager reads a path: absolute, or relative to the home. Omitted: the main domain document root, or, on a project running in its own containers, the install the engine finds there. On such a project it is the directory as the container sees it, absolute or relative to its working directory.'),
             'service' => $schema->string()->description('Compose service whose container runs WordPress, on a project running in its own containers. Omitted: the first container with both PHP and WordPress.'),

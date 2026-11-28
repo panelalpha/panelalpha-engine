@@ -7,6 +7,7 @@ use App\Http\Requests\Wp\WpPluginInstallRequest;
 use App\Http\Requests\Wp\WpPluginListRequest;
 use App\Http\Requests\Wp\WpPluginPathRequest;
 use App\Http\Requests\Wp\WpPluginSearchRequest;
+use App\System\Project\PhpHosting\WordPress\ExtensionPackage;
 use App\System\Project\PhpHosting\WordPress\WordPress;
 use Illuminate\Http\JsonResponse;
 use OpenApi\Attributes as OA;
@@ -249,16 +250,24 @@ class WpPluginController extends WordPressController
     #[OA\Post(
         path: '/projects/{username}/wp/plugins/install',
         summary: 'Install a WordPress plugin',
-        description: 'Installs a plugin by slug. Optional `force` reinstalls over an existing copy. '
-            .'Optional `path` selects the install. A field the body does not take is refused with 422 '
-            .'(`unknown_field`), naming it, rather than ignored.',
+        description: 'Installs a plugin from exactly one of `slug` (wordpress.org), `url` (an HTTPS URL to a ZIP, '
+            .'fetched by the engine through its outbound guard) or `file` (a ZIP in the project home, such as one put '
+            .'there with files/upload, read as the file manager reads a path and removed after the install). A ZIP must '
+            .'hold one folder, the plugin\'s slug, with its main file and header. '
+            .'Optional `force` replaces an installed copy in place, so a plugin that was active stays active. '
+            .'From a ZIP the answer says whether the plugin was `installed` or `updated`, with its version and '
+            .'status before and after; a WP-CLI failure is a 422 whose `message` is WP-CLI\'s own. '
+            .'Optional `path` selects the install. On a project running in its own containers the ZIP is handed '
+            .'to WordPress through the checkout, which the engine\'s WordPress mounts at /var/www/html. A field the '
+            .'body does not take is refused with 422 (`unknown_field`), naming it, rather than ignored.',
         security: [['bearerAuth' => []]],
         tags: ['WP-CLI'],
         parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
-            required: ['slug'],
             properties: [
-                new OA\Property(property: 'slug', type: 'string', example: 'hello-dolly'),
+                new OA\Property(property: 'slug', type: 'string', example: 'hello-dolly', description: 'wordpress.org slug. Not with `url` or `file`.'),
+                new OA\Property(property: 'url', type: 'string', format: 'uri', example: 'https://panel.example.com/packages/my-plugin.zip', description: 'HTTPS URL of a plugin ZIP, at most 256 MB. Not with `slug` or `file`.'),
+                new OA\Property(property: 'file', type: 'string', example: 'my-plugin.zip', description: 'Plugin ZIP in the project home, absolute or relative to it, at most 256 MB; removed after the install. Not with `slug` or `url`.'),
                 new OA\Property(property: 'force', type: 'boolean', description: 'Reinstall over an existing copy.'),
                 new OA\Property(
                     property: 'path',
@@ -282,19 +291,25 @@ class WpPluginController extends WordPressController
         responses: [
             new OA\Response(response: 200, description: 'Plugin installed', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', type: 'object', properties: [
-                    new OA\Property(property: 'plugin', type: 'string'),
+                    new OA\Property(property: 'plugin', type: 'string', description: 'The slug; from a ZIP, its folder.'),
+                    new OA\Property(property: 'action', type: 'string', enum: ['installed', 'updated'], description: 'From a ZIP only: `updated` when the plugin was installed before.'),
+                    new OA\Property(property: 'version_before', type: 'string', nullable: true, description: 'From a ZIP only.'),
+                    new OA\Property(property: 'version_after', type: 'string', nullable: true, description: 'From a ZIP only.'),
+                    new OA\Property(property: 'status_before', type: 'string', nullable: true, description: 'From a ZIP only, such as active or inactive.'),
+                    new OA\Property(property: 'status_after', type: 'string', nullable: true, description: 'From a ZIP only.'),
                     new OA\Property(property: 'message', type: 'string'),
                 ])],
             )),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'The body has a field this call does not take (`unknown_field`), WP-CLI failed, or no WordPress install was found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'The body has a field this call does not take (`unknown_field`), not exactly one of slug, url and file, a URL the engine may not fetch (`host_refused`) or could not (`url_download_failed`), a file that is missing (`file_not_found`) or too large, a ZIP that is no plugin (`url_not_a_package`, `file_not_a_package`), WP-CLI failed, or no WordPress install was found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function install(string $username, WpPluginInstallRequest $request): JsonResponse
     {
-        return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->plugins()->install(
-            $validated['slug'],
-            (bool) ($validated['force'] ?? false)
+        return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->installExtension(
+            ExtensionPackage::PLUGIN,
+            $validated,
+            (bool) ($validated['force'] ?? false),
         ));
     }
 

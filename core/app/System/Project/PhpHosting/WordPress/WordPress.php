@@ -42,6 +42,29 @@ final class WordPress
         return new Themes($this->cli);
     }
 
+    public function packages(): PackageInstall
+    {
+        return new PackageInstall($this->user, $this->cli);
+    }
+
+    /**
+     * A plugin or theme by wordpress.org slug, or from the ZIP a `url` or `file` names.
+     *
+     * @param  ExtensionPackage::PLUGIN|ExtensionPackage::THEME  $kind
+     * @param  array<string, mixed>  $from
+     * @return array<string, string|null>
+     */
+    public function installExtension(string $kind, array $from, bool $force = false): array
+    {
+        $source = PackageSource::of($from);
+        if ($source !== null) {
+            return $this->packages()->install($kind, $source, $force);
+        }
+        $extensions = $kind === ExtensionPackage::PLUGIN ? $this->plugins() : $this->themes();
+
+        return $extensions->install((string) ($from['slug'] ?? ''), $force);
+    }
+
     public function users(): Users
     {
         return new Users($this->cli);

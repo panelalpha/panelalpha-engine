@@ -20,7 +20,7 @@ use Illuminate\Validation\ValidationException;
 final class WpCli
 {
     /** Where the engine's WordPress mounts the project's checkout in its container. */
-    private const CONTAINER_PROJECT_DIR = '/var/www/html';
+    public const CONTAINER_PROJECT_DIR = '/var/www/html';
 
     /** On PHP hosting, WP-CLI's working directory: the home, mounted a second time. */
     private const PHP_HOSTING_WORKING_DIR = '/var/www';

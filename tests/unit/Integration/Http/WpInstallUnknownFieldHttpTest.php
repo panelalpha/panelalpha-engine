@@ -12,10 +12,10 @@ use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
 /**
- * POST /wp/plugins/install and /wp/themes/install take slug, force, path,
- * service and skip_plugins. A field they do not take -- the panel used to send
- * `url` -- is a 422 that names it; it used to be dropped without a word, and
- * the install came from wordpress.org instead.
+ * POST /wp/plugins/install and /wp/themes/install take exactly one of slug, url
+ * and file, then force, path, service and skip_plugins. A field they do not take
+ * is a 422 that names it; it used to be dropped without a word, and the install
+ * came from wordpress.org instead.
  */
 class WpInstallUnknownFieldHttpTest extends TestCase
 {
@@ -60,12 +60,12 @@ class WpInstallUnknownFieldHttpTest extends TestCase
     {
         $response = $this->postJson("/api/projects/fe118/wp/{$kind}/install", [
             'slug' => 'hello-dolly',
-            'url' => 'https://downloads.wordpress.org/plugin/hello-dolly.1.7.3.zip',
+            'zip' => 'https://downloads.wordpress.org/plugin/hello-dolly.1.7.3.zip',
         ]);
 
         $response->assertStatus(422);
-        $this->assertSame([['url', 'unknown_field']], $this->problems($response));
-        $this->assertSame(['`url` is not a field of this body.'], $response->json('errors.url'));
+        $this->assertSame([['zip', 'unknown_field']], $this->problems($response));
+        $this->assertSame(['`zip` is not a field of this body.'], $response->json('errors.zip'));
     }
 
     #[DataProvider('kinds')]
@@ -73,12 +73,12 @@ class WpInstallUnknownFieldHttpTest extends TestCase
     {
         $response = $this->postJson("/api/projects/fe118/wp/{$kind}/install", [
             'slug' => 'hello-dolly',
-            'url' => 'https://example.test/x.zip',
+            'activate' => true,
             'version' => '1.7.2',
         ]);
 
         $response->assertStatus(422);
-        $this->assertSame([['url', 'unknown_field'], ['version', 'unknown_field']], $this->problems($response));
+        $this->assertSame([['activate', 'unknown_field'], ['version', 'unknown_field']], $this->problems($response));
     }
 
     #[DataProvider('kinds')]
@@ -89,10 +89,10 @@ class WpInstallUnknownFieldHttpTest extends TestCase
 
         $refused = $this->postJson("/api/projects/fe118-missing/wp/{$kind}/install", [
             'slug' => 'hello-dolly',
-            'url' => 'https://example.test/x.zip',
+            'version' => '1.7.2',
         ]);
 
-        $this->assertSame([['url', 'unknown_field']], $this->problems($refused));
+        $this->assertSame([['version', 'unknown_field']], $this->problems($refused));
         $this->assertSame(422, $refused->getStatusCode());
     }
 
@@ -119,5 +119,71 @@ class WpInstallUnknownFieldHttpTest extends TestCase
             'service' => 'wordpress',
             'skip_plugins' => true,
         ], $form->validated());
+    }
+
+    /** @return array<string, array{string, class-string<FormRequest>, array<string, mixed>}> */
+    public static function packageBodies(): array
+    {
+        $bodies = [
+            'a url' => ['url' => 'https://panel.example.test/packages/my.zip', 'force' => true],
+            'a file' => ['file' => 'uploads/my.zip', 'force' => true],
+        ];
+        $cases = [];
+        foreach (self::installs() as $kind => [$path, $request]) {
+            foreach ($bodies as $name => $body) {
+                $cases["{$kind}, {$name}"] = [$path, $request, $body];
+            }
+        }
+
+        return $cases;
+    }
+
+    /**
+     * @param  class-string<FormRequest>  $request
+     * @param  array<string, mixed>  $body
+     */
+    #[DataProvider('packageBodies')]
+    public function test_a_url_or_a_file_takes_the_place_of_the_slug(string $kind, string $request, array $body): void
+    {
+        $form = $request::create("/api/projects/fe118/wp/{$kind}/install", 'POST', $body);
+        $form->setContainer($this->app);
+        $form->validateResolved();
+
+        $this->assertSame($body, $form->validated());
+    }
+
+    /** @return array<string, array{string, array<string, mixed>, string}> */
+    public static function notExactlyOneSource(): array
+    {
+        $cases = [];
+        foreach (self::kinds() as $kind => [$path]) {
+            $cases["{$kind}: none"] = [$path, ['force' => true], 'slug'];
+            $cases["{$kind}: slug and url"] = [$path, ['slug' => 'hello-dolly', 'url' => 'https://example.test/x.zip'], 'slug'];
+            $cases["{$kind}: slug and file"] = [$path, ['slug' => 'hello-dolly', 'file' => 'x.zip'], 'slug'];
+            $cases["{$kind}: url and file"] = [$path, ['url' => 'https://example.test/x.zip', 'file' => 'x.zip'], 'url'];
+            $cases["{$kind}: a plain http url"] = [$path, ['url' => 'http://example.test/x.zip'], 'url'];
+            $cases["{$kind}: a url that is no url"] = [$path, ['url' => '--require=/etc/passwd'], 'url'];
+        }
+
+        return $cases;
+    }
+
+    /** @param  array<string, mixed>  $body */
+    #[DataProvider('notExactlyOneSource')]
+    public function test_a_body_without_exactly_one_https_source_is_a_422_on_it(string $kind, array $body, string $field): void
+    {
+        $response = $this->postJson("/api/projects/fe118/wp/{$kind}/install", $body);
+
+        $response->assertStatus(422);
+        $response->assertJsonValidationErrors([$field]);
+    }
+
+    #[DataProvider('kinds')]
+    public function test_a_file_wp_cli_would_read_as_an_option_is_refused(string $kind): void
+    {
+        $response = $this->postJson("/api/projects/fe118/wp/{$kind}/install", ['file' => '--exec=phpinfo();']);
+
+        $response->assertStatus(422);
+        $this->assertSame([['file', 'file_option_like']], $this->problems($response));
     }
 }
