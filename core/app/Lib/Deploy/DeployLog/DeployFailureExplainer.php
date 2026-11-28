@@ -356,6 +356,20 @@ class DeployFailureExplainer
     }
 
     /**
+     * The version floor pkg-config-rs asked for when it probed $library, from the command line it echoes on failure:
+     * `> PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags libheif 'libheif >= 1.23'` → `1.23`.
+     */
+    private static function pkgConfigVersionFloor(string $output, string $library): string
+    {
+        $quoted = preg_quote($library, '/');
+        if (preg_match("/'".$quoted."\\s*>=\\s*([0-9][0-9.]*)'/i", $output, $m) !== 1) {
+            return '';
+        }
+
+        return $m[1];
+    }
+
+    /**
      * The message a panicking Cargo build script gave, in the current
      * (`panicked at file:l:c:` then the message) or pre-1.73 form.
      */
@@ -1240,8 +1254,9 @@ class DeployFailureExplainer
     }
 
     /**
-     * A `-sys` crate's `CXX_... = None` is the image lacking a compiler, though it reads as the crate's fault. The generic
-     * build-script rule takes what the specific ones leave: scripts also panic on missing assets or inputs.
+     * A `-sys` crate's `CXX_... = None` is the image lacking a compiler, though it reads as the crate's fault. A build script
+     * that probes pkg-config for a system library is the image lacking the library, and the probe names it (and its floor); the
+     * generic build-script rule takes what the specific ones leave: scripts also panic on missing assets or inputs.
      *
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
      */
@@ -1252,6 +1267,34 @@ class DeployFailureExplainer
                 '/^(?:CXX?_[A-Za-z0-9_-]+ = None|CC_FORCE_DISABLE = None)$/m',
                 static fn (): string => 'A dependency has to be compiled from source and the build container had no C or '
                         .'C++ compiler to do it. The full output is in the deploy log.',
+            ],
+
+            // pkg-config-rs, as a `-sys` crate's build script reports it: the library's `.pc` file is not there at all, or
+            // (older wording) the crate cannot find it. A host build runs as the account, so it cannot apt-get the library,
+            // and the probe's own command line carries the version floor the crate asks for (`libheif >= 1.23`).
+            'rust-build-script-system-library' => [
+                '/(?:The system library `([^`]+)` required by crate `([^`]+)` was not found'
+                    ."|could not find system library '([^']+)' required by the '([^']+)' crate)/i",
+                static function (array $m, string $output = ''): string {
+                    $library = ($m[1] ?? '') !== '' ? $m[1] : ($m[3] ?? '');
+                    $name = ($m[2] ?? '') !== '' ? $m[2] : ($m[4] ?? '');
+                    $crate = preg_match('/\(\/[^)]*\)\s*$/', $name) === 1
+                        ? "The project's Rust crate `{$name}`"
+                        : "The Rust dependency `{$name}`";
+                    $floor = self::pkgConfigVersionFloor($output, $library);
+
+                    if ($floor === '') {
+                        return "{$crate} needs the system library `{$library}` with its development headers, and the Rust "
+                            .'build image does not carry it: a host build runs as the account and cannot install packages. '
+                            .'Deploy the project from a Dockerfile that installs it before the build, or drop the crate '
+                            .'feature that needs it.';
+                    }
+
+                    return "{$crate} needs the system library `{$library}` {$floor} or newer with its development headers, and "
+                        .'the Rust build image does not carry it: a host build runs as the account and cannot install '
+                        ."packages. Deploy the project from a Dockerfile that installs {$library} {$floor} or newer before "
+                        .'the build, or drop the crate feature that needs it.';
+                },
             ],
 
             'rust-build-script-failed' => [

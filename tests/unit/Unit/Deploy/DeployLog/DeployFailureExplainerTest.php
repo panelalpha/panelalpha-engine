@@ -618,6 +618,49 @@ OUT;
     }
 
     /**
+     * estrella (Monitoring 2d195f69): `libheif-sys`'s build script probes pkg-config for `libheif >= 1.23` and, with no
+     * `.pc` file, fails without panicking. The generic sentence sent the user to read the log; the probe names both the
+     * library and the floor it wants, so the message has to.
+     */
+    public function test_a_build_script_probing_pkg_config_names_the_library_and_its_floor(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `libheif-sys v5.3.1+1.23.1`
+        Caused by:
+          process didn't exit successfully: `/app/target/release/build/libheif-sys/1a56994613a0610c/out/build_script_build` (exit status: 1)
+          --- stdout
+          cargo:rerun-if-changed=build.rs
+          cargo:error=
+          pkg-config exited with status code 1
+          > PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags libheif 'libheif >= 1.23'
+
+          The system library `libheif` required by crate `libheif-sys` was not found.
+          The file `libheif.pc` needs to be installed and the PKG_CONFIG_PATH environment variable must contain its parent directory.
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
+        $this->assertStringContainsString('The Rust dependency `libheif-sys` needs', $match['message']);
+        $this->assertStringContainsString('the system library `libheif` 1.23 or newer', $match['message']);
+        $this->assertStringContainsString('Dockerfile', $match['message']);
+        $this->assertStringNotContainsString('its build script failed', $match['message']);
+    }
+
+    /** The older pkg-config-rs wording, and a probe that names no floor. */
+    public function test_a_pkg_config_probe_without_a_floor_still_names_the_library(): void
+    {
+        $output = "error: failed to run custom build command for `alsa-sys v0.3.1`\n"
+            . "could not find system library 'alsa' required by the 'alsa-sys' crate\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
+        $this->assertStringContainsString('The Rust dependency `alsa-sys` needs the system library `alsa`', $match['message']);
+        $this->assertStringNotContainsString('or newer', $match['message']);
+    }
+
+    /**
      * The real beszel failure: BuildKit echoes the failing RUN instruction,
      * which contains our own marker text. Matching that would report "no
      * runnable program" when the truth is that embedded assets are missing.
