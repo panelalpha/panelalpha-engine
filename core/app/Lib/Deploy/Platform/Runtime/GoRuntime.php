@@ -213,6 +213,9 @@ final class GoRuntime implements Runtime
     public static function buildCommand(string $projectDir, ?string $sourceUrl = null): string
     {
         [$package, $ambiguous] = self::resolveMainPackage($projectDir, $sourceUrl);
+        if ($package === null) {
+            return self::noProgramCommand($ambiguous);
+        }
 
         return self::ambiguityNote($package, $ambiguous).'{ command -v git >/dev/null 2>&1 || apk add --no-cache git >/dev/null 2>&1; } || true'
             .' && '.self::cgoPrefix(ProjectContext::at($projectDir)).'go build -o '.self::OUTPUT.' '.$package
@@ -247,6 +250,20 @@ final class GoRuntime implements Runtime
     }
 
     /**
+     * Every main package sits in a helper directory, so nothing is compiled: a script directory usually does not
+     * build as one package (kubevela/catalog's `hack/addons` declares main twice), and it is not the app anyway.
+     *
+     * @param  list<string>  $directories
+     */
+    private static function noProgramCommand(array $directories): string
+    {
+        return 'echo '.escapeshellarg(
+            'PANELALPHA: no runnable Go program found; the only main packages are in '
+            .implode(', ', $directories).', which are helper directories. Set the build command to choose one.'
+        ).' && exit 1';
+    }
+
+    /**
      * Names the entrypoints a guess was made among, so the user can pick another.
      *
      * @param  list<string>  $ambiguous
@@ -265,16 +282,19 @@ final class GoRuntime implements Runtime
      */
     public static function mainPackage(string $projectDir, ?string $sourceUrl = null): string
     {
-        return self::resolveMainPackage($projectDir, $sourceUrl)[0];
+        return self::resolveMainPackage($projectDir, $sourceUrl)[0] ?? '.';
     }
 
     /** Directories holding helpers, tests or samples, never the program. */
     private const NOT_ENTRYPOINTS = '/^(vendor|internal|tools|hack|scripts|docs|test.*|example.*)$/i';
 
+    /** Path segments that only hold helpers, tests or samples: nothing below them is the program. */
+    private const NOT_PROGRAM_SEGMENTS = '/^(vendor|tools|hack|scripts|docs|test.*|example.*)$/i';
+
     /**
-     * The package, plus the candidates it was guessed from when step 4 decided.
+     * The package, plus the candidates the guess was made among; `null` when every candidate is a helper.
      *
-     * @return array{0: string, 1: list<string>}
+     * @return array{0: string|null, 1: list<string>}
      */
     private static function resolveMainPackage(string $projectDir, ?string $sourceUrl): array
     {
@@ -301,9 +321,14 @@ final class GoRuntime implements Runtime
             return ['./'.$entrypoints[0], []];
         }
 
+        $pick = self::conventionalPick($candidates, $names);
+        if ($pick === null) {
+            return [null, $candidates];
+        }
+
         $seen = $entrypoints !== [] ? $entrypoints : $candidates;
 
-        return ['./'.self::conventionalPick($candidates, $names), count($seen) > 1 ? $seen : []];
+        return ['./'.$pick, count($seen) > 1 ? $seen : []];
     }
 
     /**
@@ -350,13 +375,21 @@ final class GoRuntime implements Runtime
 
     /**
      * Last resort: prefer cmd/, then a name match, then least nested,
-     * alphabetical.
+     * alphabetical; null when every candidate sits under a helper path segment.
      *
      * @param  list<string>  $candidates
      * @param  list<string>  $names
      */
-    private static function conventionalPick(array $candidates, array $names): string
+    private static function conventionalPick(array $candidates, array $names): ?string
     {
+        $candidates = array_values(array_filter(
+            $candidates,
+            static fn (string $dir): bool => ! self::isHelperDirectory($dir)
+        ));
+        if ($candidates === []) {
+            return null;
+        }
+
         $underCmd = array_values(array_filter(
             $candidates,
             static fn (string $dir): bool => preg_match('#(^|/)cmd/#', $dir) === 1
@@ -384,6 +417,23 @@ final class GoRuntime implements Runtime
         });
 
         return $pool[0];
+    }
+
+    /**
+     * A program below `hack`, `scripts`, `tools`, `test.*` or `example.*`: the directory's own name is judged
+     * by servingPrograms(), the segments above it are helpers whatever they are called.
+     */
+    private static function isHelperDirectory(string $dir): bool
+    {
+        $segments = explode('/', $dir);
+        array_pop($segments);
+        foreach ($segments as $segment) {
+            if (preg_match(self::NOT_PROGRAM_SEGMENTS, $segment) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
