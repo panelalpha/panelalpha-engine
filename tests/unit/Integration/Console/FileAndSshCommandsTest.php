@@ -3,11 +3,13 @@
 namespace Tests\Integration\Console;
 
 use App\Exceptions\NotFoundException;
+use App\Lib\Http\OutboundUrl;
 use App\Models\Admin;
 use App\Models\Domain;
 use App\Models\User;
 use App\System\EnginePaths;
 use App\System\Privileged\Exchange;
+use App\System\Project\FileManager;
 use App\System\Services\Webserver;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Routing\Events\RouteMatched;
@@ -20,6 +22,7 @@ use Symfony\Component\Console\Output\BufferedOutput;
 use Tests\Support\BrokerScripts;
 use Tests\Support\LocalRoot;
 use Tests\Support\PlainCommandBroker;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
@@ -102,6 +105,7 @@ class FileAndSshCommandsTest extends TestCase
 
     protected function tearDown(): void
     {
+        OutboundUrl::setResolverForTests(null);
         LocalRoot::answerByBroker();
         foreach ($this->savedEnv as $key => $value) {
             if ($value === false) {
@@ -212,6 +216,8 @@ class FileAndSshCommandsTest extends TestCase
         $this->needsRealPaths();
         mkdir($this->home() . '/dl', 0777, true);
         $this->setEnv('SHIM_EXEC', 'sh');
+        $address = TestNetwork::routable(34);
+        OutboundUrl::setResolverForTests(static fn (string $host): array => $host === 'example.com' ? [$address] : []);
 
         $this->assertRun(0, "Fetched https://example.com/a.zip?x=1 into dl\n", 'project:file:fetch', [
             'project' => self::USER, '--url' => 'https://example.com/a.zip?x=1', '--path' => 'dl',
@@ -219,14 +225,20 @@ class FileAndSshCommandsTest extends TestCase
         $this->assertRun(0, "Fetched https://example.com/get into dl/\n", 'project:file:fetch', [
             'project' => self::USER, '--url' => 'https://example.com/get', '--path' => 'dl/', '--filename' => 'b.bin',
         ]);
+        $calls = $this->calls();
+        [$first, $second] = [$this->partialFileOf($calls[2]), $this->partialFileOf($calls[7])];
         $this->assertSame([
             $this->confined('F:' . $this->home() . '/dl/a.zip'),
             $this->entryType($this->home() . '/dl'),
-            ['curl', '-fSL', 'https://example.com/a.zip?x=1', '-o', $this->home() . '/dl/a.zip'],
+            $this->guardedCurl($first, "example.com:443:{$address}", 'https://example.com/a.zip?x=1'),
+            ['mv', '-fT', '--', $first, $this->home().'/dl/a.zip'],
+            ['rm', '-f', '--', $first],
             $this->confined('F:' . $this->home() . '/dl/b.bin'),
             $this->entryType($this->home() . '/dl'),
-            ['curl', '-fSL', 'https://example.com/get', '-o', $this->home() . '/dl/b.bin'],
-        ], $this->calls());
+            $this->guardedCurl($second, "example.com:443:{$address}", 'https://example.com/get'),
+            ['mv', '-fT', '--', $second, $this->home().'/dl/b.bin'],
+            ['rm', '-f', '--', $second],
+        ], $calls);
     }
 
     // --- project:file:move-contents ---
@@ -302,7 +314,7 @@ class FileAndSshCommandsTest extends TestCase
     public function test_download_streams_the_file_to_stdout_and_to_a_file(): void
     {
         $this->needsRealPaths();
-        $this->setEnv('SHIM_EXEC', 'test php');
+        $this->setEnv('SHIM_EXEC', 'test '.$this->fileStreamHelper());
         mkdir($this->home() . '/d', 0777, true);
         $payload = random_bytes(200 * 1024);
         file_put_contents($this->home() . '/d/blob.bin', $payload);
@@ -323,7 +335,7 @@ class FileAndSshCommandsTest extends TestCase
     public function test_download_to_an_unwritable_out_path_says_it_could_not_open_it(): void
     {
         $this->needsRealPaths();
-        $this->setEnv('SHIM_EXEC', 'test php');
+        $this->setEnv('SHIM_EXEC', 'test '.$this->fileStreamHelper());
         mkdir($this->home(), 0777, true);
         file_put_contents($this->home() . '/a.txt', 'x');
         $out = '/nonexistent-dir/out.bin';
@@ -694,6 +706,31 @@ class FileAndSshCommandsTest extends TestCase
     private function entryType(string $path): array
     {
         return ['sh', '-c', BrokerScripts::entryType(), 'sh', $path, rtrim($path, '/')];
+    }
+
+    /**
+     * The download curl runs as the account: into a partial file, capped, pinned to the checked address.
+     *
+     * @return list<string>
+     */
+    private function guardedCurl(string $partial, string $pin, string $url): array
+    {
+        return ['curl', '-fsS', '--max-filesize', (string) FileManager::MAX_FETCH_BYTES, '-o', $partial, '-w', '%{http_code}', '--resolve', $pin, $url];
+    }
+
+    /** @param list<string> $curl */
+    private function partialFileOf(array $curl): string
+    {
+        $partial = (string) ($curl[5] ?? '');
+        $this->assertMatchesRegularExpression('~^'.preg_quote($this->home().'/dl/', '~').'\\.pa-fetch-[0-9a-f]{12}\\.part$~', $partial);
+
+        return $partial;
+    }
+
+    /** The rootfile:// helper pa-root-local runs, which the shim must run rather than answer. */
+    private function fileStreamHelper(): string
+    {
+        return dirname(LocalRoot::client()).'/../pa-file-stream';
     }
 
     private function home(): string
