@@ -15,7 +15,7 @@ test.describe('app credentials and SSO link', () => {
     const response = await api.getAppCredentialsRaw(project.username);
     await expectStatus(response, 200, 'GET app-credentials');
     expect(response.body).toEqual({
-      data: { available: false, login_url: null, created_at: null, fields: [] },
+      data: { available: false, login_url: null, created_at: null, fields: [], note: null },
     });
   });
 
