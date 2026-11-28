@@ -14,13 +14,26 @@ final class StagingDirectory
 
     private const int WRITABLE_BY_OTHERS = 0022;
 
+    private static ?string $root = null;
+
     public function __construct(
         private UserProject $project,
     ) {}
 
+    /** Test seam: one staging root per test worker, null restores the shipped one. */
+    public static function rootAt(?string $root): void
+    {
+        self::$root = $root;
+    }
+
+    public static function root(): string
+    {
+        return self::$root ?? self::ROOT;
+    }
+
     public function path(string $username, int $backupId): string
     {
-        return self::ROOT.'/'.$username.'/'.$backupId.'/';
+        return self::root().'/'.$username.'/'.$backupId.'/';
     }
 
     public function ensure(string $path): void
@@ -94,8 +107,8 @@ final class StagingDirectory
     private function directoriesBelowRoot(string $normalized): array
     {
         $directories = [];
-        $directory = self::ROOT;
-        foreach (explode('/', substr($normalized, strlen(self::ROOT) + 1)) as $component) {
+        $directory = self::root();
+        foreach (explode('/', substr($normalized, strlen(self::root()) + 1)) as $component) {
             $directory .= '/'.$component;
             $directories[] = $directory;
         }
@@ -151,7 +164,7 @@ final class StagingDirectory
     private function removeParentIfEmpty(string $path): void
     {
         $parent = dirname(rtrim($path, '/'));
-        if ($parent !== self::ROOT && is_dir($parent) && $this->isEmptyDirectory($parent)) {
+        if ($parent !== self::root() && is_dir($parent) && $this->isEmptyDirectory($parent)) {
             @rmdir($parent);
         }
     }
@@ -159,7 +172,7 @@ final class StagingDirectory
     private function assertInsideRoot(string $path): string
     {
         $normalized = rtrim(str_replace('\\', '/', $path), '/');
-        $root = self::ROOT;
+        $root = self::root();
         if ($normalized === $root || ! str_starts_with($normalized, $root.'/')) {
             throw new \RuntimeException('Invalid staging path: '.$path);
         }

@@ -17,6 +17,7 @@ use App\System\Project\Backup\ProjectContent;
 use App\System\Project\Backup\ProjectDatabases;
 use App\System\Project\Backup\ProjectFiles;
 use App\System\Project\Backup\ProjectVolumes;
+use App\System\Project\Backup\StagingDirectory;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -190,7 +191,7 @@ class BackupRestoreDefaultPathTest extends TestCase
         $restore = new ProjectSwapBackup($this->project($user, $system), $backup, $storage);
         $restore->restore(['files' => false, 'volumes' => [], 'databases' => ['alice_app']]);
 
-        $staging = '/var/tmp/panelalpha-backup/alice/'.$backup->id.'/';
+        $staging = StagingDirectory::root().'/alice/'.$backup->id.'/';
         $this->assertSame([
             'composeStop',
             'dumpDatabase:alice_app:'.$staging.'pre-restore-alice_app.sql.gz',
@@ -210,7 +211,7 @@ class BackupRestoreDefaultPathTest extends TestCase
         $restore = new ProjectSwapBackup($this->project($user, $system), $backup, $storage);
         $restore->restore(['files' => false, 'volumes' => [], 'databases' => ['alice_app']]);
 
-        $staging = '/var/tmp/panelalpha-backup/alice/'.$backup->id.'/';
+        $staging = StagingDirectory::root().'/alice/'.$backup->id.'/';
         $this->assertSame([
             'dumpDatabase:alice_app:'.$staging.'pre-restore-alice_app.sql.gz',
             'restoreDatabase:alice_app:'.$staging.'database-alice_app.sql.gz',

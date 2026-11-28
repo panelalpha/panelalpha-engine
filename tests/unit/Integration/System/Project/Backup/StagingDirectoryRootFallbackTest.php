@@ -15,8 +15,6 @@ use PHPUnit\Framework\TestCase;
  */
 class StagingDirectoryRootFallbackTest extends TestCase
 {
-    private const ROOT = '/var/tmp/panelalpha-backup';
-
     private const STRANGER = 54321;
 
     /** @var list<list<string>> */
@@ -27,7 +25,7 @@ class StagingDirectoryRootFallbackTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->account = self::ROOT.'/cov-staging-'.bin2hex(random_bytes(5));
+        $this->account = StagingDirectory::root().'/cov-staging-'.bin2hex(random_bytes(5));
         mkdir($this->account, 0755, true);
     }
 
@@ -137,17 +135,17 @@ class StagingDirectoryRootFallbackTest extends TestCase
     public function test_the_staging_root_itself_is_refused(): void
     {
         $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('Invalid staging path: '.self::ROOT.'/');
+        $this->expectExceptionMessage('Invalid staging path: '.StagingDirectory::root().'/');
 
-        $this->staging()->ensure(self::ROOT.'/');
+        $this->staging()->ensure(StagingDirectory::root().'/');
     }
 
     public function test_a_path_climbing_out_of_the_staging_root_is_refused(): void
     {
         $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('Invalid staging path: '.self::ROOT.'/alice/../../etc/');
+        $this->expectExceptionMessage('Invalid staging path: '.StagingDirectory::root().'/alice/../../etc/');
 
-        $this->staging()->ensure(self::ROOT.'/alice/../../etc/');
+        $this->staging()->ensure(StagingDirectory::root().'/alice/../../etc/');
     }
 
     private function assertRefused(string $path, string $untrusted): void

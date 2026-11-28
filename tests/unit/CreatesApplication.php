@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\System\Project\Backup\StagingDirectory;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Application;
 
@@ -17,7 +18,7 @@ trait CreatesApplication
         return $app;
     }
 
-    /** One storage tree per ParaTest worker, so deploy logs and locks of one worker never meet another's. */
+    /** One storage tree and backup staging root per ParaTest worker, so one worker's files never meet another's. */
     private function useWorkerStorage(Application $app): void
     {
         $worker = getenv('TEST_TOKEN');
@@ -32,5 +33,6 @@ trait CreatesApplication
             }
         }
         $app->useStoragePath($storage);
+        StagingDirectory::rootAt("/var/tmp/panelalpha-backup-worker{$worker}");
     }
 }
