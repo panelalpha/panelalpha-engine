@@ -55,22 +55,38 @@ test.describe('fill an empty project with a copy', () => {
             source: {
               type: 'wordpress',
               title: 'Template site',
-              admin: { user: 'tpladmin', email: 'tpl@example.com', password: 'fill-template-pass-1' },
+              admin: {
+                user: 'tpladmin',
+                email: 'tpl@example.com',
+                password: 'fill-template-pass-1',
+              },
             },
           }),
           'template'
         );
-        await expectStatus(await api.put(`projects/${template}/suspend`), 200, 'suspend the template');
+        await expectStatus(
+          await api.put(`projects/${template}/suspend`),
+          200,
+          'suspend the template'
+        );
         await created(
           api,
-          await api.createTypedProjectRaw({ name: shop, runtime: 'php_hosting', domain: { tunnel: 'none' } }),
+          await api.createTypedProjectRaw({
+            name: shop,
+            runtime: 'php_hosting',
+            domain: { tunnel: 'none' },
+          }),
           'empty php_hosting project'
         );
         const shopDomain = (await api.getUser(shop)).data.domain;
 
-        const fill = await api.setProjectSourceRaw(shop, { source: { type: 'project', from: template } });
+        const fill = await api.setProjectSourceRaw(shop, {
+          source: { type: 'project', from: template },
+        });
         await expectStatus(fill, 202, JSON.stringify(fill.body));
-        expect((fill.body as { data: { details: Record<string, unknown> } }).data.details).toMatchObject({
+        expect(
+          (fill.body as { data: { details: Record<string, unknown> } }).data.details
+        ).toMatchObject({
           action: 'attach_copy',
           source_type: 'project',
           from: template,
@@ -82,14 +98,24 @@ test.describe('fill an empty project with a copy', () => {
         expect(await bodyOf(api, `projects/${shop}/wp/options/siteurl`)).toContain(shopDomain);
         expect(await bodyOf(api, `projects/${shop}/wp/config/DB_NAME`)).toContain(`${shop}_`);
         expect(await bodyOf(api, `projects/${shop}/mysql/databases`)).toContain(`${shop}_`);
-        expect((await api.getUser(template)).data.status, 'the template stays suspended').toBe('suspended');
+        expect((await api.getUser(template)).data.status, 'the template stays suspended').toBe(
+          'suspended'
+        );
 
-        const again = await api.setProjectSourceRaw(shop, { source: { type: 'project', from: template } });
+        const again = await api.setProjectSourceRaw(shop, {
+          source: { type: 'project', from: template },
+        });
         await expectStatus(again, 409, JSON.stringify(again.body));
         expect(firstProblem(again)).toEqual(['source.type', 'project_not_empty']);
 
-        await created(api, await api.createTypedProjectRaw({ name: container, domain: { tunnel: 'none' } }), 'empty container');
-        const mismatch = await api.setProjectSourceRaw(container, { source: { type: 'project', from: template } });
+        await created(
+          api,
+          await api.createTypedProjectRaw({ name: container, domain: { tunnel: 'none' } }),
+          'empty container'
+        );
+        const mismatch = await api.setProjectSourceRaw(container, {
+          source: { type: 'project', from: template },
+        });
         await expectStatus(mismatch, 422, JSON.stringify(mismatch.body));
         expect(firstProblem(mismatch)).toEqual(['source.from', 'source_kind_mismatch']);
       } finally {
@@ -113,13 +139,22 @@ test.describe('fill an empty project with a copy', () => {
           await api.createTypedProjectRaw({
             name: template,
             domain: { tunnel: 'none' },
-            source: { type: 'archive', url: 'https://github.com/octocat/Spoon-Knife/archive/refs/heads/main.zip' },
+            source: {
+              type: 'archive',
+              url: 'https://github.com/octocat/Spoon-Knife/archive/refs/heads/main.zip',
+            },
           }),
           'container template'
         );
-        await created(api, await api.createTypedProjectRaw({ name: app, domain: { tunnel: 'none' } }), 'empty container');
+        await created(
+          api,
+          await api.createTypedProjectRaw({ name: app, domain: { tunnel: 'none' } }),
+          'empty container'
+        );
 
-        const fill = await api.setProjectSourceRaw(app, { source: { type: 'project', from: template } });
+        const fill = await api.setProjectSourceRaw(app, {
+          source: { type: 'project', from: template },
+        });
         await expectStatus(fill, 202, JSON.stringify(fill.body));
         await api.followDeployTask(fill.body, 'container fill');
 
