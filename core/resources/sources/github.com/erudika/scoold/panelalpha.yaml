@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Scoold, a Q&A platform (Java) on Para. The repository's docker-compose.yml
+  runs the published images and binds ./scoold-application.conf onto
+  /scoold/application.conf, a file upstream asks the operator to create and
+  the repository does not ship (only para-application.conf is committed). The
+  deploy refuses a file bind with no source, so this recipe ships it: an empty
+  config, which leaves Scoold on its defaults and on the JAVA_OPTS the compose
+  file sets (Para at http://para:8080, auto-initialised from
+  para-application.conf).
