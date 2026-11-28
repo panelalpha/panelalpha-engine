@@ -2,6 +2,8 @@
 
 namespace App\System\Services\Mysql;
 
+use App\Exceptions\MysqlUserMissingException;
+use App\Exceptions\MysqlUserRefusedException;
 use Exception;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Str;
@@ -23,43 +25,68 @@ class Privileges
     {
         $showPrivileges = $this->showPrivileges($user);
         if (! empty($showPrivileges[$database])) {
-            $this->pdo->exec("REVOKE ALL ON `{$database}`.* FROM `{$user}`@'{$this->host}'");
-            $this->pdo->exec('FLUSH PRIVILEGES');
+            StatementRefusal::guard(
+                fn () => $this->execFlushed("REVOKE ALL ON `{$database}`.* FROM `{$user}`@'{$this->host}'"),
+                "Revoking the privileges of MySQL user '{$user}' on '{$database}'",
+            );
         }
     }
 
     public function revokeAll(string $user): void
     {
-        $this->pdo->exec("REVOKE ALL ON *.* FROM `{$user}`@'{$this->host}'");
-        $this->pdo->exec('FLUSH PRIVILEGES');
+        StatementRefusal::guard(
+            fn () => $this->execFlushed("REVOKE ALL ON *.* FROM `{$user}`@'{$this->host}'"),
+            "Revoking every privilege of MySQL user '{$user}'",
+        );
     }
 
+    /** @throws MysqlUserMissingException when sites-db no longer has $user, which a GRANT must never create */
     public function updatePrivileges(string $user, string $database, string $privileges): void
     {
-        $conn = new Connection($this->pdo);
+        (new Users($this->pdo, $this->host))->refuseMissing($user);
         $this->revokeIfExists($user, $database);
-        $conn->statement("GRANT {$privileges} ON `{$database}`.* TO \"{$user}\"@'{$this->host}'");
-        $conn->statement('FLUSH PRIVILEGES');
+        $conn = new Connection($this->pdo);
+        StatementRefusal::guard(
+            function () use ($conn, $user, $database, $privileges): void {
+                $conn->statement("GRANT {$privileges} ON `{$database}`.* TO \"{$user}\"@'{$this->host}'");
+                $conn->statement('FLUSH PRIVILEGES');
+            },
+            "Granting {$privileges} on '{$database}' to MySQL user '{$user}'",
+        );
     }
 
     /**
      * @return array<string,string>
      *
-     * @throws Exception
+     * @throws MysqlUserRefusedException
      */
     public function showPrivileges(string $user): array
+    {
+        $query = StatementRefusal::guard(fn () => $this->grantsOf($user), "Reading the privileges of MySQL user '{$user}'");
+
+        return $query === null ? [] : $this->grantedDatabases($query, $user);
+    }
+
+    /** SHOW GRANTS run, or null for a user with no grant at all. */
+    private function grantsOf(string $user): ?\PDOStatement
     {
         $query = $this->pdo->prepare("SHOW GRANTS FOR `{$user}`@`{$this->host}`");
         try {
             $query->execute();
         } catch (Exception $e) {
             if (Str::contains($e->getMessage(), 'There is no such grant defined')) {
-                return [];
+                return null;
             }
             throw $e;
         }
 
-        return $this->grantedDatabases($query, $user);
+        return $query;
+    }
+
+    private function execFlushed(string $statement): void
+    {
+        $this->pdo->exec($statement);
+        $this->pdo->exec('FLUSH PRIVILEGES');
     }
 
     /**

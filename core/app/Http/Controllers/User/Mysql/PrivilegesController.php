@@ -25,6 +25,7 @@ class PrivilegesController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Privileges data', content: new OA\JsonContent(ref: '#/components/schemas/MysqlPrivileges')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'sites-db refused the statement (code mysql_user_refused)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
@@ -73,6 +74,7 @@ class PrivilegesController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Privileges updated', content: new OA\JsonContent(ref: '#/components/schemas/SuccessResponse')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, the database server no longer has the account (code mysql_user_missing), or sites-db refused the statement (code mysql_user_refused)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
@@ -126,6 +128,7 @@ class PrivilegesController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Privileges revoked', content: new OA\JsonContent(ref: '#/components/schemas/SuccessResponse')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'sites-db refused the statement (code mysql_user_refused)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**

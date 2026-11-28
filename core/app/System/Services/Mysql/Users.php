@@ -2,9 +2,8 @@
 
 namespace App\System\Services\Mysql;
 
-use App\Exceptions\MysqlUserRefusedException;
+use App\Exceptions\MysqlUserMissingException;
 use Illuminate\Database\Connection;
-use Illuminate\Database\QueryException;
 use PDO;
 
 class Users
@@ -23,6 +22,14 @@ class Users
         return ! empty($result);
     }
 
+    /** @throws MysqlUserMissingException */
+    public function refuseMissing(string $name): void
+    {
+        if (! StatementRefusal::guard(fn () => $this->userExists($name), "Looking up MySQL user '{$name}'")) {
+            throw new MysqlUserMissingException($name);
+        }
+    }
+
     /** Whether $name exists and signs in first with mysql_native_password, the method a copy's import can add to. */
     public function signsInNatively(string $name): bool
     {
@@ -37,21 +44,22 @@ class Users
     {
         $conn = new Connection($this->pdo);
         $query = "CREATE USER ?@'{$this->host}' IDENTIFIED BY ?";
-        self::refusable(fn () => $conn->statement($query, [$name, $password]), "Creating MySQL user '{$name}'", $password);
+        StatementRefusal::guard(fn () => $conn->statement($query, [$name, $password]), "Creating MySQL user '{$name}'", $password);
     }
 
     public function deleteUser(string $name): void
     {
         $conn = new Connection($this->pdo);
-        $query = "DROP USER ?@'{$this->host}'";
-        self::refusable(fn () => $conn->statement($query, [$name]), "Deleting MySQL user '{$name}'");
+        $query = "DROP USER IF EXISTS ?@'{$this->host}'";
+        StatementRefusal::guard(fn () => $conn->statement($query, [$name]), "Deleting MySQL user '{$name}'");
     }
 
     public function renameUser(string $name, string $newName): void
     {
+        $this->refuseMissing($name);
         $conn = new Connection($this->pdo);
         $query = "RENAME USER ?@'{$this->host}' TO ?@'{$this->host}'";
-        self::refusable(fn () => $conn->statement($query, [$name, $newName]), "Renaming MySQL user '{$name}' to '{$newName}'");
+        StatementRefusal::guard(fn () => $conn->statement($query, [$name, $newName]), "Renaming MySQL user '{$name}' to '{$newName}'");
     }
 
     /** Closes every open connection of the user; one with none is no error. */
@@ -62,31 +70,10 @@ class Users
 
     public function changeUserPassword(string $name, string $password): void
     {
+        $this->refuseMissing($name);
         $conn = new Connection($this->pdo);
         $query = "ALTER USER ?@'{$this->host}' IDENTIFIED BY ?";
-        self::refusable(fn () => $conn->statement($query, [$name, $password]), "Changing the password of MySQL user '{$name}'", $password);
+        StatementRefusal::guard(fn () => $conn->statement($query, [$name, $password]), "Changing the password of MySQL user '{$name}'", $password);
         $conn->statement('FLUSH PRIVILEGES');
-    }
-
-    /**
-     * A failed statement's message quotes its SQL with the bindings filled in, the password among them; only the server's reason is kept.
-     *
-     * @throws MysqlUserRefusedException
-     */
-    private static function refusable(callable $statement, string $what, string $password = ''): void
-    {
-        try {
-            $statement();
-        } catch (QueryException $e) {
-            throw new MysqlUserRefusedException("{$what} failed: ".self::serverReason($e, $password), 0);
-        }
-    }
-
-    /** The server's reason quotes the statement it was sent from a syntax error on, the password in it; neither is kept. */
-    private static function serverReason(QueryException $e, string $password): string
-    {
-        $reason = preg_replace("/ near '.*/s", '', $e->getPrevious()?->getMessage() ?? 'the database server refused it.') ?? '';
-
-        return $password === '' ? $reason : str_replace([$password, addslashes($password)], '[password]', $reason);
     }
 }

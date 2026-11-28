@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System;
 
+use App\Exceptions\MysqlUserRefusedException;
 use App\System\Services\Mysql\Privileges;
 use PDO;
 use PDOStatement;
@@ -44,19 +45,18 @@ class MysqlShowPrivilegesTest extends TestCase
         $this->assertSame([], (new Privileges($pdo, '%'))->showPrivileges('bob'));
     }
 
-    public function test_any_other_failure_comes_through(): void
+    public function test_any_other_failure_is_refused_with_the_servers_reason(): void
     {
-        $failure = new \PDOException('SQLSTATE[HY000]: server has gone away');
         $statement = $this->createStub(PDOStatement::class);
-        $statement->method('execute')->willThrowException($failure);
+        $statement->method('execute')->willThrowException(new \PDOException('SQLSTATE[HY000]: server has gone away'));
         $pdo = $this->createStub(PDO::class);
         $pdo->method('prepare')->willReturn($statement);
 
         try {
             (new Privileges($pdo, 'localhost'))->showPrivileges('bob');
-            $this->fail('the failure should come through');
-        } catch (\PDOException $e) {
-            $this->assertSame($failure, $e);
+            $this->fail('the failure should be refused');
+        } catch (MysqlUserRefusedException $e) {
+            $this->assertSame("Reading the privileges of MySQL user 'bob' failed: SQLSTATE[HY000]: server has gone away", $e->getMessage());
         }
     }
 

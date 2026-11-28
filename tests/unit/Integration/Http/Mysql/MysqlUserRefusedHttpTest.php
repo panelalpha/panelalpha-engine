@@ -7,6 +7,7 @@ use App\Models\MysqlUser;
 use App\Models\User;
 use App\System;
 use App\System\Services\Mysql;
+use App\System\Services\Mysql\Privileges;
 use App\System\Services\Mysql\Users;
 use Illuminate\Testing\TestResponse;
 use PDO;
@@ -31,7 +32,7 @@ class MysqlUserRefusedHttpTest extends TestCase
         $this->shop = $this->makeUser('shop', ['mysql_prefix' => 'shop_']);
     }
 
-    public function test_a_password_change_for_a_user_the_server_no_longer_has_is_refused_with_its_reason(): void
+    public function test_a_password_change_the_server_refuses_is_refused_with_its_reason(): void
     {
         $this->shop->mysqlUsers()->create(['user' => 'shop_app']);
         $this->serverRefusing("SQLSTATE[HY000]: General error: 1396 Operation ALTER USER failed for 'shop_app'@'%'");
@@ -64,11 +65,11 @@ class MysqlUserRefusedHttpTest extends TestCase
     public function test_a_delete_the_server_refuses_is_refused_with_its_reason_and_keeps_the_record(): void
     {
         $this->shop->mysqlUsers()->create(['user' => 'shop_app']);
-        $this->serverRefusing("SQLSTATE[HY000]: General error: 1396 Operation DROP USER failed for 'shop_app'@'%'");
+        $this->serverRefusing('SQLSTATE[42000]: Syntax error or access violation: 1227 Access denied; you need (at least one of) the CREATE USER privilege(s) for this operation');
 
         $response = $this->deleteJson('/api/projects/shop/mysql/users/app');
 
-        $this->assertRefused($response, "Deleting MySQL user 'shop_app' failed: SQLSTATE[HY000]: General error: 1396 Operation DROP USER failed for 'shop_app'@'%'");
+        $this->assertRefused($response, "Deleting MySQL user 'shop_app' failed: SQLSTATE[42000]: Syntax error or access violation: 1227 Access denied; you need (at least one of) the CREATE USER privilege(s) for this operation");
         $this->assertTrue(MysqlUser::query()->where('user', 'shop_app')->exists());
     }
 
@@ -83,6 +84,17 @@ class MysqlUserRefusedHttpTest extends TestCase
         $this->assertSame(['shop_app'], MysqlUser::query()->pluck('user')->all());
     }
 
+    public function test_a_privilege_change_the_server_refuses_is_refused_with_its_reason(): void
+    {
+        $this->shop->mysqlUsers()->create(['user' => 'shop_app']);
+        $this->shop->mysqlDatabases()->create(['database' => 'shop_db']);
+        $this->serverRefusing("SQLSTATE[42000]: Syntax error or access violation: 1044 Access denied for user 'root'@'%' to database 'shop_db'");
+
+        $response = $this->putJson('/api/projects/shop/mysql/privileges/app/db', ['privileges' => 'SELECT']);
+
+        $this->assertRefused($response, "Reading the privileges of MySQL user 'shop_app' failed: SQLSTATE[42000]: Syntax error or access violation: 1044 Access denied for user 'root'@'%' to database 'shop_db'");
+    }
+
     private function assertRefused(TestResponse $response, string $reason): void
     {
         $response->assertUnprocessable()
@@ -94,7 +106,7 @@ class MysqlUserRefusedHttpTest extends TestCase
         $this->assertStringNotContainsString(self::PASSWORD, (string) $response->getContent());
     }
 
-    /** sites-db, answering every account statement with $reason. */
+    /** sites-db, which still has every account and answers every statement on one with $reason. */
     private function serverRefusing(string $reason): void
     {
         $refusing = new class($reason) extends PDO
@@ -106,27 +118,34 @@ class MysqlUserRefusedHttpTest extends TestCase
 
             public function prepare(string $query, array $options = []): PDOStatement|false
             {
+                if (str_starts_with($query, 'SELECT 1 FROM mysql.user')) {
+                    return parent::prepare('SELECT ?', $options);
+                }
                 throw new \PDOException($this->reason);
             }
         };
-        $users = new Users($refusing, '%');
 
-        $this->app->instance(System::class, new class($users) extends System
+        $this->app->instance(System::class, new class($refusing) extends System
         {
-            public function __construct(private readonly Users $users) {}
+            public function __construct(private readonly PDO $refusing) {}
 
             public function mysql(): Mysql
             {
-                return new class($this->users) extends Mysql
+                return new class($this->refusing) extends Mysql
                 {
-                    public function __construct(private readonly Users $refusing)
+                    public function __construct(private readonly PDO $refusing)
                     {
                         parent::__construct();
                     }
 
                     public function users(): Users
                     {
-                        return $this->refusing;
+                        return new Users($this->refusing, '%');
+                    }
+
+                    public function privileges(): Privileges
+                    {
+                        return new Privileges($this->refusing, '%');
                     }
                 };
             }

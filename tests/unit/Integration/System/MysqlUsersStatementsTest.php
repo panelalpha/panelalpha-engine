@@ -2,6 +2,8 @@
 
 namespace Tests\Integration\System;
 
+use App\Exceptions\MysqlUserMissingException;
+use App\Exceptions\MysqlUserRefusedException;
 use App\System\Services\Mysql\Users;
 use PDO;
 use PDOStatement;
@@ -35,12 +37,12 @@ class MysqlUsersStatementsTest extends TestCase
 
         (new Users($pdo, 'localhost'))->deleteUser('alice_u');
 
-        $this->assertSame([["DROP USER ?@'localhost'", 'alice_u', null]], $this->statements($pdo));
+        $this->assertSame([["DROP USER IF EXISTS ?@'localhost'", 'alice_u', null]], $this->statements($pdo));
     }
 
     public function test_a_user_is_renamed_on_the_same_host(): void
     {
-        $pdo = $this->server();
+        $pdo = $this->server(['alice_u']);
 
         (new Users($pdo, '%'))->renameUser('alice_u', 'bob_u');
 
@@ -49,7 +51,7 @@ class MysqlUsersStatementsTest extends TestCase
 
     public function test_a_password_change_is_flushed(): void
     {
-        $pdo = $this->server();
+        $pdo = $this->server(['alice_u']);
 
         (new Users($pdo, '%'))->changeUserPassword('alice_u', 'n3w');
 
@@ -57,6 +59,45 @@ class MysqlUsersStatementsTest extends TestCase
             ["ALTER USER ?@'%' IDENTIFIED BY ?", 'alice_u', 'n3w'],
             ['FLUSH PRIVILEGES', null, null],
         ], $this->statements($pdo));
+    }
+
+    public function test_a_user_the_server_no_longer_has_is_neither_renamed_nor_given_a_password(): void
+    {
+        $pdo = $this->server();
+        $users = new Users($pdo, '%');
+
+        foreach ([fn () => $users->renameUser('alice_u', 'bob_u'), fn () => $users->changeUserPassword('alice_u', 'test-secret-value')] as $statement) {
+            try {
+                $statement();
+                $this->fail('the statement should have been refused');
+            } catch (MysqlUserMissingException $e) {
+                $this->assertSame("MySQL user 'alice_u' no longer exists on the database server; delete it and create it again.", $e->getMessage());
+            }
+        }
+        $this->assertSame([], $this->statements($pdo));
+    }
+
+    public function test_a_lookup_the_server_refuses_is_refused_with_its_reason(): void
+    {
+        $refusing = new class extends PDO
+        {
+            public function __construct()
+            {
+                parent::__construct('sqlite::memory:');
+            }
+
+            public function prepare(string $query, array $options = []): PDOStatement|false
+            {
+                throw new \PDOException("SQLSTATE[42000]: Syntax error or access violation: 1142 SELECT command denied to user 'root'@'%' for table `mysql`.`user`");
+            }
+        };
+
+        try {
+            (new Users($refusing, '%'))->changeUserPassword('alice_u', 'test-secret-value');
+            $this->fail('the lookup should have been refused');
+        } catch (MysqlUserRefusedException $e) {
+            $this->assertSame("Looking up MySQL user 'alice_u' failed: SQLSTATE[42000]: Syntax error or access violation: 1142 SELECT command denied to user 'root'@'%' for table `mysql`.`user`", $e->getMessage());
+        }
     }
 
     public function test_a_refused_create_or_password_change_never_repeats_the_password(): void
@@ -67,6 +108,11 @@ class MysqlUsersStatementsTest extends TestCase
             {
                 parent::__construct('sqlite::memory:');
                 $this->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            }
+
+            public function prepare(string $query, array $options = []): PDOStatement|false
+            {
+                return parent::prepare(str_starts_with($query, 'SELECT 1 FROM mysql.user') ? 'SELECT ?' : $query, $options);
             }
         };
         $users = new Users($refusing, '%');
@@ -94,6 +140,9 @@ class MysqlUsersStatementsTest extends TestCase
 
             public function prepare(string $query, array $options = []): PDOStatement|false
             {
+                if (str_starts_with($query, 'SELECT 1 FROM mysql.user')) {
+                    return parent::prepare('SELECT ?', $options);
+                }
                 throw new \PDOException("SQLSTATE[42000]: Syntax error or access violation: 1064 You have an error in your SQL syntax; check the manual that corresponds to your MariaDB server version for the right syntax to use near 'test-secret-value' at line 1");
             }
         };

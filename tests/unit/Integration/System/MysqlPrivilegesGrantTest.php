@@ -51,7 +51,7 @@ class MysqlPrivilegesGrantTest extends TestCase
     }
 
     /**
-     * A Privileges whose `SHOW GRANTS` answers with $grantLines; every other statement is recorded in $executed.
+     * A Privileges whose user exists and whose `SHOW GRANTS` answers with $grantLines; every other statement is recorded in $executed.
      *
      * @param  list<string>  $grantLines
      * @param  list<string>  $executed
@@ -70,6 +70,9 @@ class MysqlPrivilegesGrantTest extends TestCase
 
             public function prepare(string $query, array $options = []): PDOStatement|false
             {
+                if (str_starts_with($query, 'SELECT 1 FROM mysql.user')) {
+                    return parent::prepare('SELECT ?');
+                }
                 if (! str_starts_with($query, 'SHOW GRANTS')) {
                     $this->executed[] = $query;
 

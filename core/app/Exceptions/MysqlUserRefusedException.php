@@ -11,6 +11,6 @@ class MysqlUserRefusedException extends \RuntimeException
 
     public function asProblem(): ProblemException
     {
-        return ProblemException::one(self::FIELD, self::CODE, $this->getMessage());
+        return ProblemException::one(self::FIELD, static::CODE, $this->getMessage());
     }
 }
