@@ -341,9 +341,8 @@ final class RootDocker
     {
         return $this->hostBuild(__FUNCTION__, $container, [
             ...$commands->jsValues(),
-            $commands->keepLockfiles ? 'keep-lockfiles' : '',
             $commands->legacyOpenssl ? 'legacy-openssl' : '',
-            ...BuildStep::listed(self::stepsOf($commands->install, [])),
+            ...BuildStep::listed(self::stepsOf($commands->install, [BuildStep::KEEP_LOCKFILES])),
             ...BuildStep::listed(self::stepsOf($commands->build, [])),
         ]);
     }
@@ -484,8 +483,8 @@ final class RootDocker
      */
     private function plainSteps(BuildCommands $commands, array $installKinds, array $buildKinds): array
     {
-        if ($commands->keepLockfiles || $commands->legacyOpenssl) {
-            throw InvalidArgument::of('build option', $commands->keepLockfiles ? 'keep-lockfiles' : 'legacy-openssl');
+        if ($commands->legacyOpenssl) {
+            throw InvalidArgument::of('build option', 'legacy-openssl');
         }
 
         return [

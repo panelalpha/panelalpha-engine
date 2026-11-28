@@ -2,7 +2,7 @@
 
 namespace App\Lib\Deploy\Platform\Runtime;
 
-use App\System\Privileged\BuildCommands;
+use App\System\Privileged\BuildStep;
 
 /**
  * A lockfile the frozen install refused because it no longer matches package.json, and the same install without
@@ -47,25 +47,66 @@ final class StaleLockfile
         return false;
     }
 
-    /**
-     * $install installing from package.json instead of its lockfile, or null when it is not one frozen install; the
-     * host build keeps the lockfiles the install rewrites ({@see BuildCommands::withKeptLockfiles()}).
-     */
+    /** $install with each frozen step installing from package.json, or null when no step is frozen. */
     public static function unfrozen(string $install): ?string
     {
-        [$prefix, $command] = HostBuildCommands::jsCommand(trim($install));
-        if (preg_match('/\s&&\s/', $command) === 1) {
-            return null;
+        [$prefix, $segments] = self::segments($install);
+        $changed = false;
+        foreach ($segments as $i => $segment) {
+            $unfrozen = self::unfrozenSegment($segment);
+            if ($unfrozen !== null) {
+                $segments[$i] = $unfrozen;
+                $changed = true;
+            }
         }
-        $body = HostNodeBuild::stripLeadingEnvAssignments($command);
-        $unfrozen = $body;
+
+        return $changed ? $prefix.implode(' && ', $segments) : null;
+    }
+
+    /**
+     * The steps of {@see unfrozen()} that the host build runs keeping the checkout's lockfiles, by their text: each
+     * frozen step of $install, unfrozen.
+     *
+     * @return array<string, BuildStep>
+     */
+    public static function keptSteps(string $install): array
+    {
+        $steps = [];
+        foreach (self::segments($install)[1] as $segment) {
+            $unfrozen = self::unfrozenSegment($segment);
+            if ($unfrozen !== null) {
+                $steps[$unfrozen] = BuildStep::keepingLockfiles($unfrozen);
+            }
+        }
+
+        return $steps;
+    }
+
+    /**
+     * What the engine put in front of $install, and the `&&` steps after it.
+     *
+     * @return array{string, list<string>}
+     */
+    private static function segments(string $install): array
+    {
+        [$prefix, $command] = HostBuildCommands::jsCommand(trim($install));
+
+        return [$prefix, preg_split('/\s+&&\s+/', $command) ?: []];
+    }
+
+    /** One `&&` step, keeping its leading `KEY=value` env, or null when it is not a frozen install. */
+    private static function unfrozenSegment(string $segment): ?string
+    {
+        $command = HostNodeBuild::stripLeadingEnvAssignments($segment);
+        $env = substr(trim($segment), 0, strlen(trim($segment)) - strlen($command));
+        $unfrozen = $command;
         foreach (self::UNFROZEN as $pattern => $replacement) {
             $unfrozen = (string) preg_replace($pattern, $replacement, $unfrozen, 1);
         }
-        if ($unfrozen === $body || str_contains($unfrozen, "'")) {
+        if ($unfrozen === $command || str_contains($unfrozen, "'")) {
             return null;
         }
 
-        return $prefix.substr($command, 0, strlen($command) - strlen($body)).$unfrozen;
+        return $env.$unfrozen;
     }
 }

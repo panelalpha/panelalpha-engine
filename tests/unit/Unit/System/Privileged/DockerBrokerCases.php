@@ -157,21 +157,21 @@ final class DockerBrokerCases
             [BuildStep::command('composer run-script --no-interaction post-autoload-dump')->optional(), BuildStep::publish(['vendor:publish --tag=laravel-assets --ansi --force'])->optional()],
             true, '8.3', false, true, false, false, [],
         );
-        $npm = new BuildCommands('', false, false, false, false, [BuildStep::command('npm ci')], [BuildStep::command('npm run build')]);
-        $pnpm = new BuildCommands('pnpm@9.15.0', true, false, true, true, [BuildStep::command('pnpm install --no-frozen-lockfile')], [BuildStep::command('pnpm run build')]);
-        $yarn = new BuildCommands(BuildCommands::COREPACK_ENABLED, true, true, false, false, [BuildStep::command('yarn install --immutable')], [BuildStep::command('yarn build')]);
-        $go = new BuildCommands('', false, false, false, false, [BuildStep::command('go mod download')], [BuildStep::go('app', './cmd/api', true, ['cmd/api', 'cmd/worker'])]);
+        $npm = new BuildCommands('', false, false, false, [BuildStep::command('npm ci')], [BuildStep::command('npm run build')]);
+        $pnpm = new BuildCommands('pnpm@9.15.0', true, false, true, [BuildStep::keepingLockfiles('pnpm install --no-frozen-lockfile')], [BuildStep::command('pnpm run build')]);
+        $yarn = new BuildCommands(BuildCommands::COREPACK_ENABLED, true, true, false, [BuildStep::command('yarn install --immutable')], [BuildStep::command('yarn build')]);
+        $go = new BuildCommands('', false, false, false, [BuildStep::command('go mod download')], [BuildStep::go('app', './cmd/api', true, ['cmd/api', 'cmd/worker'])]);
 
         yield 'nodeBuild' => [fn () => $d()->nodeBuild($node, $npm), false];
         yield 'nodeBuild, labelled as a step' => [fn () => $d()->withRunLabel($d()->nodeBuild($node, $npm), 'panelalpha.step', self::STEP), false];
         yield 'nodeBuild, pnpm unfrozen with legacy OpenSSL' => [fn () => $d()->nodeBuild($node, $pnpm), false];
-        yield 'commandBuild' => [fn () => $d()->commandBuild($node, new BuildCommands('', false, false, false, false, [BuildStep::command('pip install -r requirements.txt')], [])), false];
+        yield 'commandBuild' => [fn () => $d()->commandBuild($node, new BuildCommands('', false, false, false, [BuildStep::command('pip install -r requirements.txt')], [])), false];
         yield 'commandBuild, Go' => [fn () => $d()->commandBuild($node, $go), false];
-        yield 'commandBuild, Python' => [fn () => $d()->commandBuild($node, new BuildCommands('', false, false, false, false, [BuildStep::python('uv', 'server')], [])), false];
-        yield 'commandBuild, Rust' => [fn () => $d()->commandBuild($node, new BuildCommands('', false, false, false, false, [BuildStep::rustPackages()], [BuildStep::cargoLocked()])), false];
-        yield 'commandBuild, Gradle' => [fn () => $d()->commandBuild($node, new BuildCommands('', false, false, false, false, [], [BuildStep::gradleWrapper(), BuildStep::javaArtifact()])), false];
+        yield 'commandBuild, Python' => [fn () => $d()->commandBuild($node, new BuildCommands('', false, false, false, [BuildStep::python('uv', 'server')], [])), false];
+        yield 'commandBuild, Rust' => [fn () => $d()->commandBuild($node, new BuildCommands('', false, false, false, [BuildStep::rustPackages()], [BuildStep::cargoLocked()])), false];
+        yield 'commandBuild, Gradle' => [fn () => $d()->commandBuild($node, new BuildCommands('', false, false, false, [], [BuildStep::gradleWrapper(), BuildStep::javaArtifact()])), false];
         yield 'rustLibraries' => [fn () => $d()->rustLibraries($node, 'check'), false];
-        yield 'siteBuild' => [fn () => $d()->siteBuild($site, new BuildCommands('', false, false, false, false, [], [BuildStep::command('hugo --gc --minify --baseURL /')])), false];
+        yield 'siteBuild' => [fn () => $d()->siteBuild($site, new BuildCommands('', false, false, false, [], [BuildStep::command('hugo --gc --minify --baseURL /')])), false];
         yield 'siteBuild, yarn' => [fn () => $d()->siteBuild($site, $yarn), false];
         yield 'phpBuild' => [fn () => $d()->phpBuild($php, $phpSteps), false];
         yield 'phpBuild, Laravel' => [fn () => $d()->phpBuild($php, $laravelSteps), false];

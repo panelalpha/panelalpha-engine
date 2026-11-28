@@ -56,7 +56,7 @@ def build_steps(*kinds):
 
 
 read_js = reads(hostbuildscripts.corepack, flag('ci-install-env'), flag('ignore-yarn-path'))
-read_node_steps = reads(read_js, flag('keep-lockfiles'), flag('legacy-openssl'), build_steps(), build_steps())
+read_node_steps = reads(read_js, flag('legacy-openssl'), build_steps('keep-lockfiles'), build_steps())
 read_command_steps = reads(
     read_js, build_steps('python', 'rust-packages'),
     build_steps('go', 'cargo-locked', 'gradle-wrapper', 'java-artifact'),

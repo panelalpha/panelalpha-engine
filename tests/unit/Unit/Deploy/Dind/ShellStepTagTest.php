@@ -34,7 +34,7 @@ class ShellStepTagTest extends TestCase
         $this->assertSame('docker.nodeBuild', LocalRoot::action($tagged));
         $this->assertSame('abc', $build['labels']['panelalpha.step'] ?? null);
         $this->assertSame('node:22', $build['image']);
-        $this->assertSame(['', '', '', '', '', '0', '1', 'command', '', 'npm ci'], $build['steps']);
+        $this->assertSame(['', '', '', '', '0', '1', 'command', '', 'npm ci'], $build['steps']);
     }
 
     public function test_any_other_command_is_left_alone(): void

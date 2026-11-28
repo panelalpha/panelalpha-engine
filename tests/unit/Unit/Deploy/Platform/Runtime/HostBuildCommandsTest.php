@@ -34,7 +34,7 @@ class HostBuildCommandsTest extends TestCase
         $this->assertSame(['', true, false], [$commands->corepack, $commands->ciInstallEnv, $commands->ignoreYarnPath]);
         $this->assertEquals([BuildStep::command('npm ci --no-audit --no-fund')], $commands->install);
         $this->assertEquals([BuildStep::command('npm run build')], $commands->build);
-        $this->assertFalse($commands->keepLockfiles || $commands->legacyOpenssl);
+        $this->assertFalse($commands->legacyOpenssl);
     }
 
     public function test_corepack_is_the_pnpm_it_prepares_or_its_shims(): void

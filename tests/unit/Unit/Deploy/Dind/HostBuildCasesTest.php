@@ -102,8 +102,9 @@ class HostBuildCasesTest extends TestCase
         string $appRoot
     ): array {
         $unfrozen = ($caller['retry'] ?? null) === 'unfrozen';
-        $commands = HostBuildCommands::of($unfrozen ? (string) StaleLockfile::unfrozen($install) : $install, $build);
-        $commands = $unfrozen ? $commands->withKeptLockfiles() : $commands;
+        $commands = $unfrozen
+            ? HostBuildCommands::of((string) StaleLockfile::unfrozen($install), $build, StaleLockfile::keptSteps($install))
+            : HostBuildCommands::of($install, $build);
         $commands = ($caller['legacy'] ?? false) === true ? $commands->withLegacyOpenssl() : $commands;
 
         return $builder->nodeBuildArgv($account, $image, $commands, $env, $isolateNodeModules, $isNode, $appRoot);

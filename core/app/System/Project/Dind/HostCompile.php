@@ -404,7 +404,7 @@ class HostCompile
         [$installCmd, $buildCmd] = self::commandsForImage($image, $install, $build);
         $recipeEnv = is_array($decision['env'] ?? null) ? $decision['env'] : [];
         try {
-            $this->runContainer($projectDir, $image, $installCmd, $buildCmd, $recipeEnv, $isolateNodeModules, $isNode, $appRoot, false, $this->engineSteps($decision, $projectDir));
+            $this->runContainer($projectDir, $image, $installCmd, $buildCmd, $recipeEnv, $isolateNodeModules, $isNode, $appRoot, $this->engineSteps($decision, $projectDir));
         } catch (\Exception $e) {
             $jdkImage = $e instanceof DeployCancelledException ? null : self::retryJdkImage($decision, $e->getMessage());
             $unfrozen = $isNode ? self::unfrozenInstallAfter($e, $installCmd) : null;
@@ -412,7 +412,7 @@ class HostCompile
             if ($jdkImage !== null) {
                 $this->compileOnOtherJdk($decision, $projectDir, $jdkImage, $installCmd, $buildCmd, $recipeEnv, $appRoot);
             } elseif ($unfrozen !== null) {
-                $this->compileWithoutFrozenLockfile($logger, $projectDir, $image, $unfrozen, $buildCmd, $recipeEnv, $isolateNodeModules, $appRoot);
+                $this->compileWithoutFrozenLockfile($logger, $projectDir, $image, $installCmd, $buildCmd, $recipeEnv, $isolateNodeModules, $appRoot);
             } elseif ($toolchainImage !== null) {
                 $this->compileWithToolchain($logger, $e, $projectDir, $toolchainImage, $installCmd, $buildCmd, $recipeEnv, $isolateNodeModules, $appRoot);
             } elseif (! $mayRetryOnNode) {
@@ -466,6 +466,8 @@ class HostCompile
     }
 
     /**
+     * $install again without its freeze, each unfrozen step keeping the checkout's lockfiles.
+     *
      * @param  array<string, mixed>  $env
      */
     private function compileWithoutFrozenLockfile(
@@ -478,8 +480,9 @@ class HostCompile
         bool $isolateNodeModules,
         string $appRoot = ''
     ): void {
-        $logger?->warn('The lockfile does not match package.json, so the frozen install refused it; installing from package.json instead: '.$install);
-        $this->runContainer($projectDir, $image, $install, $build, $env, $isolateNodeModules, true, $appRoot, true);
+        $unfrozen = (string) StaleLockfile::unfrozen($install);
+        $logger?->warn('The lockfile does not match package.json, so the frozen install refused it; installing from package.json instead: '.$unfrozen);
+        $this->runContainer($projectDir, $image, $unfrozen, $build, $env, $isolateNodeModules, true, $appRoot, StaleLockfile::keptSteps($install));
     }
 
     /** The full image of a slim $image whose compile died on a program only the full one carries. */
@@ -816,7 +819,7 @@ class HostCompile
             $unfrozen = self::unfrozenInstallAfter($e, $installCmd);
             $toolchainImage = self::toolchainImageAfter($e, $image);
             if ($unfrozen !== null) {
-                $this->compileWithoutFrozenLockfile($logger, $projectDir, $image, $unfrozen, $buildCmd, $recipeEnv, $cached, $frontend['root']);
+                $this->compileWithoutFrozenLockfile($logger, $projectDir, $image, $installCmd, $buildCmd, $recipeEnv, $cached, $frontend['root']);
             } elseif ($toolchainImage !== null) {
                 $this->compileWithToolchain($logger, $e, $projectDir, $toolchainImage, $installCmd, $buildCmd, $recipeEnv, $cached, $frontend['root']);
             } elseif (! HostNodeBuild::isBunImage($image)) {
@@ -1087,7 +1090,7 @@ class HostCompile
             "The build refused the JDK in {$declared}; compiling again with {$jdkImage}, the JDK it asked for"
         );
         $image = $this->commandRuntimeImage(['image' => $jdkImage] + $decision, $projectDir);
-        $this->runContainer($projectDir, $image, $install, $build, $env, false, false, $appRoot, false, $this->engineSteps($decision, $projectDir));
+        $this->runContainer($projectDir, $image, $install, $build, $env, false, false, $appRoot, $this->engineSteps($decision, $projectDir));
         $this->project->composeWriter()->replaceAppImage(
             $declared,
             $jdkImage,
@@ -1484,7 +1487,6 @@ class HostCompile
 
     /**
      * @param  array<string, mixed>  $env
-     * @param  bool  $keepLockfiles  the install is an unfrozen one, whose rewritten lockfiles the checkout does not keep
      * @param  array<string, BuildStep>  $engineSteps  the steps the engine resolved for the project, by their text
      */
     private function runContainer(
@@ -1496,12 +1498,10 @@ class HostCompile
         bool $isolateNodeModules = true,
         bool $isNode = true,
         string $appRoot = '',
-        bool $keepLockfiles = false,
         array $engineSteps = []
     ): void {
         $account = $this->compilingAccount($projectDir);
         $commands = HostBuildCommands::of($install, $build, $engineSteps);
-        $commands = $keepLockfiles ? $commands->withKeptLockfiles() : $commands;
         if ($isNode) {
             $env = $this->withNodeModulesLinker($env, $projectDir, $appRoot);
             $env = $this->withoutUnusableYarnPath($env, $projectDir, $appRoot);

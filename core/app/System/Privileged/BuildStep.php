@@ -2,6 +2,8 @@
 
 namespace App\System\Privileged;
 
+use App\Lib\Deploy\Platform\Runtime\HostNodeBuild;
+
 /**
  * One step of a host build's install or build, as the root broker reads it: the project's own command, or a step the
  * broker writes itself from values (a Go build, the artisan publishes), either allowed to fail on its own.
@@ -9,6 +11,8 @@ namespace App\System\Privileged;
 final class BuildStep
 {
     public const COMMAND = 'command';
+
+    public const KEEP_LOCKFILES = 'keep-lockfiles';
 
     public const PUBLISH = 'publish';
 
@@ -47,6 +51,19 @@ final class BuildStep
     public static function command(string $run): self
     {
         return new self(self::COMMAND, [Arguments::operand($run)]);
+    }
+
+    /**
+     * An install of the project's own that may rewrite the lockfiles, run between a copy of the checkout's lockfiles and
+     * their return; its leading `KEY=value` words stay outside, and the install itself holds no single quote.
+     */
+    public static function keepingLockfiles(string $run): self
+    {
+        if (str_contains(HostNodeBuild::stripLeadingEnvAssignments($run), "'")) {
+            throw InvalidArgument::of('install keeping the lockfiles', $run);
+        }
+
+        return new self(self::KEEP_LOCKFILES, [Arguments::operand($run)]);
     }
 
     /**

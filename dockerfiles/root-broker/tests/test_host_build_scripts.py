@@ -109,8 +109,8 @@ class ScriptTest(HostBuildTest):
                 self.assertTrue(script.endswith(' && ' + build), script)
 
     def test_the_options_core_names_are_the_ones_the_script_carries(self):
-        given = ['pnpm@9.15.0', 'ci-install-env', '', 'keep-lockfiles', 'legacy-openssl',
-                 *support.build_steps('pnpm install --no-frozen-lockfile'), *support.build_steps('pnpm run build')]
+        given = ['pnpm@9.15.0', 'ci-install-env', '', 'legacy-openssl',
+                 *steps(('keep-lockfiles', '', 'pnpm install --no-frozen-lockfile')), *support.build_steps('pnpm run build')]
         script = self.container('docker.nodeBuild', *self.request(steps=given)).cmd[-1]
         self.assertIn('corepack enable --install-directory /tmp/corepack-bin && corepack prepare pnpm@9.15.0 --activate'
                       ' && if [ -f /app/package.json ]', script)
@@ -210,8 +210,8 @@ class OptionRefusalTest(HostBuildTest):
     INSTALL = support.build_steps('npm ci')
     BUILD = support.build_steps('npm run build')
 
-    def node(self, corepack='', ci='', yarn='', keep='', legacy='', install=INSTALL, build=BUILD):
-        return self.request(steps=[corepack, ci, yarn, keep, legacy, *install, *build])
+    def node(self, corepack='', ci='', yarn='', legacy='', install=INSTALL, build=BUILD):
+        return self.request(steps=[corepack, ci, yarn, legacy, *install, *build])
 
     def test_corepack_is_off_shims_or_a_pnpm_release(self):
         for spec in ('', 'enable', 'pnpm@9', 'pnpm@9.15', 'pnpm@10.20.0'):
@@ -225,32 +225,39 @@ class OptionRefusalTest(HostBuildTest):
                              why='corepack')
 
     def test_each_flag_is_its_own_word_or_nothing(self):
-        for at, word in ((1, 'ci-install-env'), (2, 'ignore-yarn-path'), (3, 'keep-lockfiles'), (4, 'legacy-openssl')):
-            for bad in ('1', 'yes', 'true', word + ' ', '-' + word, 'ci-install-env' if at != 1 else 'keep-lockfiles'):
+        for at, word in ((1, 'ci-install-env'), (2, 'ignore-yarn-path'), (3, 'legacy-openssl')):
+            for bad in ('1', 'yes', 'true', word + ' ', '-' + word, 'keep-lockfiles',
+                        'ci-install-env' if at != 1 else 'legacy-openssl'):
                 with self.subTest(flag=word, value=bad):
-                    given = ['', '', '', '', '', *self.INSTALL, *self.BUILD]
+                    given = ['', '', '', '', *self.INSTALL, *self.BUILD]
                     given[at] = bad
                     self.refused('docker.nodeBuild', *self.request(steps=given), why='flag')
 
-    def test_only_a_node_build_keeps_lockfiles_or_turns_on_legacy_openssl(self):
+    def test_only_a_node_builds_install_keeps_lockfiles(self):
+        kept = steps(('keep-lockfiles', '', 'npm install'))
+        self.container('docker.nodeBuild', *self.node(install=kept))
+        self.refused('docker.nodeBuild', *self.node(build=kept), why='build step')
         for action in PLAIN_BUILDS:
             with self.subTest(action=action):
-                kept = ['', '', '', 'keep-lockfiles', '', *self.INSTALL, *self.BUILD]
-                self.refused(action, *self.request(steps=kept))
+                self.refused(action, *self.request(steps=['', '', '', *kept, *self.BUILD]), why='build step')
+                self.refused(action, *self.request(steps=['', '', '', 'legacy-openssl', *self.INSTALL, *self.BUILD]))
 
     def test_an_option_with_nothing_to_apply_it_to_is_refused(self):
         self.refused('docker.nodeBuild', *self.node(corepack='enable', install=['0']), why='corepack with no install')
-        for option in ({'ci': 'ci-install-env'}, {'yarn': 'ignore-yarn-path'}, {'keep': 'keep-lockfiles'}):
+        for option in ({'ci': 'ci-install-env'}, {'yarn': 'ignore-yarn-path'}):
             with self.subTest(option=option):
                 self.refused('docker.nodeBuild', *self.node(install=['0'], **option), why='option with no install')
         self.refused('docker.nodeBuild', *self.node(legacy='legacy-openssl', build=['0']), why='with no build')
 
     def test_kept_lockfiles_never_take_a_quote_into_their_shell(self):
-        quoted = support.build_steps("npm install --registry='https://x'")
-        self.refused('docker.nodeBuild', *self.node(keep='keep-lockfiles', install=quoted), why='single quote')
-        own = support.build_steps("A='x y' npm install")
-        script = self.container('docker.nodeBuild', *self.node(keep='keep-lockfiles', install=own)).cmd[-1]
+        quoted = steps(('keep-lockfiles', '', "npm install --registry='https://x'"))
+        self.refused('docker.nodeBuild', *self.node(install=quoted), why='single quote')
+        own = steps(('keep-lockfiles', '', "A='x y' npm install"))
+        script = self.container('docker.nodeBuild', *self.node(install=own)).cmd[-1]
         self.assertIn("else A='x y' sh -c 'for f in ", script)
+        for bad in ('npm install\nid', '-x'):
+            with self.subTest(install=bad):
+                self.refused('docker.nodeBuild', *self.node(install=steps(('keep-lockfiles', '', bad))))
 
     def test_a_step_is_one_of_the_kinds_its_build_takes(self):
         go = ('go', '', 'app', '.', '', '0')
@@ -258,7 +265,7 @@ class OptionRefusalTest(HostBuildTest):
         for action, kind in (('docker.nodeBuild', go), ('docker.nodeBuild', publish), ('docker.siteBuild', go),
                              ('docker.commandBuild', publish)):
             with self.subTest(action=action, kind=kind[0]):
-                prefix = ['', '', '', '', ''] if action == 'docker.nodeBuild' else ['', '', '']
+                prefix = ['', '', '', ''] if action == 'docker.nodeBuild' else ['', '', '']
                 self.refused(action, *self.request(steps=[*prefix, '0', *steps(kind)]), why='build step')
         for kind in ('run', 'shell', 'script', 'Command', 'command ', '-command', ''):
             with self.subTest(kind=kind):

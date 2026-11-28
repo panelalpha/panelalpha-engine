@@ -54,7 +54,7 @@ class DindHostBuilderTest extends TestCase
         $this->assertContains('/home/groupoffice/project:/app', $build['mounts']);
         $this->assertSame('/app/www', $build['workdir']);
         $this->assertContains(ProjectCache::dirFor('groupoffice').'/node_modules:/app/www/node_modules', $build['mounts']);
-        $this->assertSame(['', '', '', '', '', '1', 'command', '', 'npm ci', '1', 'command', '', 'npm run build'], $build['steps']);
+        $this->assertSame(['', '', '', '', '1', 'command', '', 'npm ci', '1', 'command', '', 'npm run build'], $build['steps']);
     }
 
     public function test_the_composer_pass_runs_in_the_app_root(): void

@@ -11,13 +11,14 @@ PNPM_INSTALL = 'pnpm install --frozen-lockfile'
 YARN_INSTALL = 'yarn install --frozen-lockfile --ignore-engines'
 
 
-def run(command):
+def run(command, kind='command'):
     """The project's own line as its only step."""
-    return () if command == '' else (('command', False, command),)
+    return () if command == '' else ((kind, False, command),)
 
 
 def node(install, build, directory='/app', corepack='', ci=False, yarn=False, keep=False, legacy=False):
-    return scripts.node_build(directory, corepack, ci, yarn, keep, legacy, run(install), run(build)).removeprefix(TRAP)
+    installs = run(install, 'keep-lockfiles' if keep else 'command')
+    return scripts.node_build(directory, corepack, ci, yarn, legacy, installs, run(build)).removeprefix(TRAP)
 
 
 def plain(install, build, corepack='', ci=False):
@@ -100,7 +101,7 @@ class NodeBuildTest(unittest.TestCase):
         self.assertEqual(scripts.install_key('HUSKY=0 LEFTHOOK=0 CI=1 YARN_IGNORE_PATH=1 yarn install --immutable'),
                          script.split('grep -qsx ')[1].split(' ')[0])
 
-    def test_an_unfrozen_install_keeps_the_checkouts_lockfiles_and_stays_one_step(self):
+    def test_an_unfrozen_install_keeps_the_checkouts_lockfiles(self):
         script = node('npm install --no-audit --no-fund', 'npm run build', ci=True, keep=True)
         lockfiles = 'for f in package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock; '
         kept = (f"HUSKY=0 LEFTHOOK=0 CI=1 sh -c '{lockfiles}"
@@ -115,6 +116,15 @@ class NodeBuildTest(unittest.TestCase):
         self.assertIn("else YARN_NODE_LINKER=node-modules sh -c 'for f in ", script)
         self.assertIn('done; yarn install --no-immutable; s=$?;', script)
 
+    def test_each_unfrozen_step_keeps_the_lockfiles_where_it_runs(self):
+        steps = (('keep-lockfiles', False, 'npm install'), ('command', False, 'cd web'),
+                 ('keep-lockfiles', False, 'YARN_NODE_LINKER=node-modules yarn install --no-immutable'))
+        script = scripts.node_build('/app', '', True, False, False, steps, ()).removeprefix(TRAP)
+        install = script.split('then echo "node_modules cache hit"; else ')[1]
+        self.assertTrue(install.startswith("HUSKY=0 LEFTHOOK=0 CI=1 sh -c 'for f in "), install)
+        self.assertIn("exit $s' && cd web && YARN_NODE_LINKER=node-modules sh -c 'for f in ", install)
+        self.assertIn('done; yarn install --no-immutable; s=$?;', install)
+
     def test_legacy_openssl_leads_the_build_only(self):
         script = node('npm ci', 'npm run build && npm run docs', legacy=True)
         expected = f'echo "{scripts.INSTALLED_MARKER}" && {scripts.LEGACY_OPENSSL} && npm run build && npm run docs'
@@ -127,7 +137,7 @@ class NodeBuildTest(unittest.TestCase):
         self.assertTrue(node('npm ci', '').endswith('then exit $pa_install_status; fi; }'))
         self.assertNotIn(scripts.INSTALLED_MARKER, node('npm ci', ''))
         with self.assertRaises(Refused):
-            scripts.node_build('/app', '', False, False, False, False, run(' '), ())
+            scripts.node_build('/app', '', False, False, False, run(' '), ())
 
     def test_a_projects_own_provisioning_runs_as_the_account_ahead_of_the_cached_install(self):
         """The project's own corepack or global install leading its line runs even on a cache hit, written so the

@@ -10,7 +10,7 @@ use App\System\Privileged\BuildStep;
 
 /**
  * A host build's values as the install and build text the engine wrote for them, so a stubbed builder records what a
- * test reads: a kept lockfile is marked, a broker-written step named by its kind and values.
+ * test reads: a broker-written step named by its kind and values.
  */
 final class BuildCommandsText
 {
@@ -24,7 +24,7 @@ final class BuildCommandsText
 
         return ($commands->ciInstallEnv ? JsPackageManager::CI_INSTALL_ENV : '').$corepack
             .($commands->ignoreYarnPath ? YarnPath::IGNORE_ENV.'=1 ' : '')
-            .($commands->keepLockfiles ? '[lockfiles kept] ' : '').self::steps($commands->install);
+            .self::steps($commands->install);
     }
 
     public static function build(BuildCommands $commands): string

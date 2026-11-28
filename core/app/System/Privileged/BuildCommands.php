@@ -16,7 +16,6 @@ final class BuildCommands
      * @param  string  $corepack  '' for none, `enable` for corepack's shims, or the pnpm it prepares as well (`pnpm@9.15.0`)
      * @param  bool  $ciInstallEnv  the install runs with CI set and the git-hook installers off
      * @param  bool  $ignoreYarnPath  the install runs the image's Yarn, not the release the checkout names
-     * @param  bool  $keepLockfiles  the checkout's lockfiles come back after an unfrozen install
      * @param  bool  $legacyOpenssl  the build runs with OpenSSL's legacy provider on Node 17 and later
      * @param  list<BuildStep>  $install
      * @param  list<BuildStep>  $build
@@ -25,7 +24,6 @@ final class BuildCommands
         public readonly string $corepack,
         public readonly bool $ciInstallEnv,
         public readonly bool $ignoreYarnPath,
-        public readonly bool $keepLockfiles,
         public readonly bool $legacyOpenssl,
         public readonly array $install,
         public readonly array $build,
@@ -42,12 +40,7 @@ final class BuildCommands
 
     public function withLegacyOpenssl(): self
     {
-        return new self($this->corepack, $this->ciInstallEnv, $this->ignoreYarnPath, $this->keepLockfiles, true, $this->install, $this->build);
-    }
-
-    public function withKeptLockfiles(): self
-    {
-        return new self($this->corepack, $this->ciInstallEnv, $this->ignoreYarnPath, true, $this->legacyOpenssl, $this->install, $this->build);
+        return new self($this->corepack, $this->ciInstallEnv, $this->ignoreYarnPath, true, $this->install, $this->build);
     }
 
     /**

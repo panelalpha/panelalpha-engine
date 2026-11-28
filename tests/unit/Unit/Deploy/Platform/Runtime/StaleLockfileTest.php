@@ -76,21 +76,36 @@ class StaleLockfileTest extends TestCase
         $this->assertNull(StaleLockfile::unfrozen(''));
     }
 
-    /** The broker keeps the lockfiles around one install in one shell, which a quote or a second command would break. */
-    public function test_an_install_of_several_commands_or_with_a_quote_has_none(): void
+    /** Each frozen step is unfrozen on its own; one whose unfrozen form holds a quote stays as it was. */
+    public function test_each_frozen_step_of_several_is_unfrozen_and_a_quoted_one_is_left(): void
     {
-        $this->assertNull(StaleLockfile::unfrozen('npm ci && cd web && npm ci'));
+        $this->assertSame('npm install && cd web && npm install', StaleLockfile::unfrozen('npm ci && cd web && npm ci'));
+        $this->assertSame("npm install && npm ci --registry='https://r.example'", StaleLockfile::unfrozen("npm ci && npm ci --registry='https://r.example'"));
         $this->assertNull(StaleLockfile::unfrozen("npm ci --registry='https://registry.example'"));
+        $this->assertNull(StaleLockfile::unfrozen('npm install && cd web && npm run setup'));
     }
 
-    public function test_the_host_build_keeps_the_lockfiles_of_the_one_install(): void
+    public function test_the_host_build_keeps_the_lockfiles_of_each_unfrozen_step(): void
     {
-        $unfrozen = (string) StaleLockfile::unfrozen(JsPackageManager::installCommand('npm', ['package-lock.json' => true]));
+        $install = JsPackageManager::installCommand('npm', ['package-lock.json' => true]).' && cd web && YARN_NODE_LINKER=node-modules yarn install --immutable';
 
-        $commands = HostBuildCommands::of($unfrozen, 'npm run build')->withKeptLockfiles();
+        $commands = HostBuildCommands::of((string) StaleLockfile::unfrozen($install), 'npm run build', StaleLockfile::keptSteps($install));
 
         $this->assertTrue($commands->ciInstallEnv);
-        $this->assertTrue($commands->keepLockfiles);
-        $this->assertEquals([BuildStep::command('npm install --no-audit --no-fund')], $commands->install);
+        $this->assertEquals([
+            BuildStep::keepingLockfiles('npm install --no-audit --no-fund'),
+            BuildStep::command('cd web'),
+            BuildStep::keepingLockfiles('YARN_NODE_LINKER=node-modules yarn install --no-immutable'),
+        ], $commands->install);
+    }
+
+    public function test_a_corepack_install_keeps_its_provisioning_and_the_lockfiles_of_its_install(): void
+    {
+        $install = JsPackageManager::installCommand('pnpm', ['pnpm-lock.yaml' => true], ['packageManager' => 'pnpm@9.15.0']);
+
+        $commands = HostBuildCommands::of((string) StaleLockfile::unfrozen($install), '', StaleLockfile::keptSteps($install));
+
+        $this->assertSame('pnpm@9.15.0', $commands->corepack);
+        $this->assertEquals([BuildStep::keepingLockfiles('pnpm install --no-frozen-lockfile')], $commands->install);
     }
 }

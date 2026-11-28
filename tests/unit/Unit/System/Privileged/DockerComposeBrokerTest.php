@@ -50,7 +50,7 @@ final class DockerComposeBrokerTest extends TestCase
 
         $this->assertSame(
             [self::CLIENT, 'docker.nodeBuild', '--', '0', '1001:1001', '2g', '', '1', '/app', '/home/a/project', '0', '/app', '1', 'CI', 'true', 'node:22',
-                '', '', '', '', '', '1', 'command', '', 'npm ci', '1', 'command', '', 'npm run build'],
+                '', '', '', '', '1', 'command', '', 'npm ci', '1', 'command', '', 'npm run build'],
             Privileged::docker()->nodeBuild($build, self::commands('npm ci', 'npm run build'))
         );
     }
@@ -59,21 +59,21 @@ final class DockerComposeBrokerTest extends TestCase
     public function test_a_node_build_sends_its_options_and_steps_not_their_shell(): void
     {
         $build = new BuildContainer('1001:1001', '2g', null, ['/app' => '/home/a/project'], [], '/app', [], 'node:22');
-        $commands = new BuildCommands('pnpm@9.15.0', true, false, true, true, [BuildStep::command('pnpm install --no-frozen-lockfile')], [
+        $commands = new BuildCommands('pnpm@9.15.0', true, false, true, [BuildStep::keepingLockfiles('pnpm install --no-frozen-lockfile')], [
             BuildStep::command('pnpm run build'), BuildStep::command('pnpm run docs')->optional(),
         ]);
 
         $this->assertSame(
-            ['pnpm@9.15.0', 'ci-install-env', '', 'keep-lockfiles', 'legacy-openssl', '1', 'command', '', 'pnpm install --no-frozen-lockfile',
+            ['pnpm@9.15.0', 'ci-install-env', '', 'legacy-openssl', '1', 'keep-lockfiles', '', 'pnpm install --no-frozen-lockfile',
                 '2', 'command', '', 'pnpm run build', 'command', 'optional', 'pnpm run docs'],
             array_slice(Privileged::docker()->nodeBuild($build, $commands), 14)
         );
-        $go = new BuildCommands('enable', false, true, false, false, [], [BuildStep::go('app', './cmd/api', true, ['cmd/api', 'cmd/worker'])]);
+        $go = new BuildCommands('enable', false, true, false, [], [BuildStep::go('app', './cmd/api', true, ['cmd/api', 'cmd/worker'])]);
         $this->assertSame(
             ['enable', '', 'ignore-yarn-path', '0', '1', 'go', '', 'app', './cmd/api', 'cgo', '2', 'cmd/api', 'cmd/worker'],
             array_slice(Privileged::docker()->commandBuild($build, $go), 14)
         );
-        $resolved = new BuildCommands('', false, false, false, false, [BuildStep::python('uv', 'server'), BuildStep::rustPackages()], [
+        $resolved = new BuildCommands('', false, false, false, [BuildStep::python('uv', 'server'), BuildStep::rustPackages()], [
             BuildStep::cargoLocked(), BuildStep::gradleWrapper(), BuildStep::javaArtifact()->optional(),
         ]);
         $this->assertSame(
@@ -177,7 +177,7 @@ final class DockerComposeBrokerTest extends TestCase
 
     private static function commands(string $install, string $build): BuildCommands
     {
-        return new BuildCommands('', false, false, false, false, $install === '' ? [] : [BuildStep::command($install)], $build === '' ? [] : [BuildStep::command($build)]);
+        return new BuildCommands('', false, false, false, $install === '' ? [] : [BuildStep::command($install)], $build === '' ? [] : [BuildStep::command($build)]);
     }
 
     /** @return iterable<string, array{callable(RootDocker): mixed}> */
@@ -251,29 +251,33 @@ final class DockerComposeBrokerTest extends TestCase
         yield 'node build command with a line break' => [fn (RootDocker $d) => $d->nodeBuild($build([]), $commands('npm ci', "npm run build\nid"))];
         yield 'command build install with a carriage return' => [fn (RootDocker $d) => $d->commandBuild($build([]), $commands("pip install\rid", 'true'))];
         yield 'site build command with a nul' => [fn (RootDocker $d) => $d->siteBuild($build([]), $commands('true', "hugo\0"))];
-        yield 'corepack that is no pnpm release' => [fn (RootDocker $d) => $d->nodeBuild($build([]), new BuildCommands('pnpm@latest', false, false, false, false, [], []))];
-        yield 'corepack with a command' => [fn (RootDocker $d) => $d->nodeBuild($build([]), new BuildCommands('pnpm@9 && id', false, false, false, false, [], []))];
-        yield 'command build that keeps lockfiles' => [fn (RootDocker $d) => $d->commandBuild($build([]), $commands('npm install', '')->withKeptLockfiles())];
+        yield 'corepack that is no pnpm release' => [fn (RootDocker $d) => $d->nodeBuild($build([]), new BuildCommands('pnpm@latest', false, false, false, [], []))];
+        yield 'corepack with a command' => [fn (RootDocker $d) => $d->nodeBuild($build([]), new BuildCommands('pnpm@9 && id', false, false, false, [], []))];
+        yield 'command build that keeps lockfiles' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, [BuildStep::keepingLockfiles('npm install')], []))];
+        yield 'site build that keeps lockfiles' => [fn (RootDocker $d) => $d->siteBuild($build([]), new BuildCommands('', false, false, false, [BuildStep::keepingLockfiles('npm install')], []))];
+        yield 'node build building with kept lockfiles' => [fn (RootDocker $d) => $d->nodeBuild($build([]), new BuildCommands('', false, false, false, [], [BuildStep::keepingLockfiles('npm install')]))];
+        yield 'kept lockfiles around a quote' => [fn (RootDocker $d) => $d->nodeBuild($build([]), new BuildCommands('', false, false, false, [BuildStep::keepingLockfiles("npm install --registry='https://r.example'")], []))];
+        yield 'kept lockfiles with a line break' => [fn (RootDocker $d) => $d->nodeBuild($build([]), new BuildCommands('', false, false, false, [BuildStep::keepingLockfiles("npm install\nid")], []))];
         yield 'site build with legacy OpenSSL' => [fn (RootDocker $d) => $d->siteBuild($build([]), $commands('', 'hugo')->withLegacyOpenssl())];
-        yield 'node build with a Go step' => [fn (RootDocker $d) => $d->nodeBuild($build([]), new BuildCommands('', false, false, false, false, [], [BuildStep::go('app', '.', false, [])]))];
-        yield 'site build with a publish step' => [fn (RootDocker $d) => $d->siteBuild($build([]), new BuildCommands('', false, false, false, false, [], [BuildStep::publish(['filament:assets'])]))];
-        yield 'command build installing with a Go step' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, false, [BuildStep::go('app', '.', false, [])], []))];
-        yield 'Go output climbing out' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, false, [], [BuildStep::go('../app', '.', false, [])]))];
-        yield 'Go package outside the module' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, false, [], [BuildStep::go('app', './../etc', false, [])]))];
-        yield 'Go package with a command' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, false, [], [BuildStep::go('app', './cmd/api;id', false, [])]))];
-        yield 'Go package directory with a quote' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, false, [], [BuildStep::go('app', './cmd/a', false, ["it's"])]))];
-        yield 'Python install it does not know' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, false, [BuildStep::python('pip')], []))];
-        yield 'uv group with a command' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, false, [BuildStep::python('uv', 'server;id')], []))];
-        yield 'uv group that is an option' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, false, [BuildStep::python('uv', '-x')], []))];
-        yield 'uv group on a requirements install' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, false, [BuildStep::python('requirements', 'server')], []))];
-        yield 'uv project on a poetry install' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, false, [BuildStep::python('poetry', '', false, true)], []))];
-        yield 'uv group and every group' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, false, [BuildStep::python('uv', 'server', true)], []))];
-        yield 'command build building with a Python step' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, false, [], [BuildStep::python('venv')]))];
-        yield 'command build building with the Rust packages' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, false, [], [BuildStep::rustPackages()]))];
-        yield 'command build installing with the locked cargo build' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, false, [BuildStep::cargoLocked()], []))];
-        yield 'command build installing with the Java artifact check' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, false, [BuildStep::javaArtifact()], []))];
-        yield 'node build with the Gradle wrapper' => [fn (RootDocker $d) => $d->nodeBuild($build([]), new BuildCommands('', false, false, false, false, [], [BuildStep::gradleWrapper()]))];
-        yield 'site build installing with a Python step' => [fn (RootDocker $d) => $d->siteBuild($build([]), new BuildCommands('', false, false, false, false, [BuildStep::python('requirements')], []))];
+        yield 'node build with a Go step' => [fn (RootDocker $d) => $d->nodeBuild($build([]), new BuildCommands('', false, false, false, [], [BuildStep::go('app', '.', false, [])]))];
+        yield 'site build with a publish step' => [fn (RootDocker $d) => $d->siteBuild($build([]), new BuildCommands('', false, false, false, [], [BuildStep::publish(['filament:assets'])]))];
+        yield 'command build installing with a Go step' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, [BuildStep::go('app', '.', false, [])], []))];
+        yield 'Go output climbing out' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, [], [BuildStep::go('../app', '.', false, [])]))];
+        yield 'Go package outside the module' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, [], [BuildStep::go('app', './../etc', false, [])]))];
+        yield 'Go package with a command' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, [], [BuildStep::go('app', './cmd/api;id', false, [])]))];
+        yield 'Go package directory with a quote' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, [], [BuildStep::go('app', './cmd/a', false, ["it's"])]))];
+        yield 'Python install it does not know' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, [BuildStep::python('pip')], []))];
+        yield 'uv group with a command' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, [BuildStep::python('uv', 'server;id')], []))];
+        yield 'uv group that is an option' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, [BuildStep::python('uv', '-x')], []))];
+        yield 'uv group on a requirements install' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, [BuildStep::python('requirements', 'server')], []))];
+        yield 'uv project on a poetry install' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, [BuildStep::python('poetry', '', false, true)], []))];
+        yield 'uv group and every group' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, [BuildStep::python('uv', 'server', true)], []))];
+        yield 'command build building with a Python step' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, [], [BuildStep::python('venv')]))];
+        yield 'command build building with the Rust packages' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, [], [BuildStep::rustPackages()]))];
+        yield 'command build installing with the locked cargo build' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, [BuildStep::cargoLocked()], []))];
+        yield 'command build installing with the Java artifact check' => [fn (RootDocker $d) => $d->commandBuild($build([]), new BuildCommands('', false, false, false, [BuildStep::javaArtifact()], []))];
+        yield 'node build with the Gradle wrapper' => [fn (RootDocker $d) => $d->nodeBuild($build([]), new BuildCommands('', false, false, false, [], [BuildStep::gradleWrapper()]))];
+        yield 'site build installing with a Python step' => [fn (RootDocker $d) => $d->siteBuild($build([]), new BuildCommands('', false, false, false, [BuildStep::python('requirements')], []))];
         yield 'php build with the Rust packages' => [fn (RootDocker $d) => $d->phpBuild($build([]), new PhpBuildSteps([BuildStep::rustPackages()], [], true, '8.3', false, false, false, false, []))];
         yield 'php build command with a line break' => [fn (RootDocker $d) => $d->phpBuild($build([]), new PhpBuildSteps([BuildStep::command("composer install\nid")], [], true, '8.3', false, false, false, false, []))];
         yield 'php build installing with a publish step' => [fn (RootDocker $d) => $d->phpBuild($build([]), new PhpBuildSteps([BuildStep::publish(['filament:assets'])], [], true, '8.3', false, false, false, false, []))];

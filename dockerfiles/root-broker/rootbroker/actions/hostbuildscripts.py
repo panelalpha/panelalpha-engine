@@ -188,16 +188,17 @@ def nothing_more(given):
     return ()
 
 
-PAYLOADS = {'command': command_payload, 'publish': publish_payload, 'go': go_payload, 'python': python_payload,
-            'rust-packages': nothing_more, 'cargo-locked': nothing_more, 'gradle-wrapper': nothing_more,
-            'java-artifact': nothing_more}
+PAYLOADS = {'command': command_payload, 'keep-lockfiles': command_payload, 'publish': publish_payload, 'go': go_payload,
+            'python': python_payload, 'rust-packages': nothing_more, 'cargo-locked': nothing_more,
+            'gradle-wrapper': nothing_more, 'java-artifact': nothing_more}
 
 
 def build_steps(*kinds):
     """A list of steps, each its kind, `optional` or '', and what that kind takes: `command` the project's own
-    line, `publish` the artisan publishes, `go` the output, the package, `cgo` or '' and the packages it was picked
-    among, `python` what goes into the virtualenv and uv's group, `all-groups` and `project`; the Rust packages, the
-    locked cargo build, the Gradle wrapper and the Java artifact check take nothing."""
+    line, `keep-lockfiles` an install of its own run keeping the checkout's lockfiles, `publish` the artisan
+    publishes, `go` the output, the package, `cgo` or '' and the packages it was picked among, `python` what goes
+    into the virtualenv and uv's group, `all-groups` and `project`; the Rust packages, the locked cargo build, the
+    Gradle wrapper and the Java artifact check take nothing."""
     def take(given):
         count = int(given.one(values.count))
         if count > len(given.given) - given.at:
@@ -262,9 +263,10 @@ def python_install(install, group, all_groups, project):
     return f'{VENV} && {PYTHON_INSTALLS[install]}{options}'
 
 
-RENDERED = {'command': lambda run: run, 'publish': publishes, 'go': go_build, 'python': python_install,
-            'rust-packages': lambda: RUST_PACKAGES, 'cargo-locked': lambda: CARGO_LOCKED,
-            'gradle-wrapper': lambda: GRADLE_WRAPPER, 'java-artifact': lambda: JAVA_ARTIFACT}
+RENDERED = {'command': lambda run: run, 'keep-lockfiles': lambda run: keeping_lockfiles(run), 'publish': publishes,
+            'go': go_build, 'python': python_install, 'rust-packages': lambda: RUST_PACKAGES,
+            'cargo-locked': lambda: CARGO_LOCKED, 'gradle-wrapper': lambda: GRADLE_WRAPPER,
+            'java-artifact': lambda: JAVA_ARTIFACT}
 
 
 def rendered(step):
@@ -315,15 +317,13 @@ def keeping_lockfiles(install):
             f'if [ -f "/tmp/pa-lock.$f" ]; then cp "/tmp/pa-lock.$f" "$f"; fi; done; exit $s\'')
 
 
-def js_install(install_steps, ci_env, ignore_yarn_path, keep_lockfiles):
+def js_install(install_steps, ci_env, ignore_yarn_path):
     """The install with the environment core asked for in front: CI and no git hooks, Yarn's own release ignored."""
     install = joined(install_steps)
     if install == '':
-        if ci_env or ignore_yarn_path or keep_lockfiles:
+        if ci_env or ignore_yarn_path:
             raise Refused('an install option with no install')
         return ''
-    if keep_lockfiles:
-        install = keeping_lockfiles(install)
     return (CI_INSTALL_ENV if ci_env else '') + (IGNORED_YARN_PATH if ignore_yarn_path else '') + install
 
 
@@ -381,9 +381,9 @@ def install_step(install, directory):
     return strip_git_hooks_step(install, manifest) + ' && ' + restoring
 
 
-def node_build(directory, spec, ci_env, ignore_yarn_path, keep_lockfiles, legacy_openssl, install_steps, build_steps):
+def node_build(directory, spec, ci_env, ignore_yarn_path, legacy_openssl, install_steps, build_steps):
     """A Node project's install, reusing node_modules, then its build, in the application's `directory`."""
-    install = js_install(install_steps, ci_env, ignore_yarn_path, keep_lockfiles)
+    install = js_install(install_steps, ci_env, ignore_yarn_path)
     build = legacy_build(joined(build_steps), legacy_openssl)
     if install == '' and build == '':
         return runnable('')
@@ -402,7 +402,7 @@ def node_build(directory, spec, ci_env, ignore_yarn_path, keep_lockfiles, legacy
 
 def plain_build(directory, spec, ci_env, ignore_yarn_path, install_steps, build_steps):
     """The install and the build in a recipe's own image, corepack provisioned as the account."""
-    prepare, install = provisioning(spec, js_install(install_steps, ci_env, ignore_yarn_path, False))
+    prepare, install = provisioning(spec, js_install(install_steps, ci_env, ignore_yarn_path))
     parts = [f'export PATH={PROVISIONED_PATH}:$PATH', prepare] if prepare != '' else []
     parts += [part for part in (install, joined(build_steps)) if part != '']
     return runnable(' && '.join(parts))

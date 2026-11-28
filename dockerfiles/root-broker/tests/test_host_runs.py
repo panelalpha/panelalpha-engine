@@ -124,7 +124,7 @@ class CreateTest(HostRunsTest):
             **ATTACHED,
             'Image': 'node:22-bookworm-slim',
             'Cmd': ['sh', '-c', hostbuildscripts.node_build(
-                '/app', '', False, False, False, False, (('command', False, 'npm ci'),),
+                '/app', '', False, False, False, (('command', False, 'npm ci'),),
                 (('command', False, 'npm run build'),),
             )],
             'Labels': {'com.panelalpha.deploy.step': 'build'},

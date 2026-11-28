@@ -47,7 +47,7 @@ def build_steps(*commands):
 
 def node_values(install='', build=''):
     """nodeBuild's values for the project's own install and build, none of its options on."""
-    return [*NO_JS_OPTIONS, '', '', *build_steps(install), *build_steps(build)]
+    return [*NO_JS_OPTIONS, '', *build_steps(install), *build_steps(build)]
 
 
 def plain_values(install='', build=''):
