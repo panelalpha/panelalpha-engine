@@ -4,6 +4,7 @@ namespace Tests\Integration\Deploy\Platform\Runtime;
 
 use App\Lib\Deploy\DetectProjectStrategy;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\TestNetwork;
 
 /**
  * timlrx/tailwind-nextjs-starter-blog's `start` is `next dev`: the deploy built the app and then served it from the dev
@@ -37,13 +38,13 @@ class NextStartScriptTest extends TestCase
 
     public function test_a_dev_server_start_is_replaced_by_next_start(): void
     {
-        $this->assertSame('npx next start -H 0.0.0.0 -p 3000', $this->startFor(['build' => 'next build', 'start' => 'next dev']));
+        $this->assertSame('npx next start -H '.TestNetwork::ANY.' -p 3000', $this->startFor(['build' => 'next build', 'start' => 'next dev']));
     }
 
     public function test_a_dev_server_reached_through_a_script_is_replaced_too(): void
     {
         $this->assertSame(
-            'npx next start -H 0.0.0.0 -p 3000',
+            'npx next start -H '.TestNetwork::ANY.' -p 3000',
             $this->startFor(['build' => 'next build', 'dev' => 'cross-env INIT_CWD=$PWD next dev', 'start' => 'npm run dev'])
         );
     }
