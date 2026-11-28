@@ -122,6 +122,18 @@ cat >"$BIN/groupdel" <<'EOF'
 printf 'groupdel %s\n' "$*" >>"$STUB_DIR/calls"
 exit 0
 EOF
+cat >"$BIN/dpkg" <<'EOF'
+#!/bin/bash
+# The one use version_lt makes of it: dpkg --compare-versions A lt B, on dotted numbers.
+[ "$1" = "--compare-versions" ] && [ "$3" = "lt" ] || exit 2
+IFS=. read -ra a <<<"$2"
+IFS=. read -ra b <<<"$4"
+for i in 0 1 2 3; do
+    [ "${a[i]:-0}" -lt "${b[i]:-0}" ] && exit 0
+    [ "${a[i]:-0}" -gt "${b[i]:-0}" ] && exit 1
+done
+exit 1
+EOF
 chmod +x "$BIN"/*
 PATH="$BIN:$PATH"
 
@@ -211,6 +223,18 @@ if command -v jq >/dev/null 2>&1; then
     check "a daemon.json with none of the entries is not rewritten" "yes" \
         "$(cmp -s "$DAEMON_JSON" "$TMP/daemon.before" && echo yes || echo no)"
 fi
+
+# The release query sysbox_package_sha256 makes, on the JSON publish_release writes: the digest of the asset
+# --arg name names, without "sha256:". Put on PATH only here, so the daemon.json checks above keep the real jq.
+mkdir -p "$TMP/release-jq"
+cat >"$TMP/release-jq/jq" <<'EOF'
+#!/bin/bash
+[ "$1 $2 $3" = "-r --arg name" ] || exit 5
+tr '{' '\n' | grep -F "\"name\":\"$4\"" | sed -n 's/.*"digest":"sha256:\([0-9a-f]*\)".*/\1/p'
+EOF
+chmod +x "$TMP/release-jq/jq"
+PATH="$TMP/release-jq:$PATH"
+hash -r
 
 recover_with_the_engine() { printf 'recover %s\n' "$1" >>"$STUB_DIR/calls"; }
 ensure_time_namespaces_disabled() { DOCKER_DAEMON_MODIFIED=0; }
