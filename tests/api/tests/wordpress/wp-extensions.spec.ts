@@ -211,7 +211,11 @@ test.describe('WordPress plugins and themes', () => {
     await test.step('a ZIP put in the project is installed from there and removed', async () => {
       const file = `${user.domain}/${PACKAGE_PLUGIN}.zip`;
       await expectStatus(
-        await api.fetchFileRaw(name, { url: pluginZip('1.6.3'), path: user.domain }),
+        await api.fetchFileRaw(name, {
+          url: pluginZip('1.6.3'),
+          path: user.domain,
+          filename: `${PACKAGE_PLUGIN}.zip`,
+        }),
         200
       );
       expect((await api.fileExists(name, file)).exists).toBe(true);
