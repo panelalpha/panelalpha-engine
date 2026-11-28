@@ -83,6 +83,58 @@ class MysqlUsersStatementsTest extends TestCase
         }
     }
 
+    public function test_a_refusal_whose_server_reason_quotes_the_statement_never_repeats_the_password(): void
+    {
+        $quoting = new class extends PDO
+        {
+            public function __construct()
+            {
+                parent::__construct('sqlite::memory:');
+            }
+
+            public function prepare(string $query, array $options = []): PDOStatement|false
+            {
+                throw new \PDOException("SQLSTATE[42000]: Syntax error or access violation: 1064 You have an error in your SQL syntax; check the manual that corresponds to your MariaDB server version for the right syntax to use near 'test-secret-value' at line 1");
+            }
+        };
+        $users = new Users($quoting, '%');
+
+        foreach ([fn () => $users->createUser('alice_u', 'test-secret-value'), fn () => $users->changeUserPassword('alice_u', 'test-secret-value')] as $statement) {
+            try {
+                $statement();
+                $this->fail('the statement should have been refused');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString("MySQL user 'alice_u' failed: SQLSTATE[42000]", $e->getMessage());
+                $this->assertStringContainsString('1064', $e->getMessage());
+                $this->assertStringNotContainsString('test-secret-value', $e->getMessage());
+            }
+        }
+    }
+
+    public function test_a_server_reason_repeating_the_password_has_it_masked(): void
+    {
+        $repeating = new class extends PDO
+        {
+            public function __construct()
+            {
+                parent::__construct('sqlite::memory:');
+            }
+
+            public function prepare(string $query, array $options = []): PDOStatement|false
+            {
+                throw new \PDOException("SQLSTATE[HY000]: General error: 1827 Refused 'test-secret-value\\'s' (test-secret-value's)");
+            }
+        };
+
+        try {
+            (new Users($repeating, '%'))->createUser('alice_u', "test-secret-value's");
+            $this->fail('the statement should have been refused');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString("1827 Refused '[password]' ([password])", $e->getMessage());
+            $this->assertStringNotContainsString('test-secret-value', $e->getMessage());
+        }
+    }
+
     public function test_killing_sessions_quotes_the_user_name(): void
     {
         $pdo = $this->server();

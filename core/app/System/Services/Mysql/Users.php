@@ -36,7 +36,7 @@ class Users
     {
         $conn = new Connection($this->pdo);
         $query = "CREATE USER ?@'{$this->host}' IDENTIFIED BY ?";
-        self::withoutPassword(fn () => $conn->statement($query, [$name, $password]), "Creating MySQL user '{$name}'");
+        self::withoutPassword(fn () => $conn->statement($query, [$name, $password]), "Creating MySQL user '{$name}'", $password);
     }
 
     public function deleteUser(string $name): void
@@ -63,17 +63,25 @@ class Users
     {
         $conn = new Connection($this->pdo);
         $query = "ALTER USER ?@'{$this->host}' IDENTIFIED BY ?";
-        self::withoutPassword(fn () => $conn->statement($query, [$name, $password]), "Changing the password of MySQL user '{$name}'");
+        self::withoutPassword(fn () => $conn->statement($query, [$name, $password]), "Changing the password of MySQL user '{$name}'", $password);
         $conn->statement('FLUSH PRIVILEGES');
     }
 
     /** A failed statement's message quotes its SQL with the bindings filled in, the password among them; only the server's reason is kept. */
-    private static function withoutPassword(callable $statement, string $what): void
+    private static function withoutPassword(callable $statement, string $what, string $password): void
     {
         try {
             $statement();
         } catch (QueryException $e) {
-            throw new \RuntimeException("{$what} failed: ".($e->getPrevious()?->getMessage() ?? 'the database server refused it.'), 0);
+            throw new \RuntimeException("{$what} failed: ".self::serverReason($e, $password), 0);
         }
+    }
+
+    /** The server's reason quotes the statement it was sent from a syntax error on, the password in it; neither is kept. */
+    private static function serverReason(QueryException $e, string $password): string
+    {
+        $reason = preg_replace("/ near '.*/s", '', $e->getPrevious()?->getMessage() ?? 'the database server refused it.') ?? '';
+
+        return $password === '' ? $reason : str_replace([$password, addslashes($password)], '[password]', $reason);
     }
 }
