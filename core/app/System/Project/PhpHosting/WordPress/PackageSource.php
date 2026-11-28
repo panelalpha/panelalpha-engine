@@ -9,6 +9,7 @@ use App\Lib\Net\EgressRefusedException;
 use App\Lib\Project\ProjectFiles;
 use App\Models\User;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Where a plugin or theme ZIP comes from: an HTTPS URL fetched through the outbound guard, or a file already in the
@@ -57,7 +58,7 @@ final class PackageSource
     /**
      * The package copied to a file in core's temp directory, which the caller deletes.
      *
-     * @throws ProblemException 422 on the field when it cannot be read
+     * @throws ProblemException 422 on the field when it cannot be read; a path that leaves the home is a file not found
      */
     public function copyToTemp(User $user): string
     {
@@ -105,8 +106,8 @@ final class PackageSource
     {
         try {
             $source = ProjectFiles::readablePathOrFail($user, $this->value);
-        } catch (NotFoundException $e) {
-            throw ProblemException::one(self::FILE, 'file_not_found', $e->getMessage());
+        } catch (NotFoundException|ValidationException) {
+            throw ProblemException::one(self::FILE, 'file_not_found', "File '{$this->value}' not found in project '{$user->username}'.");
         }
         $this->assertSmallEnough($source);
         if (! @copy($source, $temp)) {
