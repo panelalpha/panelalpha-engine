@@ -2,6 +2,8 @@
 
 namespace Tests\Unit\Project;
 
+use App\Lib\Host\HostMemory;
+use App\Lib\Host\HostMemoryProbe;
 use App\Lib\Host\ProjectMemory;
 use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\NewProjectDetails;
@@ -9,6 +11,18 @@ use PHPUnit\Framework\TestCase;
 
 class NewProjectDetailsTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        HostMemoryProbe::fake(new HostMemory(8192));
+    }
+
+    protected function tearDown(): void
+    {
+        HostMemoryProbe::fake(null);
+        parent::tearDown();
+    }
+
     /** @param array<string, mixed> $overrides */
     private function build(array $overrides = [], array $domain = [], array $env = []): array
     {

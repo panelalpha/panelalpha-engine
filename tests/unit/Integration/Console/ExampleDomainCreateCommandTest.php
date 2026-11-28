@@ -4,6 +4,8 @@ namespace Tests\Integration\Console;
 
 use App\Exceptions\NotFoundException;
 use App\Exceptions\ProblemException;
+use App\Lib\Host\HostMemory;
+use App\Lib\Host\HostMemoryProbe;
 use App\Lib\Host\ProjectMemory;
 use App\Lib\Project\NewProjectInput;
 use App\Lib\Project\ProjectCreator;
@@ -42,10 +44,12 @@ class ExampleDomainCreateCommandTest extends TestCase
         Setting::clearRuntimeSettings();
         Queue::fake();
         LocalRoot::answerLocally();
+        HostMemoryProbe::fake(new HostMemory(8192));
     }
 
     protected function tearDown(): void
     {
+        HostMemoryProbe::fake(null);
         Setting::clearRuntimeSettings();
         LocalRoot::answerByBroker();
         (new \ReflectionProperty(Webserver::class, 'currentWebserver'))->setValue(null, null);

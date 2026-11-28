@@ -11,6 +11,8 @@ use App\Lib\Deploy\Inspect\Report\DeployVerdict;
 use App\Lib\Deploy\Platform\DeployPlan;
 use App\Lib\Deploy\Platform\DeployPlanContext;
 use App\Lib\Deploy\Platform\RecipeChoiceContext;
+use App\Lib\Host\HostMemory;
+use App\Lib\Host\HostMemoryProbe;
 use App\Lib\Host\ProjectMemory;
 use App\Jobs\ApplyEnvVars;
 use App\Lib\Project\ApiAccess;
@@ -60,10 +62,12 @@ class ProjectCreateCommandTest extends TestCase
         // Settings are cached statically, across tests.
         Setting::clearRuntimeSettings();
         LocalRoot::answerLocally();
+        HostMemoryProbe::fake(new HostMemory(8192));
     }
 
     protected function tearDown(): void
     {
+        HostMemoryProbe::fake(null);
         Setting::clearRuntimeSettings();
         LocalRoot::answerByBroker();
         app(DeployPlanContext::class)->clear();
