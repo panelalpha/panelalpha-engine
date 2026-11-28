@@ -359,6 +359,7 @@ class SwappedAfterTheCheckTest(support.Tree):
             self.run_planned('files.copy', source, into)
         self.assertEqual(os.listdir(into), [])
 
+    @support.needs_gnu_mv
     def test_a_move_never_lands_in_a_directory_linked_at_its_target_after_the_check(self):
         """mv -T renames a file over the planted link and refuses a directory there."""
         outside = self.directory('engine', 'outside')

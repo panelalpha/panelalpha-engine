@@ -74,6 +74,18 @@ def stay_as_we_are(_account, _own_groups=False):
 
 needs_root = unittest.skipUnless(os.geteuid() == 0, 'needs root: runs on the test host')
 
+
+def gnu_mv():
+    """Whether `mv` is GNU coreutils', which the broker image ships and the broker's moves rely on."""
+    try:
+        version = subprocess.run(['mv', '--version'], capture_output=True, text=True).stdout
+    except OSError:
+        return False
+    return '(GNU coreutils)' in version.partition('\n')[0]
+
+
+needs_gnu_mv = unittest.skipUnless(gnu_mv(), 'needs GNU mv, which the broker image ships: another mv -T may follow a link')
+
 PLUGINS = (composepolicy.PLUGIN, os.path.expanduser('~/.docker/cli-plugins/docker-compose'))
 AS_ROOT_IN_A_NAMESPACE = ('unshare', '--map-root-user', '--mount')
 

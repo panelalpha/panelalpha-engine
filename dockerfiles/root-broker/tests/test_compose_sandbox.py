@@ -1,7 +1,9 @@
 """Runs only as root: the account's docker client in the confined sandbox, against a fake daemon.
 
 The interpreter stands in for the docker client, bound where the sandbox binds docker, and runs the probe the workdir
-holds as `compose`; what the probe sees comes back as JSON on its stdout.
+holds as `compose` when the broker asks for `account-compose.config`; the probe reads what to look for from the
+workdir's probe.json, since the named action's argv carries no free words, and what it sees comes back as JSON on its
+stdout.
 """
 
 import json
@@ -25,7 +27,8 @@ PROBE = '''
 import ctypes, errno, json, os, shutil, socket, subprocess, sys, time
 
 LIBC = ctypes.CDLL(None, use_errno=True)
-MODE, ABSTRACT, LEFT, LOOPBACK, INTERPRETER, *LISTED = sys.argv[2:]
+with open('probe.json') as given:
+    MODE, ABSTRACT, LEFT, LOOPBACK, INTERPRETER, *LISTED = json.load(given)
 FLAGS = {'rdonly': os.ST_RDONLY, 'nosuid': os.ST_NOSUID, 'nodev': os.ST_NODEV, 'noexec': os.ST_NOEXEC}
 
 
@@ -162,7 +165,6 @@ class ConfinedCompose(Compose):
 
     def setUp(self):
         super().setUp()
-        self.project = f'{self.home}/project'
         with open(f'{self.project}/compose', 'w') as f:
             f.write(PROBE)
         for path in (self.home, self.project, f'{self.project}/compose'):
@@ -193,8 +195,11 @@ class ConfinedCompose(Compose):
         }
 
     def probe(self, mode='see', as_whom='', timeout=30):
-        return self.compose(self.project, [], 'compose', 'ps', mode, self.abstract, self.left, self.loopback,
-                            INTERPRETER, *self.listed(), as_whom=as_whom, timeout=timeout)
+        given = f'{self.project}/probe.json'
+        with open(given, 'w') as f:
+            json.dump([mode, self.abstract, self.left, self.loopback, INTERPRETER, *self.listed()], f)
+        os.chown(given, support.UID, support.GID)
+        return self.compose('config', as_whom=as_whom, timeout=timeout)
 
     def seen(self, as_whom):
         result = self.probe(as_whom=as_whom)
