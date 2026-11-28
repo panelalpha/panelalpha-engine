@@ -207,7 +207,7 @@ class SecondCopyPortTest extends TestCase
 
     /**
      * Gitea 1.24 locking its LevelDB queue in the named volume the running copy holds: the copy can never start
-     * beside it, so the redeploy replaces the app in place instead of failing every time (engine#1204).
+     * beside it, so the redeploy replaces the app in place instead of failing every time.
      */
     #[DataProvider('stopsRunning')]
     public function test_a_copy_that_stops_beside_the_running_one_on_a_shared_volume_is_replaced_in_place(int $upFor, string $down, string $why): void

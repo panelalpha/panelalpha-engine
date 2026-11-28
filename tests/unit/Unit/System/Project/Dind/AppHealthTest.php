@@ -661,7 +661,7 @@ class AppHealthTest extends TestCase
     }
 
     /**
-     * The half of #440 the shortcut left out: the redirect names an address, so that address is fetched and judged.
+     * An https upgrade names an address, so that address is fetched and judged.
      * A page that matches the app's own is reachable, and the verdict says where it was checked.
      */
     public function test_the_page_an_https_upgrade_names_is_fetched_and_compared(): void

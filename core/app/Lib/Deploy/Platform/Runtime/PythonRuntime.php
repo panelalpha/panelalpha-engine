@@ -132,7 +132,7 @@ final class PythonRuntime implements Runtime
     /**
      * The default when the whole `requires-python` range allows it, else the allowed known version nearest the default: pip installs
      * the newest releases, and those routinely need a newer Python than the project's floor (ADSDK-Agent's `>=3.11` beside a
-     * `mitmproxy==12.2.1` frozen on 3.12), as #279 found for Node and #446 for PHP. A range no known version satisfies, or one
+     * `mitmproxy==12.2.1` frozen on 3.12), as Node and PHP projects do too. A range no known version satisfies, or one
      * not read, gets the oldest known version at its floor, or the floor itself when it is newer than all of them.
      */
     private static function requiredByPyproject(string $constraint): Requirement

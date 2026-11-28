@@ -41,7 +41,6 @@ installs them.
 
 ## What the build costs
 
-Measured on a 3-core / 6 GB test server with the account's 2962 MB build
-memory: the image builds in about 12 minutes and is ~9.5 GB — the scientific
-Python stack, not the application. A redeploy reuses BuildKit's cache for the
-torch and PyG layers.
+With 3 cores and 2962 MB of build memory the image builds in about 12 minutes
+and is ~9.5 GB — the scientific Python stack, not the application. A redeploy
+reuses BuildKit's cache for the torch and PyG layers.

@@ -62,7 +62,7 @@ class BuildImageTagTest extends TestCase
             ."COPY --from=node /usr/local/bin/ /usr/local/bin/\n"
             ."COPY --from=node /usr/local/lib/node_modules/ /usr/local/lib/node_modules/\n"
             ."COPY --from=node /opt/ /opt/\n"
-            // Changed on purpose with libatomic1 (#2561): every host rebuilds its build-node images once.
+            // Changed on purpose with libatomic1: every host rebuilds its build-node images once.
             ."RUN ldconfig -p | grep -q libatomic.so.1 || ! command -v apt-get >/dev/null"
             ." || { apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*; }\n"
             ."RUN node --version && npm --version && { ! command -v corepack >/dev/null || corepack enable pnpm; }\n"
