@@ -11,8 +11,9 @@ use Symfony\Component\Yaml\Yaml;
 
 /**
  * Compose files Docker runs and Symfony refused, each failing the deploy with "The compose file in this
- * project could not be read as YAML": CryptPad's licence header above `---`, a blank line holding a tab,
- * and Compose's own `!reset` / `!override` merge tags under `extends:` (decocms, actvero).
+ * project could not be read as YAML": a blank line holding a tab and Compose's own `!reset` / `!override`
+ * merge tags under `extends:` (decocms, actvero). CryptPad's licence header above `---` is read by Symfony
+ * itself since 8.2.
  */
 class ComposeYamlDockerConstructsTest extends TestCase
 {
@@ -50,7 +51,6 @@ class ComposeYamlDockerConstructsTest extends TestCase
     public static function symfonyRefuses(): array
     {
         return [
-            'comments above the document start' => [self::LICENCE_HEADER],
             'a tab on a blank line' => [self::TAB_ON_BLANK_LINE],
             'a merge tag' => [self::RESET_UNDER_EXTENDS],
         ];
