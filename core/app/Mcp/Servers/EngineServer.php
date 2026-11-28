@@ -3,6 +3,7 @@
 namespace App\Mcp\Servers;
 
 use App\Auth\TokenAbilities;
+use App\Mcp\Methods\Initialize;
 use App\Mcp\ToolPolicy;
 use App\Mcp\Tools\MetricsLatestTool;
 use App\Mcp\Tools\ProjectListSummaryTool;
@@ -15,7 +16,6 @@ use Laravel\Mcp\Server\Contracts\Transport;
 use Laravel\Mcp\Server\ServerContext;
 use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Tools\ToolSearch;
-use Laravel\Mcp\Transport\JsonRpcRequest;
 
 #[Name('PanelAlpha Engine')]
 #[Version('1.0.0')]
@@ -80,21 +80,6 @@ use Laravel\Mcp\Transport\JsonRpcRequest;
 class EngineServer extends Server
 {
     /**
-     * Protocol versions this server will speak.
-     *
-     * Left at the package default, which is every version it implements:
-     * 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. The last of those is
-     * what the previous hand-rolled server advertised, so clients configured
-     * against it keep working untouched; the server now negotiates upwards
-     * instead of answering 2024-11-05 to everyone.
-     *
-     * Note for a later bump: laravel/mcp 1.x drops the `initialize` handshake
-     * entirely (MCP 2026-07-28 replaces it with discovery via request _meta)
-     * and ships no Initialize handler, so moving to 1.x is a breaking change
-     * for every existing client, not a drop-in upgrade.
-     */
-
-    /**
      * The tools registered with this MCP server.
      *
      * The two hand-written summaries, plus one generated tool per documented
@@ -156,14 +141,24 @@ class EngineServer extends Server
         }
     }
 
-    protected function handleInitializeMessage(JsonRpcRequest $request, ServerContext $context): void
+    /**
+     * laravel/mcp 1.x answers initialize for 2025-03-26 to 2025-11-25 and serves 2026-07-28 through
+     * server/discover; {@see Initialize} adds 2024-11-05 back.
+     */
+    protected function boot(): void
     {
-        // The areas come from what this caller's catalogue holds, so the list
-        // cannot go stale and never names tools the token cannot reach.
+        $this->addMethod('initialize', Initialize::class);
+    }
+
+    /** The instructions name the areas of this caller's own catalogue, so they never name a tool it cannot reach. */
+    public function createContext(): ServerContext
+    {
+        $context = parent::createContext();
+
         if ($this->catalogue !== null) {
             $context->instructions = rtrim($context->instructions)."\n".$this->catalogue->areasLine();
         }
 
-        parent::handleInitializeMessage($request, $context);
+        return $context;
     }
 }

@@ -87,9 +87,9 @@ class EngineServerTest extends TestCase
 
     /**
      * The previous hand-rolled server answered 2024-11-05 to everyone, so that
-     * is what every already-configured client opens with. laravel/mcp 1.x drops
-     * the initialize handshake entirely; this pins us to a line that still
-     * speaks it, and fails loudly if a future bump takes it away.
+     * is what every already-configured client opens with. laravel/mcp 1.x
+     * negotiates 2025-03-26 and later only; App\Mcp\Methods\Initialize keeps
+     * 2024-11-05.
      */
     public function test_clients_on_every_supported_protocol_version_can_still_handshake(): void
     {
@@ -179,14 +179,9 @@ class EngineServerTest extends TestCase
 
             public function run() {}
 
-            public function send(string $message, ?string $sessionId = null): void
+            public function send(string $message): void
             {
                 $this->sent[] = $message;
-            }
-
-            public function sessionId(): ?string
-            {
-                return 'test-session';
             }
 
             // execute_tools answers as a stream; the reply is its last message.
