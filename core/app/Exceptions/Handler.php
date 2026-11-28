@@ -63,6 +63,7 @@ class Handler extends ExceptionHandler
         $this->map(ModelNotFoundException::class, fn (ModelNotFoundException $e) => self::modelNotFound($e));
         $this->renderConflictsAs409();
         $this->renderable(fn (DockerErrorException $e) => self::dockerError($e));
+        $this->renderable(fn (MysqlUserRefusedException $e, Request $request) => $this->convertValidationExceptionToResponse($e->asProblem(), $request));
     }
 
     /**

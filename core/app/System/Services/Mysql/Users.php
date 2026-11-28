@@ -2,6 +2,7 @@
 
 namespace App\System\Services\Mysql;
 
+use App\Exceptions\MysqlUserRefusedException;
 use Illuminate\Database\Connection;
 use Illuminate\Database\QueryException;
 use PDO;
@@ -36,21 +37,21 @@ class Users
     {
         $conn = new Connection($this->pdo);
         $query = "CREATE USER ?@'{$this->host}' IDENTIFIED BY ?";
-        self::withoutPassword(fn () => $conn->statement($query, [$name, $password]), "Creating MySQL user '{$name}'", $password);
+        self::refusable(fn () => $conn->statement($query, [$name, $password]), "Creating MySQL user '{$name}'", $password);
     }
 
     public function deleteUser(string $name): void
     {
         $conn = new Connection($this->pdo);
         $query = "DROP USER ?@'{$this->host}'";
-        $conn->statement($query, [$name]);
+        self::refusable(fn () => $conn->statement($query, [$name]), "Deleting MySQL user '{$name}'");
     }
 
     public function renameUser(string $name, string $newName): void
     {
         $conn = new Connection($this->pdo);
         $query = "RENAME USER ?@'{$this->host}' TO ?@'{$this->host}'";
-        $conn->statement($query, [$name, $newName]);
+        self::refusable(fn () => $conn->statement($query, [$name, $newName]), "Renaming MySQL user '{$name}' to '{$newName}'");
     }
 
     /** Closes every open connection of the user; one with none is no error. */
@@ -63,17 +64,21 @@ class Users
     {
         $conn = new Connection($this->pdo);
         $query = "ALTER USER ?@'{$this->host}' IDENTIFIED BY ?";
-        self::withoutPassword(fn () => $conn->statement($query, [$name, $password]), "Changing the password of MySQL user '{$name}'", $password);
+        self::refusable(fn () => $conn->statement($query, [$name, $password]), "Changing the password of MySQL user '{$name}'", $password);
         $conn->statement('FLUSH PRIVILEGES');
     }
 
-    /** A failed statement's message quotes its SQL with the bindings filled in, the password among them; only the server's reason is kept. */
-    private static function withoutPassword(callable $statement, string $what, string $password): void
+    /**
+     * A failed statement's message quotes its SQL with the bindings filled in, the password among them; only the server's reason is kept.
+     *
+     * @throws MysqlUserRefusedException
+     */
+    private static function refusable(callable $statement, string $what, string $password = ''): void
     {
         try {
             $statement();
         } catch (QueryException $e) {
-            throw new \RuntimeException("{$what} failed: ".self::serverReason($e, $password), 0);
+            throw new MysqlUserRefusedException("{$what} failed: ".self::serverReason($e, $password), 0);
         }
     }
 

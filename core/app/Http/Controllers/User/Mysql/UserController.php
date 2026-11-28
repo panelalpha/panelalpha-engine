@@ -95,7 +95,7 @@ class UserController extends Controller
         )),
         responses: [
             new OA\Response(response: 200, description: 'MySQL user created', content: new OA\JsonContent(ref: '#/components/schemas/MysqlUser')),
-            new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, or sites-db refused the statement (code mysql_user_refused)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
@@ -143,6 +143,7 @@ class UserController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'MySQL user deleted', content: new OA\JsonContent(ref: '#/components/schemas/MysqlUser')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'sites-db refused the statement (code mysql_user_refused)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
@@ -179,6 +180,7 @@ class UserController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'MySQL user renamed', content: new OA\JsonContent(ref: '#/components/schemas/MysqlUser')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, or sites-db refused the statement (code mysql_user_refused)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
@@ -228,6 +230,7 @@ class UserController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Password changed', content: new OA\JsonContent(ref: '#/components/schemas/MysqlUser')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, or sites-db refused the statement (code mysql_user_refused)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
