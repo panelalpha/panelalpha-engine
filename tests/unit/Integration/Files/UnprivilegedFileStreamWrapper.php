@@ -10,12 +10,14 @@ class UnprivilegedFileStreamWrapper extends FileStreamWrapper
 {
     public static int $helperStarts = 0;
 
+    /** Unconfined: the engine confines the wrapper for the rest of the process, so an earlier test may have. */
     public static function install(): void
     {
         if (in_array('rootfile', stream_get_wrappers(), true)) {
             stream_wrapper_unregister('rootfile');
         }
         stream_wrapper_register('rootfile', self::class);
+        FileStreamWrapper::unconfine();
         self::$helperStarts = 0;
     }
 
