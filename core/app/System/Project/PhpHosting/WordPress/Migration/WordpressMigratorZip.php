@@ -34,8 +34,10 @@ class WordpressMigratorZip
     /** @var array<int, string> migration id => absolute path to install zip */
     private static array $cache = [];
 
+    /** @param  ?string  $workRoot  where a repack given no work directory makes its own; the system temp directory when null */
     public function __construct(
         private readonly int $downloadSeconds = self::REQUEST_DOWNLOAD_SECONDS,
+        private readonly ?string $workRoot = null,
     ) {}
 
     /**
@@ -216,7 +218,7 @@ class WordpressMigratorZip
         }
 
         $ownWorkDir = $workDir === null;
-        $workDir ??= sys_get_temp_dir().'/wp-migrator-repack-'.bin2hex(random_bytes(8));
+        $workDir ??= ($this->workRoot ?? sys_get_temp_dir()).'/wp-migrator-repack-'.bin2hex(random_bytes(8));
         if ($ownWorkDir && ! @mkdir($workDir, 0700, true) && ! is_dir($workDir)) {
             throw new RuntimeException('Could not create temporary directory for migrator repack');
         }

@@ -45,19 +45,17 @@ class WordpressMigratorZipRepackCharacterisationTest extends TestCase
     public function test_an_archive_that_is_not_a_zip_removes_its_own_work_dir(): void
     {
         file_put_contents($this->tmp.'/tag.zip', 'not a zip');
-        $before = $this->ownWorkDirs();
 
         $this->assertRefusal('Could not open migrator tag archive', $this->tmp.'/tag.zip');
-        $this->assertSame($before, $this->ownWorkDirs());
+        $this->assertSame([], $this->ownWorkDirs());
     }
 
     public function test_an_unsafe_entry_removes_its_own_work_dir(): void
     {
         $this->zip($this->tmp.'/tag.zip', ['../escaped.php' => 'x']);
-        $before = $this->ownWorkDirs();
 
         $this->assertRefusal('Migrator tag archive contains an unsafe path', $this->tmp.'/tag.zip');
-        $this->assertSame($before, $this->ownWorkDirs());
+        $this->assertSame([], $this->ownWorkDirs());
     }
 
     public function test_an_absolute_entry_is_refused(): void
@@ -137,7 +135,7 @@ class WordpressMigratorZipRepackCharacterisationTest extends TestCase
     private function assertRefusal(string $message, string $archive, ?string $workDir = null): void
     {
         try {
-            (new WordpressMigratorZip)->repackFromTagArchive($archive, $workDir);
+            (new WordpressMigratorZip(workRoot: $this->tmp))->repackFromTagArchive($archive, $workDir);
             $this->fail('the archive was repacked');
         } catch (RuntimeException $e) {
             $this->assertSame($message, $e->getMessage());
@@ -173,7 +171,7 @@ class WordpressMigratorZipRepackCharacterisationTest extends TestCase
     /** @return list<string> */
     private function ownWorkDirs(): array
     {
-        $dirs = glob(sys_get_temp_dir().'/wp-migrator-repack-*') ?: [];
+        $dirs = glob($this->tmp.'/wp-migrator-repack-*') ?: [];
         sort($dirs);
 
         return $dirs;

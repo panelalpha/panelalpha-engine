@@ -42,10 +42,9 @@ class WordpressMigratorZipWriteFailureTest extends TestCase
     {
         $zip = self::storedZip('migrator-1.1.4/wordpress-migrator.php', "<?php\n/* Version: 1.1.4 */\n");
         file_put_contents($this->tmp.'/tag.zip', substr_replace($zip, 'X', 31 + strlen('migrator-1.1.4/wordpress-migrator.php'), 1));
-        $before = self::repackDirs();
 
         $this->assertRefusal('Could not read migrator archive entry', null);
-        $this->assertSame($before, self::repackDirs());
+        $this->assertSame([], $this->repackDirs());
     }
 
     private function assertRefusal(string $message, ?string $workDir): void
@@ -53,7 +52,7 @@ class WordpressMigratorZipWriteFailureTest extends TestCase
         $reporting = error_reporting(E_ALL);
         set_error_handler(self::throwLikeLaravel(...));
         try {
-            (new WordpressMigratorZip)->repackFromTagArchive($this->tmp.'/tag.zip', $workDir);
+            (new WordpressMigratorZip(workRoot: $this->tmp))->repackFromTagArchive($this->tmp.'/tag.zip', $workDir);
             $this->fail('the archive was repacked');
         } catch (RuntimeException $e) {
             $this->assertNotInstanceOf(ErrorException::class, $e);
@@ -81,9 +80,9 @@ class WordpressMigratorZipWriteFailureTest extends TestCase
     }
 
     /** @return list<string> */
-    private static function repackDirs(): array
+    private function repackDirs(): array
     {
-        return glob(sys_get_temp_dir().'/wp-migrator-repack-*') ?: [];
+        return glob($this->tmp.'/wp-migrator-repack-*') ?: [];
     }
 
     /** One stored (uncompressed) entry, written by hand so its data can be made to fail the CRC. */
