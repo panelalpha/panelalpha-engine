@@ -566,6 +566,18 @@ export const DEPLOY_KIND_FIXTURES: readonly DeployKindFixture[] = [
     },
   },
   {
+    id: 'docusaurus',
+    strategy: 'docusaurus',
+    files: {
+      'package.json': pkg({
+        dependencies: { '@docusaurus/core': '^3.0.0' },
+        scripts: { build: 'docusaurus build', start: 'docusaurus start' },
+      }),
+      'docusaurus.config.js': "export default { title: 'docs', url: 'https://example.com' };\n",
+      'docs/intro.md': '# Intro\n',
+    },
+  },
+  {
     id: 'easyappointments',
     strategy: 'php',
     files: {
@@ -573,6 +585,17 @@ export const DEPLOY_KIND_FIXTURES: readonly DeployKindFixture[] = [
       'config-sample.php': PHP,
       'application/config/config.php': PHP,
       'system/core/CodeIgniter.php': PHP,
+    },
+  },
+  {
+    id: 'eleventy',
+    strategy: 'eleventy',
+    files: {
+      'package.json': pkg({
+        dependencies: { '@11ty/eleventy': '^3.0.0' },
+        scripts: { build: 'eleventy', start: 'eleventy --serve' },
+      }),
+      'index.md': '# Home\n',
     },
   },
   {
@@ -629,6 +652,35 @@ export const DEPLOY_KIND_FIXTURES: readonly DeployKindFixture[] = [
     },
   },
   {
+    id: 'gatsby',
+    strategy: 'gatsby',
+    files: {
+      'package.json': pkg({
+        dependencies: { gatsby: '^5.0.0', react: '^18.3.0', 'react-dom': '^18.3.0' },
+        scripts: { build: 'gatsby build', start: 'gatsby develop' },
+      }),
+      'gatsby-config.js': 'module.exports = {};\n',
+      'src/pages/index.js': 'export default function Index() {\n  return null;\n}\n',
+    },
+  },
+  {
+    id: 'hugo',
+    strategy: 'hugo',
+    files: {
+      'hugo.toml': "baseURL = '/'\ntitle = 'site'\n",
+      'content/_index.md': '---\ntitle: Home\n---\n',
+    },
+  },
+  {
+    id: 'jekyll',
+    strategy: 'jekyll',
+    files: {
+      '_config.yml': 'title: site\n',
+      '_layouts/default.html': '<!doctype html><title>{{ site.title }}</title>{{ content }}\n',
+      'index.html': '---\nlayout: default\n---\n<p>{{ site.title }}</p>\n',
+    },
+  },
+  {
     id: 'laravel',
     strategy: 'laravel',
     files: { 'composer.json': composer(), artisan: `#!/usr/bin/env php\n${PHP}` },
@@ -660,6 +712,14 @@ export const DEPLOY_KIND_FIXTURES: readonly DeployKindFixture[] = [
       'matomo.php': PHP,
       'piwik.php': PHP,
       'core/Version.php': PHP,
+    },
+  },
+  {
+    id: 'mkdocs',
+    strategy: 'mkdocs',
+    files: {
+      'mkdocs.yml': 'site_name: docs\n',
+      'docs/index.md': '# Home\n',
     },
   },
   {
@@ -937,6 +997,18 @@ export const DEPLOY_KIND_FIXTURES: readonly DeployKindFixture[] = [
       'index.html':
         '<!doctype html><html><head><meta charset="utf-8"><title>vite</title></head><body><p>pae-frontend:vite</p><script type="module" src="/src/main.js"></script></body></html>\n',
       'src/main.js': "document.querySelector('p')?.setAttribute('data-hydrated', '1');\n",
+    },
+  },
+  {
+    id: 'vitepress',
+    strategy: 'vitepress',
+    files: {
+      'package.json': pkg({
+        devDependencies: { vitepress: '^1.6.0' },
+        scripts: { build: 'vitepress build' },
+      }),
+      '.vitepress/config.mts': "export default { title: 'docs' };\n",
+      'index.md': '# Home\n',
     },
   },
   {
