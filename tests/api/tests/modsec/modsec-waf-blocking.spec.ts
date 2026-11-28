@@ -5,6 +5,7 @@ import {
   AJAX_ACTION,
   AJAX_PLUGIN_CONTENTS,
   AJAX_PLUGIN_FILENAME,
+  disabledConfigFiles,
   ELEMENTOR_SAVE_ACTIONS,
   isAuthorEnumerationMitigated,
   isBlockedBody,
@@ -29,9 +30,9 @@ import { expectStatus } from '@/helpers/expect-status';
 /**
  * What the WAF must block, and — just as importantly — what it must not.
  *
- * Every test here runs with ModSecurity on and every ruleset enabled, the
- * strictest configuration a customer can end up in. The mode, the ruleset
- * states and the test plugin are all restored afterwards.
+ * Every test here runs with ModSecurity on and every ruleset and config file
+ * enabled, the strictest configuration a customer can end up in. The mode, the
+ * ruleset and config file states and the test plugin are all restored afterwards.
  */
 test.describe('ModSecurity WAF', () => {
   let snapshot: ModSecSnapshot;
@@ -54,6 +55,12 @@ test.describe('ModSecurity WAF', () => {
 
     for (const ruleset of snapshot.rulesets.filter((entry) => !entry.enabled)) {
       await api.enableModSecurityRuleset(ruleset.name);
+    }
+    for (const ruleset of snapshot.rulesets) {
+      const off = disabledConfigFiles(ruleset);
+      if (off.length > 0) {
+        await api.toggleModSecurityConfigFiles(ruleset.name, off, []);
+      }
     }
 
     await api.setModSecurityConfig({ mode: 'on' });

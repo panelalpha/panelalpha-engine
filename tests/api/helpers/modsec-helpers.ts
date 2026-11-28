@@ -66,7 +66,16 @@ export async function snapshotModSec(api: EngineApi): Promise<ModSecSnapshot> {
   return { mode: config.data.mode, rulesets: rulesets.data ?? [] };
 }
 
-/** Puts the mode and every ruleset back to what {@link snapshotModSec} recorded. */
+/** A ruleset's config files that are switched off, by the name the toggle API takes. */
+export function disabledConfigFiles(ruleset: ModSecurityRuleset | undefined): string[] {
+  return (ruleset?.config_files ?? [])
+    .map((entry) => (typeof entry === 'string' ? entry : entry.file))
+    .filter((name) => name.endsWith('.disabled'))
+    .map((name) => name.replace(/\.disabled$/, ''))
+    .sort();
+}
+
+/** Puts the mode, every ruleset and every config file back to what {@link snapshotModSec} recorded. */
 export async function restoreModSec(api: EngineApi, snapshot: ModSecSnapshot): Promise<void> {
   await api.setModSecurityConfig({ mode: snapshot.mode });
   await delay(MODSEC_PROPAGATION_DELAY_MS);
@@ -78,9 +87,20 @@ export async function restoreModSec(api: EngineApi, snapshot: ModSecSnapshot): P
       await api.disableModSecurityRuleset(ruleset.name);
     }
   }
+
+  const current = (await api.listModSecurityRulesets()).data ?? [];
+  for (const ruleset of snapshot.rulesets) {
+    const wanted = disabledConfigFiles(ruleset);
+    const now = disabledConfigFiles(current.find((entry) => entry.name === ruleset.name));
+    const enable = now.filter((name) => !wanted.includes(name));
+    const disable = wanted.filter((name) => !now.includes(name));
+    if (enable.length > 0 || disable.length > 0) {
+      await api.toggleModSecurityConfigFiles(ruleset.name, enable, disable);
+    }
+  }
 }
 
-/** Whether the mode and every ruleset are back to what {@link snapshotModSec} recorded. */
+/** Whether the mode, every ruleset and its config files are back to what {@link snapshotModSec} recorded. */
 export async function modSecMatchesSnapshot(
   api: EngineApi,
   snapshot: ModSecSnapshot
@@ -89,10 +109,13 @@ export async function modSecMatchesSnapshot(
   if (current.mode !== snapshot.mode) {
     return false;
   }
-  return snapshot.rulesets.every(
-    (ruleset) =>
-      current.rulesets.find((entry) => entry.name === ruleset.name)?.enabled === ruleset.enabled
-  );
+  return snapshot.rulesets.every((ruleset) => {
+    const entry = current.rulesets.find((candidate) => candidate.name === ruleset.name);
+    return (
+      entry?.enabled === ruleset.enabled &&
+      disabledConfigFiles(entry).join('\n') === disabledConfigFiles(ruleset).join('\n')
+    );
+  });
 }
 
 /**
