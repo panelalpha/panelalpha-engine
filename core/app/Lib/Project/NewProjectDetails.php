@@ -40,7 +40,7 @@ final class NewProjectDetails
      */
     public static function build(array $params, array $domainDetails, array $envVars): array
     {
-        $details = self::accountPaths((string) $params['username']) + self::limits($params);
+        $details = self::accountPaths((string) $params['username']) + self::limits($params, ProjectMemory::resolve(...));
 
         foreach (self::SETTINGS as $key) {
             $details[$key] = $params[$key] ?? null;
@@ -64,14 +64,15 @@ final class NewProjectDetails
 
     /**
      * The blob for a clone or staging mirror, from the copied project: its stored keys, dedicated-address flags off (a copy
-     * gets its own address or none), and the git branch and token via {@see User::copiedDeploySnapshot()} instead.
+     * gets its own address or none), its memory limit at most this host's ({@see ProjectMemory::forCopy()}), and the git
+     * branch and token via {@see User::copiedDeploySnapshot()} instead.
      *
      * @param  array<string, mixed>  $source  the copied project's details
      * @return array<string, mixed>
      */
     public static function forCopy(string $username, array $source): array
     {
-        $details = self::accountPaths($username) + self::limits($source);
+        $details = self::accountPaths($username) + self::limits($source, ProjectMemory::forCopy(...));
 
         foreach (self::SETTINGS as $key) {
             $details[$key] = $source[$key] ?? null;
@@ -102,15 +103,16 @@ final class NewProjectDetails
      * which also gives a copy of a project made before every project had one the default.
      *
      * @param  array<string, mixed>  $values
+     * @param  callable(?int): int  $memoryMb  the memory limit a project with the stored one gets
      * @return array<string, int|float|null>
      */
-    private static function limits(array $values): array
+    private static function limits(array $values, callable $memoryMb): array
     {
         $limits = [];
         foreach (ResourceLimit::all() as $limit) {
             $value = self::limitValue($limit, $values[$limit->key] ?? null);
             $limits[$limit->key] = $limit->alwaysApplies
-                ? ProjectMemory::resolve($value === null ? null : (int) $value)
+                ? $memoryMb($value === null ? null : (int) $value)
                 : $value;
         }
 

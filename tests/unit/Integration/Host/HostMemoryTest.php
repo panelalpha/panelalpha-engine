@@ -200,18 +200,29 @@ class HostMemoryTest extends TestCase
         $this->assertStringContainsString('greater than 3297 MB', $errors['memory_limit'][0] ?? '');
     }
 
-    /** A clone or staging copy keeps its source's limit; it is refused only when that no longer fits. */
-    public function test_a_copy_is_refused_only_above_the_maximum(): void
+    /** One MB over the maximum does not fit. */
+    public function test_a_limit_is_refused_only_above_the_maximum(): void
     {
         HostMemoryProbe::fake($this->smallHost());
         ProjectMemory::assertFits(3297);
 
         try {
-            ProjectMemory::assertFits(4096);
-            $this->fail('4096 MB does not fit a 3809 MB host');
+            ProjectMemory::assertFits(3298);
+            $this->fail('3298 MB does not fit a 3809 MB host');
         } catch (ProblemException $e) {
             $this->assertSame('memory_limit_too_large', $e->problems[0]['code'] ?? null);
         }
+    }
+
+    /** A clone or staging copy keeps its source's limit while it fits, and gets the maximum once it no longer does. */
+    public function test_a_copy_keeps_its_sources_limit_up_to_the_maximum(): void
+    {
+        HostMemoryProbe::fake($this->smallHost());
+
+        $this->assertSame(1024, ProjectMemory::forCopy(1024));
+        $this->assertSame(3297, ProjectMemory::forCopy(3297));
+        $this->assertSame(3297, ProjectMemory::forCopy(3397));
+        $this->assertSame(3297, ProjectMemory::forCopy(null));
     }
 
     public function test_the_metrics_report_the_ceiling_and_the_default(): void

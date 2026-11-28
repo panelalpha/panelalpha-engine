@@ -109,7 +109,7 @@ class ProjectCopier
 
     /**
      * The copy's account rows, saved: name and domain checked free, the
-     * original's memory limit checked against this host. Nothing is copied yet.
+     * original's memory limit, at most this host's, checked to fit. Nothing is copied yet.
      *
      * @throws ValidationException naming `new_username` or `domain`
      */
@@ -118,7 +118,7 @@ class ProjectCopier
         $system = new System;
         $newUsername = $this->copyName($source, $name, $system);
         $copyDomain = $this->copyDomain($source, $domain, $newUsername);
-        ProjectMemory::assertFits(ProjectMemory::resolve($source->getMemoryLimit()), Projects::isDind($source));
+        ProjectMemory::assertFits(ProjectMemory::forCopy($source->getMemoryLimit()), Projects::isDind($source));
         Projects::assertDatabaseNamesFit($source, $newUsername.'_');
         $this->assertHostingFree($source, $newUsername, $system);
 

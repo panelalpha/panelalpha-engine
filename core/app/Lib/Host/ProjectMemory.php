@@ -40,6 +40,17 @@ final class ProjectMemory
     }
 
     /**
+     * The limit a copy of a project with $limitMb runs with: the project's own while this host allows it, else the
+     * most this host allows. A default is this host's maximum of its day, and MemTotal can read lower since.
+     */
+    public static function forCopy(?int $limitMb, ?HostMemory $memory = null): int
+    {
+        $memory ??= HostMemoryProbe::current();
+
+        return min(self::resolve($limitMb), $memory->maxProjectMb());
+    }
+
+    /**
      * Why a project may not have $limitMb, or null when it may.
      *
      * @return ?array{field: string, code: string, message: string, min_mb?: int, max_mb?: int}

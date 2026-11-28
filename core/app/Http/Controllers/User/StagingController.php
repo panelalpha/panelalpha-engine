@@ -117,8 +117,8 @@ class StagingController extends Controller
             ]);
         }
 
-        // A staging copy keeps the source's memory limit, which must still fit this host.
-        ProjectMemory::assertFits(ProjectMemory::resolve($source->getMemoryLimit()), Projects::isDind($source));
+        // A staging copy keeps the source's memory limit, at most this host's, which must still fit its kind.
+        ProjectMemory::assertFits(ProjectMemory::forCopy($source->getMemoryLimit()), Projects::isDind($source));
 
         Projects::assertDatabaseNamesFit($source, $newUsername.'_');
 
