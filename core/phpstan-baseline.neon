@@ -1683,12 +1683,6 @@ parameters:
 
 
 		-
-			message: '#^Offset ''scheme'' on array\{verdict\: string, domain\: string\|null, http_code\: int\|null, detail\: string\} on left side of \?\? does not exist\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/System/Project/Dind/AppReachability.php
-
-		-
 			message: '#^Offset 0 on non\-empty\-list\<string\> on left side of \?\? always exists and is not nullable\.$#'
 			identifier: nullCoalesce.offset
 			count: 1
