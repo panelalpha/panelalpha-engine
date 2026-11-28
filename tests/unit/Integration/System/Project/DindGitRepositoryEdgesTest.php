@@ -116,7 +116,7 @@ class DindGitRepositoryEdgesTest extends TestCase
         $this->assertStringEndsWith('submodule update --init --recursive --depth=1', $submodule[0]);
     }
 
-    public function test_a_redeploy_fails_on_a_submodule_when_git_cannot_read_what_head_declares(): void
+    public function test_a_deploy_goes_on_without_the_submodules_when_git_cannot_read_what_head_declares(): void
     {
         file_put_contents($this->projectDir() . '/.gitmodules', "[submodule \"lib\"]\n\tpath = lib\n");
         $git = new TestableGitRepository($this->dind(), static function (array $command): string {
@@ -128,14 +128,16 @@ class DindGitRepositoryEdgesTest extends TestCase
                 default => "true\n",
             };
         });
+        $logger = DeployLogger::start('alice');
 
-        try {
-            $git->fetchSubmodules('https://github.com/org/panel.git', null, keepPrevious: true);
-            $this->fail('A submodule git could not judge was kept.');
-        } catch (\RuntimeException $e) {
-            $this->assertStringStartsWith(DeployFailureExplainer::SUBMODULE_FAILURE . ': ', $e->getMessage());
-            $this->assertStringContainsString("submodule path 'lib' failed", $e->getMessage());
-        }
+        $git->fetchSubmodules('https://github.com/org/panel.git', null);
+
+        $warnings = array_values(array_filter($logger->read()['lines'], static fn (array $l): bool => $l['level'] === 'warn'));
+        $logger->finish(DeployLogger::STATUS_SUCCESS);
+        $this->assertSame([
+            DeployFailureExplainer::SUBMODULE_FAILURE.": clone of 'https://github.com/org/lib.git' into submodule path 'lib' failed. "
+            .'The deploy goes on without the submodules that did not come down.',
+        ], array_column($warnings, 'msg'));
     }
 
     public function test_a_cancelled_deploy_stops_the_submodule_fetch_in_the_container(): void
