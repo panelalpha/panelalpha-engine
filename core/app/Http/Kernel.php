@@ -16,6 +16,7 @@ use App\Http\Middleware\PreventRequestsDuringMaintenance;
 use App\Http\Middleware\PrivateFileResponses;
 use App\Http\Middleware\RedirectIfAuthenticated;
 use App\Http\Middleware\RefuseMalformedJson;
+use App\Http\Middleware\RefusePathEscapes;
 use App\Http\Middleware\TrimStrings;
 use App\Http\Middleware\TrustProxies;
 use App\Http\Middleware\ValidateSignature;
@@ -46,6 +47,7 @@ class Kernel extends HttpKernel
      * @var array<int, class-string|string>
      */
     protected $middleware = [
+        RefusePathEscapes::class,
         // \App\Http\Middleware\TrustHosts::class,
         TrustProxies::class,
         HandleCors::class,

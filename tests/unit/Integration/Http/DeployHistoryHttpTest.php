@@ -150,7 +150,9 @@ class DeployHistoryHttpTest extends TestCase
         $this->getJson("/api/projects/{$user->username}/deploys/20260101-000000-ffffff/log")
             ->assertNotFound()
             ->assertExactJson(['message' => 'Deploy not found']);
-        $this->getJson("/api/projects/{$user->username}/deploys/..%2Flatest/log")->assertNotFound();
+        $this->getJson("/api/projects/{$user->username}/deploys/..%2Flatest/log")
+            ->assertStatus(400)
+            ->assertJsonPath('code', 'path_escapes');
     }
 
     public function test_another_projects_deploy_is_not_found_here(): void

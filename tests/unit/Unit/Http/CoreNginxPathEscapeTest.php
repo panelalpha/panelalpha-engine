@@ -4,6 +4,7 @@ namespace Tests\Unit\Http;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\TestNetwork;
 
 /**
  * nginx decodes a path and resolves its dot segments before it routes or
@@ -86,7 +87,7 @@ class CoreNginxPathEscapeTest extends TestCase
     {
         $api = substr($this->config(), (int) strpos($this->config(), 'listen 2011 ssl;'));
 
-        $this->assertStringContainsString('proxy_pass http://127.0.0.1;', $api);
-        $this->assertStringNotContainsString('proxy_pass http://127.0.0.1/;', $api);
+        $this->assertStringContainsString('proxy_pass http://'.TestNetwork::LOOPBACK.';', $api);
+        $this->assertStringNotContainsString('proxy_pass http://'.TestNetwork::LOOPBACK.'/;', $api);
     }
 }
