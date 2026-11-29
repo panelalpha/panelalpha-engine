@@ -48,6 +48,30 @@ class DeployFailureExplainer
         .'|no basic auth credentials|denied: requested access|\b40[13]\b/i';
 
     /**
+     * pkg-config names of window libraries a desktop application links: a build that needs one produces a GUI program,
+     * and a PanelAlpha project runs headless, so the build image does not carry them and installing them would not help.
+     * Library => what it is, for the message. Deliberately not here: X11, Wayland and PipeWire, which a headless service
+     * can link for input or media without ever opening a window.
+     */
+    private const DESKTOP_TOOLKITS = [
+        'gtk+-2.0' => 'the GTK 2 window toolkit',
+        'gtk+-3.0' => 'the GTK 3 window toolkit',
+        'gtk4' => 'the GTK 4 window toolkit',
+        'gdk-3.0' => 'the GDK 3 window library (a GTK 3 dependency)',
+        'gdk-4.0' => 'the GDK 4 window library (a GTK 4 dependency)',
+        'libadwaita-1' => 'the GNOME Adwaita widgets (a GTK 4 desktop dependency)',
+        'webkit2gtk-4.0' => 'the WebKitGTK browser engine',
+        'webkit2gtk-4.1' => 'the WebKitGTK browser engine',
+        'webkitgtk-6.0' => 'the WebKitGTK browser engine',
+        'javascriptcoregtk-4.0' => 'the JavaScriptCoreGTK engine (a WebKitGTK dependency)',
+        'javascriptcoregtk-4.1' => 'the JavaScriptCoreGTK engine (a WebKitGTK dependency)',
+        'javascriptcoregtk-6.0' => 'the JavaScriptCoreGTK engine (a WebKitGTK dependency)',
+        'soup3' => 'libsoup 3 (a WebKitGTK dependency)',
+        'sdl2' => 'the SDL2 window and input library',
+        'glfw3' => 'the GLFW window library',
+    ];
+
+    /**
      * A package manager reporting a download that failed on the network: npm 8+ spells it `request to <url> failed,
      * reason: <code>`, which pnpm repeats, and yarn 1 quotes the address with the code after it. The code in the reason
      * keeps a refusal (a 404, a 401) out.
@@ -395,6 +419,35 @@ class DeployFailureExplainer
     private static function duration(int $seconds): string
     {
         return $seconds >= 120 && $seconds % 60 === 0 ? intdiv($seconds, 60).' minutes' : "{$seconds} seconds";
+    }
+
+    /**
+     * The library a {@see self::RUST_PKG_CONFIG_PROBE} match named, in any of its wordings.
+     *
+     * @param  array<int|string, string>  $m
+     */
+    private static function pkgConfigProbeLibrary(array $m): string
+    {
+        return ($m[1] ?? '') !== '' ? $m[1] : (($m[3] ?? '') !== '' ? $m[3] : ($m[6] ?? ''));
+    }
+
+    /**
+     * The crate a {@see self::RUST_PKG_CONFIG_PROBE} match named, in any of its wordings: Cargo's line carries the
+     * version (`libdbus-sys v0.2.5`), pkg-config-rs's sentence names the crate alone, so a dependency loses it.
+     *
+     * @param  array<int|string, string>  $m
+     */
+    private static function pkgConfigProbeCrate(array $m): string
+    {
+        $name = ($m[2] ?? '') !== '' ? $m[2] : (($m[4] ?? '') !== '' ? $m[4] : ($m[5] ?? ''));
+
+        return self::isProjectCrate($name) ? $name : (string) preg_replace('/\s.*$/s', '', $name);
+    }
+
+    /** A crate Cargo names with its path (`api v0.1.0 (/home/app/api)`) is the project's own. */
+    private static function isProjectCrate(string $name): bool
+    {
+        return preg_match('/\(\/[^)]*\)\s*$/', $name) === 1;
     }
 
     /**
@@ -1084,6 +1137,31 @@ class DeployFailureExplainer
                 },
             ],
 
+            // A window library, which none of the rules below can answer with a package: a PanelAlpha project runs
+            // headless, so a build that links GTK/WebKitGTK/SDL produces a desktop program nothing can serve, while the
+            // packages are ~1 GB and need a display. Above native-library-headers-missing, which sees the same
+            // `Package ... was not found in the pkg-config search path` line and would answer "install the headers".
+            'rust-build-script-desktop-toolkit' => [
+                self::RUST_PKG_CONFIG_PROBE,
+                static function (array $m): ?string {
+                    $library = self::pkgConfigProbeLibrary($m);
+                    $toolkit = self::DESKTOP_TOOLKITS[$library] ?? null;
+                    if ($toolkit === null) {
+                        return null;
+                    }
+                    $name = self::pkgConfigProbeCrate($m);
+                    $crate = self::isProjectCrate($name)
+                        ? "The project's Rust crate `{$name}`"
+                        : "The Rust dependency `{$name}`";
+
+                    return "{$crate} needs {$toolkit} (`{$library}`), and a PanelAlpha project runs headless: what this "
+                        .'build produces is a desktop application, which no server can serve, so the Rust build image does '
+                        .'not install that library. Deploy the part of the repository that runs as a server instead (start '
+                        .'its own binary, and for a Cargo workspace exclude the desktop member), or deploy it from a '
+                        ."Dockerfile that installs `{$library}` if the program really runs without a display.";
+                },
+            ],
+
             'native-library-headers-missing' => [
                 '/(The pkg-config command could not be found'
                     .'|pkg-config: not found'
@@ -1412,18 +1490,30 @@ class DeployFailureExplainer
                         .'C++ compiler to do it. The full output is in the deploy log.',
             ],
 
+            // btls-sys/boring-sys with its `prefix-symbols` feature builds BoringSSL from source and regenerates its
+            // symbol list with BoringSSL's own Go program. Measured on btls 0.5.6 (rev 609f955e): no Go at all, and
+            // bookworm's golang-go 1.19 is far below the version BoringSSL's go.mod states. A Go toolchain in the Rust
+            // build image would have to be downloaded and pinned to BoringSSL's floor, so the project's own Dockerfile is
+            // the answer, and this rule says so instead of "its build script failed".
+            'rust-build-script-boringssl-prefix' => [
+                '/could not generate BoringSSL\'s prefixed symbol list: (?:can\'t run go|cd [^\n]*exited with status)'
+                    .'|go: errors parsing go\.mod:\s*\R[^\n]*invalid go version/i',
+                static fn (): string => 'A dependency builds BoringSSL from source with its symbol-prefixing feature '
+                        .'(`btls-sys`/`boring-sys`), and generating BoringSSL\'s symbol list runs a Go program: the Rust '
+                        .'build image carries no Go, and the distribution\'s Go is older than BoringSSL\'s go.mod requires. '
+                        .'Deploy the project from a Dockerfile that installs a current Go toolchain before the Rust build, '
+                        .'or turn off the `prefix-symbols` feature of that dependency. The full output is in the deploy log.',
+            ],
+
             // pkg-config-rs, as a `-sys` crate's build script reports it: the library's `.pc` file is not there at all, or
             // (older wording) the crate cannot find it. A host build runs as the account, so it cannot apt-get the library,
             // and the probe's own command line carries the version floor the crate asks for (`libheif >= 1.23`).
             'rust-build-script-system-library' => [
                 self::RUST_PKG_CONFIG_PROBE,
                 static function (array $m, string $output = ''): string {
-                    $library = ($m[1] ?? '') !== '' ? $m[1] : (($m[3] ?? '') !== '' ? $m[3] : ($m[6] ?? ''));
-                    $name = ($m[2] ?? '') !== '' ? $m[2] : (($m[4] ?? '') !== '' ? $m[4] : ($m[5] ?? ''));
-                    $isProjectCrate = preg_match('/\(\/[^)]*\)\s*$/', $name) === 1;
-                    // Cargo's line carries the version (`libdbus-sys v0.2.5`); pkg-config-rs's sentence names the crate alone.
-                    $name = $isProjectCrate ? $name : (string) preg_replace('/\s.*$/s', '', $name);
-                    $crate = $isProjectCrate
+                    $library = self::pkgConfigProbeLibrary($m);
+                    $name = self::pkgConfigProbeCrate($m);
+                    $crate = self::isProjectCrate($name)
                         ? "The project's Rust crate `{$name}`"
                         : "The Rust dependency `{$name}`";
                     $floor = self::pkgConfigVersionFloor($output, $library);

@@ -3929,4 +3929,87 @@ OUT;
             ],
         ];
     }
+
+    /**
+     * remux: a Tauri desktop member of the workspace probes pkg-config for
+     * `gdk-3.0 >= 3.22`. Installing GTK would not make the project deployable — the binary opens a window — so the
+     * message has to say that instead of naming a package to apt-get.
+     */
+    public function test_a_desktop_window_library_is_named_as_a_desktop_app_not_a_package_to_install(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `gdk-sys v0.18.2`
+        Caused by:
+          process didn't exit successfully: `/app/target/release/build/gdk-sys/1aff4e379d38c557/out/build_script_build` (exit status: 1)
+          --- stderr
+          pkg-config exited with status code 1
+          > PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags gdk-3.0 'gdk-3.0 >= 3.22'
+          The system library `gdk-3.0` required by crate `gdk-sys` was not found.
+          The file `gdk-3.0.pc` needs to be installed and the PKG_CONFIG_PATH environment variable must contain its parent directory.
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-desktop-toolkit', $match['rule'] ?? null);
+        $this->assertStringContainsString('The Rust dependency `gdk-sys` needs the GDK 3 window library', $match['message']);
+        $this->assertStringContainsString('(`gdk-3.0`)', $match['message']);
+        $this->assertStringContainsString('runs headless', $match['message']);
+        $this->assertStringNotContainsString('needs the system library `gdk-3.0` with its development headers', $match['message']);
+    }
+
+    /**
+     * luma-webos-launcher: the same probe for `sdl2`. The old wording of pkg-config-rs names the
+     * library the same way, and SDL2 is the same verdict — a window, not a server.
+     */
+    public function test_a_desktop_toolkit_probed_in_the_older_wording_is_recognised(): void
+    {
+        $output = "error: failed to run custom build command for `sdl2-sys v0.38.0`\n"
+            . "could not find system library 'sdl2' required by the 'sdl2-sys' crate\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-desktop-toolkit', $match['rule'] ?? null);
+        $this->assertStringContainsString('needs the SDL2 window and input library', $match['message']);
+    }
+
+    /** A library that is not a window toolkit keeps the install-package advice. */
+    public function test_a_library_outside_the_desktop_set_keeps_the_system_library_message(): void
+    {
+        $output = "error: failed to run custom build command for `libheif-sys v5.3.1+1.23.1`\n"
+            . "The system library `libheif` required by crate `libheif-sys` was not found.\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
+    }
+
+    /**
+     * gproxy: btls-sys with `prefix-symbols` builds BoringSSL and regenerates its symbol list
+     * with "go run ./util/pregenerate". Measured on btls 0.5.6 rev 609f955e: `can't run go: No such file or directory`,
+     * and bookworm's golang-go 1.19 then answers `invalid go version '1.25.8': must match format 1.23`.
+     */
+    public function test_a_boringssl_prefix_symbol_build_names_the_go_toolchain_it_needs(): void
+    {
+        $noGo = <<<'OUT'
+        error: failed to run custom build command for `btls-sys v0.5.6 (https://github.com/0x676e67/btls?rev=609f955e#609f955e)`
+        Caused by:
+          process didn't exit successfully: `/app/target/release/build/btls-sys/29e02d71a7a69abc/out/build_script_build` (exit status: 101)
+          --- stderr
+          boring-sys failed: could not generate BoringSSL's prefixed symbol list: can't run go: No such file or directory (os error 2)
+        OUT;
+
+        $match = DeployFailureExplainer::match($noGo);
+        $this->assertSame('rust-build-script-boringssl-prefix', $match['rule'] ?? null);
+        $this->assertStringContainsString('Go toolchain', $match['message']);
+        $this->assertStringContainsString('`prefix-symbols`', $match['message']);
+        $this->assertStringNotContainsString('its build script failed', $match['message']);
+
+        $tooOld = "  go: errors parsing go.mod:\n"
+            ."  /work/probe/target/debug/build/btls-sys/65207146b451a407/out/prefix-symbol-generator/go.mod:3: "
+            ."invalid go version '1.25.8': must match format 1.23\n"
+            ."  boring-sys failed: could not generate BoringSSL's prefixed symbol list: cd \"/work/out/prefix-symbol-generator\" "
+            ."&& \"go\" \"run\" \"./util/pregenerate\" \"include/openssl/prefix_symbols.h\" exited with status: 1\n";
+
+        $this->assertSame('rust-build-script-boringssl-prefix', DeployFailureExplainer::match($tooOld)['rule'] ?? null);
+    }
 }

@@ -35,10 +35,11 @@ final class RustBuildTools
         'capnpc' => ['capnproto'],
         'webrtc-sys' => ['clang'],
 
-        // Deliberately unmapped: gdk-sys/gtk-sys/webkit2gtk-sys/soup3-sys come from a
-        // desktop member of a Cargo workspace a server cannot serve (GTK+WebKitGTK add
-        // ~1 GB and the browser needs a display), and btls-sys wants a newer `go` than
-        // bookworm's 1.19. Both fail earlier and clearer than a half-installed desktop.
+        // Deliberately unmapped: gdk-sys/gtk-sys/webkit2gtk-sys/soup3-sys/sdl2-sys come from a
+        // desktop GUI a server cannot serve (GTK+WebKitGTK add ~1 GB, and both it and SDL2
+        // need a display), and btls-sys wants a newer `go` than bookworm's 1.19 (measured:
+        // BoringSSL's go.mod states 1.25.8). DeployFailureExplainer names both cases for the
+        // user (`rust-build-script-desktop-toolkit`, `rust-build-script-boringssl-prefix`).
     ];
 
     /**
