@@ -1,6 +1,17 @@
 export type ProjectContainerAction = 'up' | 'stop' | 'restart' | 'down' | 'pull';
 export type ServiceContainerAction = 'start' | 'stop' | 'restart';
 
+export interface Container {
+  name: string;
+  service: string;
+  status: 'created' | 'running' | 'paused' | 'restarting' | 'removing' | 'exited' | 'dead';
+  status_text: string;
+  health: 'starting' | 'healthy' | 'unhealthy' | null;
+  image: string;
+  created_at: string | null;
+  exit_code: number;
+}
+
 export interface ContainerCommandResult {
   stdout: string;
   stderr: string;

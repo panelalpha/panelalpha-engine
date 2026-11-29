@@ -527,6 +527,10 @@ test.describe('around a deployed application', () => {
           expect(listed.data.length, 'the deployed project reports no containers').toBeGreaterThan(
             0
           );
+          expect(
+            listed.data.filter((row) => row.name === '' || row.service === '' || !row.status),
+            'every container names itself, its service and its state'
+          ).toEqual([]);
 
           // 500 is the Engine reporting a non-zero compose exit (ContainerController.php:91), a
           // failed stop, not an alternative outcome.
