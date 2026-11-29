@@ -79,6 +79,9 @@ final class ServiceHardener
 
     private const NODE_COMMAND_PATTERN = '/\b(node|nodejs|npm|npx|pnpm|yarn|bun)\b/';
 
+    /** A `--max-old-space-size`, in MB; `null` when the options carry none. */
+    private const HEAP_CAP_PATTERN = '/--max-old-space-size=(\d+)/';
+
     /** Names of languages and servers — vocabulary, not a product catalogue. */
     private const NON_NODE_IMAGE_PATTERN = '#\b(nginx|httpd|caddy|traefik|haproxy|varnish|envoy'
         .'|php|wordpress|ruby|python|golang|openjdk|eclipse-temurin|rust|dotnet|erlang)\b#';
@@ -1143,19 +1146,55 @@ final class ServiceHardener
         }
 
         $own = $imageEnvironment === null ? null : self::imageNodeOptions($service, $imageEnvironment);
-        if ($own !== null && str_contains($own, '--max-old-space-size')) {
+        $limit = $service['mem_limit'] ?? $service['mem_reservation']
+            ?? ServiceLimits::memoryFor($name, $service, $accountMemoryMb);
+        $heapMb = ServiceLimits::nodeHeapMbFor(self::smallestMemory($limit, $env));
+
+        $ownHeapMb = $own === null ? null : self::ownHeapMb($own);
+        if ($ownHeapMb !== null) {
+            if ($ownHeapMb <= $heapMb) {
+                return $service;
+            }
+
+            // The image asks for a heap this container cannot hold (ToolJet's image
+            // ships `--max-old-space-size=4096` under a 1536m limit), so V8 grows
+            // until the cgroup OOM-kills the process mid-boot. Lowered, not appended:
+            // the last --max-old-space-size wins in node.
+            $service['environment'] = ServiceEnvironment::withDefaults(
+                $service['environment'] ?? [],
+                ['NODE_OPTIONS' => self::nodeOptionsWithHeap($own, $heapMb)]
+            );
+
             return $service;
         }
 
-        $limit = $service['mem_limit'] ?? $service['mem_reservation']
-            ?? ServiceLimits::memoryFor($name, $service, $accountMemoryMb);
-        $cap = '--max-old-space-size='.ServiceLimits::nodeHeapMbFor(self::smallestMemory($limit, $env));
+        $cap = '--max-old-space-size='.$heapMb;
         $service['environment'] = ServiceEnvironment::withDefaults(
             $service['environment'] ?? [],
             ['NODE_OPTIONS' => self::nodeOptionsWithCap($own, $cap)]
         );
 
         return $service;
+    }
+
+    /** The largest heap the image asks for, in MB; null when it asks for none. */
+    private static function ownHeapMb(string $options): ?int
+    {
+        if (preg_match_all(self::HEAP_CAP_PATTERN, $options, $m) === 0) {
+            return null;
+        }
+
+        return max(array_map('intval', $m[1]));
+    }
+
+    /** The image's own options, escaped for compose, with every heap cap held to the container's. */
+    private static function nodeOptionsWithHeap(string $imageOptions, int $heapMb): string
+    {
+        return (string) preg_replace(
+            self::HEAP_CAP_PATTERN,
+            '--max-old-space-size='.$heapMb,
+            str_replace('$', '$$', $imageOptions)
+        );
     }
 
     /** The image's own options escaped as `$$`, which compose would interpolate otherwise, then the cap. */

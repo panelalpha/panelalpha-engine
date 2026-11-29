@@ -1100,12 +1100,43 @@ class ServiceHardenerTest extends TestCase
         $this->assertSame(["sharelatex/sharelatex@{$digest}", "localhost:5000/acme/app@{$digest}"], $asked);
     }
 
-    public function test_an_image_that_sizes_its_own_heap_is_left_alone(): void
+    public function test_an_image_whose_own_heap_cap_fits_the_container_is_left_alone(): void
     {
-        $service = ServiceHardener::harden('app', ['image' => 'acme/node-app'], null, false, [], null, null,
-            static fn (string $image): array => ['NODE_OPTIONS=--max-old-space-size=4096']);
+        $service = ServiceHardener::harden('app', [
+            'image' => 'acme/node-app',
+            'mem_limit' => '4g',
+        ], null, false, [], null, null,
+            static fn (string $image): array => ['NODE_OPTIONS=--max-old-space-size=2508']);
 
         $this->assertArrayNotHasKey('NODE_OPTIONS', $service['environment']);
+    }
+
+    public function test_an_image_asking_for_more_heap_than_the_container_holds_is_held_to_it(): void
+    {
+        // ToolJet CE: the image ships --max-old-space-size=4096, the recipe caps the
+        // container at 1536m, and the boot is OOM-killed by the cgroup.
+        $service = ServiceHardener::harden('tooljet', [
+            'image' => 'tooljet/tooljet-ce:v3.20.235-lts',
+            'mem_limit' => '1536m',
+            'command' => 'npm run start:prod',
+        ], 2048, false, [], null, null,
+            static fn (string $image): array => [
+                'NODE_ENV=production',
+                'NODE_OPTIONS=--max-old-space-size=4096',
+            ]);
+
+        $this->assertSame('--max-old-space-size=1075', $service['environment']['NODE_OPTIONS']);
+    }
+
+    public function test_the_images_other_options_survive_the_lowered_heap_cap(): void
+    {
+        $service = ServiceHardener::harden('app', [
+            'image' => 'acme/node-app',
+            'mem_limit' => '512m',
+        ], null, false, [], null, null,
+            static fn (string $image): array => ['NODE_OPTIONS=--require $HOME/pnp.cjs --max-old-space-size=4096 --enable-source-maps']);
+
+        $this->assertSame('--require $$HOME/pnp.cjs --max-old-space-size=358 --enable-source-maps', $service['environment']['NODE_OPTIONS']);
     }
 
     public function test_an_image_without_node_options_gets_the_plain_cap(): void
