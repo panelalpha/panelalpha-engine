@@ -215,10 +215,12 @@ final class DockerBrokerCases
         yield 'apacheConfigTest' => [fn () => $s()->apacheConfigTest(), true];
         yield 'openTcpSockets' => [fn () => $s()->openTcpSockets(), false];
         yield 'nginxReload' => [fn () => $s()->nginxReload(), false];
+        yield 'nginxVersion' => [fn () => $s()->nginxVersion(), false];
         yield 'modsecurityNginxCheck' => [fn () => $s()->modsecurityNginxCheck($testDir), true];
         yield 'modsecurityApacheCheck' => [fn () => $s()->modsecurityApacheCheck($testDir), true];
         yield 'apacheGraceful' => [fn () => $s()->apacheGraceful(), false];
         yield 'apacheRestart' => [fn () => $s()->apacheRestart(), false];
+        yield 'apacheVersion' => [fn () => $s()->apacheVersion(), false];
         yield 'litespeedControl' => [fn () => $s()->litespeedControl('condrestart'), false];
         yield 'litespeedVersion' => [fn () => $s()->litespeedVersion(), false];
         yield 'litespeedConfigTest' => [fn () => $s()->litespeedConfigTest(), false];

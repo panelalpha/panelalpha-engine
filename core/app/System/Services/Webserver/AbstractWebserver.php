@@ -38,7 +38,7 @@ abstract class AbstractWebserver implements WebserverInterface
     /**
      * @return array{
      *   name: string,
-     *   version: string,
+     *   version: ?string,
      *   slug: string,
      *   metadata: array,
      * }
@@ -47,7 +47,7 @@ abstract class AbstractWebserver implements WebserverInterface
     {
         return [
             'name' => 'Unknown',
-            'version' => 'Unknown',
+            'version' => null,
             'slug' => 'unknown',
             'metadata' => [],
         ];

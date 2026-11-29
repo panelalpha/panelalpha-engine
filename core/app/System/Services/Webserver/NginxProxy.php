@@ -40,10 +40,18 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
     {
         return [
             'name' => 'Nginx + Apache',
-            'version' => 'Unknown',
+            'version' => $this->version(),
             'slug' => 'nginx-proxy',
             'metadata' => [],
         ];
+    }
+
+    /** The front nginx's, named; the Apache behind it runs in each project's own container. */
+    private function version(): ?string
+    {
+        $nginx = (new WebserverVersion($this->system))->nginx();
+
+        return $nginx === null ? null : 'nginx '.$nginx;
     }
 
     public function addDomain(Domain $domain): void

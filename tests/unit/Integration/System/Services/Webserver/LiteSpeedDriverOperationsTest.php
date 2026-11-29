@@ -193,7 +193,7 @@ class LiteSpeedDriverOperationsTest extends TestCase
 
         $details = (new Litespeed($host))->getDetails();
 
-        $this->assertSame('Unknown', $details['version']);
+        $this->assertNull($details['version']);
         $this->assertSame('', $details['metadata']['serial_number']);
     }
 

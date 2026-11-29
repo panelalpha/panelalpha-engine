@@ -13,7 +13,7 @@ class Apache extends AbstractWebserver implements WebserverInterface
     {
         return [
             'name' => 'Apache',
-            'version' => 'Unknown',
+            'version' => (new WebserverVersion($this->system))->apache(),
             'slug' => 'apache',
             'metadata' => [],
         ];

@@ -29,7 +29,7 @@ class AbstractWebserverDefaultsTest extends TestCase
     public function test_details_name_an_unknown_webserver(): void
     {
         $this->assertSame(
-            ['name' => 'Unknown', 'version' => 'Unknown', 'slug' => 'unknown', 'metadata' => []],
+            ['name' => 'Unknown', 'version' => null, 'slug' => 'unknown', 'metadata' => []],
             $this->driver($this->host())->getDetails()
         );
     }

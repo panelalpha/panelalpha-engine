@@ -59,7 +59,7 @@ class NginxProxyDriverTest extends TestCase
     public function test_details_name_the_nginx_proxy_driver(): void
     {
         $this->assertSame(
-            ['name' => 'Nginx + Apache', 'version' => 'Unknown', 'slug' => 'nginx-proxy', 'metadata' => []],
+            ['name' => 'Nginx + Apache', 'version' => null, 'slug' => 'nginx-proxy', 'metadata' => []],
             $this->proxy()->getDetails()
         );
     }

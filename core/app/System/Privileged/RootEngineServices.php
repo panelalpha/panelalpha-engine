@@ -45,6 +45,16 @@ final class RootEngineServices
         return $this->root(__FUNCTION__, []);
     }
 
+    /**
+     * `nginx -v`, its line on stdout.
+     *
+     * @return list<string>
+     */
+    public function nginxVersion(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
     /** @return list<string> */
     public function modsecurityNginxCheck(string $testDir): array
     {
@@ -65,6 +75,12 @@ final class RootEngineServices
 
     /** @return list<string> */
     public function apacheRestart(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /** @return list<string> */
+    public function apacheVersion(): array
     {
         return $this->root(__FUNCTION__, []);
     }
