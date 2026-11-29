@@ -14,6 +14,7 @@ use App\Http\Requests\ArchiveModeInput;
 use App\Http\Requests\DeployPlanInput;
 use App\Http\Requests\ProjectCreateRequest;
 use App\Http\Requests\ProjectDeleteRequest;
+use App\Http\Requests\ProjectListAllRequest;
 use App\Http\Requests\ProjectSourceAttachRequest;
 use App\Http\Requests\RecipeChoiceInput;
 use App\Http\Requests\UserCloneRequest;
@@ -120,6 +121,16 @@ class UserController extends Controller
      */
     private function listedProjects(): Builder
     {
+        return SystemProjects::forRequest()->unlist($this->reachedProjects());
+    }
+
+    /**
+     * The projects the caller's token reaches, the system ones included.
+     *
+     * @return Builder<User>
+     */
+    private function reachedProjects(): Builder
+    {
         $query = User::query()->with(['liveUser', 'stagingUser']);
 
         $projects = TokenAbilities::forCurrentRequest()->projects();
@@ -127,7 +138,7 @@ class UserController extends Controller
             $query->whereIn('username', $projects);
         }
 
-        return SystemProjects::forRequest()->unlist($query);
+        return $query;
     }
 
     #[OA\Get(
@@ -137,16 +148,35 @@ class UserController extends Controller
         tags: ['Projects'],
         parameters: [
             new OA\Parameter(name: 'with_domain_names', in: 'query', required: false, schema: new OA\Schema(type: 'boolean')),
+            new OA\Parameter(
+                name: 'include_system',
+                in: 'query',
+                required: false,
+                description: 'Set to 1 to list the system projects too, each with `system: true` and the same `usage`, '
+                    .'`disk` and `config` as every other entry; every other entry has `system: false`. Read-only: no other '
+                    .'operation reaches a system project because of it. Only a token with no route and no project limit '
+                    .'may ask; any other is refused with 403 and code `'.ProjectListAllRequest::NEEDS_FULL_TOKEN.'`.',
+                schema: new OA\Schema(type: 'string', enum: ['0', '1', 'true', 'false'], default: '0'),
+                x: ['mcp-hide' => true]
+            ),
         ],
         responses: [
-            new OA\Response(response: 200, description: 'Full list of users', content: new OA\JsonContent(
+            new OA\Response(response: 200, description: 'Every project the token reaches; with include_system also the system projects, flagged `system: true`', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', type: 'array', items: new OA\Items(ref: '#/components/schemas/User'))],
             )),
+            new OA\Response(response: 403, description: 'include_system was asked for with a token limited to some routes or projects', content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'message', type: 'string'),
+                    new OA\Property(property: 'code', type: 'string', example: ProjectListAllRequest::NEEDS_FULL_TOKEN),
+                    new OA\Property(property: 'problems', type: 'array', items: new OA\Items(type: 'object')),
+                ],
+            )),
+            new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
-    public function listAll(Request $request): UserCollection
+    public function listAll(ProjectListAllRequest $request): UserCollection
     {
-        $query = $this->listedProjects();
+        $query = $request->includesSystem() ? $this->reachedProjects() : $this->listedProjects();
 
         if ($request->boolean('with_domain_names')) {
             $query->with('domains');

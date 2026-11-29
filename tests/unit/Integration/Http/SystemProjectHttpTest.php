@@ -5,6 +5,7 @@ namespace Tests\Integration\Http;
 use App\Auth\TokenAbilities;
 use App\Http\Middleware\Authenticate;
 use App\Http\Middleware\EnsureProjectNotProtected;
+use App\Http\Requests\ProjectListAllRequest;
 use App\Lib\Project\ApiAccess;
 use App\Mcp\Tools\ProjectListSummaryTool;
 use App\Models\Admin;
@@ -15,6 +16,7 @@ use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Queue;
 use Laravel\Mcp\Request as McpRequest;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
@@ -53,6 +55,90 @@ class SystemProjectHttpTest extends TestCase
                 $this->assertNotContains($system->username, $names, $uri);
             }
         }
+    }
+
+    public function test_a_full_privilege_token_lists_system_projects_on_request(): void
+    {
+        $system = $this->systemProject();
+        $ordinary = $this->project();
+        $this->actingAsToken(self::OTHER_TOKEN_ID);
+
+        $listed = array_column($this->getJson('/api/projects/all?include_system=1')->assertStatus(200)->json('data'), null, 'username');
+
+        $this->assertTrue($listed[$system->username]['system']);
+        $this->assertFalse($listed[$ordinary->username]['system']);
+        foreach (['usage', 'disk', 'config'] as $field) {
+            $this->assertArrayHasKey($field, $listed[$system->username], $field);
+        }
+    }
+
+    public function test_include_system_off_lists_what_no_parameter_lists(): void
+    {
+        $system = $this->systemProject();
+        $this->project();
+        $this->actingAsToken(self::OTHER_TOKEN_ID);
+
+        $plain = array_column($this->getJson('/api/projects/all')->assertStatus(200)->json('data'), 'username');
+
+        foreach (['0', 'false'] as $off) {
+            $names = array_column($this->getJson("/api/projects/all?include_system={$off}")->assertStatus(200)->json('data'), 'username');
+            $this->assertSame($plain, $names, $off);
+            $this->assertNotContains($system->username, $names, $off);
+        }
+    }
+
+    /** @return array<string, array{list<string>}> */
+    public static function limitedAbilities(): array
+    {
+        return [
+            'project limit' => [TokenAbilities::build(api: true, mcp: true, projects: ['someone'])],
+            'route limit' => [TokenAbilities::build(api: true, mcp: false, routes: ['GET /projects/all'])],
+        ];
+    }
+
+    /**
+     * @param  list<string>  $abilities
+     */
+    #[DataProvider('limitedAbilities')]
+    public function test_a_limited_token_is_refused_the_system_projects(array $abilities): void
+    {
+        $this->systemProject();
+        $this->actingAsToken(self::OTHER_TOKEN_ID, $abilities);
+
+        $this->getJson('/api/projects/all?include_system=1')
+            ->assertStatus(403)
+            ->assertJsonPath('code', ProjectListAllRequest::NEEDS_FULL_TOKEN)
+            ->assertJsonPath('problems.0.field', 'include_system');
+        $this->getJson('/api/projects/all')->assertStatus(200);
+    }
+
+    public function test_the_console_lists_system_projects_with_or_without_the_parameter(): void
+    {
+        $system = $this->systemProject();
+
+        foreach (['/api/projects/all', '/api/projects/all?include_system=1'] as $uri) {
+            $this->assertContains($system->username, array_column($this->getJson($uri)->assertStatus(200)->json('data'), 'username'), $uri);
+        }
+    }
+
+    public function test_include_system_takes_only_a_boolean(): void
+    {
+        $this->actingAsToken(self::OTHER_TOKEN_ID);
+
+        $this->getJson('/api/projects/all?include_system=maybe')
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'include_system');
+    }
+
+    public function test_listing_system_projects_reaches_none_of_them(): void
+    {
+        $system = $this->systemProject();
+        $this->actingAsToken(self::OTHER_TOKEN_ID);
+
+        $this->getJson("/api/projects/{$system->username}?include_system=1")->assertStatus(404);
+        $this->deleteJson("/api/projects/{$system->username}?include_system=1")->assertStatus(404);
+
+        Queue::assertNothingPushed();
     }
 
     public function test_the_mcp_summary_tool_does_not_list_a_system_project(): void
@@ -252,7 +338,10 @@ class SystemProjectHttpTest extends TestCase
         return $this->makeUser('sp' . bin2hex(random_bytes(4)), ['template' => 'dind']);
     }
 
-    private function actingAsToken(int $id): void
+    /**
+     * @param  list<string>|null  $abilities
+     */
+    private function actingAsToken(int $id, ?array $abilities = null): void
     {
         $token = new PersonalAccessToken();
         $token->forceFill([
@@ -261,7 +350,7 @@ class SystemProjectHttpTest extends TestCase
             'tokenable_id' => 1,
             'name' => 'api',
             'token' => hash('sha256', "system-project-{$id}"),
-            'abilities' => TokenAbilities::build(api: true, mcp: true),
+            'abilities' => $abilities ?? TokenAbilities::build(api: true, mcp: true),
         ]);
 
         $admin = new Admin(['name' => 'root']);
