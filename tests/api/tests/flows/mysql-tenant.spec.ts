@@ -43,12 +43,12 @@ test.describe('a project uses its own database', () => {
   }) => {
     test.setTimeout(240_000);
     const user = await userFactory.createUser();
-    const pagePath = `${getDomainBasePath(user.domain)}/pa-db-probe.php`;
-    const url = `https://${user.domain}/pa-db-probe.php`;
+    const probe = (row: string) => `pa-db-probe-${row}.php`;
+    const url = (row: string) => `https://${user.domain}/${probe(row)}`;
     const write = (password: string, row: string) =>
       api.putFileContents(
         user.username,
-        pagePath,
+        `${getDomainBasePath(user.domain)}/${probe(row)}`,
         probePage(settings.mysql.host, user.database, user.mysqlUsername, password, row)
       );
 
@@ -56,7 +56,7 @@ test.describe('a project uses its own database', () => {
       await write(user.mysqlPassword, 'first');
       const page = await waitForPage(
         anonymousRequest,
-        url,
+        url('first'),
         (answer) => parsed(answer.body).ok,
         'the project never reached its database'
       );
@@ -70,7 +70,7 @@ test.describe('a project uses its own database', () => {
 
     await test.step('the old password is refused', async () => {
       await write(user.mysqlPassword, 'old');
-      const page = await readPage(anonymousRequest, url);
+      const page = await readPage(anonymousRequest, url('old'));
       const answer = parsed(page.body);
       expect(answer.ok, 'the old password still logs in').toBe(false);
       expect(answer.error).toMatch(/Access denied/i);
@@ -78,7 +78,7 @@ test.describe('a project uses its own database', () => {
 
     await test.step('the new password reaches the same data', async () => {
       await write(next, 'second');
-      const page = await readPage(anonymousRequest, url);
+      const page = await readPage(anonymousRequest, url('second'));
       const answer = parsed(page.body);
       expect(answer.ok, answer.error).toBe(true);
       expect(answer.rows).toEqual(['first', 'second']);
