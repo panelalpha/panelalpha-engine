@@ -2467,36 +2467,109 @@ class DeployFailureExplainer
                     ."project's Dockerfile fixes it."
                 : $resolved.'That stage has to produce the file, and the Dockerfile already names it in full there, so '
                     .'what leaves it out is on its side of the copy (a build argument or target architecture that names it '
-                    ."differently, or a step that did not run); only a change to the project's Dockerfile fixes it.";
+                    .'differently, a build setting that decides whether it is written at all, or a step that did not run); '
+                    ."only a change to the project's Dockerfile fixes it.";
         }
 
-        return "The repository's Dockerfile copies `{$path}`, which is not in the repository. It is "
-            .'produced by a step that has to run before the image is built (usually CI), so the '
-            .'image cannot be built from a clean checkout. If the repository does have it, '
-            .'.dockerignore excludes it.';
+        // A key or a certificate is generated, never committed: "produce it in CI" would tell the reader to put a secret in the
+        // repository, when what the build needs is the file in place before it starts.
+        return "The repository's Dockerfile copies `{$path}`, which is not in the repository. "
+            .(self::isKeyOrCertificate($path)
+                ? 'It is a key or a certificate, which a project generates and does not commit: the build needs it '
+                    .'created before the image is built (a script the project ships, or a step of its CI), and it has '
+                    .'to stay out of the repository.'
+                : 'It is produced by a step that has to run before the image is built (usually CI), so the '
+                    .'image cannot be built from a clean checkout. If the repository does have it, '
+                    .'.dockerignore excludes it.');
+    }
+
+    /** A path whose file is a generated key or certificate, not a build output the repository should carry. */
+    private static function isKeyOrCertificate(string $path): bool
+    {
+        return preg_match('/\.(?:pem|key|pfx|p12|jks|keystore)$|(?:^|\/)(?:id_rsa|id_ed25519|id_ecdsa)$/i', $path) === 1;
     }
 
     /**
-     * The build stage the failing COPY took the missing path from, and that source as the Dockerfile writes it, read from the
-     * failing instruction BuildKit prints with `>>>`. Null when that COPY reads the checkout, which is what every other
-     * missing-path failure does.
+     * The build stage the failing COPY took the missing path from, and that source as the Dockerfile writes it. Read from the
+     * step line of the COPY that reported the missing path, and from the failing instruction BuildKit prints with `>>>`, to
+     * which it falls back when the log carries no step lines. Null when that COPY reads the checkout, which is what every
+     * other missing-path failure does.
      *
      * @return ?array{0: string, 1: string} stage, source
      */
     private static function copyFromStage(string $output, string $path): ?array
     {
+        foreach (self::failedStepInstructions($output, $path) as $instruction) {
+            $stageCopy = self::stageCopyOf($instruction, $path);
+            if ($stageCopy !== null) {
+                return $stageCopy;
+            }
+        }
+
         preg_match_all('/^[^\n]*\|\s*>>>\s*(.+)$/m', $output, $instructions);
 
         foreach ($instructions[1] as $instruction) {
-            if (preg_match('/^COPY\b(\s.*)$/i', trim($instruction), $copy) !== 1
-                || preg_match('/--from=(\S+)/', $copy[1], $from) !== 1) {
-                continue;
+            $stageCopy = self::stageCopyOf($instruction, $path);
+            if ($stageCopy !== null) {
+                return $stageCopy;
             }
+        }
 
-            foreach (self::copySources($copy[1]) as $source) {
-                if (self::namesThePath($source, $path)) {
-                    return [$from[1], $source];
-                }
+        return null;
+    }
+
+    /**
+     * The instructions BuildKit printed for the steps that failed on the missing path: its `#<id> [<stage> <n>/<m>] <INSTRUCTION>`
+     * line, found by the build id that repeats on the matching `#<id> ERROR: … "<path>": not found` line.
+     *
+     * The `>>>` marker cannot be relied on for that: when several COPY steps fail at once, BuildKit marks only the last one it
+     * printed, so the marker can belong to another COPY than the path in the first error (kana-dojo: `#18 [runner 6/9] COPY
+     * --from=builder /app/.next/standalone ./` fails first, while the marker sits on line 35's `next.config.js`).
+     *
+     * @return list<string>
+     */
+    private static function failedStepInstructions(string $output, string $path): array
+    {
+        if (preg_match_all('/^#(\d+) ERROR:[^\n]*?"\/?([^"\n]+)": not found/mi', $output, $errors, PREG_SET_ORDER) === 0) {
+            return [];
+        }
+
+        $ids = [];
+        foreach ($errors as $error) {
+            if (self::withoutPathPrefix($error[2]) === self::withoutPathPrefix($path)) {
+                $ids[$error[1]] = true;
+            }
+        }
+
+        if ($ids === []) {
+            return [];
+        }
+
+        $instructions = [];
+        foreach (preg_split('/\R/', $output) ?: [] as $line) {
+            if (preg_match('/^#(\d+) \[[^\]]+\]\s+(\S.*)$/', trim($line), $step) === 1 && isset($ids[$step[1]])) {
+                $instructions[] = $step[2];
+            }
+        }
+
+        return $instructions;
+    }
+
+    /**
+     * The stage and source when this instruction is a `COPY --from=` that names the missing path, else null.
+     *
+     * @return ?array{0: string, 1: string} stage, source
+     */
+    private static function stageCopyOf(string $instruction, string $path): ?array
+    {
+        if (preg_match('/^COPY\b(\s.*)$/i', trim($instruction), $copy) !== 1
+            || preg_match('/--from=(\S+)/', $copy[1], $from) !== 1) {
+            return null;
+        }
+
+        foreach (self::copySources($copy[1]) as $source) {
+            if (self::namesThePath($source, $path)) {
+                return [$from[1], $source];
             }
         }
 

@@ -2594,6 +2594,125 @@ OUT;
     }
 
     /**
+     * kana-dojo: two `COPY --from=builder` steps fail at once and BuildKit marks only the later one with `>>>`, so the marker
+     * sends the reader to `next.config.js` while the rule's path is the `.next/standalone` of the step that failed first. The
+     * step line of the failing build id names the stage without depending on the marker.
+     */
+    public function test_a_step_line_names_the_stage_when_the_marker_belongs_to_another_copy(): void
+    {
+        $output = <<<'OUT'
+#17 [runner 5/9] COPY --from=builder /app/public ./public
+#17 CACHED
+#18 [runner 6/9] COPY --from=builder /app/.next/standalone ./
+#18 ERROR: failed to calculate checksum of ref 1mabyo7704bk9bjanoew4e59n::ul2qmkjd9vit8jsuav1hclz21: "/app/.next/standalone": not found
+#19 [runner 7/9] COPY --from=builder /app/.next/static ./.next/static
+#19 CACHED
+#20 [runner 8/9] COPY --from=builder /app/next.config.js ./
+#20 ERROR: failed to calculate checksum of ref 1mabyo7704bk9bjanoew4e59n::ul2qmkjd9vit8jsuav1hclz21: "/app/next.config.js": not found
+------
+> [runner 6/9] COPY --from=builder /app/.next/standalone ./:
+------
+> [runner 8/9] COPY --from=builder /app/next.config.js ./:
+------
+Dockerfile:35
+--------------------
+33 |     COPY --from=builder /app/.next/standalone ./
+34 |     COPY --from=builder /app/.next/static ./.next/static
+35 | >>> COPY --from=builder /app/next.config.js ./
+36 |     COPY --from=builder /app/package.json ./
+37 |
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('copies `app/.next/standalone` from its own build stage `builder`', $match['message']);
+        $this->assertStringContainsString('already names it in full', $match['message']);
+        $this->assertStringNotContainsString('not in the repository', $match['message']);
+    }
+
+    /** A log with no instruction block at all still names the stage, from the step line alone. */
+    public function test_a_step_line_names_the_stage_without_an_instruction_block(): void
+    {
+        $output = <<<'OUT'
+#18 [runner 6/9] COPY --from=builder /app/.next/standalone ./
+#18 ERROR: failed to calculate checksum of ref 1mabyo7704bk9bjanoew4e59n::ul2qmkjd9vit8jsuav1hclz21: "/app/.next/standalone": not found
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('from its own build stage `builder`', $match['message']);
+        $this->assertStringNotContainsString('not in the repository', $match['message']);
+    }
+
+    /** A step line that reads the checkout says nothing about a stage, so the repository wording stays. */
+    public function test_a_failing_step_that_reads_the_checkout_keeps_the_repository_wording(): void
+    {
+        $output = <<<'OUT'
+#7 [3/9] COPY /Models ./Models
+#7 ERROR: failed to calculate checksum of ref 0o51052zxphsee0qs0ltub3k2::hsc2vutbti8fbdic83dmn289f: "/Models": not found
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('which is not in the repository', $match['message']);
+        $this->assertStringNotContainsString('build stage', $match['message']);
+    }
+
+    /** dozzle: a key the project generates and never commits is not "produced by CI" and must not be suggested as a commit. */
+    public function test_a_missing_key_or_certificate_is_not_advised_into_the_repository(): void
+    {
+        $output = <<<'OUT'
+#17 ERROR: failed to calculate checksum of ref 5pfqw1itvves2jtt79ctmjdo9::k0sv2z8978dnokg6mrxis7qfo: "/shared_key.pem": not found
+WARNING: current commit information was not captured by the build: git was not found in the system: exec: "git": executable file not found in $PATH
+Dockerfile:44
+--------------------
+42 |     COPY main.go ./
+43 |     COPY protos ./protos
+44 | >>> COPY shared_key.pem shared_cert.pem ./
+45 |
+46 |     # Copy assets built in the assets stage
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('key or a certificate', $match['message']);
+        $this->assertStringContainsString('stay out of the repository', $match['message']);
+        $this->assertStringNotContainsString('usually CI', $match['message']);
+    }
+
+    /** An ordinary build output keeps the CI wording, which is what fits it. */
+    public function test_a_missing_build_output_keeps_the_ci_wording(): void
+    {
+        $output = <<<'OUT'
+#9 ERROR: failed to calculate checksum of ref fzz6m06ju3ob1elrpspqkl5p2::7p6vqvrhxqa7ol0zb75jdb0ao: "/dist": not found
+Dockerfile:13
+--------------------
+11 |     RUN chmod +x /docker-entrypoint.d/100-envsubst-on-app-envs.sh
+12 |
+13 | >>> COPY dist/ /usr/share/nginx/html/
+14 |
+--------------------
+failed to solve: failed to compute cache key: *** to calculate checksum of ref fzz6m06ju3ob1elrpspqkl5p2::7p6vqvrhxqa7ol0zb75jdb0ao: "/dist": not found
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('usually CI', $match['message']);
+        $this->assertStringContainsString('dockerignore excludes it', $match['message']);
+    }
+
+    /**
      * qpixel on Debian 11 and flexisip on CentOS 7: the
      * release's archive is gone, which the generic exit code never said.
      */
