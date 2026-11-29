@@ -23,7 +23,8 @@ use OpenApi\Attributes as OA;
         new OA\Property(
             property: 'system',
             description: 'The engine\'s own application, such as the PanelAlpha panel: no token but the project\'s own '
-                .'API access token lists or reaches it, and it is always protected. Set with '
+                .'API access token reaches it, no project list holds it but `GET /projects/all?include_system=1` for a '
+                .'token with no route or project limit, and it is always protected. Set with '
                 .'`pae project:settings:set system on --project=<username>`; read-only over the API.',
             type: 'boolean',
             example: false,
