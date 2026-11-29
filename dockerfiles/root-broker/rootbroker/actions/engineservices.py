@@ -420,6 +420,7 @@ ACTIONS = {
     'apacheConfigTest': fixed(SITES_HTTP, 'apachectl', '-t', on_host=True),
     'openTcpSockets': fixed(SITES_HTTP, 'cat', '/proc/net/tcp'),
     'nginxReload': fixed(SITES_HTTP, 'sh', '-c', '/etc/init.d/nginx reload'),
+    'nginxVersion': fixed(SITES_HTTP, 'sh', '-c', 'nginx -v 2>&1'),
     'modsecurityNginxCheck': in_service(SITES_HTTP, values.path, modsecurity_nginx_check, on_host=True),
     'modsecurityApacheCheck': in_service(
         SITES_HTTP, values.path,
@@ -428,6 +429,7 @@ ACTIONS = {
     ),
     'apacheGraceful': fixed(SITES_HTTP, 'apachectl', '-k', 'graceful'),
     'apacheRestart': fixed(SITES_HTTP, 'apachectl', '-k', 'restart'),
+    'apacheVersion': fixed(SITES_HTTP, 'httpd', '-v'),
     'litespeedControl': in_service(SITES_HTTP, litespeed_verb, lambda context, verb: ['/usr/local/lsws/bin/lswsctrl', verb]),
     'litespeedVersion': fixed(SITES_HTTP, 'cat', '/usr/local/lsws/VERSION'),
     'litespeedConfigTest': fixed(SITES_HTTP, '/usr/local/lsws/bin/lshttpd', '-r'),

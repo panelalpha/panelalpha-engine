@@ -54,8 +54,8 @@ class ClassicWebserverDriversTest extends TestCase
 
     public function test_details_name_each_driver(): void
     {
-        $this->assertSame(['name' => 'Nginx', 'version' => 'Unknown', 'slug' => 'nginx', 'metadata' => []], (new Nginx($this->host))->getDetails());
-        $this->assertSame(['name' => 'Apache', 'version' => 'Unknown', 'slug' => 'apache', 'metadata' => []], (new Apache($this->host))->getDetails());
+        $this->assertSame(['name' => 'Nginx', 'version' => null, 'slug' => 'nginx', 'metadata' => []], (new Nginx($this->host))->getDetails());
+        $this->assertSame(['name' => 'Apache', 'version' => null, 'slug' => 'apache', 'metadata' => []], (new Apache($this->host))->getDetails());
     }
 
     public function test_an_nginx_rebuild_renders_the_main_config_the_script_and_every_vhost_and_drops_app_lite(): void

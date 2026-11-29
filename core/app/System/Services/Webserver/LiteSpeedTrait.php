@@ -20,15 +20,9 @@ trait LiteSpeedTrait
         $this->rebuildConfig();
     }
 
-    private function getVersion(): string
+    private function getVersion(): ?string
     {
-        try {
-            $ver = $this->system->exec(Privileged::engineServices($this->system->composeFilePath())->litespeedVersion());
-
-            return trim($ver);
-        } catch (\Exception $e) {
-            return 'Unknown';
-        }
+        return (new WebserverVersion($this->system))->litespeed($this->getSlug());
     }
 
     public function resetWebPanelPassword(): string

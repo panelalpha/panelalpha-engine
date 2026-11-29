@@ -15,7 +15,7 @@ class Nginx extends AbstractWebserver implements WebserverInterface
     {
         return [
             'name' => 'Nginx',
-            'version' => 'Unknown',
+            'version' => (new WebserverVersion($this->system))->nginx(),
             'slug' => 'nginx',
             'metadata' => [],
         ];
