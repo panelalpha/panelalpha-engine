@@ -131,6 +131,31 @@ class AppInspectorTest extends TestCase
         $this->assertSame(['compose', 'web', ['queue']], [$plan['strategy'], $plan['workload'], $plan['worker_services']]);
     }
 
+    public function test_it_reports_the_memory_its_app_config_says_the_application_needs(): void
+    {
+        $this->writeFile('package.json', json_encode(['name' => 'tool', 'scripts' => ['start' => 'node server.js']]));
+        $this->writeFile('panelalpha.yaml', "resources:\n  memory_mb: 4096\n");
+
+        $resources = AppInspector::inspect($this->tmpDir)['resources'];
+
+        $this->assertSame(4096, $resources['memory_mb']);
+        $this->assertNotNull($resources['declared_in']);
+    }
+
+    public function test_compose_limits_are_not_reported_as_what_the_application_needs(): void
+    {
+        $this->writeFile('docker-compose.yml', <<<YAML
+        services:
+          web:
+            image: myapp:latest
+            mem_limit: 3072m
+            ports:
+              - "8080:8080"
+        YAML);
+
+        $this->assertSame(['memory_mb' => null, 'declared_in' => null], AppInspector::inspect($this->tmpDir)['resources']);
+    }
+
     public function test_it_names_the_toolchain_and_where_the_version_came_from(): void
     {
         $this->writeFile('package.json', json_encode(['dependencies' => ['express' => '4.19.0']]));

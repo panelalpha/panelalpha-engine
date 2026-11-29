@@ -54,6 +54,7 @@ final class AppConfig
         'precheck', 'prepare', 'entrypoint', 'commands', 'files', 'app', 'compose', 'git', 'health',
         ...PublicRoutingReader::KEYS,
         ...AppWorkload::KEYS,
+        AppResources::KEY,
     ];
 
     /** Ceiling for `health: {start_period}`, in seconds. */
@@ -91,6 +92,7 @@ final class AppConfig
         private readonly ?array $gitSubmodules = null,
         private readonly ?PublicRouting $publicRouting = null,
         private readonly ?AppWorkload $workload = null,
+        private readonly ?AppResources $resources = null,
     ) {}
 
     /**
@@ -152,6 +154,7 @@ final class AppConfig
             $config?->gitSubmodules(),
             $config?->publicRouting,
             $config?->workload,
+            $config?->resources,
         );
     }
 
@@ -226,6 +229,7 @@ final class AppConfig
             self::readGitSubmodules($raw, $subject),
             PublicRoutingReader::read($raw, $subject),
             AppWorkload::read($raw, $subject),
+            AppResources::read($raw, $subject),
         );
     }
 
@@ -269,6 +273,7 @@ final class AppConfig
             $config?->gitSubmodules(),
             $config?->publicRouting,
             $config?->workload,
+            $config?->resources,
         );
 
         return $appConfig->isEmpty() ? null : $appConfig;
@@ -313,7 +318,8 @@ final class AppConfig
             && $this->startPeriod === null
             && $this->gitSubmodules === null
             && $this->publicRouting === null
-            && $this->workload === null;
+            && $this->workload === null
+            && $this->resources === null;
     }
 
     /**
@@ -507,6 +513,12 @@ final class AppConfig
     public function workload(): ?AppWorkload
     {
         return $this->workload;
+    }
+
+    /** What the file says the application needs from its project; null when it says nothing. */
+    public function resources(): ?AppResources
+    {
+        return $this->resources;
     }
 
     public function publicRouting(): PublicRouting

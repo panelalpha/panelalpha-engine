@@ -76,6 +76,7 @@ health:
 | `check`, `check_skip` | Extra health checks to run, and shipped ones to skip, each with a reason. |
 | `workload` | `worker` for a long-running process with no port, such as a bot or a queue consumer: no domain, no route, judged by its process staying up. The default is `web`. The project's own setting wins: [Workers](workers.md). |
 | `services` | For a compose file: `services.<name>.workload: worker` keeps that service off the route and the HTTP checks: [Workers](workers.md#a-compose-project-with-a-worker-beside-a-website). |
+| `resources` | `memory_mb`: the smallest project memory limit, in MB, the application was seen to deploy and run on. Inspecting the repository reports it, so whoever creates the project can give it enough before anything is built. The deploy itself does not read it. |
 
 ## Environment values
 

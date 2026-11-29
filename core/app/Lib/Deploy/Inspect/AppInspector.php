@@ -11,6 +11,7 @@ use App\Lib\Deploy\Inspect\Report\ApplicationReport;
 use App\Lib\Deploy\Inspect\Report\EnvironmentReport;
 use App\Lib\Deploy\Inspect\Report\MarkerFiles;
 use App\Lib\Deploy\Inspect\Report\PortsReport;
+use App\Lib\Deploy\Inspect\Report\ResourcesReport;
 use App\Lib\Deploy\Inspect\Report\ServicesReport;
 use App\Lib\Deploy\Inspect\Report\WorkloadReport;
 use App\Lib\Deploy\Plan\DeploySpec;
@@ -52,6 +53,7 @@ final class AppInspector
      *   environment: array<string, mixed>,
      *   files: list<string>,
      *   workload: array{declared: ?string, suggested: ?string, libraries: list<string>, reason: ?string},
+     *   resources: array{memory_mb: ?int, declared_in: ?string},
      * }
      */
     public static function inspect(
@@ -80,6 +82,7 @@ final class AppInspector
      *   environment: array<string, mixed>,
      *   files: list<string>,
      *   workload: array{declared: ?string, suggested: ?string, libraries: list<string>, reason: ?string},
+     *   resources: array{memory_mb: ?int, declared_in: ?string},
      * }
      */
     private static function report(string $projectDir, ?string $repoUrl, ?DeployPlan $plan, ?string $recipe, ?User $project): array
@@ -108,6 +111,7 @@ final class AppInspector
             'environment' => EnvironmentReport::of($projectDir, $decision),
             'files' => MarkerFiles::presentIn($projectDir),
             'workload' => WorkloadReport::of($context, $appConfig, $ports),
+            'resources' => ResourcesReport::of($appConfig, $origin),
         ];
     }
 

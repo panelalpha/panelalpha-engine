@@ -61,6 +61,8 @@ class SourceInspectionController extends Controller
             .'`workload.suggested` is `worker` for a project that names no port and depends on a bot or '
             .'queue library (discord.js, telegraf, bullmq, celery, sidekiq...) with no web framework: a '
             .'suggestion only, never applied; `workload.declared` is what its panelalpha.yaml says. '
+            .'`resources.memory_mb` is the smallest project memory_limit, in MB, its panelalpha.yaml or the engine\'s '
+            .'recipe for it says it runs on, and `resources.declared_in` the file that says so; both null when nothing declares it. '
             .'Values from .env files are never returned - only the variable names. A project '
             .'username returns the same report as '
             .'GET /projects/{username}/inspect, including the `deployment` snapshot its last '
