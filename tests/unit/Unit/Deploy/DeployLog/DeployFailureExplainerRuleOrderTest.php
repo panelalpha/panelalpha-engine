@@ -73,6 +73,8 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'base-image-unavailable',
             'github-rate-limited',
             'package-archive-gone',
+            'apt-mirror-unreachable',
+            'apt-package-not-in-release',
             'native-build-headers-download-failed',
             'dependency-download-failed',
             'undeclared-package-import',

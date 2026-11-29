@@ -705,7 +705,33 @@ class DeployFailureExplainer
     }
 
     /**
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
+     * The packages apt could not find, named in the sentence, for apt-package-not-in-release.
+     */
+    private static function aptMissingPackages(string $output): string
+    {
+        $names = [];
+        foreach (preg_split('/\r?\n/', $output) ?: [] as $line) {
+            $named = preg_match("/E: Package '([^']+)' has no installation candidate/", $line, $m) === 1
+                || preg_match('/E: Unable to locate package ([\w.+-]+)/', $line, $m) === 1;
+            if ($named && ! in_array($m[1], $names, true)) {
+                $names[] = $m[1];
+            }
+        }
+        $listed = implode(', ', array_map(static fn (string $n): string => "`{$n}`", array_slice($names, 0, 4)));
+        if (count($names) > 4) {
+            $listed .= ' and '.(count($names) - 4).' more';
+        }
+
+        return "The project's Dockerfile installs packages the base image's release does not have"
+            .($listed === '' ? '' : ": {$listed}")
+            .". apt read the image's own package lists and found nothing by those names, which usually means they "
+            .'belong to another distribution release rather than the one the Dockerfile builds on. The Dockerfile '
+            ."has to install the packages of the image's own release, or build on a base image that carries these, "
+            .'and to run apt-get update before the install if it does not.';
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
      */
     private static function rules(): array
     {
@@ -1677,9 +1703,10 @@ class DeployFailureExplainer
     }
 
     /**
-     * An end-of-life release whose archive dropped its packages, which the generic exit code never named, node-gyp failing
-     * to fetch the Node headers ahead of the toolchain rule whose `gyp ERR!` it also prints, and a JS package manager that
-     * could not download a dependency at all — after the headers rule, which owns the same codes under `gyp ERR!`.
+     * An end-of-life release whose archive dropped its packages, which the generic exit code never named, apt unable to
+     * reach the mirror at all, apt naming packages its lists do not carry, node-gyp failing to fetch the Node headers
+     * ahead of the toolchain rule whose `gyp ERR!` it also prints, and a JS package manager that could not download a
+     * dependency at all — after the headers rule, which owns the same codes under `gyp ERR!`.
      *
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
@@ -1700,6 +1727,32 @@ class DeployFailureExplainer
                 static fn (): string => "A package install in the project's Dockerfile could not download its packages: the base "
                         ."image's distribution release no longer serves them, which is what happens once a release "
                         .'reaches end of life (Debian 11, CentOS 7). The Dockerfile has to move to a supported base image.',
+            ],
+
+            // The mirror answered nothing at all: every source apt tried timed out or was refused, so the install then
+            // reports the packages as "unable to locate" (open-chat on ubuntu:24.04). Distinct from
+            // package-archive-gone, where the mirror answers 404 because the release is end of life.
+            'apt-mirror-unreachable' => [
+                // apt's own wording only: an app's `could not connect to redis` or Vite's `Could not resolve '../x'`
+                // is not the mirror, so the host is apt's `name:port (address)` or a quoted host name.
+                '/Could not connect to [\w.-]+:\w+ \('
+                    .'|Unable to connect to [\w.-]+:\w+:'
+                    .'|(?:Could not resolve|Temporary failure resolving) \'[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\''
+                    .'|Unable to initiate the connection to \S+'
+                    .'|Failed to fetch \S+\s+(?:Connection timed out|Connection refused|Network is unreachable)'
+                    .'|Some index files failed to download/',
+                static fn (): string => "The build could not download the base image's package lists: apt could not connect "
+                        ."to the distribution's mirror, and every source it tried timed out or was refused. The "
+                        ."project's Dockerfile is not at fault, this is the build's network: deploy again, and if it "
+                        ."keeps failing the server cannot reach the distribution's mirror.",
+            ],
+
+            // apt read the base image's own lists and still has no such package: the names belong to another
+            // distribution release (mediamolder on debian:bookworm-slim asks for Ubuntu 24.04's libavcodec60), or the
+            // install step runs before apt-get update.
+            'apt-package-not-in-release' => [
+                '/E: (?:Package \'[^\']+\' has no installation candidate|Unable to locate package [\w.+-]+)/',
+                static fn (array $m, string $output = ''): string => self::aptMissingPackages($output),
             ],
 
             'native-build-headers-download-failed' => [

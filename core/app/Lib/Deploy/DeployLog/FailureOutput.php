@@ -82,6 +82,11 @@ final class FailureOutput
         '/^Error response from daemon:/',
         '/^runc (?:create|run) failed:/',
         '/^E: (?!List directory \/var\/lib\/apt\/lists\/partial is missing)/',
+        // apt's per-source network failure, which it prints below the `Err:` it explains
+        // and above the `E: Unable to locate package` it then reports (open-chat: the
+        // build could not reach archive.ubuntu.com:80). Without it the region starts at
+        // that `E:` line and the reason for it is cut off.
+        '/^\s*(?:Could not connect to [\w.-]+:\w+ \(|Unable to connect to [\w.-]+:\w+:)/',
         '/^npm error (?!npm error)/',
         '/^npm ERR!/',
         '/^gyp ERR!/',

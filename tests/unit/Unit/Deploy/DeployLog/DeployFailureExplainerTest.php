@@ -2964,31 +2964,61 @@ OUT;
     }
 
     /**
-     * Musable, and any GO! preview on a host whose address spent its anonymous GitHub quota: youtube-dl-exec's postinstall
-     * asks GitHub's API for the yt-dlp release and gets GitHub's refusal back, which would otherwise read as a bare failed step.
+     * mediamolder's runtime stage builds on debian:bookworm-slim and installs
+     * Ubuntu 24.04's ffmpeg sonames, which bookworm's lists do not carry (it ships
+     * libavcodec59). Both answers named only the exit code.
      */
-    public function test_a_postinstalls_github_download_refused_by_an_anonymous_rate_limit_is_named(): void
+    public function test_packages_the_base_images_release_does_not_carry_are_named(): void
     {
-        $address = TestNetwork::public(132);
-        $output = <<<OUT
-#15 22.63 npm error code 1
-#15 22.63 npm error path /app/backend/node_modules/youtube-dl-exec
-#15 22.63 npm error command failed
-#15 22.63 npm error command sh -c node scripts/postinstall.js
-#15 22.63 npm error /app/backend/node_modules/youtube-dl-exec/scripts/postinstall.js:32
-#15 22.63 npm error     if (!response.ok) throw new Error(JSON.stringify(payload, null, 2))
-#15 22.63 npm error Error: {
-#15 22.63 npm error   "message": "API rate limit exceeded for {$address}. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)",
-#15 22.63 npm error }
-#15 ERROR: process "/bin/sh -c npm ci && npm cache clean --force" did not complete successfully: exit code: 1
+        $output = <<<'OUT'
+#10 1.727 Reading package lists...
+#10 2.288 Reading package lists...
+#10 2.932 Building dependency tree...
+#10 3.133 Reading state information...
+#10 3.138 Package libavcodec60 is not available, but is referred to by another package.
+#10 3.138 This may mean that the package is missing, has been obsoleted, or
+#10 3.138 is only available from another source
+#10 3.143 E: Package 'libavcodec60' has no installation candidate
+#10 3.143 E: Unable to locate package libavformat60
+#10 3.143 E: Unable to locate package libavdevice60
+#10 ERROR: process "/bin/sh -c apt-get update && apt-get install -y --no-install-recommends libavcodec60 libavformat60" did not complete successfully: exit code: 100
 OUT;
 
         $match = DeployFailureExplainer::match($output);
 
-        $this->assertSame('github-rate-limited', $match['rule'] ?? null);
-        $this->assertStringContainsString("GitHub's API", $match['message'] ?? '');
-        $this->assertStringContainsString('GITHUB_TOKEN', $match['message'] ?? '');
-        $this->assertStringNotContainsString($address, $match['message'] ?? '');
+        $this->assertSame('apt-package-not-in-release', $match['rule'] ?? null);
+        $this->assertStringContainsString('does not have: `libavcodec60`, `libavformat60`', $match['message']);
+        $this->assertStringContainsString('belong to another distribution release', $match['message']);
+    }
+
+    /**
+     * open-chat on ubuntu:24.04: every apt source timed out, so the install then
+     * reported packages that are in the release as "unable to locate". Naming the
+     * packages would have sent the reader to the Dockerfile instead of the network.
+     */
+    public function test_a_build_that_cannot_reach_the_apt_mirror_is_not_a_package_problem(): void
+    {
+        $stdout = "#6 32.89 Ign:1 http://archive.ubuntu.com/ubuntu noble InRelease\n"
+            . "#6 39.91 Err:2 http://security.ubuntu.com/ubuntu noble-security InRelease\n"
+            . '#6 39.91   Could not connect to security.ubuntu.com:80 (' . TestNetwork::public(132) . '), connection timed out\n'
+            . "#6 39.91 Err:1 http://archive.ubuntu.com/ubuntu noble InRelease\n"
+            . '#6 39.91   Could not connect to archive.ubuntu.com:80 (' . TestNetwork::public(132) . '), connection timed out\n'
+            . "#6 39.92 Reading package lists...\n"
+            . "#6 39.93 Building dependency tree...\n"
+            . "#6 39.94 W: Some index files failed to download. They have been ignored, or old ones used instead.\n"
+            . "#6 39.95 E: Unable to locate package curl\n"
+            . "#6 39.95 E: Package 'ca-certificates' has no installation candidate\n"
+            . '#6 ERROR: process "bash -c apt -yq update && apt -yqq install --no-install-recommends curl ca-certificates" did not complete successfully: exit code: 100';
+        $stderr = "------\n"
+            . "> [2/7] RUN ln -snf /usr/share/zoneinfo/\$TZ /etc/localtime && apt -yq update && apt -yqq install --no-install-recommends curl ca-certificates:\n"
+            . "39.95 E: Unable to locate package curl\n"
+            . "failed to solve: process \"bash -c apt -yq update && apt -yqq install --no-install-recommends curl ca-certificates\" did not complete successfully: exit code: 100\n";
+
+        $raw = FailureOutput::failedBuildStep($stdout) . "\n" . $stderr;
+        $region = FailureOutput::select($raw);
+
+        $this->assertStringStartsWith('#6 39.91   Could not connect to security.ubuntu.com:80', $region);
+        $this->assertSame('apt-mirror-unreachable', DeployFailureExplainer::match($region)['rule'] ?? null);
     }
 
     /** kibitzr: lxml's sdist build names the headers it lacks. */
