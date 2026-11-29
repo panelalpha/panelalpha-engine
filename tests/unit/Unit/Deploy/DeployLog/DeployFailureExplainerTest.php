@@ -2964,6 +2964,34 @@ OUT;
     }
 
     /**
+     * Musable, and any GO! preview on a host whose address spent its anonymous GitHub quota: youtube-dl-exec's postinstall
+     * asks GitHub's API for the yt-dlp release and gets GitHub's refusal back, which would otherwise read as a bare failed step.
+     */
+    public function test_a_postinstalls_github_download_refused_by_an_anonymous_rate_limit_is_named(): void
+    {
+        $address = TestNetwork::public(132);
+        $output = <<<OUT
+#15 22.63 npm error code 1
+#15 22.63 npm error path /app/backend/node_modules/youtube-dl-exec
+#15 22.63 npm error command failed
+#15 22.63 npm error command sh -c node scripts/postinstall.js
+#15 22.63 npm error /app/backend/node_modules/youtube-dl-exec/scripts/postinstall.js:32
+#15 22.63 npm error     if (!response.ok) throw new Error(JSON.stringify(payload, null, 2))
+#15 22.63 npm error Error: {
+#15 22.63 npm error   "message": "API rate limit exceeded for {$address}. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)",
+#15 22.63 npm error }
+#15 ERROR: process "/bin/sh -c npm ci && npm cache clean --force" did not complete successfully: exit code: 1
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('github-rate-limited', $match['rule'] ?? null);
+        $this->assertStringContainsString("GitHub's API", $match['message'] ?? '');
+        $this->assertStringContainsString('GITHUB_TOKEN', $match['message'] ?? '');
+        $this->assertStringNotContainsString($address, $match['message'] ?? '');
+    }
+
+    /**
      * mediamolder's runtime stage builds on debian:bookworm-slim and installs
      * Ubuntu 24.04's ffmpeg sonames, which bookworm's lists do not carry (it ships
      * libavcodec59). Both answers named only the exit code.
@@ -3020,6 +3048,42 @@ OUT;
         $this->assertStringStartsWith('#6 39.91   Could not connect to security.ubuntu.com:80', $region);
         $this->assertSame('apt-mirror-unreachable', DeployFailureExplainer::match($region)['rule'] ?? null);
     }
+
+    /**
+     * RedPlanetHQ/core on node:24.11-bullseye-slim: bullseye-security still lists openssl and answers 404 for the file, so
+     * apt's own `--fix-missing` advice cannot bring it back — the release's pool was pruned. The reader needs that
+     * release named, not the static "(Debian 11, CentOS 7)" list.
+     */
+    public function test_an_end_of_life_pool_is_named_with_the_release_its_files_belong_to(): void
+    {
+        $output = "#7 3.912 Get:1 http://deb.debian.org/debian bullseye/main amd64 dumb-init amd64 1.2.5-1 [13.8 kB]\n"
+            . "#7 3.921 Err:2 http://deb.debian.org/debian-security bullseye-security/main amd64 openssl amd64 1.1.1w-0+deb11u8\n"
+            . '#7 3.921   404  Not Found [IP: ' . TestNetwork::public(132) . " 80]\n"
+            . '#7 3.934 E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/o/openssl/openssl_1.1.1w-0%2bdeb11u8_amd64.deb  404  Not Found [IP: ' . TestNetwork::public(132) . " 80]\n"
+            . "#7 3.934 E: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?\n"
+            . '#7 ERROR: process "/bin/sh -c apt-get update && apt-get install -y openssl dumb-init" did not complete successfully: exit code: 100';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('package-archive-gone', $match['rule'] ?? null);
+        $this->assertStringContainsString('Debian 11 (bullseye) no longer serves them', $match['message']);
+        $this->assertStringContainsString('`openssl_1.1.1w-0+deb11u8_amd64.deb`', $match['message']);
+        $this->assertStringContainsString('cannot bring them back', $match['message']);
+        $this->assertStringNotContainsString('CentOS', $match['message']);
+    }
+
+    /** flexisip: yum's CentOS 7 mirrorlist host stopped answering, which is not a pruned Debian pool. */
+    public function test_a_centos_mirrorlist_failure_keeps_its_own_sentence(): void
+    {
+        $output = "#9 0.714 14: curl#6 - \"Could not resolve host: mirrorlist.centos.org; Unknown error\"\n"
+            . '#9 ERROR: process "/bin/sh -c yum -y install epel-release" did not complete successfully: exit code: 1';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('package-archive-gone', $match['rule'] ?? null);
+        $this->assertStringContainsString('(CentOS 7)', $match['message']);
+        $this->assertStringNotContainsString('Debian', $match['message']);
+        $this->assertStringNotContainsString('apt-get update', $match['message']);    }
 
     /** kibitzr: lxml's sdist build names the headers it lacks. */
     public function test_lxml_missing_its_headers_is_a_headers_problem(): void

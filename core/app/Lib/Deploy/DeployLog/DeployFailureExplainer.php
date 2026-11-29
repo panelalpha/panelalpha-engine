@@ -731,7 +731,60 @@ class DeployFailureExplainer
     }
 
     /**
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * An end-of-life release whose package pool was pruned: apt's index still lists the versions, their files answer
+     * 404, so apt's own `--fix-missing` advice cannot bring them back. The 404'd file names carry the release
+     * (`openssl_1.1.1w-0+deb11u8_amd64.deb` is Debian 11) and yum names CentOS 7's mirrorlist host, so the sentence
+     * names the release the reader has to move off instead of a static list that ages.
+     */
+    private static function packageArchiveGone(string $output): string
+    {
+        $files = [];
+        foreach (preg_split('/\r?\n/', $output) ?: [] as $line) {
+            if (preg_match('/E: Failed to fetch (\S+)\s+404\s+Not Found/i', $line, $m) !== 1) {
+                continue;
+            }
+            $name = basename(rawurldecode($m[1]));
+            if ($name !== '' && ! in_array($name, $files, true)) {
+                $files[] = $name;
+            }
+        }
+
+        // yum has no pool of its own: CentOS 7's mirrorlist host stopped answering for the whole release.
+        if (stripos($output, 'mirrorlist.centos.org') !== false) {
+            return "A package install in the project's Dockerfile could not download its packages: the base image's "
+                .'distribution release no longer serves them, which is what happens once a release reaches end of '
+                .'life (CentOS 7). The Dockerfile has to move to a supported base image.';
+        }
+
+        $release = self::packageArchiveRelease(implode(' ', $files));
+        if ($release === null) {
+            return "A package install in the project's Dockerfile could not download its packages: the base image's "
+                .'distribution release no longer serves them, which is what happens once a release reaches end of '
+                .'life (Debian 11, CentOS 7). The Dockerfile has to move to a supported base image.';
+        }
+
+        $named = $files === [] ? '' : ' (`'.implode('`, `', array_slice($files, 0, 2)).'`)';
+
+        return "A package install in the project's Dockerfile could not download its packages: {$release} no longer "
+            ."serves them at its mirror{$named}, its package pool having been pruned the way a release's is once it "
+            ."reaches end of life. apt's index still lists versions whose files are gone, so `apt-get update` and "
+            .'`--fix-missing` cannot bring them back: the Dockerfile has to move to a supported base image.';
+    }
+
+    /** The Debian release a 404'd pool file belongs to: `+deb11u5` (or `%2bdeb11u5` in the URL) is Debian 11. */
+    private static function packageArchiveRelease(string $output): ?string
+    {
+        if (preg_match('/(?:\+|%2b)deb(\d+)u(?:\d|\.)/', $output, $m) !== 1) {
+            return null;
+        }
+
+        $codename = ['9' => 'stretch', '10' => 'buster', '11' => 'bullseye', '12' => 'bookworm', '13' => 'trixie'][$m[1]] ?? null;
+
+        return 'Debian '.$m[1].($codename === null ? '' : " ({$codename})");
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function rules(): array
     {
@@ -1724,9 +1777,7 @@ class DeployFailureExplainer
 
             'package-archive-gone' => [
                 '/(E: Failed to fetch \S+\s+404\s+Not Found|Could not resolve host: mirrorlist\.centos\.org)/i',
-                static fn (): string => "A package install in the project's Dockerfile could not download its packages: the base "
-                        ."image's distribution release no longer serves them, which is what happens once a release "
-                        .'reaches end of life (Debian 11, CentOS 7). The Dockerfile has to move to a supported base image.',
+                static fn (array $m, string $output = ''): string => self::packageArchiveGone($output),
             ],
 
             // The mirror answered nothing at all: every source apt tried timed out or was refused, so the install then
