@@ -101,9 +101,11 @@ test.describe('classic project backups', () => {
         'backup'
       );
       await expectBackupPhaseCompleted(api, user.username, finished, 'backup');
+      const types = (finished.items ?? []).map((item) => item.details?.type);
+      expect(types.at(-1), 'the manifest comes last').toBe('manifest');
       expect(
-        (finished.items ?? []).every((item) => item.details?.type === 'database'),
-        'files:false keeps only database items'
+        types.slice(0, -1).every((type) => type === 'database'),
+        'files:false keeps only database items beside the manifest'
       ).toBe(true);
 
       const nothing = await api.createProjectBackupRaw(user.username, {
