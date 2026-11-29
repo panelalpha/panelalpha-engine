@@ -31,7 +31,7 @@ export interface BackupItem {
   remote_path: string;
   size_bytes: number;
   details: {
-    type?: 'files' | 'volume' | 'database';
+    type?: 'files' | 'config' | 'volume' | 'database' | 'manifest';
     name?: string;
     scope?: string;
     sha256?: string;

@@ -52,6 +52,17 @@ class PureFtpd
         throw new \Exception($process->getErrorOutput());
     }
 
+    /** The password hash `pure-pw show` prints for $username, null for a login pure-ftpd does not have. */
+    public function passwordHash(string $username): ?string
+    {
+        $process = $this->system->runProcess($this->services()->ftpShowUser($username));
+        if ($process->getExitCode() !== 0) {
+            return null;
+        }
+
+        return preg_match('/^Password\s*:\s*(\S+)\s*$/m', $process->getOutput(), $match) === 1 ? $match[1] : null;
+    }
+
     /**
      * @throws FtpUserExistsException when the login exists, as one created meanwhile does
      * @throws DockerErrorException

@@ -328,6 +328,25 @@ class BackupRestoreTest extends TestCase
         $this->assertLessThan($startIndex, $volumeIndex);
     }
 
+    public function test_a_restore_reads_neither_the_manifest_nor_the_account_config(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage();
+        $backup = $this->makeCompletedBackup($user, $this->makeContainer(), $storage)->model()->fresh(['items']);
+        $storage->calls = [];
+
+        (new BackupDouble($this->project($user), $backup, $storage))->restore();
+
+        $this->assertSame('completed', $backup->fresh()->restoreStatus());
+        $read = array_values(array_filter($storage->calls, static fn (string $call): bool => str_starts_with($call, 'readStream:')));
+        sort($read);
+        $this->assertSame([
+            'readStream:alice/1/database-alice_app.sql.gz',
+            'readStream:alice/1/files.tar.gz',
+            'readStream:alice/1/volume-dbdata.tar.gz',
+        ], $read);
+    }
+
     /** A restore holds the deploy lock too; the lock names it so a refusal can say which. */
     public function test_a_restore_records_itself_as_the_lock_holder(): void
     {

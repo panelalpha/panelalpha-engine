@@ -32,8 +32,21 @@ class BackupItem extends Model
         'size_bytes' => 'integer',
     ];
 
+    /** The items a restore puts back; the account config and the manifest are read by an import. */
+    public const array RESTORED_TYPES = ['files', 'volume', 'database'];
+
     public function backup(): BelongsTo
     {
         return $this->belongsTo(Backup::class);
+    }
+
+    public function isRestored(): bool
+    {
+        return in_array($this->details['type'] ?? null, self::RESTORED_TYPES, true);
+    }
+
+    public function contentType(): string
+    {
+        return str_ends_with($this->remote_path, '.json') ? 'application/json' : 'application/gzip';
     }
 }

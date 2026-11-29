@@ -140,7 +140,9 @@ class BackupCreateTest extends TestCase
         $this->assertSame([
             'alice/1/database-alice_app.sql.gz',
             'alice/1/home.tar.gz',
+            'alice/1/manifest.json',
         ], $paths);
+        $this->assertNotContains('tarAccountConfig', $backup->calls, 'the home archive holds ~/.panelalpha');
 
         $filesItem = $record->items->first(
             static fn (BackupItem $item): bool => ($item->details['type'] ?? null) === 'files',
@@ -163,20 +165,23 @@ class BackupCreateTest extends TestCase
         $this->assertNotFalse($startIndex);
         $this->assertLessThan($startIndex, $stopIndex);
         $this->assertSame('composeStart', $backup->calls[array_key_last($backup->calls)]);
-        $this->assertSame(['put', 'put', 'put'], $storage->calls);
+        $this->assertSame(['put', 'put', 'put', 'put', 'put'], $storage->calls);
         $this->assertContains('tarProject', $backup->calls);
+        $this->assertContains('tarAccountConfig', $backup->calls);
         $this->assertContains('tarVolume', $backup->calls);
         $this->assertContains('dumpDatabase', $backup->calls);
 
         $record = $backup->model()->fresh(['items']);
         $this->assertSame('completed', $record->backupStatus());
         $this->assertNull($record->error);
-        $this->assertSame(3, $record->items()->count());
+        $this->assertSame(5, $record->items()->count());
 
         $paths = $record->items()->orderBy('remote_path')->pluck('remote_path')->all();
         $this->assertSame([
             'alice/1/database-alice_app.sql.gz',
             'alice/1/files.tar.gz',
+            'alice/1/manifest.json',
+            'alice/1/panelalpha.tar.gz',
             'alice/1/volume-dbdata.tar.gz',
         ], $paths);
 
@@ -184,7 +189,8 @@ class BackupCreateTest extends TestCase
             $this->assertSame(64, strlen((string) ($item->details['sha256'] ?? '')));
         }
 
-        $this->assertSame(3, count($storage->putKeys));
+        $this->assertSame(5, count($storage->putKeys));
+        $this->assertSame('alice/1/manifest.json', $storage->putKeys[4], 'the manifest goes up last');
     }
 
     public function test_put_failure_marks_backup_failed_and_cleans_up(): void
@@ -225,9 +231,9 @@ class BackupCreateTest extends TestCase
         $record->refresh();
         $this->assertSame('completed', $record->backupStatus());
         $this->assertNull($record->error);
-        $this->assertSame(3, $record->items()->count());
+        $this->assertSame(5, $record->items()->count());
         $this->assertContains('composeStart', $backup->calls);
-        $this->assertSame(['put', 'put', 'put'], $storage->calls);
+        $this->assertSame(['put', 'put', 'put', 'put', 'put'], $storage->calls);
     }
 
     public function test_a_spent_budget_fails_before_snapshotting_and_starts_the_app_again(): void
@@ -284,7 +290,7 @@ class BackupCreateTest extends TestCase
         } catch (\Throwable) {
         }
         $this->assertSame(
-            ['alice/' . $databasesOnly->id . '/database-alice_app.sql.gz'],
+            ['alice/' . $databasesOnly->id . '/database-alice_app.sql.gz', 'alice/' . $databasesOnly->id . '/manifest.json'],
             $databasesOnly->fresh()->items()->orderBy('remote_path')->pluck('remote_path')->all(),
         );
 
@@ -294,9 +300,57 @@ class BackupCreateTest extends TestCase
         } catch (\Throwable) {
         }
         $this->assertSame(
-            ['alice/' . $filesOnly->id . '/home.tar.gz'],
+            ['alice/' . $filesOnly->id . '/home.tar.gz', 'alice/' . $filesOnly->id . '/manifest.json'],
             $filesOnly->fresh()->items()->orderBy('remote_path')->pluck('remote_path')->all(),
         );
+    }
+
+    public function test_a_container_account_without_its_config_directory_has_no_config_item(): void
+    {
+        $user = $this->makeUser('alice');
+        $record = BackupRecord::prepare($user, $this->makeContainer(), 'artisan');
+        $backup = new BackupDouble($this->project($user), $record, new FakeStorage(), hasAccountConfig: false);
+
+        $backup->run();
+
+        $this->assertNotContains('tarAccountConfig', $backup->calls);
+        $this->assertNotContains(
+            'alice/' . $record->id . '/panelalpha.tar.gz',
+            $record->fresh()->items()->pluck('remote_path')->all(),
+        );
+    }
+
+    public function test_a_databases_only_container_backup_leaves_the_config_directory_out(): void
+    {
+        $user = $this->makeUser('alice');
+        $record = BackupRecord::prepare($user, $this->makeContainer(), 'artisan', ['files' => false, 'databases' => true]);
+        $backup = new BackupDouble($this->project($user), $record, new FakeStorage());
+
+        $backup->run();
+
+        $this->assertNotContains('tarAccountConfig', $backup->calls);
+    }
+
+    public function test_the_manifest_lists_every_other_item_with_its_checksum(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage();
+        $backup = $this->createBackup($user, $this->makeContainer(), $storage);
+        $record = $backup->model()->fresh(['items']);
+
+        $manifest = json_decode($storage->objects['alice/1/manifest.json'], true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame(1, $manifest['manifest_version']);
+        $listed = array_column($manifest['items'], 'sha256', 'file');
+        foreach ($record->items as $item) {
+            if (($item->details['type'] ?? null) === 'manifest') {
+                continue;
+            }
+            $this->assertSame($item->details['sha256'], $listed[basename($item->remote_path)] ?? null);
+        }
+        $this->assertCount(4, $listed);
+        $manifestItem = $record->items->first(static fn (BackupItem $item): bool => ($item->details['type'] ?? null) === 'manifest');
+        $this->assertNotNull($manifestItem);
     }
 
     public function test_classic_backup_names_a_hyphenated_database_file(): void

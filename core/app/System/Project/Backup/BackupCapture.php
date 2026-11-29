@@ -17,7 +17,7 @@ final class BackupCapture
     ) {}
 
     /**
-     * @return list<array{path: string, file: string, type: 'files'|'volume'|'database', name: string, scope?: string, docker_name?: string}>
+     * @return list<array{path: string, file: string, type: 'files'|'config'|'volume'|'database', name: string, scope?: string, docker_name?: string}>
      */
     public function manifest(string $stagingDir): array
     {
@@ -25,6 +25,7 @@ final class BackupCapture
 
         if ($this->record->includeFiles()) {
             $files[] = $this->filesEntry($stagingDir);
+            array_push($files, ...$this->configEntries($stagingDir));
         }
 
         if (! $this->record->includeDatabases()) {
@@ -57,6 +58,7 @@ final class BackupCapture
                 'files' => ($file['scope'] ?? null) === 'home'
                     ? $this->content->home->archive($file['path'])
                     : $this->content->files->archive($file['path']),
+                'config' => $this->content->config->archive($file['path']),
                 'volume' => $this->content->volumes->archive($file['docker_name'], $file['path']),
                 'database' => $this->content->databases->dump($file['name'], $file['path']),
             };
@@ -94,6 +96,25 @@ final class BackupCapture
                 'name' => 'home',
                 'scope' => 'home',
             ];
+    }
+
+    /**
+     * A classic home archive already holds ~/.panelalpha.
+     *
+     * @return list<array{path: string, file: string, type: string, name: string}>
+     */
+    private function configEntries(string $stagingDir): array
+    {
+        if (! $this->project->runsInDind() || ! $this->content->config->exists()) {
+            return [];
+        }
+
+        return [[
+            'path' => $stagingDir.'panelalpha.tar.gz',
+            'file' => 'panelalpha.tar.gz',
+            'type' => 'config',
+            'name' => 'panelalpha',
+        ]];
     }
 
     /**

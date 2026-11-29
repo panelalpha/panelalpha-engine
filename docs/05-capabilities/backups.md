@@ -5,7 +5,7 @@ A backup is a complete snapshot of one project. For a traditional PHP project th
 Two things to know before you rely on this:
 
 1. **Backups run when you ask, or on a schedule you set.** Without a schedule, nothing is backed up by itself: [Scheduled backups](#scheduled-backups).
-2. **A traditional PHP backup does not include the project's PHP settings** (version and limits). Those are set per domain: [PHP version and settings](domains-and-ssl.md#php-version-on-traditional-php-hosting).
+2. **A restore does not put back a traditional PHP project's PHP settings** (version and limits). The backup records them in its manifest, but on this server they stay as they are set per domain: [PHP version and settings](domains-and-ssl.md#php-version-on-traditional-php-hosting).
 
 ## First, somewhere to put them
 
@@ -84,6 +84,17 @@ You can back up only the files, or only the databases, and add a note to find th
 ```text
 Back up this project, databases only, with the note "before the plugin update".
 ```
+
+## What a backup holds
+
+| Project | Items |
+|---|---|
+| Traditional PHP | `home.tar.gz` (the home folder), one `database-<name>.sql.gz` per database, `manifest.json` |
+| Container | `files.tar.gz` (`~/project`), `panelalpha.tar.gz` (`~/.panelalpha`: the login and settings the app was set up with), one `volume-<name>.tar.gz` per data volume, one `database-<name>.sql.gz` per database, `manifest.json` |
+
+`manifest.json` describes the project as it was: its domains and their certificates, cron jobs, limits, PHP settings, environment variables, databases with each user's password hash and grants, FTP and SFTP logins, the site password, and the deploy settings and source. It is written last and lists every other item with its size and checksum, so a store folder that holds it holds a complete backup. A part the engine could not read is listed under `incomplete` instead of failing the backup. A restore onto this server reads neither the manifest nor `panelalpha.tar.gz`: they are there so the project can be set up again on another server.
+
+**Protect the store like the project itself.** The manifest holds the project's secrets as they are: environment variable values, the app's login and its database password, the private keys of installed and issued certificates, and password hashes. Credentials for other services, such as the Git token or deploy key and the Cloudflare and registry tokens, are left out and only named, to be set again.
 
 ## Restoring
 
