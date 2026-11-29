@@ -38,6 +38,26 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'created_at', type: 'string', format: 'date-time'),
         new OA\Property(property: 'updated_at', type: 'string', format: 'date-time'),
         new OA\Property(property: 'container', ref: '#/components/schemas/BackupContainer', nullable: true),
+        new OA\Property(property: 'items', type: 'array', items: new OA\Items(
+            properties: [
+                new OA\Property(property: 'id', type: 'integer'),
+                new OA\Property(property: 'remote_path', type: 'string', example: 'myproject/1/files.tar.gz'),
+                new OA\Property(property: 'size_bytes', type: 'integer'),
+                new OA\Property(property: 'details', type: 'object', properties: [
+                    new OA\Property(
+                        property: 'type',
+                        type: 'string',
+                        enum: ['files', 'config', 'volume', 'database', 'manifest'],
+                        description: '`config` is a container project\'s ~/.panelalpha; `manifest` is manifest.json, the project\'s settings and every other item with its checksum.',
+                    ),
+                    new OA\Property(property: 'name', type: 'string'),
+                    new OA\Property(property: 'sha256', type: 'string'),
+                    new OA\Property(property: 'scope', type: 'string', nullable: true),
+                    new OA\Property(property: 'docker_name', type: 'string', nullable: true),
+                ]),
+            ],
+            type: 'object',
+        )),
     ],
     type: 'object',
 )]

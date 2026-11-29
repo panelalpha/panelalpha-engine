@@ -348,7 +348,7 @@ class BackupController extends Controller
             new OA\Parameter(name: 'item', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
         ],
         responses: [
-            new OA\Response(response: 200, description: 'Backup item stream', content: new OA\MediaType(mediaType: 'application/gzip', schema: new OA\Schema(type: 'string', format: 'binary'))),
+            new OA\Response(response: 200, description: 'Backup item stream: gzip archives and dumps, and `manifest.json` as JSON', content: new OA\MediaType(mediaType: 'application/gzip', schema: new OA\Schema(type: 'string', format: 'binary'))),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: 'Backup is not completed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
@@ -375,7 +375,7 @@ class BackupController extends Controller
         $filename = $username.'-backup-'.$backup->id.'-'.basename($remotePath);
         if ($storage instanceof Local) {
             $response = response()->download($storage->path($remotePath), $filename);
-            $response->headers->set('Content-Type', 'application/gzip');
+            $response->headers->set('Content-Type', $backupItem->contentType());
 
             return $response;
         }
@@ -384,7 +384,7 @@ class BackupController extends Controller
             $this->streamBody($storage, $remotePath),
             $filename,
             [
-                'Content-Type' => 'application/gzip',
+                'Content-Type' => $backupItem->contentType(),
                 'Content-Length' => (string) $storage->size($remotePath),
                 'Accept-Ranges' => 'none',
             ],

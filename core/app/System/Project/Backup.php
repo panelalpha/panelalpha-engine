@@ -16,6 +16,7 @@ use App\System\Project\Backup\BackupCapture;
 use App\System\Project\Backup\BackupRestore;
 use App\System\Project\Backup\BackupTransfer;
 use App\System\Project\Backup\ItemFilter;
+use App\System\Project\Backup\Manifest\BackupManifest;
 use App\System\Project\Backup\ProjectContent;
 use App\System\Project\Backup\RestoreCopy;
 use App\System\Project\Backup\StagingDirectory;
@@ -128,7 +129,7 @@ class Backup
     public function restore(array $only = [], array $exclude = [], bool $deleteExistingFiles = true): void
     {
         $this->record->loadMissing(['container', 'items']);
-        if ($this->record->backupStatus() !== 'completed' || $this->record->items->isEmpty()) {
+        if ($this->record->backupStatus() !== 'completed' || ! $this->record->items->contains(static fn (BackupItem $item): bool => $item->isRestored())) {
             throw new \RuntimeException('Backup is not complete');
         }
 
@@ -160,6 +161,11 @@ class Backup
     protected function resolveStorage(BackupContainer $container): BackupStorage
     {
         return $container->storage();
+    }
+
+    protected function manifest(): BackupManifest
+    {
+        return BackupManifest::of($this->project, $this->record);
     }
 
     protected function content(): ProjectContent
@@ -208,7 +214,7 @@ class Backup
     {
         $this->capture()->write($stagingDir);
         $this->stoppedStack()->tryStart($this->record->id);
-        $this->transfer()->upload($container, $storage, $this->capture()->manifest($stagingDir));
+        $this->upload($stagingDir, $container, $storage);
     }
 
     private function captureClassicAndUpload(BackupContainer $container, BackupStorage $storage): void
@@ -219,10 +225,18 @@ class Backup
 
         try {
             $this->capture()->write($stagingDir);
-            $this->transfer()->upload($container, $storage, $this->capture()->manifest($stagingDir));
+            $this->upload($stagingDir, $container, $storage);
         } finally {
             $staging->clean($stagingDir);
         }
+    }
+
+    /** The items first, then the manifest that lists them with their checksums. */
+    private function upload(string $stagingDir, BackupContainer $container, BackupStorage $storage): void
+    {
+        $transfer = $this->transfer();
+        $transfer->upload($container, $storage, $this->capture()->manifest($stagingDir));
+        $transfer->upload($container, $storage, [$this->manifest()->write($stagingDir)]);
     }
 
     private function requireContainer(): BackupContainer

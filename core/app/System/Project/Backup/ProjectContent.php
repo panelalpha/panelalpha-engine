@@ -13,6 +13,7 @@ final readonly class ProjectContent
         public HomeFiles $home,
         public ProjectVolumes $volumes,
         public ProjectDatabases $databases,
+        public AccountConfig $config,
     ) {}
 
     public static function of(UserProject $project, JobDeadline $deadline): self
@@ -22,6 +23,7 @@ final readonly class ProjectContent
             new HomeFiles($project, $deadline),
             new ProjectVolumes($project, $deadline),
             new ProjectDatabases($project, $deadline),
+            new AccountConfig($project, $deadline),
         );
     }
 }

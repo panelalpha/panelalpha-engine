@@ -210,7 +210,8 @@ final class BackupRestore
      */
     private function restorableItems(array $only, array $exclude): Collection
     {
-        $selectedItems = ItemFilter::select($this->record->items, $only, $exclude);
+        $restored = $this->record->items->filter(static fn (BackupItem $item): bool => $item->isRestored())->values();
+        $selectedItems = ItemFilter::select($restored, $only, $exclude);
         if (
             $selectedItems->isEmpty()
             && (ItemFilter::isNonEmpty($only) || ItemFilter::isNonEmpty($exclude))

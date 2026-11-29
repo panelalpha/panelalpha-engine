@@ -107,7 +107,7 @@ class BackupDeleteTest extends TestCase
         $row = BackupRecord::query()->find($backupId);
         $this->assertSame('failed', $row->deleteStatus());
         $this->assertSame('storage delete failed', $row->error);
-        $this->assertSame(3, $backup->items()->count());
+        $this->assertSame(5, $backup->items()->count());
     }
 
     public function test_a_backup_the_local_store_could_not_remove_keeps_its_row_and_says_why(): void

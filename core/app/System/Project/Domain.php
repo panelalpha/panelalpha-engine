@@ -504,6 +504,37 @@ class Domain implements IssuableDomain
         return $this->isSelfSignedByTheEngine($info) || $this->isTheServersCertificate((string) $info['certificate']);
     }
 
+    /** `custom` (installed), `issued` (by an authority through the engine), `engine` (self-signed or the server's) or `none`. */
+    public function certificateKind(): string
+    {
+        if (! $this->hasSslCertificate()) {
+            return 'none';
+        }
+        if ($this->fileExists($this->certFile(self::ISSUED_MARK))) {
+            return 'issued';
+        }
+
+        return $this->carriesEngineCertificate() ? 'engine' : 'custom';
+    }
+
+    /**
+     * The certificate's files as root reads them, the private key included.
+     *
+     * @return array<string, string> extension => contents
+     */
+    public function certificateFiles(): array
+    {
+        $files = [];
+        foreach (['crt', 'key', 'ca', 'pem'] as $ext) {
+            $path = $this->certFile($ext);
+            if ($this->fileExists($path)) {
+                $files[$ext] = $this->system()->exec(Privileged::files()->read($path));
+            }
+        }
+
+        return $files;
+    }
+
     /** @param  array<string, mixed>  $info  what {@see getSslCertificateInfo()} answers */
     private function isSelfSignedByTheEngine(array $info): bool
     {

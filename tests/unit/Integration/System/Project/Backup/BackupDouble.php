@@ -8,8 +8,10 @@ use App\Models\BackupContainer;
 use App\Support\JobDeadline;
 use App\System\Project as ProjectAggregate;
 use App\System\Project\Backup;
+use App\System\Project\Backup\AccountConfig;
 use App\System\Project\Backup\AppStack;
 use App\System\Project\Backup\HomeFiles;
+use App\System\Project\Backup\Manifest\BackupManifest;
 use App\System\Project\Backup\ProjectContent;
 use App\System\Project\Backup\ProjectDatabases;
 use App\System\Project\Backup\ProjectFiles;
@@ -37,6 +39,8 @@ final class BackupDouble extends Backup
 
     private AppStack $stackDouble;
 
+    private ProjectAggregate $projectDouble;
+
     public function __construct(
         ProjectAggregate $project,
         BackupRecord $record,
@@ -55,8 +59,10 @@ final class BackupDouble extends Backup
         private bool $mergeIntoHomeThrows = false,
         private bool $restoreDatabaseThrows = false,
         private ?JobDeadline $deadline = null,
+        public bool $hasAccountConfig = true,
     ) {
         parent::__construct($project, $record, $deadline);
+        $this->projectDouble = $project;
 
         $doubleDeadline = $deadline ?? JobDeadline::startingNow();
         $this->stackDouble = $this->stackDoubleFor($project);
@@ -65,6 +71,7 @@ final class BackupDouble extends Backup
             $this->homeDoubleFor($project, $doubleDeadline),
             $this->volumesDoubleFor($project, $doubleDeadline),
             $this->databasesDoubleFor($project, $doubleDeadline),
+            $this->configDoubleFor($project, $doubleDeadline),
         );
     }
 
@@ -81,6 +88,18 @@ final class BackupDouble extends Backup
     protected function stack(): AppStack
     {
         return $this->stackDouble;
+    }
+
+    /** No section reaches MySQL, pure-ftpd or the crontab here; the manifest still lists the items. */
+    protected function manifest(): BackupManifest
+    {
+        return new BackupManifest($this->projectDouble, $this->model(), []);
+    }
+
+    public function tarAccountConfig(string $dest): void
+    {
+        $this->calls[] = 'tarAccountConfig';
+        $this->writeStubFile($dest);
     }
 
     public function composeStop(): void
@@ -303,6 +322,26 @@ final class BackupDouble extends Backup
             public function discardAside(string $asideDir): void
             {
                 $this->double->discardProjectAside($asideDir);
+            }
+        };
+    }
+
+    private function configDoubleFor(ProjectAggregate $project, JobDeadline $deadline): AccountConfig
+    {
+        return new class ($project, $deadline, $this) extends AccountConfig {
+            public function __construct(ProjectAggregate $project, JobDeadline $deadline, private BackupDouble $double)
+            {
+                parent::__construct($project, $deadline);
+            }
+
+            public function exists(): bool
+            {
+                return $this->double->hasAccountConfig;
+            }
+
+            public function archive(string $dest): void
+            {
+                $this->double->tarAccountConfig($dest);
             }
         };
     }

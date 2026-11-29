@@ -11,6 +11,7 @@ use App\System\Filesystem;
 use App\System\Project;
 use App\Support\JobDeadline;
 use App\System\Project\Backup;
+use App\System\Project\Backup\AccountConfig;
 use App\System\Project\Backup\AppStack;
 use App\System\Project\Backup\HomeFiles;
 use App\System\Project\Backup\ProjectContent;
@@ -382,6 +383,7 @@ class ProjectSwapBackup extends Backup
             new HomeFiles($project, $deadline),
             $this->volumesFor($project, $deadline),
             $this->databasesFor($project, $deadline),
+            new AccountConfig($project, $deadline),
         );
     }
 
