@@ -2,6 +2,7 @@
 
 import {
   type ApiResponse,
+  type Container,
   type ContainerCommandResult,
   type DeployLogSnapshot,
   type ProjectContainerAction,
@@ -22,7 +23,7 @@ function deployLogQuery(options: { offset?: number; buildTimings?: boolean } = {
 }
 
 export class ContainersApi extends EngineApiBase {
-  async listContainers(username: string): Promise<ApiResponse<unknown[]>> {
+  async listContainers(username: string): Promise<ApiResponse<Container[]>> {
     const response = await this.api.get(`projects/${username}/containers`);
     await this.assertStatus(response, 200);
     return response.json();

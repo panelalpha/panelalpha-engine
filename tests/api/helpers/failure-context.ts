@@ -164,7 +164,7 @@ async function projectSections(
   const listed = await api.listContainersRaw(project);
   const services = Array.isArray((listed.body as { data?: unknown } | null)?.data)
     ? (listed.body as { data: unknown[] }).data
-        .map((item) => (item as { Service?: unknown; Name?: unknown } | null)?.Service)
+        .map((item) => (item as { service?: unknown } | null)?.service)
         .filter((name): name is string => typeof name === 'string' && name !== '')
     : [];
   if (listed.status !== 200 || services.length === 0) {
