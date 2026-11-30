@@ -112,7 +112,7 @@ class HubBackfillTest extends HubTestCase
             DB::table('project_metrics')->insert($chunk);
         }
         foreach (array_chunk($inner, 500) as $chunk) {
-            DB::table('project_container_metrics')->insert($chunk);
+            DB::table('project_metrics')->insert($chunk);
         }
     }
 }

@@ -16,12 +16,11 @@ class ProjectDeleterMetricsTest extends TestCase
 {
     use InMemoryDatabase;
 
+    /** Rows each sample() leaves per project: the project's own row and its container's, one usage row. */
     private const TABLES = [
-        'project_metrics',
-        'project_metrics_hourly',
-        'project_container_metrics',
-        'project_container_metrics_hourly',
-        'project_usage',
+        'project_metrics' => 2,
+        'project_metrics_hourly' => 2,
+        'project_usage' => 1,
     ];
 
     protected function setUp(): void
@@ -39,9 +38,9 @@ class ProjectDeleterMetricsTest extends TestCase
 
         $this->deleter()->delete($user);
 
-        foreach (self::TABLES as $table) {
+        foreach (self::TABLES as $table => $rows) {
             $this->assertSame(0, DB::table($table)->where('username', 'shop')->count(), $table);
-            $this->assertSame(1, DB::table($table)->where('username', 'other')->count(), $table);
+            $this->assertSame($rows, DB::table($table)->where('username', 'other')->count(), $table);
         }
         $this->assertNull(ProjectDisk::latest('shop'));
         $this->assertSame([], ProjectStats::latestOf(['shop']));
@@ -54,8 +53,8 @@ class ProjectDeleterMetricsTest extends TestCase
         $container = ['container_id' => $username . '-c1', 'name' => 'app', 'service' => 'app'];
         DB::table('project_metrics')->insert(['timestamp' => $at, 'username' => $username, 'cpu_percent' => 1.0]);
         DB::table('project_metrics_hourly')->insert(['timestamp' => $hour, 'username' => $username, 'cpu_percent' => 1.0, 'samples' => 1]);
-        DB::table('project_container_metrics')->insert(['timestamp' => $at, 'username' => $username, 'cpu_percent' => 1.0] + $container);
-        DB::table('project_container_metrics_hourly')->insert(['timestamp' => $hour, 'username' => $username, 'cpu_percent' => 1.0, 'samples' => 1] + $container);
+        DB::table('project_metrics')->insert(['timestamp' => $at, 'username' => $username, 'cpu_percent' => 1.0] + $container);
+        DB::table('project_metrics_hourly')->insert(['timestamp' => $hour, 'username' => $username, 'cpu_percent' => 1.0, 'samples' => 1] + $container);
         DB::table('project_usage')->insert(['disk_measured_at' => $at, 'username' => $username, 'files_bytes' => 1, 'docker_bytes' => 1]);
     }
 

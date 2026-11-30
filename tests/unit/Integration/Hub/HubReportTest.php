@@ -190,7 +190,7 @@ class HubReportTest extends HubTestCase
         $connection = $this->pushConnection();
         $this->project('shop');
         foreach (['-3 minutes', '-1 minute'] as $ago) {
-            DB::table('project_container_metrics')->insert([
+            DB::table('project_metrics')->insert([
                 'timestamp' => Carbon::now('UTC')->modify($ago)->format('Y-m-d H:i:s'), 'username' => 'shop',
                 'container_id' => str_repeat('a', 64), 'name' => 'shop-app-1', 'service' => 'app', 'cpu_percent' => 150.5,
                 'memory_bytes' => 1000, 'memory_limit_bytes' => null,

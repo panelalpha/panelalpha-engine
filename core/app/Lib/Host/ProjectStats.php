@@ -13,10 +13,18 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * CPU and memory of every project's DinD container and of each container inside it, read from the host's
- * cgroup files in one shell run (nothing executed inside an account), and read back for the API.
+ * cgroup files in one shell run (nothing executed inside an account), and read back for the API. Both are stored in
+ * one table per resolution; a project's own row has container_id ''.
  */
 class ProjectStats
 {
+    private const MINUTES = 'project_metrics';
+
+    private const HOURS = 'project_metrics_hourly';
+
+    /** container_id of a project's own row. */
+    public const WHOLE_PROJECT = '';
+
     /** A project sample older than this is not "now". */
     public const STALE_SECONDS = 300;
 
@@ -56,8 +64,7 @@ class ProjectStats
         $projects = self::projectRows($read['projects'], $previous['projects'], $at, $now);
         $containers = self::containerRows($read['containers'], $previous['containers'], $at, $now);
 
-        self::insertChunks('project_metrics', $projects);
-        self::insertChunks('project_container_metrics', $containers);
+        self::insertChunks([...$projects, ...$containers]);
         self::recordRun($at, $read['listed']);
 
         return ['projects' => count($projects), 'containers' => count($containers)];
@@ -75,6 +82,9 @@ class ProjectStats
             $projects[] = [
                 'timestamp' => $at,
                 'username' => $username,
+                'container_id' => self::WHOLE_PROJECT,
+                'name' => null,
+                'service' => null,
                 'cpu_percent' => self::cpuPercent($previous[$username] ?? null, $p['usec'], $now),
                 'memory_bytes' => $p['memory'],
                 'memory_limit_bytes' => $p['limit'],
@@ -132,23 +142,23 @@ class ProjectStats
     }
 
     /** @param  list<array<string, mixed>>  $rows */
-    private static function insertChunks(string $table, array $rows): void
+    private static function insertChunks(array $rows): void
     {
         foreach (array_chunk($rows, 200) as $chunk) {
-            DB::table($table)->insert($chunk);
+            DB::table(self::MINUTES)->insert($chunk);
         }
     }
 
     /** Every sample and hourly average of $username, so a project created again under that name starts with none. */
     public static function forget(string $username): void
     {
-        foreach (['project_metrics', 'project_metrics_hourly', 'project_container_metrics', 'project_container_metrics_hourly'] as $table) {
+        foreach ([self::MINUTES, self::HOURS] as $table) {
             DB::table($table)->where('username', $username)->delete();
         }
     }
 
     /**
-     * Average every complete hour not averaged yet into the hourly tables. Safe to run as often as wanted:
+     * Average every complete hour not averaged yet into the hourly table. Safe to run as often as wanted:
      * the last averaged hour is recomputed, and nothing older than the minute rows' retention is read.
      *
      * @return int hourly rows written
@@ -158,24 +168,9 @@ class ProjectStats
         $now = ($now ?? Carbon::now('UTC'))->copy()->setTimezone('UTC');
         $to = $now->copy()->startOfHour();
         $oldest = $to->copy()->subHours(self::rawHours());
-        $written = 0;
 
-        $levels = [
-            ['project_metrics', 'project_metrics_hourly', ['username']],
-            ['project_container_metrics', 'project_container_metrics_hourly', ['username', 'container_id']],
-        ];
-        foreach ($levels as [$raw, $hourly, $keys]) {
-            $written += self::rollupLevel($raw, $hourly, $keys, $oldest, $to);
-        }
-
-        return $written;
-    }
-
-    /** @param  list<string>  $keys */
-    private static function rollupLevel(string $raw, string $hourly, array $keys, Carbon $oldest, Carbon $to): int
-    {
-        $last = DB::table($hourly)->max('timestamp');
-        $first = $last !== null ? $last : DB::table($raw)->min('timestamp');
+        $last = DB::table(self::HOURS)->max('timestamp');
+        $first = $last !== null ? $last : DB::table(self::MINUTES)->min('timestamp');
         if ($first === null) {
             return 0;
         }
@@ -184,68 +179,54 @@ class ProjectStats
             return 0;
         }
 
-        $insert = self::hourlyRows($raw, $keys, $from, $to);
-        self::replaceHourly($hourly, $from, $to, $insert);
+        $insert = self::hourlyRows($from, $to);
+        self::replaceHourly($from, $to, $insert);
 
         return count($insert);
     }
 
-    /**
-     * @param  list<string>  $keys
-     * @return list<array<string, mixed>>
-     */
-    private static function hourlyRows(string $raw, array $keys, Carbon $from, Carbon $to): array
+    /** @return list<array<string, mixed>> */
+    private static function hourlyRows(Carbon $from, Carbon $to): array
     {
-        $select = implode(', ', $keys).', '.MetricBuckets::sql(3600).' AS bucket, AVG(cpu_percent) AS cpu_percent, '
-            .'AVG(memory_bytes) AS memory_bytes, MAX(memory_limit_bytes) AS memory_limit_bytes, COUNT(*) AS samples'
-            .($raw === 'project_container_metrics' ? ', MAX(name) AS name, MAX(service) AS service' : '');
-        $rows = DB::table($raw)
-            ->selectRaw($select)
+        return DB::table(self::MINUTES)
+            ->selectRaw('username, container_id, '.MetricBuckets::sql(3600).' AS bucket, AVG(cpu_percent) AS cpu_percent, '
+                .'AVG(memory_bytes) AS memory_bytes, MAX(memory_limit_bytes) AS memory_limit_bytes, COUNT(*) AS samples, '
+                .'MAX(name) AS name, MAX(service) AS service')
             ->where('timestamp', '>=', $from->format('Y-m-d H:i:s'))
             ->where('timestamp', '<', $to->format('Y-m-d H:i:s'))
-            ->groupBy($keys)
+            ->groupBy(['username', 'container_id'])
             ->groupByRaw('bucket')
-            ->get();
-
-        return $rows->map(function (object $row) use ($keys, $raw): array {
-            return self::hourlyValues($row, $keys, $raw);
-        })->all();
+            ->get()
+            ->map(fn (object $row): array => self::hourlyValues($row))
+            ->all();
     }
 
-    /**
-     * @param  list<string>  $keys
-     * @return array<string, mixed>
-     */
-    private static function hourlyValues(object $row, array $keys, string $raw): array
+    /** @return array<string, mixed> */
+    private static function hourlyValues(object $row): array
     {
-        $values = [
+        return [
             'timestamp' => Carbon::createFromTimestampUTC((int) $row->bucket)->format('Y-m-d H:i:s'),
+            'username' => (string) $row->username,
+            'container_id' => (string) $row->container_id,
+            'name' => $row->name,
+            'service' => $row->service,
             'cpu_percent' => $row->cpu_percent === null ? null : round((float) $row->cpu_percent, 2),
             'memory_bytes' => $row->memory_bytes === null ? null : (int) round((float) $row->memory_bytes),
             'memory_limit_bytes' => $row->memory_limit_bytes === null ? null : (int) $row->memory_limit_bytes,
             'samples' => (int) $row->samples,
         ];
-        foreach ($keys as $key) {
-            $values[$key] = (string) $row->$key;
-        }
-        if ($raw === 'project_container_metrics') {
-            $values['name'] = $row->name;
-            $values['service'] = $row->service;
-        }
-
-        return $values;
     }
 
     /** @param  list<array<string, mixed>>  $insert */
-    private static function replaceHourly(string $hourly, Carbon $from, Carbon $to, array $insert): void
+    private static function replaceHourly(Carbon $from, Carbon $to, array $insert): void
     {
-        DB::transaction(function () use ($hourly, $from, $to, $insert): void {
-            DB::table($hourly)
+        DB::transaction(function () use ($from, $to, $insert): void {
+            DB::table(self::HOURS)
                 ->where('timestamp', '>=', $from->format('Y-m-d H:i:s'))
                 ->where('timestamp', '<', $to->format('Y-m-d H:i:s'))
                 ->delete();
             foreach (array_chunk($insert, 200) as $chunk) {
-                DB::table($hourly)->insert($chunk);
+                DB::table(self::HOURS)->insert($chunk);
             }
         });
     }
@@ -277,18 +258,20 @@ class ProjectStats
         $since = ($now ?? Carbon::now('UTC'))->copy()->setTimezone('UTC')->subSeconds(self::STALE_SECONDS)->format('Y-m-d H:i:s');
 
         try {
-            $rows = DB::table('project_metrics')
+            $rows = DB::table(self::MINUTES)
                 ->joinSub(
-                    DB::table('project_metrics')
+                    DB::table(self::MINUTES)
                         ->selectRaw('username, MAX(timestamp) AS latest')
                         ->whereIn('username', $usernames)
+                        ->where('container_id', self::WHOLE_PROJECT)
                         ->where('timestamp', '>=', $since)
                         ->groupBy('username'),
                     'newest',
-                    fn ($join) => $join->on('project_metrics.username', '=', 'newest.username')->on('project_metrics.timestamp', '=', 'newest.latest')
+                    fn ($join) => $join->on(self::MINUTES.'.username', '=', 'newest.username')->on(self::MINUTES.'.timestamp', '=', 'newest.latest')
                 )
-                ->orderBy('project_metrics.id')
-                ->get(['project_metrics.*']);
+                ->where(self::MINUTES.'.container_id', self::WHOLE_PROJECT)
+                ->orderBy(self::MINUTES.'.id')
+                ->get([self::MINUTES.'.*']);
         } catch (QueryException) {
             return [];
         }
@@ -315,10 +298,11 @@ class ProjectStats
     {
         $window = MetricBuckets::window($range);
 
-        $rows = DB::table(self::table('project_metrics', $window['bucket']))
+        $rows = DB::table(self::table($window['bucket']))
             ->selectRaw(MetricBuckets::sql($window['bucket']).' AS bucket, AVG(cpu_percent) AS cpu_percent, '
                 .'AVG(memory_bytes) AS memory_bytes, MAX(memory_limit_bytes) AS memory_limit_bytes')
             ->where('username', $username)
+            ->where('container_id', self::WHOLE_PROJECT)
             ->where('timestamp', '>=', $window['start']->format('Y-m-d H:i:s'))
             ->where('timestamp', '<', $window['end']->copy()->addSeconds($window['bucket'])->format('Y-m-d H:i:s'))
             ->groupByRaw('bucket')
@@ -343,10 +327,11 @@ class ProjectStats
     public static function containerHistory(string $username, string $range): array
     {
         $window = MetricBuckets::window($range);
-        $rows = DB::table(self::table('project_container_metrics', $window['bucket']))
+        $rows = DB::table(self::table($window['bucket']))
             ->selectRaw('container_id, '.MetricBuckets::sql($window['bucket']).' AS bucket, AVG(cpu_percent) AS cpu_percent, '
                 .'AVG(memory_bytes) AS memory_bytes, MAX(memory_limit_bytes) AS memory_limit_bytes, MAX(name) AS name, MAX(service) AS service')
             ->where('username', $username)
+            ->where('container_id', '<>', self::WHOLE_PROJECT)
             ->where('timestamp', '>=', $window['start']->format('Y-m-d H:i:s'))
             ->where('timestamp', '<', $window['end']->copy()->addSeconds($window['bucket'])->format('Y-m-d H:i:s'))
             ->groupBy('container_id')
@@ -383,7 +368,8 @@ class ProjectStats
      */
     public static function totalsBetween(array $usernames, Carbon $from, Carbon $to, int $step): array
     {
-        $rows = self::windowQuery(self::table('project_metrics', $step), $usernames, $from, $to, $step)
+        $rows = self::windowQuery($usernames, $from, $to, $step)
+            ->where('container_id', self::WHOLE_PROJECT)
             ->selectRaw('username')
             ->groupBy('username')
             ->get();
@@ -405,7 +391,8 @@ class ProjectStats
     public static function containersBetween(array $usernames, Carbon $from, Carbon $to, int $step): array
     {
         $key = 'COALESCE(service, name, container_id)';
-        $rows = self::windowQuery(self::table('project_container_metrics', $step), $usernames, $from, $to, $step)
+        $rows = self::windowQuery($usernames, $from, $to, $step)
+            ->where('container_id', '<>', self::WHOLE_PROJECT)
             ->selectRaw("username, {$key} AS container_key")
             ->groupBy('username')
             ->groupByRaw($key)
@@ -420,9 +407,9 @@ class ProjectStats
     }
 
     /** @param  list<string>  $usernames */
-    private static function windowQuery(string $table, array $usernames, Carbon $from, Carbon $to, int $step): Builder
+    private static function windowQuery(array $usernames, Carbon $from, Carbon $to, int $step): Builder
     {
-        return DB::table($table)
+        return DB::table(self::table($step))
             ->selectRaw(MetricBuckets::sql($step).' AS bucket, AVG(cpu_percent) AS cpu_percent, '
                 .'AVG(memory_bytes) AS memory_bytes, MAX(memory_limit_bytes) AS memory_limit_bytes')
             ->whereIn('username', $usernames)
@@ -446,16 +433,18 @@ class ProjectStats
     public static function latestContainers(string $username): array
     {
         $since = Carbon::now('UTC')->subSeconds(self::STALE_SECONDS)->format('Y-m-d H:i:s');
-        $latest = DB::table('project_container_metrics')
+        $latest = DB::table(self::MINUTES)
             ->where('username', $username)
+            ->where('container_id', '<>', self::WHOLE_PROJECT)
             ->where('timestamp', '>=', $since)
             ->max('timestamp');
         if ($latest === null) {
             return [];
         }
 
-        return DB::table('project_container_metrics')
+        return DB::table(self::MINUTES)
             ->where('username', $username)
+            ->where('container_id', '<>', self::WHOLE_PROJECT)
             ->where('timestamp', $latest)
             ->orderBy('name')
             ->get()
@@ -567,9 +556,9 @@ class ProjectStats
     }
 
     /** Minute rows are kept two days and hourly averages the month, so an hour bucket reads the averages. */
-    private static function table(string $minutes, int $bucket): string
+    private static function table(int $bucket): string
     {
-        return $bucket >= 3600 ? $minutes.'_hourly' : $minutes;
+        return $bucket >= 3600 ? self::HOURS : self::MINUTES;
     }
 
     /** @return array{cpu_percent: ?float, memory_bytes: ?int, memory_limit_bytes: ?int} */
@@ -589,22 +578,20 @@ class ProjectStats
      */
     private function previous(Carbon $now): array
     {
-        $since = $now->copy()->subSeconds(self::STALE_SECONDS)->format('Y-m-d H:i:s');
-        $before = $now->format('Y-m-d H:i:s');
-        $result = ['projects' => [], 'containers' => []];
+        $rows = DB::table(self::MINUTES)
+            ->where('timestamp', '>=', $now->copy()->subSeconds(self::STALE_SECONDS)->format('Y-m-d H:i:s'))
+            ->where('timestamp', '<', $now->format('Y-m-d H:i:s'))
+            ->whereNotNull('cpu_usage_usec')
+            ->orderBy('timestamp')
+            ->get(['username', 'container_id', 'timestamp', 'cpu_usage_usec']);
 
-        foreach ([['project_metrics', 'username', 'projects'], ['project_container_metrics', 'container_id', 'containers']] as [$table, $key, $slot]) {
-            $rows = DB::table($table)
-                ->where('timestamp', '>=', $since)
-                ->where('timestamp', '<', $before)
-                ->whereNotNull('cpu_usage_usec')
-                ->orderBy('timestamp')
-                ->get([$key, 'timestamp', 'cpu_usage_usec']);
-            foreach ($rows as $row) {
-                $result[$slot][(string) $row->$key] = [
-                    'usec' => (int) $row->cpu_usage_usec,
-                    'at' => Carbon::parse((string) $row->timestamp, 'UTC'),
-                ];
+        $result = ['projects' => [], 'containers' => []];
+        foreach ($rows as $row) {
+            $counter = ['usec' => (int) $row->cpu_usage_usec, 'at' => Carbon::parse((string) $row->timestamp, 'UTC')];
+            if ((string) $row->container_id === self::WHOLE_PROJECT) {
+                $result['projects'][(string) $row->username] = $counter;
+            } else {
+                $result['containers'][(string) $row->container_id] = $counter;
             }
         }
 

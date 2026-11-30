@@ -55,10 +55,8 @@ class PruneMetrics extends Command
         $now = now('UTC');
         $limits = [
             'project_metrics' => $now->copy()->subHours(ProjectStats::rawHours()),
-            'project_container_metrics' => $now->copy()->subHours(ProjectStats::rawHours()),
             'project_sample_runs' => $now->copy()->subHours(ProjectStats::rawHours()),
             'project_metrics_hourly' => $now->copy()->subDays(ProjectStats::hourlyDays()),
-            'project_container_metrics_hourly' => $now->copy()->subDays(ProjectStats::hourlyDays()),
         ];
         foreach ($limits as $table => $cutoff) {
             $deleted = DB::table($table)->where('timestamp', '<', $cutoff->format('Y-m-d H:i:s'))->delete();

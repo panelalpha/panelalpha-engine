@@ -96,10 +96,10 @@ class ProjectMetricsTest extends HubTestCase
         $usec += 6_000_000;
         $stats->sample($first->copy()->addMinute());
 
-        $rows = DB::table('project_metrics')->orderBy('timestamp')->get();
+        $rows = DB::table('project_metrics')->where('container_id', '')->orderBy('timestamp')->get();
         $this->assertNull($rows[0]->cpu_percent);
         $this->assertEqualsWithDelta(10.0, (float) $rows[1]->cpu_percent, 0.001);
-        $inner = DB::table('project_container_metrics')->orderBy('timestamp')->get();
+        $inner = DB::table('project_metrics')->where('container_id', self::INNER)->orderBy('timestamp')->get();
         $this->assertEqualsWithDelta(10.0, (float) $inner[1]->cpu_percent, 0.001);
         $this->assertSame('app', $inner[1]->service);
     }
@@ -182,8 +182,8 @@ class ProjectMetricsTest extends HubTestCase
         $now = Carbon::now('UTC');
         foreach ([3, 2] as $ago) {
             $at = $now->copy()->subMinutes($ago);
-            $this->row('project_container_metrics', $at, ['container_id' => self::INNER, 'name' => 'project-app-1', 'service' => 'app', 'cpu_percent' => 1.5, 'memory_bytes' => 52000000]);
-            $this->row('project_container_metrics', $at, ['container_id' => str_repeat('a', 64), 'name' => 'project-db-1', 'service' => 'db', 'cpu_percent' => 0.5, 'memory_bytes' => 300000000]);
+            $this->row('project_metrics', $at, ['container_id' => self::INNER, 'name' => 'project-app-1', 'service' => 'app', 'cpu_percent' => 1.5, 'memory_bytes' => 52000000]);
+            $this->row('project_metrics', $at, ['container_id' => str_repeat('a', 64), 'name' => 'project-db-1', 'service' => 'db', 'cpu_percent' => 0.5, 'memory_bytes' => 300000000]);
         }
 
         $now_ = $this->withToken($this->adminToken())->getJson('/api/projects/shop/containers/metrics')->assertOk()->json('data');
@@ -226,24 +226,24 @@ class ProjectMetricsTest extends HubTestCase
         foreach ([[10, 0, 10, 100], [10, 30, 30, 300], [11, 15, 50, 500], [12, 10, 99, 999]] as [$h, $m, $cpu, $mem]) {
             $at = Carbon::parse(sprintf('2026-10-01 %02d:%02d:00', $h, $m), 'UTC');
             $this->row('project_metrics', $at, ['cpu_percent' => $cpu, 'memory_bytes' => $mem, 'memory_limit_bytes' => 4000]);
-            $this->row('project_container_metrics', $at, ['container_id' => self::INNER, 'name' => 'project-app-1', 'service' => 'app', 'cpu_percent' => $cpu, 'memory_bytes' => $mem]);
+            $this->row('project_metrics', $at, ['container_id' => self::INNER, 'name' => 'project-app-1', 'service' => 'app', 'cpu_percent' => $cpu, 'memory_bytes' => $mem]);
         }
 
         $this->assertSame(4, ProjectStats::rollup($now), 'two complete hours, two levels');
         $this->assertSame(2, ProjectStats::rollup($now), 'a rerun rewrites only the last averaged hour');
-        $this->assertSame(2, DB::table('project_metrics_hourly')->count(), 'and duplicates nothing');
+        $this->assertSame(4, DB::table('project_metrics_hourly')->count(), 'and duplicates nothing');
 
-        $hours = DB::table('project_metrics_hourly')->orderBy('timestamp')->get();
+        $hours = DB::table('project_metrics_hourly')->where('container_id', '')->orderBy('timestamp')->get();
         $this->assertSame(['2026-10-01 10:00:00', '2026-10-01 11:00:00'], $hours->pluck('timestamp')->all());
         $this->assertEqualsWithDelta(20.0, (float) $hours[0]->cpu_percent, 0.001);
         $this->assertSame(200, (int) $hours[0]->memory_bytes);
         $this->assertSame(2, (int) $hours[0]->samples);
-        $this->assertSame('app', DB::table('project_container_metrics_hourly')->value('service'));
-        $this->assertSame(2, DB::table('project_container_metrics_hourly')->count());
+        $this->assertNull($hours[0]->service, 'the project row names no container');
+        $container = DB::table('project_metrics_hourly')->where('container_id', self::INNER)->orderBy('timestamp')->get();
+        $this->assertSame(['app', 'app'], $container->pluck('service')->all());
 
-        // The 12:00 hour completes; only it is new.
         ProjectStats::rollup($now->copy()->addHour());
-        $this->assertSame(3, DB::table('project_metrics_hourly')->count());
+        $this->assertSame(3, DB::table('project_metrics_hourly')->where('container_id', '')->count(), 'the 12:00 hour completes; only it is new');
     }
 
     public function test_minute_rows_keep_two_days_and_hourly_rows_thirty(): void

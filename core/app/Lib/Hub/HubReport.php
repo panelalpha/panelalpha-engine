@@ -261,13 +261,14 @@ final class HubReport
             return [];
         }
         $since = Carbon::now('UTC')->subSeconds(ProjectStats::STALE_SECONDS)->format('Y-m-d H:i:s');
-        $newest = DB::table('project_container_metrics')->selectRaw('username, MAX(timestamp) AS newest')
-            ->whereIn('username', $usernames)->where('timestamp', '>=', $since)->groupBy('username');
-        $rows = DB::table('project_container_metrics')
-            ->joinSub($newest, 'newest', fn ($join) => $join->on('project_container_metrics.username', '=', 'newest.username')
-                ->on('project_container_metrics.timestamp', '=', 'newest.newest'))
-            ->orderBy('project_container_metrics.name')
-            ->get(['project_container_metrics.*']);
+        $newest = DB::table('project_metrics')->selectRaw('username, MAX(timestamp) AS newest')
+            ->whereIn('username', $usernames)->where('container_id', '<>', ProjectStats::WHOLE_PROJECT)->where('timestamp', '>=', $since)->groupBy('username');
+        $rows = DB::table('project_metrics')
+            ->joinSub($newest, 'newest', fn ($join) => $join->on('project_metrics.username', '=', 'newest.username')
+                ->on('project_metrics.timestamp', '=', 'newest.newest'))
+            ->where('project_metrics.container_id', '<>', ProjectStats::WHOLE_PROJECT)
+            ->orderBy('project_metrics.name')
+            ->get(['project_metrics.*']);
 
         $containers = [];
         foreach ($rows as $row) {
