@@ -266,7 +266,7 @@ A WP-CLI flag it does not name itself goes after `--`, or the engine's own comma
 
 | Command | What it does |
 |---|---|
-| `pae wordpress:migrate {url} {username?}` | Starts an import and prints its id. `{username}` is the wp-admin user, left out for `manual_plugin`. `--method=wp_admin` (the default, with the wp-admin user) or `manual_plugin`, `--login-url=`, `--source-ip=`, `--domain=`, `--project=`, `--project-name=`. The password, or the plugin token for `manual_plugin`, comes from `WORDPRESS_MIGRATE_PASSWORD` or `WORDPRESS_MIGRATE_SOURCE_TOKEN`, or a prompt; it is never taken on the command line. |
+| `pae wordpress:migrate {url} {username}` | Starts an import and prints its id. `{username}` is the wp-admin user. `--login-url=`, `--source-ip=`, `--domain=`, `--project=`, `--project-name=`. The password comes from `WORDPRESS_MIGRATE_PASSWORD` or a prompt; it is never taken on the command line. |
 | `pae wordpress:migrate:status {id}` | Shows how far an import is, its target, the preview address and the DNS record to set. |
 | `pae wordpress:migrate:resume {id}` | Resumes a failed or stalled import. |
 | `pae wordpress:migrate:cancel {id}` | Cancels an import and removes what it made here. |

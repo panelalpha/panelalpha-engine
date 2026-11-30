@@ -108,7 +108,7 @@ A tool has to be in an enabled group (or named in `MCP_TOOLS`), allowed by the p
 
 ### How many tools the assistant loads
 
-The full list is 323 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
+The full list is 322 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
 
 - `search_tools` finds any other tool by what it does, for example `mysql user` or `cron`.
 - `execute_tools` runs the tool it found.
@@ -361,7 +361,7 @@ pae mcp:tool:list
 | [App users](#app-users) | `appusers` | On | 8 |
 | [Usage](#usage) | `usage` | On | 7 |
 | [WP-CLI](#wp-cli) | `wpcli` | On | 49 |
-| [WordPress import](#wordpress-import) | `wordpressmigrations` | On | 7 |
+| [WordPress import](#wordpress-import) | `wordpressmigrations` | On | 6 |
 | [Deploy](#deploy) | `deploy` | On | 7 |
 | [Proxy rules](#proxy-rules) | `proxyrules` | On | 5 |
 | [System](#system) | `system` | On | 29 |
@@ -666,7 +666,6 @@ Moves a WordPress site from another host onto this engine: [Move a WordPress sit
 | `wordpress_migration_create` | Start a WordPress site migration |
 | `wordpress_migration_delete` | Delete a finished WordPress migration record |
 | `wordpress_migration_get` | Get WordPress migration status |
-| `wordpress_migration_package_create` | Get the migrator plugin for a manual_plugin migration |
 | `wordpress_migration_resume` | Resume a failed or stalled WordPress migration |
 | `wordpress_migration_test` | Test the connection to a WordPress site before migrating it |
 

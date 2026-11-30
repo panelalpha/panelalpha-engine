@@ -132,7 +132,7 @@ Copy that line exactly. The API picks up the change on its next request. Backgro
 
 **3. Check it worked.** For telemetry, `pae telemetry:status`. For what the assistant is allowed to do, `pae mcp:tool:list`. If it still shows the old value, the restart did not take. Run step 2 again.
 
-`APP_URL` is the address people and software reach the engine on, including the port, for example `APP_URL=https://panel.example.com:2011`. Your AI assistant connects to it, and the link the WordPress migrator plugin calls back on is built from it, so a wrong value breaks WordPress imports. The installer sets this for you and keeps it up to date whenever the engine gets a certificate for a new name. You only need to touch it if you are changing that address yourself. The new address has to be one your certificate covers and one your computer can reach.
+`APP_URL` is the address people and software reach the engine on, including the port, for example `APP_URL=https://panel.example.com:2011`. Your AI assistant connects to it, and the links the engine hands out, such as deploy hook and secret paste links, are built from it. The installer sets this for you and keeps it up to date whenever the engine gets a certificate for a new name. You only need to touch it if you are changing that address yourself. The new address has to be one your certificate covers and one your computer can reach.
 
 What the assistant is allowed to do lives in the same file: [Decide what the assistant may do](../04-connecting-your-ai/your-assistant.md#decide-what-the-assistant-may-do). To stop telemetry, the usual command does not need this file: [How to turn telemetry off](how-to-turn-it-off.md).
 
