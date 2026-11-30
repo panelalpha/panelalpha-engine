@@ -171,7 +171,7 @@ class Networking
     private function syncGeneratedHttpRules(User $user, array $fqdns, int $primaryPort): void
     {
         try {
-            ProxyRule::syncGeneratedHttpPairs($user->username, $fqdns, $primaryPort, $user->getAppPortScheme());
+            ProxyRule::syncGeneratedHttpPairs($user->username, $fqdns, $primaryPort, $user->getAppPortScheme(), $user->appPortSchemeSource());
         } catch (\Exception $e) {
             Log::warning("Failed to create proxy rules for {$user->username} ".implode(', ', $fqdns), [
                 'error' => $e->getMessage(),

@@ -172,12 +172,13 @@ class ProxyRule extends Model
         string $username,
         array $fqdns,
         int $upstreamPort,
-        ?string $upstreamProtocol = null
+        ?string $upstreamProtocol = null,
+        ?string $schemeSource = null
     ): void {
         $keep = [];
         foreach (array_values(array_unique($fqdns)) as $index => $fqdn) {
             foreach ([80, 443] as $listenPort) {
-                $rule = self::upsertGeneratedHttpRule($username, $fqdn, $listenPort, $upstreamPort, $index === 0, $upstreamProtocol);
+                $rule = self::upsertGeneratedHttpRule($username, $fqdn, $listenPort, $upstreamPort, $index === 0, $upstreamProtocol, $schemeSource);
                 if ($rule !== null) {
                     $keep[] = $rule->id;
                 }
@@ -211,7 +212,8 @@ class ProxyRule extends Model
     /**
      * Persist one generated HTTP listen → upstream rule for a project domain.
      * Returns null when a hand-made rule already owns that domain and port.
-     * $upstreamProtocol is 'https' when the recipe declares the app port speaks TLS.
+     * $upstreamProtocol is 'https' when the recipe declares (or a deploy's probe found) the app port speaks TLS;
+     * $schemeSource says which of the two it was.
      */
     public static function upsertGeneratedHttpRule(
         string $username,
@@ -219,23 +221,30 @@ class ProxyRule extends Model
         int $listenPort,
         int $upstreamPort,
         bool $isPrimary = false,
-        ?string $upstreamProtocol = null
+        ?string $upstreamProtocol = null,
+        ?string $schemeSource = null
     ): ?self {
         if (self::handMadeRuleServes($username, $fqdn, $listenPort)) {
             return null;
         }
 
         $rule = self::generatedRuleFor($username, $fqdn, $listenPort);
-        $setByRecipe = ($rule->metadata['port_scheme'] ?? null) === 'https';
+        $previous = is_array($rule->metadata) ? $rule->metadata : [];
+        $previousSource = self::schemeSourceOf($previous);
         $rule->fill([
             'enabled' => true,
             'listen_ip' => '*',
             'upstream_host' => $username,
             'upstream_port' => $upstreamPort,
             'is_generated' => true,
-            'metadata' => self::generatedMetadata($username, $listenPort, $upstreamPort, $isPrimary, $upstreamProtocol),
+            'metadata' => self::generatedMetadata($username, $listenPort, $upstreamPort, $isPrimary, $upstreamProtocol, $schemeSource),
         ]);
-        self::applyUpstreamProtocol($rule, $upstreamProtocol, $setByRecipe);
+        $rule->upstream_protocol = self::upstreamProtocolAfter(
+            $rule->exists,
+            $rule->exists ? $rule->upstream_protocol : null,
+            $previousSource,
+            $upstreamProtocol
+        );
         $rule->save();
 
         return $rule;
@@ -247,14 +256,37 @@ class ProxyRule extends Model
         int $listenPort,
         int $upstreamPort,
         bool $isPrimary,
-        ?string $upstreamProtocol
+        ?string $upstreamProtocol,
+        ?string $schemeSource = null
     ): array {
         return [
             'description' => ($isPrimary ? 'Primary' : 'Additional')
                 ." {$listenPort}→{$upstreamPort} for {$username}",
             'source' => 'auto-detected-from-compose',
             'detected_port' => $upstreamPort,
-        ] + ($upstreamProtocol === 'https' ? ['port_scheme' => 'https'] : []);
+        ] + ($upstreamProtocol === 'https'
+            ? [
+                'port_scheme' => 'https',
+                'port_scheme_source' => $schemeSource === 'probe' ? 'probe' : 'recipe',
+            ]
+            : []);
+    }
+
+    /**
+     * Who asked for the https a stored rule already has: 'recipe' (a declaration, the
+     * default for rows written before this was recorded), 'probe' (a deploy measured it),
+     * null when nobody did and an operator may have switched it by hand.
+     *
+     * @param  array<string, mixed>  $metadata
+     */
+    private static function schemeSourceOf(array $metadata): ?string
+    {
+        $source = $metadata['port_scheme_source'] ?? null;
+        if ($source === 'recipe' || $source === 'probe') {
+            return $source;
+        }
+
+        return ($metadata['port_scheme'] ?? null) === 'https' ? 'recipe' : null;
     }
 
     /**
@@ -289,16 +321,27 @@ class ProxyRule extends Model
     }
 
     /**
-     * https when the recipe declares it; otherwise http, except an operator's own
-     * switch to https on an existing rule, which stays.
+     * The upstream protocol a rule takes after this sync.
+     *
+     * https when the project now says the app port speaks TLS. Otherwise http -- when nothing
+     * was ever declared, when a recipe dropped its key, and when the https came from a deploy's
+     * own probe that no longer finds TLS there (a measurement never outlives the next one). An
+     * operator's hand switch to https on an existing rule, recorded by nobody, still stays.
      */
-    private static function applyUpstreamProtocol(self $rule, ?string $upstreamProtocol, bool $setByRecipe): void
-    {
+    public static function upstreamProtocolAfter(
+        bool $exists,
+        ?string $current,
+        ?string $currentSource,
+        ?string $upstreamProtocol
+    ): string {
         if ($upstreamProtocol === 'https') {
-            $rule->upstream_protocol = 'https';
-        } elseif (! $rule->exists || $rule->upstream_protocol === null || $setByRecipe) {
-            $rule->upstream_protocol = 'http';
+            return 'https';
         }
+        if ($currentSource === 'probe' || ! $exists || $current === null || $currentSource === 'recipe') {
+            return 'http';
+        }
+
+        return $current === 'https' ? 'https' : 'http';
     }
 
     /**

@@ -627,6 +627,9 @@ final class AppLauncher
         if ($report !== null && $this->routeToTheAnsweringPort($report)) {
             $report = $this->project->appHealth()->report();
         }
+        if ($report !== null && $this->followTheProbedPortScheme($report)) {
+            $report = $this->project->appHealth()->report();
+        }
         $this->rememberAnsweringVersion($report);
         if ($this->healthSawAFailingContainer()) {
             $this->recordContainerOutput();
@@ -1399,6 +1402,64 @@ final class AppLauncher
         DeployOutcome::of($logger)?->listensOn($better['port']);
 
         return true;
+    }
+
+    /**
+     * Remember the scheme the routed port answered over, and route over it now.
+     *
+     * An app that terminates TLS on its own port is proxied to over plain http, where nginx cannot
+     * finish the handshake: the app answers inside the account and every visitor gets a 502. A
+     * recipe declares `port_scheme: https`, but an arbitrary repository has nobody to declare it,
+     * and the health probe has just measured it. The measurement is kept on the project so later
+     * deploys route right from the start, and dropped when a later probe finds plain http again.
+     *
+     * @param  array<string, mixed>  $report
+     */
+    private function followTheProbedPortScheme(array $report): bool
+    {
+        $model = $this->project->userModel();
+        $routed = $model->getAppPort();
+        if ($routed === null || $model->getDeclaredAppPortScheme() !== null) {
+            return false;
+        }
+        $scheme = self::probedPortScheme($routed, $report['ports'] ?? []);
+        if ($scheme === null) {
+            return false;
+        }
+        $probed = $scheme === 'https' ? 'https' : null;
+        if ($model->getProbedAppPortScheme() === $probed) {
+            return false;
+        }
+
+        $model->setProbedAppPortScheme($probed);
+        $model->save();
+        $this->project->shell()->logger()?->info($probed === 'https'
+            ? "The application answers only over https on port {$routed}; the site proxies to it over https"
+            : "The application answers over http on port {$routed}; the site proxies to it over http");
+        $this->project->networking()->applyRoutes($model, $routed);
+
+        return true;
+    }
+
+    /**
+     * The scheme the probe's answer for $port came over: 'https' when the app spoke TLS there
+     * only (http got nothing back, {@see AppHealth::probeScript()}), 'http' when plain http
+     * answered, null when the port did not answer or was not probed.
+     *
+     * @param  list<array<string, mixed>>  $results  the health probe's per-port results
+     */
+    public static function probedPortScheme(int $port, array $results): ?string
+    {
+        foreach ($results as $result) {
+            if ((int) ($result['port'] ?? 0) !== $port) {
+                continue;
+            }
+            $scheme = $result['scheme'] ?? null;
+
+            return $scheme === 'https' ? 'https' : ($scheme === 'http' ? 'http' : null);
+        }
+
+        return null;
     }
 
     /**

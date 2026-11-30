@@ -1710,11 +1710,42 @@ class User extends Authenticatable
     }
 
     /** 'https' when the recipe declares the app port speaks TLS, else null (plain http). */
-    public function getAppPortScheme(): ?string
+    public function getDeclaredAppPortScheme(): ?string
     {
         $scheme = $this->getDetails()['app_port_scheme'] ?? null;
 
         return $scheme === 'https' ? 'https' : null;
+    }
+
+    /**
+     * 'https' when a deploy's health probe found the app port answers only over TLS, which
+     * is how a project without a recipe gets an https upstream ({@see AppLauncher}); cleared
+     * when a later probe finds plain http on that port again.
+     */
+    public function getProbedAppPortScheme(): ?string
+    {
+        $scheme = $this->getDetails()['app_port_scheme_probed'] ?? null;
+
+        return $scheme === 'https' ? 'https' : null;
+    }
+
+    public function setProbedAppPortScheme(?string $value): void
+    {
+        $this->setDetails(['app_port_scheme_probed' => $value === 'https' ? 'https' : null]);
+    }
+
+    /** The recipe's declaration first; a probed https speaks for a project nobody wrote a recipe for. */
+    public function getAppPortScheme(): ?string
+    {
+        return $this->getDeclaredAppPortScheme() ?? $this->getProbedAppPortScheme();
+    }
+
+    /** 'recipe' when a recipe declared https, 'probe' when a deploy measured it, else null. */
+    public function appPortSchemeSource(): ?string
+    {
+        return $this->getDeclaredAppPortScheme() !== null
+            ? 'recipe'
+            : ($this->getProbedAppPortScheme() !== null ? 'probe' : null);
     }
 
     public function setAppPortScheme(?string $value): void
