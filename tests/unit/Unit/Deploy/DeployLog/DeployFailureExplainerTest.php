@@ -3297,6 +3297,39 @@ OUT;
     }
 
     /**
+     * A multi-stage Dockerfile build on a 4 GB host whose status stream
+     * closed mid-step with a transport EOF. No runc line and no failed step above it: the daemon itself went away.
+     */
+    public function test_a_build_status_stream_that_ends_without_a_failed_step_is_the_daemons(): void
+    {
+        $output = <<<'OUT'
+#21 [admin-area 6/6] RUN npm ci --no-audit --no-fund     && npm run build
+#21 275.1 > vue-material-admin-full@0.1.0 build
+#21 278.1 -  Building for production...
+#21 286.0 Browserslist: caniuse-lite is outdated. Please run:
+#21 286.0   npx update-browserslist-db@latest
+#21 286.0   Why you do it regularly: https://github.com/browserslist/update-db#readme
+failed to receive status: rpc error: code = Unavailable desc = error reading from server: EOF
+OUT;
+
+        $match = DeployFailureExplainer::match(FailureOutput::select($output) ?: $output);
+
+        $this->assertSame('build-daemon-lost', $match['rule'] ?? null);
+        $this->assertStringContainsString('Docker daemon stopped answering', $match['message'] ?? '');
+        $this->assertStringContainsString('Deploy again', $match['message'] ?? '');
+    }
+
+    /** The same stream, as the Docker CLI itself prints it when the daemon is restarted under a plain build. */
+    public function test_the_docker_clis_own_wording_of_a_lost_daemon_is_named(): void
+    {
+        $output = "#6 [2/3] RUN echo building > /tmp/marker && sleep 900\n"
+            .'ERROR: failed to build: failed to receive status: rpc error: code = Unavailable desc = '
+            ."error reading from server: EOF\n";
+
+        $this->assertSame('build-daemon-lost', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
+    /**
      * Project deadair, reproduced on a sysbox dind with the containerd image store: `--mount=from` a stage image of more than one
      * layer is refused by the account's Docker. `COPY --from` the same stage builds.
      */

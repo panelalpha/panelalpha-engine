@@ -156,7 +156,7 @@ final class DeploymentWorkflow
         $deployLogger?->recordFailureOutput($e->getMessage());
         $match = DeployFailureExplainer::match($e->getMessage());
         $message = $match['message'] ?? $e->getMessage();
-        $hint = $mechanics->customEnvFailureHint();
+        $hint = self::customEnvHint($mechanics, $match);
         if ($hint !== null) {
             $message .= ' | '.$hint;
         }
@@ -210,13 +210,13 @@ final class DeploymentWorkflow
      */
     private function failRunStart(DeployMechanics $mechanics, ModelsUser $user, ?DeployLogger $deployLogger, ?callable $beforeRetention, array $warnings, array $failures, array $failureOutputs): never
     {
-        $hint = $mechanics->customEnvFailureHint();
+        $match = DeployFailureExplainer::match(implode("\n", $failureOutputs));
+        $hint = self::customEnvHint($mechanics, $match);
         if ($hint !== null) {
             $warnings[] = $hint;
         }
         $messages = array_merge($failures, $warnings);
         $summary = implode(' | ', $messages);
-        $match = DeployFailureExplainer::match(implode("\n", $failureOutputs));
         $failure = DeployFailureExplainer::failure($summary, $match, DeployFailureExplainer::APP_DID_NOT_START, $summary);
         $stage = $deployLogger?->currentStage();
         $deployLogger?->finishFailed($failure);
@@ -256,6 +256,19 @@ final class DeploymentWorkflow
         $hint = $serving !== [] ? $mechanics->customEnvFailureHint() : null;
 
         return $hint !== null ? [new Finding(DeployMechanics::CUSTOM_ENV_SUSPECTED, $hint)] : [];
+    }
+
+    /**
+     * The variables hint, withheld when the failure was explained as the account's Docker daemon: nothing a project sets
+     * can stop the daemon mid-build, and the hint sends the customer to change what cannot be the cause.
+     *
+     * @param  ?array{rule: string, message: string}  $match
+     */
+    private static function customEnvHint(DeployMechanics $mechanics, ?array $match): ?string
+    {
+        return in_array($match['rule'] ?? null, DeployFailureExplainer::DAEMON_FAULT_RULES, true)
+            ? null
+            : $mechanics->customEnvFailureHint();
     }
 
     /**
@@ -555,13 +568,13 @@ final class DeploymentWorkflow
             $raw = $result['stderr'] ?: $result['stdout'];
             $deployLogger?->recordFailureOutput($raw);
             $message = $this->failureSentence($raw);
-            $hint = $mechanics->customEnvFailureHint();
+            $region = trim(FailureOutput::select($raw));
+            $match = ($region !== '' ? DeployFailureExplainer::match($region, $raw) : null) ?? DeployFailureExplainer::match($raw);
+            $hint = self::customEnvHint($mechanics, $match);
             if ($hint !== null) {
                 $deployLogger?->info($hint);
             }
             $full = self::startFailure($message, DeployFailureExplainer::imageBuildFailed($raw)).($hint !== null ? " | {$hint}" : '');
-            $region = trim(FailureOutput::select($raw));
-            $match = ($region !== '' ? DeployFailureExplainer::match($region, $raw) : null) ?? DeployFailureExplainer::match($raw);
             $failure = DeployFailureExplainer::failure($raw, $match, DeployFailureExplainer::APP_DID_NOT_START, $full);
             $stage = $deployLogger?->currentStage();
             $deployLogger?->finishFailed($failure);

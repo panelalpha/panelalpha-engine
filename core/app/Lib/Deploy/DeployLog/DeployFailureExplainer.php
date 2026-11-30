@@ -38,6 +38,9 @@ class DeployFailureExplainer
 
     public const ARCHIVE_REFUSED = 'archive_refused';
 
+    /** Failures of the account's own Docker daemon: no project setting, environment variables included, causes one. */
+    public const DAEMON_FAULT_RULES = ['build-daemon-fault', 'build-daemon-lost'];
+
     private const REGISTRY_ERROR = '/(?:manifest unknown|manifest for \S+ not found|pull access denied'
         .'|error from registry:\s*denied|failed to resolve source metadata|failed to do request|failed to fetch anonymous token'
         .'|failed to resolve reference (?:"([^"\n]+)"|(\S+)))/i';
@@ -1746,11 +1749,11 @@ class DeployFailureExplainer
     }
 
     /**
-     * The account daemon's libnetwork socket not answering stops every RUN step (BuildKit's trailing EOF says nothing). A FROM
-     * build argument with no default, as the base image or in `--platform=linux/${ARCH}`, is one only the repository's CI
-     * passes, refused before anything is pulled. A stage image with more than one layer cannot be mounted as a directory (see
-     * stage-mount-refused): the account's Docker mounts it with `userxattr` over its own overlay-backed store, which the kernel
-     * refuses with `invalid argument`.
+     * The account daemon's libnetwork socket not answering stops every RUN step (BuildKit's trailing EOF says nothing), and a daemon
+     * that goes away mid-build leaves only that EOF: both are the server's. A FROM build argument with no default, as the base
+     * image or in `--platform=linux/${ARCH}`, is one only the repository's CI passes, refused before anything is pulled. A stage
+     * image with more than one layer cannot be mounted as a directory (see stage-mount-refused): the account's Docker mounts it
+     * with `userxattr` over its own overlay-backed store, which the kernel refuses with `invalid argument`.
      *
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
@@ -1771,6 +1774,15 @@ class DeployFailureExplainer
                 static fn (): string => "The account's Docker daemon could not start a build container: its network controller did "
                         .'not answer. This is a fault on the server, not in the project; deploy again, and if it '
                         ."repeats, the account's Docker needs restarting.",
+            ],
+
+            'build-daemon-lost' => [
+                '/failed to receive status: rpc error[^\n]*?(?:error reading from server|transport is closing|connection reset by peer)/i',
+                static fn (): string => "The account's Docker daemon stopped answering while the image was built: the build's "
+                        .'status stream ended with a transport error instead of a failed step. Nothing in the project '
+                        ."caused it — the account's Docker, or the host under it, went away mid-build. Deploy again, and "
+                        .'if it repeats restart Docker on the server; a small host that keeps losing its daemon mid-build '
+                        .'is short of memory. The full build output is in the deploy log.',
             ],
 
             'build-arg-unset' => [

@@ -56,6 +56,7 @@ final class RecipeFallback
         'registry-rate-limited',
         'build-dns-unavailable',
         'build-daemon-fault',
+        'build-daemon-lost',
         'layer-digest-mismatch',
         'native-build-headers-download-failed',
         'repo-read-interrupted',

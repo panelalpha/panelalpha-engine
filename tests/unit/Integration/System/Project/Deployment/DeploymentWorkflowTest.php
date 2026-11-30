@@ -355,6 +355,35 @@ class DeploymentWorkflowTest extends TestCase
         );
     }
 
+    /**
+     * A build stream that ended with a transport EOF: the account's daemon went away mid-build, so no variable of the project can
+     * have caused it, and the hint that sends the customer to change them is withheld.
+     */
+    public function test_a_lost_build_stream_is_not_blamed_on_the_env_vars(): void
+    {
+        $model = $this->dindModel(['deploy_strategy' => 'dockerfile']);
+        $domain = new DomainModel();
+        $domain->domain = 'alice.example.test';
+
+        $mechanics = new RecordingDeployMechanics($model, $domain);
+        $mechanics->startResult = [
+            'exit_code' => 1,
+            'stdout' => '',
+            'stderr' => "failed to receive status: rpc error: code = Unavailable desc = error reading from server: EOF\n",
+        ];
+        $mechanics->envHint = 'Deploy failed with custom environment variables.';
+        $workflow = new DeploymentWorkflow(new StubDindProject($model), $mechanics);
+
+        try {
+            $workflow->deployFromArchive($this->silentDeployLogger(), '/project/app.zip');
+            $this->fail('Expected ProblemException');
+        } catch (ProblemException $e) {
+            $this->assertSame('build-daemon-lost', $e->problems[0]['code']);
+            $this->assertStringContainsString('Docker daemon stopped answering', $e->getMessage());
+            $this->assertStringNotContainsString('custom environment variables', $e->getMessage());
+        }
+    }
+
     public function test_rebuild_from_source_syncs_ingests_and_starts_without_persisting_status(): void
     {
         $model = $this->dindModel(['deploy_strategy' => 'static']);

@@ -68,6 +68,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'container-start-failed',
             'stage-mount-refused',
             'build-daemon-fault',
+            'build-daemon-lost',
             'build-arg-unset',
             'base-image-unauthorized',
             'base-image-rebuild-failed',
