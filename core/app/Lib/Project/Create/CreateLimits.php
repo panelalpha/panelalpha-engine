@@ -49,14 +49,14 @@ final class CreateLimits
     }
 
     /**
-     * The create's rules for these fields, for a container project.
+     * The create's rules for these fields, for a container project or a PHP hosting one.
      *
      * @return array<string, mixed>
      */
-    public static function rules(HostMemory $memory): array
+    public static function rules(HostMemory $memory, bool $container = true): array
     {
         return array_intersect_key(
-            NewProjectRules::rules('username', null, true, memory: $memory),
+            NewProjectRules::rules('username', null, $container, memory: $memory),
             array_flip(self::fields()),
         );
     }

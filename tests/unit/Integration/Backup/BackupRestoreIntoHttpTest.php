@@ -8,13 +8,16 @@ use App\Lib\Host\ApiFeatures;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
 use App\Models\BackupItem;
+use App\Models\MysqlUser;
 use App\Models\Task;
 use App\Models\User;
 use App\System;
 use App\System\Project\Dind\AppDatabase;
+use App\System\Services\Mysql;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\LocalRoot;
+use Tests\Support\RecordingMysql;
 use Tests\TestCase;
 
 class BackupRestoreIntoHttpTest extends TestCase
@@ -23,18 +26,22 @@ class BackupRestoreIntoHttpTest extends TestCase
 
     private string $storageRoot;
 
-    /** Created here when the environment has no engine templates installed; removed again. */
-    private ?string $createdTemplateDir = null;
+    /** @var list<string> created here when the environment has no engine templates installed; removed again */
+    private array $createdTemplateDirs = [];
+
+    private RecordingMysql $mysql;
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->bootInMemoryDatabase();
-        $this->provideDindTemplate();
+        $this->provideTemplate('dind');
+        $this->provideTemplate('default');
         config(['app.key' => 'base64:'.base64_encode(str_repeat('k', 32))]);
         $this->withoutMiddleware(Authenticate::class);
         Queue::fake();
         LocalRoot::answerLocally();
+        $this->bindMysql();
 
         $this->storageRoot = sys_get_temp_dir().'/pa-backup-into-http-'.bin2hex(random_bytes(4));
         mkdir($this->storageRoot, 0777, true);
@@ -44,10 +51,10 @@ class BackupRestoreIntoHttpTest extends TestCase
     {
         LocalRoot::answerByBroker();
         exec('rm -rf '.escapeshellarg($this->storageRoot));
-        if ($this->createdTemplateDir !== null) {
-            @rmdir($this->createdTemplateDir);
-            @rmdir(dirname($this->createdTemplateDir));
-            @rmdir(dirname($this->createdTemplateDir, 2));
+        foreach ($this->createdTemplateDirs as $dir) {
+            @rmdir($dir);
+            @rmdir(dirname($dir));
+            @rmdir(dirname($dir, 2));
         }
         parent::tearDown();
     }
@@ -56,18 +63,33 @@ class BackupRestoreIntoHttpTest extends TestCase
      * A create refuses a template that is not installed, and the create path
      * reads the engine's own template directory rather than a bound one.
      */
-    private function provideDindTemplate(): void
+    private function provideTemplate(string $template): void
     {
-        $dir = (new System)->projectFilesTemplateDirPath('dind');
+        $dir = (new System)->projectFilesTemplateDirPath($template);
         if (is_dir($dir)) {
             return;
         }
 
         if (! @mkdir($dir, 0777, true)) {
-            $this->markTestSkipped('The dind project template is not installed in this environment.');
+            $this->markTestSkipped("The {$template} project template is not installed in this environment.");
         }
 
-        $this->createdTemplateDir = $dir;
+        $this->createdTemplateDirs[] = $dir;
+    }
+
+    /** The names a restore would create are looked up on sites-db, which answers from what a test set. */
+    private function bindMysql(): void
+    {
+        $this->mysql = new RecordingMysql();
+        $this->app->instance(System::class, new class($this->mysql) extends System
+        {
+            public function __construct(private readonly Mysql $recorded) {}
+
+            public function mysql(): Mysql
+            {
+                return $this->recorded;
+            }
+        });
     }
 
     public function test_a_container_backup_restores_into_a_new_pending_project(): void
@@ -114,34 +136,101 @@ class BackupRestoreIntoHttpTest extends TestCase
         $this->assertSame($source->username, $task->details['source']);
     }
 
-    public function test_a_php_hosting_backup_is_refused(): void
+    public function test_a_php_hosting_backup_restores_into_a_new_php_hosting_project(): void
     {
         $source = $this->classicUser();
         $backup = $this->completedBackup($source, $this->localContainer());
+        $this->addDatabaseItem($backup, $source->getMysqlPrefix().'wp');
 
         $response = $this->postJson($this->uri($source, $backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test']);
 
-        $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
-        $response->assertJsonPath('problems.0.code', 'restore_into_unsupported');
+        $this->assertSame(202, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('data.status', 'pending');
+        $target = User::findByUsername('copyproj');
+        $this->assertNotNull($target);
+        $this->assertSame('default', $target->getTemplate());
+        $this->assertSame('pending', $target->asyncStatus()['restore']);
+        $this->assertSame([], $this->mysql->recorded(), 'the databases are made by the task, not the call');
+        Queue::assertPushed(RestoreBackupInto::class, static fn (RestoreBackupInto $job): bool => $job->targetUsername === 'copyproj');
+    }
+
+    /** The new project would record the database as its own and drop it when deleted. */
+    public function test_a_database_name_the_server_already_has_is_a_409(): void
+    {
+        $source = $this->classicUser();
+        $backup = $this->completedBackup($source, $this->localContainer());
+        $this->addDatabaseItem($backup, $source->getMysqlPrefix().'wp');
+        $this->mysql->existingDatabases = ['copyproj_wp'];
+
+        $response = $this->postJson($this->uri($source, $backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test']);
+
+        $this->assertSame(409, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.code', 'database_exists');
+        $response->assertJsonPath('problems.0.field', 'new_username');
+        $this->assertStringContainsString("'copyproj_wp'", (string) $response->json('problems.0.message'));
         $this->assertNull(User::findByUsername('copyproj'));
         Queue::assertNothingPushed();
     }
 
-    /** Another database's login stays the source's in every file that names it, so the copy would use the source's data. */
-    public function test_a_backup_holding_another_database_is_refused(): void
+    public function test_a_database_user_name_another_project_holds_is_a_409(): void
+    {
+        $source = $this->classicUser();
+        MysqlUser::create(['user_id' => $source->id, 'user' => $source->getMysqlPrefix().'wpuser']);
+        $other = $this->classicUser();
+        MysqlUser::create(['user_id' => $other->id, 'user' => 'copyproj_wpuser']);
+        $backup = $this->completedBackup($source, $this->localContainer());
+
+        $response = $this->postJson($this->uri($source, $backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test']);
+
+        $this->assertSame(409, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.code', 'database_exists');
+        $this->assertStringContainsString("database user would be named 'copyproj_wpuser'", (string) $response->json('problems.0.message'));
+        Queue::assertNothingPushed();
+    }
+
+    /** The login keeps its password under the new prefix, so the restored files need only the names changed. */
+    public function test_a_container_backup_holding_another_database_is_restored(): void
     {
         $source = $this->dindUser();
+        $shop = $source->getMysqlPrefix().'shop';
+        MysqlUser::create(['user_id' => $source->id, 'user' => $shop]);
+        $this->mysql->grants = [$shop => [$shop => 'ALL PRIVILEGES']];
+        $this->mysql->nativeHashes = [$shop => '*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19'];
         $backup = $this->completedBackup($source, $this->localContainer());
         $this->addDatabaseItem($backup, AppDatabase::nameFor($source));
-        $this->addDatabaseItem($backup, $source->getMysqlPrefix().'shop');
+        $this->addDatabaseItem($backup, $shop);
+
+        $response = $this->postJson($this->uri($source, $backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test']);
+
+        $this->assertSame(202, $response->getStatusCode(), (string) $response->getContent());
+        $this->assertSame('dind', User::findByUsername('copyproj')?->getTemplate());
+        Queue::assertPushed(RestoreBackupInto::class);
+    }
+
+    /** A login whose password travels as no mysql_native_password hash cannot be carried, and the database it uses is named. */
+    public function test_a_database_whose_login_signs_in_another_way_is_refused_by_name(): void
+    {
+        $source = $this->dindUser();
+        $shop = $source->getMysqlPrefix().'shop';
+        MysqlUser::create(['user_id' => $source->id, 'user' => $shop.'user']);
+        $this->mysql->grants = [$shop.'user' => [$shop => 'SELECT, INSERT']];
+        $backup = $this->completedBackup($source, $this->localContainer());
+        $this->addDatabaseItem($backup, AppDatabase::nameFor($source));
+        $this->addDatabaseItem($backup, $shop);
 
         $response = $this->postJson($this->uri($source, $backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test']);
 
         $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
-        $response->assertJsonPath('problems.0.code', 'restore_into_other_databases');
-        $this->assertStringContainsString($source->getMysqlPrefix().'shop', (string) $response->json('problems.0.message'));
+        $response->assertJsonPath('problems.0.code', 'restore_into_database_unsupported');
+        $this->assertStringContainsString("Database '{$shop}'", (string) $response->json('problems.0.message'));
+        $this->assertStringContainsString("'{$shop}user'", (string) $response->json('problems.0.message'));
         $this->assertNull(User::findByUsername('copyproj'));
         Queue::assertNothingPushed();
+    }
+
+    public function test_system_info_lists_the_feature(): void
+    {
+        $this->assertContains('backup_restore_into_classic', ApiFeatures::ALL);
     }
 
     public function test_a_backup_holding_only_the_application_database_is_restored(): void
@@ -299,6 +388,57 @@ class BackupRestoreIntoHttpTest extends TestCase
         $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
         $response->assertJsonPath('problems.0.field', 'limits.cpu');
         $this->assertNull(User::findByUsername('copyproj'));
+        Queue::assertNothingPushed();
+    }
+
+    /** A PHP hosting project runs no Docker daemon of its own, so it may have less memory than a container project. */
+    public function test_a_php_hosting_project_gets_the_limits_and_settings_its_kind_takes(): void
+    {
+        $classic = $this->classicUser();
+        $container = $this->dindUser();
+        $limits = ['disk' => 2048, 'memory' => 128];
+        $settings = ['php_fpm_pool_settings' => "pm.max_children = 4\nphp_admin_value[memory_limit] = 96M"];
+
+        $response = $this->postJson($this->uri($classic, $this->completedBackup($classic, $this->localContainer())), [
+            'new_username' => 'copyproj',
+            'domain' => 'copyproj.test',
+            'limits' => $limits,
+            'settings' => $settings,
+        ]);
+        $refused = $this->postJson($this->uri($container, $this->completedBackup($container, $this->localContainer())), [
+            'new_username' => 'copytwo',
+            'domain' => 'copytwo.test',
+            'limits' => $limits,
+        ]);
+
+        $this->assertSame(202, $response->getStatusCode(), (string) $response->getContent());
+        $target = User::findByUsername('copyproj');
+        $this->assertNotNull($target);
+        $this->assertSame('default', $target->getTemplate());
+        $this->assertSame(2048, $target->getDetails()['disk_space_limit']);
+        $this->assertSame(128, $target->getDetails()['memory_limit']);
+        $this->assertSame('4', $target->getPhpFpmPoolSettings()['pm.max_children']);
+        $this->assertSame('96M', $target->getPhpFpmPoolSettings()['php_admin_value[memory_limit]']);
+        $this->assertSame(422, $refused->getStatusCode(), (string) $refused->getContent());
+        $refused->assertJsonPath('problems.0.field', 'limits.memory');
+        $this->assertNull(User::findByUsername('copytwo'));
+    }
+
+    public function test_a_php_hosting_backup_larger_than_the_disk_limit_is_refused_before_anything_is_created(): void
+    {
+        $source = $this->classicUser();
+        $backup = $this->completedBackup($source, $this->localContainer());
+        $this->setFilesSize($backup, 3 * 1024 * 1024);
+        $this->addDatabaseItem($backup, $source->getMysqlPrefix().'wp');
+
+        $response = $this->postJson($this->uri($source, $backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test', 'limits' => ['disk' => 3]]);
+
+        $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.field', 'limits.disk');
+        $response->assertJsonPath('problems.0.code', 'backup_exceeds_disk_limit');
+        $response->assertJsonPath('problems.0.size_bytes', 3 * 1024 * 1024 + 1);
+        $this->assertNull(User::findByUsername('copyproj'));
+        $this->assertSame([], $this->mysql->recorded());
         Queue::assertNothingPushed();
     }
 

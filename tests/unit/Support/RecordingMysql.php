@@ -30,6 +30,9 @@ class RecordingMysql extends Mysql
     /** @var list<string> databases the server has without a record, as a concurrent create leaves them */
     public array $existingDatabases = [];
 
+    /** @var array<string, string> user => the mysql_native_password hash it signs in with */
+    public array $nativeHashes = [];
+
     private PDO $unused;
 
     public function __construct()
@@ -44,10 +47,13 @@ class RecordingMysql extends Mysql
         $calls = $this->calls;
         $existing = $this->existingUsers;
 
-        return new class($this->unused, $calls, $existing) extends Users
+        return new class($this->unused, $calls, $existing, $this->nativeHashes) extends Users
         {
-            /** @param list<string> $existing */
-            public function __construct(PDO $pdo, private readonly ArrayObject $calls, private readonly array $existing)
+            /**
+             * @param  list<string>  $existing
+             * @param  array<string, string>  $nativeHashes
+             */
+            public function __construct(PDO $pdo, private readonly ArrayObject $calls, private readonly array $existing, private readonly array $nativeHashes)
             {
                 parent::__construct($pdo, '%');
             }
@@ -55,6 +61,16 @@ class RecordingMysql extends Mysql
             public function userExists(string $name): bool
             {
                 return in_array($name, $this->existing, true);
+            }
+
+            public function nativePasswordHash(string $name): ?string
+            {
+                return $this->nativeHashes[$name] ?? null;
+            }
+
+            public function createUserFromNativeHash(string $name, string $hash): void
+            {
+                $this->calls[] = ['createUserFromNativeHash', $name, $hash];
             }
 
             public function createUser(string $name, string $password): void
@@ -93,6 +109,11 @@ class RecordingMysql extends Mysql
             public function __construct(PDO $pdo, private readonly ArrayObject $calls, private readonly array $sizes, private readonly array $existing)
             {
                 parent::__construct($pdo);
+            }
+
+            public function databaseExists(string $name): bool
+            {
+                return in_array($name, $this->existing, true);
             }
 
             public function createDatabase(string $name): void

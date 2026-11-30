@@ -29,6 +29,12 @@ final class ApiFeatures
     /** POST /projects/{username}/backups/{id}/restore-into takes the new project's `limits` and `settings`. */
     public const BACKUP_RESTORE_INTO = 'backup_restore_into';
 
+    /**
+     * POST /projects/{username}/backups/{id}/restore-into takes a PHP hosting backup, WordPress included, and a
+     * container backup holding databases beside its application database.
+     */
+    public const BACKUP_RESTORE_INTO_CLASSIC = 'backup_restore_into_classic';
+
     /** @var list<string> */
     public const ALL = [
         self::PROJECT_SOURCE,
@@ -36,5 +42,6 @@ final class ApiFeatures
         self::WP_AUTO_UPDATE_ITEMS,
         self::WORDPRESS_MIGRATION_DIRECTORY_PLUGIN,
         self::BACKUP_RESTORE_INTO,
+        self::BACKUP_RESTORE_INTO_CLASSIC,
     ];
 }

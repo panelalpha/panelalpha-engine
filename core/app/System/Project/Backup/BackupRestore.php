@@ -68,12 +68,15 @@ final class BackupRestore
         }
     }
 
-    /** Classic restore: no stack to stop, the databases come back through MariaDB and the home is swapped or overwritten. */
+    /**
+     * Classic restore: no stack to stop, the databases come back through MariaDB and the home is swapped or overwritten.
+     * A copy stages under its own name, so a restore of the same backup in place never shares its directory.
+     */
     public function restoreClassic(array $only, array $exclude, bool $deleteExistingFiles): void
     {
         $record = $this->record;
         $this->rollbackStepFailed = false;
-        $stagingDir = $this->staging->path($record->username, $record->id);
+        $stagingDir = $this->staging->path($this->project->username(), $record->id);
 
         try {
             $storage = ($this->storage)();
@@ -195,8 +198,10 @@ final class BackupRestore
             }
 
             $name = (string) ($item->details['name'] ?? '');
-            $this->content->databases->ensureRow($name);
-            $databases->restore($name, $stagedPaths[$item->id]);
+            if ($this->copy === null) {
+                $this->content->databases->ensureRow($name);
+            }
+            $this->restoreDatabaseItem($databases, $name, $stagedPaths[$item->id]);
         }
     }
 

@@ -29,6 +29,31 @@ class DatabaseCopier
         return $toPrefix.$name;
     }
 
+    /**
+     * Of the databases and users a copy would create, those already taken, by any project or on the server itself: the
+     * copy records each name it creates for its project to drop, and one already there is not the copy's.
+     *
+     * @param  list<string>  $databases
+     * @param  list<string>  $users
+     * @return list<array{kind: string, name: string}>
+     */
+    public function namesTaken(array $databases, array $users): array
+    {
+        $taken = [];
+        foreach ($databases as $name) {
+            if (MysqlDatabase::query()->where('database', $name)->exists() || $this->mysql->databases()->databaseExists($name)) {
+                $taken[] = ['kind' => 'database', 'name' => $name];
+            }
+        }
+        foreach ($users as $name) {
+            if (MysqlUser::query()->where('user', $name)->exists() || $this->mysql->users()->userExists($name)) {
+                $taken[] = ['kind' => 'database user', 'name' => $name];
+            }
+        }
+
+        return $taken;
+    }
+
     public function copyDatabase(string $from, string $to, ImportAccount $account): void
     {
         Mysql::assertDatabaseName($to);
@@ -53,20 +78,34 @@ class DatabaseCopier
      */
     public function copyProjectDatabases(User $source, User $dest, callable $log): DatabaseCopyResult
     {
-        $fromPrefix = $source->getMysqlPrefix();
-        $toPrefix = $dest->getMysqlPrefix();
-
-        $databases = $this->createDatabases($source, $dest, $fromPrefix, $toPrefix);
-        $users = [];
-        $passwords = [];
-        $warnings = [];
-        $this->copyUsers($source, $dest, $fromPrefix, $toPrefix, $log, $databases, $users, $passwords, $warnings);
-        foreach ($databases as $from => $to) {
+        $result = $this->createProjectDatabases($source, $dest, $source->mysqlDatabases->pluck('database')->all(), $log);
+        foreach ($result->databases as $from => $to) {
             $log("Copying database {$from} to {$to}");
             $this->copyInto($from, $to, $this->mysql->importAccount($dest, $to));
         }
 
-        return new DatabaseCopyResult($databases, $users, $passwords, $warnings);
+        return $result;
+    }
+
+    /**
+     * What a copy loads its data into: each of $databases empty under $dest's prefix, and every user of $source with a
+     * fresh password and the grants it holds on them. A backup restored into a new project names its own databases.
+     *
+     * @param  list<string>  $databases  databases of $source
+     * @param  callable(string): void  $log
+     */
+    public function createProjectDatabases(User $source, User $dest, array $databases, callable $log): DatabaseCopyResult
+    {
+        $fromPrefix = $source->getMysqlPrefix();
+        $toPrefix = $dest->getMysqlPrefix();
+
+        $created = $this->createDatabases($databases, $dest, $fromPrefix, $toPrefix);
+        $users = [];
+        $passwords = [];
+        $warnings = [];
+        $this->copyUsers($source, $dest, $fromPrefix, $toPrefix, $log, $created, $users, $passwords, $warnings);
+
+        return new DatabaseCopyResult($created, $users, $passwords, $warnings);
     }
 
     /**
@@ -392,13 +431,13 @@ class DatabaseCopier
      * still leave a database the destination's teardown can drop. One the
      * server already holds is never the copy's, so it gets no row.
      *
+     * @param  list<string>  $names  source databases
      * @return array<string, string> source database => destination database
      */
-    private function createDatabases(User $source, User $dest, string $fromPrefix, string $toPrefix): array
+    private function createDatabases(array $names, User $dest, string $fromPrefix, string $toPrefix): array
     {
         $databases = [];
-        foreach ($source->mysqlDatabases as $row) {
-            $from = $row->database;
+        foreach ($names as $from) {
             $to = self::mapName($from, $fromPrefix, $toPrefix);
             $this->createTargetDatabase($dest, $to);
             $databases[$from] = $to;

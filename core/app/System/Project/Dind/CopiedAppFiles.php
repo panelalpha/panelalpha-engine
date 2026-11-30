@@ -58,6 +58,50 @@ final class CopiedAppFiles
     }
 
     /**
+     * A database beside the application's keeps its password in a copy, under a new name, so a file that names its
+     * database or user gets only the names changed. Longest first, so a name that starts another is not taken for it.
+     * A failure is thrown, not logged: the old names still sign in, to the source's database.
+     *
+     * @param  array<string, string>  $names  source database or user => this project's
+     * @return list<string> the files rewritten, relative to the checkout
+     */
+    public function renameDatabaseLogins(array $names): array
+    {
+        $names = self::renames($names);
+        if ($names === []) {
+            return [];
+        }
+
+        $projectDir = rtrim($this->project->userAppDirPath(), '/');
+        $arguments = self::sedArguments($names);
+        $rewritten = [];
+        foreach (array_keys($names) as $needle) {
+            $output = $this->project->shell()->execAsUserQuiet(self::command($projectDir, (string) $needle, $arguments), [], self::TIMEOUT_SECONDS);
+            array_push($rewritten, ...array_filter(array_map('trim', explode("\n", $output))));
+        }
+        $rewritten = array_values(array_unique($rewritten));
+        if ($rewritten !== []) {
+            $this->project->shell()->logger()?->info('Pointed the copied application files at this project\'s databases: '.implode(', ', $rewritten));
+        }
+
+        return $rewritten;
+    }
+
+    /**
+     * The names that change, longest first, so a name that starts another is not replaced inside it.
+     *
+     * @param  array<string, string>  $names
+     * @return array<string, string>
+     */
+    public static function renames(array $names): array
+    {
+        $names = array_filter($names, static fn (string $to, int|string $from): bool => (string) $from !== '' && (string) $from !== $to, ARRAY_FILTER_USE_BOTH);
+        uksort($names, static fn (int|string $a, int|string $b): int => strlen((string) $b) <=> strlen((string) $a) ?: strcmp((string) $a, (string) $b));
+
+        return $names;
+    }
+
+    /**
      * @param  list<string>  $sedArguments
      * @return list<string>
      */

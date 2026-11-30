@@ -66,6 +66,29 @@ class CopiedAppFilesRewriteTest extends TestCase
         }
     }
 
+    /**
+     * A restored database beside the application's keeps its login's password under the new prefix: a file that names
+     * the database or the user gets the new names, the longer first, and keeps the password.
+     */
+    public function test_a_file_naming_another_database_gets_the_new_names_and_keeps_its_password(): void
+    {
+        file_put_contents($this->dir.'/.env', "SHOP_DB=alice_shop\nSHOP_USER=alice_shopuser\nSHOP_PASSWORD=Same1\n");
+        file_put_contents($this->dir.'/notes.txt', "nothing of the shop here\n");
+        $names = CopiedAppFiles::renames(['alice_shop' => 'bob_shop', 'alice_shopuser' => 'bob_shopuser', 'alice_x' => 'alice_x']);
+
+        $this->assertSame(['alice_shopuser' => 'bob_shopuser', 'alice_shop' => 'bob_shop'], $names);
+        $changed = [];
+        foreach (array_keys($names) as $needle) {
+            $process = new Process(CopiedAppFiles::command($this->dir, $needle, CopiedAppFiles::sedArguments($names)));
+            $process->mustRun();
+            array_push($changed, ...array_filter(explode("\n", trim($process->getOutput()))));
+        }
+
+        $this->assertSame(['.env'], array_values(array_unique($changed)));
+        $this->assertSame("SHOP_DB=bob_shop\nSHOP_USER=bob_shopuser\nSHOP_PASSWORD=Same1\n", file_get_contents($this->dir.'/.env'));
+        $this->assertSame("nothing of the shop here\n", file_get_contents($this->dir.'/notes.txt'));
+    }
+
     public function test_a_missing_checkout_rewrites_nothing(): void
     {
         $process = new Process(CopiedAppFiles::command($this->dir.'/absent', 'Src3tPass', ['-e', 's/a/b/g']));

@@ -884,6 +884,31 @@ class Project
         }
     }
 
+    /**
+     * A copy's databases beside the application's, and their users, renamed for this project with their passwords kept:
+     * each name changes in the copied files ({@see CopiedAppFiles::renameDatabaseLogins()}) and in the stored env vars a
+     * rebuild writes them from.
+     *
+     * @param  array<string, string>  $names  source database or user => this project's
+     */
+    public function renameCopiedDatabaseLogins(array $names): void
+    {
+        if (! $this->runtime instanceof Dind || $names === []) {
+            return;
+        }
+        (new CopiedAppFiles($this->runtime))->renameDatabaseLogins($names);
+
+        $vars = $this->model->getDetails()['env_vars'] ?? null;
+        if (! is_array($vars)) {
+            return;
+        }
+        $renamed = array_map(static fn (mixed $value): mixed => is_string($value) ? strtr($value, $names) : $value, $vars);
+        if ($renamed !== $vars) {
+            $this->model->setDetails(['env_vars' => $renamed]);
+            $this->model->save();
+        }
+    }
+
     /** The login a recipe generated for $source, which the copied data was set up with, delivered to this account. */
     public function adoptCopiedAppCredentials(ModelsUser $source): void
     {

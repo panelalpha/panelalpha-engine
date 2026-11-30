@@ -30,7 +30,8 @@ class BackupRestoreIntoRequestTest extends TestCase
         $this->assertFalse($this->validatorFails(['new_username' => 'shop2', 'domain' => 'shop.example.com']));
     }
 
-    public function test_the_create_it_builds_carries_the_new_name_and_the_dind_template(): void
+    /** The new project is of the source's kind, which the restore reads from the source, not from the request. */
+    public function test_the_create_it_builds_carries_the_new_name_and_leaves_the_kind_to_the_source(): void
     {
         $request = $this->request([
             'new_username' => 'shop2',
@@ -43,7 +44,7 @@ class BackupRestoreIntoRequestTest extends TestCase
         $this->assertSame('new_username', $input->nameField);
         $this->assertSame('shop2', $input->params['username']);
         $this->assertSame('shop2.example.com', $input->params['domain']);
-        $this->assertSame('dind', $input->params['template']);
+        $this->assertArrayNotHasKey('template', $input->params);
         $this->assertArrayNotHasKey('new_username', $input->params);
     }
 

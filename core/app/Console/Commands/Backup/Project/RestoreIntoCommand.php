@@ -93,7 +93,7 @@ class RestoreIntoCommand extends Command
     private function restoreInto(User $user, BackupRecord $record, string $newUsername): int
     {
         try {
-            $target = app(ProjectRestore::class)->restoreNow($user, $record, $this->newProjectInput($newUsername));
+            $target = app(ProjectRestore::class)->restoreNow($user, $record, $this->newProjectInput($user, $newUsername));
         } catch (ValidationException $e) {
             $this->error(self::reason($e));
 
@@ -110,14 +110,17 @@ class RestoreIntoCommand extends Command
     }
 
     /**
+     * The new project is of the source's kind, so its limits are checked as that kind's.
+     *
      * @throws ValidationException
      */
-    private function newProjectInput(string $newUsername): NewProjectInput
+    private function newProjectInput(User $source, string $newUsername): NewProjectInput
     {
-        $params = [
-            'username' => strtolower(trim($newUsername)),
-            'template' => 'dind',
-        ];
+        $params = ['username' => strtolower(trim($newUsername))];
+        $template = ProjectRestore::templateFor($source);
+        if ($template !== null) {
+            $params['template'] = $template;
+        }
         $domain = $this->option('domain');
         if (is_string($domain) && trim($domain) !== '') {
             $params['domain'] = strtolower(trim($domain));

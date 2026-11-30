@@ -221,18 +221,29 @@ class BackupController extends Controller
     #[OA\Post(
         path: '/projects/{username}/backups/{id}/restore-into',
         summary: 'Restore a project backup into a new project',
-        description: 'Creates a new project and restores this backup into it, leaving the project that owns '
-            .'the backup and its backups untouched. The application database is restored under the new project\'s '
-            .'prefix. Answers 202 with the new project and a `task_id`; poll `GET /projects/{new_username}` '
-            .'until `details.async_status.restore` is `completed` or `failed`. Files that hold the source\'s '
-            .'database password get the new project\'s login and domain. Only a container project\'s backup '
-            .'holding no database beside its application database can be restored this way. `limits` and `settings` '
-            .'give the new project its resource limits and hosting settings as POST /projects takes them (or the flat '
-            .'create\'s `disk_space_limit`, `memory_limit`, ... instead of the objects); they are in force before the '
-            .'project is provisioned, so the restore already runs inside them. A refused value names the field as sent. '
-            .'A backup larger than a positive disk limit is refused with 422 `backup_exceeds_disk_limit` before '
-            .'anything is created. GET /system/info lists `backup_restore_into` in `features` where this call takes '
-            .'them; an engine without it may have the call and ignore them. CLI equivalent: '
+        description: 'Creates a new project of the source\'s kind and restores this backup into it, leaving the '
+            .'project that owns the backup and its backups untouched. Each database in the backup is restored into a '
+            .'new database of the new project, its name under the new project\'s prefix; a name that already exists '
+            .'is refused with 409 `database_exists`. A PHP hosting backup: the main domain\'s directory and document '
+            .'root move to the new domain, every MySQL user of the source is made again under the new prefix with a '
+            .'password of its own, and a WordPress gets the new database and login in `wp-config.php`, its URLs '
+            .'(`siteurl`, `home`, `WP_HOME`/`WP_SITEURL`) on the new domain, and loses a cache drop-in that names the '
+            .'source\'s files. A container backup: files that hold the source\'s application database password get '
+            .'the new project\'s login and domain, and a database beside the application\'s keeps the password of each '
+            .'login that uses it, under the new prefix, with its names changed in the restored files and env vars; '
+            .'one whose login does not sign in with mysql_native_password is refused with 422 '
+            .'`restore_into_database_unsupported`, naming it. `limits` and `settings` give the new project its '
+            .'resource limits and hosting settings as POST /projects takes them (or the flat create\'s '
+            .'`disk_space_limit`, `memory_limit`, `php_fpm_pool_settings`, ... instead of the objects), checked as '
+            .'the new project\'s kind takes them; they are in force before the project is provisioned, so the restore '
+            .'already runs inside them. A refused value names the field as sent. A backup larger than a positive disk '
+            .'limit is refused with 422 `backup_exceeds_disk_limit` before anything is created. Answers 202 with the '
+            .'new project and a `task_id`; poll `GET /projects/{new_username}` until `details.async_status.restore` '
+            .'is `completed` or `failed`. A failed restore leaves the new project there, `failed` with the reason in '
+            .'its error, to inspect or delete. GET /system/info lists `backup_restore_into` in `features` where this '
+            .'call takes limits and settings (an engine without it may have the call and ignore them), and '
+            .'`backup_restore_into_classic` where it restores PHP hosting backups and container backups with more '
+            .'databases this way. CLI equivalent: '
             .'`php artisan project:backup:restore-into`.',
         security: [['bearerAuth' => []]],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
@@ -263,8 +274,8 @@ class BackupController extends Controller
         responses: [
             new OA\Response(response: 202, description: 'Restore accepted; the new project is in the body', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'Backup is not completed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'Validation error, or `backup_exceeds_disk_limit`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'Backup is not completed, or a database or database user the new project would get already exists', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, `backup_exceeds_disk_limit` or `restore_into_database_unsupported`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function restoreInto(string $username, string $id, BackupRestoreIntoRequest $request, ProjectRestore $restore): JsonResponse

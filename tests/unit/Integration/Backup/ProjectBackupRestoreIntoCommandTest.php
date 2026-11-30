@@ -41,7 +41,7 @@ class ProjectBackupRestoreIntoCommandTest extends TestCase
         $this->assertSame($backup->id, $restore->calls[0]['backup']);
         $this->assertSame('bob', $restore->calls[0]['params']['username']);
         $this->assertSame('bob.example.test', $restore->calls[0]['params']['domain']);
-        $this->assertSame('dind', $restore->calls[0]['params']['template']);
+        $this->assertSame('dind', $restore->calls[0]['params']['template'], 'the new project is of the source\'s kind');
     }
 
     public function test_the_new_project_takes_the_limits_given(): void
@@ -86,6 +86,34 @@ class ProjectBackupRestoreIntoCommandTest extends TestCase
         $this->assertSame([], $restore->calls);
     }
 
+    /** A PHP hosting project runs no Docker daemon of its own, so it may have less memory than a container project. */
+    public function test_the_memory_floor_is_the_one_of_the_sources_kind(): void
+    {
+        $classic = $this->makeUser('alice', ['template' => 'default', 'mysql_prefix' => 'alice_']);
+        $container = $this->user('carol');
+        $restore = $this->fakeRestore();
+        app()->instance(ProjectRestore::class, $restore);
+
+        $this->artisan('project:backup:restore-into', [
+            'project' => 'alice',
+            'backup' => $this->backup($classic)->id,
+            '--as' => 'bob',
+            '--memory-limit' => '128',
+            '--force' => true,
+        ])->assertExitCode(0);
+        $this->artisan('project:backup:restore-into', [
+            'project' => 'carol',
+            'backup' => $this->backup($container)->id,
+            '--as' => 'dave',
+            '--memory-limit' => '128',
+            '--force' => true,
+        ])->assertExitCode(1);
+
+        $this->assertCount(1, $restore->calls);
+        $this->assertSame('default', $restore->calls[0]['params']['template']);
+        $this->assertSame('128', $restore->calls[0]['params']['memory_limit']);
+    }
+
     public function test_it_refuses_an_unknown_project(): void
     {
         $this->artisan('project:backup:restore-into', ['project' => 'nobody', 'backup' => 1, '--as' => 'bob'])
@@ -114,7 +142,8 @@ class ProjectBackupRestoreIntoCommandTest extends TestCase
             ->assertExitCode(1);
     }
 
-    public function test_it_refuses_a_php_hosting_backup(): void
+    /** A PHP hosting backup is restored too; this one holds no items yet, which is what refuses it. */
+    public function test_a_php_hosting_backup_is_not_refused_for_its_kind(): void
     {
         $source = $this->makeUser('alice', ['template' => 'default', 'mysql_prefix' => 'alice_']);
         $backup = $this->backup($source);
@@ -124,8 +153,9 @@ class ProjectBackupRestoreIntoCommandTest extends TestCase
             'backup' => $backup->id,
             '--as' => 'bob',
             '--force' => true,
-        ])->expectsOutput('Only backups of container projects can be restored into a new project.')
+        ])->expectsOutput('Backup is not complete')
             ->assertExitCode(1);
+        $this->assertNull(User::findByUsername('bob'));
     }
 
     public function test_it_refuses_an_incomplete_backup_before_creating_the_project(): void

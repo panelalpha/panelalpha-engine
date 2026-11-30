@@ -40,6 +40,32 @@ class Users
         return is_object($row) && ($row->plugin ?? null) === 'mysql_native_password';
     }
 
+    /**
+     * The mysql_native_password hash $name signs in with, or null when it signs in some other way or does not exist: the
+     * one credential another user can be given without knowing the password behind it.
+     */
+    public function nativePasswordHash(string $name): ?string
+    {
+        $conn = new Connection($this->pdo);
+        $query = "SELECT JSON_VALUE(Priv, '$.plugin') AS plugin, JSON_VALUE(Priv, '$.authentication_string') AS hash "
+            .'FROM mysql.global_priv WHERE User = ? AND Host = ?';
+        $row = $conn->selectOne($query, [$name, $this->host]);
+        if (! is_object($row) || ($row->plugin ?? null) !== 'mysql_native_password') {
+            return null;
+        }
+        $hash = $row->hash ?? null;
+
+        return is_string($hash) && $hash !== '' ? $hash : null;
+    }
+
+    /** A user that signs in with the password $hash is the mysql_native_password hash of. */
+    public function createUserFromNativeHash(string $name, string $hash): void
+    {
+        $conn = new Connection($this->pdo);
+        $query = "CREATE USER ?@'{$this->host}' IDENTIFIED VIA mysql_native_password USING ?";
+        StatementRefusal::guard(fn () => $conn->statement($query, [$name, $hash]), "Creating MySQL user '{$name}'", $hash);
+    }
+
     public function createUser(string $name, string $password): void
     {
         $conn = new Connection($this->pdo);

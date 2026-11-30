@@ -8,23 +8,25 @@ use App\Models\Backup as BackupRecord;
 use App\Models\Task;
 use App\Models\User;
 use App\System;
-use App\System\Project\Dind\AppDatabase;
+use App\System\Project\Backup\RestoredDatabases;
 use App\System\Projects;
+use App\System\Services\Mysql\DatabaseCopyResult;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Throwable;
 
 /**
  * A backup restored into a project of its own: the new account is provisioned,
- * the backup's items are restored into it, and the restored application is
- * started on the new project's domain. The project that owns the backup, and
- * the backup itself, are left as they were.
+ * the backup's items are restored into it, and the restored site is started on
+ * the new project's domain. The project that owns the backup, and the backup
+ * itself, are left as they were.
  *
- * Container projects only, holding no database beside the application's. A PHP
- * hosting backup carries an application configuration that names the source
- * project's databases, and another database's login is the source's in every
- * file that names it, so either copy would answer from the source's data. The
- * application database's login is rewritten wherever the copied files hold it.
+ * The new project is of the source's kind. Each of the backup's databases is
+ * restored into a database of the new project's, under its prefix
+ * ({@see RestoredDatabases}), and what the restored files name of the source's
+ * is pointed at the new project: a PHP hosting copy's document root and its
+ * WordPress as a project copy does, a container copy's run file, environment
+ * and files holding its database logins.
  */
 class ProjectRestore
 {
@@ -42,34 +44,17 @@ class ProjectRestore
     /**
      * @throws ProblemException
      */
-    private static function assertRestorable(User $source, BackupRecord $record): void
+    private static function assertRestorable(BackupRecord $record): void
     {
-        if (! $source->project()->runsInDind()) {
-            throw ProblemException::one(
-                'backup',
-                'restore_into_unsupported',
-                'Only backups of container projects can be restored into a new project.'
-            );
-        }
-
         $record->loadMissing('items');
         if ($record->backupStatus() !== 'completed' || $record->items->isEmpty()) {
             throw ProblemException::conflict('backup', 'backup_not_completed', 'Backup is not complete');
         }
-
-        if (self::otherDatabases($source, $record) !== []) {
-            throw ProblemException::one(
-                'backup',
-                'restore_into_other_databases',
-                'This backup holds databases beside the project\'s application database ('
-                    .implode(', ', self::otherDatabases($source, $record)).'). A new project would still sign in to '
-                    .'the source\'s copies of them, so it can only be restored into the project it was taken from.'
-            );
-        }
     }
 
     /**
-     * A backup larger than the disk the new project is given would fill its quota part way through the restore.
+     * A backup larger than the disk the new project is given would fill its quota part way through the restore, a PHP
+     * hosting backup's home and databases as much as a container's files, volumes and databases.
      *
      * @throws ProblemException
      */
@@ -93,21 +78,6 @@ class ProjectRestore
                 .(int) $limitMb.' MB. Give the new project a larger disk limit, or -1 for none.',
             ['size_bytes' => $sizeBytes, 'limit_bytes' => $limitBytes],
         );
-    }
-
-    /** @return list<string> the backup's databases other than the source's application database */
-    private static function otherDatabases(User $source, BackupRecord $record): array
-    {
-        $own = AppDatabase::nameFor($source);
-        $names = [];
-        foreach ($record->items as $item) {
-            $name = $item->details['name'] ?? null;
-            if (($item->details['type'] ?? null) === 'database' && is_string($name) && $name !== $own) {
-                $names[] = $name;
-            }
-        }
-
-        return $names;
     }
 
     /** The backup restore records its own failure on the new project rather than throwing it. */
@@ -165,10 +135,16 @@ class ProjectRestore
     {
         try {
             $this->system->project($target)->provision();
-            $this->provisionApplicationDatabase($source, $target);
+            $restored = $this->restoredDatabases();
+            $restored->refuseTakenNames($source, $record, $target);
+            $databases = $restored->create($source, $target, $record);
             $this->system->project($source)->backup($record)->restoreInto($this->system->project($target));
             self::assertRestored($target);
-            $this->start($source, $target);
+            if (Projects::isDind($target)) {
+                $this->start($source, $target, $databases);
+            } else {
+                $this->system->projects()->serveRestoredSite($source, $target, $databases);
+            }
             $this->publish($target);
             $this->markRestored($target);
         } catch (Throwable $e) {
@@ -179,16 +155,42 @@ class ProjectRestore
     }
 
     /**
+     * The template of a project restored from $source's backup: of the source's kind, a container project whenever the
+     * source runs in containers, whatever its template says. What its limits are checked against, too.
+     */
+    public static function templateFor(User $source): ?string
+    {
+        $template = Projects::isDind($source) ? 'dind' : $source->getTemplate();
+
+        return $template === null || $template === '' ? null : $template;
+    }
+
+    /** The create the new project goes through, of the source's kind ({@see templateFor()}). */
+    private static function targetInput(User $source, NewProjectInput $input): NewProjectInput
+    {
+        $params = $input->params;
+        unset($params['template']);
+        $template = self::templateFor($source);
+        if ($template !== null) {
+            $params['template'] = $template;
+        }
+
+        return new NewProjectInput($params, $input->nameField, $input->gitToken, $input->envVars, $input->stages, $input->recipe, $input->deployKey);
+    }
+
+    /**
      * @throws ValidationException
      * @throws ProblemException
      */
     private function createTarget(User $source, BackupRecord $record, NewProjectInput $input): User
     {
-        self::assertRestorable($source, $record);
+        self::assertRestorable($record);
         self::assertFitsDiskLimit($record, $input);
-        Projects::assertDatabaseNamesFit($source, $input->params['username'].'_');
+        $prefix = $input->params['username'].'_';
+        Projects::assertDatabaseNamesFit($source, $prefix);
+        $this->restoredDatabases()->assertCanCarry($source, $record, $prefix);
 
-        $target = $this->creator->provisionForDeploy($input);
+        $target = $this->creator->provisionForDeploy(self::targetInput($source, $input));
         $target->applyDeploySnapshotFrom($source);
         $target->status = 'pending';
         $target->mergeAsyncStatus(['restore' => 'pending']);
@@ -197,22 +199,17 @@ class ProjectRestore
         return $this->target = $target;
     }
 
-    /** The copy's own application database, ready before the backup's dump is loaded into it. */
-    private function provisionApplicationDatabase(User $source, User $target): void
+    private function restoredDatabases(): RestoredDatabases
     {
-        if (! AppDatabase::isOwnedBy($source)) {
-            return;
-        }
-
-        AppDatabase::provision($target, $this->system->mysql());
+        return new RestoredDatabases($this->system->mysql());
     }
 
     /**
      * Nothing deployed this account, so the restored files are what starts it; they arrive owned by
      * the source account and are handed to this one first, as a clone does, with the source's environment,
-     * its generated login and its database login made this project's.
+     * its generated login and its database logins made this project's.
      */
-    private function start(User $source, User $target): void
+    private function start(User $source, User $target, DatabaseCopyResult $databases): void
     {
         $project = $this->system->project($target);
         $project->fixPermissions();
@@ -220,6 +217,7 @@ class ProjectRestore
         $project->adoptCopiedEnvVars($source);
         $project->adoptCopiedAppCredentials($source);
         $project->repointCopiedAppFiles($source);
+        $project->renameCopiedDatabaseLogins([...$databases->databases, ...$databases->users]);
 
         if (! $project->hasUserApp()) {
             return;

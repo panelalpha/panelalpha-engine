@@ -201,6 +201,33 @@ class BackupRestoreIntoTest extends TestCase
         $this->assertNull($backup->fresh()->error);
     }
 
+    /**
+     * A PHP hosting copy: each dump loads under the new project's prefix, never into the source's database, and the
+     * backup's home is swapped into the new project's home, staged under the new project's own name.
+     */
+    public function test_a_php_hosting_copy_restores_the_databases_under_the_new_prefix_and_the_home_into_the_new_home(): void
+    {
+        $source = $this->makeUser('alice', 'default');
+        $target = $this->makeUser('bob', 'default');
+        $storage = new FakeStorage();
+        $backup = $this->completedBackup($source, $storage, ['alice_wp', 'alice_shop']);
+        $system = $this->recordingSystem();
+
+        $copy = $this->copy($source, $target, $backup, $storage, $system);
+        $copy->restoreInto($this->project($target, $system));
+
+        $this->assertContains('restoreDatabase:bob_wp', $copy->calls);
+        $this->assertContains('restoreDatabase:bob_shop', $copy->calls);
+        $this->assertNotContains('restoreDatabase:alice_wp', $copy->calls);
+        $this->assertNotContains('restoreDatabase:alice_shop', $copy->calls);
+        $this->assertSame(['from' => 'alice_wp', 'account' => ''], $copy->copiedDatabases['bob_wp']);
+        $this->assertContains("swapHome:.restore-{$backup->id}:.pre-restore-{$backup->id}", $copy->calls);
+        $this->assertContains("discardHomeAside:.pre-restore-{$backup->id}", $copy->calls);
+        $this->assertStringContainsString("/bob/{$backup->id}/", $copy->restoredDumps['bob_wp'], 'a copy stages under its own name');
+        $this->assertSame('running', $target->fresh()->asyncStatus()['restore'], 'a copy is completed only once it is served');
+        $this->assertNull($backup->fresh()->restore_details);
+    }
+
     private function copy(
         User $source,
         User $target,
@@ -217,10 +244,11 @@ class BackupRestoreIntoTest extends TestCase
         );
     }
 
-    private function completedBackup(User $source, FakeStorage $storage): BackupRecord
+    /** @param list<string> $databases */
+    private function completedBackup(User $source, FakeStorage $storage, array $databases = ['alice_app']): BackupRecord
     {
         $record = BackupRecord::prepare($source, $this->makeContainer(), 'artisan');
-        (new BackupDouble($this->project($source, $this->recordingSystem()), $record, $storage))->run();
+        (new BackupDouble($this->project($source, $this->recordingSystem()), $record, $storage, databases: $databases))->run();
 
         return $record->fresh(['items']);
     }
@@ -235,7 +263,8 @@ class BackupRestoreIntoTest extends TestCase
         return new CopyRecordingSystem($this->tmpRoot);
     }
 
-    private function makeUser(string $username): User
+    /** A PHP hosting account is made without a Linux user, so handing its home over runs nothing here. */
+    private function makeUser(string $username, string $template = 'dind'): User
     {
         $user = new User();
         $user->username = $username;
@@ -243,12 +272,8 @@ class BackupRestoreIntoTest extends TestCase
         $user->email = $username.'@example.test';
         $user->name = $username;
         $user->status = 'active';
-        $user->details = [
-            'template' => 'dind',
-            'mysql_prefix' => $username.'_',
-            'UID' => 1000,
-            'GID' => 1000,
-        ];
+        $user->details = ['template' => $template, 'mysql_prefix' => $username.'_']
+            + ($template === 'dind' ? ['UID' => 1000, 'GID' => 1000] : []);
         $user->save();
 
         return $user;

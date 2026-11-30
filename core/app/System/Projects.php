@@ -14,8 +14,6 @@ use App\Lib\Deploy\DetectAppPort;
 use App\Lib\Project\ClassicAppType;
 use App\Lib\Project\ProjectRebuild;
 use App\Models\Domain as DomainModel;
-use App\Models\MysqlDatabase;
-use App\Models\MysqlUser;
 use App\Models\Task;
 use App\Models\User as ModelsUser;
 use App\System as EngineSystem;
@@ -52,6 +50,9 @@ class Projects
     private const int PROCESS_TIMEOUT_SECONDS = 86400;
 
     private const array PUSH_SWAP_SKIP_ENTRIES = ['docker', '.incoming', '.pre-push', CopyVolumes::STAGING];
+
+    /** The WordPress drop-ins a cache plugin writes into wp-content, which can name the paths of the site it was set up on. */
+    private const array CACHE_DROP_INS = ['object-cache.php', 'advanced-cache.php'];
 
     public function __construct(
         protected EngineSystem $system,
@@ -206,23 +207,12 @@ class Projects
      */
     public function copiedDatabaseNamesTaken(ModelsUser $source, ModelsUser $target): array
     {
-        $mysql = $this->system->mysql();
         $copied = static fn (string $name): string => DatabaseCopier::mapName($name, $source->getMysqlPrefix(), $target->getMysqlPrefix());
-        $taken = [];
-        foreach ($source->mysqlDatabases as $row) {
-            $name = $copied($row->database);
-            if (MysqlDatabase::query()->where('database', $name)->exists() || $mysql->databases()->databaseExists($name)) {
-                $taken[] = ['kind' => 'database', 'name' => $name];
-            }
-        }
-        foreach ($source->mysqlUsers as $row) {
-            $name = $copied($row->user);
-            if (MysqlUser::query()->where('user', $name)->exists() || $mysql->users()->userExists($name)) {
-                $taken[] = ['kind' => 'database user', 'name' => $name];
-            }
-        }
 
-        return $taken;
+        return $this->databaseCopier()->namesTaken(
+            array_map($copied, $source->mysqlDatabases->pluck('database')->all()),
+            array_map($copied, $source->mysqlUsers->pluck('user')->all()),
+        );
     }
 
     /** The target's domain serves what was copied: the copied app, or the source's document root under its own domain. */
@@ -1567,6 +1557,68 @@ class Projects
         }
         $this->siteCopy()->pointCopyAtItself($copy, $databases, $install);
         $this->classicAppType()->recordInstall($copy, $install->dir);
+    }
+
+    /**
+     * A PHP hosting backup of $source restored into $copy, a project of its own: the main domain's directory and document
+     * root move under the copy's domain, as a clone's do, and a WordPress among the restored files is pointed at the
+     * databases restored for it and answers as the copy's domain. WordPress is looked for in the copy's own files, where
+     * the source recorded it or below the document root, so one the source moved or removed since the backup is not
+     * missed and left signing in to the source's database.
+     *
+     * @throws UnclearInstall when the copy holds several WordPress installs
+     */
+    public function serveRestoredSite(ModelsUser $source, ModelsUser $copy, DatabaseCopyResult $databases): void
+    {
+        $domain = $copy->getMainDomain() ?? throw new \RuntimeException("Project '{$copy->username}' has no main domain.");
+        $copyProject = $this->system->project($copy);
+        $this->rebaseDocumentRoot($copyProject, $source, $copy, $domain);
+
+        $home = rtrim($copyProject->homeDirPath(), '/');
+        $install = $this->wordPressInstalls()->find(
+            $home,
+            $home.$domain->getDocumentRoot(),
+            $this->restoredInstallPath($source, $copy, $home),
+        );
+        if ($install === null) {
+            return;
+        }
+        $this->removeSourceCacheDropIns($source, $copy, $install);
+        $this->siteCopy()->pointCopyAtItself($copy, $databases, $install);
+        $this->classicAppType()->recordInstall($copy, $install->dir);
+    }
+
+    /** Where the source recorded its WordPress, under the copy's home and domain; null when it recorded none there. */
+    private function restoredInstallPath(ModelsUser $source, ModelsUser $copy, string $copyHome): ?string
+    {
+        $recorded = ClassicAppType::installPathOf($source);
+        $sourceHome = rtrim($this->system->project($source)->homeDirPath(), '/');
+        if ($recorded === null || ! str_starts_with($recorded, $sourceHome.'/')) {
+            return null;
+        }
+
+        return $copyHome.self::rebasedDocumentRoot(substr($recorded, strlen($sourceHome)), (string) $source->domain, (string) $copy->domain);
+    }
+
+    /**
+     * A cache drop-in that names the source's home reaches files the copy's container cannot see, and WP-CLI loads
+     * object-cache.php even with plugins skipped, so it goes before WordPress is booted. WordPress runs without either,
+     * and the cache plugin writes its own again. One that names no other home reaches only the copy's own cache, as
+     * every project runs its own Redis, and stays.
+     */
+    private function removeSourceCacheDropIns(ModelsUser $source, ModelsUser $copy, Install $install): void
+    {
+        $sourceHome = rtrim($this->system->project($source)->homeDirPath(), '/').'/';
+        $filesystem = $this->system->filesystem();
+        foreach (self::CACHE_DROP_INS as $dropIn) {
+            $path = $install->dir.'/wp-content/'.$dropIn;
+            if (! $filesystem->fileExists($path) || $filesystem->isSymlink($path)) {
+                continue;
+            }
+            if (str_contains($filesystem->fileGetContents($path), $sourceHome)) {
+                $this->system->project($copy)->fileManager()->remove($path);
+            }
+        }
     }
 
     private function startCopiedApp(CopyAttempt $copy): void
