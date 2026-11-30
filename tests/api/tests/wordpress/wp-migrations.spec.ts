@@ -19,6 +19,7 @@ interface Problem {
 }
 
 const TOKEN = 'a'.repeat(64);
+const LOGIN = { username: 'admin', password: 'not-the-password' };
 const SOURCE_URL = process.env.WP_MIGRATION_SOURCE_URL;
 const SOURCE_USER = process.env.WP_MIGRATION_SOURCE_USER;
 const SOURCE_PASSWORD = process.env.WP_MIGRATION_SOURCE_PASSWORD;
@@ -34,38 +35,26 @@ async function problemsOf(response: APIResponse): Promise<Problem[]> {
 
 /** The import needs WP_MIGRATION_SOURCE_* and a public engine address; the refusals do not. */
 test.describe('WordPress migrations', () => {
-  test('the migrator plugin package is signed, downloads as a zip, and only with its signature', async ({
+  test('the engine says it installs PanelAlpha Migrator itself and has no manual method', async ({
     authedRequest,
-    anonymousRequest,
   }) => {
-    const minted = await authedRequest.post('wordpress/migrations/plugin-package');
-    await expectStatus(minted, 200, 'POST plugin-package');
-    const pkg = (await minted.json()) as {
-      token: string;
-      download_url: string;
-      expires_at: string;
-    };
-    expect(pkg.token).toMatch(/^[0-9a-f]{64}$/);
-    expect(Date.parse(pkg.expires_at)).toBeGreaterThan(Date.now());
-    expect(new URL(pkg.download_url).searchParams.get('signature')).toMatch(/^[0-9a-f]{64}$/);
-
-    await test.step('the signed link downloads the plugin without an API token', async () => {
-      const download = await anonymousRequest.get(pkg.download_url);
-      await expectStatus(download, 200, 'GET the signed download link');
-      expect(download.headers()['content-type']).toContain('application/zip');
-      expect(download.headers()['content-disposition']).toContain('wordpress-migrator.zip');
-      const zip = await download.body();
-      expect(zip.subarray(0, 4).toString('latin1'), 'a zip archive').toBe('PK\u0003\u0004');
-      expect(zip.toString('latin1'), 'the archive holds a PHP plugin').toMatch(/\.php/);
-    });
-
-    await test.step('a changed or missing signature is refused', async () => {
-      const tampered = new URL(pkg.download_url);
-      tampered.searchParams.set('signature', '0'.repeat(64));
-      await expectStatus(await anonymousRequest.get(tampered.href), 403, 'a forged signature');
-      tampered.searchParams.delete('signature');
-      await expectStatus(await anonymousRequest.get(tampered.href), 403, 'no signature');
-    });
+    const info = await authedRequest.get('system/info');
+    await expectStatus(info, 200, 'GET system/info');
+    const body = (await info.json()) as { data: { features?: string[] } };
+    expect(body.data.features, 'features').toContain('wordpress_migration_directory_plugin');
+    const gone = await authedRequest.post('wordpress/migrations/plugin-package');
+    expectOneOf(gone.status(), [404, 405]);
+    for (const path of ['wordpress/migrations/test', 'wordpress/migrations']) {
+      const manual = await authedRequest.post(path, {
+        data: { url: 'https://example.com/', method: 'manual_plugin', source_token: TOKEN },
+      });
+      await expectStatus(manual, 422, `${path} with manual_plugin`);
+      const fields = (await problemsOf(manual)).map((problem) => problem.field);
+      expect(fields, `${path}: manual_plugin`).toEqual(
+        expect.arrayContaining(['method', 'username', 'password'])
+      );
+      expect(fields, `${path}: source_token is no field any more`).not.toContain('source_token');
+    }
   });
 
   test('a source on this engine, a private address or an unknown host is refused', async ({
@@ -82,16 +71,14 @@ test.describe('WordPress migrations', () => {
         ).toContain(field);
       }
     };
-    const manual = { method: 'manual_plugin', source_token: TOKEN };
-
     await refused(
-      { ...manual, url: `https://${setupUser.domain}/` },
+      { ...LOGIN, url: `https://${setupUser.domain}/` },
       'url',
       'a site on this engine'
     );
-    await refused({ ...manual, url: 'https://pa-no-such-host.invalid/' }, 'url', 'an unknown host');
+    await refused({ ...LOGIN, url: 'https://pa-no-such-host.invalid/' }, 'url', 'an unknown host');
     await refused(
-      { ...manual, url: 'https://example.com/', source_ip: testNetwork.private(3) },
+      { ...LOGIN, url: 'https://example.com/', source_ip: testNetwork.private(3) },
       'source_ip',
       'a private pin'
     );
@@ -101,12 +88,7 @@ test.describe('WordPress migrations', () => {
       'no admin login'
     );
     await refused(
-      { ...manual, url: 'https://example.com/', source_token: 'short' },
-      'source_token',
-      'a bad token'
-    );
-    await refused(
-      { ...manual, url: 'https://example.com/', method: 'ftp' },
+      { ...LOGIN, url: 'https://example.com/', method: 'ftp' },
       'method',
       'an unknown method'
     );
@@ -117,7 +99,7 @@ test.describe('WordPress migrations', () => {
   }) => {
     test.setTimeout(240_000);
     const started = await authedRequest.post('wordpress/migrations', {
-      data: { url: 'https://example.com/', method: 'manual_plugin', source_token: TOKEN },
+      data: { ...LOGIN, url: 'https://example.com/' },
     });
     if (started.status() === 409) {
       const problem = (await problemsOf(started))[0];
