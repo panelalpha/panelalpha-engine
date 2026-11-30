@@ -111,8 +111,10 @@ class ProjectPasswordAndLifecycleCommandsTest extends TestCase
     public function test_delete_all_with_force_deletes_every_project(): void
     {
         $deleted = [];
-        $this->deleter()->shouldReceive('delete')->twice()->andReturnUsing(function (User $user) use (&$deleted): void {
+        $this->deleter()->shouldReceive('delete')->twice()->andReturnUsing(function (User $user) use (&$deleted): array {
             $deleted[] = $user->username;
+
+            return [];
         });
 
         $this->artisan('project:delete --all --force')

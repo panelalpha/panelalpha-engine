@@ -146,7 +146,7 @@ class ProjectSuspendCloneDeleteHttpTest extends TestCase
                 {
                     public function __construct(private readonly \Throwable $failure) {}
 
-                    public function delete(User $user): void
+                    public function delete(User $user, bool $keepBackups = false): array
                     {
                         throw $this->failure;
                     }
@@ -188,9 +188,11 @@ class ProjectSuspendCloneDeleteHttpTest extends TestCase
                 {
                     public function __construct() {}
 
-                    public function delete(User $user): void
+                    public function delete(User $user, bool $keepBackups = false): array
                     {
                         $user->delete();
+
+                        return [];
                     }
                 };
             }
@@ -213,9 +215,11 @@ class ProjectSuspendCloneDeleteHttpTest extends TestCase
             {
                 return new class extends ProjectDeleter
                 {
-                    protected function destroy(User $user): void
+                    protected function destroy(User $user, bool $keepBackups): array
                     {
                         $user->delete();
+
+                        return [];
                     }
                 };
             }

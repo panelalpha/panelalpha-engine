@@ -6,6 +6,7 @@ use App\Exceptions\ProblemException;
 use App\Integrations\Statistics\Statistics;
 use App\Integrations\Tunnels\Cloudflare;
 use App\Integrations\Tunnels\PanelAlphaConnect;
+use App\Lib\Backup\KeptBackups;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Source\ArchiveImportMode;
@@ -297,13 +298,20 @@ class Project
     /**
      * Product delete: every resource owned by this Project, including the users row.
      * Distinct from delete()/deprovision(), which tear down host isolation only.
+     *
+     * With $keepBackups the completed backups stay, without a project ({@see KeptBackups}); every other one goes first,
+     * as without it, and one that does not go stops the delete before anything is torn down.
+     *
+     * @return list<int> the ids of the backups kept
      */
-    public function destroy(): void
+    public function destroy(bool $keepBackups = false): array
     {
         $this->assertDeletable();
         $user = $this->model;
+        $kept = $keepBackups ? KeptBackups::of($this) : null;
 
-        $this->deleteBackups($user);
+        $this->deleteBackups($user, $kept);
+        $kept?->recordProject();
         $this->forgetProviderWebhooks($user);
         $this->tearDownCloudflare($user);
         PanelAlphaConnect::releaseProjectSites($user);
@@ -315,13 +323,18 @@ class Project
         $this->deleteMysqlDatabasesAndUsers($user);
         $this->deleteOwnedRows($user);
         DeployLogger::deleteUserLogs($user->username);
-        $this->deleteAccountRow($user);
+        $this->deleteAccountRow($user, $kept);
+
+        return $kept?->ids() ?? [];
     }
 
-    private function deleteBackups(ModelsUser $user): void
+    private function deleteBackups(ModelsUser $user, ?KeptBackups $kept): void
     {
         foreach ($user->backups()->with('container')->get() as $record) {
             $backupId = $record->id;
+            if ($kept !== null && $kept->holds($backupId)) {
+                continue;
+            }
             $this->backup($record)->delete();
 
             if (BackupRecord::query()->find($backupId) !== null) {
@@ -498,10 +511,15 @@ class Project
     /**
      * The row goes before the proxy rebuild, and the rebuild is best-effort (it defers
      * the reload when sites-http is not running), so a down proxy cannot keep the row.
+     * Backups kept from it are detached in the same transaction that deletes it.
      */
-    public function deleteAccountRow(ModelsUser $user): void
+    public function deleteAccountRow(ModelsUser $user, ?KeptBackups $kept = null): void
     {
-        $user->delete();
+        if ($kept === null) {
+            $user->delete();
+        } else {
+            $kept->detachDeleting($user);
+        }
         try {
             $this->system->rebuildDomains();
         } catch (\Throwable $e) {

@@ -176,6 +176,22 @@ export class BackupsApi extends EngineApiBase {
     return this.api.get(`projects/${username}/backups/${backupId}/items/${itemId}/download`);
   }
 
+  async listKeptBackupsRaw(projectUsername?: string): Promise<{ status: number; body: any }> {
+    const query = projectUsername === undefined ? '' : `?project_username=${projectUsername}`;
+    const response = await this.api.get(`backups/kept${query}`);
+    return this.rawCall(response);
+  }
+
+  async getKeptBackupRaw(id: number): Promise<{ status: number; body: any }> {
+    const response = await this.api.get(`backups/kept/${id}`);
+    return this.rawCall(response);
+  }
+
+  async deleteKeptBackupRaw(id: number): Promise<{ status: number; body: any }> {
+    const response = await this.api.delete(`backups/kept/${id}`);
+    return this.rawCall(response);
+  }
+
   async getBackupSchedule(username: string): Promise<ApiResponse<BackupSchedule | null>> {
     const response = await this.api.get(`projects/${username}/backup-schedule`);
     await this.assertStatus(response, 200);

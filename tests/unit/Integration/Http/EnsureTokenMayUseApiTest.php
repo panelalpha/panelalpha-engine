@@ -627,6 +627,42 @@ class EnsureTokenMayUseApiTest extends TestCase
         }
     }
 
+    /** A kept backup's project is gone and its name may be another project's: only an unscoped token reaches them. */
+    public function test_a_scoped_token_never_reaches_the_kept_backups(): void
+    {
+        $scoped = TokenAbilities::build(api: true, mcp: true, projects: ['alice']);
+
+        foreach ([['GET', 'api/backups/kept'], ['GET', 'api/backups/kept/{id}'], ['DELETE', 'api/backups/kept/{id}']] as $route) {
+            foreach ([false, true] as $internal) {
+                $this->assertSame(403, $this->through($scoped, internal: $internal, route: $route, params: ['id' => '7']), implode(' ', $route));
+            }
+            $this->assertSame(200, $this->through(TokenAbilities::build(api: true, mcp: false), route: $route, params: ['id' => '7']));
+        }
+
+        $this->assertSame(403, $this->through($scoped, route: ['GET', 'api/backups/kept'], body: ['project_username' => 'alice']));
+    }
+
+    /** Keeping the backups of a project outlives it, so it is the operator's; a scoped token still deletes its own project. */
+    public function test_a_scoped_token_may_delete_its_project_but_not_keep_its_backups(): void
+    {
+        $scoped = TokenAbilities::build(api: true, mcp: true, projects: ['alice']);
+        $route = ['DELETE', 'api/projects/{username}'];
+
+        $this->assertSame(200, $this->through($scoped, route: $route, params: ['username' => 'alice']));
+
+        foreach ([true, false] as $keep) {
+            $response = $this->dispatched($scoped, route: $route, params: ['username' => 'alice'], body: ['keep_backups' => $keep]);
+            $this->assertSame(403, $response->getStatusCode());
+            $this->assertSame(
+                'This token is limited to projects alice; only an unscoped token may change keep_backups on DELETE /projects/{username}.',
+                $response->getData(true)['message'],
+            );
+        }
+
+        $this->assertSame(403, $this->through($scoped, internal: true, route: $route, params: ['username' => 'alice'], body: ['keep_backups' => true]));
+        $this->assertSame(200, $this->through(TokenAbilities::build(api: true, mcp: false), route: $route, params: ['username' => 'alice'], body: ['keep_backups' => true]));
+    }
+
     public function test_an_unscoped_token_is_not_project_refused(): void
     {
         $abilities = TokenAbilities::build(api: true, mcp: false);

@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Lib\Backup\ArchivePriority;
+use App\Lib\Backup\KeptBackupRetention;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -31,7 +32,26 @@ class BackupSettingsUpdateRequest extends FormRequest
                 'integer',
                 Rule::in(ArchivePriority::IONICE_CLASSES),
             ],
+            'deleted_project_backup_days' => [
+                'sometimes',
+                'nullable',
+                'integer',
+                'between:0,'.KeptBackupRetention::MAX_DAYS,
+            ],
         ];
+    }
+
+    /** Whether the request sets the retention of kept backups, and to what: null puts `.env-core` or the default back. */
+    public function setsDeletedProjectBackupDays(): bool
+    {
+        return $this->has('deleted_project_backup_days');
+    }
+
+    public function deletedProjectBackupDays(): ?int
+    {
+        $value = $this->validated('deleted_project_backup_days');
+
+        return $value === null ? null : (int) $value;
     }
 
     /**

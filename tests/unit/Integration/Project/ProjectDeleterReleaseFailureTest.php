@@ -62,9 +62,11 @@ class ProjectDeleterReleaseFailureTest extends TestCase
                 parent::__construct(apiAccess: $access);
             }
 
-            protected function destroy(User $user): void
+            protected function destroy(User $user, bool $keepBackups): array
             {
                 $this->destroyed->append($user->username);
+
+                return [];
             }
         };
     }

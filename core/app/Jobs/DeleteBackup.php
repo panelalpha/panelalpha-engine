@@ -3,8 +3,8 @@
 namespace App\Jobs;
 
 use App\Jobs\Concerns\AttachTask;
+use App\Lib\Backup\StoredBackupRemoval;
 use App\Models\Backup as BackupRecord;
-use App\Models\User;
 use App\Support\JobBudget;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -14,6 +14,7 @@ use Illuminate\Queue\SerializesModels;
 use RuntimeException;
 use Throwable;
 
+/** Deletes one backup, of a project or kept from a deleted one ({@see StoredBackupRemoval}). */
 class DeleteBackup implements ShouldQueue
 {
     use AttachTask;
@@ -42,19 +43,7 @@ class DeleteBackup implements ShouldQueue
                 return;
             }
 
-            $user = User::query()->find($record->user_id);
-            if ($user === null) {
-                $this->recordFailure($record, 'Backup user not found');
-                throw new RuntimeException('Backup user not found');
-            }
-
-            $backupId = $record->id;
-            $user->project()->backup($record)->delete();
-
-            if (BackupRecord::query()->find($backupId) !== null) {
-                $record->refresh();
-                throw new RuntimeException($record->error ?? 'Backup delete failed');
-            }
+            (new StoredBackupRemoval)->removeOrFail($record);
         });
     }
 

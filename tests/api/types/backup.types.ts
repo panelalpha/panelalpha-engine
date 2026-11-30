@@ -55,6 +55,14 @@ export interface BackupRecord {
   items?: BackupItem[];
 }
 
+/** A backup a project delete kept (`keep_backups`): the backup, with what its project was. */
+export interface KeptBackupRecord extends BackupRecord {
+  project_username: string;
+  project_deleted_at: string;
+  project_kind: 'container' | 'php_hosting' | null;
+  expires_at: string | null;
+}
+
 export interface CreateProjectBackupRequest {
   container: string;
   files?: boolean;

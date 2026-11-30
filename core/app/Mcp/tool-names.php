@@ -456,6 +456,10 @@ return [
     'GET /projects/{username}/backup-schedule' => 'backup_schedule_get',
     'PUT /projects/{username}/backup-schedule' => 'backup_schedule_set',
     'DELETE /projects/{username}/backup-schedule' => 'backup_schedule_delete',
+    // Backups a project delete kept (keep_backups); they have no project any more.
+    'GET /backups/kept' => 'kept_backup_list',
+    'GET /backups/kept/{id}' => 'kept_backup_get',
+    'DELETE /backups/kept/{id}' => 'kept_backup_delete',
 
     // WordPress site migrations. username here is the wp-admin account on the
     // source site, not a hosting project name.

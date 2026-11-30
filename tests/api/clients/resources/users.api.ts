@@ -144,6 +144,12 @@ export class UsersApi extends EngineApiBase {
     return this.rawCall(response);
   }
 
+  /** DELETE /projects/{username}?keep_backups=true, answered as it stands. */
+  async deleteUserKeepingBackupsRaw(username: string): Promise<{ status: number; body: any }> {
+    const response = await this.api.delete(`projects/${username}?keep_backups=true`);
+    return this.rawCall(response);
+  }
+
   /**
    * Deletes a project in cleanup, where it may never have been created: a 404
    * is fine. Throws when the project is still there afterwards, so a cleanup

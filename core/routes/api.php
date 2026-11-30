@@ -8,6 +8,7 @@ use App\Http\Controllers\FirewallController;
 use App\Http\Controllers\HttpAcmeChallengeController;
 use App\Http\Controllers\HubSsoController;
 use App\Http\Controllers\IpController;
+use App\Http\Controllers\KeptBackupController;
 use App\Http\Controllers\LighthouseController;
 use App\Http\Controllers\McpActivityLogController;
 use App\Http\Controllers\McpTokenController;
@@ -492,6 +493,12 @@ Route::get('/backup-containers/{id}', [BackupContainerController::class, 'show']
 Route::put('/backup-containers/{id}', [BackupContainerController::class, 'update']);
 Route::delete('/backup-containers/{id}', [BackupContainerController::class, 'destroy']);
 Route::post('/backup-containers/{id}/test', [BackupContainerController::class, 'test']);
+
+// Backups a project delete kept (keep_backups). No project in the path, so a
+// project-scoped token never reaches them: the name may be another project's now.
+Route::get('/backups/kept', [KeptBackupController::class, 'index']);
+Route::get('/backups/kept/{id}', [KeptBackupController::class, 'show']);
+Route::delete('/backups/kept/{id}', [KeptBackupController::class, 'destroy']);
 
 // Same shape, and this one hands back MySQL credentials, so it gets the same
 // floor. PmaSso is the second gate: only the phpMyAdmin container's own TCP

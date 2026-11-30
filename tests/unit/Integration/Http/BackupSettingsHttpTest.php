@@ -4,6 +4,7 @@ namespace Tests\Integration\Http;
 
 use App\Http\Middleware\Authenticate;
 use App\Lib\Backup\ArchivePriority;
+use App\Lib\Backup\KeptBackupRetention;
 use App\Models\Setting;
 use Tests\TestCase;
 
@@ -20,6 +21,7 @@ class BackupSettingsHttpTest extends TestCase
         Setting::setRuntimeSettings([
             ArchivePriority::SETTING_NICE => null,
             ArchivePriority::SETTING_IONICE_CLASS => null,
+            KeptBackupRetention::setting()->name() => null,
         ]);
     }
 
@@ -54,7 +56,7 @@ class BackupSettingsHttpTest extends TestCase
 
         $response = $this->getJson('/api/system/backup-settings');
 
-        $this->assertSame(['nice' => 15, 'ionice_class' => 2], $response->json('data'));
+        $this->assertSame(['nice' => 15, 'ionice_class' => 2, 'deleted_project_backup_days' => 30], $response->json('data'));
     }
 
     public function test_a_field_left_out_is_left_as_it_was(): void
@@ -63,7 +65,7 @@ class BackupSettingsHttpTest extends TestCase
 
         $response = $this->putJson('/api/system/backup-settings', ['nice' => 5]);
 
-        $this->assertSame(['nice' => 5, 'ionice_class' => 3], $response->json('data'));
+        $this->assertSame(['nice' => 5, 'ionice_class' => 3, 'deleted_project_backup_days' => 30], $response->json('data'));
     }
 
     public function test_a_null_switches_that_half_off_again(): void
@@ -85,5 +87,44 @@ class BackupSettingsHttpTest extends TestCase
             $this->assertSame(422, $response->getStatusCode(), json_encode($body).' was accepted');
         }
         $this->assertSame([], ArchivePriority::configured()->prefix());
+    }
+
+    public function test_kept_backups_stay_thirty_days_unless_told_otherwise(): void
+    {
+        config(['env.DELETED_PROJECT_BACKUP_DAYS' => null]);
+
+        $this->assertSame(30, $this->getJson('/api/system/backup-settings')->json('data.deleted_project_backup_days'));
+
+        config(['env.DELETED_PROJECT_BACKUP_DAYS' => '7']);
+
+        $this->assertSame(7, $this->getJson('/api/system/backup-settings')->json('data.deleted_project_backup_days'));
+    }
+
+    public function test_the_retention_is_stored_wins_over_env_core_and_null_puts_it_back(): void
+    {
+        config(['env.DELETED_PROJECT_BACKUP_DAYS' => '7']);
+
+        $response = $this->putJson('/api/system/backup-settings', ['deleted_project_backup_days' => 0]);
+
+        $this->assertSame(200, $response->getStatusCode(), (string) $response->getContent());
+        $this->assertSame(0, $response->json('data.deleted_project_backup_days'));
+        $this->assertSame('0', Setting::get('deleted_project_backup_days'));
+        $this->assertNull($response->json('data.nice'), 'the priorities are left as they were');
+
+        $response = $this->putJson('/api/system/backup-settings', ['deleted_project_backup_days' => null]);
+
+        $this->assertSame(7, $response->json('data.deleted_project_backup_days'));
+        $this->assertNull(Setting::get('deleted_project_backup_days'));
+    }
+
+    public function test_a_retention_out_of_range_is_refused_with_a_problem(): void
+    {
+        foreach ([-1, 3651, 'soon'] as $days) {
+            $response = $this->putJson('/api/system/backup-settings', ['deleted_project_backup_days' => $days]);
+
+            $this->assertSame(422, $response->getStatusCode(), json_encode($days).' was accepted');
+            $this->assertSame('deleted_project_backup_days', $response->json('problems.0.field'));
+        }
+        $this->assertSame(30, KeptBackupRetention::days());
     }
 }

@@ -80,9 +80,11 @@ class ProjectDeleteCommandTest extends TestCase
     {
         $this->app->instance(ProjectDeleter::class, new class extends ProjectDeleter
         {
-            public function delete(User $user): void
+            public function delete(User $user, bool $keepBackups = false): array
             {
                 $user->delete();
+
+                return [];
             }
         });
 

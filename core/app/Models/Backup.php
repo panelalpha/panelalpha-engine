@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -10,7 +11,7 @@ use Illuminate\Support\Carbon;
 
 /**
  * @property int $id
- * @property int $user_id
+ * @property ?int $user_id
  * @property string $username
  * @property int $container_id
  * @property string $kind
@@ -19,6 +20,11 @@ use Illuminate\Support\Carbon;
  * @property ?array $async_status
  * @property ?array $restore_details
  * @property ?string $error
+ * @property ?Carbon $project_deleted_at
+ * @property ?string $project_kind
+ * @property ?string $mysql_prefix
+ * @property ?array $deleted_project
+ * @property ?array<string, string> $mysql_password_hashes
  * @property Carbon $created_at
  * @property Carbon $updated_at
  * @property ?User $user
@@ -39,13 +45,36 @@ class Backup extends Model
         'async_status',
         'restore_details',
         'error',
+        'project_deleted_at',
+        'project_kind',
+        'mysql_prefix',
+        'deleted_project',
+        'mysql_password_hashes',
     ];
+
+    /** A deleted project's MySQL password hashes are never part of a backup's array or JSON. */
+    protected $hidden = ['mysql_password_hashes'];
 
     protected $casts = [
         'contents' => 'array',
         'async_status' => 'array',
         'restore_details' => 'array',
+        'project_deleted_at' => 'datetime',
+        'deleted_project' => 'array',
+        'mysql_password_hashes' => 'encrypted:array',
     ];
+
+    /**
+     * The backups a deleted project left behind: no project, and the time it was deleted. A project created again
+     * under the same name has an id of its own, so none of these is ever one of its backups.
+     *
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
+    public function scopeKept(Builder $query): Builder
+    {
+        return $query->whereNull('user_id')->whereNotNull('project_deleted_at');
+    }
 
     public function user(): BelongsTo
     {

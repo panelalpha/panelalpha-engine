@@ -4,6 +4,7 @@ namespace App\System\Project;
 
 use App\Exceptions\DeployAlreadyRunningException;
 use App\Integrations\Storage\BackupStorage;
+use App\Lib\Backup\StoredBackupRemoval;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
@@ -141,23 +142,10 @@ class Backup
         }
     }
 
+    /** {@see StoredBackupRemoval}: a store that refuses keeps the row, marked failed with the reason. */
     public function delete(): void
     {
-        $record = $this->record;
-        $container = $this->requireContainer();
-
-        $storage = $this->resolveStorage($container);
-        $record->saveDeleteStatus('running');
-
-        try {
-            $storage->deletePrefix(BackupTransfer::prefix($container, $record->username, $record->id));
-        } catch (Throwable $e) {
-            $record->saveDeleteStatus('failed', $e->getMessage());
-
-            return;
-        }
-
-        $record->delete();
+        (new StoredBackupRemoval($this->resolveStorage(...)))->remove($this->record);
     }
 
     protected function resolveStorage(BackupContainer $container): BackupStorage

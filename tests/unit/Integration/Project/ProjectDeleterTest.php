@@ -65,9 +65,11 @@ class ProjectDeleterTest extends TestCase
             /** @var callable(User): void */
             public $onDestroy;
 
-            protected function destroy(User $user): void
+            protected function destroy(User $user, bool $keepBackups): array
             {
                 ($this->onDestroy)($user);
+
+                return [];
             }
         };
         $deleter->onDestroy = function (User $user) use ($during): void {

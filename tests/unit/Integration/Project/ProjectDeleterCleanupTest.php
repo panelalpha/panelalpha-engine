@@ -210,9 +210,11 @@ class ProjectDeleterCleanupTest extends TestCase
                 parent::__construct();
             }
 
-            protected function destroy(User $user): void
+            protected function destroy(User $user, bool $keepBackups): array
             {
                 $this->destroyed->append($user->username);
+
+                return [];
             }
         };
     }

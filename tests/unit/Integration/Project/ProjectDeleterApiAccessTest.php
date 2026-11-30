@@ -217,9 +217,11 @@ class ProjectDeleterApiAccessTest extends TestCase
                 parent::__construct(apiAccess: $this->access);
             }
 
-            protected function destroy(User $user): void
+            protected function destroy(User $user, bool $keepBackups): array
             {
                 $this->destroyed->append($user->username);
+
+                return [];
             }
         };
     }

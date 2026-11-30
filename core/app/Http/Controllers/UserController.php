@@ -12,6 +12,7 @@ use App\Http\Controllers\Concerns\StreamsNdjson;
 use App\Http\Requests\ArchiveModeInput;
 use App\Http\Requests\DeployPlanInput;
 use App\Http\Requests\ProjectCreateRequest;
+use App\Http\Requests\ProjectDeleteRequest;
 use App\Http\Requests\ProjectSourceAttachRequest;
 use App\Http\Requests\RecipeChoiceInput;
 use App\Http\Requests\UserCloneRequest;
@@ -1323,28 +1324,51 @@ class UserController extends Controller
     #[OA\Delete(
         path: '/projects/{username}',
         summary: 'Delete a project and everything in it',
+        description: 'Deletes the project with its backups. With `keep_backups` its completed backups are kept '
+            .'instead, without a project: their files stay in their stores, `kept_backup_ids` in the answer lists '
+            .'them, and `GET /backups/kept` finds them under the project\'s name. A project created later under the '
+            .'same name does not get them. They are deleted after the engine\'s retention '
+            .'(`deleted_project_backup_days` in `GET /system/backup-settings`, 30 days by default), or with '
+            .'`DELETE /backups/kept/{id}`. A backup that is not completed is deleted either way. Only an unscoped '
+            .'token may send `keep_backups`: a project-scoped one is refused with 403 for it.',
         x: ['mcp-description' => 'Deletes the project and everything in it: its container, home files, MySQL '
-            .'databases and users, domains, FTP/SFTP accounts and cron jobs. This cannot be undone. Ask the '
-            .'operator to confirm first and say what will be lost; a backup is the only way back.'],
+            .'databases and users, domains, FTP/SFTP accounts, cron jobs and, unless keep_backups is set, its '
+            .'backups. This cannot be undone. Ask the operator to confirm first and say what will be lost; a '
+            .'backup is the only way back.'],
         security: [['bearerAuth' => []]],
         tags: ['Projects'],
-        parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
+        parameters: [
+            new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(
+                name: 'keep_backups',
+                in: 'query',
+                required: false,
+                schema: new OA\Schema(type: 'boolean'),
+                description: 'Keep the project\'s completed backups after it is deleted (default false). Accepted in a JSON body too.',
+                x: ['mcp-description' => 'Set to keep the project\'s completed backups after the delete; kept_backup_list finds them by the project\'s name afterwards.'],
+            ),
+        ],
         responses: [
-            new OA\Response(response: 200, description: 'Project deleted', content: new OA\JsonContent(ref: '#/components/schemas/User')),
+            new OA\Response(response: 200, description: 'Project deleted; `kept_backup_ids` lists the backups kept, empty without `keep_backups`', content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'data', ref: '#/components/schemas/User'),
+                    new OA\Property(property: 'kept_backup_ids', type: 'array', items: new OA\Items(type: 'integer')),
+                ],
+            )),
+            new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE.' send `keep_backups`', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: 'The delete is refused: a task, deploy or push is working on the project, or its staging copy still exists. '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
-    /**
-     * @param  string  $username
-     * @return UserResource
-     */
-    public function destroy($username)
+    public function destroy(string $username, ProjectDeleteRequest $request): JsonResponse
     {
         $user = $this->projectOr404($username);
-        $this->deleteProject($user);
+        $kept = $this->deleteProject($user, $request->keepBackups());
 
-        return new UserResource($user);
+        return (new UserResource($user))
+            ->additional(['kept_backup_ids' => $kept])
+            ->response();
     }
 
     protected function projectDeleter(): ProjectDeleter
@@ -1352,11 +1376,15 @@ class UserController extends Controller
         return new ProjectDeleter;
     }
 
-    /** A refused delete is a refusal, not a failure: answered as it stands and not logged. Any other failure is logged and rethrown. */
-    private function deleteProject(User $user): void
+    /**
+     * A refused delete is a refusal, not a failure: answered as it stands and not logged. Any other failure is logged and rethrown.
+     *
+     * @return list<int> the ids of the backups kept
+     */
+    private function deleteProject(User $user, bool $keepBackups): array
     {
         try {
-            $this->projectDeleter()->delete($user);
+            return $this->projectDeleter()->delete($user, $keepBackups);
         } catch (ProjectBusyException|ProblemException $e) {
             throw $e;
         } catch (\Exception $e) {

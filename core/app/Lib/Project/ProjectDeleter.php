@@ -61,9 +61,12 @@ class ProjectDeleter
     /**
      * A lock held elsewhere is reported as the task holding it, when a task does.
      *
+     * @param  bool  $keepBackups  keep the project's completed backups, without a project ({@see System\Project::destroy()})
+     * @return list<int> the ids of the backups kept
+     *
      * @throws ProjectBusyException
      */
-    public function delete(User $user): void
+    public function delete(User $user, bool $keepBackups = false): array
     {
         try {
             $lock = DeployLock::acquireFor($user->username, DeployLock::HOLDER_DELETE);
@@ -80,16 +83,19 @@ class ProjectDeleter
             $this->releaseApiAccess($user);
             $this->removeFromApiAccessScopes($user);
             $this->publicRouting->forget($user->username);
-            $this->destroy($user);
+            $kept = $this->destroy($user, $keepBackups);
             $this->cleanup->forget($user->username);
+
+            return $kept;
         } finally {
             $lock->release();
         }
     }
 
-    protected function destroy(User $user): void
+    /** @return list<int> the ids of the backups kept */
+    protected function destroy(User $user, bool $keepBackups): array
     {
-        $user->project()->destroy();
+        return $user->project()->destroy($keepBackups);
     }
 
     /**

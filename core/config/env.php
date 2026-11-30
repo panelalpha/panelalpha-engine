@@ -5,6 +5,11 @@ return [
     'USERS_DB_USERNAME' => env('USERS_DB_USERNAME'),
     'USERS_DB_PASSWORD' => env('USERS_DB_PASSWORD'),
     'KEEP_WEBSERVER_LOGS_FOR_DELETED_DOMAINS' => env('KEEP_WEBSERVER_LOGS_FOR_DELETED_DOMAINS'),
+    // Days a deleted project's kept backups stay (DELETE /projects/{username}
+    // with keep_backups), counted from the delete; 0 keeps them until they are
+    // deleted. `deleted_project_backup_days` in PUT /system/backup-settings wins
+    // over it. See App\Lib\Backup\KeptBackupRetention.
+    'DELETED_PROJECT_BACKUP_DAYS' => env('DELETED_PROJECT_BACKUP_DAYS', 30),
     'APP_LITE_PROXY_ENABLED' => env('APP_LITE_PROXY_ENABLED', 0),
     // Container engine tenant applications run on. 'dind' (per-account
     // Docker-in-Docker on sysbox) unless another engine is registered with

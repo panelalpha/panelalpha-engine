@@ -100,7 +100,7 @@ The parts are chosen with `only` or `exclude`, never both. Each is an object wit
 
 ## Deleting
 
-**Deleting a backup removes its files, and that copy of the project can never be restored.** Deleting a store that still holds backups is refused unless you ask to delete the backups with it, and then they are gone for good. The assistant says what will be lost and asks you to confirm first.
+**Deleting a backup removes its files, and that copy of the project can never be restored.** Deleting a store that still holds backups is refused unless you ask to delete the backups with it, and then they are gone for good, the ones kept from deleted projects too. The assistant says what will be lost and asks you to confirm first.
 
 ### Into a new project
 
@@ -121,6 +121,29 @@ A restore into a new project runs as a task: the call answers with the new proje
 The new project can be given its resource limits and hosting settings in the same call, as `limits` and `settings` objects like a project create takes them (or the create's flat fields, such as `disk_space_limit`), for either kind of project and checked as a create of that kind checks them: a traditional PHP project may have less memory than a container project. They are in force before the new project's account is built, so the restore itself runs inside its disk, memory and CPU limits, and a traditional PHP project serves the restored site with the PHP-FPM settings asked for. A backup larger than the disk limit asked for, its databases included, is refused before anything is created. GET /system/info lists `backup_restore_into` in `features` on an engine whose restore takes them, and `backup_restore_into_classic` on one that restores traditional PHP backups and container backups with more databases.
 
 A token limited to some projects can restore only its own projects' backups, and only into a new project name that is in its list.
+
+## Backups of a deleted project
+
+Deleting a project deletes its backups with it, unless you ask to keep them:
+
+```text
+Delete the project shop, but keep its backups.
+```
+
+Over the API that is `DELETE /projects/{username}` with `keep_backups` set to true, in the query or in a JSON body; on the server, `pae project:delete shop --keep-backups`. The completed backups that stored something are kept. Their files stay where they are in their stores, under the project's old name. A backup that is still running, or that failed, is deleted as always. The answer lists the kept backups in `kept_backup_ids`.
+
+A kept backup belongs to no project. `GET /backups/kept` lists them, with the deleted project's name in `project_username` (`?project_username=shop` lists one project's), when it was deleted, its runtime (`container` or `php_hosting`) and `expires_at`. `GET /backups/kept/{id}` shows one, and `DELETE /backups/kept/{id}` deletes it and its files, as a task. A project created later under the same name does not get them: its backup list, its schedule and its restores never see them.
+
+Each kept backup also records what the project was when it was deleted: its settings, domains, database names, its MySQL users with how each signs in, its password hash and its grants, and the values a restore into a new project needs. The MySQL users are dropped with the project, so a later restore makes them again from this record. That record is what a later engine version uses to restore a kept backup into a new project; this version only keeps, lists and deletes them.
+
+**They are deleted after 30 days**, counted from the project's delete. Change that with `deleted_project_backup_days` in `PUT /system/backup-settings` (0 keeps them until you delete them), or with `DELETED_PROJECT_BACKUP_DAYS` in `.env-core`; the API setting wins. A new value applies to every kept backup at once, those kept before it too. `backup:kept:prune` deletes the ones past it once a day.
+
+Only a token that is not limited to some projects can keep, list or delete them. A project-scoped token is refused with 403 when it sends `keep_backups`, and on every `/backups/kept` route; the assistant tools for them are not offered to it.
+
+Two things to know:
+
+- A kept backup in a `local` store still takes up space on the server, but it is no project's any more, so it counts toward no project's disk use, and nothing that frees disk space on its own removes it. Delete it, or let the retention do it.
+- The project's secrets in that record (environment variables, the application database password, the login a recipe generated, the MySQL users' password hashes) are encrypted with the engine's key. If the engine's `APP_KEY` changes, they can no longer be read.
 
 ## Download one part
 
@@ -324,4 +347,4 @@ Mode: full. Tools: `backup_delete`, `backup_list`. Check: only that backup is go
 
 ## From the server
 
-Creating and restoring backups, setting up a store, scheduling and downloading: [CLI commands](../06-commands/pae-cli.md#backups). The schedule and the download have their own commands, `pae project:backup:schedule` and `pae project:backup:download`. A restore into a new project is `pae project:backup:restore-into`.
+Creating and restoring backups, setting up a store, scheduling and downloading: [CLI commands](../06-commands/pae-cli.md#backups). The schedule and the download have their own commands, `pae project:backup:schedule` and `pae project:backup:download`. A restore into a new project is `pae project:backup:restore-into`. The backups kept from deleted projects are `pae backup:kept:list`, `pae backup:kept:show`, `pae backup:kept:delete` and `pae backup:kept:prune`.

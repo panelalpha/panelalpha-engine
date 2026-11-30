@@ -41,21 +41,38 @@ class Users
     }
 
     /**
-     * The mysql_native_password hash $name signs in with, or null when it signs in some other way or does not exist: the
-     * one credential another user can be given without knowing the password behind it.
+     * How $name signs in: its authentication plugin and the hash that plugin keeps (null when it keeps none, as
+     * unix_socket does), or null when the user does not exist. The hash is enough to make the same login again
+     * without knowing the password behind it.
+     *
+     * @return array{plugin: string, hash: ?string}|null
      */
-    public function nativePasswordHash(string $name): ?string
+    public function authentication(string $name): ?array
     {
         $conn = new Connection($this->pdo);
         $query = "SELECT JSON_VALUE(Priv, '$.plugin') AS plugin, JSON_VALUE(Priv, '$.authentication_string') AS hash "
             .'FROM mysql.global_priv WHERE User = ? AND Host = ?';
         $row = $conn->selectOne($query, [$name, $this->host]);
-        if (! is_object($row) || ($row->plugin ?? null) !== 'mysql_native_password') {
+        if (! is_object($row)) {
             return null;
         }
         $hash = $row->hash ?? null;
 
-        return is_string($hash) && $hash !== '' ? $hash : null;
+        return [
+            'plugin' => is_string($row->plugin ?? null) ? $row->plugin : '',
+            'hash' => is_string($hash) && $hash !== '' ? $hash : null,
+        ];
+    }
+
+    /**
+     * The mysql_native_password hash $name signs in with, or null when it signs in some other way or does not exist: the
+     * one credential another user can be given without knowing the password behind it.
+     */
+    public function nativePasswordHash(string $name): ?string
+    {
+        $login = $this->authentication($name);
+
+        return $login !== null && $login['plugin'] === 'mysql_native_password' ? $login['hash'] : null;
     }
 
     /** A user that signs in with the password $hash is the mysql_native_password hash of. */

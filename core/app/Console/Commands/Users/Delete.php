@@ -19,7 +19,7 @@ class Delete extends Command
     /** Older spellings still answer, so nothing scripted against them breaks. */
     protected $aliases = ['projects:delete', 'users:delete'];
 
-    protected $signature = 'project:delete {project?* : One or more project usernames} {--all : Every project on this engine} {--force : Skip confirmation prompts}';
+    protected $signature = 'project:delete {project?* : One or more project usernames} {--all : Every project on this engine} {--keep-backups : Keep each project\'s completed backups (pae backup:kept:list)} {--force : Skip confirmation prompts}';
 
     protected $description = 'Delete projects entirely: database rows, server config files and home directory';
 
@@ -98,8 +98,13 @@ class Delete extends Command
         }
 
         try {
-            app(ProjectDeleter::class)->delete($user);
+            $kept = app(ProjectDeleter::class)->delete($user, (bool) $this->option('keep-backups'));
             $this->info("Project `{$username}` deleted.");
+            if ($this->option('keep-backups')) {
+                $this->info($kept === []
+                    ? 'No completed backup to keep.'
+                    : 'Kept backups: '.implode(', ', $kept).' (pae backup:kept:list).');
+            }
 
             return true;
         } catch (ProjectBusyException $e) {

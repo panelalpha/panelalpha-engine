@@ -4,6 +4,7 @@ namespace App\Console\Commands\Backup\Container;
 
 use App\Console\Commands\Concerns\ConfirmsChanges;
 use App\Lib\Backup\ContainerRemoval;
+use App\Lib\Backup\StoredBackupRemoval;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
 use Illuminate\Console\Command;
@@ -66,26 +67,12 @@ class DeleteCommand extends Command
         }
 
         if ($hasBackups) {
-            $backups = $container->backups()->with('container')->get();
+            $backups = BackupRecord::query()->where('container_id', $container->id)->with(['container', 'items'])->get();
             foreach ($backups as $backup) {
-                $user = $backup->user;
-                if ($user === null) {
-                    $this->error("Backup {$backup->id} has no owning project.");
-
-                    return 1;
-                }
-
                 try {
-                    $user->project()->backup($backup)->delete();
+                    (new StoredBackupRemoval)->removeOrFail($backup);
                 } catch (\Throwable $e) {
                     $this->error($e->getMessage());
-
-                    return 1;
-                }
-
-                if (BackupRecord::query()->find($backup->id) !== null) {
-                    $backup->refresh();
-                    $this->error($backup->error ?? "Failed to delete backup {$backup->id}.");
 
                     return 1;
                 }

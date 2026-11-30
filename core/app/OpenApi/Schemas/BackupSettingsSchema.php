@@ -3,6 +3,7 @@
 namespace App\OpenApi\Schemas;
 
 use App\Lib\Backup\ArchivePriority;
+use App\Lib\Backup\KeptBackupRetention;
 use OpenApi\Attributes as OA;
 
 #[OA\Schema(
@@ -25,6 +26,16 @@ use OpenApi\Attributes as OA;
             nullable: true,
             enum: ArchivePriority::IONICE_CLASSES,
             example: 3,
+        ),
+        new OA\Property(
+            property: 'deleted_project_backup_days',
+            description: 'Days the backups a project delete kept (`keep_backups`) stay, counted from the delete; '
+                .'0 keeps them until they are deleted. The stored setting, else `DELETED_PROJECT_BACKUP_DAYS` in '
+                .'.env-core, else 30. A change applies to the backups kept before it too.',
+            type: 'integer',
+            minimum: 0,
+            maximum: KeptBackupRetention::MAX_DAYS,
+            example: 30,
         ),
     ],
     type: 'object',

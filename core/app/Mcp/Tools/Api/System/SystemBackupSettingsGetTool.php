@@ -15,9 +15,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('system_backup_settings_get')]
 #[Description(<<<'MARKDOWN'
-    How hard backups and restores may push on this host
+    How hard backups and restores may push on this host, and how long kept backups stay
 
-    Reports how hard backups and restores may push on this host: the niceness (0-19) and IO class (2 best-effort, 3 idle) their archive commands run at, null when they run at the engine's own priority. Refused 403 for a project-scoped token.
+    Reports how hard backups and restores may push on this host: the niceness (0-19) and IO class (2 best-effort, 3 idle) their archive commands run at, null when they run at the engine's own priority; and deleted_project_backup_days, how long the backups kept from deleted projects stay (0 = until deleted). Refused 403 for a project-scoped token.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]

@@ -10,26 +10,28 @@ use Illuminate\Support\Collection;
 
 /**
  * Keeps a project's automatic backups bounded by its schedule's `keep_last`. Manual backups are never touched; a failed
- * scheduled backup is pruned once it is older than the newest kept completed one.
+ * scheduled backup is pruned once it is older than the newest kept completed one. A backup kept from a deleted project
+ * has no project and no schedule, so none of this reaches it.
  */
 class BackupRetention
 {
     public function prune(BackupRecord $record): void
     {
-        if (! $record->isScheduled()) {
+        $userId = $record->user_id;
+        if (! $record->isScheduled() || $userId === null) {
             return;
         }
 
-        $schedule = BackupSchedule::query()->where('user_id', $record->user_id)->first();
+        $schedule = BackupSchedule::query()->where('user_id', $userId)->first();
         if ($schedule === null) {
             return;
         }
 
         $keep = max(1, (int) $schedule->keep_last);
-        $completed = $this->scheduledWithStatus($record->user_id, 'completed');
+        $completed = $this->scheduledWithStatus($userId, 'completed');
         $kept = $completed->take($keep)->last();
 
-        $failed = $this->scheduledWithStatus($record->user_id, 'failed')
+        $failed = $this->scheduledWithStatus($userId, 'failed')
             ->filter(fn (BackupRecord $backup): bool => $kept !== null
                 && $backup->created_at !== null
                 && $backup->created_at->lt($kept->created_at));

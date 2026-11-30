@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'MARKDOWN'
     Delete a project and everything in it
 
-    Deletes the project and everything in it: its container, home files, MySQL databases and users, domains, FTP/SFTP accounts and cron jobs. This cannot be undone. Ask the operator to confirm first and say what will be lost; a backup is the only way back.
+    Deletes the project and everything in it: its container, home files, MySQL databases and users, domains, FTP/SFTP accounts, cron jobs and, unless keep_backups is set, its backups. This cannot be undone. Ask the operator to confirm first and say what will be lost; a backup is the only way back.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]
@@ -44,6 +44,16 @@ class ProjectDeleteTool extends ApiTool
     }
 
     /**
+     * @return array<int, string>
+     */
+    protected function queryParams(): array
+    {
+        return [
+            'keep_backups',
+        ];
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function argumentNames(): array
@@ -60,6 +70,7 @@ class ProjectDeleteTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
+            'keep_backups' => $schema->boolean()->description('Set to keep the project\'s completed backups after the delete; kept_backup_list finds them by the project\'s name afterwards.'),
         ];
     }
 }

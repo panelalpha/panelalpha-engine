@@ -217,16 +217,16 @@ class BackupJobOutcomesTest extends TestCase
         $this->assertSame(Task::STATUS_COMPLETED, $task->refresh()->status);
     }
 
-    public function test_a_delete_whose_owner_is_gone_fails_its_record(): void
+    /** A kept backup of a deleted project has no owner, and is deleted from its store all the same. */
+    public function test_a_delete_whose_owner_is_gone_still_removes_the_record(): void
     {
-        $record = $this->orphan($this->backup(['backup' => 'completed']));
+        $record = $this->kept($this->backup(['backup' => 'completed']));
         $task = $this->task(DeleteBackup::class);
 
-        $this->runJob((new DeleteBackup($record->id))->attachTask($task), 'Backup user not found');
+        (new DeleteBackup($record->id))->attachTask($task)->handle();
 
-        $record->refresh();
-        $this->assertSame('failed', $record->deleteStatus());
-        $this->assertSame('Backup user not found', $record->error);
+        $this->assertNull(BackupRecord::query()->find($record->id));
+        $this->assertSame(Task::STATUS_COMPLETED, $task->refresh()->status);
     }
 
     public function test_a_delete_with_nothing_stored_removes_the_record(): void
@@ -277,15 +277,17 @@ class BackupJobOutcomesTest extends TestCase
         $this->assertSame(Task::STATUS_COMPLETED, $task->refresh()->status);
     }
 
-    public function test_a_container_delete_stops_at_a_backup_without_an_owner(): void
+    /** A store holding a backup kept from a deleted project can still be deleted with it. */
+    public function test_a_container_delete_removes_a_backup_without_an_owner_too(): void
     {
-        $record = $this->orphan($this->backup(['backup' => 'completed']));
+        $record = $this->kept($this->backup(['backup' => 'completed']));
         $task = $this->task(DeleteBackupContainer::class);
 
-        $this->runJob((new DeleteBackupContainer($record->container_id))->attachTask($task), "Backup {$record->id} has no owning user");
+        (new DeleteBackupContainer($record->container_id))->attachTask($task)->handle();
 
-        $this->assertNotNull(BackupContainer::query()->find($record->container_id));
-        $this->assertSame(Task::STATUS_FAILED, $task->refresh()->status);
+        $this->assertNull(BackupRecord::query()->find($record->id));
+        $this->assertNull(BackupContainer::query()->find($record->container_id));
+        $this->assertSame(Task::STATUS_COMPLETED, $task->refresh()->status);
     }
 
     public function test_a_container_delete_stops_at_a_backup_the_storage_kept(): void
@@ -362,6 +364,13 @@ class BackupJobOutcomesTest extends TestCase
         DB::statement('PRAGMA foreign_keys = OFF');
         DB::table('backups')->where('id', $record->id)->update(['user_id' => 9999]);
         DB::statement('PRAGMA foreign_keys = ON');
+
+        return $record->refresh();
+    }
+
+    private function kept(BackupRecord $record): BackupRecord
+    {
+        $record->forceFill(['user_id' => null, 'project_deleted_at' => now()])->save();
 
         return $record->refresh();
     }

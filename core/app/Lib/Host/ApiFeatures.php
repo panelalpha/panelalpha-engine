@@ -35,6 +35,12 @@ final class ApiFeatures
      */
     public const BACKUP_RESTORE_INTO_CLASSIC = 'backup_restore_into_classic';
 
+    /**
+     * DELETE /projects/{username} takes `keep_backups`, and GET /backups/kept, GET and DELETE /backups/kept/{id} and
+     * `deleted_project_backup_days` in /system/backup-settings exist.
+     */
+    public const BACKUP_KEEP_ON_DELETE = 'backup_keep_on_delete';
+
     /** @var list<string> */
     public const ALL = [
         self::PROJECT_SOURCE,
@@ -43,5 +49,6 @@ final class ApiFeatures
         self::WORDPRESS_MIGRATION_DIRECTORY_PLUGIN,
         self::BACKUP_RESTORE_INTO,
         self::BACKUP_RESTORE_INTO_CLASSIC,
+        self::BACKUP_KEEP_ON_DELETE,
     ];
 }

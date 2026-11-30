@@ -218,6 +218,30 @@ class TokenAbilitiesTest extends TestCase
         $this->assertContains('project_update', $names);
     }
 
+    /** The backups kept from deleted projects are reached without a project, so a scoped assistant is not offered them. */
+    public function test_a_project_scope_hides_the_kept_backup_tools(): void
+    {
+        $scoped = $this->toolNamesOf(TokenAbilities::build(api: false, mcp: true, projects: ['alice']));
+        $unscoped = $this->toolNamesOf(TokenAbilities::build(api: false, mcp: true));
+
+        foreach (['kept_backup_list', 'kept_backup_get', 'kept_backup_delete'] as $tool) {
+            $this->assertNotContains($tool, $scoped);
+            $this->assertContains($tool, $unscoped);
+        }
+        $this->assertContains('project_delete', $scoped);
+    }
+
+    public function test_keep_backups_is_the_operators_field_on_a_project_delete(): void
+    {
+        $scoped = TokenAbilities::fromList(TokenAbilities::build(api: true, mcp: false, projects: ['alice']));
+        $unscoped = TokenAbilities::fromList(TokenAbilities::build(api: true, mcp: false));
+
+        $this->assertSame(['keep_backups'], $scoped->operatorFields('DELETE /projects/{username}', ['keep_backups']));
+        $this->assertSame([], $scoped->operatorFields('DELETE /projects/{username}', []));
+        $this->assertSame([], $scoped->operatorFields('DELETE /projects/{username}/backups/{id}', ['keep_backups']));
+        $this->assertSame([], $unscoped->operatorFields('DELETE /projects/{username}', ['keep_backups']));
+    }
+
     public function test_only_an_unscoped_token_may_call_the_operators_routes(): void
     {
         $scoped = TokenAbilities::fromList(TokenAbilities::build(api: true, mcp: true, projects: ['alice']));

@@ -61,7 +61,10 @@ class ProjectDeleterMetricsTest extends TestCase
     private function deleter(): ProjectDeleter
     {
         return new class () extends ProjectDeleter {
-            protected function destroy(User $user): void {}
+            protected function destroy(User $user, bool $keepBackups): array
+            {
+                return [];
+            }
         };
     }
 }

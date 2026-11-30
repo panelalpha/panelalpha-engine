@@ -3,9 +3,9 @@
 namespace App\Jobs;
 
 use App\Jobs\Concerns\AttachTask;
+use App\Lib\Backup\StoredBackupRemoval;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
-use App\Models\User;
 use App\Support\JobBudget;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -64,19 +64,9 @@ class DeleteBackupContainer implements ShouldQueue
         }
     }
 
+    /** A kept backup of a deleted project goes like any other: the store is what it needs, not the project. */
     private function deleteBackup(BackupRecord $backup): void
     {
-        $user = User::query()->find($backup->user_id);
-        if ($user === null) {
-            throw new RuntimeException("Backup {$backup->id} has no owning user");
-        }
-
-        $backupId = $backup->id;
-        $user->project()->backup($backup)->delete();
-
-        $leftover = BackupRecord::query()->find($backupId);
-        if ($leftover !== null) {
-            throw new RuntimeException($leftover->error ?? "Failed to delete backup {$backupId}");
-        }
+        (new StoredBackupRemoval)->removeOrFail($backup);
     }
 }

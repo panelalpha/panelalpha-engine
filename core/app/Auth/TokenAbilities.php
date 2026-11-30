@@ -75,6 +75,14 @@ class TokenAbilities
     /** The runtime sizing the project update takes beside the resource limits. */
     private const RUNTIME_SIZING = ['php_fpm_pool_settings', 'lsphp_settings', 'redis_config'];
 
+    /**
+     * The project delete, whose `keep_backups` is the operator's: the backups it keeps outlive the project and are
+     * reached only by an unscoped token.
+     */
+    private const PROJECT_DELETE = 'DELETE /projects/{username}';
+
+    private const PROJECT_DELETE_OPERATOR_FIELDS = ['keep_backups'];
+
     /** Hand-written tools that answer a project list and are filtered in their own class. */
     private const PROJECT_SCOPE_TOOLS = ['project_list_summary'];
 
@@ -306,11 +314,17 @@ class TokenAbilities
      */
     public function operatorFields(?string $operation, array $sent): array
     {
-        if (! $this->isProjectScoped() || $operation !== self::PROJECT_UPDATE) {
+        if (! $this->isProjectScoped()) {
             return [];
         }
 
-        return array_values(array_intersect(self::operatorOwnedUpdateFields(), $sent));
+        $owned = match ($operation) {
+            self::PROJECT_UPDATE => self::operatorOwnedUpdateFields(),
+            self::PROJECT_DELETE => self::PROJECT_DELETE_OPERATOR_FIELDS,
+            default => [],
+        };
+
+        return array_values(array_intersect($owned, $sent));
     }
 
     /** @return list<string> */

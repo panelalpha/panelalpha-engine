@@ -98,12 +98,14 @@ class ProjectStagingCopyCommandTest extends TestCase
                         return $this->test->hostingExists;
                     }
 
-                    public function destroy(): void
+                    public function destroy(bool $keepBackups = false): array
                     {
                         $this->test->calls[] = 'destroy '.$this->model()->username;
                         if ($this->test->destroyFailure !== null) {
                             throw $this->test->destroyFailure;
                         }
+
+                        return [];
                     }
                 };
             }

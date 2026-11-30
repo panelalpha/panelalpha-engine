@@ -83,7 +83,7 @@ class ApiToolNullArgumentTest extends TestCase
 
     public function test_a_setting_that_null_switches_off_admits_null(): void
     {
-        $this->assertSame(['nice', 'ionice_class'], $this->nullable(new SystemBackupSettingsSetTool));
+        $this->assertSame(['nice', 'ionice_class', 'deleted_project_backup_days'], $this->nullable(new SystemBackupSettingsSetTool));
         $this->assertSame(['cert_domain', 'cert_email', 'default_tunnel'], $this->nullable(new SystemEngineAddressSetTool));
         $this->assertSame(['images', 'budget', 'reserve'], $this->nullable(new SystemPrewarmSetTool));
         $this->assertContains('env_vars', $this->nullable(new ProjectSourceAttachTool));

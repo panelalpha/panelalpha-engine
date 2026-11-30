@@ -68,9 +68,11 @@ class AccountImportedSiteRemoverDatabaseTest extends TestCase
             /** @var list<string> */
             public array $deleted = [];
 
-            public function delete(User $user): void
+            public function delete(User $user, bool $keepBackups = false): array
             {
                 $this->deleted[] = $user->username;
+
+                return [];
             }
         };
 

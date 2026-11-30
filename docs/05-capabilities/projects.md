@@ -223,7 +223,7 @@ The pages change within seconds: the webserver reloads in the background.
 Delete this project.
 ```
 
-**This removes the entire hosting account:** its database records, the MySQL user its phpMyAdmin sign-in created, its configuration and its home directory with every file in it. There is no undo. Take a backup first if there is any doubt. The assistant lists what will be lost and asks you to confirm before it deletes.
+**This removes the entire hosting account:** its database records, the MySQL user its phpMyAdmin sign-in created, its configuration and its home directory with every file in it, and its backups. There is no undo. If there is any doubt, take a backup first and ask to keep the backups with the delete (`keep_backups`): they stay for 30 days by default, [Backups of a deleted project](backups.md#backups-of-a-deleted-project). The assistant lists what will be lost and asks you to confirm before it deletes.
 
 A live project that still has a staging copy is not deleted: delete the staging copy first. A project deleted while a command such as `pae project:rebuild --all` is running is skipped by it, not rebuilt.
 

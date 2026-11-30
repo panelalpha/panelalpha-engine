@@ -208,10 +208,14 @@ class Kernel extends ConsoleKernel
         $schedule->command('wordpress:migrate:dns-switch')->everyFifteenMinutes()->withoutOverlapping(self::MUTEX_LONG_RUNNING);
     }
 
-    /** Automatic project backups: the command runs the schedules that are due, so a minute is the resolution. */
+    /**
+     * Automatic project backups: the command runs the schedules that are due, so a minute is the resolution. The backups
+     * kept from deleted projects go once they are past the retention; days are its unit, so once a day.
+     */
     private function scheduleAutomaticBackups(Schedule $schedule): void
     {
         $schedule->command('backups:run-scheduled')->everyMinute()->withoutOverlapping(self::MUTEX_MINUTE);
+        $schedule->command('backup:kept:prune')->dailyAt('04:45')->withoutOverlapping(self::MUTEX_DAILY);
     }
 
     /**

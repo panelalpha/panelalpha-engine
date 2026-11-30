@@ -15,9 +15,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
 #[Name('system_backup_settings_set')]
 #[Description(<<<'MARKDOWN'
-    Set how hard backups and restores may push on this host
+    Set how hard backups and restores may push on this host, and how long kept backups stay
 
-    Lowers or restores the priority of backup and restore archive commands on this host. Only the fields given are changed; null switches that half off. Refused 403 for a project-scoped token.
+    Lowers or restores the priority of backup and restore archive commands on this host, or sets how many days the backups kept from deleted projects stay (deleted_project_backup_days, 0 = until deleted). Only the fields given are changed; null switches a priority off, or puts the default retention back. Refused 403 for a project-scoped token.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]
@@ -41,6 +41,7 @@ class SystemBackupSettingsSetTool extends ApiTool
         return [
             'nice',
             'ionice_class',
+            'deleted_project_backup_days',
         ];
     }
 
@@ -52,6 +53,7 @@ class SystemBackupSettingsSetTool extends ApiTool
         return [
             'nice' => $schema->integer()->min(0)->max(19)->description('null switches it off.')->nullable(),
             'ionice_class' => $schema->integer()->description('null switches it off. One of: 2, 3.')->nullable(),
+            'deleted_project_backup_days' => $schema->integer()->min(0)->max(3650)->description('Days the backups kept from deleted projects stay; 0 until they are deleted. null puts the default back.')->nullable(),
         ];
     }
 }
