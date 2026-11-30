@@ -16,7 +16,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Description(<<<'MARKDOWN'
     Restore a project backup into a new project
 
-    Creates a new project and restores this backup into it, leaving the project that owns the backup and its backups untouched. The application database is restored under the new project's prefix. Answers 202 with the new project and a `task_id`; poll `GET /projects/{new_username}` until `details.async_status.restore` is `completed` or `failed`. Files that hold the source's database password get the new project's login and domain. Only a container project's backup holding no database beside its application database can be restored this way. CLI equivalent: `php artisan project:backup:restore-into`.
+    Creates a new project and restores this backup into it, leaving the project that owns the backup and its backups untouched. The application database is restored under the new project's prefix. Answers 202 with the new project and a `task_id`; poll `GET /projects/{new_username}` until `details.async_status.restore` is `completed` or `failed`. Files that hold the source's database password get the new project's login and domain. Only a container project's backup holding no database beside its application database can be restored this way. `limits` and `settings` give the new project its resource limits and hosting settings as POST /projects takes them (or the flat create's `disk_space_limit`, `memory_limit`, ... instead of the objects); they are in force before the project is provisioned, so the restore already runs inside them. A refused value names the field as sent. A backup larger than a positive disk limit is refused with 422 `backup_exceeds_disk_limit` before anything is created. GET /system/info lists `backup_restore_into` in `features` where this call takes them; an engine without it may have the call and ignore them. CLI equivalent: `php artisan project:backup:restore-into`.
     MARKDOWN)]
 #[IsDestructive]
 class BackupRestoreIntoTool extends ApiTool
@@ -51,6 +51,8 @@ class BackupRestoreIntoTool extends ApiTool
             'new_username',
             'domain',
             'email',
+            'limits',
+            'settings',
         ];
     }
 
@@ -76,6 +78,25 @@ class BackupRestoreIntoTool extends ApiTool
             'new_name' => $schema->string()->description('The new project\'s account name. It must be free on this engine. Example: shop2. Sent to the API as `new_username`.')->required(),
             'domain' => $schema->string()->description('The new project\'s main domain. Omitted, the engine allocates one.'),
             'email' => $schema->string(),
+            'limits' => $schema->object(fn ($schema): array => [
+                'disk' => $schema->integer()->description('MB'),
+                'memory' => $schema->integer()->description('MB, at least 6, or 256 for a container project; at most memory_budget.max_project_mb in GET /metrics/current'),
+                'cpu' => $schema->number()->description('CPU cores, fractions allowed'),
+                'device_read_bps' => $schema->integer()->description('Bytes a second'),
+                'device_write_bps' => $schema->integer()->description('Bytes a second'),
+                'bandwidth' => $schema->integer()->description('MB a month. Reported against the month\'s transfer, never enforced'),
+                'mysql_databases' => $schema->integer(),
+                'ftp_accounts' => $schema->integer(),
+                'sftp_accounts' => $schema->integer(),
+                'addon_domains' => $schema->integer(),
+                'subdomains' => $schema->integer(),
+                'inodes' => $schema->integer(),
+            ])->description('Resource limits; -1 is unlimited. Each is optional: memory defaults to the server\'s project default, disk to unlimited, the rest to none.'),
+            'settings' => $schema->object(fn ($schema): array => [
+                'php_fpm_pool_settings' => $schema->string(),
+                'lsphp_settings' => $schema->string(),
+                'redis_config' => $schema->string(),
+            ])->description('Hosting settings, stored as given.'),
         ];
     }
 }

@@ -4,6 +4,7 @@ namespace App\Console\Commands\Backup\Project;
 
 use App\Console\Commands\Concerns\ConfirmsChanges;
 use App\Exceptions\ProblemException;
+use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\NewProjectInput;
 use App\Lib\Project\ProjectRestore;
 use App\Models\Backup as BackupRecord;
@@ -24,6 +25,18 @@ class RestoreIntoCommand extends Command
         {--force : Skip confirmation}';
 
     protected $description = 'Restore a project backup into a new project, in-process';
+
+    /** The new project's limits, with the options `project:limit:set` takes. */
+    public function __construct()
+    {
+        $this->signature .= implode('', array_map(
+            static fn (ResourceLimit $limit): string => " {--{$limit->option}= : The new project's "
+                .str_replace('-', ' ', $limit->option).($limit->unit === '' ? '' : ' in'.$limit->unit).'}',
+            ResourceLimit::all()
+        ));
+
+        parent::__construct();
+    }
 
     public function handle(): int
     {
@@ -108,6 +121,12 @@ class RestoreIntoCommand extends Command
         $domain = $this->option('domain');
         if (is_string($domain) && trim($domain) !== '') {
             $params['domain'] = strtolower(trim($domain));
+        }
+        foreach (ResourceLimit::all() as $limit) {
+            $value = $this->option($limit->option);
+            if (is_string($value) && trim($value) !== '') {
+                $params[$limit->key] = trim($value);
+            }
         }
 
         return NewProjectInput::fromArray($params);

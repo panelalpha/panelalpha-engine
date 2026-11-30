@@ -226,7 +226,13 @@ class BackupController extends Controller
             .'prefix. Answers 202 with the new project and a `task_id`; poll `GET /projects/{new_username}` '
             .'until `details.async_status.restore` is `completed` or `failed`. Files that hold the source\'s '
             .'database password get the new project\'s login and domain. Only a container project\'s backup '
-            .'holding no database beside its application database can be restored this way. CLI equivalent: '
+            .'holding no database beside its application database can be restored this way. `limits` and `settings` '
+            .'give the new project its resource limits and hosting settings as POST /projects takes them (or the flat '
+            .'create\'s `disk_space_limit`, `memory_limit`, ... instead of the objects); they are in force before the '
+            .'project is provisioned, so the restore already runs inside them. A refused value names the field as sent. '
+            .'A backup larger than a positive disk limit is refused with 422 `backup_exceeds_disk_limit` before '
+            .'anything is created. GET /system/info lists `backup_restore_into` in `features` where this call takes '
+            .'them; an engine without it may have the call and ignore them. CLI equivalent: '
             .'`php artisan project:backup:restore-into`.',
         security: [['bearerAuth' => []]],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
@@ -245,6 +251,8 @@ class BackupController extends Controller
                     description: 'The new project\'s main domain. Omitted, the engine allocates one.',
                 ),
                 new OA\Property(property: 'email', type: 'string', nullable: true),
+                new OA\Property(property: 'limits', ref: '#/components/schemas/ProjectLimits'),
+                new OA\Property(property: 'settings', ref: '#/components/schemas/ProjectCreateSettings'),
             ],
         )),
         tags: ['Backups'],
@@ -256,7 +264,7 @@ class BackupController extends Controller
             new OA\Response(response: 202, description: 'Restore accepted; the new project is in the body', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: 'Backup is not completed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, or `backup_exceeds_disk_limit`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function restoreInto(string $username, string $id, BackupRestoreIntoRequest $request, ProjectRestore $restore): JsonResponse
@@ -269,7 +277,7 @@ class BackupController extends Controller
             return $this->notCompleted();
         }
 
-        $task = $restore->queue($user, $backup, $request->newProjectInput());
+        $task = $request->answering(fn (): Task => $restore->queue($user, $backup, $request->newProjectInput()));
 
         return (new UserResource($restore->target()))
             ->additional(['task_id' => $task->id])

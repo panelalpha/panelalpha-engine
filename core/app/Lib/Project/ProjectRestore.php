@@ -30,6 +30,8 @@ class ProjectRestore
 {
     public const string ACTION = 'restore_into';
 
+    private const int MB = 1024 * 1024;
+
     private ?User $target = null;
 
     public function __construct(
@@ -64,6 +66,33 @@ class ProjectRestore
                     .'the source\'s copies of them, so it can only be restored into the project it was taken from.'
             );
         }
+    }
+
+    /**
+     * A backup larger than the disk the new project is given would fill its quota part way through the restore.
+     *
+     * @throws ProblemException
+     */
+    private static function assertFitsDiskLimit(BackupRecord $record, NewProjectInput $input): void
+    {
+        $limitMb = $input->params['disk_space_limit'] ?? null;
+        if (! is_numeric($limitMb) || (int) $limitMb <= 0) {
+            return;
+        }
+
+        $sizeBytes = (int) $record->items->sum('size_bytes');
+        $limitBytes = (int) $limitMb * self::MB;
+        if ($sizeBytes <= $limitBytes) {
+            return;
+        }
+
+        throw ProblemException::one(
+            'disk_space_limit',
+            'backup_exceeds_disk_limit',
+            'This backup holds '.(int) ceil($sizeBytes / self::MB).' MB, more than the new project\'s disk limit of '
+                .(int) $limitMb.' MB. Give the new project a larger disk limit, or -1 for none.',
+            ['size_bytes' => $sizeBytes, 'limit_bytes' => $limitBytes],
+        );
     }
 
     /** @return list<string> the backup's databases other than the source's application database */
@@ -156,6 +185,7 @@ class ProjectRestore
     private function createTarget(User $source, BackupRecord $record, NewProjectInput $input): User
     {
         self::assertRestorable($source, $record);
+        self::assertFitsDiskLimit($record, $input);
         Projects::assertDatabaseNamesFit($source, $input->params['username'].'_');
 
         $target = $this->creator->provisionForDeploy($input);

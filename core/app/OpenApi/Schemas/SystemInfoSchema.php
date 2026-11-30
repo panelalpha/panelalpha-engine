@@ -16,7 +16,9 @@ use OpenApi\Attributes as OA;
             description: 'What this engine\'s API offers that an older engine\'s does not; a client talking to engines of '
                 .'several versions checks this rather than the version. `project_source`: POST /projects takes the '
                 .'typed body with `source` (none, git, archive, project, wordpress), PUT /projects/{username}/source, '
-                .'POST /uploads and POST /vault/deploy-keys exist, and GET /projects/{username} returns `source`.',
+                .'POST /uploads and POST /vault/deploy-keys exist, and GET /projects/{username} returns `source`. '
+                .'`backup_restore_into`: POST /projects/{username}/backups/{id}/restore-into takes the new project\'s '
+                .'`limits` and `settings`.',
         ),
         new OA\Property(property: 'url', type: 'string', example: 'https://203-0-113-7.panelalpha.direct:2011', nullable: true, description: "The engine's base URL (APP_URL), on the name its TLS certificate is issued for"),
         new OA\Property(property: 'api_url', type: 'string', example: 'https://203-0-113-7.panelalpha.direct:2011/api', nullable: true),

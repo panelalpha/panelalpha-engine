@@ -4,6 +4,7 @@ namespace Tests\Integration\Backup;
 
 use App\Http\Middleware\Authenticate;
 use App\Jobs\RestoreBackupInto;
+use App\Lib\Host\ApiFeatures;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
 use App\Models\BackupItem;
@@ -211,6 +212,105 @@ class BackupRestoreIntoHttpTest extends TestCase
         $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
         $response->assertJsonPath('problems.0.code', 'name_taken');
         Queue::assertNothingPushed();
+    }
+
+    public function test_the_new_project_is_created_with_the_limits_and_settings_asked_for(): void
+    {
+        $source = $this->dindUser();
+        $backup = $this->completedBackup($source, $this->localContainer());
+
+        $response = $this->postJson($this->uri($source, $backup), [
+            'new_username' => 'copyproj',
+            'domain' => 'copyproj.test',
+            'limits' => ['disk' => 2048, 'memory' => 512, 'cpu' => 1, 'inodes' => 100000, 'subdomains' => 3],
+            'settings' => ['php_fpm_pool_settings' => 'pm.max_children=4'],
+        ]);
+
+        $this->assertSame(202, $response->getStatusCode(), (string) $response->getContent());
+        $details = User::findByUsername('copyproj')?->getDetails() ?? [];
+        $this->assertSame(2048, $details['disk_space_limit']);
+        $this->assertSame(512, $details['memory_limit']);
+        $this->assertEquals(1.0, $details['cpu_limit']);
+        $this->assertSame(100000, $details['inodes_limit']);
+        $this->assertSame(3, $details['subdomains_limit']);
+        $this->assertSame('pm.max_children=4', $details['php_fpm_pool_settings']);
+        Queue::assertPushed(RestoreBackupInto::class);
+    }
+
+    public function test_the_flat_spelling_sets_the_same_limits(): void
+    {
+        $source = $this->dindUser();
+        $backup = $this->completedBackup($source, $this->localContainer());
+
+        $response = $this->postJson($this->uri($source, $backup), [
+            'new_username' => 'copyproj',
+            'domain' => 'copyproj.test',
+            'disk_space_limit' => 2048,
+            'memory_limit' => 512,
+        ]);
+
+        $this->assertSame(202, $response->getStatusCode(), (string) $response->getContent());
+        $details = User::findByUsername('copyproj')?->getDetails() ?? [];
+        $this->assertSame(2048, $details['disk_space_limit']);
+        $this->assertSame(512, $details['memory_limit']);
+    }
+
+    public function test_a_backup_larger_than_the_disk_limit_is_refused_before_anything_is_created(): void
+    {
+        $source = $this->dindUser();
+        $backup = $this->completedBackup($source, $this->localContainer());
+        $this->setFilesSize($backup, 3 * 1024 * 1024);
+
+        $typed = $this->postJson($this->uri($source, $backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test', 'limits' => ['disk' => 2]]);
+        $flat = $this->postJson($this->uri($source, $backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test', 'disk_space_limit' => 2]);
+
+        $this->assertSame(422, $typed->getStatusCode(), (string) $typed->getContent());
+        $typed->assertJsonPath('problems.0.field', 'limits.disk');
+        $typed->assertJsonPath('problems.0.code', 'backup_exceeds_disk_limit');
+        $typed->assertJsonPath('problems.0.size_bytes', 3 * 1024 * 1024);
+        $typed->assertJsonPath('problems.0.limit_bytes', 2 * 1024 * 1024);
+        $this->assertSame(422, $flat->getStatusCode(), (string) $flat->getContent());
+        $flat->assertJsonPath('problems.0.field', 'disk_space_limit');
+        $flat->assertJsonPath('problems.0.code', 'backup_exceeds_disk_limit');
+        $this->assertNull(User::findByUsername('copyproj'));
+        Queue::assertNothingPushed();
+    }
+
+    public function test_a_backup_within_the_disk_limit_or_with_none_is_restored(): void
+    {
+        $source = $this->dindUser();
+        $backup = $this->completedBackup($source, $this->localContainer());
+        $this->setFilesSize($backup, 3 * 1024 * 1024);
+
+        $fits = $this->postJson($this->uri($source, $backup), ['new_username' => 'copyone', 'domain' => 'copyone.test', 'limits' => ['disk' => 3]]);
+        $unlimited = $this->postJson($this->uri($source, $backup), ['new_username' => 'copytwo', 'domain' => 'copytwo.test', 'limits' => ['disk' => -1]]);
+
+        $this->assertSame(202, $fits->getStatusCode(), (string) $fits->getContent());
+        $this->assertSame(202, $unlimited->getStatusCode(), (string) $unlimited->getContent());
+    }
+
+    public function test_an_invalid_limit_creates_nothing(): void
+    {
+        $source = $this->dindUser();
+        $backup = $this->completedBackup($source, $this->localContainer());
+
+        $response = $this->postJson($this->uri($source, $backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test', 'limits' => ['cpu' => -3]]);
+
+        $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.field', 'limits.cpu');
+        $this->assertNull(User::findByUsername('copyproj'));
+        Queue::assertNothingPushed();
+    }
+
+    public function test_the_engine_says_its_restore_into_takes_limits(): void
+    {
+        $this->assertContains('backup_restore_into', ApiFeatures::ALL);
+    }
+
+    private function setFilesSize(BackupRecord $backup, int $bytes): void
+    {
+        $backup->items()->update(['size_bytes' => $bytes]);
+        $backup->unsetRelation('items');
     }
 
     private function uri(User $source, BackupRecord $backup): string

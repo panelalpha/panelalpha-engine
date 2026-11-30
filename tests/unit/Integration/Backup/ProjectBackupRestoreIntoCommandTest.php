@@ -44,6 +44,48 @@ class ProjectBackupRestoreIntoCommandTest extends TestCase
         $this->assertSame('dind', $restore->calls[0]['params']['template']);
     }
 
+    public function test_the_new_project_takes_the_limits_given(): void
+    {
+        $source = $this->user('alice');
+        $backup = $this->backup($source);
+        $restore = $this->fakeRestore();
+        app()->instance(ProjectRestore::class, $restore);
+
+        $this->artisan('project:backup:restore-into', [
+            'project' => 'alice',
+            'backup' => $backup->id,
+            '--as' => 'bob',
+            '--domain' => 'bob.example.test',
+            '--disk-space-limit' => '2048',
+            '--memory-limit' => '512',
+            '--inodes-limit' => '-1',
+            '--force' => true,
+        ])->assertExitCode(0);
+
+        $this->assertSame('2048', $restore->calls[0]['params']['disk_space_limit']);
+        $this->assertSame('512', $restore->calls[0]['params']['memory_limit']);
+        $this->assertSame('-1', $restore->calls[0]['params']['inodes_limit']);
+    }
+
+    public function test_an_invalid_limit_is_refused_before_the_restore(): void
+    {
+        $source = $this->user('alice');
+        $backup = $this->backup($source);
+        $restore = $this->fakeRestore();
+        app()->instance(ProjectRestore::class, $restore);
+
+        $this->artisan('project:backup:restore-into', [
+            'project' => 'alice',
+            'backup' => $backup->id,
+            '--as' => 'bob',
+            '--disk-space-limit' => '-5',
+            '--force' => true,
+        ])->expectsOutput('The disk space limit must be -1 for unlimited, or 0 or more.')
+            ->assertExitCode(1);
+
+        $this->assertSame([], $restore->calls);
+    }
+
     public function test_it_refuses_an_unknown_project(): void
     {
         $this->artisan('project:backup:restore-into', ['project' => 'nobody', 'backup' => 1, '--as' => 'bob'])

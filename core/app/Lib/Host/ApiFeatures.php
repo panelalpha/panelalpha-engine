@@ -26,11 +26,15 @@ final class ApiFeatures
      */
     public const WORDPRESS_MIGRATION_DIRECTORY_PLUGIN = 'wordpress_migration_directory_plugin';
 
+    /** POST /projects/{username}/backups/{id}/restore-into takes the new project's `limits` and `settings`. */
+    public const BACKUP_RESTORE_INTO = 'backup_restore_into';
+
     /** @var list<string> */
     public const ALL = [
         self::PROJECT_SOURCE,
         self::PROJECT_SOURCE_ATTACH_COPY,
         self::WP_AUTO_UPDATE_ITEMS,
         self::WORDPRESS_MIGRATION_DIRECTORY_PLUGIN,
+        self::BACKUP_RESTORE_INTO,
     ];
 }

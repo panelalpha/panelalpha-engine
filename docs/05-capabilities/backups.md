@@ -116,6 +116,8 @@ Only a backup of a container project can be restored this way. A traditional PHP
 
 A restore into a new project runs as a task: the call answers with the new project and a task ID, and the project's `async_status.restore` becomes `completed` or `failed`. A failed one leaves the new project in place, marked failed like a failed deploy, with the reason in its error, so it can be inspected and deleted.
 
+The new project can be given its resource limits and hosting settings in the same call, as `limits` and `settings` objects like a project create takes them (or the create's flat fields, such as `disk_space_limit`). They are in force before the new project's account is built, so the restore itself runs inside its disk, memory and CPU limits. A backup larger than the disk limit asked for is refused before anything is created. GET /system/info lists `backup_restore_into` in `features` on an engine whose restore takes them.
+
 A token limited to some projects can restore only its own projects' backups, and only into a new project name that is in its list.
 
 ## Download one part

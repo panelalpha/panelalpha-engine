@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Backup;
 
+use App\Exceptions\ProblemException;
 use App\Http\Requests\BackupRestoreIntoRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -52,6 +53,105 @@ class BackupRestoreIntoRequestTest extends TestCase
 
         $this->assertSame('shop2', $request->newProjectInput()->params['username']);
         $this->assertSame('shop2.example.com', $request->newProjectInput()->params['domain']);
+    }
+
+    public function test_limits_and_settings_become_the_creates_own_fields(): void
+    {
+        $params = $this->request([
+            'new_username' => 'shop2',
+            'limits' => ['disk' => 2048, 'memory' => 512, 'cpu' => 1, 'inodes' => 100000, 'mysql_databases' => 0],
+            'settings' => ['php_fpm_pool_settings' => 'pm.max_children=4'],
+        ])->newProjectInput()->params;
+
+        $this->assertSame(2048, $params['disk_space_limit']);
+        $this->assertSame(512, $params['memory_limit']);
+        $this->assertSame(1, $params['cpu_limit']);
+        $this->assertSame(100000, $params['inodes_limit']);
+        $this->assertSame(0, $params['mysql_databases_limit']);
+        $this->assertSame('pm.max_children=4', $params['php_fpm_pool_settings']);
+        $this->assertArrayNotHasKey('limits', $params);
+        $this->assertArrayNotHasKey('settings', $params);
+    }
+
+    public function test_the_flat_spelling_is_taken_too(): void
+    {
+        $params = $this->request([
+            'new_username' => 'shop2',
+            'disk_space_limit' => 2048,
+            'memory_limit' => 512,
+            'redis_config' => 'maxmemory 64mb',
+        ])->newProjectInput()->params;
+
+        $this->assertSame(2048, $params['disk_space_limit']);
+        $this->assertSame(512, $params['memory_limit']);
+        $this->assertSame('maxmemory 64mb', $params['redis_config']);
+    }
+
+    public function test_without_limits_the_new_project_gets_the_default_memory_as_a_create_does(): void
+    {
+        $params = $this->request(['new_username' => 'shop2'])->newProjectInput()->params;
+
+        $this->assertIsInt($params['memory_limit']);
+        $this->assertGreaterThan(0, $params['memory_limit']);
+        $this->assertArrayNotHasKey('disk_space_limit', $params);
+    }
+
+    public function test_a_refused_limit_is_named_as_it_was_sent(): void
+    {
+        $typed = $this->refusal(['new_username' => 'shop2', 'limits' => ['disk' => -5]]);
+        $this->assertSame('limits.disk', $typed['field']);
+        $this->assertSame('disk_space_limit_min', $typed['code']);
+
+        $flat = $this->refusal(['new_username' => 'shop2', 'disk_space_limit' => -5]);
+        $this->assertSame('disk_space_limit', $flat['field']);
+        $this->assertSame('disk_space_limit_min', $flat['code']);
+    }
+
+    public function test_a_container_projects_memory_floor_holds(): void
+    {
+        $problem = $this->refusal(['new_username' => 'shop2', 'limits' => ['memory' => 64]]);
+
+        $this->assertSame('limits.memory', $problem['field']);
+    }
+
+    public function test_a_value_of_the_wrong_type_is_refused(): void
+    {
+        $problem = $this->refusal(['new_username' => 'shop2', 'settings' => ['redis_config' => ['maxmemory' => 1]]]);
+
+        $this->assertSame('settings.redis_config', $problem['field']);
+    }
+
+    public function test_the_groups_are_checked_as_a_create_checks_them(): void
+    {
+        $this->assertSame('limits.disk_space_limit', $this->refusal(['new_username' => 'shop2', 'limits' => ['disk_space_limit' => 1]])['field']);
+        $this->assertSame('limits_must_be_object', $this->refusal(['new_username' => 'shop2', 'limits' => 'big'])['code']);
+
+        $legacy = $this->refusal(['new_username' => 'shop2', 'limits' => ['disk' => 1], 'memory_limit' => 512]);
+        $this->assertSame('memory_limit', $legacy['field']);
+        $this->assertSame('legacy_field', $legacy['code']);
+        $this->assertSame('limits.memory', $legacy['replacement']);
+    }
+
+    public function test_the_name_and_domain_keep_their_own_fields_beside_typed_limits(): void
+    {
+        $problem = $this->refusal(['new_username' => 'Not-Valid!', 'limits' => ['disk' => 1]]);
+
+        $this->assertSame('new_username', $problem['field']);
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function refusal(array $payload): array
+    {
+        try {
+            $this->request($payload);
+        } catch (ProblemException $e) {
+            return $e->problems[0];
+        }
+
+        $this->fail('The request was not refused.');
     }
 
     /**

@@ -41,12 +41,15 @@ final class CreateFields
 
     /**
      * The same refusal with every field renamed, and the same status.
+     *
+     * @param  ?callable(string): string  $typed  how a field is renamed; {@see typed()} when null
      */
-    public static function renamed(ValidationException $e): ValidationException
+    public static function renamed(ValidationException $e, ?callable $typed = null): ValidationException
     {
+        $typed ??= self::typed(...);
         $renamed = $e instanceof ProblemException
-            ? ProblemException::of(array_map(self::renamedProblem(...), $e->problems))
-            : ValidationException::withMessages(self::renamedErrors($e->errors()));
+            ? ProblemException::of(array_map(static fn (array $problem): array => self::renamedProblem($problem, $typed), $e->problems))
+            : ValidationException::withMessages(self::renamedErrors($e->errors(), $typed));
         $renamed->status = $e->status;
 
         return $renamed;
@@ -58,39 +61,42 @@ final class CreateFields
      * @template T
      *
      * @param  callable(): T  $work
+     * @param  ?callable(string): string  $typed  how a field is renamed; {@see typed()} when null
      * @return T
      *
      * @throws ValidationException
      */
-    public static function answering(callable $work): mixed
+    public static function answering(callable $work, ?callable $typed = null): mixed
     {
         try {
             return $work();
         } catch (ValidationException $e) {
-            throw self::renamed($e);
+            throw self::renamed($e, $typed);
         }
     }
 
     /**
      * @param  array<string, mixed>  $problem
+     * @param  callable(string): string  $typed
      * @return array{field: string, code: string, message: string}
      */
-    private static function renamedProblem(array $problem): array
+    private static function renamedProblem(array $problem, callable $typed): array
     {
-        $problem['field'] = self::typed((string) ($problem['field'] ?? ''));
+        $problem['field'] = $typed((string) ($problem['field'] ?? ''));
 
         return $problem;
     }
 
     /**
      * @param  array<string, list<string>>  $errors
+     * @param  callable(string): string  $typed
      * @return array<string, list<string>>
      */
-    private static function renamedErrors(array $errors): array
+    private static function renamedErrors(array $errors, callable $typed): array
     {
         $renamed = [];
         foreach ($errors as $field => $messages) {
-            $renamed[self::typed((string) $field)] = $messages;
+            $renamed[$typed((string) $field)] = $messages;
         }
 
         return $renamed;
