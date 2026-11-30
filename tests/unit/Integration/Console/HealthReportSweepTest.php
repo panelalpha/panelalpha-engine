@@ -67,6 +67,32 @@ class HealthReportSweepTest extends TestCase
     }
 
     /**
+     * A finding says why it is one: the sweep sends the sentence a deploy of the same broken project ends
+     * with, so a group of findings is not titled "no diagnostic detail" for days.
+     */
+    public function test_a_finding_names_the_stopped_container_as_a_deploy_of_it_would(): void
+    {
+        $details = [
+            AppHealth::DETAIL_CHECKED => true,
+            AppHealth::DETAIL_HEALTHY => false,
+            AppHealth::DETAIL_SERVING => 'stopped',
+            AppHealth::DETAIL_PORTS => [['port' => 3000, 'status' => AppHealth::STATUS_FAIL, 'http_code' => null]],
+            AppHealth::DETAIL_CHECKS => [[
+                'id' => 'app-stopped',
+                'severity' => 'error',
+                'message' => 'The application container is stopped. Docker reports app (Exited (0) About a minute ago). '
+                    .'Nothing answered because it is not running. Start it with container_project_action up, or redeploy.',
+            ]],
+        ];
+
+        $sentence = AppHealth::findingSentence($details);
+
+        $this->assertStringContainsString('The application container is stopped.', $sentence);
+        $this->assertStringContainsString('Start it with container_project_action up, or redeploy.', $sentence);
+        $this->assertSame('', AppHealth::findingSentence([]));
+    }
+
+    /**
      * The probe of an account whose container is down asks nothing and finds no failed check, yet the account serves
      * nothing: it is listed, served as stopped, with the probe's reason as the cause.
      */

@@ -1848,6 +1848,32 @@ SH;
     }
 
     /**
+     * Why this account is not serving itself, in one sentence: each failed check's own message, whichever
+     * its severity, as the six-hourly sweep's own table already names them.
+     *
+     * Without a message, Monitoring groups days of findings under "no diagnostic detail" and the event says only
+     * that the account is down. Nothing here is new
+     * to a report — every one of these sentences is already logged, and the deploy path sends the same checks'
+     * messages for the same verdict ({@see servingWarnings()}).
+     *
+     * Not answering is deliberately not prefixed: a project with no application container answers nothing
+     * either, and "the application started" would be a claim about it that nothing supports.
+     *
+     * @param  array<string, mixed>  $details
+     */
+    public static function findingSentence(array $details): string
+    {
+        $messages = [];
+        foreach (self::failedChecks($details) as $failure) {
+            if (trim($failure['message']) !== '') {
+                $messages[] = trim($failure['message']);
+            }
+        }
+
+        return implode(' | ', $messages);
+    }
+
+    /**
      * The app answers inside the account and the site does not: a gateway error at the domain, or a refused connection.
      * Any other difference stays a log line ({@see reportReachability()}): an app that varies by Host is not broken.
      *

@@ -580,8 +580,9 @@ class Telemetry
     }
 
     /**
-     * Partial, as the account is deployed and not serving what it was deployed to serve, signed by the first
-     * failing check; the project facts are read fresh, since time has passed.
+     * Partial, as the account is deployed and not serving what it was deployed to serve, signed by what it
+     * serves, and saying why when there is a cause to name: a finding with no message is one nobody can
+     * triage. The project facts are read fresh, since time has passed.
      *
      * @param  array<string, mixed>  $details
      * @return array<string, mixed>
@@ -600,7 +601,7 @@ class Telemetry
             'username' => $fields->username,
             'latest' => self::safely(fn (): array => self::latestWithoutPlan($fields->username), []),
             'details' => $details,
-            'error' => '',
+            'error' => self::safely(fn (): string => AppHealth::findingSentence($details), ''),
             'signal' => is_string($serving) && $serving !== '' ? 'health-'.$serving : 'health-degraded',
         ] + self::projectFacts($fields, $details);
     }
