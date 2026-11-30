@@ -3,11 +3,11 @@
 namespace App\System\Project\Backup;
 
 use App\Exceptions\ProblemException;
+use App\Lib\Project\Restore\RestoreSource;
 use App\Models\Backup as BackupRecord;
 use App\Models\MysqlUser;
 use App\Models\User;
 use App\System\Project\Dind\AppDatabase;
-use App\System\Projects;
 use App\System\Services\Mysql;
 use App\System\Services\Mysql\DatabaseCopier;
 use App\System\Services\Mysql\DatabaseCopyResult;
@@ -30,7 +30,7 @@ final class RestoredDatabases
     /**
      * @throws ProblemException 422 for a database whose login cannot be carried, 409 for a name already taken
      */
-    public function assertCanCarry(User $source, BackupRecord $record, string $targetPrefix): void
+    public function assertCanCarry(RestoreSource $source, BackupRecord $record, string $targetPrefix): void
     {
         $uncarried = $this->uncarriedLogins($source, $record);
         if ($uncarried !== []) {
@@ -47,7 +47,7 @@ final class RestoredDatabases
      * Checked again when the restore runs, before anything is created: a name taken since the call would be recorded as
      * the new project's, and dropped with it.
      */
-    public function refuseTakenNames(User $source, BackupRecord $record, User $target): void
+    public function refuseTakenNames(RestoreSource $source, BackupRecord $record, User $target): void
     {
         $taken = $this->namesTaken($source, $record, $target->getMysqlPrefix());
         if ($taken !== []) {
@@ -61,13 +61,20 @@ final class RestoredDatabases
      * @return DatabaseCopyResult source database => new database, and source user => new user; new passwords only for
      *                            a PHP hosting copy, whose WordPress is pointed at them
      */
-    public function create(User $source, User $target, BackupRecord $record): DatabaseCopyResult
+    public function create(RestoreSource $source, User $target, BackupRecord $record): DatabaseCopyResult
     {
-        if (! Projects::isDind($source)) {
-            return $this->copier()->createProjectDatabases($source, $target, self::backedUp($record), static function (string $line): void {});
+        if (! $source->runsInContainers()) {
+            return $this->copier()->createCopiedDatabases(
+                $source->mysqlPrefix(),
+                $source->mysqlUsers(),
+                $source->grantsOf(...),
+                $target,
+                self::backedUp($record),
+                static function (string $line): void {},
+            );
         }
 
-        if (AppDatabase::isOwnedBy($source)) {
+        if ($source->ownsAppDatabase()) {
             AppDatabase::provision($target, $this->mysql);
         }
 
@@ -91,7 +98,7 @@ final class RestoredDatabases
         return array_values(array_unique($names));
     }
 
-    private function carryOtherDatabases(User $source, User $target, BackupRecord $record): DatabaseCopyResult
+    private function carryOtherDatabases(RestoreSource $source, User $target, BackupRecord $record): DatabaseCopyResult
     {
         $copier = $this->copier();
         $databases = [];
@@ -106,7 +113,7 @@ final class RestoredDatabases
                 $login = AppDatabase::nameFor($target);
             } else {
                 $login = $users[$user] = self::mapped($user, $source, $target->getMysqlPrefix());
-                $this->carryLogin($target, $user, $login);
+                $this->carryLogin($source, $target, $user, $login);
             }
             foreach ($grants as $database => $privileges) {
                 $this->mysql->privileges()->updatePrivileges($login, $databases[$database], $privileges);
@@ -117,9 +124,9 @@ final class RestoredDatabases
     }
 
     /** As {@see DatabaseCopier::createTargetDatabase()}: a user the server refused, one already there among them, is not the copy's to drop. */
-    private function carryLogin(User $target, string $from, string $to): void
+    private function carryLogin(RestoreSource $source, User $target, string $from, string $to): void
     {
-        $hash = $this->mysql->users()->nativePasswordHash($from);
+        $hash = $source->nativePasswordHash($from);
         if ($hash === null) {
             throw new \RuntimeException("MySQL user '{$from}' no longer signs in with mysql_native_password, so '{$to}' cannot be given its password.");
         }
@@ -139,15 +146,15 @@ final class RestoredDatabases
      *
      * @return list<string> one message per database that cannot be repointed, naming it
      */
-    private function uncarriedLogins(User $source, BackupRecord $record): array
+    private function uncarriedLogins(RestoreSource $source, BackupRecord $record): array
     {
-        if (! Projects::isDind($source)) {
+        if (! $source->runsInContainers()) {
             return [];
         }
 
         $messages = [];
         foreach ($this->loginsOn($source, $this->otherDatabases($source, $record)) as $user => $grants) {
-            if ($this->isApplicationLogin($source, $user) || $this->mysql->users()->nativePasswordHash($user) !== null) {
+            if ($this->isApplicationLogin($source, $user) || $source->nativePasswordHash($user) !== null) {
                 continue;
             }
             foreach (array_keys($grants) as $database) {
@@ -163,11 +170,11 @@ final class RestoredDatabases
     /**
      * @return list<array{kind: string, name: string}>
      */
-    private function namesTaken(User $source, BackupRecord $record, string $targetPrefix): array
+    private function namesTaken(RestoreSource $source, BackupRecord $record, string $targetPrefix): array
     {
-        if (! Projects::isDind($source)) {
+        if (! $source->runsInContainers()) {
             $databases = self::backedUp($record);
-            $users = $source->mysqlUsers()->pluck('user')->all();
+            $users = $source->mysqlUsers();
         } else {
             $databases = $this->otherDatabases($source, $record);
             $users = array_values(array_filter(
@@ -181,9 +188,9 @@ final class RestoredDatabases
     }
 
     /** @return list<string> a container backup's databases beside the application's */
-    private function otherDatabases(User $source, BackupRecord $record): array
+    private function otherDatabases(RestoreSource $source, BackupRecord $record): array
     {
-        $application = AppDatabase::nameFor($source);
+        $application = AppDatabase::nameForPrefix($source->mysqlPrefix());
 
         return array_values(array_filter(self::backedUp($record), static fn (string $name): bool => $name !== $application));
     }
@@ -194,17 +201,17 @@ final class RestoredDatabases
      * @param  list<string>  $databases
      * @return array<string, array<string, string>> user => database => privileges
      */
-    private function loginsOn(User $source, array $databases): array
+    private function loginsOn(RestoreSource $source, array $databases): array
     {
         if ($databases === []) {
             return [];
         }
 
         $logins = [];
-        foreach ($source->mysqlUsers()->pluck('user') as $user) {
-            $grants = array_intersect_key($this->mysql->privileges()->showPrivileges((string) $user), array_flip($databases));
+        foreach ($source->mysqlUsers() as $user) {
+            $grants = array_intersect_key($source->grantsOf($user), array_flip($databases));
             if ($grants !== []) {
-                $logins[(string) $user] = $grants;
+                $logins[$user] = $grants;
             }
         }
 
@@ -212,14 +219,14 @@ final class RestoredDatabases
     }
 
     /** The login the source's deploy made for its application database, which the new project gets anew. */
-    private function isApplicationLogin(User $source, string $user): bool
+    private function isApplicationLogin(RestoreSource $source, string $user): bool
     {
-        return $user === AppDatabase::nameFor($source) && AppDatabase::isOwnedBy($source);
+        return $user === AppDatabase::nameForPrefix($source->mysqlPrefix()) && $source->ownsAppDatabase();
     }
 
-    private static function mapped(string $name, User $source, string $targetPrefix): string
+    private static function mapped(string $name, RestoreSource $source, string $targetPrefix): string
     {
-        return DatabaseCopier::mapName($name, $source->getMysqlPrefix(), $targetPrefix);
+        return DatabaseCopier::mapName($name, $source->mysqlPrefix(), $targetPrefix);
     }
 
     /** @param array{kind: string, name: string} $taken */

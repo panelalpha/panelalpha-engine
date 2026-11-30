@@ -7,6 +7,8 @@ use App\Exceptions\ProblemException;
 use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\NewProjectInput;
 use App\Lib\Project\ProjectRestore;
+use App\Lib\Project\Restore\LiveProjectSource;
+use App\Lib\Project\Restore\RestoreSource;
 use App\Models\Backup as BackupRecord;
 use App\Models\User;
 use Illuminate\Console\Command;
@@ -93,7 +95,7 @@ class RestoreIntoCommand extends Command
     private function restoreInto(User $user, BackupRecord $record, string $newUsername): int
     {
         try {
-            $target = app(ProjectRestore::class)->restoreNow($user, $record, $this->newProjectInput($user, $newUsername));
+            $target = app(ProjectRestore::class)->restoreNow($user, $record, $this->newProjectInput(LiveProjectSource::of($user), $newUsername));
         } catch (ValidationException $e) {
             $this->error(self::reason($e));
 
@@ -114,10 +116,10 @@ class RestoreIntoCommand extends Command
      *
      * @throws ValidationException
      */
-    private function newProjectInput(User $source, string $newUsername): NewProjectInput
+    private function newProjectInput(RestoreSource $source, string $newUsername): NewProjectInput
     {
         $params = ['username' => strtolower(trim($newUsername))];
-        $template = ProjectRestore::templateFor($source);
+        $template = $source->template();
         if ($template !== null) {
             $params['template'] = $template;
         }
