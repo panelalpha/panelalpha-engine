@@ -340,7 +340,7 @@ class BackupCreateTest extends TestCase
 
         $manifest = json_decode($storage->objects['alice/1/manifest.json'], true, flags: JSON_THROW_ON_ERROR);
 
-        $this->assertSame(1, $manifest['manifest_version']);
+        $this->assertSame(1, $manifest['schema_version']);
         $listed = array_column($manifest['items'], 'sha256', 'file');
         foreach ($record->items as $item) {
             if (($item->details['type'] ?? null) === 'manifest') {

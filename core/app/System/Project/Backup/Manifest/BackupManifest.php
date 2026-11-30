@@ -40,6 +40,7 @@ final class BackupManifest
             new FtpSection,
             new SftpSection,
             new AccessSection,
+            new WordPressSection,
         ]);
     }
 
@@ -59,7 +60,7 @@ final class BackupManifest
     public function document(): array
     {
         $document = [
-            'manifest_version' => self::VERSION,
+            'schema_version' => self::VERSION,
             'engine' => ['version' => (string) config('system.version')],
             'backup' => $this->backup(),
         ];
