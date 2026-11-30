@@ -478,6 +478,7 @@ class DeployReport
         array $details = []
     ): array {
         $named = $signature === null ? '' : self::truncate(Redactor::text($signature, $username, $repoMask), self::MAX_SIGNATURE_BYTES);
+
         return [
             'stage' => $stage,
             'rule' => $signal,

@@ -54,6 +54,8 @@ class StagingDirectoryRootFallbackTest extends TestCase
 
     public function test_an_existing_directory_another_user_owns_is_refused(): void
     {
+        $this->requiresRoot();
+
         mkdir($this->account.'/5', 0700);
         chown($this->account.'/5', self::STRANGER);
 
@@ -70,6 +72,8 @@ class StagingDirectoryRootFallbackTest extends TestCase
 
     public function test_an_account_directory_another_user_prepared_is_refused(): void
     {
+        $this->requiresRoot();
+
         chown($this->account, self::STRANGER);
 
         $this->assertRefused($this->account.'/5/', $this->account);
@@ -146,6 +150,13 @@ class StagingDirectoryRootFallbackTest extends TestCase
         $this->expectExceptionMessage('Invalid staging path: '.StagingDirectory::root().'/alice/../../etc/');
 
         $this->staging()->ensure(StagingDirectory::root().'/alice/../../etc/');
+    }
+
+    private function requiresRoot(): void
+    {
+        if (!function_exists('posix_getuid') || posix_getuid() !== 0) {
+            $this->markTestSkipped('Handing a directory to another user takes root.');
+        }
     }
 
     private function assertRefused(string $path, string $untrusted): void

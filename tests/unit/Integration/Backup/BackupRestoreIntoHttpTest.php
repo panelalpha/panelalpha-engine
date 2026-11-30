@@ -34,6 +34,7 @@ class BackupRestoreIntoHttpTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->storageRoot = sys_get_temp_dir().'/pa-backup-into-http-'.bin2hex(random_bytes(4));
         $this->bootInMemoryDatabase();
         $this->provideTemplate('dind');
         $this->provideTemplate('default');
@@ -42,8 +43,6 @@ class BackupRestoreIntoHttpTest extends TestCase
         Queue::fake();
         LocalRoot::answerLocally();
         $this->bindMysql();
-
-        $this->storageRoot = sys_get_temp_dir().'/pa-backup-into-http-'.bin2hex(random_bytes(4));
         mkdir($this->storageRoot, 0777, true);
     }
 

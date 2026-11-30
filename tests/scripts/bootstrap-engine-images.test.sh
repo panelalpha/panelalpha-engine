@@ -84,7 +84,7 @@ local_image() { printf '%s' "$2" >"$TMP/local/image-$1"; }
 published() { printf '%s' "$2" >"$TMP/registry/image-$1"; }
 label() { cat "$TMP/local/image-$1" 2>/dev/null; }
 builds() { grep -o ' build .*' "$TMP/calls" | sed 's/ --build-arg [^ ]*//; s/^ build //' | tr '\n' ' ' | sed 's/ $//'; }
-pulls() { grep -o ' pull .*' "$TMP/calls" | sed 's/^ pull --quiet --ignore-pull-failures //' | tr '\n' ' ' | sed 's/ $//'; }
+pulls() { grep -o ' pull .*' "$TMP/calls" | sed 's/^ pull --policy always --quiet --ignore-pull-failures //' | tr '\n' ' ' | sed 's/ $//'; }
 
 import_engine_image_functions
 for fn in engine_image_inputs engine_image_sources engine_image_built_from engine_built_images engine_published_sources \
