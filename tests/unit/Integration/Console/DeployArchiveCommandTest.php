@@ -11,6 +11,7 @@ use App\Jobs\RebuildProject;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Platform\DeployPlan;
 use App\Lib\Deploy\Platform\RecipeChoiceContext;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Project\ArchiveDrop;
 use App\Lib\Project\ApiAccess;
 use App\Lib\Project\ProjectRebuild;
@@ -77,6 +78,7 @@ class DeployArchiveCommandTest extends TestCase
         Queue::assertPushed(RebuildProject::class, static fn (RebuildProject $job): bool => $job->action === ProjectRebuild::DEPLOY_ARCHIVE
             && $job->zipPath === self::DROPPED
             && $job->recipe === 'php'
+            && $job->archiveMode === 'replace'
             && $job->ownsArchive);
         $task = Task::query()->sole();
         $this->assertSame(RebuildProject::class, $task->job_type);
@@ -85,6 +87,17 @@ class DeployArchiveCommandTest extends TestCase
         $this->assertSame(self::DROPPED, $task->details['zip_path']);
         $this->assertNull(app(RecipeChoiceContext::class)->get(), 'the recipe travels with the job, not in this process');
         $this->assertSame(['put', 'assertArchive'], array_column($this->calls, 0), 'the job removes the archive, not the command');
+    }
+
+    public function test_the_mode_asked_for_travels_with_the_job(): void
+    {
+        $this->makeUser('alice', ['template' => 'dind']);
+
+        $this->artisan('project:deploy-archive', ['--project' => 'alice', '--file' => $this->archive, '--mode' => 'overwrite', '--no-wait' => true])
+            ->assertExitCode(0);
+
+        Queue::assertPushed(RebuildProject::class, static fn (RebuildProject $job): bool => $job->archiveMode === 'overwrite');
+        $this->assertSame('overwrite', Task::query()->sole()->details['mode']);
     }
 
     /** As an API caller's upload is: the deploy names the archive by its file name. */
@@ -310,6 +323,7 @@ class DeployArchiveCommandTest extends TestCase
             'missing file' => [['--project' => 'alice', '--file' => '/nonexistent/app.zip'], 'put it under /opt/panelalpha on the host'],
             'unsupported format' => [['--project' => 'alice', '--file' => __FILE__], 'Unsupported archive format'],
             'malformed env var' => [['--project' => 'alice', '--file' => '@archive', '--env-var' => ['NOEQUALS']], 'expects KEY=VALUE'],
+            'unknown mode' => [['--project' => 'alice', '--file' => '@archive', '--mode' => 'merge'], '--mode must be replace or overwrite'],
         ];
     }
 
@@ -369,8 +383,9 @@ class DeployArchiveCommandTest extends TestCase
                 bool $ownsArchive = false,
                 array $details = [],
                 ?ArchiveSource $archive = null,
+                ?ArchiveImportMode $mode = null,
             ): Task {
-                $task = parent::queue($user, $action, $zipPath, $plan, $recipe, $git, $ownsArchive, $details, $archive);
+                $task = parent::queue($user, $action, $zipPath, $plan, $recipe, $git, $ownsArchive, $details, $archive, $mode);
                 $this->test->work($task);
 
                 return $task;

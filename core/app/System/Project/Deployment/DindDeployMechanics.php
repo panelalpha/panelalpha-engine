@@ -3,6 +3,7 @@
 namespace App\System\Project\Deployment;
 
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Domains\PublicUrl;
 use App\Lib\Findings\Finding;
 use App\Lib\Project\ProjectNameRefusal;
@@ -175,7 +176,7 @@ final class DindDeployMechanics implements DeployMechanics
     }
 
     /** Wipes ~/project for a rebuild; a git re-clone stops the app itself, once the new source is in hand. */
-    public function syncHostingForSourceRebuild(?string $zipPath): void
+    public function syncHostingForSourceRebuild(?string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
         $project = $this->aggregate();
         if (! $this->reclonesOnRebuild($zipPath)) {
@@ -184,7 +185,7 @@ final class DindDeployMechanics implements DeployMechanics
         $this->logger()?->info('Preparing the account directories and Linux user');
         $project->prepareLinuxIsolation();
         if ($this->hasArchive($zipPath)) {
-            $project->importProjectArchive($zipPath);
+            $project->importProjectArchive($zipPath, $mode);
         }
         $this->logger()?->info("Recreating the account's outer compose file");
         $project->recreateOuterCompose();
@@ -270,10 +271,10 @@ final class DindDeployMechanics implements DeployMechanics
         $this->prepareApplication();
     }
 
-    public function ingestArchive(string $zipPath): void
+    public function ingestArchive(string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
         $this->keepCheckoutReadable();
-        $this->aggregate()->importProjectArchive($zipPath);
+        $this->aggregate()->importProjectArchive($zipPath, $mode);
         $this->prepareApplication(excludeArtifacts: false);
     }
 

@@ -20,6 +20,7 @@ use App\Lib\Deploy\Detect\DeployRefusal;
 use App\Lib\Deploy\EnvVarOverrides;
 use App\Lib\Deploy\Platform\DeployPlan;
 use App\Lib\Deploy\Platform\PlatformStage;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Deploy\Source\GitUrl;
 use App\Lib\Deploy\Source\UploadedArchive;
 use App\Lib\Deploy\Workload\Workload;
@@ -69,6 +70,7 @@ class ProjectRebuild
      * @param  bool  $ownsArchive  the archive at $zipPath was put into the project for this run alone, which removes it once it ends
      * @param  array<string, mixed>  $details  more to show on the task, such as the source an attach deploys
      * @param  ?ArchiveSource  $archive  an archive deploy's upload or URL, put into the project by the job
+     * @param  ?ArchiveImportMode  $mode  how the archive is written into ~/project; null for a run that imports none
      */
     public function queue(
         User $user,
@@ -80,6 +82,7 @@ class ProjectRebuild
         bool $ownsArchive = false,
         array $details = [],
         ?ArchiveSource $archive = null,
+        ?ArchiveImportMode $mode = null,
     ): Task {
         $task = Task::start(
             jobType: RebuildProject::class,
@@ -90,13 +93,14 @@ class ProjectRebuild
                 'domain' => $user->domain,
                 'action' => $action,
                 'zip_path' => $zipPath,
+                'mode' => $mode?->value,
                 'trigger' => TaskTrigger::current(),
                 ...$git,
                 ...$details,
             ], static fn (mixed $v): bool => $v !== null),
         );
         RebuildProject::dispatch(
-            $user->username, $action, $zipPath, $plan?->toArray(), $recipe, $git !== [] ? $git : null, (int) $user->getKey(), $ownsArchive, $archive?->toArray(),
+            $user->username, $action, $zipPath, $plan?->toArray(), $recipe, $git !== [] ? $git : null, (int) $user->getKey(), $ownsArchive, $archive?->toArray(), $mode?->value,
         )->attachTask($task);
 
         return $task;
@@ -329,10 +333,17 @@ class ProjectRebuild
      *
      * @throws ValidationException
      */
-    public function run(User $user, string $action, ?DeployLogger $logger, ?string $zipPath, array $git = [], ?ArchiveSource $archive = null): array
-    {
+    public function run(
+        User $user,
+        string $action,
+        ?DeployLogger $logger,
+        ?string $zipPath,
+        array $git = [],
+        ?ArchiveSource $archive = null,
+        ArchiveImportMode $mode = ArchiveImportMode::Replace,
+    ): array {
         if ($action === self::DEPLOY_ARCHIVE) {
-            $this->deployArchive($user, $logger, $archive ?? ArchiveSource::path((string) $zipPath));
+            $this->deployArchive($user, $logger, $archive ?? ArchiveSource::path((string) $zipPath), $mode);
 
             return [];
         }
@@ -346,7 +357,7 @@ class ProjectRebuild
             return [];
         }
 
-        $this->rebuild($user, $logger, $zipPath);
+        $this->rebuild($user, $logger, $zipPath, $mode);
 
         return [];
     }
@@ -408,10 +419,10 @@ class ProjectRebuild
      * A DinD rebuild goes through DeploymentWorkflow, PhpHosting only recreates the outer hosting. A failure gets a code and stage;
      * a ValidationException (ProblemException is one) passes through, as does the lock conflict a template rebuild takes here.
      */
-    private function rebuild(User $user, ?DeployLogger $logger, ?string $zipPath): void
+    private function rebuild(User $user, ?DeployLogger $logger, ?string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
         try {
-            $this->project($user)->rebuildFromSource($logger, $zipPath);
+            $this->project($user)->rebuildFromSource($logger, $zipPath, $mode);
             $this->project($user)->system()->webserver()->rebuildDomains();
             self::recordSucceeded($user);
         } catch (DeployCancelledException $e) {
@@ -427,12 +438,12 @@ class ProjectRebuild
      * The proxy is re-rendered as a rebuild does it, or an app on another port answers 502 behind a green deploy. An
      * upload or a URL is put into the project first and removed afterwards, whatever happened.
      */
-    private function deployArchive(User $user, ?DeployLogger $logger, ArchiveSource $archive): void
+    private function deployArchive(User $user, ?DeployLogger $logger, ArchiveSource $archive, ArchiveImportMode $mode): void
     {
         $zipPath = null;
         try {
             $zipPath = $this->archives()->materialise($user, $archive);
-            $this->project($user)->deployment()->deployFromArchive($logger, $zipPath);
+            $this->project($user)->deployment()->deployFromArchive($logger, $zipPath, $mode);
             $this->project($user)->system()->webserver()->rebuildDomains();
             self::recordSucceeded($user);
         } catch (DeployCancelledException $e) {

@@ -81,9 +81,15 @@ Rebuild this project.
 
 Use it after you change files directly on a project without a repository, after you change an environment variable or when a site has degraded and you want it put back the way it shipped.
 
+A new version of a project without a repository can come as an archive, deployed in one of two ways. **Replace** (the default) makes `~/project` exactly the archive: every file the archive does not carry is removed, including what the application wrote there since the last deploy, such as uploads, logs or a cache. **Overwrite** writes the archive's files over the ones of the same name and removes nothing, so an archive of only the changed code is enough. Neither can be undone, so say which one you mean.
+
+```text
+Deploy /project/update.zip over this project, keeping the files it does not carry.
+```
+
 A rebuild runs in the background, and so does deploying an uploaded archive. The engine answers the assistant at once and the assistant follows the deploy until it ends, however long the build takes. Asking again while one is still running is refused and points at the one already under way, so a slow deploy is never started twice.
 
-On the server, `pae project:deploy-archive` queues the deploy and follows it. Add `--no-wait` to print the task and return, or `--timeout` to stop watching after that many seconds (1800 by default). Pressing Ctrl-C stops only the printing: the deploy carries on.
+On the server, `pae project:deploy-archive` queues the deploy and follows it; `--mode=overwrite` keeps the files the archive does not carry. Add `--no-wait` to print the task and return, or `--timeout` to stop watching after that many seconds (1800 by default). Pressing Ctrl-C stops only the printing: the deploy carries on.
 
 A rebuild does not wipe what the application keeps. For applications with a ready-made recipe, the passwords and keys the engine generated and the files people uploaded stay as they were. A project you set up yourself keeps only the storage you declared for it.
 

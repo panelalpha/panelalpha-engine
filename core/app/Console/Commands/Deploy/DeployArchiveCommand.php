@@ -8,6 +8,7 @@ use App\Exceptions\ProjectBusyException;
 use App\Http\Requests\RecipeChoiceInput;
 use App\Lib\Deploy\DeployLog\DeployLineFormat;
 use App\Lib\Deploy\DeployLog\DeployLogFollower;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Project\ArchiveDrop;
 use App\Lib\Project\ProjectRebuild;
 use App\Models\Task;
@@ -34,6 +35,7 @@ class DeployArchiveCommand extends Command
     protected $signature = 'project:deploy-archive
                             {--project= : Project username}
                             {--file= : .zip or .tar.gz archive to deploy, at a path the core container can read: under /opt/panelalpha on the host}
+                            {--mode=replace : replace makes ~/project the archive, removing every file it does not carry; overwrite writes the archive over ~/project and removes nothing}
                             {--recipe= : Deploy with this recipe instead of the detected one}
                             {--env-var=* : KEY=VALUE environment override, repeatable}
                             {--no-wait : Queue the deploy, print its task id and return}
@@ -54,9 +56,15 @@ class DeployArchiveCommand extends Command
         ProjectRebuild::refuseArchiveOnClassicProject($user);
         ProjectRebuild::refuseArchiveOnGitProject($user);
         $recipe = RecipeChoiceInput::parse($this->option('recipe'));
+        $mode = ArchiveImportMode::tryFrom((string) $this->option('mode'));
+        if ($mode === null) {
+            $this->error('--mode must be replace or overwrite');
+
+            return 1;
+        }
 
         try {
-            $task = $this->queue($rebuild, $drop, $user, $file, $envVars, $recipe);
+            $task = $this->queue($rebuild, $drop, $user, $file, $envVars, $recipe, $mode);
         } catch (DeployBusyException|ProjectBusyException $e) {
             $this->error($e->getMessage());
 
@@ -122,16 +130,23 @@ class DeployArchiveCommand extends Command
      *
      * @param  array<string, string>  $envVars
      */
-    private function queue(ProjectRebuild $rebuild, ArchiveDrop $drop, User $user, string $file, array $envVars, ?string $recipe): Task
-    {
+    private function queue(
+        ProjectRebuild $rebuild,
+        ArchiveDrop $drop,
+        User $user,
+        string $file,
+        array $envVars,
+        ?string $recipe,
+        ArchiveImportMode $mode,
+    ): Task {
         $zipPath = $drop->put($user, $file, basename($file));
         try {
             $rebuild->assertArchive($user, $zipPath);
 
-            return $rebuild->whileIdle($user, function () use ($rebuild, $user, $envVars, $zipPath, $recipe): Task {
+            return $rebuild->whileIdle($user, function () use ($rebuild, $user, $envVars, $zipPath, $recipe, $mode): Task {
                 $rebuild->storeEnvVars($user, $envVars === [] ? null : ProjectRebuild::sentEnvVars($user, $envVars), $envVars);
 
-                return $rebuild->queue($user, ProjectRebuild::DEPLOY_ARCHIVE, $zipPath, null, $recipe, ownsArchive: true);
+                return $rebuild->queue($user, ProjectRebuild::DEPLOY_ARCHIVE, $zipPath, null, $recipe, ownsArchive: true, mode: $mode);
             });
         } catch (\Throwable $e) {
             $this->removeArchive($drop, $user, $zipPath);

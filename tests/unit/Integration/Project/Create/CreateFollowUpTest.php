@@ -3,6 +3,7 @@
 namespace Tests\Integration\Project\Create;
 
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Project\Create\CreateFollowUp;
 use App\Lib\Project\Create\FreshWordpress;
 use App\Lib\Project\Create\SourceSpec;
@@ -33,7 +34,7 @@ class CreateFollowUpTest extends TestCase
         {
             public function __construct(private readonly \ArrayObject $calls) {}
 
-            public function run(User $user, string $action, ?DeployLogger $logger, ?string $zipPath, array $git = [], ?ArchiveSource $archive = null): array
+            public function run(User $user, string $action, ?DeployLogger $logger, ?string $zipPath, array $git = [], ?ArchiveSource $archive = null, ArchiveImportMode $mode = ArchiveImportMode::Replace): array
             {
                 $this->calls[] = ['run', $action, $zipPath, $archive?->toArray()];
                 if ($logger !== null) {

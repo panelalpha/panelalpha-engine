@@ -3,6 +3,7 @@
 namespace App\System\Project\Dind\Source;
 
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Deploy\Source\ArchiveUnpackedSize;
 use App\Lib\Deploy\Source\ProjectArchive;
 use App\Lib\Deploy\Source\UploadedArchive;
@@ -35,10 +36,10 @@ final class Files
     ) {}
 
     /**
-     * Import an uploaded archive into ~/project. Leftovers of killed imports are swept first:
-     * a killed import skips its `finally`, and nothing else removes what it left.
+     * Import an uploaded archive into ~/project, replacing it or writing over it as $mode says. Leftovers of killed
+     * imports are swept first: a killed import skips its `finally`, and nothing else removes what it left.
      */
-    public function importProjectArchive(string $zipPath): void
+    public function importProjectArchive(string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
         $this->sweepStale();
 
@@ -61,9 +62,15 @@ final class Files
             $this->stage($archive, $stageDir, $staged, $uid, $gid);
             $this->logger()?->info('Unpacking the project archive');
             $this->extractAsAccount($archive, $staged, $tmp, $uid, $gid);
-            $this->logger()?->info('Writing the project archive into ~/project');
-            $this->syncIntoProject($this->projectRootIn($tmp, $uid, $gid), $projectDir, $uid, $gid, $chown, $stagedFolder);
-            $this->removeConsumedArchive($archive, $stagedFolder);
+            $source = $this->projectRootIn($tmp, $uid, $gid);
+            if ($mode === ArchiveImportMode::Overwrite) {
+                $this->logger()?->info('Writing the project archive over ~/project, keeping the files it does not carry');
+                $this->overlayIntoProject($source, $projectDir, $uid, $gid, $chown);
+            } else {
+                $this->logger()?->info('Writing the project archive into ~/project');
+                $this->syncIntoProject($source, $projectDir, $uid, $gid, $chown, $stagedFolder);
+            }
+            $this->removeConsumedArchive($this->consumedArchive($archive, $stagedFolder, $projectDir, $mode));
         } finally {
             $system->exec(Privileged::files()->removeTree($tmp, $stageDir));
         }
@@ -83,15 +90,24 @@ final class Files
 
     /**
      * Gone by the end of the import, before the deploy reports anything: the folder of the engine's own drop, or the
-     * one archive a caller staged.
+     * one archive a caller staged in ~/project. A replace already took an archive at the top of ~/project with the tree,
+     * which an overwrite keeps; one in the home itself stays the caller's.
      */
-    private function removeConsumedArchive(UploadedArchive $archive, ?string $stagedFolder): void
+    private function consumedArchive(UploadedArchive $archive, ?string $stagedFolder, string $projectDir, ArchiveImportMode $mode): ?string
     {
-        if ($stagedFolder === null) {
-            return;
+        if ($stagedFolder !== null) {
+            return ArchiveDrop::isDropFolder($stagedFolder) ? $stagedFolder : $archive->path;
         }
-        $consumed = ArchiveDrop::isDropFolder($stagedFolder) ? $stagedFolder : $archive->path;
-        $this->project->system()->exec(Privileged::files()->removeTree($consumed), [], 120);
+        $atTopOfProject = dirname($archive->path) === rtrim($projectDir, '/');
+
+        return $mode === ArchiveImportMode::Overwrite && $atTopOfProject ? $archive->path : null;
+    }
+
+    private function removeConsumedArchive(?string $consumed): void
+    {
+        if ($consumed !== null) {
+            $this->project->system()->exec(Privileged::files()->removeTree($consumed), [], 120);
+        }
     }
 
     /**
@@ -180,6 +196,17 @@ final class Files
         $system->exec($keep === null
             ? Privileged::files()->mirrorByContent($source, $projectDir)
             : Privileged::files()->mirrorByContentProtecting($source, $projectDir, [self::keepPattern($projectDir, $keep)]));
+        if ($chown) {
+            $system->exec(Privileged::files()->changeOwnerRecursively($chown, $projectDir));
+        }
+    }
+
+    /** Compared by content as {@see syncIntoProject()} is, and nothing in ~/project the archive does not carry is removed. */
+    private function overlayIntoProject(string $source, string $projectDir, int $uid, int $gid, ?string $chown): void
+    {
+        $system = $this->project->system();
+        $system->exec(Privileged::scripts()->makeHomeEntry($projectDir, '0755', $uid.':'.$gid));
+        $system->exec(Privileged::files()->overlayByContent($source, $projectDir));
         if ($chown) {
             $system->exec(Privileged::files()->changeOwnerRecursively($chown, $projectDir));
         }

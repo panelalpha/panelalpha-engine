@@ -4,6 +4,7 @@ namespace Tests\Integration\Console\Users;
 
 use App\Console\Commands\Users\Rebuild;
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Models\User;
 use App\System;
 use App\System\Project;
@@ -117,7 +118,7 @@ class RebuildCommandTest extends TestCase
                         $this->step('wipe configs');
                     }
 
-                    public function rebuildFromSource(?DeployLogger $deployLogger = null, ?string $zipPath = null): void
+                    public function rebuildFromSource(?DeployLogger $deployLogger = null, ?string $zipPath = null, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
                     {
                         $this->step('rebuild');
                     }

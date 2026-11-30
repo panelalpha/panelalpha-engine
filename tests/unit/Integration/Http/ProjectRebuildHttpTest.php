@@ -148,11 +148,13 @@ class ProjectRebuildHttpTest extends TestCase
         $response->assertJsonPath('data.status', Task::STATUS_QUEUED);
         $response->assertJsonPath('data.username', $user->username);
         $response->assertJsonPath('data.details.action', 'rebuild');
+        $response->assertJsonMissingPath('data.details.mode');
         $taskId = $response->json('data.id');
         Queue::assertPushed(RebuildProject::class, static fn (RebuildProject $job): bool => $job->taskId === $taskId
             && $job->username === $user->username
             && $job->action === ProjectRebuild::REBUILD
             && $job->zipPath === null
+            && $job->archiveMode === null
             && $job->recipe === 'php');
         // Applied before the 202, so a bad value is still a 422 and a good one is there for the job.
         $this->assertEquals(['KEEP' => 'yes', 'ADDED' => 'one'], $user->refresh()->getEnvVars());
@@ -167,10 +169,46 @@ class ProjectRebuildHttpTest extends TestCase
         $this->assertSame(202, $response->getStatusCode(), (string) $response->getContent());
         $response->assertJsonPath('data.details.action', 'deploy_archive');
         $response->assertJsonPath('data.details.zip_path', '/project/app.zip');
+        $response->assertJsonPath('data.details.mode', 'replace');
         Queue::assertPushed(RebuildProject::class, static fn (RebuildProject $job): bool => $job->action === ProjectRebuild::DEPLOY_ARCHIVE
-            && $job->zipPath === '/project/app.zip');
+            && $job->zipPath === '/project/app.zip'
+            && $job->archiveMode === 'replace');
         // The archive stays where the client put it, for the worker to read.
         $this->assertFileExists($this->home . '/project/app.zip');
+    }
+
+    public function test_an_archive_deploy_and_a_rebuild_with_an_archive_queue_the_mode_asked_for(): void
+    {
+        $user = $this->dindUser();
+
+        $response = $this->postJson("/api/projects/{$user->username}/deploy-archive", ['zip_path' => '/project/app.zip', 'mode' => 'overwrite']);
+        $this->assertSame(202, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('data.details.mode', 'overwrite');
+        Queue::assertPushed(RebuildProject::class, static fn (RebuildProject $job): bool => $job->action === ProjectRebuild::DEPLOY_ARCHIVE
+            && $job->archiveMode === 'overwrite');
+        Task::query()->update(['status' => Task::STATUS_COMPLETED]);
+
+        $response = $this->postJson("/api/projects/{$user->username}/rebuild", ['zip_path' => '/project/app.zip', 'mode' => 'overwrite']);
+        $this->assertSame(202, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('data.details.mode', 'overwrite');
+        Queue::assertPushed(RebuildProject::class, static fn (RebuildProject $job): bool => $job->action === ProjectRebuild::REBUILD
+            && $job->zipPath === '/project/app.zip'
+            && $job->archiveMode === 'overwrite');
+    }
+
+    public function test_an_unknown_mode_and_a_mode_with_no_archive_are_a_422_and_queue_nothing(): void
+    {
+        $user = $this->dindUser();
+
+        $response = $this->postJson("/api/projects/{$user->username}/deploy-archive", ['zip_path' => '/project/app.zip', 'mode' => 'merge']);
+        $this->assertSame(422, $response->getStatusCode());
+        $response->assertJsonValidationErrors('mode');
+        $response = $this->postJson("/api/projects/{$user->username}/rebuild", ['mode' => 'overwrite']);
+        $this->assertSame(422, $response->getStatusCode());
+        $response->assertJsonValidationErrors('mode');
+
+        Queue::assertNothingPushed();
+        $this->assertSame(0, Task::query()->count());
     }
 
     /**
@@ -363,7 +401,7 @@ class ProjectRebuildHttpTest extends TestCase
             {
             }
 
-            public function run(User $user, string $action, ?DeployLogger $logger, ?string $zipPath, array $git = [], ?\App\Lib\Upload\ArchiveSource $archive = null): array
+            public function run(User $user, string $action, ?DeployLogger $logger, ?string $zipPath, array $git = [], ?\App\Lib\Upload\ArchiveSource $archive = null, \App\Lib\Deploy\Source\ArchiveImportMode $mode = \App\Lib\Deploy\Source\ArchiveImportMode::Replace): array
             {
                 $this->ran[] = [$action, $zipPath, $logger !== null];
                 $logger?->info('built in the request');

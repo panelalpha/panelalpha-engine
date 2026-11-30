@@ -2,6 +2,7 @@
 
 namespace App\System\Project\Deployment;
 
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Domains\PublicUrl;
 use App\Lib\Findings\Finding;
 use App\Models\Domain as DomainModel;
@@ -92,7 +93,7 @@ final class TemplateDeployMechanics implements DeployMechanics
         throw new RuntimeException('Checkout rebuild requires a DinD project.');
     }
 
-    public function syncHostingForSourceRebuild(?string $zipPath): void
+    public function syncHostingForSourceRebuild(?string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
         throw new RuntimeException('Source rebuild requires a DinD project.');
     }
@@ -107,7 +108,7 @@ final class TemplateDeployMechanics implements DeployMechanics
         throw new RuntimeException('Checkout rebuild requires a DinD project.');
     }
 
-    public function ingestArchive(string $zipPath): void
+    public function ingestArchive(string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
         throw new RuntimeException('Archive deploy requires a DinD project.');
     }

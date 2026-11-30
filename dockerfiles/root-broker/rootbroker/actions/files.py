@@ -96,6 +96,10 @@ def mirror(*options, rules=excludes):
     ]
 
 
+def overlay(*options):
+    return lambda source, target: ['rsync', '-a', *options, '--', contents(source), contents(target)]
+
+
 def existing_real_paths(policy, given):
     """The real path of each given path in the homes that exists, resolved as the host sees it."""
     return realpaths.existing(policy.roots_for(HOMES, False), given)
@@ -181,6 +185,9 @@ ACTIONS = {
     'mirrorByContentProtecting': Action(
         (path(EXISTING, HOMES, trim=True), path(NOFOLLOW, HOMES, trim=True), every(values.operand)),
         mirror('--checksum', '--no-times', rules=protects),
+    ),
+    'overlayByContent': Action(
+        (path(EXISTING, HOMES, trim=True), path(NOFOLLOW, HOMES, trim=True)), overlay('--checksum', '--no-times'),
     ),
     'mirrorExcluding': Action(
         (path(EXISTING, HOMES, trim=True), path(NOFOLLOW, HOMES, trim=True), every(values.operand)), mirror(),

@@ -16,7 +16,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Description(<<<'MARKDOWN'
     Deploy an uploaded zip/tar into ~/project
 
-    Deploys an archive already in the account (put there with file_upload or FTP), e.g. zip_path /project/app.zip. A single top-level directory is unwrapped. Extraction overwrites files of the same name in ~/project and that cannot be undone: ask the operator to confirm first. Answers at once with a task `id`: follow it with task_get until completed, failed or cancelled; a failure is in details.error and details.problems. A 409 means a deploy is already running: follow the task_id it names with task_get (task_cancel if it is stuck), or deploy_log_get when task_id is null, instead of calling again.
+    Deploys an archive already in the account (put there with file_upload or FTP), e.g. zip_path /project/app.zip. A single top-level directory is unwrapped. `mode` replace (default) makes ~/project the archive and removes every file it does not carry; overwrite writes the archive's files over those of the same name and removes nothing. The deploy cannot be undone in either mode: ask the operator which mode, and confirm first. Answers at once with a task `id`: follow it with task_get until completed, failed or cancelled; a failure is in details.error and details.problems. A 409 means a deploy is already running: follow the task_id it names with task_get (task_cancel if it is stuck), or deploy_log_get when task_id is null, instead of calling again.
     MARKDOWN)]
 #[IsDestructive]
 class ProjectDeployArchiveTool extends ApiTool
@@ -48,6 +48,7 @@ class ProjectDeployArchiveTool extends ApiTool
     {
         return [
             'zip_path',
+            'mode',
             'env_vars',
             'recipe',
             'stages',
@@ -72,6 +73,7 @@ class ProjectDeployArchiveTool extends ApiTool
         return [
             'name' => $schema->string()->required(),
             'zip_path' => $schema->string()->description('Example: /project/app.zip.')->required(),
+            'mode' => $schema->string()->description('replace (default): ~/project becomes the archive, files it does not carry are removed. overwrite: its files are written over the ones there, nothing is removed. One of: replace, overwrite.'),
             'env_vars' => $schema->object()->description('KEY=value changes merged onto the project\'s; an empty value removes a key, null clears them all.')->nullable(),
             'recipe' => $schema->string()->description('Recipe id to use instead of the detected one, from source_inspect\'s application.candidates. Stored: a later deploy without one uses it again. Example: php.'),
             'stages' => $schema->object()->description('Replace a stage\'s commands for this deploy only: {stage: [{id, run, ...}]} for precheck, prepare, build, install, upgrade, start; [] skips a stage.'),

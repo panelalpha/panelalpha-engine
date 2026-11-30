@@ -3,6 +3,7 @@
 namespace Tests\Integration\System\Project\Dind;
 
 use App\Exceptions\MissingLinuxUserException;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Models\User as ModelsUser;
 use App\System;
 use App\System\Privileged;
@@ -392,6 +393,80 @@ class ArchiveImportTest extends TestCase
         $this->files($system)->importProjectArchive('/project/up[1]*?/site.tar.gz');
 
         $this->assertContains('--filter=P /up\\[1\\]\\*\\?/***', $this->commandsStartingWith($system, [...self::AS_ROOT, 'rsync'])[0]);
+    }
+
+    /** An overwrite is the same content compare with nothing deleted, so no folder needs protecting from it. */
+    public function test_an_overwrite_writes_the_archive_over_the_project_without_deleting(): void
+    {
+        $this->stagedArchives();
+        $system = $this->system("f index.php\0");
+
+        $this->files($system)->importProjectArchive('/project/.panelalpha-upload/site-v1.tar.gz', ArchiveImportMode::Overwrite);
+
+        $this->assertSame(
+            [[...self::AS_ROOT, 'rsync', '-a', '--checksum', '--no-times', '--', $this->extractFind($system)[4].'/', $this->root.'/home/alice/project/']],
+            $this->commandsStartingWith($system, [...self::AS_ROOT, 'rsync'])
+        );
+        $this->assertSame(
+            [[...self::AS_ROOT, 'rm', '-rf', '--', $this->root.'/home/alice/project/.panelalpha-upload/site-v1.tar.gz']],
+            $this->removals($system)
+        );
+    }
+
+    /** A replace took an archive at the top of ~/project with the tree; an overwrite keeps the tree, so the import removes it. */
+    public function test_an_overwrite_removes_the_archive_it_read_at_the_top_of_the_project(): void
+    {
+        file_put_contents($this->root.'/home/alice/project/app.tar.gz', gzencode('deployed now'));
+        $system = $this->system("f index.php\0");
+
+        $this->files($system)->importProjectArchive('/project/app.tar.gz', ArchiveImportMode::Overwrite);
+
+        $this->assertSame([[...self::AS_ROOT, 'rm', '-rf', '--', $this->root.'/home/alice/project/app.tar.gz']], $this->removals($system));
+    }
+
+    /** An archive in the home itself was never in ~/project, and stays the caller's in either mode. */
+    public function test_an_overwrite_leaves_an_archive_in_the_home_where_it_is(): void
+    {
+        $system = $this->system("f index.php\0");
+
+        $this->files($system)->importProjectArchive('/fw.tar.gz', ArchiveImportMode::Overwrite);
+
+        $this->assertSame([], $this->removals($system));
+    }
+
+    /** What the app wrote into ~/project, and the archive staged for later, outlive a real overwrite; a changed file does not. */
+    public function test_a_real_overwrite_keeps_the_files_the_archive_does_not_carry(): void
+    {
+        if (trim((string) shell_exec('command -v rsync')) === '') {
+            $this->markTestSkipped('rsync is not installed');
+        }
+        $this->stagedArchives();
+        $system = $this->system("f index.php\0");
+        $this->files($system)->importProjectArchive('/project/.panelalpha-upload/site-v1.tar.gz', ArchiveImportMode::Overwrite);
+
+        $rsync = $this->commandsStartingWith($system, [...self::AS_ROOT, 'rsync'])[0];
+        $extract = rtrim($rsync[count($rsync) - 2], '/');
+        $project = rtrim($rsync[count($rsync) - 1], '/');
+        mkdir($extract.'/public', 0777, true);
+        file_put_contents($extract.'/index.php', 'v2');
+        file_put_contents($extract.'/public/app.js', 'new');
+        file_put_contents($project.'/index.php', 'v1');
+        mkdir($project.'/public/uploads', 0777, true);
+        file_put_contents($project.'/public/uploads/photo.jpg', 'uploaded');
+        file_put_contents($project.'/app.log', 'written by the app');
+
+        exec(implode(' ', array_map('escapeshellarg', array_slice($rsync, 1))), $out, $code);
+        $this->assertSame(0, $code);
+        $removal = $this->removals($system)[0];
+        exec(implode(' ', array_map('escapeshellarg', array_slice($removal, 1))), $out, $code);
+
+        $this->assertSame(0, $code);
+        $this->assertSame('v2', file_get_contents($project.'/index.php'));
+        $this->assertSame('new', file_get_contents($project.'/public/app.js'));
+        $this->assertSame('uploaded', file_get_contents($project.'/public/uploads/photo.jpg'));
+        $this->assertSame('written by the app', file_get_contents($project.'/app.log'));
+        $this->assertFileExists($project.'/.panelalpha-upload/site-v2.tar.gz');
+        $this->assertFileDoesNotExist($project.'/.panelalpha-upload/site-v1.tar.gz', 'the archive this deploy read goes');
     }
 
     /** A caller's archive and the one it staged for later, in the folder the panel uploads into. */

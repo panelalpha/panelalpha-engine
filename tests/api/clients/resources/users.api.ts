@@ -257,7 +257,7 @@ export class UsersApi extends EngineApiBase {
   /** 202 with a task, followed until it completed; see rebuildUser(). */
   async deployArchive(
     username: string,
-    data: { zip_path: string; env_vars?: Record<string, string | null> }
+    data: { zip_path: string; mode?: 'replace' | 'overwrite'; env_vars?: Record<string, string | null> }
   ): Promise<TaskSnapshot> {
     const response = await this.api.post(`projects/${username}/deploy-archive`, { data });
     await this.assertStatus(response, 202);
@@ -269,7 +269,7 @@ export class UsersApi extends EngineApiBase {
 
   async deployArchiveRaw(
     username: string,
-    data: { zip_path?: string; env_vars?: Record<string, string | null> }
+    data: { zip_path?: string; mode?: string; env_vars?: Record<string, string | null> }
   ): Promise<{ status: number; body: any }> {
     const response = await this.api.post(`projects/${username}/deploy-archive`, { data });
     return this.rawCall(response);

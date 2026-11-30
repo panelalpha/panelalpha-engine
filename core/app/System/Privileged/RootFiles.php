@@ -272,6 +272,16 @@ final class RootFiles
     }
 
     /**
+     * Writes $source over $target by content, keeping $target's times on a changed file; nothing in $target is deleted.
+     *
+     * @return list<string>
+     */
+    public function overlayByContent(string $source, string $target): array
+    {
+        return $this->onPaths(__FUNCTION__, [$source, $target]);
+    }
+
+    /**
      * @param  list<string>  $excluded
      * @return list<string>
      */

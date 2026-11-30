@@ -6,6 +6,7 @@ use App\Exceptions\DeployCancelledException;
 use App\Exceptions\ProblemException;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\DeployLogPaths;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Findings\Finding;
 use App\Lib\Project\ProjectRebuild;
 use App\Lib\Upload\ArchiveSource;
@@ -54,10 +55,10 @@ class ProjectRebuildRunTest extends TestCase
     {
         $user = $this->makeUser('shop', ['template' => 'dind', 'deployment_status' => 'failed', 'error' => 'boom']);
         $logger = Mockery::mock(DeployLogger::class);
-        $this->project->expects('rebuildFromSource')->with($logger, '/home/shop/site.zip');
+        $this->project->expects('rebuildFromSource')->with($logger, '/home/shop/site.zip', ArchiveImportMode::Overwrite);
         $this->webserver->expects('rebuildDomains');
 
-        $this->assertSame([], $this->rebuild()->run($user, ProjectRebuild::REBUILD, $logger, '/home/shop/site.zip'));
+        $this->assertSame([], $this->rebuild()->run($user, ProjectRebuild::REBUILD, $logger, '/home/shop/site.zip', mode: ArchiveImportMode::Overwrite));
 
         $details = User::findByUsernameOrFail('shop')->getDetails();
         $this->assertSame('success', $details['deployment_status']);
@@ -67,7 +68,7 @@ class ProjectRebuildRunTest extends TestCase
     public function test_attaching_a_source_rebuilds_from_the_project_without_an_archive(): void
     {
         $user = $this->makeUser('shop', ['template' => 'dind', 'deployment_status' => 'success', 'deployment_warnings' => []]);
-        $this->project->expects('rebuildFromSource')->with(null, null);
+        $this->project->expects('rebuildFromSource')->with(null, null, ArchiveImportMode::Replace);
         $this->webserver->expects('rebuildDomains');
 
         $this->assertSame([], $this->rebuild()->run($user, ProjectRebuild::ATTACH_SOURCE, null, '/ignored.zip'));

@@ -3,6 +3,7 @@
 namespace Tests\Integration\System\Project;
 
 use App\Lib\Deploy\DeployLog\StepWatchdog;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Models\Domain as DomainModel;
 use App\Models\User;
 use App\System;
@@ -88,7 +89,7 @@ class ProjectRuntimeDelegationTest extends TestCase
         $app = Mockery::mock(AbstractApplication::class);
         $app->shouldReceive('start')->once()->with(true)->andReturn(['stdout' => 'up', 'stderr' => '', 'exit_code' => 0]);
         $runtime = Mockery::mock(Dind::class);
-        $runtime->shouldReceive('importProjectArchive')->once()->with('/tmp/app.zip');
+        $runtime->shouldReceive('importProjectArchive')->once()->with('/tmp/app.zip', ArchiveImportMode::Replace);
         $runtime->shouldReceive('preCheckFromSources')->once();
         $runtime->shouldReceive('prepareFromSources')->once();
         $runtime->shouldReceive('app')->andReturn($app);

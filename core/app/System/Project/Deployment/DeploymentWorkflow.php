@@ -11,6 +11,7 @@ use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\DeployStartLine;
 use App\Lib\Deploy\DeployLog\FailureOutput;
 use App\Lib\Deploy\Detect\DeployRefusal;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\PublicUrl;
 use App\Lib\Findings\Finding;
@@ -401,7 +402,7 @@ final class DeploymentWorkflow
      * @throws ProblemException a start failure, carrying the explainer's rule
      * @throws \Exception anything else
      */
-    public function rebuildFromSource(?DeployLogger $deployLogger = null, ?string $zipPath = null): void
+    public function rebuildFromSource(?DeployLogger $deployLogger = null, ?string $zipPath = null, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
         $mechanics = $this->resolveMechanics();
         $user = $mechanics->user();
@@ -414,7 +415,7 @@ final class DeploymentWorkflow
 
         $succeeded = false;
         try {
-            $this->prepareSourceRebuild($mechanics, $deployLogger, $zipPath);
+            $this->prepareSourceRebuild($mechanics, $deployLogger, $zipPath, $mode);
 
             $this->startAndFinishSourceDeploy($deployLogger, $mechanics);
             $succeeded = true;
@@ -476,7 +477,7 @@ final class DeploymentWorkflow
         }
     }
 
-    private function prepareSourceRebuild(DeployMechanics $mechanics, ?DeployLogger $deployLogger, ?string $zipPath): void
+    private function prepareSourceRebuild(DeployMechanics $mechanics, ?DeployLogger $deployLogger, ?string $zipPath, ArchiveImportMode $mode): void
     {
         $mechanics->recordRunningVersion();
         $reuseRunning = $mechanics->isApplicationEnvironmentRunning();
@@ -491,7 +492,7 @@ final class DeploymentWorkflow
             $deployLogger?->dim('Preparing container environment');
             $deployLogger?->dim('Restarting container environment');
         }
-        $mechanics->syncHostingForSourceRebuild($zipPath);
+        $mechanics->syncHostingForSourceRebuild($zipPath, $mode);
 
         $deployLogger?->stage(DeployLogger::STAGE_CLONING);
         $mechanics->ingestForWipeRebuild($zipPath);
@@ -505,7 +506,7 @@ final class DeploymentWorkflow
      * @throws ProblemException a start failure
      * @throws \Exception anything else, for the caller to map
      */
-    public function deployFromArchive(?DeployLogger $deployLogger, string $zipPath): void
+    public function deployFromArchive(?DeployLogger $deployLogger, string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
         $mechanics = $this->resolveMechanics();
 
@@ -513,7 +514,7 @@ final class DeploymentWorkflow
         try {
             $mechanics->recordRunningVersion();
             $deployLogger?->stage(DeployLogger::STAGE_CLONING);
-            $mechanics->ingestArchive($zipPath);
+            $mechanics->ingestArchive($zipPath, $mode);
 
             $this->startAndFinishSourceDeploy($deployLogger, $mechanics);
             $succeeded = true;

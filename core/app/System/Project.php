@@ -8,6 +8,7 @@ use App\Integrations\Tunnels\Cloudflare;
 use App\Integrations\Tunnels\PanelAlphaConnect;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\DeployHook\DeployHooks;
 use App\Lib\Domains\HttpsPorts;
 use App\Lib\Domains\HttpsPortsChange;
@@ -571,10 +572,10 @@ class Project
      * Rebuild the project from its source. Only a DinD project has a source to
      * re-ingest; a template project has its host side recreated instead.
      */
-    public function rebuildFromSource(?DeployLogger $deployLogger = null, ?string $zipPath = null): void
+    public function rebuildFromSource(?DeployLogger $deployLogger = null, ?string $zipPath = null, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
         if ($this->runtime instanceof Dind) {
-            $this->deployment()->rebuildFromSource($deployLogger, $zipPath);
+            $this->deployment()->rebuildFromSource($deployLogger, $zipPath, $mode);
 
             return;
         }
@@ -645,9 +646,9 @@ class Project
         $this->up();
     }
 
-    public function importProjectArchive(string $zipPath): void
+    public function importProjectArchive(string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
-        $this->requireDindRuntime()->importProjectArchive($zipPath);
+        $this->requireDindRuntime()->importProjectArchive($zipPath, $mode);
     }
 
     public function preCheckUserApp(): void

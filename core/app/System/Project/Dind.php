@@ -7,6 +7,7 @@ use App\Lib\Deploy\Engine\ContainerEngine;
 use App\Lib\Deploy\Engine\EngineAccount;
 use App\Lib\Deploy\Engine\EngineFactory;
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Project\ApiAccess;
 use App\Models\Domain as DomainModel;
 use App\Models\User as ModelsUser;
@@ -400,9 +401,9 @@ class Dind implements DeployableDindProject, Runtime
         throw $refusal;
     }
 
-    public function importProjectArchive(string $zipPath): void
+    public function importProjectArchive(string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
-        (new SourceFiles($this))->importProjectArchive($zipPath);
+        (new SourceFiles($this))->importProjectArchive($zipPath, $mode);
     }
 
     public function applyProjectEnvVars(?string $composePath = null): void

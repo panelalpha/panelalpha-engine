@@ -78,7 +78,7 @@ class RebuildProjectJobTest extends TestCase
                 return $this->opens !== null ? ($this->opens)($user) : parent::openLog($user, $action);
             }
 
-            public function run(User $user, string $action, ?DeployLogger $logger, ?string $zipPath, array $git = [], ?\App\Lib\Upload\ArchiveSource $archive = null): array
+            public function run(User $user, string $action, ?DeployLogger $logger, ?string $zipPath, array $git = [], ?\App\Lib\Upload\ArchiveSource $archive = null, \App\Lib\Deploy\Source\ArchiveImportMode $mode = \App\Lib\Deploy\Source\ArchiveImportMode::Replace): array
             {
                 ($this->runs)($user, $logger, $zipPath);
 

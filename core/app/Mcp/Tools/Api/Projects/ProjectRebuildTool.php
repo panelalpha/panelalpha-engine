@@ -16,7 +16,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Description(<<<'MARKDOWN'
     Redeploy a project
 
-    Detects, builds and starts the app again. A git project is cloned again from its branch tip first, so files written into ~/project since the last deploy are lost: commit them to the repository instead. Any other project builds from the files in ~/project, importing `zip_path` first when given (refused on a git project). Without `recipe` the recipe it was created or last deployed with is used again. Answers at once with a task `id`: follow it with task_get until completed, failed or cancelled; a failure is in details.error and details.problems. A 409 means a deploy is already running: follow the task_id it names with task_get (task_cancel if it is stuck), or deploy_log_get when task_id is null, instead of calling again.
+    Detects, builds and starts the app again. A git project is cloned again from its branch tip first, so files written into ~/project since the last deploy are lost: commit them to the repository instead. Any other project builds from the files in ~/project, importing `zip_path` first when given (refused on a git project); `mode` replace (default) removes every file the archive does not carry, overwrite keeps them: ask the operator which. Without `recipe` the recipe it was created or last deployed with is used again. Answers at once with a task `id`: follow it with task_get until completed, failed or cancelled; a failure is in details.error and details.problems. A 409 means a deploy is already running: follow the task_id it names with task_get (task_cancel if it is stuck), or deploy_log_get when task_id is null, instead of calling again.
     MARKDOWN)]
 #[IsDestructive]
 class ProjectRebuildTool extends ApiTool
@@ -49,6 +49,7 @@ class ProjectRebuildTool extends ApiTool
         return [
             'env_vars',
             'zip_path',
+            'mode',
             'recipe',
             'stages',
         ];
@@ -73,6 +74,7 @@ class ProjectRebuildTool extends ApiTool
             'name' => $schema->string()->required(),
             'env_vars' => $schema->object()->description('KEY=value changes merged onto the project\'s; an empty value removes a key, null clears them all.')->nullable(),
             'zip_path' => $schema->string()->description('Optional archive under the project home to import into ~/project before detect/apply'),
+            'mode' => $schema->string()->description('replace (default): ~/project becomes the archive, files it does not carry are removed. overwrite: its files are written over the ones there, nothing is removed. One of: replace, overwrite.'),
             'recipe' => $schema->string()->description('Recipe id to use instead of the detected one, from source_inspect\'s application.candidates. Stored: a later deploy without one uses it again. Example: php.'),
             'stages' => $schema->object()->description('Replace a stage\'s commands for this deploy only: {stage: [{id, run, ...}]} for precheck, prepare, build, install, upgrade, start; [] skips a stage.'),
         ];

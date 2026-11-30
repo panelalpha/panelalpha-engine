@@ -7,6 +7,7 @@ use App\Exceptions\ProblemException;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\DeployLogPaths;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Domains\PublicUrl;
 use App\Lib\Findings\Finding;
 use App\Models\Domain as DomainModel;
@@ -348,7 +349,7 @@ final class TranscriptMechanics implements DeployMechanics
         $this->record('syncHostingForCheckoutRebuild('.var_export($reuseRunning, true).')', 'syncHostingForCheckoutRebuild');
     }
 
-    public function syncHostingForSourceRebuild(?string $zipPath): void
+    public function syncHostingForSourceRebuild(?string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
         $this->record('syncHostingForSourceRebuild('.var_export($zipPath, true).')', 'syncHostingForSourceRebuild');
     }
@@ -363,7 +364,7 @@ final class TranscriptMechanics implements DeployMechanics
         $this->record('reprepareApplicationFromCheckout()', 'reprepareApplicationFromCheckout');
     }
 
-    public function ingestArchive(string $zipPath): void
+    public function ingestArchive(string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
         $this->record("ingestArchive({$zipPath})", 'ingestArchive');
     }

@@ -80,6 +80,7 @@ final class RootFilesBrokerTest extends TestCase
             fn (RootFiles $f) => $f->mirrorByContentProtecting('/src', '/dst/', ['/.panelalpha-upload/***']),
             self::asked('mirrorByContentProtecting', '/src', '/dst/', '/.panelalpha-upload/***'),
         ];
+        yield 'overlayByContent' => [fn (RootFiles $f) => $f->overlayByContent('/src', '/dst/'), self::asked('overlayByContent', '/src', '/dst/')];
         yield 'mirrorExcluding' => [
             fn (RootFiles $f) => $f->mirrorExcluding('/home/a', '/home/my b/.incoming/', ['.incoming', 'docker/']),
             self::asked('mirrorExcluding', '/home/a', '/home/my b/.incoming/', '.incoming', 'docker/'),
@@ -219,6 +220,7 @@ final class RootFilesBrokerTest extends TestCase
         yield 'listAllNames, a path climbing out' => [fn (RootFiles $f) => $f->listAllNames('/home/u/..')];
         yield 'mirror, an option as the source' => [fn (RootFiles $f) => $f->mirror('-e sh -c id', '/dst')];
         yield 'mirrorByContent, a relative target' => [fn (RootFiles $f) => $f->mirrorByContent('/src', 'dst')];
+        yield 'overlayByContent, a relative target' => [fn (RootFiles $f) => $f->overlayByContent('/src', 'dst')];
         yield 'mirrorExcluding, an option as a pattern' => [fn (RootFiles $f) => $f->mirrorExcluding('/a', '/b', ['-e sh'])];
         yield 'mirrorExcluding, a relative source' => [fn (RootFiles $f) => $f->mirrorExcluding('a', '/b', [])];
         yield 'createArchive, an option as the entry' => [fn (RootFiles $f) => $f->createArchive('/home/u', '/s/a.tgz', '--to-command=id')];

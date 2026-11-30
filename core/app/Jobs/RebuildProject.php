@@ -11,6 +11,7 @@ use App\Lib\Deploy\DeployLog\DeployRequest;
 use App\Lib\Deploy\Platform\DeployPlan;
 use App\Lib\Deploy\Platform\DeployPlanContext;
 use App\Lib\Deploy\Platform\RecipeChoiceContext;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Project\ArchiveDrop;
 use App\Lib\Project\ProjectRebuild;
 use App\Lib\Task\TaskLogSink;
@@ -54,6 +55,9 @@ class RebuildProject implements ShouldQueue
     /** An archive deploy's upload or URL ({@see ArchiveSource::toArray()}); null for a path or no archive. */
     public ?array $archive = null;
 
+    /** How the archive is written into ~/project ({@see ArchiveImportMode}); null replaces it, as a job queued before the choice did. */
+    public ?string $archiveMode = null;
+
     /**
      * @param  array<string, list<array<string, mixed>>>|null  $stages
      * @param  array<string, string>|null  $git  a git action's input: `path` and `strategy`, `branch` or `ref`
@@ -68,10 +72,12 @@ class RebuildProject implements ShouldQueue
         ?int $userId = null,
         bool $ownsArchive = false,
         ?array $archive = null,
+        ?string $archiveMode = null,
     ) {
         $this->userId = $userId;
         $this->ownsArchive = $ownsArchive;
         $this->archive = $archive;
+        $this->archiveMode = $archiveMode;
         $this->onQueue('default');
     }
 
@@ -132,7 +138,10 @@ class RebuildProject implements ShouldQueue
             $logger = $rebuild->openLog($user, $this->action);
             DeployRequest::recordTask($logger, $this->task());
 
-            return $rebuild->run($user, $this->action, $logger, $this->zipPath, $this->git ?? [], ArchiveSource::fromArray($this->archive));
+            return $rebuild->run(
+                $user, $this->action, $logger, $this->zipPath, $this->git ?? [], ArchiveSource::fromArray($this->archive),
+                ArchiveImportMode::orReplace($this->archiveMode),
+            );
         } catch (DeployAlreadyRunningException $e) {
             throw $this->failure(ProblemException::one('deploy', 'deploy_already_running', $e->getMessage()));
         } catch (ValidationException $e) {

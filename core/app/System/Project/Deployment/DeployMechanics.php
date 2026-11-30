@@ -2,6 +2,7 @@
 
 namespace App\System\Project\Deployment;
 
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Findings\Finding;
 use App\Models\Domain as DomainModel;
 use App\Models\User as ModelsUser;
@@ -41,7 +42,7 @@ interface DeployMechanics
     /**
      * Linux isolation, optional zip import, then outer compose recreate (wipe rebuild path).
      */
-    public function syncHostingForSourceRebuild(?string $zipPath): void;
+    public function syncHostingForSourceRebuild(?string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void;
 
     /**
      * Wipe-and-reclone (or prepareFromSources when not git / when zip was imported).
@@ -51,9 +52,9 @@ interface DeployMechanics
     public function reprepareApplicationFromCheckout(): void;
 
     /**
-     * Import an uploaded archive into ~/project and prepare the app from it. No wipe.
+     * Import an uploaded archive into ~/project, replacing it or writing over it as $mode says, and prepare the app from it.
      */
-    public function ingestArchive(string $zipPath): void;
+    public function ingestArchive(string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void;
 
     public function publishDomain(DomainModel $domain): void;
 

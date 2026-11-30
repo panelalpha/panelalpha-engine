@@ -9,6 +9,7 @@ use App\Exceptions\DeployBusyException;
 use App\Exceptions\ProblemException;
 use App\Exceptions\ProjectBusyException;
 use App\Http\Controllers\Concerns\StreamsNdjson;
+use App\Http\Requests\ArchiveModeInput;
 use App\Http\Requests\DeployPlanInput;
 use App\Http\Requests\ProjectCreateRequest;
 use App\Http\Requests\ProjectSourceAttachRequest;
@@ -27,6 +28,7 @@ use App\Lib\Deploy\DeployLog\DeployStatus;
 use App\Lib\Deploy\Platform\DeployPlan;
 use App\Lib\Deploy\Platform\DeployPlanContext;
 use App\Lib\Deploy\Platform\RecipeChoiceContext;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Domains\MainDomainRename;
 use App\Lib\Findings\Hints\FindingPresenter;
 use App\Lib\Limits\ResourceLimit;
@@ -67,6 +69,12 @@ class UserController extends Controller
         .'placeholder or no_start_command) also `reason` and `suggestion`, which open the deploy '
         .'log as warnings. It is null when nothing was inspected: no git_repo, another host, a '
         .'token, or a file list that could not be read within 20 seconds.';
+
+    /** What an archive deploy keeps of ~/project, in each mode. */
+    private const ARCHIVE_MODE_DESCRIPTION = 'With `mode` replace (the default) ~/project becomes the archive: every '
+        .'file the archive does not carry is removed, files the application wrote there included, and only its '
+        .'volumes and its database survive. With `mode` overwrite the archive\'s files are written over those of '
+        .'the same name and nothing else is removed. A single top-level directory is unwrapped in both.';
 
     #[OA\Get(
         path: '/projects',
@@ -579,8 +587,8 @@ class UserController extends Controller
             .'deploy are discarded. Keep such changes in the repository, and data the application writes in '
             .'its volumes or a database, which a rebuild keeps. Any other project is built from the files '
             .'already in ~/project, after importing `zip_path` into it when given (refused on a project '
-            .'deployed from git). Without `recipe` it builds with the recipe the project was created or last '
-            .'deployed with when one was named, and detects otherwise. The request is '
+            .'deployed from git). '.self::ARCHIVE_MODE_DESCRIPTION.' Without `recipe` it builds with the recipe '
+            .'the project was created or last deployed with when one was named, and detects otherwise. The request is '
             .'checked and `env_vars` applied at once; the deploy itself runs in a queue job, and the answer '
             .'is 202 with a task (`details.action: rebuild`). Poll GET /tasks/{id} until it is completed, '
             .'failed or cancelled: a failure is on the task as `details.error`, and `details.problems` '
@@ -593,8 +601,9 @@ class UserController extends Controller
         x: ['mcp-description' => 'Detects, builds and starts the app again. A git project is cloned again '
             .'from its branch tip first, so files written into ~/project since the last deploy are lost: '
             .'commit them to the repository instead. Any other project builds from the files in ~/project, '
-            .'importing `zip_path` first when given (refused on a git project). Without `recipe` the recipe it was '
-            .'created or last deployed with is used again. Answers at once with a task `id`: '
+            .'importing `zip_path` first when given (refused on a git project); `mode` replace (default) removes '
+            .'every file the archive does not carry, overwrite keeps them: ask the operator which. Without `recipe` '
+            .'the recipe it was created or last deployed with is used again. Answers at once with a task `id`: '
             .'follow it with task_get until completed, failed or cancelled; a failure is in details.error '
             .'and details.problems. A 409 means a deploy is already running: follow the task_id it names '
             .'with task_get (task_cancel if it is stuck), or deploy_log_get when task_id is null, instead '
@@ -621,6 +630,17 @@ class UserController extends Controller
                     type: 'string',
                     nullable: true,
                     description: 'Optional archive under the project home to import into ~/project before detect/apply'
+                ),
+                new OA\Property(
+                    property: 'mode',
+                    type: 'string',
+                    enum: ['replace', 'overwrite'],
+                    default: 'replace',
+                    nullable: true,
+                    description: 'How the archive is written into ~/project. replace: ~/project becomes the archive, '
+                        .'and every file it does not carry is removed. overwrite: the archive\'s files are written '
+                        .'over those of the same name and nothing else is removed. Only with an archive.',
+                    x: ['mcp-description' => 'replace (default): ~/project becomes the archive, files it does not carry are removed. overwrite: its files are written over the ones there, nothing is removed.']
                 ),
                 new OA\Property(
                     property: 'recipe',
@@ -676,6 +696,7 @@ class UserController extends Controller
             'recipe' => 'string|nullable|max:64',
         ]);
         $zipPath = ($params['zip_path'] ?? '') !== '' ? $params['zip_path'] : null;
+        $mode = ArchiveModeInput::parse($request->input(ArchiveModeInput::FIELD), $zipPath !== null);
         if ($zipPath !== null) {
             ProjectRebuild::refuseArchiveOnGitProject($user);
         }
@@ -690,7 +711,7 @@ class UserController extends Controller
             : null;
 
         return $rebuild->whileIdle($user, fn () => $this->startRedeploy(
-            $rebuild, $user, ProjectRebuild::REBUILD, $zipPath, $plan, $recipe, $stream, $envVars, $request->input('env_vars')
+            $rebuild, $user, ProjectRebuild::REBUILD, $zipPath, $mode, $plan, $recipe, $stream, $envVars, $request->input('env_vars')
         ));
     }
 
@@ -708,6 +729,7 @@ class UserController extends Controller
         User $user,
         string $action,
         ?string $zipPath,
+        ?ArchiveImportMode $mode,
         ?DeployPlan $plan,
         ?string $recipe,
         bool $stream,
@@ -724,13 +746,13 @@ class UserController extends Controller
             app(RecipeChoiceContext::class)->set($recipe);
 
             return $this->respondWithDeployStream(
-                fn () => $rebuild->run($user, $action, $deployLogger, $zipPath),
+                fn () => $rebuild->run($user, $action, $deployLogger, $zipPath, mode: $mode ?? ArchiveImportMode::Replace),
                 $deployLogger,
                 static fn () => ['username' => $user->username, 'domain' => $user->domain]
             );
         }
 
-        $task = $rebuild->queue($user, $action, $zipPath, $plan, $recipe);
+        $task = $rebuild->queue($user, $action, $zipPath, $plan, $recipe, mode: $mode);
 
         return TaskResource::make($task)->response()->setStatusCode(202);
     }
@@ -762,8 +784,8 @@ class UserController extends Controller
         description: 'Engine-only path: unwrap a single top-level directory, detect project type, apply strategy, '
             .'docker compose up. Upload the archive first: POST /projects/{username}/files/upload (file_upload '
             .'over MCP, with file_contents or file_url), or an FTP/SFTP account; zip_path is relative to the '
-            .'account home, e.g. /project/app.zip. The archive is checked (it exists in the home and is a .zip '
-            .'or .tar.gz) and `env_vars` applied at once; the deploy runs in a queue job, and the answer is '
+            .'account home, e.g. /project/app.zip. '.self::ARCHIVE_MODE_DESCRIPTION.' The archive is checked (it '
+            .'exists in the home and is a .zip or .tar.gz) and `env_vars` applied at once; the deploy runs in a queue job, and the answer is '
             .'202 with a task (`details.action: deploy_archive`). Poll GET /tasks/{id} until it is completed, '
             .'failed or cancelled: a failure is on the task as `details.error`, and `details.problems` carries '
             .'its code, stage and deploy_log_offset. While a deploy of this project is queued or running the '
@@ -771,8 +793,10 @@ class UserController extends Controller
             .'With X-Deploy-Stream: ndjson the deploy runs in the request instead and its log is streamed '
             .'as NDJSON.',
         x: ['mcp-description' => 'Deploys an archive already in the account (put there with file_upload or FTP), '
-            .'e.g. zip_path /project/app.zip. A single top-level directory is unwrapped. Extraction overwrites '
-            .'files of the same name in ~/project and that cannot be undone: ask the operator to confirm first. '
+            .'e.g. zip_path /project/app.zip. A single top-level directory is unwrapped. `mode` replace (default) '
+            .'makes ~/project the archive and removes every file it does not carry; overwrite writes the archive\'s '
+            .'files over those of the same name and removes nothing. The deploy cannot be undone in either mode: '
+            .'ask the operator which mode, and confirm first. '
             .'Answers at once with a task `id`: follow it with task_get until completed, failed or cancelled; a '
             .'failure is in details.error and details.problems. A 409 means a deploy is already running: follow '
             .'the task_id it names with task_get (task_cancel if it is stuck), or deploy_log_get when task_id is '
@@ -784,6 +808,17 @@ class UserController extends Controller
             required: ['zip_path'],
             properties: [
                 new OA\Property(property: 'zip_path', type: 'string', example: '/project/app.zip'),
+                new OA\Property(
+                    property: 'mode',
+                    type: 'string',
+                    enum: ['replace', 'overwrite'],
+                    default: 'replace',
+                    nullable: true,
+                    description: 'How the archive is written into ~/project. replace: ~/project becomes the archive, '
+                        .'and every file it does not carry is removed. overwrite: the archive\'s files are written '
+                        .'over those of the same name and nothing else is removed. Only with an archive.',
+                    x: ['mcp-description' => 'replace (default): ~/project becomes the archive, files it does not carry are removed. overwrite: its files are written over the ones there, nothing is removed.']
+                ),
                 new OA\Property(
                     property: 'env_vars',
                     type: 'object',
@@ -850,6 +885,7 @@ class UserController extends Controller
             'stages' => 'array|nullable',
             'recipe' => 'string|nullable|max:64',
         ]);
+        $mode = ArchiveModeInput::parse($request->input(ArchiveModeInput::FIELD), true);
         ProjectRebuild::refuseArchiveOnGitProject($user);
         $plan = DeployPlanInput::parse($request->input(DeployPlanInput::FIELD));
         $recipe = RecipeChoiceInput::parse($request->input(RecipeChoiceInput::FIELD));
@@ -860,7 +896,7 @@ class UserController extends Controller
             : null;
 
         return $rebuild->whileIdle($user, fn () => $this->startRedeploy(
-            $rebuild, $user, ProjectRebuild::DEPLOY_ARCHIVE, $params['zip_path'], $plan, $recipe, $stream, $envVars, $request->input('env_vars')
+            $rebuild, $user, ProjectRebuild::DEPLOY_ARCHIVE, $params['zip_path'], $mode, $plan, $recipe, $stream, $envVars, $request->input('env_vars')
         ));
     }
 

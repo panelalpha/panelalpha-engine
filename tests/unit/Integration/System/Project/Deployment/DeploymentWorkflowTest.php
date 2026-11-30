@@ -5,6 +5,7 @@ namespace Tests\Integration\System\Project\Deployment;
 use App\Exceptions\DeployCancelledException;
 use App\Exceptions\ProblemException;
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\PublicUrl;
 use App\Lib\Findings\Finding;
@@ -834,9 +835,25 @@ class DeploymentWorkflowTest extends TestCase
         $workflow->deployFromArchive($this->silentDeployLogger(), '/project/app.zip');
 
         $this->assertSame('/project/app.zip', $mechanics->archiveZipPath);
+        $this->assertSame(ArchiveImportMode::Replace, $mechanics->archiveMode);
         $this->assertTrue($mechanics->startedApplication);
         $this->assertFalse($mechanics->syncedSourceRebuild, 'the archive sits in ~/project, so nothing may wipe it first');
         $this->assertNull($model->getDetails()['deployment_status'] ?? null);
+    }
+
+    public function test_the_archive_mode_reaches_the_import_of_an_archive_deploy_and_of_a_rebuild(): void
+    {
+        $model = $this->dindModel(['deploy_strategy' => 'php']);
+        $domain = new DomainModel();
+        $domain->domain = 'alice.example.test';
+        $mechanics = new RecordingDeployMechanics($model, $domain);
+        $workflow = new DeploymentWorkflow(new StubDindProject($model), $mechanics);
+
+        $workflow->deployFromArchive($this->silentDeployLogger(), '/project/app.zip', ArchiveImportMode::Overwrite);
+        $workflow->rebuildFromSource($this->silentDeployLogger(), '/project/app.zip', ArchiveImportMode::Overwrite);
+
+        $this->assertSame(ArchiveImportMode::Overwrite, $mechanics->archiveMode);
+        $this->assertSame(ArchiveImportMode::Overwrite, $mechanics->sourceRebuildMode);
     }
 
     public function test_deploy_from_archive_names_an_unrecognised_start_failure(): void
@@ -1230,6 +1247,10 @@ final class RecordingDeployMechanics implements DeployMechanics
     public ?bool $abortRemovedVolumes = null;
     public bool $ingestedWipeRebuild = false;
     public ?string $sourceRebuildZipPath = null;
+
+    public ?ArchiveImportMode $sourceRebuildMode = null;
+
+    public ?ArchiveImportMode $archiveMode = null;
     public ?string $wipeRebuildZipPath = null;
     public ?string $archiveZipPath = null;
     /** @var list<string> */
@@ -1310,10 +1331,11 @@ final class RecordingDeployMechanics implements DeployMechanics
         }
     }
 
-    public function syncHostingForSourceRebuild(?string $zipPath): void
+    public function syncHostingForSourceRebuild(?string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
         $this->syncedSourceRebuild = true;
         $this->sourceRebuildZipPath = $zipPath;
+        $this->sourceRebuildMode = $mode;
     }
 
     public function ingestForWipeRebuild(?string $zipPath): void
@@ -1325,9 +1347,10 @@ final class RecordingDeployMechanics implements DeployMechanics
         }
     }
 
-    public function ingestArchive(string $zipPath): void
+    public function ingestArchive(string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
         $this->archiveZipPath = $zipPath;
+        $this->archiveMode = $mode;
         if ($this->archiveException !== null) {
             throw $this->archiveException;
         }

@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Project\Deployment;
 
+use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Models\Domain as DomainModel;
 use App\Models\User as ModelsUser;
 use App\System\Project\Deployment\DeployMechanics;
@@ -102,7 +103,7 @@ final class RecordingMechanics implements DeployMechanics
         $this->calls[] = 'syncCheckoutRebuild';
     }
 
-    public function syncHostingForSourceRebuild(?string $zipPath): void
+    public function syncHostingForSourceRebuild(?string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
         $this->runningVersionOrder[] = 'syncSource';
         $this->calls[] = 'syncSourceRebuild';
@@ -118,7 +119,7 @@ final class RecordingMechanics implements DeployMechanics
         $this->calls[] = 'reprepare';
     }
 
-    public function ingestArchive(string $zipPath): void
+    public function ingestArchive(string $zipPath, ArchiveImportMode $mode = ArchiveImportMode::Replace): void
     {
         $this->runningVersionOrder[] = 'ingestArchive';
         $this->calls[] = 'ingestArchive';
