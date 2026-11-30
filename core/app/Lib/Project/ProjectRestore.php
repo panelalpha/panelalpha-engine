@@ -4,6 +4,8 @@ namespace App\Lib\Project;
 
 use App\Exceptions\ProblemException;
 use App\Jobs\RestoreBackupInto;
+use App\Lib\Project\Restore\LiveProjectSource;
+use App\Lib\Project\Restore\RestoreSource;
 use App\Models\Backup as BackupRecord;
 use App\Models\Task;
 use App\Models\User;
@@ -95,6 +97,11 @@ class ProjectRestore
     /** The new project, created before the task so the caller can poll it. */
     public function queue(User $source, BackupRecord $record, NewProjectInput $input): Task
     {
+        return $this->queueFrom($this->live($source), $record, $input);
+    }
+
+    public function queueFrom(RestoreSource $source, BackupRecord $record, NewProjectInput $input): Task
+    {
         $target = $this->createTarget($source, $record, $input);
 
         $task = Task::start(
@@ -102,7 +109,7 @@ class ProjectRestore
             queue: 'default',
             username: $target->username,
             details: [
-                'source' => $source->username,
+                'source' => $source->username(),
                 'target' => $target->username,
                 'backup_id' => $record->id,
                 'action' => self::ACTION,
@@ -116,8 +123,13 @@ class ProjectRestore
     /** The same run for a caller that waits for it, like the CLI. */
     public function restoreNow(User $source, BackupRecord $record, NewProjectInput $input): User
     {
+        return $this->restoreNowFrom($this->live($source), $record, $input);
+    }
+
+    public function restoreNowFrom(RestoreSource $source, BackupRecord $record, NewProjectInput $input): User
+    {
         $target = $this->createTarget($source, $record, $input);
-        $this->restore($source, $record, $target);
+        $this->restoreFrom($source, $record, $target);
 
         return $target->fresh() ?? $target;
     }
@@ -133,17 +145,22 @@ class ProjectRestore
 
     public function restore(User $source, BackupRecord $record, User $target): void
     {
+        $this->restoreFrom($this->live($source), $record, $target);
+    }
+
+    public function restoreFrom(RestoreSource $source, BackupRecord $record, User $target): void
+    {
         try {
             $this->system->project($target)->provision();
             $restored = $this->restoredDatabases();
             $restored->refuseTakenNames($source, $record, $target);
             $databases = $restored->create($source, $target, $record);
-            $this->system->project($source)->backup($record)->restoreInto($this->system->project($target));
+            $source->restoreBackupInto($record, $this->system->project($target));
             self::assertRestored($target);
             if (Projects::isDind($target)) {
                 $this->start($source, $target, $databases);
             } else {
-                $this->system->projects()->serveRestoredSite($source, $target, $databases);
+                $source->serveRestoredSite($target, $databases);
             }
             $this->publish($target);
             $this->markRestored($target);
@@ -154,23 +171,12 @@ class ProjectRestore
         }
     }
 
-    /**
-     * The template of a project restored from $source's backup: of the source's kind, a container project whenever the
-     * source runs in containers, whatever its template says. What its limits are checked against, too.
-     */
-    public static function templateFor(User $source): ?string
-    {
-        $template = Projects::isDind($source) ? 'dind' : $source->getTemplate();
-
-        return $template === null || $template === '' ? null : $template;
-    }
-
-    /** The create the new project goes through, of the source's kind ({@see templateFor()}). */
-    private static function targetInput(User $source, NewProjectInput $input): NewProjectInput
+    /** The create the new project goes through, of the source's kind ({@see RestoreSource::template()}). */
+    private static function targetInput(RestoreSource $source, NewProjectInput $input): NewProjectInput
     {
         $params = $input->params;
         unset($params['template']);
-        $template = self::templateFor($source);
+        $template = $source->template();
         if ($template !== null) {
             $params['template'] = $template;
         }
@@ -182,21 +188,27 @@ class ProjectRestore
      * @throws ValidationException
      * @throws ProblemException
      */
-    private function createTarget(User $source, BackupRecord $record, NewProjectInput $input): User
+    private function createTarget(RestoreSource $source, BackupRecord $record, NewProjectInput $input): User
     {
         self::assertRestorable($record);
         self::assertFitsDiskLimit($record, $input);
         $prefix = $input->params['username'].'_';
-        Projects::assertDatabaseNamesFit($source, $prefix);
+        Projects::assertCopiedNamesFit($source->mysqlPrefix(), $source->databases(), $source->mysqlUsers(), $prefix);
         $this->restoredDatabases()->assertCanCarry($source, $record, $prefix);
 
         $target = $this->creator->provisionForDeploy(self::targetInput($source, $input));
-        $target->applyDeploySnapshotFrom($source);
+        $target->applyDeploySnapshot($source->deploySnapshot());
         $target->status = 'pending';
         $target->mergeAsyncStatus(['restore' => 'pending']);
         $target->save();
 
         return $this->target = $target;
+    }
+
+    /** A backup of a project that still exists is read from that project. */
+    private function live(User $source): LiveProjectSource
+    {
+        return new LiveProjectSource($this->system, $source);
     }
 
     private function restoredDatabases(): RestoredDatabases
@@ -209,14 +221,11 @@ class ProjectRestore
      * the source account and are handed to this one first, as a clone does, with the source's environment,
      * its generated login and its database logins made this project's.
      */
-    private function start(User $source, User $target, DatabaseCopyResult $databases): void
+    private function start(RestoreSource $source, User $target, DatabaseCopyResult $databases): void
     {
         $project = $this->system->project($target);
         $project->fixPermissions();
-        $project->repointCopiedRunFile($source);
-        $project->adoptCopiedEnvVars($source);
-        $project->adoptCopiedAppCredentials($source);
-        $project->repointCopiedAppFiles($source);
+        $source->repointCopiedFiles($project);
         $project->renameCopiedDatabaseLogins([...$databases->databases, ...$databases->users]);
 
         if (! $project->hasUserApp()) {

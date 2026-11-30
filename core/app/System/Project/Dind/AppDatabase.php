@@ -136,7 +136,13 @@ final class AppDatabase
 
     public static function nameFor(User $user): string
     {
-        return $user->getMysqlPrefix().self::SUFFIX;
+        return self::nameForPrefix($user->getMysqlPrefix());
+    }
+
+    /** The application database of a project whose MySQL prefix is $prefix. */
+    public static function nameForPrefix(string $prefix): string
+    {
+        return $prefix.self::SUFFIX;
     }
 
     public static function hostname(): string

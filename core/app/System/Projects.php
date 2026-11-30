@@ -1925,7 +1925,25 @@ class Projects
      */
     public static function assertDatabaseNamesFit(ModelsUser $source, string $destPrefix, string $field = 'new_username'): void
     {
-        $problems = self::databaseNameProblems($source, $destPrefix, $field);
+        self::refuseNameProblems(self::databaseNameProblems($source, $destPrefix, $field));
+    }
+
+    /**
+     * {@see assertDatabaseNamesFit()} for a source named by its prefix, its databases and its MySQL users.
+     *
+     * @param  list<string>  $databases
+     * @param  list<string>  $users
+     */
+    public static function assertCopiedNamesFit(string $sourcePrefix, array $databases, array $users, string $destPrefix, string $field = 'new_username'): void
+    {
+        self::refuseNameProblems(self::copiedNameProblems($sourcePrefix, $databases, $users, $destPrefix, $field));
+    }
+
+    /**
+     * @param  list<array{field: string, code: string, message: string}>  $problems
+     */
+    private static function refuseNameProblems(array $problems): void
+    {
         if ($problems !== []) {
             throw ProblemException::of($problems);
         }
@@ -1940,11 +1958,37 @@ class Projects
             return [];
         }
 
-        $sourcePrefix = $source->getMysqlPrefix();
-        $problems = self::mappedDatabaseNameProblems($source, $sourcePrefix, $destPrefix, $field);
+        return self::copiedNameProblems(
+            $source->getMysqlPrefix(),
+            $source->mysqlDatabases->pluck('database')->map(strval(...))->all(),
+            $source->mysqlUsers->pluck('user')->map(strval(...))->all(),
+            $destPrefix,
+            $field,
+        );
+    }
 
-        foreach ($source->mysqlUsers as $row) {
-            $name = $row->user;
+    /**
+     * @param  list<string>  $databases
+     * @param  list<string>  $users
+     * @return list<array{field: string, code: string, message: string}>
+     */
+    private static function copiedNameProblems(string $sourcePrefix, array $databases, array $users, string $destPrefix, string $field): array
+    {
+        return [
+            ...self::mappedDatabaseNameProblems($databases, $sourcePrefix, $destPrefix, $field),
+            ...self::mappedUserNameProblems($users, $sourcePrefix, $destPrefix, $field),
+        ];
+    }
+
+    /**
+     * @param  list<string>  $users
+     * @return list<array{field: string, code: string, message: string}>
+     */
+    private static function mappedUserNameProblems(array $users, string $sourcePrefix, string $destPrefix, string $field): array
+    {
+        $problems = [];
+
+        foreach ($users as $name) {
             $mapped = DatabaseCopier::mapName($name, $sourcePrefix, $destPrefix);
             if (strlen($mapped) > 32) {
                 $problems[] = [
@@ -1959,14 +2003,14 @@ class Projects
     }
 
     /**
+     * @param  list<string>  $databases
      * @return list<array{field: string, code: string, message: string}>
      */
-    private static function mappedDatabaseNameProblems(ModelsUser $source, string $sourcePrefix, string $destPrefix, string $field): array
+    private static function mappedDatabaseNameProblems(array $databases, string $sourcePrefix, string $destPrefix, string $field): array
     {
         $problems = [];
 
-        foreach ($source->mysqlDatabases as $row) {
-            $name = $row->database;
+        foreach ($databases as $name) {
             $mapped = DatabaseCopier::mapName($name, $sourcePrefix, $destPrefix);
             if (! Mysql::isValidDatabaseName($name)) {
                 $problems[] = [

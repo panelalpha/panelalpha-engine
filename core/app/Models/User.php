@@ -278,7 +278,12 @@ class User extends Authenticatable
 
     public function applyDeploySnapshotFrom(self $source): void
     {
-        $snapshot = self::copiedDeploySnapshot($source->getDetails());
+        $this->applyDeploySnapshot(self::copiedDeploySnapshot($source->getDetails()));
+    }
+
+    /** @param  array<string, mixed>  $snapshot  {@see copiedDeploySnapshot()} of the source's details */
+    public function applyDeploySnapshot(array $snapshot): void
+    {
         if ($snapshot === []) {
             return;
         }

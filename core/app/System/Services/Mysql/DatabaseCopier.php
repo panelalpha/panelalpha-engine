@@ -96,16 +96,45 @@ class DatabaseCopier
      */
     public function createProjectDatabases(User $source, User $dest, array $databases, callable $log): DatabaseCopyResult
     {
-        $fromPrefix = $source->getMysqlPrefix();
+        return $this->createCopiedDatabases(
+            $source->getMysqlPrefix(),
+            $source->mysqlUsers->pluck('user')->map(strval(...))->all(),
+            fn (string $user): array => $this->mysql->privileges()->showPrivileges($user),
+            $dest,
+            $databases,
+            $log,
+        );
+    }
+
+    /**
+     * {@see createProjectDatabases()} for a source named by its MySQL prefix and users, with the grants each user held.
+     *
+     * @param  list<string>  $users  the source's MySQL users
+     * @param  \Closure(string): array<string, string>  $grantsOf  source user => database => privileges
+     * @param  list<string>  $databases  databases of the source
+     * @param  callable(string): void  $log
+     */
+    public function createCopiedDatabases(string $fromPrefix, array $users, \Closure $grantsOf, User $dest, array $databases, callable $log): DatabaseCopyResult
+    {
         $toPrefix = $dest->getMysqlPrefix();
 
         $created = $this->createDatabases($databases, $dest, $fromPrefix, $toPrefix);
-        $users = [];
+        $copied = [];
         $passwords = [];
         $warnings = [];
-        $this->copyUsers($source, $dest, $fromPrefix, $toPrefix, $log, $created, $users, $passwords, $warnings);
+        foreach ($users as $from) {
+            $to = self::mapName($from, $fromPrefix, $toPrefix);
+            $password = AppCredentials::generatePassword();
 
-        return new DatabaseCopyResult($created, $users, $passwords, $warnings);
+            $this->createTargetUser($dest, $to, $password);
+            $log("Copying MySQL user {$from} to {$to}");
+
+            $copied[$from] = $to;
+            $passwords[$to] = $password;
+            $this->copyGrants($grantsOf($from), $to, $created, $warnings);
+        }
+
+        return new DatabaseCopyResult($created, $copied, $passwords, $warnings);
     }
 
     /**
@@ -446,38 +475,6 @@ class DatabaseCopier
         return $databases;
     }
 
-    /**
-     * @param  callable(string): void  $log
-     * @param  array<string, string>  $databases
-     * @param  array<string, string>  $users
-     * @param  array<string, string>  $passwords
-     * @param  list<string>  $warnings
-     */
-    private function copyUsers(
-        User $source,
-        User $dest,
-        string $fromPrefix,
-        string $toPrefix,
-        callable $log,
-        array $databases,
-        array &$users,
-        array &$passwords,
-        array &$warnings,
-    ): void {
-        foreach ($source->mysqlUsers as $row) {
-            $from = $row->user;
-            $to = self::mapName($from, $fromPrefix, $toPrefix);
-            $password = AppCredentials::generatePassword();
-
-            $this->createTargetUser($dest, $to, $password);
-            $log("Copying MySQL user {$from} to {$to}");
-
-            $users[$from] = $to;
-            $passwords[$to] = $password;
-            $this->copyGrants($from, $to, $databases, $warnings);
-        }
-    }
-
     /** As {@see createTargetDatabase()}: a user the server refused, one already there among them, is not the copy's to drop. */
     private function createTargetUser(User $target, string $name, string $password): void
     {
@@ -491,12 +488,13 @@ class DatabaseCopier
     }
 
     /**
+     * @param  array<string, string>  $grants  database => privileges the source user held
      * @param  array<string, string>  $databases
      * @param  list<string>  $warnings
      */
-    private function copyGrants(string $fromUser, string $toUser, array $databases, array &$warnings): void
+    private function copyGrants(array $grants, string $toUser, array $databases, array &$warnings): void
     {
-        foreach ($this->mysql->privileges()->showPrivileges($fromUser) as $database => $privileges) {
+        foreach ($grants as $database => $privileges) {
             if (! isset($databases[$database])) {
                 $warnings[] = "Skipped a grant on '{$database}': the source project does not own that database.";
 
