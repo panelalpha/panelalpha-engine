@@ -31,6 +31,11 @@ final class RustBuildTools
         'libudev-sys' => ['libudev-dev'],
         'raugeas_sys' => ['libaugeas-dev'],
 
+        // PipeWire's headers, which the `pipewire` crate wraps. A media crate can link
+        // it headless (recording or streaming needs no window), and the server it talks
+        // to is checked at run time, so the build is worth having.
+        'libspa-sys' => ['libpipewire-0.3-dev'],
+
         // Scripts that shell out to a tool cargo never provides.
         'capnpc' => ['capnproto'],
         'webrtc-sys' => ['clang'],

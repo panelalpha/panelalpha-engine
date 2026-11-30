@@ -236,4 +236,18 @@ class HostCompileRustToolsTest extends TestCase
 
         return [new SharedBaseImages($inner), $commands];
     }
+
+    public function test_a_pipewire_crate_names_its_development_package(): void
+    {
+        // glass (remote desktop)
+        // and iroh-live (media streaming) failed in libspa-sys' build script because
+        // rust:1-bookworm has no libpipewire-0.3.pc. Its bindgen build dependency is in
+        // the lock too, so the tools image carries clang with it.
+        $this->lock('libspa-sys', 'bindgen', 'pipewire', 'serde');
+
+        $this->assertSame(
+            ['clang', 'libclang-dev', 'libpipewire-0.3-dev'],
+            RustBuildTools::packages($this->dir)
+        );
+    }
 }
