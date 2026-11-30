@@ -254,11 +254,11 @@ class HealthTelemetryTest extends TestCase
     }
 
     /**
-     * A Node deploy that answered nowhere, failing one check with one message.
+     * A Node deploy that answered nowhere (`unknown`) or whose stack nothing runs (`stopped`), failing one check.
      *
      * @return array<string, mixed>
      */
-    private function nothingAnswered(string $check, string $message, string $repository = 'shop'): array
+    private function nothingAnswered(string $check, string $message, string $repository = 'shop', string $serving = 'unknown'): array
     {
         return DeployReport::build([
             'id' => '01J000000000000000000000',
@@ -273,14 +273,14 @@ class HealthTelemetryTest extends TestCase
                 'deploy_runtime' => 'node',
                 AppHealth::DETAIL_CHECKED => true,
                 AppHealth::DETAIL_HEALTHY => false,
-                AppHealth::DETAIL_SERVING => 'unknown',
+                AppHealth::DETAIL_SERVING => $serving,
                 AppHealth::DETAIL_CHECKS => [
                     ['id' => 'no-welcome-page', 'severity' => 'warning', 'message' => 'Still the welcome page.'],
                     ['id' => $check, 'severity' => 'error', 'message' => $message],
                 ],
             ],
             'error' => '',
-            'signal' => 'health-unknown',
+            'signal' => 'health-'.$serving,
         ]);
     }
 
@@ -382,5 +382,58 @@ class HealthTelemetryTest extends TestCase
         ]);
 
         $this->assertSame('health-unknown', $report['failure']['signature']);
+    }
+
+    /**
+     * `health-stopped` is the same kind of word as `health-unknown`: Docker holding no container of the stack, a
+     * container that exited and a probe that could not run all end at it. Monitoring groups a health finding by rule
+     * and stack, so on an account with no recorded strategy the whole group was "health stopped, no detail", while
+     * the failing check that names the cause travelled with the event.
+     */
+    public function test_a_stopped_stack_is_signed_by_the_check_that_stopped_it(): void
+    {
+        $noContainer = $this->nothingAnswered(
+            AppHealth::CHECK_APP_NO_CONTAINER,
+            'The project has no application container. Docker lists no container for the project\'s stack, so nothing can answer on its address.',
+            'shop',
+            'stopped'
+        );
+        $exited = $this->nothingAnswered(
+            AppHealth::CHECK_APP_STOPPED,
+            'The application container is stopped. Docker reports app (Exited (1) 4 seconds ago).',
+            'shop',
+            'stopped'
+        );
+
+        $this->assertSame('health-stopped', $noContainer['failure']['rule']);
+        $this->assertSame('health-stopped app-no-container', $noContainer['failure']['signature']);
+        $this->assertSame('health-stopped app-stopped exits-with-error', $exited['failure']['signature']);
+        $this->assertNotSame($noContainer['fingerprint'], $exited['fingerprint']);
+    }
+
+    /**
+     * A probe that could not run reports `stopped` and no failed check: there is nothing to sign by, and a bare
+     * `health-stopped` is what is left to say.
+     */
+    public function test_a_stopped_stack_with_no_failing_check_keeps_the_bare_signal(): void
+    {
+        $report = DeployReport::build([
+            'id' => '01J000000000000000000000',
+            'occurred_at' => 1757000000,
+            'outcome' => DeployReport::OUTCOME_PARTIAL,
+            'tier' => DeployReport::TIER_METADATA,
+            'install_id' => 'install-1',
+            'username' => 'shop',
+            'latest' => [],
+            'details' => [
+                AppHealth::DETAIL_CHECKED => true,
+                AppHealth::DETAIL_HEALTHY => false,
+                AppHealth::DETAIL_SERVING => 'stopped',
+            ],
+            'error' => '',
+            'signal' => 'health-stopped',
+        ]);
+
+        $this->assertSame('health-stopped', $report['failure']['signature']);
     }
 }
