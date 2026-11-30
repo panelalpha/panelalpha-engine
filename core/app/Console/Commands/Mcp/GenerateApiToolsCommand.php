@@ -56,7 +56,7 @@ class GenerateApiToolsCommand extends Command
         // write hid it from read-only clients and made every caller ask
         // permission to look something up.
         'POST /projects/verify-new-username',
-        // Logs into the source wp-admin or asks the migrator plugin to check a
+        // Logs into the source wp-admin or asks PanelAlpha Migrator to check a
         // token, and reports what it found. Creates no record and changes
         // nothing on the source or the engine.
         'POST /wordpress/migrations/test',

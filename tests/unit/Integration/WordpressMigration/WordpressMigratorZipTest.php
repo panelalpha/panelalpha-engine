@@ -11,18 +11,16 @@ use Tests\Support\TestNetwork;
 use ZipArchive;
 
 /**
- * Tag-archive fixture → install zip with wordpress-migrator/ root, no network.
- * Only the release pinned by its SHA-256 is repacked; its version says whether
- * it must require the token.
+ * Release zip or tag-archive fixture → install zip with panelalpha-migrator/ root, no network.
+ * Only the release pinned by its SHA-256 is repacked.
  */
 class WordpressMigratorZipTest extends WordpressMigrationTestCase
 {
-    public function test_repack_puts_plugin_under_wordpress_migrator_and_excludes_branding(): void
+    public function test_repack_puts_plugin_under_panelalpha_migrator_and_excludes_branding(): void
     {
         $fixture = $this->buildTagArchiveFixture([
-            'wordpress-migrator.php' => "<?php\n// plugin\n",
-            'config.php' => "<?php\nreturn ['token' => 'abc', 'mode' => 'source'];\n",
-            'restore.php' => "<?php\n// restore\n",
+            'panelalpha-migrator.php' => "<?php\n// plugin\n",
+            'uninstall.php' => "<?php\n// uninstall\n",
             'branding.php' => "<?php\n// must not ship\n",
             'assets/logo.png' => 'fake-png',
         ]);
@@ -34,15 +32,14 @@ class WordpressMigratorZipTest extends WordpressMigrationTestCase
             $zip = new ZipArchive;
             $this->assertTrue($zip->open($installZip) === true);
 
-            $this->assertNotFalse($zip->locateName('wordpress-migrator/wordpress-migrator.php'));
-            $this->assertNotFalse($zip->locateName('wordpress-migrator/config.php'));
-            $this->assertNotFalse($zip->locateName('wordpress-migrator/restore.php'));
-            $this->assertFalse($zip->locateName('wordpress-migrator/branding.php'));
+            $this->assertNotFalse($zip->locateName('panelalpha-migrator/panelalpha-migrator.php'));
+            $this->assertNotFalse($zip->locateName('panelalpha-migrator/uninstall.php'));
+            $this->assertFalse($zip->locateName('panelalpha-migrator/branding.php'));
             $this->assertFalse($zip->locateName('branding.php'));
-            $this->assertNotFalse($zip->locateName('wordpress-migrator/assets/logo.png'));
+            $this->assertNotFalse($zip->locateName('panelalpha-migrator/assets/logo.png'));
 
             // Tag wrapper directory must not appear at the install zip root.
-            $this->assertFalse($zip->locateName('panelalpha-wordpress-migrator-1.1.4/wordpress-migrator.php'));
+            $this->assertFalse($zip->locateName('panelalpha-migrator-1.2.2/panelalpha-migrator.php'));
 
             $zip->close();
         } finally {
@@ -66,11 +63,22 @@ class WordpressMigratorZipTest extends WordpressMigrationTestCase
         }
     }
 
+    public function test_a_flat_release_zip_is_repacked_under_panelalpha_migrator(): void
+    {
+        $this->fakeRelease();
+
+        $zip = new ZipArchive;
+        $this->assertTrue($zip->open($this->download()) === true);
+        $this->assertNotFalse($zip->locateName('panelalpha-migrator/panelalpha-migrator.php'));
+        $this->assertFalse($zip->locateName('panelalpha-migrator.php'));
+        $zip->close();
+    }
+
     public function test_discard_removes_the_migrator_temp_directory(): void
     {
         $workDir = sys_get_temp_dir().'/wp-migrator-'.bin2hex(random_bytes(4));
         mkdir($workDir, 0700, true);
-        $zipPath = $workDir.'/wordpress-migrator-install.zip';
+        $zipPath = $workDir.'/panelalpha-migrator-install.zip';
         file_put_contents($zipPath, 'zip');
 
         $cache = new \ReflectionProperty(WordpressMigratorZip::class, 'cache');
@@ -104,93 +112,39 @@ class WordpressMigratorZipTest extends WordpressMigrationTestCase
         }
     }
 
-    public function test_repack_fails_when_wordpress_migrator_php_missing(): void
+    public function test_repack_fails_when_panelalpha_migrator_php_missing(): void
     {
         $fixture = $this->buildTagArchiveFixture([
-            'config.php' => "<?php\nreturn [];\n",
-            'restore.php' => "<?php\n",
+            'wordpress-migrator.php' => "<?php\n// the retired plugin\n",
+            'uninstall.php' => "<?php\n",
         ]);
 
         try {
             (new WordpressMigratorZip)->repackFromTagArchive($fixture);
-            $this->fail('Expected RuntimeException for missing wordpress-migrator.php');
+            $this->fail('Expected RuntimeException for missing panelalpha-migrator.php');
         } catch (RuntimeException $e) {
-            $this->assertStringContainsString('wordpress-migrator.php', $e->getMessage());
+            $this->assertStringContainsString('panelalpha-migrator.php', $e->getMessage());
         } finally {
             @unlink($fixture);
         }
     }
 
-    public function test_a_release_before_the_token_was_required_is_still_repacked(): void
+    public function test_the_default_release_is_v1_2_2_pinned_by_its_checksum(): void
     {
-        $this->fakeRelease('1.1.4');
-
-        $installZip = $this->download();
-
-        $this->assertFileExists($installZip);
-        $this->assertFalse(WordpressMigratorZip::requiresToken($installZip));
-    }
-
-    public function test_a_release_from_1_2_0_must_require_the_token(): void
-    {
-        $this->fakeRelease('1.2.0');
-
-        $this->assertTrue(WordpressMigratorZip::requiresToken($this->download()));
-    }
-
-    public function test_a_release_without_a_version_is_not_held_to_the_token(): void
-    {
-        $this->fakeRelease(null);
-
-        $this->assertFalse(WordpressMigratorZip::requiresToken($this->download()));
-    }
-
-    public function test_version_of_reads_the_version_header_of_the_install_zip(): void
-    {
-        $this->assertSame('1.1.4', WordpressMigratorZip::versionOf($this->installZipWithHeader(" * Version: 1.1.4\n")));
-    }
-
-    public function test_version_of_is_null_when_the_main_file_has_no_version_header(): void
-    {
-        $this->assertNull(WordpressMigratorZip::versionOf($this->installZipWithHeader('')));
-    }
-
-    /**
-     * An install zip whose main plugin file carries the given header line, as WordPress reads it.
-     */
-    private function installZipWithHeader(string $header): string
-    {
-        $dir = sys_get_temp_dir().'/wp-migrator-version-'.bin2hex(random_bytes(4));
-        mkdir($dir, 0700, true);
-        $this->registerFixtureCleanup($dir);
-
-        $path = $dir.'/wordpress-migrator-install.zip';
-        $zip = new ZipArchive;
-        $this->assertTrue($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) === true);
-        $zip->addFromString(
-            'wordpress-migrator/wordpress-migrator.php',
-            "<?php\n/**\n * Plugin Name: WordPress Migrator\n{$header} */\n",
-        );
-        $zip->close();
-
-        return $path;
-    }
-
-    public function test_the_default_release_is_v1_1_4_pinned_by_its_checksum(): void
-    {
+        $this->assertSame('1.2.2', config('services.wordpress_migrator.version'));
         $this->assertSame(
-            'https://github.com/panelalpha/panelalpha-wordpress-migrator/releases/download/v1.1.4/wordpress-migrator.zip',
+            'https://github.com/panelalpha/panelalpha-migrator/releases/download/v1.2.2/panelalpha-migrator.zip',
             config('services.wordpress_migrator.release_url'),
         );
         $this->assertSame(
-            'f636ceb62c5be51525763f4ae71e669ac0c116d7988eb0190c94b8183a8cb13f',
+            '8d010832277aaae317234ff25900fcfa53ef38a030716700c2628d3a93bf4a93',
             config('services.wordpress_migrator.sha256'),
         );
     }
 
     public function test_a_release_that_is_not_the_pinned_one_is_refused_and_leaves_nothing_behind(): void
     {
-        $this->fakeRelease('1.1.4');
+        $this->fakeRelease();
         config(['services.wordpress_migrator.sha256' => str_repeat('0', 64)]);
         $before = $this->migratorWorkDirs();
 
@@ -207,19 +161,18 @@ class WordpressMigratorZipTest extends WordpressMigrationTestCase
 
     public function test_the_pinned_checksum_is_compared_without_regard_to_case(): void
     {
-        $this->fakeRelease('1.1.4');
+        $this->fakeRelease();
         config(['services.wordpress_migrator.sha256' => strtoupper((string) config('services.wordpress_migrator.sha256'))]);
 
         $this->assertFileExists($this->download());
     }
 
-    public function test_a_download_inside_a_request_gives_up_sooner_than_one_in_an_import_job(): void
+    public function test_the_import_jobs_download_waits_as_long_as_any_bounded_download(): void
     {
         $seconds = new \ReflectionProperty(WordpressMigratorZip::class, 'downloadSeconds');
         $stepZip = static fn (object $step): WordpressMigratorZip => (new \ReflectionProperty($step, 'zip'))->getValue($step);
 
-        $this->assertSame(WordpressMigratorZip::REQUEST_DOWNLOAD_SECONDS, $seconds->getValue(app(WordpressMigratorZip::class)));
-        $this->assertSame(120, WordpressMigratorZip::REQUEST_DOWNLOAD_SECONDS);
+        $this->assertSame(600, $seconds->getValue(new WordpressMigratorZip));
         $this->assertSame(WordpressMigratorZip::JOB_DOWNLOAD_SECONDS, $seconds->getValue($stepZip(new InstallDestinationPluginStep)));
         $this->assertSame(WordpressMigratorZip::JOB_DOWNLOAD_SECONDS, $seconds->getValue($stepZip(new InstallSourcePluginStep)));
     }
@@ -236,19 +189,19 @@ class WordpressMigratorZipTest extends WordpressMigrationTestCase
 
     private function download(): string
     {
-        $installZip = (new WordpressMigratorZip)->downloadAndRepack('https://releases.example/wordpress-migrator.zip');
+        $installZip = (new WordpressMigratorZip)->downloadAndRepack('https://releases.example/panelalpha-migrator.zip');
         $this->registerFixtureCleanup(dirname($installZip));
 
         return $installZip;
     }
 
-    private function fakeRelease(?string $version): void
+    /** The release zip as GitHub serves it: the plugin's files with no wrapper directory. */
+    private function fakeRelease(): void
     {
-        $header = $version === null ? '' : " * Version: {$version}\n";
         $archive = $this->buildTagArchiveFixture([
-            'wordpress-migrator.php' => "<?php\n/**\n * Plugin Name: WordPress Migrator\n{$header} */\n",
-            'config.php' => "<?php\nreturn ['token' => '', 'mode' => 'source'];\n",
-        ]);
+            'panelalpha-migrator.php' => "<?php\n/**\n * Plugin Name: PanelAlpha Migrator\n * Version: 1.2.2\n */\n",
+            'uninstall.php' => "<?php\n",
+        ], wrapper: null);
         $body = (string) file_get_contents($archive);
         config(['services.wordpress_migrator.sha256' => hash('sha256', $body)]);
         Http::fake(['releases.example/*' => Http::response($body)]);
@@ -267,12 +220,13 @@ class WordpressMigratorZipTest extends WordpressMigrationTestCase
 
     /**
      * @param  array<string, string>  $files  relative path => contents under the tag top dir
+     * @param  ?string  $wrapper  the archive's top directory; null for a flat archive
      */
-    private function buildTagArchiveFixture(array $files): string
+    private function buildTagArchiveFixture(array $files, ?string $wrapper = 'panelalpha-migrator-1.2.2'): string
     {
         $tmp = sys_get_temp_dir().'/wp-migrator-fixture-'.bin2hex(random_bytes(6));
         mkdir($tmp, 0700, true);
-        $top = $tmp.'/panelalpha-wordpress-migrator-1.1.4';
+        $top = $tmp.'/tree';
         mkdir($top, 0700, true);
 
         foreach ($files as $relative => $contents) {
@@ -294,7 +248,7 @@ class WordpressMigratorZipTest extends WordpressMigrationTestCase
         );
         /** @var \SplFileInfo $file */
         foreach ($iterator as $file) {
-            $relative = 'panelalpha-wordpress-migrator-1.1.4/'
+            $relative = ($wrapper === null ? '' : $wrapper.'/')
                 .substr($file->getPathname(), strlen($top) + 1);
             $relative = str_replace('\\', '/', $relative);
             if ($file->isDir()) {

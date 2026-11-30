@@ -4,26 +4,25 @@ namespace App\System\Project\PhpHosting\WordPress\Migration\Steps;
 
 use App\Models\WordpressMigration;
 use App\System\Project\PhpHosting\WordPress\Migration\MigrationStep;
-use App\System\Project\PhpHosting\WordPress\Migration\MigratorDestinationConfig;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceConnection;
-use App\System\Project\PhpHosting\WordPress\Migration\SourcePluginTokenCheck;
+use App\System\Project\PhpHosting\WordPress\Migration\SourceRequestAborted;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceWordpressClient;
 use App\System\Project\PhpHosting\WordPress\Migration\WordpressMigratorZip;
+use RuntimeException;
 
 /**
- * wp_admin: upload and activate the migrator zip with this import's own token, then check its routes without it
- * ({@see SourcePluginTokenCheck}). A copy already there is recorded first, so the cleanups leave it alone.
- * When wp-admin shows no version for the installed plugin, the import goes on with a {@see VERSION_UNKNOWN_WARNING}.
+ * Put PanelAlpha Migrator on the source through its own wp-admin. A copy already there is recorded, so the cleanups
+ * leave it alone, and used. Otherwise WordPress's plugin installer gets it from the plugin directory, or the pinned
+ * release zip, checked by its SHA-256, is uploaded when that fails. The copy must be 1.2.1 or later; then it is
+ * activated and its token read from its Migrator page (made there when it has none) and checked.
  */
 final class InstallSourcePluginStep implements MigrationStep
 {
-    public const VERSION_UNKNOWN_WARNING = 'plugin_version_unknown';
-
     public function __construct(
         private SourceConnection $source = new SourceConnection,
         private ?WordpressMigratorZip $zip = null,
     ) {
-        $this->zip ??= new WordpressMigratorZip(WordpressMigratorZip::JOB_DOWNLOAD_SECONDS);
+        $this->zip ??= new WordpressMigratorZip;
     }
 
     public function name(): string
@@ -34,59 +33,64 @@ final class InstallSourcePluginStep implements MigrationStep
     public function run(WordpressMigration $migration): void
     {
         $client = $this->source->admin($migration);
-        $token = $this->sourceToken($migration);
 
-        $package = $this->zip->packageWithToken($token);
-        try {
-            $this->install($migration, $client, $package, $token);
-        } finally {
-            @unlink($package);
+        $installed = $client->hasPlugin(SourceWordpressClient::PLUGIN_SLUG);
+        $migration->recordSourcePluginPreinstalled($installed);
+        if (! $installed) {
+            $this->install($migration, $client);
         }
+        self::assertSupportedVersion($client, $installed);
+        $client->activatePlugin(SourceWordpressClient::PLUGIN_SLUG);
+
+        $token = $client->migratorToken();
+        $migration->storeSourceToken($token);
+        $client->assertPluginAcceptsToken($token);
 
         $migration->markStepCompleted($this->name());
         WordpressMigratorZip::discard($migration->id);
     }
 
-    /**
-     * Kept from an earlier run, so a plugin that run left installed still matches it.
-     */
-    private function sourceToken(WordpressMigration $migration): string
+    private function install(WordpressMigration $migration, SourceWordpressClient $client): void
     {
-        $token = MigratorDestinationConfig::tokenFor($migration->secretsForWorker()['source_token']);
-        $migration->storeSourceToken($token);
+        try {
+            $client->installFromDirectory();
 
-        return $token;
+            return;
+        } catch (SourceRequestAborted $e) {
+            throw $e;
+        } catch (RuntimeException $directory) {
+            $directoryFailure = $directory->getMessage();
+        }
+
+        try {
+            $client->installPluginFromZip($this->zip->installZipFor($migration->id));
+        } catch (SourceRequestAborted $e) {
+            throw $e;
+        } catch (RuntimeException $e) {
+            throw new RuntimeException(
+                'Could not install PanelAlpha Migrator on the source site, neither from the WordPress plugin '
+                .'directory ('.$directoryFailure.') nor from its release zip ('.$e->getMessage().')',
+                0,
+                $e,
+            );
+        }
     }
 
-    private function install(WordpressMigration $migration, SourceWordpressClient $client, string $package, string $token): void
+    /** Checked before activation, so a release older than the first one the engine works with never runs there. */
+    private static function assertSupportedVersion(SourceWordpressClient $client, bool $preinstalled): void
     {
-        $migration->recordSourcePluginPreinstalled($client->hasPlugin(SourceWordpressClient::PLUGIN_SLUG));
-        $shownVersion = $client->installPluginFromZip($package);
-        $this->recordVersionCheck($migration, $shownVersion, $package);
-        $client->activatePlugin(SourceWordpressClient::PLUGIN_SLUG);
-        $client->assertPluginAcceptsToken($token);
-        SourcePluginTokenCheck::run($migration, $client, WordpressMigratorZip::requiresToken($package));
-    }
-
-    /**
-     * A version wp-admin shows is compared by the client already; when it shows none, say so in the status, and
-     * drop an earlier note once a run reads the version.
-     */
-    private function recordVersionCheck(WordpressMigration $migration, ?string $shownVersion, string $package): void
-    {
-        if ($shownVersion !== null) {
-            $migration->removeWarning(self::VERSION_UNKNOWN_WARNING);
-
+        $version = $client->installedPluginVersion();
+        if ($version !== null && version_compare($version, SourceWordpressClient::MIN_PLUGIN_VERSION, '>=')) {
             return;
         }
 
-        $pinned = WordpressMigratorZip::versionOf($package) ?? 'the pinned release';
-        $migration->addWarning(
-            self::VERSION_UNKNOWN_WARNING,
-            'wp-admin on the source site does not show which version of the wordpress-migrator plugin is installed, '
-            .'so the Engine could not check that it is '.$pinned.'. If the import fails with an undefined method or '
-            .'class, remove every wordpress-migrator and panelalpha-migrator copy from the source site and run the '
-            .'import again.',
+        $found = $version === null
+            ? 'wp-admin on the source site does not show which version of PanelAlpha Migrator is installed'
+            : 'PanelAlpha Migrator on the source site is version '.$version;
+
+        throw new RuntimeException(
+            $found.', and the import needs '.SourceWordpressClient::MIN_PLUGIN_VERSION.' or later'
+            .($preinstalled ? ': update the copy that was already there in wp-admin and resume the import' : '')
         );
     }
 }

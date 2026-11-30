@@ -51,9 +51,9 @@ class AccountFileCopyTest extends TestCase
         $this->makeDir('.panelalpha', 0700);
         $source = $this->source('zip');
 
-        $this->files()->place($source, $this->home.'/.panelalpha/wordpress-migrator/1.zip', $this->home, $this->account);
+        $this->files()->place($source, $this->home.'/.panelalpha/panelalpha-migrator/1.zip', $this->home, $this->account);
 
-        $staged = $this->home.'/.panelalpha/wordpress-migrator/1.zip';
+        $staged = $this->home.'/.panelalpha/panelalpha-migrator/1.zip';
         $this->assertSame('zip', file_get_contents($staged));
         $this->assertSame('0644', $this->mode($staged));
         $this->assertSame('0755', $this->mode(dirname($staged)));
@@ -69,14 +69,14 @@ class AccountFileCopyTest extends TestCase
     public static function symlinkedDirectories(): array
     {
         return [
-            'staging dir' => ['.panelalpha/wordpress-migrator', '.panelalpha/wordpress-migrator/1.zip'],
-            'plugin dir' => [
-                'example.com/public_html/wp-content/plugins/wordpress-migrator',
-                'example.com/public_html/wp-content/plugins/wordpress-migrator/config.php',
+            'staging dir' => ['.panelalpha/panelalpha-migrator', '.panelalpha/panelalpha-migrator/1.zip'],
+            'wp-content' => [
+                'example.com/public_html/wp-content',
+                'example.com/public_html/wp-content/panelalpha-migrator-setup.php',
             ],
             'dir further up' => [
-                'example.com/public_html/wp-content',
-                'example.com/public_html/wp-content/plugins/wordpress-migrator/config.php',
+                'example.com/public_html',
+                'example.com/public_html/wp-content/panelalpha-migrator-setup.php',
             ],
         ];
     }
@@ -101,8 +101,8 @@ class AccountFileCopyTest extends TestCase
 
     public function test_place_replaces_a_symlink_at_the_destination_instead_of_writing_through_it(): void
     {
-        $this->makeDir('example.com/public_html/wp-content/plugins/wordpress-migrator', 0755);
-        $config = $this->home.'/example.com/public_html/wp-content/plugins/wordpress-migrator/config.php';
+        $this->makeDir('example.com/public_html/wp-content', 0755);
+        $config = $this->home.'/example.com/public_html/wp-content/panelalpha-migrator-setup.php';
         symlink($this->victim.'/index.php', $config);
 
         $this->files()->place($this->source('<?php return [];'), $config, $this->home, $this->account);
@@ -174,23 +174,23 @@ class AccountFileCopyTest extends TestCase
 
     public function test_remove_deletes_the_file_and_ignores_a_missing_directory(): void
     {
-        $this->makeDir('.panelalpha/wordpress-migrator', 0755);
-        file_put_contents($this->home.'/.panelalpha/wordpress-migrator/1.zip', 'zip');
+        $this->makeDir('.panelalpha/panelalpha-migrator', 0755);
+        file_put_contents($this->home.'/.panelalpha/panelalpha-migrator/1.zip', 'zip');
 
-        $this->files()->remove($this->home.'/.panelalpha/wordpress-migrator/1.zip', $this->home, $this->account);
+        $this->files()->remove($this->home.'/.panelalpha/panelalpha-migrator/1.zip', $this->home, $this->account);
         $this->files()->remove($this->home.'/.panelalpha/gone/1.zip', $this->home, $this->account);
 
-        $this->assertFileDoesNotExist($this->home.'/.panelalpha/wordpress-migrator/1.zip');
+        $this->assertFileDoesNotExist($this->home.'/.panelalpha/panelalpha-migrator/1.zip');
         $this->assertSame([], $this->system->callsAs('root'));
     }
 
     public function test_remove_refuses_a_symlinked_directory(): void
     {
         $this->makeDir('.panelalpha', 0700);
-        symlink($this->victim, $this->home.'/.panelalpha/wordpress-migrator');
+        symlink($this->victim, $this->home.'/.panelalpha/panelalpha-migrator');
 
         $this->expectRefusal(fn () => $this->files()->remove(
-            $this->home.'/.panelalpha/wordpress-migrator/index.php', $this->home, $this->account,
+            $this->home.'/.panelalpha/panelalpha-migrator/index.php', $this->home, $this->account,
         ));
 
         $this->assertVictimUntouched();

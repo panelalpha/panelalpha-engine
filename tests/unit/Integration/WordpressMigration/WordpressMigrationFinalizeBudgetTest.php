@@ -21,11 +21,11 @@ class WordpressMigrationFinalizeBudgetTest extends WordpressMigrationTestCase
 {
     use WithTargetTables;
 
-    private const STATUS_URL = 'https://example.com/wp-json/wp-migrator/v1/remote-sync/status/mig-fin';
+    private const STATUS_URL = 'https://example.com/wp-json/panelalpha-migrator/v1/remote-sync/status/mig-fin';
 
-    private const BATCH_URL = 'https://example.com/wp-json/wp-migrator/v1/remote-sync/process-batch';
+    private const BATCH_URL = 'https://example.com/wp-json/panelalpha-migrator/v1/remote-sync/process-batch';
 
-    private const HTACCESS_URL = 'https://example.com/wp-json/wp-migrator/v1/transfer-htaccess';
+    private const HTACCESS_URL = 'https://example.com/wp-json/panelalpha-migrator/v1/transfer-htaccess';
 
     protected function setUp(): void
     {
@@ -97,8 +97,8 @@ class WordpressMigrationFinalizeBudgetTest extends WordpressMigrationTestCase
             username: 'admin',
             password: 'secret',
             target: MigrationTarget::newProject('example.com', null),
-            sourceToken: str_repeat('ef', 32),
         );
+        $migration->storeSourceToken(str_repeat('ef', 32));
         foreach ($migration->steps as $step) {
             if ($step['name'] === WordpressMigration::STEP_FINALIZE) {
                 break;

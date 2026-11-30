@@ -69,8 +69,9 @@ use Laravel\Mcp\Server\Tools\ToolSearch;
     `wordpress_migration_resume` accepts `failed` or `stale` ones,
     `wordpress_migration_cancel` removes what an import made. Run
     `wordpress_migration_test` with the same arguments first; on
-    `login_failed` offer `method: manual_plugin` with a token from
-    `wordpress_migration_package_create`.
+    `login_failed` ask for the right wp-admin login, on `plugin_outdated` ask
+    the operator to deactivate the retired wordpress-migrator on the source.
+    The engine installs PanelAlpha Migrator on both sites itself.
 
     Only the everyday tools are listed. Find any other (MySQL, FTP, cron,
     backups, firewall, system settings, ...) with `search_tools`, e.g.

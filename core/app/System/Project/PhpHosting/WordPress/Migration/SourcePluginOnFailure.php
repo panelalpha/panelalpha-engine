@@ -6,7 +6,7 @@ use App\Models\WordpressMigration;
 use Throwable;
 
 /**
- * A failing wp_admin import removes the plugin this run installed on the source; resume reinstalls it and restarts
+ * A failing import removes the plugin this run installed on the source; resume reinstalls it and restarts
  * the transfer, or goes on from the step when the removal failed. Any other copy is left alone.
  */
 final class SourcePluginOnFailure implements FailureCleanup

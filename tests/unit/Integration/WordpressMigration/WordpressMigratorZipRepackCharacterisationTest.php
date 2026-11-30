@@ -67,10 +67,10 @@ class WordpressMigratorZipRepackCharacterisationTest extends TestCase
 
     public function test_two_top_level_directories_are_refused(): void
     {
-        $this->zip($this->tmp.'/tag.zip', ['a/wordpress-migrator.php' => 'x', 'b/readme.txt' => 'y']);
+        $this->zip($this->tmp.'/tag.zip', ['a/panelalpha-migrator.php' => 'x', 'b/readme.txt' => 'y']);
 
         $this->assertRefusal(
-            'Migrator tag archive must contain a single top-level directory with wordpress-migrator.php',
+            'Migrator tag archive must contain a single top-level directory with panelalpha-migrator.php',
             $this->tmp.'/tag.zip',
             $this->tmp.'/work',
         );
@@ -81,7 +81,7 @@ class WordpressMigratorZipRepackCharacterisationTest extends TestCase
         $this->zip($this->tmp.'/tag.zip', ['release-1.0/readme.txt' => 'y']);
 
         $this->assertRefusal(
-            'Migrator tag archive is missing wordpress-migrator.php under the top-level directory',
+            'Migrator tag archive is missing panelalpha-migrator.php under the top-level directory',
             $this->tmp.'/tag.zip',
             $this->tmp.'/work',
         );
@@ -91,7 +91,7 @@ class WordpressMigratorZipRepackCharacterisationTest extends TestCase
     public function test_a_flat_archive_is_its_own_plugin_root(): void
     {
         $this->zip($this->tmp.'/tag.zip', [
-            'wordpress-migrator.php' => '<?php',
+            'panelalpha-migrator.php' => '<?php',
             'branding.php' => 'no',
             'inc/' => null,
             'inc/a.php' => 'a',
@@ -100,36 +100,36 @@ class WordpressMigratorZipRepackCharacterisationTest extends TestCase
 
         $installZip = (new WordpressMigratorZip)->repackFromTagArchive($this->tmp.'/tag.zip', $this->tmp.'/work');
 
-        $this->assertSame($this->tmp.'/work/wordpress-migrator-install.zip', $installZip);
+        $this->assertSame($this->tmp.'/work/panelalpha-migrator-install.zip', $installZip);
         $this->assertSame([
-            'wordpress-migrator/docs/',
-            'wordpress-migrator/docs/b.txt',
-            'wordpress-migrator/inc/',
-            'wordpress-migrator/inc/a.php',
-            'wordpress-migrator/wordpress-migrator.php',
+            'panelalpha-migrator/docs/',
+            'panelalpha-migrator/docs/b.txt',
+            'panelalpha-migrator/inc/',
+            'panelalpha-migrator/inc/a.php',
+            'panelalpha-migrator/panelalpha-migrator.php',
         ], $this->entries($installZip));
     }
 
     public function test_a_flat_archive_with_a_single_directory_is_its_own_plugin_root(): void
     {
-        $this->zip($this->tmp.'/tag.zip', ['wordpress-migrator.php' => '<?php', 'src/a.php' => 'a']);
+        $this->zip($this->tmp.'/tag.zip', ['panelalpha-migrator.php' => '<?php', 'src/a.php' => 'a']);
 
         $installZip = (new WordpressMigratorZip)->repackFromTagArchive($this->tmp.'/tag.zip', $this->tmp.'/work');
 
         $this->assertSame([
-            'wordpress-migrator/src/',
-            'wordpress-migrator/src/a.php',
-            'wordpress-migrator/wordpress-migrator.php',
+            'panelalpha-migrator/panelalpha-migrator.php',
+            'panelalpha-migrator/src/',
+            'panelalpha-migrator/src/a.php',
         ], $this->entries($installZip));
     }
 
     public function test_a_branding_file_in_another_case_is_shipped(): void
     {
-        $this->zip($this->tmp.'/tag.zip', ['release-1.0/wordpress-migrator.php' => '<?php', 'release-1.0/BRANDING.PHP' => 'x']);
+        $this->zip($this->tmp.'/tag.zip', ['release-1.0/panelalpha-migrator.php' => '<?php', 'release-1.0/BRANDING.PHP' => 'x']);
 
         $installZip = (new WordpressMigratorZip)->repackFromTagArchive($this->tmp.'/tag.zip', $this->tmp.'/work');
 
-        $this->assertContains('wordpress-migrator/BRANDING.PHP', $this->entries($installZip));
+        $this->assertContains('panelalpha-migrator/BRANDING.PHP', $this->entries($installZip));
     }
 
     private function assertRefusal(string $message, string $archive, ?string $workDir = null): void

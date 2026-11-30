@@ -5,8 +5,8 @@ namespace App\System\Project\PhpHosting\WordPress\Migration;
 use Throwable;
 
 /**
- * Finds the source WordPress: a login page for `wp_admin`, the plugin's REST namespace for `manual_plugin`. When no
- * candidate works the failure that got furthest is thrown, so a wrong password reads as `login_failed`, not `not_wordpress`.
+ * Finds the source WordPress through a login page and logs in. When no candidate works the failure that got furthest is
+ * thrown, so a wrong password reads as `login_failed`, not `not_wordpress`.
  */
 final class SourceSiteResolver
 {
@@ -14,7 +14,8 @@ final class SourceSiteResolver
 
     /**
      * Read the home from each candidate login page, confirm it through the REST
-     * index, and log in. The client keeps the session.
+     * index, and log in. The client keeps the session. A site serving only the
+     * retired wordpress-migrator is refused once logged in.
      *
      * @throws SourceCheckFailed
      */
@@ -30,44 +31,35 @@ final class SourceSiteResolver
                 }
                 $tried[$site->url.' '.$site->loginUrl] = true;
                 $this->client->logIn($site, (string) $access->username, (string) $access->password, $confirmAdminEmail);
-
-                return $site;
             } catch (Throwable $e) {
                 $failure = SourceCheckFailed::furthest($failure, SourceCheckFailed::from($e));
+
+                continue;
             }
+
+            $this->refuseRetiredPluginOnly($site);
+
+            return $site;
         }
 
         throw $failure ?? SourceCheckFailed::notWordpress('No WordPress login page found for '.$access->url);
     }
 
     /**
-     * Find `wp-migrator/v1` at the URL, its parent, then the home a login page
-     * names, and check the token with the plugin. Needs no wp-admin session.
+     * The retired wordpress-migrator shares wp-content/migrations with PanelAlpha Migrator, so the import does not put
+     * one next to it while only the retired one is active; with PanelAlpha Migrator active as well, that one is used.
      *
-     * @throws SourceCheckFailed
+     * @throws SourceCheckFailed plugin_outdated
      */
-    public function findPlugin(SourceAccess $access): SourceSite
+    private function refuseRetiredPluginOnly(SourceSite $site): void
     {
-        $failure = null;
-        foreach (self::pluginBases($access->url) as $base) {
-            try {
-                return $this->pluginSite($base, null, (string) $access->sourceToken);
-            } catch (Throwable $e) {
-                $failure = SourceCheckFailed::furthest($failure, SourceCheckFailed::from($e));
-            }
+        $namespaces = (array) ($this->client->restIndex($site->url, $site->restMode)['namespaces'] ?? []);
+        if (
+            in_array(SourceWordpressClient::RETIRED_PLUGIN_NAMESPACE, $namespaces, true)
+            && ! in_array(SourceWordpressClient::PLUGIN_NAMESPACE, $namespaces, true)
+        ) {
+            throw SourceCheckFailed::pluginOutdated();
         }
-
-        foreach (self::loginCandidates($access) as $candidate) {
-            try {
-                $loginPage = $this->siteBehindLoginPage($candidate);
-
-                return $this->pluginSite($loginPage->url, $loginPage->loginUrl, (string) $access->sourceToken);
-            } catch (Throwable $e) {
-                $failure = SourceCheckFailed::furthest($failure, SourceCheckFailed::from($e));
-            }
-        }
-
-        throw $failure ?? SourceCheckFailed::pluginNotFound();
     }
 
     /**
@@ -113,30 +105,6 @@ final class SourceSiteResolver
     }
 
     /**
-     * @throws SourceCheckFailed
-     */
-    private function pluginSite(string $base, ?string $loginUrl, string $token): SourceSite
-    {
-        foreach (SourceSite::REST_MODES as $mode) {
-            $index = $this->client->restIndex($base, $mode);
-            if ($index === null) {
-                continue;
-            }
-            if (! in_array(SourceWordpressClient::PLUGIN_NAMESPACE, (array) ($index['namespaces'] ?? []), true)) {
-                throw SourceCheckFailed::pluginNotFound();
-            }
-
-            $site = new SourceSite(self::indexHome($index, $base), $loginUrl, $mode);
-            $this->client->useSite($site);
-            $this->client->assertPluginAcceptsToken($token);
-
-            return $site;
-        }
-
-        throw SourceCheckFailed::notWordpress('No WordPress REST API at '.$base);
-    }
-
-    /**
      * With `login_url`: it, its directory's wp-login.php, wp-login.php under it, then under the site URL. Without:
      * the site URL's wp-login.php, the URL itself (a login path or wp-admin), then its directory's wp-login.php.
      *
@@ -160,16 +128,6 @@ final class SourceSiteResolver
     }
 
     /**
-     * @return list<string>
-     */
-    public static function pluginBases(string $url): array
-    {
-        $url = rtrim($url, '/');
-
-        return self::validUrls([$url, dirname($url)]);
-    }
-
-    /**
      * @param  list<string>  $urls
      * @return list<string>
      */
@@ -184,28 +142,6 @@ final class SourceSiteResolver
         }
 
         return $valid;
-    }
-
-    /**
-     * The index's own home when it is the same host as where it was found
-     * (`?rest_route=/` answers on any front-end path), else that base.
-     *
-     * @param  array<array-key, mixed>  $index
-     */
-    private static function indexHome(array $index, string $base): string
-    {
-        $home = $index['home'] ?? null;
-        if (! is_string($home) || filter_var($home, FILTER_VALIDATE_URL) === false) {
-            return rtrim($base, '/');
-        }
-
-        $baseHost = parse_url($base, PHP_URL_HOST);
-        $homeHost = parse_url($home, PHP_URL_HOST);
-        if (! is_string($baseHost) || ! is_string($homeHost) || ! SourceIpPin::sameSite($baseHost, $homeHost)) {
-            return rtrim($base, '/');
-        }
-
-        return rtrim($home, '/');
     }
 
     private static function sameUrl(mixed $a, string $b): bool

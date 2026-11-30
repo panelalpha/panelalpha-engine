@@ -28,7 +28,7 @@ class RouteServiceProvider extends ServiceProvider
     private const VAULT_DECAY_MINUTES = 10;
 
     /** Unauthenticated routes whose link or token is the capability, each on its own budget. */
-    public const CAPABILITY_LINK_LIMITERS = ['plugin-package-download', 'app-sso-token', 'phpmyadmin-sso-token'];
+    public const CAPABILITY_LINK_LIMITERS = ['app-sso-token', 'phpmyadmin-sso-token'];
 
     private const CAPABILITY_LINK_ATTEMPTS_PER_MINUTE = 60;
 

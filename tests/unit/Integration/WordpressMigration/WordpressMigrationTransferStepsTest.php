@@ -19,9 +19,9 @@ use Tests\Support\RoutedSourceHttpClient;
  */
 class WordpressMigrationTransferStepsTest extends WordpressMigrationTestCase
 {
-    private const STATUS_URL = 'https://example.com/wp-json/wp-migrator/v1/remote-sync/status/mig-t';
+    private const STATUS_URL = 'https://example.com/wp-json/panelalpha-migrator/v1/remote-sync/status/mig-t';
 
-    private const BATCH_URL = 'https://example.com/wp-json/wp-migrator/v1/remote-sync/process-batch';
+    private const BATCH_URL = 'https://example.com/wp-json/panelalpha-migrator/v1/remote-sync/process-batch';
 
     /**
      * @return array<string, array{string, string, string}>

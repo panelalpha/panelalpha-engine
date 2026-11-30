@@ -19,7 +19,6 @@ class WordpressMigrationSecretExpiryTest extends WordpressMigrationTestCase
 {
     private const DESTINATION_TOKEN = 'aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233';
 
-    private const MANUAL_PLUGIN_TOKEN = 'c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4';
 
     public function test_a_failed_import_idle_for_the_bound_loses_every_secret_and_says_so(): void
     {
@@ -120,27 +119,22 @@ class WordpressMigrationSecretExpiryTest extends WordpressMigrationTestCase
         $this->assertSame(self::DESTINATION_TOKEN, $migration->secretsForWorker()['migrator_token']);
     }
 
-    public function test_the_api_asks_for_the_cleared_secret_of_the_method(): void
+    public function test_the_api_asks_for_the_cleared_password(): void
     {
         $this->withoutMiddleware();
         Queue::fake();
         $wpAdmin = $this->failedImport(idleDays: 10);
-        $manual = $this->failedImport(idleDays: 10, method: WordpressMigration::METHOD_MANUAL_PLUGIN);
         WordpressMigration::expireIdleSecrets();
 
         $this->postJson("/api/wordpress/migrations/{$wpAdmin->id}/resume")
             ->assertStatus(422)
             ->assertJsonPath('errors.password.0', 'The wp-admin password was cleared after 7 days without activity: send it again as password.');
-        $this->postJson("/api/wordpress/migrations/{$manual->id}/resume")->assertStatus(422)->assertJsonValidationErrors('source_token');
-        $this->postJson("/api/wordpress/migrations/{$manual->id}/resume", ['source_token' => 'not-a-token'])->assertStatus(422);
         Queue::assertNothingPushed();
 
         $this->postJson("/api/wordpress/migrations/{$wpAdmin->id}/resume", ['password' => 'again'])->assertStatus(202);
-        $this->postJson("/api/wordpress/migrations/{$manual->id}/resume", ['source_token' => self::MANUAL_PLUGIN_TOKEN])->assertStatus(202);
 
-        Queue::assertPushed(MigrateWordpress::class, 2);
+        Queue::assertPushed(MigrateWordpress::class, 1);
         $this->assertSame('again', $wpAdmin->refresh()->secretsForWorker()['password']);
-        $this->assertSame(self::MANUAL_PLUGIN_TOKEN, $manual->refresh()->secretsForWorker()['source_token']);
     }
 
     public function test_the_cli_resume_reads_the_cleared_password_from_the_environment(): void
@@ -189,15 +183,11 @@ class WordpressMigrationSecretExpiryTest extends WordpressMigrationTestCase
     private function failedImport(
         int $idleDays,
         string $status = WordpressMigration::STATUS_FAILED,
-        string $method = WordpressMigration::METHOD_WP_ADMIN,
     ): WordpressMigration {
-        $manual = $method === WordpressMigration::METHOD_MANUAL_PLUGIN;
         $migration = WordpressMigration::start(
             sourceUrl: 'https://example.com',
-            username: $manual ? null : 'admin',
-            password: $manual ? null : 'secret',
-            method: $method,
-            sourceToken: $manual ? self::MANUAL_PLUGIN_TOKEN : null,
+            username: 'admin',
+            password: 'secret',
         );
         $migration->storeMigratorToken(self::DESTINATION_TOKEN);
         foreach ($migration->steps as $step) {

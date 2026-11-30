@@ -71,14 +71,10 @@ final class SourceConnection
     }
 
     /**
-     * A client logged into the source wp-admin (wp_admin migrations only).
+     * A client logged into the source wp-admin.
      */
     public function admin(WordpressMigration $migration): SourceWordpressClient
     {
-        if ($migration->usesManualPlugin()) {
-            throw new RuntimeException('A manual_plugin migration has no wp-admin access to the source site');
-        }
-
         $client = $this->open($migration);
         if (! $client->hasAdminSession()) {
             $access = SourceAccess::of($migration);
@@ -93,10 +89,7 @@ final class SourceConnection
     private function find(SourceWordpressClient $client, WordpressMigration $migration): SourceSite
     {
         $access = SourceAccess::of($migration);
-        $resolver = new SourceSiteResolver($client);
-        $site = $access->usesManualPlugin()
-            ? $resolver->findPlugin(self::withSecret($access, $access->sourceToken, 'source token'))
-            : $resolver->logIn(self::withSecret($access, $access->password, 'wp-admin password'));
+        $site = (new SourceSiteResolver($client))->logIn(self::withSecret($access, $access->password, 'wp-admin password'));
 
         $migration->storeResolvedSource($site->url, $site->loginUrl, $site->restMode);
 

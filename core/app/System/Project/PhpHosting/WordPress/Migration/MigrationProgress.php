@@ -28,7 +28,6 @@ final class MigrationProgress
         WordpressMigration::STEP_INSTALL_WORDPRESS => 'Installing WordPress',
         WordpressMigration::STEP_INSTALL_DESTINATION_PLUGIN => 'Installing the migrator plugin on the new site',
         WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN => 'Installing the migrator plugin on the source site',
-        WordpressMigration::STEP_VERIFY_SOURCE_PLUGIN => 'Checking the migrator plugin on the source site',
         WordpressMigration::STEP_REMOTE_SYNC => 'Preparing the transfer',
         WordpressMigration::STEP_MIGRATE_DATABASE => 'Copying the database',
         WordpressMigration::STEP_MIGRATE_FILES => 'Copying the files',

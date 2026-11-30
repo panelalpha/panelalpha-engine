@@ -31,7 +31,7 @@ class WordpressMigrationSourceWaitTest extends TestCase
         $client->whileWaiting(static fn (): bool => false);
 
         $this->expectException(SourceRequestAborted::class);
-        $client->request('POST', 'https://example.com/wp-json/wp-migrator/v1/remote-sync');
+        $client->request('POST', 'https://example.com/wp-json/panelalpha-migrator/v1/remote-sync');
     }
 
     public function test_a_slow_answer_is_waited_for_while_the_caller_is_asked_along_the_way(): void

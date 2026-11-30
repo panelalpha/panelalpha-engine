@@ -32,7 +32,6 @@ use InvalidArgumentException;
  * @property list<array{name: string, status: string}> $steps
  * @property list<array{step: string, status: string, message?: string}>|null $step_log
  * @property array{step: string, phase_percent: ?float, item: ?string, message: ?string, updated_at: string}|null $progress
- * @property list<array{code: string, message: string}>|null $warnings
  * @property ?string $password
  * @property ?string $migrator_token
  * @property ?string $plugin_migration_id
@@ -51,11 +50,10 @@ use InvalidArgumentException;
  */
 class WordpressMigration extends Model
 {
+    /** The engine logs into the source wp-admin and installs PanelAlpha Migrator there itself. */
     public const METHOD_WP_ADMIN = 'wp_admin';
 
-    public const METHOD_MANUAL_PLUGIN = 'manual_plugin';
-
-    public const METHODS = [self::METHOD_WP_ADMIN, self::METHOD_MANUAL_PLUGIN];
+    public const METHODS = [self::METHOD_WP_ADMIN];
 
     public const STATUS_PENDING = 'pending';
 
@@ -95,7 +93,6 @@ class WordpressMigration extends Model
     private const TOKEN_STEPS = [
         self::STEP_INSTALL_DESTINATION_PLUGIN,
         self::STEP_INSTALL_SOURCE_PLUGIN,
-        self::STEP_VERIFY_SOURCE_PLUGIN,
         self::STEP_REMOTE_SYNC,
         self::STEP_MIGRATE_DATABASE,
         self::STEP_MIGRATE_FILES,
@@ -117,8 +114,6 @@ class WordpressMigration extends Model
     public const STEP_INSTALL_DESTINATION_PLUGIN = 'install_destination_plugin';
 
     public const STEP_INSTALL_SOURCE_PLUGIN = 'install_source_plugin';
-
-    public const STEP_VERIFY_SOURCE_PLUGIN = 'verify_source_plugin';
 
     public const STEP_REMOTE_SYNC = 'remote_sync';
 
@@ -157,7 +152,6 @@ class WordpressMigration extends Model
         'heartbeat_at',
         'created_database',
         'created_database_user',
-        'warnings',
         'source_plugin_preinstalled',
     ];
 
@@ -171,7 +165,6 @@ class WordpressMigration extends Model
         'steps' => 'array',
         'step_log' => 'array',
         'progress' => 'array',
-        'warnings' => 'array',
         'password' => 'encrypted',
         'migrator_token' => 'encrypted',
         'created_project' => 'boolean',
@@ -183,8 +176,8 @@ class WordpressMigration extends Model
     ];
 
     /**
-     * Persist the source access (wp-admin password or plugin token, encrypted),
-     * the target and the pending step skeleton of the method.
+     * Persist the source access (the wp-admin password, encrypted), the target
+     * and the pending step skeleton.
      * Queueing the job is the caller's; the payload is the record id. Without
      * a target the import creates a project on an allocated panelalpha.online name.
      */
@@ -193,10 +186,8 @@ class WordpressMigration extends Model
         ?string $username = null,
         ?string $password = null,
         ?MigrationTarget $target = null,
-        string $method = self::METHOD_WP_ADMIN,
         ?string $loginUrl = null,
         ?string $sourceIp = null,
-        ?string $sourceToken = null,
     ): self {
         $target ??= MigrationTarget::newProject(null, null);
         $migration = new self;
@@ -206,14 +197,14 @@ class WordpressMigration extends Model
         $migration->target_project = $target->project;
         $migration->created_project = $target->createsProject;
         $migration->domain_given = $target->domainGiven;
-        $migration->method = $method;
+        $migration->method = self::METHOD_WP_ADMIN;
         $migration->login_url = $loginUrl;
         $migration->source_ip = $sourceIp;
         $migration->status = self::STATUS_PENDING;
-        $migration->steps = Migration::initialSteps($method);
+        $migration->steps = Migration::initialSteps();
         $migration->step_log = [];
         $migration->password = $password;
-        $migration->source_token = $sourceToken;
+        $migration->source_token = null;
         $migration->migrator_token = null;
         $migration->save();
 
@@ -225,15 +216,19 @@ class WordpressMigration extends Model
         return $this->method ?? self::METHOD_WP_ADMIN;
     }
 
-    public function usesManualPlugin(): bool
+    /**
+     * Whether this engine runs the record's method. An import stored with another one (manual_plugin, before the engine
+     * installed the source plugin itself) has no wp-admin access to its source, so it can only be cancelled.
+     */
+    public function runsOnThisEngine(): bool
     {
-        return $this->importMethod() === self::METHOD_MANUAL_PLUGIN;
+        return in_array($this->importMethod(), self::METHODS, true);
     }
 
-    /** The source's wordpress-migrator is the operator's, never this import's to remove: installed by hand, or there before. */
+    /** The source's PanelAlpha Migrator is the operator's, never this import's to remove: it was there before. */
     public function keepsSourcePlugin(): bool
     {
-        return $this->usesManualPlugin() || $this->source_plugin_preinstalled === true;
+        return $this->source_plugin_preinstalled === true;
     }
 
     /**
@@ -251,14 +246,21 @@ class WordpressMigration extends Model
     /**
      * Re-open a failed record, or one whose run died (running or pending with
      * a stale heartbeat), so a caller can queue another run. Skips steps
-     * already `completed`. Does not queue the job. $sourceSecret replaces the
-     * wp-admin password (wp_admin) or plugin token (manual_plugin), and is
-     * required once {@see expireIdleSecrets} has cleared it.
+     * already `completed`. Does not queue the job. $password replaces the
+     * wp-admin password, and is required once {@see expireIdleSecrets} has
+     * cleared it. A record of a method this engine no longer runs is refused.
      */
-    public function resume(?string $sourceSecret = null): self
+    public function resume(?string $password = null): self
     {
+        if (! $this->runsOnThisEngine()) {
+            throw new InvalidArgumentException(
+                'This import was started with method '.$this->importMethod().', which this engine no longer runs: '
+                    .'cancel it and start a new import',
+            );
+        }
+
         $missing = $this->missingSourceSecret();
-        if ($sourceSecret === null && $missing !== null) {
+        if ($password === null && $missing !== null) {
             throw new InvalidArgumentException(
                 "The {$missing} was cleared after ".self::SECRETS_KEPT_DAYS.' days without activity: resume with it again',
             );
@@ -283,8 +285,9 @@ class WordpressMigration extends Model
         }
 
         $this->refresh();
-        if ($sourceSecret !== null) {
-            $this->storeSourceSecret($sourceSecret);
+        if ($password !== null) {
+            $this->password = $password;
+            $this->save();
         }
         if ($missing !== null) {
             $this->restartUnfinishedTransfer();
@@ -294,31 +297,16 @@ class WordpressMigration extends Model
     }
 
     /**
-     * The field a resume must send again because it was cleared:
-     * `password` (wp_admin) or `source_token` (manual_plugin); null when
-     * stored, or when the record is not one a resume takes.
+     * The field a resume must send again because it was cleared: `password`;
+     * null when stored, or when the record is not one a resume takes.
      */
     public function missingSourceSecret(): ?string
     {
-        if (! in_array($this->status, [self::STATUS_FAILED, ...self::ACTIVE_STATUSES], true)) {
+        if (! $this->runsOnThisEngine() || ! in_array($this->status, [self::STATUS_FAILED, ...self::ACTIVE_STATUSES], true)) {
             return null;
         }
-        $secrets = $this->secretsForWorker();
-        if ($this->usesManualPlugin()) {
-            return $secrets['source_token'] === null ? 'source_token' : null;
-        }
 
-        return $secrets['password'] === null ? 'password' : null;
-    }
-
-    private function storeSourceSecret(string $secret): void
-    {
-        if ($this->usesManualPlugin()) {
-            $this->source_token = $secret;
-        } else {
-            $this->password = $secret;
-        }
-        $this->save();
+        return $this->secretsForWorker()['password'] === null ? 'password' : null;
     }
 
     /**
@@ -625,33 +613,6 @@ class WordpressMigration extends Model
     }
 
     /**
-     * Something the import noticed but goes on with, shown in its status;
-     * one entry per code.
-     */
-    public function addWarning(string $code, string $message): void
-    {
-        $this->warnings = [...$this->warningsExcept($code), ['code' => $code, 'message' => $message]];
-        $this->save();
-    }
-
-    public function removeWarning(string $code): void
-    {
-        $this->warnings = $this->warningsExcept($code);
-        $this->save();
-    }
-
-    /**
-     * @return list<array{code: string, message: string}>
-     */
-    private function warningsExcept(string $code): array
-    {
-        return array_values(array_filter(
-            $this->warnings ?? [],
-            static fn (array $warning): bool => ($warning['code'] ?? null) !== $code,
-        ));
-    }
-
-    /**
      * Called by create_project once the target project and its domain exist.
      */
     public function storeTarget(string $project, string $domain): void
@@ -723,8 +684,8 @@ class WordpressMigration extends Model
     }
 
     /**
-     * Called by install_source_plugin before it uploads the plugin carrying
-     * this token, so a rerun reuses it and every source call can send it.
+     * Called by install_source_plugin with the token it read from the source
+     * plugin, so every source call can send it.
      */
     public function storeSourceToken(string $token): void
     {
@@ -733,7 +694,7 @@ class WordpressMigration extends Model
     }
 
     /**
-     * Called by install_source_plugin before its first upload: whether wordpress-migrator was already on the source,
+     * Called by install_source_plugin before its first install: whether PanelAlpha Migrator was already on the source,
      * which makes that copy the operator's to keep. A later install finds this import's own copy, so changes nothing.
      */
     public function recordSourcePluginPreinstalled(bool $installed): void
@@ -799,7 +760,7 @@ class WordpressMigration extends Model
         $this->appendStepLog(
             self::LOG_SECRETS_EXPIRED,
             self::STEP_STATUS_COMPLETED,
-            'Cleared the stored '.($this->usesManualPlugin() ? 'plugin token' : 'wp-admin password').' and tokens after '
+            'Cleared the stored wp-admin password and tokens after '
                 .self::SECRETS_KEPT_DAYS.' days without activity: resume with it again, or cancel.',
         );
 
@@ -818,23 +779,6 @@ class WordpressMigration extends Model
     }
 
     /**
-     * What the user still has to do by hand once the run ends.
-     *
-     * @return list<string>
-     */
-    public function notices(): array
-    {
-        if (! $this->usesManualPlugin()) {
-            return [];
-        }
-
-        return [
-            'Remove the wordpress-migrator plugin from the source site as soon as the migration has finished, '
-            .'failed or been cancelled: it was installed by hand, and the Engine has no wp-admin access to remove it.',
-        ];
-    }
-
-    /**
      * API-shaped status: steps and log without password or tokens.
      *
      * @return array{
@@ -845,8 +789,6 @@ class WordpressMigration extends Model
      *     login_url: ?string,
      *     rest_mode: ?string,
      *     source_ip: ?string,
-     *     notices: list<string>,
-     *     warnings: list<array{code: string, message: string}>,
      *     target_label: ?string,
      *     status: string,
      *     stale: bool,
@@ -870,8 +812,6 @@ class WordpressMigration extends Model
             'login_url' => $this->login_url,
             'rest_mode' => $this->rest_mode,
             'source_ip' => $this->source_ip,
-            'notices' => $this->notices(),
-            'warnings' => $this->warnings ?? [],
             'target_label' => $this->target_label,
             'status' => $this->status,
             'stale' => $this->isStale(),

@@ -8,25 +8,33 @@ use Illuminate\Support\Facades\Queue;
 use RuntimeException;
 
 /**
- * The destination config carries a token of this migration's own, never the
- * release zip's; the token stays out of step_log.
+ * The setup file carries a token of this migration's own in destination mode without the mode buttons, and the code
+ * that reads it back prints only its hash; the token stays out of step_log.
  */
 class WordpressMigrationDestinationConfigTest extends WordpressMigrationTestCase
 {
-    public function test_destination_body_carries_the_given_token_in_destination_mode(): void
+    public function test_the_setup_file_carries_the_given_token_in_destination_mode(): void
     {
         $token = MigratorDestinationConfig::newToken();
         $path = sys_get_temp_dir() . '/wp-migrator-config-' . bin2hex(random_bytes(4)) . '.php';
-        file_put_contents($path, MigratorDestinationConfig::destinationBody($token));
+        file_put_contents($path, MigratorDestinationConfig::setupFileBody($token));
 
         try {
-            /** @var array{token: string, mode: string} $loaded */
+            /** @var array{token: string, mode: string, showButtons: bool} $loaded */
             $loaded = include $path;
-            $this->assertSame($token, $loaded['token']);
-            $this->assertSame('destination', $loaded['mode']);
+            $this->assertSame(['token' => $token, 'mode' => 'destination', 'showButtons' => false], $loaded);
         } finally {
             @unlink($path);
         }
+    }
+
+    public function test_the_read_back_prints_the_hash_of_the_stored_token_only(): void
+    {
+        $code = MigratorDestinationConfig::storedTokenHashCode();
+
+        $this->assertStringContainsString('hash("sha256"', $code);
+        $this->assertStringContainsString('get_option("panelalpha_migrator_token"', $code);
+        $this->assertSame('panelalpha-migrator-setup.php', MigratorDestinationConfig::SETUP_FILE);
     }
 
     public function test_every_new_token_is_64_hex_and_unique(): void
@@ -51,7 +59,7 @@ class WordpressMigrationDestinationConfigTest extends WordpressMigrationTestCase
     {
         $this->expectException(RuntimeException::class);
 
-        MigratorDestinationConfig::destinationBody("abc', phpinfo(), '");
+        MigratorDestinationConfig::setupFileBody("abc', phpinfo(), '");
     }
 
     public function test_store_migrator_token_does_not_appear_in_step_log(): void

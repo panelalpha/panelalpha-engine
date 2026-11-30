@@ -60,13 +60,21 @@ final class Plugins
     }
 
     /**
+     * $version picks a release of a plugin directory slug; $activate activates the plugin once it is installed.
+     *
      * @return array{plugin: string, message: string}
      */
-    public function install(string $slug, bool $force = false): array
+    public function install(string $slug, bool $force = false, ?string $version = null, bool $activate = false): array
     {
         $args = ['plugin', 'install', WpCli::positional($slug)];
+        if ($version !== null) {
+            $args[] = '--version='.$version;
+        }
         if ($force) {
             $args[] = '--force';
+        }
+        if ($activate) {
+            $args[] = '--activate';
         }
 
         return $this->mutation($slug, $args);

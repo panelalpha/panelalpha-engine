@@ -2,27 +2,21 @@
 
 namespace App\Http\Controllers;
 
-use App\Http\Requests\WordpressMigrationPluginPackageDownloadRequest;
 use App\Http\Requests\WordpressMigrationResumeRequest;
 use App\Http\Requests\WordpressMigrationStoreRequest;
 use App\Jobs\MigrateWordpress;
 use App\Models\WordpressMigration;
 use App\System\Project\PhpHosting\WordPress\Migration\MigrationStarter;
-use App\System\Project\PhpHosting\WordPress\Migration\MigratorPluginPackage;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceAccess;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceProbe;
-use App\System\Project\PhpHosting\WordPress\Migration\WordpressMigratorZip;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
 use InvalidArgumentException;
 use OpenApi\Attributes as OA;
-use RuntimeException;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
- * Start, test, poll, resume, cancel and delete a WordPress site migration over REST and MCP,
- * and hand out the migrator plugin for the manual method. The
- * wordpress:migrate commands start through the same MigrationStarter and
+ * Start, test, poll, resume, cancel and delete a WordPress site migration over REST and MCP.
+ * The wordpress:migrate commands start through the same MigrationStarter and
  * queue the same job. None of them carries its own step list.
  */
 class WordpressMigrationController extends Controller
@@ -30,19 +24,21 @@ class WordpressMigrationController extends Controller
     #[OA\Post(
         path: '/wordpress/migrations',
         summary: 'Start a WordPress site migration',
-        description: 'Accepts the source site URL and how to reach it, stores the secret '
-            .'(wp-admin password or plugin token) encrypted on the migration record, and queues '
-            .'the migration job. method wp_admin (default) logs into the source wp-admin with '
-            .'username and password and installs the migrator plugin there; login_url names a '
-            .'custom login page. method manual_plugin takes no credentials: the user installs the '
-            .'plugin from POST /wordpress/migrations/plugin-package and source_token is its token. '
+        description: 'Accepts the source site URL and its wp-admin login, stores the password encrypted on the '
+            .'migration record, and queues the migration job. The engine does every step on the source itself: '
+            .'it logs into wp-admin with username and password (login_url names a custom login page), installs '
+            .'PanelAlpha Migrator 1.2.1 or later there with WordPress\'s own plugin installer from the plugin '
+            .'directory (or uploads its pinned release zip, checked by its SHA-256, when that fails), activates '
+            .'it and reads its token from the plugin\'s Migrator page. A copy that was already there is used and '
+            .'left in place; one the import installed is removed when the import ends, fails or is cancelled. '
+            .'The new site gets the plugin through WP-CLI and loses it at the end as well. '
             .'source_ip reaches the source at that public address with its own Host, e.g. while '
             .'its DNS already points elsewhere. Check the same body first with '
             .'POST /wordpress/migrations/test and pass the `domain` it answers: without `domain` a start '
             .'takes it from `url`, and once the job has found the site\'s real home it moves to that home\'s '
             .'domain (without www.) when it differs and is free, and fails when it is taken. '
             .'Returns 202 with the record id and status pending. The response never '
-            .'includes the password or migrator token. The migration runs asynchronously '
+            .'includes the password or tokens. The migration runs asynchronously '
             .'in a chain of bounded queue jobs and can take from minutes to several hours on a '
             .'large site. Poll the get endpoint every 1-2 minutes until status is completed, '
             .'failed or cancelled; do not start a second migration for the same '
@@ -60,14 +56,13 @@ class WordpressMigrationController extends Controller
         security: [['bearerAuth' => []]],
         tags: ['WordPress Migrations'],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
-            required: ['url'],
+            required: ['url', 'username', 'password'],
             properties: [
                 new OA\Property(property: 'url', type: 'string', description: 'Source WordPress site URL. It, and every address it redirects to, must be public and not the Engine\'s own: loopback, link-local, private, reserved and Docker network addresses are refused, private ones unless the operator sets EGRESS_ALLOW_PRIVATE.', example: 'https://example.com/blog'),
-                new OA\Property(property: 'method', type: 'string', enum: WordpressMigration::METHODS, default: 'wp_admin', description: 'wp_admin logs into the source wp-admin and installs the migrator plugin; manual_plugin uses the plugin the user installed from the plugin package.'),
-                new OA\Property(property: 'login_url', type: 'string', nullable: true, description: 'wp_admin: the login page, when it is not <url>/wp-login.php (e.g. a custom login path).', example: 'https://example.com/secret-login'),
-                new OA\Property(property: 'username', type: 'string', nullable: true, description: 'wp_admin, required: wp-admin username on the source site (not a hosting account name).', example: 'admin'),
-                new OA\Property(property: 'password', type: 'string', nullable: true, description: 'wp_admin, required: wp-admin password. Never returned in any response; a started migration keeps it encrypted.', example: 'secret'),
-                new OA\Property(property: 'source_token', type: 'string', nullable: true, description: 'manual_plugin, required: the token from the plugin package (64 hex characters). Never returned; a started migration keeps it encrypted.'),
+                new OA\Property(property: 'method', type: 'string', enum: WordpressMigration::METHODS, default: 'wp_admin', description: 'wp_admin, the only method: the engine logs into the source wp-admin and installs PanelAlpha Migrator there itself.'),
+                new OA\Property(property: 'login_url', type: 'string', nullable: true, description: 'The login page, when it is not <url>/wp-login.php (e.g. a custom login path).', example: 'https://example.com/secret-login'),
+                new OA\Property(property: 'username', type: 'string', description: 'wp-admin username on the source site (not a hosting account name).', example: 'admin'),
+                new OA\Property(property: 'password', type: 'string', description: 'wp-admin password. Never returned in any response; a started migration keeps it encrypted.', example: 'secret'),
                 new OA\Property(property: 'source_ip', type: 'string', nullable: true, description: 'Reach the source at this public address with its own Host. Loopback, link-local, private, reserved and the Engine\'s own addresses are refused, private ones unless the operator sets EGRESS_ALLOW_PRIVATE.'),
                 new OA\Property(
                     property: 'domain',
@@ -136,14 +131,14 @@ class WordpressMigrationController extends Controller
         path: '/wordpress/migrations/test',
         summary: 'Test the connection to a WordPress site before migrating it',
         description: 'Takes the same body as starting a migration and runs its first step '
-            .'synchronously: wp_admin finds the login page and logs in, manual_plugin finds the '
-            .'migrator plugin and has it check source_token. Creates no record and changes nothing '
-            .'on the source. Answers 200 either way: ok true with the site URL, the login URL, '
+            .'synchronously: it finds the login page, logs in and checks the site does not run only the retired '
+            .'wordpress-migrator. Creates no record and changes nothing on the source. Answers 200 either way: ok true with the site URL, the login URL, '
             .'the REST mode and the WordPress version, or ok false with error_type and message. '
             .'error_type is unreachable, tls (the certificate did not verify), not_wordpress, '
             .'cloudflare (a Cloudflare challenge blocks the login), login_failed (wrong wp-admin '
-            .'credentials: offer the manual_plugin method), plugin_not_found, unauthorized '
-            .'(the plugin refused source_token), engine_address_private (this engine\'s default IPv4 is not public '
+            .'credentials), plugin_outdated (the retired wordpress-migrator is active on the site and '
+            .'PanelAlpha Migrator is not: it shares wp-content/migrations with PanelAlpha Migrator, so it has to be '
+            .'deactivated or deleted first; the engine then installs PanelAlpha Migrator itself), engine_address_private (this engine\'s default IPv4 is not public '
             .'and not mapped to a public address, so '
             .'the source could not send the transfer to it), or one of the start\'s target refusals: domain_taken '
             .'(ask for another domain), domain_required (an IP source on an engine without PanelAlpha '
@@ -156,14 +151,13 @@ class WordpressMigrationController extends Controller
         security: [['bearerAuth' => []]],
         tags: ['WordPress Migrations'],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
-            required: ['url'],
+            required: ['url', 'username', 'password'],
             properties: [
                 new OA\Property(property: 'url', type: 'string', description: 'Source WordPress site URL. It, and every address it redirects to, must be public and not the Engine\'s own: loopback, link-local, private, reserved and Docker network addresses are refused, private ones unless the operator sets EGRESS_ALLOW_PRIVATE.', example: 'https://example.com/blog'),
-                new OA\Property(property: 'method', type: 'string', enum: WordpressMigration::METHODS, default: 'wp_admin', description: 'wp_admin logs into the source wp-admin and installs the migrator plugin; manual_plugin uses the plugin the user installed from the plugin package.'),
-                new OA\Property(property: 'login_url', type: 'string', nullable: true, description: 'wp_admin: the login page, when it is not <url>/wp-login.php (e.g. a custom login path).', example: 'https://example.com/secret-login'),
-                new OA\Property(property: 'username', type: 'string', nullable: true, description: 'wp_admin, required: wp-admin username on the source site (not a hosting account name).', example: 'admin'),
-                new OA\Property(property: 'password', type: 'string', nullable: true, description: 'wp_admin, required: wp-admin password. Never returned in any response; a started migration keeps it encrypted.', example: 'secret'),
-                new OA\Property(property: 'source_token', type: 'string', nullable: true, description: 'manual_plugin, required: the token from the plugin package (64 hex characters). Never returned; a started migration keeps it encrypted.'),
+                new OA\Property(property: 'method', type: 'string', enum: WordpressMigration::METHODS, default: 'wp_admin', description: 'wp_admin, the only method: the engine logs into the source wp-admin and installs PanelAlpha Migrator there itself.'),
+                new OA\Property(property: 'login_url', type: 'string', nullable: true, description: 'The login page, when it is not <url>/wp-login.php (e.g. a custom login path).', example: 'https://example.com/secret-login'),
+                new OA\Property(property: 'username', type: 'string', description: 'wp-admin username on the source site (not a hosting account name).', example: 'admin'),
+                new OA\Property(property: 'password', type: 'string', description: 'wp-admin password. Never returned in any response; a started migration keeps it encrypted.', example: 'secret'),
                 new OA\Property(property: 'source_ip', type: 'string', nullable: true, description: 'Reach the source at this public address with its own Host. Loopback, link-local, private, reserved and the Engine\'s own addresses are refused, private ones unless the operator sets EGRESS_ALLOW_PRIVATE.'),
                 new OA\Property(property: 'domain', type: 'string', nullable: true, description: 'Domain the import would get; as on start.', example: 'example.com'),
                 new OA\Property(property: 'project', type: 'string', nullable: true, description: 'Existing classic project to import into; as on start.'),
@@ -179,7 +173,7 @@ class WordpressMigrationController extends Controller
                     new OA\Property(property: 'rest_mode', type: 'string', enum: ['wp_json', 'rest_route'], description: 'wp_json (/wp-json/) or rest_route (?rest_route=). Only when ok.'),
                     new OA\Property(property: 'wordpress_version', type: 'string', nullable: true, description: 'From the generator meta tag; null when the site hides it. Only when ok.'),
                     new OA\Property(property: 'domain', type: 'string', nullable: true, description: 'The domain the import would get; null when an IP source gets a panelalpha.online name. Only when ok.', example: 'example.com'),
-                    new OA\Property(property: 'error_type', type: 'string', enum: ['unreachable', 'tls', 'not_wordpress', 'cloudflare', 'login_failed', 'plugin_not_found', 'unauthorized', 'engine_address_private', 'domain_taken', 'domain_required', 'domain_mismatch', 'project_not_found', 'project_not_eligible', 'project_not_empty', 'name_taken'], description: 'Only when not ok.'),
+                    new OA\Property(property: 'error_type', type: 'string', enum: ['unreachable', 'tls', 'not_wordpress', 'cloudflare', 'login_failed', 'plugin_outdated', 'engine_address_private', 'domain_taken', 'domain_required', 'domain_mismatch', 'project_not_found', 'project_not_eligible', 'project_not_empty', 'name_taken'], description: 'Only when not ok.'),
                     new OA\Property(property: 'message', type: 'string', description: 'Only when not ok.'),
                 ],
             )),
@@ -190,47 +184,6 @@ class WordpressMigrationController extends Controller
     public function test(WordpressMigrationStoreRequest $request, SourceProbe $probe): JsonResponse
     {
         return new JsonResponse($probe->run(SourceAccess::fromValidated($request->validated()), $request->targetChoice()));
-    }
-
-    #[OA\Post(
-        path: '/wordpress/migrations/plugin-package',
-        summary: 'Get the migrator plugin for a manual_plugin migration',
-        description: 'Mints a migration token and answers it with a signed download_url of the '
-            .'wordpress-migrator plugin zip that carries it in its config.php. The user installs '
-            .'that zip on the source site; start the migration with method manual_plugin and the '
-            .'token as source_token. The link needs no bearer token and expires after 24 hours; '
-            .'keep the token, the Engine does not store it.',
-        security: [['bearerAuth' => []]],
-        tags: ['WordPress Migrations'],
-        responses: [
-            new OA\Response(response: 200, description: 'Plugin package', content: new OA\JsonContent(
-                properties: [
-                    new OA\Property(property: 'token', type: 'string', description: '64 hex characters.'),
-                    new OA\Property(property: 'download_url', type: 'string'),
-                    new OA\Property(property: 'expires_at', type: 'string', format: 'date-time'),
-                ],
-            )),
-        ],
-    )]
-    public function pluginPackage(MigratorPluginPackage $package): JsonResponse
-    {
-        return new JsonResponse($package->mint());
-    }
-
-    /**
-     * The signed link from {@see pluginPackage}: the release zip with the token in config.php.
-     */
-    public function downloadPluginPackage(WordpressMigrationPluginPackageDownloadRequest $request, WordpressMigratorZip $zip): BinaryFileResponse|JsonResponse
-    {
-        try {
-            $package = $zip->packageWithToken($request->token());
-        } catch (RuntimeException $e) {
-            return new JsonResponse(['message' => $e->getMessage()], 502);
-        }
-
-        return (new BinaryFileResponse($package, 200, ['Content-Type' => 'application/zip']))
-            ->setContentDisposition('attachment', 'wordpress-migrator.zip')
-            ->deleteFileAfterSend();
     }
 
     #[OA\Get(
@@ -247,14 +200,7 @@ class WordpressMigrationController extends Controller
             .'and finish 95-100; phase_percent is how far the current phase is. While the '
             .'database or files transfer, item is the table or file being sent and message counts '
             .'the chunks. updated_at is the run\'s heartbeat: a stale one while status is running '
-            .'means the run has stalled. warnings lists what the import noticed and went on with: '
-            .'plugin_unauthenticated means the source plugin is older than 1.2.0 and answers its transfer '
-            .'routes without a token, so anyone can copy the site while it is installed; the engine removes it '
-            .'(wp_admin), or the user must (manual_plugin, see notices), as soon as the import ends, fails or '
-            .'is cancelled. plugin_version_unknown means wp-admin did not show the installed plugin\'s version, '
-            .'so the engine could not check it is the pinned release; if the import later fails with an undefined '
-            .'method or class, remove every wordpress-migrator and panelalpha-migrator copy from the source and '
-            .'run it again.',
+            .'means the run has stalled.',
         security: [['bearerAuth' => []]],
         tags: ['WordPress Migrations'],
         parameters: [
@@ -268,15 +214,10 @@ class WordpressMigrationController extends Controller
                     new OA\Property(property: 'stale', type: 'boolean', description: 'Pending or running without a heartbeat for 15 minutes; resume is allowed.'),
                     new OA\Property(property: 'source_url', type: 'string', description: 'The site home once the source has been found.'),
                     new OA\Property(property: 'username', type: 'string', nullable: true),
-                    new OA\Property(property: 'method', type: 'string', enum: WordpressMigration::METHODS),
+                    new OA\Property(property: 'method', type: 'string', description: 'wp_admin. An import stored with manual_plugin, which this engine no longer runs, can only be cancelled.', example: 'wp_admin'),
                     new OA\Property(property: 'login_url', type: 'string', nullable: true),
                     new OA\Property(property: 'rest_mode', type: 'string', nullable: true, enum: ['wp_json', 'rest_route']),
                     new OA\Property(property: 'source_ip', type: 'string', nullable: true),
-                    new OA\Property(property: 'notices', type: 'array', items: new OA\Items(type: 'string'), description: 'What the user still has to do by hand, e.g. remove the plugin from a manual_plugin source.'),
-                    new OA\Property(property: 'warnings', type: 'array', description: 'What the import noticed and went on with.', items: new OA\Items(type: 'object', properties: [
-                        new OA\Property(property: 'code', type: 'string', enum: ['plugin_unauthenticated', 'plugin_version_unknown']),
-                        new OA\Property(property: 'message', type: 'string'),
-                    ])),
                     new OA\Property(property: 'target_label', type: 'string', nullable: true),
                     new OA\Property(property: 'steps', type: 'array', items: new OA\Items(type: 'object')),
                     new OA\Property(property: 'step_log', type: 'array', items: new OA\Items(type: 'object')),
@@ -315,12 +256,13 @@ class WordpressMigrationController extends Controller
             .'but stale (no heartbeat in progress.updated_at for 15 minutes, e.g. its worker died), '
             .'and continues from the step that did not complete. Steps are safe to repeat: the '
             .'project the import created is adopted, WordPress core and its database are not '
-            .'created twice. A wp_admin migration that failed after its plugin reached the source '
+            .'created twice. A migration that failed after the PanelAlpha Migrator it installed reached the source '
             .'has had the plugin removed there; resume installs it again and restarts the '
             .'transfer. Rejects any other status with 409, including a running migration that is '
-            .'still reporting: wait for it. A migration that has had no activity for 7 days loses its '
+            .'still reporting: wait for it, and an import stored with method manual_plugin, which this engine '
+            .'no longer runs: cancel it. A migration that has had no activity for 7 days loses its '
             .'stored password and tokens (step_log says secrets_expired): resume it with password '
-            .'(wp_admin) or source_token (manual_plugin) again, otherwise 422. A transfer it left '
+            .'again, otherwise 422. A transfer it left '
             .'unfinished then starts again from install_destination_plugin.',
         security: [['bearerAuth' => []]],
         tags: ['WordPress Migrations'],
@@ -329,8 +271,7 @@ class WordpressMigrationController extends Controller
         ],
         requestBody: new OA\RequestBody(required: false, content: new OA\JsonContent(
             properties: [
-                new OA\Property(property: 'password', type: 'string', nullable: true, description: 'wp_admin: the wp-admin password, required once it was cleared; replaces the stored one. Never returned.'),
-                new OA\Property(property: 'source_token', type: 'string', nullable: true, description: 'manual_plugin: the plugin token (64 hex characters), required once it was cleared; replaces the stored one. Never returned.'),
+                new OA\Property(property: 'password', type: 'string', nullable: true, description: 'The wp-admin password, required once it was cleared; replaces the stored one. Never returned.'),
             ],
         )),
         responses: [
@@ -354,16 +295,16 @@ class WordpressMigrationController extends Controller
                 ],
             )),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'Migration is neither failed nor stale', content: new OA\JsonContent(
+            new OA\Response(response: 409, description: 'Migration is neither failed nor stale, or was stored with manual_plugin', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'message', type: 'string')],
             )),
-            new OA\Response(response: 422, description: 'The cleared password or source_token was not sent', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'The cleared password was not sent', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function resume(WordpressMigrationResumeRequest $request, int $id): JsonResponse
     {
         $migration = self::findOr404($id);
-        self::or409(static fn () => $migration->resume($request->sourceSecret()));
+        self::or409(static fn () => $migration->resume($request->wpAdminPassword()));
         MigrateWordpress::dispatch($migration->id);
 
         return new JsonResponse($migration->fresh()->toStatusArray(), 202);
@@ -373,9 +314,9 @@ class WordpressMigrationController extends Controller
         path: '/wordpress/migrations/{id}/cancel',
         summary: 'Cancel a WordPress migration and remove what it made',
         description: 'Sets status cancelling and queues the cancel; a running migration stops between '
-            .'steps and batches. The cancel stops the transfer on the source (manual_plugin), removes '
-            .'the migrator plugin from the source (wp_admin only: a manual_plugin source keeps the '
-            .'plugin the user installed), deletes the project the import created, or removes the '
+            .'steps and batches. The cancel stops the transfer on a source plugin it leaves in place, removes '
+            .'PanelAlpha Migrator from the source (only a copy the import installed: one that was already there '
+            .'stays), deletes the project the import created, or removes the '
             .'imported files and database from an existing `project`, removes the preview tunnel and '
             .'clears the stored password and tokens. It ends as cancelled. What could not be done on the '
             .'source is noted in step_log; anything left on this engine keeps the migration cancelling, '

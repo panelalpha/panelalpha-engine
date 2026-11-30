@@ -8,27 +8,22 @@ use Throwable;
 use ZipArchive;
 
 /**
- * Downloads the migrator release pinned by its SHA-256 once per migration run and repacks it under
- * wordpress-migrator/, not the GitHub tag folder; the run removes it when it ends ({@see discard}).
+ * Downloads the PanelAlpha Migrator release zip pinned by its SHA-256, at most once per migration run, and repacks it
+ * under panelalpha-migrator/, the folder WordPress must install it in; the run removes it when it ends ({@see discard}).
+ * Only an install that cannot get the plugin from the WordPress plugin directory needs it.
  */
 class WordpressMigratorZip
 {
-    /** The first release whose transfer routes refuse a call without the site's token. */
-    public const AUTHENTICATED_VERSION = '1.2.0';
+    private const PLUGIN_DIR = 'panelalpha-migrator';
 
-    private const PLUGIN_DIR = 'wordpress-migrator';
-
-    private const REQUIRED_ENTRY = 'wordpress-migrator.php';
+    private const REQUIRED_ENTRY = 'panelalpha-migrator.php';
 
     private const EXCLUDED = ['branding.php'];
 
     /** A release zip is a few hundred kilobytes; a download past this is not one. */
     private const MAX_RELEASE_BYTES = 20 * 1024 * 1024;
 
-    /** Inside an HTTP request a stalled download must not hold a PHP-FPM worker long. */
-    public const REQUEST_DOWNLOAD_SECONDS = 120;
-
-    /** A queued import job may wait as long as any bounded download. */
+    /** Only a queued import job downloads it, and it may wait as long as any bounded download. */
     public const JOB_DOWNLOAD_SECONDS = 600;
 
     /** @var array<int, string> migration id => absolute path to install zip */
@@ -36,7 +31,7 @@ class WordpressMigratorZip
 
     /** @param  ?string  $workRoot  where a repack given no work directory makes its own; the system temp directory when null */
     public function __construct(
-        private readonly int $downloadSeconds = self::REQUEST_DOWNLOAD_SECONDS,
+        private readonly int $downloadSeconds = self::JOB_DOWNLOAD_SECONDS,
         private readonly ?string $workRoot = null,
     ) {}
 
@@ -79,53 +74,6 @@ class WordpressMigratorZip
     }
 
     /**
-     * The release zip for a user to install by hand, with this token in its
-     * config.php. Returns a standalone temp file the caller deletes.
-     */
-    public function packageWithToken(string $token, ?string $releaseUrl = null): string
-    {
-        $installZip = $this->downloadAndRepack($releaseUrl);
-        $workDir = dirname($installZip);
-        try {
-            self::writeToken($installZip, $token);
-            $package = tempnam(sys_get_temp_dir(), 'wp-migrator-package-');
-            if ($package === false || ! @copy($installZip, $package)) {
-                throw new RuntimeException('Could not write the migrator plugin package');
-            }
-
-            return $package;
-        } finally {
-            self::removeDir($workDir);
-        }
-    }
-
-    /**
-     * Put the token into the install zip's config.php, the way the plugin's
-     * own "generate token" button writes it.
-     */
-    public static function writeToken(string $installZip, string $token): void
-    {
-        $entry = self::PLUGIN_DIR.'/config.php';
-        $zip = new ZipArchive;
-        if ($zip->open($installZip) !== true) {
-            throw new RuntimeException('Could not open migrator install zip');
-        }
-
-        try {
-            $config = $zip->getFromName($entry);
-            $count = 0;
-            $updated = is_string($config)
-                ? preg_replace("/(['\"])token\\1\\s*=>\\s*(['\"])[^'\"]*\\2/", "'token' => '".$token."'", $config, 1, $count)
-                : null;
-            if (! is_string($updated) || $count !== 1 || ! $zip->addFromString($entry, $updated)) {
-                throw new RuntimeException('Migrator install zip has no token in '.$entry);
-            }
-        } finally {
-            $zip->close();
-        }
-    }
-
-    /**
      * Download the configured (or given) release URL, refuse it unless it is
      * the pinned release, and repack it for install.
      */
@@ -155,12 +103,12 @@ class WordpressMigratorZip
         try {
             $response = (new BoundedDownload(self::MAX_RELEASE_BYTES, followRedirects: true, timeoutSeconds: $this->downloadSeconds))->fetch($url, $into);
         } catch (Throwable $e) {
-            throw new RuntimeException('Failed to download WordPress migrator release: '.$e->getMessage(), 0, $e);
+            throw new RuntimeException('Failed to download the PanelAlpha Migrator release: '.$e->getMessage(), 0, $e);
         }
 
         if (! $response->successful()) {
             throw new RuntimeException(
-                'Failed to download WordPress migrator release (HTTP '.$response->status().'): '.$url
+                'Failed to download the PanelAlpha Migrator release (HTTP '.$response->status().'): '.$url
             );
         }
     }
@@ -171,38 +119,10 @@ class WordpressMigratorZip
         $actual = (string) hash_file('sha256', $releaseZip);
         if (! hash_equals($expected, $actual)) {
             throw new RuntimeException(
-                "The WordPress migrator release at {$url} is not the pinned one: its SHA-256 is {$actual}, "
+                "The PanelAlpha Migrator release at {$url} is not the pinned one: its SHA-256 is {$actual}, "
                 ."but WORDPRESS_MIGRATOR_SHA256 is '{$expected}'"
             );
         }
-    }
-
-    /**
-     * Whether this install zip is a release whose transfer routes must refuse
-     * a call without the site's token; false when it names no version.
-     */
-    public static function requiresToken(string $installZip): bool
-    {
-        $version = self::versionOf($installZip);
-
-        return $version !== null && version_compare($version, self::AUTHENTICATED_VERSION, '>=');
-    }
-
-    /**
-     * The `Version:` header of the plugin's main file, as WordPress reads it.
-     */
-    public static function versionOf(string $installZip): ?string
-    {
-        $zip = new ZipArchive;
-        if ($zip->open($installZip) !== true) {
-            return null;
-        }
-        $main = $zip->getFromName(self::PLUGIN_DIR.'/'.self::REQUIRED_ENTRY);
-        $zip->close();
-
-        return is_string($main) && preg_match('/^[ \t\/*#@]*Version:[ \t]*([0-9][0-9A-Za-z.+-]*)/mi', $main, $match) === 1
-            ? $match[1]
-            : null;
     }
 
     /**
@@ -264,7 +184,7 @@ class WordpressMigratorZip
 
     private static function packInstallZip(string $pluginSource, string $workDir, bool $ownWorkDir): string
     {
-        $installZip = $workDir.'/wordpress-migrator-install.zip';
+        $installZip = $workDir.'/panelalpha-migrator-install.zip';
         $out = new ZipArchive;
         if ($out->open($installZip, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
             self::abandonRepack($workDir, $ownWorkDir, 'Could not create migrator install zip');
@@ -378,7 +298,8 @@ class WordpressMigratorZip
     }
 
     /**
-     * The extract root of a flat archive, else its single top-level directory (e.g. panelalpha-wordpress-migrator-1.1.4/).
+     * The extract root of a flat archive (a release zip), else its single top-level directory (a tag archive such as
+     * panelalpha-migrator-1.2.2/).
      */
     private static function findPluginSourceRoot(string $extractDir): string
     {

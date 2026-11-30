@@ -9,12 +9,12 @@ use Tests\TestCase;
 use ZipArchive;
 
 /**
- * The install zip around the edges: a cached copy reused, a temp path it does not own left alone, a refused
- * download, and a zip with nowhere to put the token.
+ * The install zip around the edges: a cached copy reused, a temp path it does not own left alone, and a refused
+ * download.
  */
 class WordpressMigratorZipEdgesTest extends TestCase
 {
-    private const RELEASE = 'https://releases.example/wordpress-migrator.zip';
+    private const RELEASE = 'https://releases.example/panelalpha-migrator.zip';
 
     /** @var list<string> */
     private array $paths = [];
@@ -76,48 +76,16 @@ class WordpressMigratorZipEdgesTest extends TestCase
         Http::fake(['releases.example/*' => Http::response('gone', 404)]);
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Failed to download WordPress migrator release (HTTP 404): '.self::RELEASE);
+        $this->expectExceptionMessage('Failed to download the PanelAlpha Migrator release (HTTP 404): '.self::RELEASE);
 
         (new WordpressMigratorZip)->downloadAndRepack(self::RELEASE);
-    }
-
-    public function test_a_file_that_is_not_a_zip_takes_no_token_and_has_no_version(): void
-    {
-        $file = $this->tempDir('pa-not-a-zip-').'/install.zip';
-        file_put_contents($file, 'not a zip');
-
-        $this->assertNull(WordpressMigratorZip::versionOf($file));
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Could not open migrator install zip');
-
-        WordpressMigratorZip::writeToken($file, 't0ken');
-    }
-
-    public function test_a_zip_without_a_config_has_no_token_to_write(): void
-    {
-        $zip = $this->installZip(['wordpress-migrator/wordpress-migrator.php' => "<?php\n"]);
-
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Migrator install zip has no token in wordpress-migrator/config.php');
-
-        WordpressMigratorZip::writeToken($zip, 't0ken');
-    }
-
-    public function test_a_config_without_a_token_entry_is_refused(): void
-    {
-        $zip = $this->installZip(['wordpress-migrator/config.php' => "<?php\nreturn ['mode' => 'source'];\n"]);
-
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Migrator install zip has no token in wordpress-migrator/config.php');
-
-        WordpressMigratorZip::writeToken($zip, 't0ken');
     }
 
     private function fakeRelease(): void
     {
         $archive = $this->installZip([
-            'wordpress-migrator.php' => "<?php\n/**\n * Plugin Name: WordPress Migrator\n * Version: 1.1.4\n */\n",
-            'config.php' => "<?php\nreturn ['token' => '', 'mode' => 'source'];\n",
+            'panelalpha-migrator.php' => "<?php\n/**\n * Plugin Name: PanelAlpha Migrator\n * Version: 1.2.2\n */\n",
+            'uninstall.php' => "<?php\n",
         ]);
         $body = (string) file_get_contents($archive);
         config(['services.wordpress_migrator.sha256' => hash('sha256', $body)]);

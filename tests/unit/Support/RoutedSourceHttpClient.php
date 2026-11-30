@@ -10,7 +10,7 @@ use Throwable;
 
 /**
  * Fixture source site answering by "METHOD url"; anything else is a 404. No network.
- * {@see requiringToken} makes its migrator plugin refuse every call without the token.
+ * {@see requiringToken} makes its PanelAlpha Migrator refuse every call without the token.
  */
 final class RoutedSourceHttpClient implements SourceHttpClient
 {
@@ -26,8 +26,8 @@ final class RoutedSourceHttpClient implements SourceHttpClient
     private ?string $pluginToken = null;
 
     /**
-     * The migrator plugin refuses its routes without this token, and answers
-     * an unknown migration with its own error, the way a current release does.
+     * PanelAlpha Migrator refuses its routes without this token, and lists no
+     * migrations to its token check, the way a current release does.
      */
     public function requiringToken(string $token): self
     {
@@ -67,14 +67,16 @@ final class RoutedSourceHttpClient implements SourceHttpClient
      */
     private function pluginAnswer(string $url, array $headers): ?SourceHttpResponse
     {
-        if ($this->pluginToken === null || ! str_contains(rawurldecode($url), 'wp-migrator/v1/')) {
+        if ($this->pluginToken === null || ! str_contains(rawurldecode($url), 'panelalpha-migrator/v1/')) {
             return null;
         }
         if (($headers['X-Migrator-Token'] ?? null) !== $this->pluginToken) {
             return self::restError(401, 'rest_forbidden');
         }
 
-        return str_contains($url, 'panelalpha-token-check') ? self::restError(404, 'not_found') : null;
+        return str_contains($url, 'list-migrations')
+            ? new SourceHttpResponse('{"success":true,"migrations":[]}', 200, $url)
+            : null;
     }
 
     public function postMultipart(string $url, array $fields): SourceHttpResponse

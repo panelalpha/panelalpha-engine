@@ -461,7 +461,6 @@ return [
     // source site, not a hosting project name.
     'POST /wordpress/migrations' => 'wordpress_migration_create',
     'POST /wordpress/migrations/test' => 'wordpress_migration_test',
-    'POST /wordpress/migrations/plugin-package' => 'wordpress_migration_package_create',
     'GET /wordpress/migrations/{id}' => 'wordpress_migration_get',
     'POST /wordpress/migrations/{id}/resume' => 'wordpress_migration_resume',
     'POST /wordpress/migrations/{id}/cancel' => 'wordpress_migration_cancel',

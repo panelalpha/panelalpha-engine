@@ -6,31 +6,30 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Source-site wp-admin and migrator-plugin client; never logs the password or token. Transfer routes need only
+ * Source-site wp-admin and PanelAlpha Migrator client; never logs the password or token. Transfer routes need only
  * the site ({@see useSite}) and the plugin's token ({@see useSourceToken}), plugin changes a session ({@see logIn}).
  *
  * @psalm-type BatchResult = array{finalized: bool, current_phase: string|null, current_item: string|null, current_phase_percent: float, next_item: string|null, next_phase: string|null, sent_chunks: int, total_chunks: int}
  */
 final class SourceWordpressClient
 {
-    public const PLUGIN_SLUG = 'wordpress-migrator';
+    /** PanelAlpha Migrator from the WordPress plugin directory: 1.2.1 and later install under this folder. */
+    public const PLUGIN_SLUG = 'panelalpha-migrator';
 
-    /** The slug releases from 1.2.1 on install under; a copy of it must not sit next to the pinned plugin. */
-    public const NEWER_PLUGIN_SLUG = 'panelalpha-migrator';
+    /** Its REST namespace, which only 1.2.1 and later serve; every route refuses a call without the site's token. */
+    public const PLUGIN_NAMESPACE = 'panelalpha-migrator/v1';
 
-    public const PLUGIN_NAMESPACE = 'wp-migrator/v1';
+    /** The first release the engine works with: the one that moved to this folder, namespace and token. */
+    public const MIN_PLUGIN_VERSION = '1.2.1';
 
-    private const TOKEN_CHECK_MIGRATION_ID = 'panelalpha-token-check';
+    /** The retired wordpress-migrator (up to 1.2.0): it shares wp-content/migrations, so it must not stay next to it. */
+    public const RETIRED_PLUGIN_SLUG = 'wordpress-migrator';
 
-    private const TOKEN_CHECK_STATUS_ID = 'panelalpha_token_check';
+    /** The retired plugin's REST namespace; a source serving only this one is refused as plugin_outdated. */
+    public const RETIRED_PLUGIN_NAMESPACE = 'wp-migrator/v1';
 
-    /** The routes that send the site away, as {@see answersWithoutToken} asks them without a token. */
-    private const TRANSFER_ROUTES = [
-        ['POST', '/wp-migrator/v1/remote-sync'],
-        ['POST', '/wp-migrator/v1/remote-sync/process-batch'],
-        ['GET', '/wp-migrator/v1/remote-sync/status/'.self::TOKEN_CHECK_STATUS_ID],
-        ['POST', '/wp-migrator/v1/transfer-htaccess'],
-    ];
+    /** The token the plugin makes: bin2hex of 32 random bytes. */
+    private const TOKEN_PATTERN = '/^[0-9a-f]{64}$/i';
 
     private string $homeUrl = '';
 
@@ -76,7 +75,7 @@ final class SourceWordpressClient
     }
 
     /**
-     * The token in the source plugin's config.php, sent on every transfer call.
+     * The source plugin's token, sent on every transfer call.
      */
     public function useSourceToken(string $token): void
     {
@@ -188,8 +187,8 @@ final class SourceWordpressClient
     }
 
     /**
-     * Ask the plugin's own token check (`/info` with X-Migrator-Token) whether
-     * it accepts the token. Changes nothing on the source.
+     * Ask the plugin whether it accepts the token: `list-migrations` with X-Migrator-Token, which only reads. A
+     * wp-admin session does not count there, since the call carries no REST nonce. Changes nothing on the source.
      *
      * @throws SourceCheckFailed unauthorized for a refused token, plugin_not_found without the route
      */
@@ -199,7 +198,7 @@ final class SourceWordpressClient
 
         $response = $this->http->request(
             'GET',
-            $this->endpoint('/wp-migrator/v1/info', ['migration_id' => self::TOKEN_CHECK_MIGRATION_ID]),
+            $this->endpoint(self::route('list-migrations')),
             null,
             ['X-Migrator-Token' => $token],
         );
@@ -213,33 +212,8 @@ final class SourceWordpressClient
     }
 
     /**
-     * Whether any transfer route answers a call without the token, as releases before 1.2.0 do. Changes
-     * nothing on the source: those calls carry no destination or migration.
-     */
-    public function answersWithoutToken(): bool
-    {
-        $this->assertSite();
-        foreach (self::TRANSFER_ROUTES as [$method, $route]) {
-            if (! $this->refusesCallWithoutToken($method, $route)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private function refusesCallWithoutToken(string $method, string $route): bool
-    {
-        $response = $method === 'POST'
-            ? $this->http->request('POST', $this->endpoint($route), '{}', ['Content-Type' => 'application/json'])
-            : $this->http->request($method, $this->endpoint($route));
-
-        return $response->status === 401 || $response->status === 403;
-    }
-
-    /**
-     * Past the permission check, `/info` answers the made-up migration id with
-     * its own not-found error; a missing route is WordPress's `rest_no_route`.
+     * Past the permission check the plugin answers itself, an error included;
+     * a missing route is WordPress's `rest_no_route`.
      */
     private static function pluginAnswered(SourceHttpResponse $response): bool
     {
@@ -258,22 +232,49 @@ final class SourceWordpressClient
     {
         $this->assertAdminSession();
 
-        $list = $this->http->request('POST', $this->homeUrl.'/wp-admin/plugins.php');
-        $plugins = WpAdminHtml::plugins($list->body);
-
-        return isset($plugins['inactive'][$slug]) || isset($plugins['active'][$slug]);
+        return $this->isListed($slug);
     }
 
     /**
-     * Upload the migrator plugin with WordPress's own replace-with-uploaded, so a copy already there is overwritten
-     * by one carrying this zip's token and is never deleted first; call {@see activatePlugin} next.
-     *
-     * @return string|null the version wp-admin shows for the installed copy; null when it shows none (the caller warns)
+     * Install the plugin from the WordPress plugin directory the way wp-admin does: the "Install Now" link of its
+     * plugin information page, which carries the install nonce; the source downloads the current release itself.
      */
-    public function installPluginFromZip(string $zipPath): ?string
+    public function installFromDirectory(): void
     {
         $this->assertAdminSession();
-        $this->deleteAndVerify(self::NEWER_PLUGIN_SLUG);
+
+        $page = $this->http->request(
+            'GET',
+            $this->homeUrl.'/wp-admin/plugin-install.php?tab=plugin-information&plugin='.self::PLUGIN_SLUG,
+        );
+        $nonce = WpAdminHtml::installNonce($page->body, self::PLUGIN_SLUG);
+        if ($nonce === null) {
+            throw new RuntimeException(self::withNotice(
+                'wp-admin on the source site did not offer to install PanelAlpha Migrator from the WordPress plugin directory',
+                $page->body,
+            ));
+        }
+
+        $install = $this->http->request('GET', $this->homeUrl.'/wp-admin/update.php?'.http_build_query([
+            'action' => 'install-plugin',
+            'plugin' => self::PLUGIN_SLUG,
+            '_wpnonce' => $nonce,
+        ]));
+        if (! $this->isListed(self::PLUGIN_SLUG)) {
+            throw new RuntimeException(self::withNotice(
+                'The plugin installer on the source site did not leave PanelAlpha Migrator installed',
+                $install->body,
+            ));
+        }
+    }
+
+    /**
+     * Upload the release zip with WordPress's own Upload Plugin form, for a source whose installer cannot reach the
+     * plugin directory; call {@see activatePlugin} next.
+     */
+    public function installPluginFromZip(string $zipPath): void
+    {
+        $this->assertAdminSession();
 
         $uploadPage = $this->http->request(
             'GET',
@@ -301,78 +302,71 @@ final class SourceWordpressClient
             ],
         );
 
-        $list = $this->http->request('POST', $this->homeUrl.'/wp-admin/plugins.php');
-        $plugins = WpAdminHtml::plugins($list->body);
-        if (! isset($plugins['inactive'][self::PLUGIN_SLUG]) && ! isset($plugins['active'][self::PLUGIN_SLUG])) {
-            throw new RuntimeException(self::installFailedMessage($upload->body));
-        }
-
-        return $this->assertInstalledCopyIsPinned($list->body, $plugins, WordpressMigratorZip::versionOf($zipPath));
-    }
-
-    /**
-     * Remove a copy of the plugin and check wp-admin no longer lists it; a copy that stays could be an older
-     * release, and its files would then answer in place of the ones this import installs.
-     */
-    private function deleteAndVerify(string $slug): void
-    {
-        $this->deletePlugin($slug);
-
-        $list = $this->http->request('POST', $this->homeUrl.'/wp-admin/plugins.php');
-        $plugins = WpAdminHtml::plugins($list->body);
-        if (isset($plugins['active'][$slug]) || isset($plugins['inactive'][$slug])) {
-            throw new RuntimeException($slug === self::NEWER_PLUGIN_SLUG
-                ? 'The source site has a panelalpha-migrator plugin. The Engine removes it before the import because it '
-                    .'shares wp-content/migrations with wordpress-migrator, but wp-admin still lists it. Remove '
-                    .'panelalpha-migrator in wp-admin and try again.'
-                : self::foreignCopyMessage('"'.$slug.'" could not be removed'));
+        if (! $this->isListed(self::PLUGIN_SLUG)) {
+            throw new RuntimeException(self::withNotice(
+                'Source plugin upload did not leave PanelAlpha Migrator installed',
+                $upload->body,
+            ));
         }
     }
 
-    /**
-     * After the upload only the pinned release may be installed: no copy under the newer slug, and when
-     * wp-admin shows the version it is the zip's. A version wp-admin does not show is not an error here; the
-     * returned null lets the caller record a warning.
-     *
-     * @param  array{active?: array<string, string>, inactive?: array<string, string>}  $plugins
-     * @return string|null the version wp-admin shows for the installed copy
-     */
-    private function assertInstalledCopyIsPinned(string $listHtml, array $plugins, ?string $pinnedVersion): ?string
+    /** The version wp-admin prints for PanelAlpha Migrator on its plugins page; null when it shows none. */
+    public function installedPluginVersion(): ?string
     {
-        if (isset($plugins['active'][self::NEWER_PLUGIN_SLUG]) || isset($plugins['inactive'][self::NEWER_PLUGIN_SLUG])) {
+        $this->assertAdminSession();
+
+        $list = $this->http->request('POST', $this->homeUrl.'/wp-admin/plugins.php');
+
+        return WpAdminHtml::pluginVersions($list->body)[self::PLUGIN_SLUG] ?? null;
+    }
+
+    /**
+     * The token of the plugin on the source, as its Migrator page hands it to the page's script. A plugin without one
+     * makes it there, as the page's own button does: `token/generate-and-save` with the page's REST nonce.
+     */
+    public function migratorToken(): string
+    {
+        $this->assertAdminSession();
+
+        $page = $this->http->request('GET', $this->homeUrl.'/wp-admin/admin.php?page='.self::PLUGIN_SLUG);
+        $data = WpAdminHtml::migratorScriptData($page->body);
+        $token = $data['token'] ?? null;
+        if (is_string($token) && preg_match(self::TOKEN_PATTERN, $token) === 1) {
+            return $token;
+        }
+
+        $nonce = $data['nonce'] ?? null;
+        if (! is_string($nonce) || $nonce === '') {
             throw new RuntimeException(
-                'The source site has a panelalpha-migrator plugin next to wordpress-migrator. The import cannot run '
-                .'while both are installed because they share wp-content/migrations. Remove panelalpha-migrator in '
-                .'wp-admin and try again.'
+                'The PanelAlpha Migrator page in the source wp-admin shows neither a token nor the REST nonce to make one'
             );
         }
 
-        $installed = WpAdminHtml::pluginVersions($listHtml)[self::PLUGIN_SLUG] ?? null;
-        if ($pinnedVersion !== null && $installed !== null && $installed !== $pinnedVersion) {
-            throw new RuntimeException(self::foreignCopyMessage(
-                'the source has version '.$installed.', this import installs '.$pinnedVersion
-            ));
+        $made = $this->restCall('POST', self::route('token/generate-and-save'), [], ['X-WP-Nonce' => $nonce])['token'] ?? null;
+        if (! is_string($made) || preg_match(self::TOKEN_PATTERN, $made) !== 1) {
+            throw new RuntimeException('PanelAlpha Migrator on the source site did not make a token');
         }
 
-        return $installed;
+        return $made;
     }
 
-    private static function foreignCopyMessage(string $detail): string
+    private function isListed(string $slug): bool
     {
-        return 'An older or different copy of the migrator plugin is on the source site; remove it and try again ('
-            .$detail.').';
+        $list = $this->http->request('POST', $this->homeUrl.'/wp-admin/plugins.php');
+        $plugins = WpAdminHtml::plugins($list->body);
+
+        return isset($plugins['inactive'][$slug]) || isset($plugins['active'][$slug]);
     }
 
     /**
-     * WordPress answers a refused upload with its own sentence, which names the precondition: a site that forbids
-     * plugin installs, or a proxy in front of wp-admin that answers the upload itself.
+     * WordPress answers a refused install with its own sentence, which names the precondition: a site that forbids
+     * plugin installs, or a proxy in front of wp-admin that answers the request itself.
      */
-    private static function installFailedMessage(string $uploadHtml): string
+    private static function withNotice(string $message, string $html): string
     {
-        $notice = WpAdminHtml::errorNotice($uploadHtml);
+        $notice = WpAdminHtml::errorNotice($html);
 
-        return 'Source plugin install did not leave wordpress-migrator installed'
-            .($notice === '' ? '' : ': '.$notice);
+        return $notice === '' ? $message : $message.': '.$notice;
     }
 
     public function activatePlugin(string $slug = self::PLUGIN_SLUG): void
@@ -445,7 +439,7 @@ final class SourceWordpressClient
 
         $params = self::remoteSyncPayload($destinationSiteUrl, $token, $extraExclusions, $destinationIp, $force);
 
-        return $this->pluginCall('POST', '/wp-migrator/v1/remote-sync', $params);
+        return $this->pluginCall('POST', self::route('remote-sync'), $params);
     }
 
     /**
@@ -499,8 +493,8 @@ final class SourceWordpressClient
     }
 
     /**
-     * Ask the plugin to stop the migration (`backup/stop`), with the token its
-     * config.php holds; it sends nothing more until asked again.
+     * Ask the plugin to stop the migration (`backup/stop`), with the site's
+     * token; it sends nothing more until asked again.
      */
     public function stopMigration(string $migrationId, string $token): void
     {
@@ -508,7 +502,7 @@ final class SourceWordpressClient
 
         $response = $this->http->request(
             'POST',
-            $this->endpoint('/wp-migrator/v1/backup/stop'),
+            $this->endpoint(self::route('backup/stop')),
             json_encode(['migration_id' => $migrationId], JSON_THROW_ON_ERROR),
             ['Content-Type' => 'application/json', 'X-Migrator-Token' => $token],
         );
@@ -522,7 +516,7 @@ final class SourceWordpressClient
     {
         $this->assertSite();
 
-        $response = $this->pluginCall('GET', '/wp-migrator/v1/remote-sync/status/'.rawurlencode($migrationId));
+        $response = $this->pluginCall('GET', self::route('remote-sync/status/'.rawurlencode($migrationId)));
         $status = $response['status'] ?? [];
 
         return is_array($status) ? $status : [];
@@ -535,7 +529,7 @@ final class SourceWordpressClient
     {
         $this->assertSite();
 
-        $response = $this->pluginCall('POST', '/wp-migrator/v1/transfer-htaccess', ['migration_id' => $migrationId]);
+        $response = $this->pluginCall('POST', self::route('transfer-htaccess'), ['migration_id' => $migrationId]);
 
         if (($response['success'] ?? false) === false) {
             throw new RuntimeException(
@@ -604,6 +598,12 @@ final class SourceWordpressClient
         return is_array($progress) && is_numeric($progress[$key] ?? null) ? (int) $progress[$key] : 0;
     }
 
+    /** A route below the plugin's namespace, e.g. `remote-sync`. */
+    private static function route(string $path): string
+    {
+        return '/'.self::PLUGIN_NAMESPACE.'/'.$path;
+    }
+
     private function changeRestMode(): void
     {
         $this->restMode = $this->restMode === SourceSite::REST_WP_JSON
@@ -631,17 +631,28 @@ final class SourceWordpressClient
     }
 
     /**
-     * One call to a transfer route, with the source token, sent again in the other REST mode only when it did
-     * not reach the plugin; an answer from the plugin itself, an error included, is never sent again.
+     * One call to a transfer route, with the source token.
      *
      * @param  array<array-key, mixed>|null  $params
      * @return array<array-key, mixed>
      */
     private function pluginCall(string $method, string $route, ?array $params = null): array
     {
-        $body = $params === null ? null : json_encode($params, JSON_THROW_ON_ERROR);
-        $headers = ['X-Migrator-Token' => $this->requireSourceToken()]
-            + ($body === null ? [] : ['Content-Type' => 'application/json']);
+        return $this->restCall($method, $route, $params, ['X-Migrator-Token' => $this->requireSourceToken()]);
+    }
+
+    /**
+     * One call to a plugin route, sent again in the other REST mode only when it did not reach the plugin; an answer
+     * from the plugin itself, an error included, is never sent again.
+     *
+     * @param  array<array-key, mixed>|null  $params
+     * @param  array<string, string>  $headers
+     * @return array<array-key, mixed>
+     */
+    private function restCall(string $method, string $route, ?array $params, array $headers): array
+    {
+        $body = $params === null ? null : json_encode((object) $params, JSON_THROW_ON_ERROR);
+        $headers += $body === null ? [] : ['Content-Type' => 'application/json'];
 
         $response = $this->sendToPlugin($method, $route, $body, $headers);
         if ($response === null || ! self::reachedPlugin($response)) {
@@ -692,7 +703,7 @@ final class SourceWordpressClient
      */
     private function runProcessBatch(string $migrationId): array
     {
-        return $this->pluginCall('POST', '/wp-migrator/v1/remote-sync/process-batch', ['migration_id' => $migrationId]);
+        return $this->pluginCall('POST', self::route('remote-sync/process-batch'), ['migration_id' => $migrationId]);
     }
 
     /**

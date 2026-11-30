@@ -112,20 +112,16 @@ class WordpressMigrationRerunTest extends ImportTargetTestCase
         $this->assertStringContainsString('stays on the source site', (string) end($log)['message']);
     }
 
-    public function test_a_manual_plugin_or_an_early_failure_leaves_the_source_alone(): void
+    public function test_a_plugin_that_was_there_before_or_an_early_failure_leaves_the_source_alone(): void
     {
         $http = new RoutedSourceHttpClient;
         $cleanup = new SourcePluginOnFailure(new SourceConnection(fn () => $http));
         $early = $this->started();
-        $manual = WordpressMigration::start(
-            sourceUrl: 'https://wp.com',
-            target: MigrationTarget::newProject('wp.com', null),
-            method: WordpressMigration::METHOD_MANUAL_PLUGIN,
-            sourceToken: str_repeat('ab', 32),
-        );
+        $kept = $this->started();
+        $kept->recordSourcePluginPreinstalled(true);
 
         $cleanup->afterFailure($early, WordpressMigration::STEP_CREATE_PROJECT);
-        $cleanup->afterFailure($manual, WordpressMigration::STEP_MIGRATE_FILES);
+        $cleanup->afterFailure($kept, WordpressMigration::STEP_MIGRATE_FILES);
 
         $this->assertSame([], $http->calls);
     }

@@ -7,8 +7,9 @@ use App\Models\WordpressMigration;
 use Throwable;
 
 /**
- * Undoes an import: stops the source transfer, removes the source plugin (wp_admin), the preview tunnel and what it made
- * here, then the secrets. The source may be unreachable, so is best effort; anything left here keeps it cancelling for a retry.
+ * Undoes an import: stops the source transfer on a plugin that stays there, removes the one the import installed,
+ * the preview tunnel and what it made here, then the secrets. The source may be unreachable, so is best effort; anything
+ * left here keeps it cancelling for a retry.
  */
 final class MigrationCancellation
 {
@@ -35,7 +36,7 @@ final class MigrationCancellation
     {
         $token = $migration->secretsForWorker()['source_token'];
         $pluginMigrationId = $migration->plugin_migration_id;
-        if (! $migration->usesManualPlugin() || ! is_string($token) || ! is_string($pluginMigrationId) || $pluginMigrationId === '') {
+        if (! $migration->keepsSourcePlugin() || ! is_string($token) || ! is_string($pluginMigrationId) || $pluginMigrationId === '') {
             return;
         }
 

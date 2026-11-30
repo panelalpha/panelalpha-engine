@@ -28,20 +28,24 @@ class WordpressMigrateValidationTest extends ImportTargetTestCase
         parent::tearDown();
     }
 
-    public function test_an_unknown_method_and_a_malformed_url_are_both_reported(): void
+    public function test_a_malformed_url_and_source_ip_are_both_reported(): void
     {
-        $this->artisan('wordpress:migrate', ['url' => 'not a url', 'username' => 'admin', '--method' => 'carrier_pigeon'])
+        $this->artisan('wordpress:migrate', ['url' => 'not a url', 'username' => 'admin', '--source-ip' => 'nope'])
             ->expectsOutput('Source WordPress URL must use http or https')
-            ->expectsOutput('The selected method is invalid.')
+            ->expectsOutput('The source ip must be a valid IP address.')
             ->assertFailed();
 
         $this->assertSame(0, WordpressMigration::query()->count());
     }
 
-    public function test_the_manual_plugin_method_needs_its_token(): void
+    public function test_the_wp_admin_password_is_required(): void
     {
-        $this->artisan('wordpress:migrate', ['url' => 'https://example.com', '--method' => 'manual_plugin', '--no-interaction' => true])
-            ->expectsOutput('Source token required: set WORDPRESS_MIGRATE_SOURCE_TOKEN or run interactively.')
+        putenv('WORDPRESS_MIGRATE_PASSWORD');
+
+        $this->artisan('wordpress:migrate', ['url' => 'https://example.com', 'username' => 'admin', '--no-interaction' => true])
+            ->expectsOutput('Password required: set WORDPRESS_MIGRATE_PASSWORD or run interactively.')
             ->assertFailed();
+
+        $this->assertSame(0, WordpressMigration::query()->count());
     }
 }

@@ -77,7 +77,7 @@ class WordpressMigrationLoginTest extends WordpressMigrationTestCase
         }
 
         $this->assertFalse($http->calledUrlContaining('remote-sync'));
-        $this->assertFalse($http->calledUrlContaining('wp-migrator'));
+        $this->assertFalse($http->calledUrlContaining('panelalpha-migrator'));
 
         $migration->refresh();
         $stepRow = collect($migration->steps)->firstWhere('name', WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN);
@@ -91,10 +91,10 @@ class WordpressMigrationLoginTest extends WordpressMigrationTestCase
             {
                 $dir = sys_get_temp_dir() . '/wp-mig-login-zip-' . bin2hex(random_bytes(4));
                 mkdir($dir, 0700, true);
-                $path = $dir . '/wordpress-migrator-install.zip';
+                $path = $dir . '/panelalpha-migrator-install.zip';
                 $zip = new ZipArchive();
                 $zip->open($path, ZipArchive::CREATE);
-                $zip->addFromString('wordpress-migrator/wordpress-migrator.php', '<?php');
+                $zip->addFromString('panelalpha-migrator/panelalpha-migrator.php', '<?php');
                 $zip->close();
 
                 return $path;

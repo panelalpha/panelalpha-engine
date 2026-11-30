@@ -44,14 +44,16 @@ final class WpAdminHtml
     }
 
     /**
-     * The text of wp-admin's first error notice, where a refused plugin upload says why; '' when it shows none.
+     * The text of wp-admin's first error notice, where a refused plugin upload says why, or of the plugin installer's
+     * first "Error:" line; '' when it shows neither.
      */
     public static function errorNotice(string $response): string
     {
         $doc = new \DOMDocument;
         @$doc->loadHTML($response);
 
-        foreach ((new \DOMXPath($doc))->query('//div[contains(@class, "error")]//p') ?: [] as $paragraph) {
+        $query = '//div[contains(@class, "error")]//p | //p[strong[starts-with(normalize-space(.), "Error")]]';
+        foreach ((new \DOMXPath($doc))->query($query) ?: [] as $paragraph) {
             $text = trim((string) $paragraph->textContent);
             if ($text !== '') {
                 return $text;
@@ -86,6 +88,34 @@ final class WpAdminHtml
         }
 
         return $plugins;
+    }
+
+    /**
+     * The nonce of the "Install Now" link a plugin information page gives a plugin that is not installed:
+     * update.php?action=install-plugin&plugin=<slug>&_wpnonce=<nonce>; null when the page offers none.
+     */
+    public static function installNonce(string $response, string $slug): ?string
+    {
+        $pattern = '#update\.php\?action=install-plugin&(?:amp;)?plugin='.preg_quote($slug, '#').'&(?:amp;)?_wpnonce=([0-9a-f]+)#i';
+
+        return preg_match($pattern, html_entity_decode($response), $match) === 1 ? $match[1] : null;
+    }
+
+    /**
+     * The `panelalphaMigrator` object PanelAlpha Migrator's admin page hands its script (token, nonce, restUrl, ...);
+     * empty when the page has none.
+     *
+     * @return array<array-key, mixed>
+     */
+    public static function migratorScriptData(string $response): array
+    {
+        if (preg_match('/var\s+panelalphaMigrator\s*=\s*(\{[^\n]*\})\s*;/', $response, $match) !== 1) {
+            return [];
+        }
+
+        $data = json_decode($match[1], true);
+
+        return is_array($data) ? $data : [];
     }
 
     /**

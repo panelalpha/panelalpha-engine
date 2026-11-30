@@ -21,6 +21,8 @@ final class SourceCheckFailed extends RuntimeException
 
     public const PLUGIN_NOT_FOUND = 'plugin_not_found';
 
+    public const PLUGIN_OUTDATED = 'plugin_outdated';
+
     public const LOGIN_FAILED = 'login_failed';
 
     public const UNAUTHORIZED = 'unauthorized';
@@ -35,6 +37,7 @@ final class SourceCheckFailed extends RuntimeException
         self::NOT_WORDPRESS => 2,
         self::CLOUDFLARE => 3,
         self::PLUGIN_NOT_FOUND => 3,
+        self::PLUGIN_OUTDATED => 4,
         self::LOGIN_FAILED => 4,
         self::UNAUTHORIZED => 4,
         self::DOMAIN_TAKEN => 5,
@@ -73,7 +76,18 @@ final class SourceCheckFailed extends RuntimeException
     {
         return new self(
             self::PLUGIN_NOT_FOUND,
-            'The wordpress-migrator plugin (wp-migrator/v1) was not found on the source site',
+            'The PanelAlpha Migrator plugin (panelalpha-migrator/v1) was not found on the source site',
+        );
+    }
+
+    /** The source serves only the retired wordpress-migrator, which this engine no longer talks to. */
+    public static function pluginOutdated(): self
+    {
+        return new self(
+            self::PLUGIN_OUTDATED,
+            'The source site runs the retired wordpress-migrator plugin (wp-migrator/v1), which shares '
+                .'wp-content/migrations with PanelAlpha Migrator: deactivate or delete it in wp-admin and start the import '
+                .'again; the engine installs PanelAlpha Migrator itself',
         );
     }
 
@@ -89,7 +103,7 @@ final class SourceCheckFailed extends RuntimeException
     {
         return new self(
             self::UNAUTHORIZED,
-            'The wordpress-migrator plugin on the source site refused the migration token',
+            'PanelAlpha Migrator on the source site refused the token',
         );
     }
 

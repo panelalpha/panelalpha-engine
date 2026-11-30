@@ -22,7 +22,7 @@ use Tests\Support\RoutedSourceHttpClient;
  */
 class WordpressMigrationHeartbeatTest extends WordpressMigrationTestCase
 {
-    private const REMOTE_SYNC = 'https://example.com/wp-json/wp-migrator/v1/remote-sync';
+    private const REMOTE_SYNC = 'https://example.com/wp-json/panelalpha-migrator/v1/remote-sync';
 
     public function test_a_waiting_run_refreshes_its_heartbeat_at_most_every_thirty_seconds(): void
     {

@@ -16,6 +16,7 @@ use App\System\Project\PhpHosting\WordPress\Migration\SourceConnection;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceHttpResponse;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceSite;
 use App\System\Project\PhpHosting\WordPress\Migration\Steps\MigrateDatabaseStep;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\RoutedSourceHttpClient;
 
@@ -99,26 +100,44 @@ class WordpressMigrationCancelTest extends ImportTargetTestCase
         $this->assertSame(WordpressMigration::STATUS_CANCELLED, $migration->fresh()->status);
     }
 
-    public function test_a_manual_plugin_cancel_stops_the_transfer_with_the_plugin_token(): void
+    public function test_an_import_stored_with_manual_plugin_cancels_without_touching_its_source(): void
     {
-        $migration = WordpressMigration::start(
-            sourceUrl: 'https://example.com',
-            target: MigrationTarget::newProject('example.com', null),
-            method: WordpressMigration::METHOD_MANUAL_PLUGIN,
-            sourceToken: self::TOKEN,
-        );
+        $migration = $this->started(MigrationTarget::newProject('example.com', null), 'https://example.com');
         $migration->storeResolvedSource('https://example.com', null, SourceSite::REST_WP_JSON);
+        $migration->storeSourceToken(self::TOKEN);
         $migration->storePluginMigrationId('mig-7');
-        $migration->requestCancel();
-        $http = (new RoutedSourceHttpClient())
-            ->on('POST', 'https://example.com/wp-json/wp-migrator/v1/backup/stop', new SourceHttpResponse('{"success":true}', 200));
+        $steps = array_map(
+            static fn (array $step): array => $step['name'] === WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN
+                ? ['name' => 'verify_source_plugin', 'status' => WordpressMigration::STEP_STATUS_COMPLETED]
+                : $step,
+            $migration->steps,
+        );
+        DB::table('wordpress_migrations')->where('id', $migration->id)
+            ->update(['method' => 'manual_plugin', 'username' => null, 'password' => null, 'steps' => json_encode($steps)]);
+        $migration->refresh()->requestCancel();
+        $http = new RoutedSourceHttpClient();
 
         $this->advanceOnce($migration, $http);
 
-        $stop = end($http->calls);
-        $this->assertSame('https://example.com/wp-json/wp-migrator/v1/backup/stop', $stop['url']);
-        $this->assertSame(self::TOKEN, $stop['headers']['X-Migrator-Token']);
-        $this->assertSame(['migration_id' => 'mig-7'], json_decode((string) $stop['body'], true));
+        $this->assertSame([], $http->calls, 'its plugin is one this engine no longer talks to');
+        $this->assertSame(WordpressMigration::STATUS_CANCELLED, $migration->fresh()->status);
+        $this->assertSame(['password' => null, 'migrator_token' => null, 'source_token' => null], $migration->fresh()->secretsForWorker());
+    }
+
+    public function test_a_cancel_stops_the_transfer_on_a_plugin_the_source_already_had(): void
+    {
+        $migration = $this->started(MigrationTarget::newProject('example.com', null), 'https://example.com');
+        $migration->storeResolvedSource('https://example.com', null, SourceSite::REST_WP_JSON);
+        $migration->recordSourcePluginPreinstalled(true);
+        $migration->storeSourceToken(self::TOKEN);
+        $migration->storePluginMigrationId('mig-8');
+        $migration->requestCancel();
+        $http = (new RoutedSourceHttpClient())
+            ->on('POST', 'https://example.com/wp-json/panelalpha-migrator/v1/backup/stop', new SourceHttpResponse('{"success":true}', 200));
+
+        $this->advanceOnce($migration, $http);
+
+        $this->assertSame(['https://example.com/wp-json/panelalpha-migrator/v1/backup/stop'], array_column($http->calls, 'url'), 'the kept plugin is stopped, not removed');
         $this->assertSame(WordpressMigration::STATUS_CANCELLED, $migration->fresh()->status);
     }
 
@@ -153,8 +172,8 @@ class WordpressMigrationCancelTest extends ImportTargetTestCase
         $batches = 0;
         $http = (new RoutedSourceHttpClient())
             ->requiringToken(str_repeat('cd', 32))
-            ->on('GET', 'https://example.com/wp-json/wp-migrator/v1/remote-sync/status/mig-db', new SourceHttpResponse('{"success":true,"status":{"status":"in_progress","phase":"ready","backup_running":false}}', 200))
-            ->on('POST', 'https://example.com/wp-json/wp-migrator/v1/remote-sync/process-batch', function () use (&$batches, $migration): SourceHttpResponse {
+            ->on('GET', 'https://example.com/wp-json/panelalpha-migrator/v1/remote-sync/status/mig-db', new SourceHttpResponse('{"success":true,"status":{"status":"in_progress","phase":"ready","backup_running":false}}', 200))
+            ->on('POST', 'https://example.com/wp-json/panelalpha-migrator/v1/remote-sync/process-batch', function () use (&$batches, $migration): SourceHttpResponse {
                 $batches++;
                 $migration->requestCancel();
 

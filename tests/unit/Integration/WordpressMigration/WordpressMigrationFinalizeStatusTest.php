@@ -22,11 +22,11 @@ use Tests\Support\RoutedSourceHttpClient;
  */
 class WordpressMigrationFinalizeStatusTest extends WordpressMigrationTestCase
 {
-    private const STATUS_URL = 'https://example.com/wp-json/wp-migrator/v1/remote-sync/status/mig-s';
+    private const STATUS_URL = 'https://example.com/wp-json/panelalpha-migrator/v1/remote-sync/status/mig-s';
 
-    private const BATCH_URL = 'https://example.com/wp-json/wp-migrator/v1/remote-sync/process-batch';
+    private const BATCH_URL = 'https://example.com/wp-json/panelalpha-migrator/v1/remote-sync/process-batch';
 
-    private const HTACCESS_URL = 'https://example.com/wp-json/wp-migrator/v1/transfer-htaccess';
+    private const HTACCESS_URL = 'https://example.com/wp-json/panelalpha-migrator/v1/transfer-htaccess';
 
     protected function setUp(): void
     {

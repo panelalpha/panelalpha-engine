@@ -3,7 +3,6 @@
 namespace Tests\Unit\WordpressMigration;
 
 use App\Lib\Http\OutboundUrl;
-use App\Models\WordpressMigration;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceAccess;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -22,7 +21,7 @@ class WordpressMigrationSourceIpTest extends TestCase
 
     public function test_access_pins_the_host_of_the_source_url(): void
     {
-        $access = new SourceAccess(url: 'https://Example.com/blog', method: WordpressMigration::METHOD_WP_ADMIN, sourceIp: TestNetwork::routable(34));
+        $access = new SourceAccess(url: 'https://Example.com/blog', sourceIp: TestNetwork::routable(34));
 
         $this->assertSame('example.com', $access->pin()?->host);
         $this->assertNull((new SourceAccess(url: 'https://example.com'))->pin());

@@ -25,7 +25,7 @@ final class SourceSite
     }
 
     /**
-     * REST URL of a route under a site, e.g. `/wp-migrator/v1/info`.
+     * REST URL of a route under a site, e.g. `/panelalpha-migrator/v1/list-migrations`.
      *
      * @param  array<string, string>  $query
      */

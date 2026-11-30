@@ -126,9 +126,9 @@ class WordpressMigrationZipCleanupTest extends WordpressMigrationTestCase
                 $this->downloads++;
                 $dir = sys_get_temp_dir().'/wp-migrator-'.bin2hex(random_bytes(8));
                 mkdir($dir, 0700, true);
-                file_put_contents($dir.'/wordpress-migrator-install.zip', 'zip');
+                file_put_contents($dir.'/panelalpha-migrator-install.zip', 'zip');
 
-                return $dir.'/wordpress-migrator-install.zip';
+                return $dir.'/panelalpha-migrator-install.zip';
             }
         };
     }

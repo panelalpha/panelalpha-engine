@@ -9,72 +9,65 @@ use App\System\Project\PhpHosting\WordPress\Migration\SourceCheckFailed;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceConnection;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceHttpResponse;
 use App\System\Project\PhpHosting\WordPress\Migration\SourcePluginOnFailure;
-use App\System\Project\PhpHosting\WordPress\Migration\SourcePluginTokenCheck;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceSite;
 use App\System\Project\PhpHosting\WordPress\Migration\Steps\InstallSourcePluginStep;
 use App\System\Project\PhpHosting\WordPress\Migration\WordpressMigratorZip;
 use App\System\Project\PhpHosting\WordPress\Migration\WpAdminHtml;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
-use ZipArchive;
 use Tests\Support\RoutedSourceHttpClient;
 
 /**
- * wp_admin installs the source plugin with a token of the import's own, never
- * the one the release ships with, stores it encrypted, and proves the plugin
- * on the source accepts it. A release before 1.2.0 that answers its transfer
- * routes without the token is a warning; a later one doing so stops the import.
- * A copy the source already had is overwritten, never deleted, and stays on
- * the source when the import fails or is cancelled.
+ * The engine puts PanelAlpha Migrator on the source through WordPress's own plugin installer, or uploads the release zip
+ * when the installer cannot get it, checks the copy is 1.2.1 or later before activating it, reads the plugin's token from
+ * its Migrator page (made there when it has none), stores it encrypted and proves the plugin accepts it. A copy the
+ * source already had is kept with its token and stays on the source when the import fails or is cancelled; a retired
+ * wordpress-migrator is left where it is.
  */
 class WordpressMigrationInstallSourcePluginTest extends WordpressMigrationTestCase
 {
-    private const RELEASE_TOKEN = '77d58fa4553cae2431eb7c310eba82b306ecf39ebd184e484a8aac8e404b1d63';
+    private const OPERATORS_TOKEN = '77d58fa4553cae2431eb7c310eba82b306ecf39ebd184e484a8aac8e404b1d63';
 
     private const HOME = 'https://example.com';
 
-    private const INFO = self::HOME.'/wp-json/wp-migrator/v1/info?migration_id=panelalpha-token-check';
+    private const API = self::HOME.'/wp-json/panelalpha-migrator/v1/';
+
+    private const INFORMATION = self::HOME.'/wp-admin/plugin-install.php?tab=plugin-information&plugin=panelalpha-migrator';
+
+    private const INSTALL = self::HOME.'/wp-admin/update.php?action=install-plugin&plugin=panelalpha-migrator&_wpnonce=ab12cd34ef';
 
     private const UPLOAD = self::HOME.'/wp-admin/update.php?action=upload-plugin&overwrite=update-plugin';
 
     private const DELETE = self::HOME.'/wp-admin/admin-ajax.php';
 
+    private const PAGE = self::HOME.'/wp-admin/admin.php?page=panelalpha-migrator';
+
     private string $pluginState = 'none';
 
-    private ?string $installedToken = null;
+    private ?string $pluginToken = null;
 
-    private bool $overwriteHonoured = true;
+    private ?string $shownVersion = '1.2.2';
+
+    private string $retiredState = 'none';
+
+    private bool $directoryOffered = true;
+
+    private bool $directoryInstalls = true;
 
     private bool $uploadRefused = false;
 
-    private bool $uploadBroken = false;
-
     private bool $activationRefused = false;
 
-    private bool $openTransferRoutes = false;
+    private bool $pageWithoutData = false;
 
-    private string $releaseVersion = '1.2.0';
-
-    /** The version wp-admin prints for the installed plugin; null means the version the zip carried. */
-    private ?string $shownVersion = null;
-
-    /** The word wp-admin prints before the version; another language changes it. */
-    private string $versionLabel = 'Version';
-
-    private string $newerSlugState = 'none';
-
-    private bool $newerSlugStays = false;
-
-    /** Whether the upload also leaves a panelalpha-migrator copy listed, as a release from 1.2.1 on would. */
-    private bool $uploadAlsoInstallsNewer = false;
+    private bool $tokenRefused = false;
 
     /** @var list<string> */
-    private array $packagedTokens = [];
+    private array $madeTokens = [];
 
-    /** @var list<string> */
-    private array $packages = [];
+    private int $zipDownloads = 0;
 
-    public function test_the_source_plugin_carries_a_token_of_its_own_stored_encrypted_on_the_record(): void
+    public function test_a_source_without_the_plugin_gets_it_from_the_directory_and_a_token_stored_encrypted(): void
     {
         $http = $this->source();
         $migration = $this->migration();
@@ -82,46 +75,45 @@ class WordpressMigrationInstallSourcePluginTest extends WordpressMigrationTestCa
         $this->step($http)->run($migration);
 
         $token = $migration->fresh()->secretsForWorker()['source_token'];
-        $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/', (string) $token);
-        $this->assertNotSame(self::RELEASE_TOKEN, $token);
-        $this->assertSame([$token], $this->packagedTokens);
-        $this->assertSame($token, $this->installedToken);
+        $this->assertSame($this->madeTokens, [$token]);
+        $this->assertSame('active', $this->pluginState);
+        $this->assertSame(1, $http->count('GET', self::INSTALL));
+        $this->assertSame(0, $http->count('POST', self::UPLOAD));
+        $this->assertSame(0, $this->zipDownloads, 'the release zip is only fetched when the directory fails');
+        $this->assertSame('rest1', $this->lastCallTo($http, self::API.'token/generate-and-save')['headers']['X-WP-Nonce'] ?? null);
+        $this->assertSame($token, $this->lastCallTo($http, self::API.'list-migrations')['headers']['X-Migrator-Token'] ?? null);
         $this->assertNotSame($token, DB::table('wordpress_migrations')->where('id', $migration->id)->value('source_token'));
-        $this->assertSame($token, $this->lastCallTo($http, self::INFO)['headers']['X-Migrator-Token'] ?? null);
+        $this->assertFalse($migration->fresh()->source_plugin_preinstalled);
         $this->assertSame(WordpressMigration::STEP_STATUS_COMPLETED, $migration->fresh()->stepStatus(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN));
         $this->assertStringNotContainsString((string) $token, (string) json_encode($migration->fresh()->toStatusArray()));
-        foreach ($this->packages as $package) {
-            $this->assertFileDoesNotExist($package);
-        }
-        $this->assertSame([], $migration->fresh()->toStatusArray()['warnings']);
     }
 
-    public function test_a_rerun_installs_the_plugin_with_the_same_token(): void
-    {
-        $http = $this->source();
-        $migration = $this->migration();
-
-        $this->step($http)->run($migration);
-        $this->step($http)->run($migration->fresh());
-
-        $this->assertCount(2, $this->packagedTokens);
-        $this->assertSame($this->packagedTokens[0], $this->packagedTokens[1]);
-        $this->assertSame($this->packagedTokens[0], $migration->fresh()->secretsForWorker()['source_token']);
-    }
-
-    public function test_a_copy_already_on_the_source_is_replaced_by_the_one_carrying_the_imports_token(): void
+    public function test_a_token_the_plugin_already_has_is_used_and_kept(): void
     {
         $this->pluginState = 'active';
-        $this->installedToken = self::RELEASE_TOKEN;
+        $this->pluginToken = self::OPERATORS_TOKEN;
         $http = $this->source();
         $migration = $this->migration();
 
         $this->step($http)->run($migration);
 
-        $this->assertSame(1, $http->count('POST', self::UPLOAD));
-        $this->assertSame(0, $http->count('POST', self::DELETE), 'the copy is overwritten, never deleted first');
+        $this->assertSame(self::OPERATORS_TOKEN, $migration->fresh()->secretsForWorker()['source_token']);
+        $this->assertSame([], $this->madeTokens);
+        $this->assertSame(self::OPERATORS_TOKEN, $this->pluginToken);
+    }
+
+    public function test_a_copy_already_on_the_source_is_activated_kept_and_recorded_as_the_operators(): void
+    {
+        $this->pluginState = 'inactive';
+        $this->pluginToken = self::OPERATORS_TOKEN;
+        $http = $this->source();
+        $migration = $this->migration();
+
+        $this->step($http)->run($migration);
+
+        $this->assertSame(0, $http->count('GET', self::INFORMATION));
+        $this->assertSame(0, $http->count('POST', self::UPLOAD));
         $this->assertSame('active', $this->pluginState);
-        $this->assertSame($migration->fresh()->secretsForWorker()['source_token'], $this->installedToken);
         $this->assertTrue($migration->fresh()->source_plugin_preinstalled);
     }
 
@@ -133,34 +125,197 @@ class WordpressMigrationInstallSourcePluginTest extends WordpressMigrationTestCa
         $this->step($http)->run($migration);
         $this->step($http)->run($migration->fresh());
 
-        $this->assertFalse($migration->fresh()->source_plugin_preinstalled, 'a rerun finds the import\'s own copy');
+        $this->assertSame(1, $http->count('GET', self::INSTALL), 'a rerun finds the import\'s own copy');
+        $this->assertFalse($migration->fresh()->source_plugin_preinstalled);
+        $this->assertCount(1, $this->madeTokens);
     }
 
-    public function test_a_copy_already_there_survives_an_upload_that_fails(): void
+    public function test_the_release_zip_is_uploaded_when_the_installer_offers_no_install(): void
     {
-        $this->pluginState = 'active';
-        $this->installedToken = self::RELEASE_TOKEN;
-        $this->uploadBroken = true;
+        $this->directoryOffered = false;
+        $http = $this->source();
+        $migration = $this->migration();
+
+        $this->step($http)->run($migration);
+
+        $this->assertSame(0, $http->count('GET', self::INSTALL));
+        $this->assertSame(1, $http->count('POST', self::UPLOAD));
+        $this->assertSame(1, $this->zipDownloads);
+        $this->assertSame('active', $this->pluginState);
+        $this->assertSame(WordpressMigration::STEP_STATUS_COMPLETED, $migration->fresh()->stepStatus(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN));
+    }
+
+    public function test_the_release_zip_is_uploaded_when_the_directory_install_fails(): void
+    {
+        $this->directoryInstalls = false;
+        $http = $this->source();
+
+        $this->step($http)->run($this->migration());
+
+        $this->assertSame(1, $http->count('GET', self::INSTALL));
+        $this->assertSame(1, $http->count('POST', self::UPLOAD));
+        $this->assertSame('active', $this->pluginState);
+    }
+
+    public function test_an_install_that_fails_both_ways_names_both_reasons(): void
+    {
+        $this->directoryInstalls = false;
+        $this->uploadRefused = true;
+        $migration = $this->migration();
+
+        try {
+            $this->step($this->source())->run($migration);
+            $this->fail('Expected the plugin not to be installed');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('did not leave PanelAlpha Migrator installed: Error: Download failed.', $e->getMessage());
+            $this->assertStringContainsString('Sorry, you are not allowed to install plugins on this site.', $e->getMessage());
+        }
+
+        $this->assertSame(WordpressMigration::STEP_STATUS_PENDING, $migration->fresh()->stepStatus(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN));
+    }
+
+    public function test_a_retired_plugin_on_the_source_is_left_where_it_is(): void
+    {
+        $this->retiredState = 'inactive';
+        $http = $this->source();
+
+        $this->step($http)->run($this->migration());
+
+        $this->assertSame('inactive', $this->retiredState);
+        $this->assertSame(0, $this->deletes($http, 'wordpress-migrator'));
+        $this->assertSame('active', $this->pluginState);
+    }
+
+    public function test_a_release_older_than_1_2_1_the_import_installed_is_never_activated_and_goes_again(): void
+    {
+        $this->shownVersion = '1.2.0';
         $http = $this->source();
         $migration = $this->migration();
 
         $this->failAt(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN, fn () => $this->step($http)->run($migration), $migration, $http);
 
-        $this->assertOperatorsCopyKept($http);
+        $message = (string) collect($migration->fresh()->step_log)->firstWhere('status', WordpressMigration::STEP_STATUS_FAILED)['message'];
+        $this->assertSame(0, $http->count('POST', self::HOME.'/wp-admin/plugins.php?action=activate&plugin=panelalpha-migrator/panelalpha-migrator.php&_wpnonce=a1'));
+        $this->assertSame(1, $this->deletes($http, 'panelalpha-migrator'));
+        $this->assertSame('none', $this->pluginState);
+        $this->assertSame([], $this->madeTokens);
+        $this->assertStringContainsString('Removed the migrator plugin', $message);
+    }
+
+    public function test_an_older_copy_the_source_already_had_is_kept_and_named(): void
+    {
+        $this->pluginState = 'inactive';
+        $this->pluginToken = self::OPERATORS_TOKEN;
+        $this->shownVersion = '1.2.1-beta';
+        $migration = $this->migration();
+
+        try {
+            $this->step($this->source())->run($migration);
+            $this->fail('Expected the old copy to stop the step');
+        } catch (RuntimeException $e) {
+            $this->assertSame(
+                'PanelAlpha Migrator on the source site is version 1.2.1-beta, and the import needs 1.2.1 or later: '
+                .'update the copy that was already there in wp-admin and resume the import',
+                $e->getMessage(),
+            );
+        }
+
+        $this->assertSame('inactive', $this->pluginState);
+        $this->assertTrue($migration->fresh()->source_plugin_preinstalled);
+    }
+
+    public function test_a_copy_whose_version_wp_admin_does_not_show_is_not_activated(): void
+    {
+        $this->shownVersion = null;
+        $migration = $this->migration();
+
+        try {
+            $this->step($this->source())->run($migration);
+            $this->fail('Expected the unknown version to stop the step');
+        } catch (RuntimeException $e) {
+            $this->assertSame(
+                'wp-admin on the source site does not show which version of PanelAlpha Migrator is installed, and the import needs 1.2.1 or later',
+                $e->getMessage(),
+            );
+        }
+
+        $this->assertSame('inactive', $this->pluginState);
+    }
+
+    public function test_the_version_row_is_read_from_real_wordpress_markup(): void
+    {
+        $page = '<html><body><table>'
+            .'<tr class="inactive update" data-slug="panelalpha-migrator" data-plugin="panelalpha-migrator/panelalpha-migrator.php">'
+            .'<td><div class="inactive second plugin-version-author-uri">Version 1.2.2 | By <a href="#">PanelAlpha</a> | <a href="#">View details</a></div></td></tr>'
+            .'<tr class="plugin-update-tr inactive" data-plugin="panelalpha-migrator/panelalpha-migrator.php">'
+            .'<td colspan="3"><div class="update-message">There is a new version available.</div></td></tr>'
+            .'<tr class="active" data-slug="other-plugin" data-plugin="other-plugin/other-plugin.php">'
+            .'<td><div class="active second plugin-version-author-uri">Versión 1.2.1-beta | Por <a href="#">Someone</a></div></td></tr>'
+            .'<tr class="inactive" data-slug="ten-up" data-plugin="ten-up/ten-up.php">'
+            .'<td><div class="inactive second plugin-version-author-uri">By 10up | View details</div></td></tr>'
+            .'</table></body></html>';
+
+        $this->assertSame(
+            ['panelalpha-migrator' => '1.2.2', 'other-plugin' => '1.2.1-beta'],
+            WpAdminHtml::pluginVersions($page),
+        );
+    }
+
+    public function test_a_plugin_that_refuses_its_own_token_fails_the_step(): void
+    {
+        $this->tokenRefused = true;
+        $migration = $this->migration();
+
+        try {
+            $this->step($this->source())->run($migration);
+            $this->fail('Expected the plugin to refuse the token');
+        } catch (SourceCheckFailed $e) {
+            $this->assertSame(SourceCheckFailed::UNAUTHORIZED, $e->errorType());
+        }
+
+        $this->assertSame(WordpressMigration::STEP_STATUS_PENDING, $migration->fresh()->stepStatus(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN));
+    }
+
+    public function test_a_migrator_page_without_its_script_data_fails_the_step(): void
+    {
+        $this->pageWithoutData = true;
+        $migration = $this->migration();
+
+        try {
+            $this->step($this->source())->run($migration);
+            $this->fail('Expected the step to stop');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('shows neither a token nor the REST nonce', $e->getMessage());
+        }
+
+        $this->assertSame([], $this->madeTokens);
+    }
+
+    public function test_a_copy_already_there_is_kept_when_the_activation_fails(): void
+    {
+        $this->pluginState = 'inactive';
+        $this->pluginToken = self::OPERATORS_TOKEN;
+        $this->activationRefused = true;
+        $http = $this->source();
+        $migration = $this->migration();
+
+        $this->failAt(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN, fn () => $this->step($http)->run($migration), $migration, $http);
+
+        $this->assertSame(0, $this->deletes($http, 'panelalpha-migrator'));
+        $this->assertSame('inactive', $this->pluginState);
     }
 
     public function test_a_copy_already_there_survives_a_run_that_fails_later(): void
     {
         $this->pluginState = 'inactive';
-        $this->installedToken = self::RELEASE_TOKEN;
+        $this->pluginToken = self::OPERATORS_TOKEN;
         $http = $this->source();
         $migration = $this->migration();
         $this->step($http)->run($migration);
 
         $this->failAt(WordpressMigration::STEP_MIGRATE_FILES, static fn () => throw new RuntimeException('transfer broke'), $migration->fresh(), $http);
 
-        $this->assertSame(0, $http->count('POST', self::DELETE));
-        $this->assertSame('active', $this->pluginState);
+        $this->assertOperatorsCopyKept($http);
         $this->assertSame(WordpressMigration::STEP_STATUS_COMPLETED, $migration->fresh()->stepStatus(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN), 'resume goes on with the plugin still there');
     }
 
@@ -172,12 +327,12 @@ class WordpressMigrationInstallSourcePluginTest extends WordpressMigrationTestCa
 
         $this->failAt(WordpressMigration::STEP_MIGRATE_FILES, static fn () => throw new RuntimeException('transfer broke'), $migration->fresh(), $http);
 
-        $this->assertSame(1, $http->count('POST', self::DELETE));
+        $this->assertSame(1, $this->deletes($http, 'panelalpha-migrator'));
         $this->assertSame('none', $this->pluginState);
         $this->assertSame(WordpressMigration::STEP_STATUS_PENDING, $migration->fresh()->stepStatus(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN), 'resume installs it again');
     }
 
-    public function test_a_plugin_the_import_uploaded_is_removed_when_its_activation_fails(): void
+    public function test_a_plugin_the_import_installed_is_removed_when_its_activation_fails(): void
     {
         $this->activationRefused = true;
         $http = $this->source();
@@ -185,27 +340,14 @@ class WordpressMigrationInstallSourcePluginTest extends WordpressMigrationTestCa
 
         $this->failAt(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN, fn () => $this->step($http)->run($migration), $migration, $http);
 
-        $this->assertSame(1, $http->count('POST', self::DELETE));
+        $this->assertSame(1, $this->deletes($http, 'panelalpha-migrator'));
         $this->assertSame('none', $this->pluginState);
         $this->assertStringContainsString('Removed the migrator plugin', implode(' ', array_column($migration->fresh()->step_log, 'message')));
     }
 
-    public function test_a_copy_already_there_is_kept_when_the_activation_fails(): void
+    public function test_an_install_that_placed_nothing_fails_once_and_leaves_the_steps_as_they_were(): void
     {
-        $this->pluginState = 'inactive';
-        $this->installedToken = self::RELEASE_TOKEN;
-        $this->activationRefused = true;
-        $http = $this->source();
-        $migration = $this->migration();
-
-        $this->failAt(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN, fn () => $this->step($http)->run($migration), $migration, $http);
-
-        $this->assertSame(0, $http->count('POST', self::DELETE));
-        $this->assertSame('inactive', $this->pluginState);
-    }
-
-    public function test_an_upload_that_placed_nothing_fails_once_and_leaves_the_steps_as_they_were(): void
-    {
+        $this->directoryOffered = false;
         $this->uploadRefused = true;
         $http = $this->source();
         $migration = $this->migration();
@@ -213,7 +355,7 @@ class WordpressMigrationInstallSourcePluginTest extends WordpressMigrationTestCa
         $this->failAt(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN, fn () => $this->step($http)->run($migration), $migration, $http);
 
         $this->assertFalse($migration->fresh()->source_plugin_preinstalled);
-        $this->assertSame(0, $http->count('POST', self::DELETE));
+        $this->assertSame(0, $this->deletes($http, 'panelalpha-migrator'));
         $this->assertSame(WordpressMigration::STEP_STATUS_FAILED, $migration->fresh()->stepStatus(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN));
         $this->assertStringNotContainsString('Removed the migrator plugin', implode(' ', array_column($migration->fresh()->step_log, 'message')));
     }
@@ -221,8 +363,8 @@ class WordpressMigrationInstallSourcePluginTest extends WordpressMigrationTestCa
     public function test_a_cancel_leaves_a_copy_the_source_already_had(): void
     {
         $this->pluginState = 'active';
-        $this->installedToken = self::RELEASE_TOKEN;
-        $this->uploadBroken = true;
+        $this->pluginToken = self::OPERATORS_TOKEN;
+        $this->tokenRefused = true;
         $http = $this->source();
         $migration = $this->migration();
         $this->failAt(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN, fn () => $this->step($http)->run($migration), $migration, $http);
@@ -241,14 +383,14 @@ class WordpressMigrationInstallSourcePluginTest extends WordpressMigrationTestCa
 
         $this->cancel($migration->fresh(), $http);
 
-        $this->assertSame(1, $http->count('POST', self::DELETE));
+        $this->assertSame(1, $this->deletes($http, 'panelalpha-migrator'));
         $this->assertSame('none', $this->pluginState);
     }
 
     public function test_a_cancel_after_an_install_that_never_looked_leaves_the_source_alone(): void
     {
         $this->pluginState = 'active';
-        $this->installedToken = self::RELEASE_TOKEN;
+        $this->pluginToken = self::OPERATORS_TOKEN;
         $http = $this->source();
         $migration = $this->migration();
         $migration->markStepFailed(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN);
@@ -257,215 +399,6 @@ class WordpressMigrationInstallSourcePluginTest extends WordpressMigrationTestCa
 
         $this->assertNull($migration->fresh()->source_plugin_preinstalled);
         $this->assertOperatorsCopyKept($http);
-    }
-
-    public function test_an_upload_wordpress_refuses_is_reported_in_its_own_words(): void
-    {
-        $this->uploadRefused = true;
-        $migration = $this->migration();
-
-        try {
-            $this->step($this->source())->run($migration);
-            $this->fail('Expected the plugin not to be installed');
-        } catch (RuntimeException $e) {
-            $this->assertStringContainsString('did not leave wordpress-migrator installed', $e->getMessage());
-            $this->assertStringContainsString(
-                'Sorry, you are not allowed to install plugins on this site.',
-                $e->getMessage(),
-            );
-        }
-
-        $this->assertSame(WordpressMigration::STEP_STATUS_PENDING, $migration->fresh()->stepStatus(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN));
-    }
-
-    public function test_a_plugin_that_refuses_the_imports_token_fails_the_step(): void
-    {
-        $this->shownVersion = '';
-        $this->pluginState = 'active';
-        $this->installedToken = self::RELEASE_TOKEN;
-        $this->overwriteHonoured = false;
-        $migration = $this->migration();
-
-        try {
-            $this->step($this->source())->run($migration);
-            $this->fail('Expected the plugin to refuse the token');
-        } catch (SourceCheckFailed $e) {
-            $this->assertSame(SourceCheckFailed::UNAUTHORIZED, $e->errorType());
-        }
-
-        $this->assertSame(WordpressMigration::STEP_STATUS_PENDING, $migration->fresh()->stepStatus(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN));
-    }
-
-    public function test_an_installed_version_other_than_the_pinned_one_stops_the_install(): void
-    {
-        $this->shownVersion = '1.1.4';
-        $migration = $this->migration();
-
-        try {
-            $this->step($this->source())->run($migration);
-            $this->fail('Expected the version mismatch to stop the install');
-        } catch (RuntimeException $e) {
-            $this->assertStringContainsString('An older or different copy of the migrator plugin is on the source site; remove it and try again', $e->getMessage());
-            $this->assertStringContainsString('the source has version 1.1.4, this import installs 1.2.0', $e->getMessage());
-        }
-
-        $this->assertSame(WordpressMigration::STEP_STATUS_PENDING, $migration->fresh()->stepStatus(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN));
-    }
-
-    public function test_the_pinned_version_shown_by_wp_admin_passes(): void
-    {
-        $this->shownVersion = '1.2.0';
-
-        $this->step($this->source())->run($this->migration());
-
-        $this->assertTrue(true);
-    }
-
-    public function test_a_version_shown_in_another_language_is_still_compared(): void
-    {
-        $this->versionLabel = 'Wersja';
-        $this->shownVersion = '1.1.4';
-        $migration = $this->migration();
-
-        try {
-            $this->step($this->source())->run($migration);
-            $this->fail('Expected the version mismatch to stop the install');
-        } catch (RuntimeException $e) {
-            $this->assertStringContainsString('the source has version 1.1.4, this import installs 1.2.0', $e->getMessage());
-        }
-
-        $this->assertSame(WordpressMigration::STEP_STATUS_PENDING, $migration->fresh()->stepStatus(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN));
-    }
-
-    public function test_the_pinned_version_shown_in_another_language_passes(): void
-    {
-        $this->versionLabel = 'Wersja';
-        $this->shownVersion = '1.2.0';
-        $migration = $this->migration();
-
-        $this->step($this->source())->run($migration);
-
-        $this->assertSame(WordpressMigration::STEP_STATUS_COMPLETED, $migration->fresh()->stepStatus(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN));
-    }
-
-    public function test_a_version_wp_admin_does_not_show_goes_on_with_a_warning(): void
-    {
-        $this->shownVersion = '';
-        $migration = $this->migration();
-
-        $this->step($this->source())->run($migration);
-
-        $status = $migration->fresh()->toStatusArray();
-        $this->assertSame(WordpressMigration::STEP_STATUS_COMPLETED, $migration->fresh()->stepStatus(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN));
-        $this->assertSame([InstallSourcePluginStep::VERSION_UNKNOWN_WARNING], array_column($status['warnings'], 'code'));
-        $this->assertStringContainsString('could not check that it is 1.2.0', $status['warnings'][0]['message']);
-    }
-
-    public function test_a_rerun_that_reads_the_version_clears_the_warning(): void
-    {
-        $this->shownVersion = '';
-        $migration = $this->migration();
-        $this->step($this->source())->run($migration);
-        $this->assertSame([InstallSourcePluginStep::VERSION_UNKNOWN_WARNING], array_column($migration->fresh()->toStatusArray()['warnings'], 'code'));
-
-        $this->shownVersion = null;
-        $this->step($this->source())->run($migration->fresh());
-
-        $this->assertSame([], $migration->fresh()->toStatusArray()['warnings']);
-    }
-
-    public function test_the_version_row_is_read_from_real_wordpress_markup(): void
-    {
-        $page = '<html><body><table>'
-            .'<tr class="inactive update" data-slug="wordpress-migrator" data-plugin="wordpress-migrator/wordpress-migrator.php">'
-            .'<td><div class="inactive second plugin-version-author-uri">Version 1.1.4 | By <a href="#">PanelAlpha</a> | <a href="#">View details</a></div></td></tr>'
-            .'<tr class="plugin-update-tr inactive" data-plugin="wordpress-migrator/wordpress-migrator.php">'
-            .'<td colspan="3"><div class="update-message">There is a new version available.</div></td></tr>'
-            .'<tr class="active" data-slug="other-plugin" data-plugin="other-plugin/other-plugin.php">'
-            .'<td><div class="active second plugin-version-author-uri">Versión 1.2.1-beta | Por <a href="#">Someone</a></div></td></tr>'
-            .'<tr class="inactive" data-slug="ten-up" data-plugin="ten-up/ten-up.php">'
-            .'<td><div class="inactive second plugin-version-author-uri">By 10up | View details</div></td></tr>'
-            .'</table></body></html>';
-
-        $this->assertSame(
-            ['wordpress-migrator' => '1.1.4', 'other-plugin' => '1.2.1-beta'],
-            WpAdminHtml::pluginVersions($page),
-        );
-    }
-
-    public function test_a_copy_under_the_newer_slug_is_removed_before_the_upload(): void
-    {
-        $this->newerSlugState = 'active';
-        $http = $this->source();
-
-        $this->step($http)->run($this->migration());
-
-        $this->assertSame('none', $this->newerSlugState);
-        $this->assertSame(1, $http->count('POST', self::UPLOAD));
-    }
-
-    public function test_a_copy_under_the_newer_slug_that_cannot_be_removed_stops_the_install(): void
-    {
-        $this->newerSlugState = 'inactive';
-        $this->newerSlugStays = true;
-        $migration = $this->migration();
-        $http = $this->source();
-
-        try {
-            $this->step($http)->run($migration);
-            $this->fail('Expected the newer copy to stop the install');
-        } catch (RuntimeException $e) {
-            $this->assertStringContainsString('The Engine removes it before the import', $e->getMessage());
-            $this->assertStringContainsString('Remove panelalpha-migrator in wp-admin', $e->getMessage());
-        }
-
-        $this->assertSame(0, $http->count('POST', self::UPLOAD));
-    }
-
-    public function test_a_copy_under_the_newer_slug_listed_after_the_upload_stops_the_install(): void
-    {
-        $this->uploadAlsoInstallsNewer = true;
-        $migration = $this->migration();
-
-        try {
-            $this->step($this->source())->run($migration);
-            $this->fail('Expected the newer copy listed next to the pinned plugin to stop the install');
-        } catch (RuntimeException $e) {
-            $this->assertStringContainsString('next to wordpress-migrator', $e->getMessage());
-            $this->assertStringContainsString('Remove panelalpha-migrator in wp-admin', $e->getMessage());
-        }
-
-        $this->assertSame(WordpressMigration::STEP_STATUS_PENDING, $migration->fresh()->stepStatus(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN));
-    }
-
-    public function test_a_release_before_the_token_was_required_goes_on_with_a_warning(): void
-    {
-        $this->openTransferRoutes = true;
-        $this->releaseVersion = '1.1.4';
-        $migration = $this->migration();
-
-        $this->step($this->source())->run($migration);
-
-        $status = $migration->fresh()->toStatusArray();
-        $this->assertSame(WordpressMigration::STEP_STATUS_COMPLETED, $migration->fresh()->stepStatus(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN));
-        $this->assertSame([SourcePluginTokenCheck::WARNING], array_column($status['warnings'], 'code'));
-        $this->assertStringContainsString('The Engine removes it as soon as the import ends, fails or is cancelled', $status['warnings'][0]['message']);
-    }
-
-    public function test_a_release_that_must_require_the_token_but_answers_without_it_fails_the_step(): void
-    {
-        $this->openTransferRoutes = true;
-        $migration = $this->migration();
-
-        try {
-            $this->step($this->source())->run($migration);
-            $this->fail('Expected the step to stop');
-        } catch (RuntimeException $e) {
-            $this->assertStringContainsString('answers its transfer routes without a token', $e->getMessage());
-        }
-
-        $this->assertSame(WordpressMigration::STEP_STATUS_PENDING, $migration->fresh()->stepStatus(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN));
-        $this->assertSame([], $migration->fresh()->toStatusArray()['warnings']);
     }
 
     private function step(RoutedSourceHttpClient $http): InstallSourcePluginStep
@@ -488,74 +421,44 @@ class WordpressMigrationInstallSourcePluginTest extends WordpressMigrationTestCa
 
     private function source(): RoutedSourceHttpClient
     {
-        $plugin = 'plugin=wordpress-migrator/wordpress-migrator.php';
+        $plugin = 'plugin=panelalpha-migrator/panelalpha-migrator.php';
 
         return (new RoutedSourceHttpClient)
             ->on('POST', self::HOME.'/wp-login.php', new SourceHttpResponse('ok', 200))
             ->on('GET', self::HOME.'/wp-admin', RoutedSourceHttpClient::admin())
             ->on('POST', self::HOME.'/wp-admin/plugins.php', fn (): SourceHttpResponse => $this->pluginList())
+            ->on('GET', self::INFORMATION, fn (): SourceHttpResponse => $this->informationPage())
+            ->on('GET', self::INSTALL, fn (): SourceHttpResponse => $this->directoryInstall())
             ->on('GET', self::HOME.'/wp-admin/plugin-install.php?tab=upload', new SourceHttpResponse('<input name="_wpnonce" value="up1">', 200))
-            ->on('POST', self::UPLOAD, fn (): SourceHttpResponse => $this->uploadBroken ? throw new RuntimeException('Connection reset by peer') : $this->upload())
+            ->on('POST', self::UPLOAD, fn (): SourceHttpResponse => $this->upload())
             ->on('POST', self::HOME.'/wp-admin/plugins.php?action=activate&'.$plugin.'&_wpnonce=a1', fn (): SourceHttpResponse => $this->moveTo($this->activationRefused ? $this->pluginState : 'active'))
             ->on('POST', self::HOME.'/wp-admin/plugins.php?action=deactivate&'.$plugin.'&_wpnonce=d1', fn (): SourceHttpResponse => $this->moveTo('inactive'))
             ->on('POST', self::DELETE, fn (array $headers, ?string $body): SourceHttpResponse => $this->deleteAnswer((string) $body))
-            ->on('GET', self::INFO, fn (array $headers): SourceHttpResponse => ($headers['X-Migrator-Token'] ?? null) === $this->installedToken
-                ? RoutedSourceHttpClient::restError(404, 'not_found')
-                : RoutedSourceHttpClient::restError(401, 'rest_forbidden'))
-            ->on('POST', self::HOME.'/wp-json/wp-migrator/v1/remote-sync', fn (): SourceHttpResponse => $this->transferRoute())
-            ->on('POST', self::HOME.'/wp-json/wp-migrator/v1/remote-sync/process-batch', fn (): SourceHttpResponse => $this->transferRoute())
-            ->on('GET', self::HOME.'/wp-json/wp-migrator/v1/remote-sync/status/panelalpha_token_check', fn (): SourceHttpResponse => $this->transferRoute())
-            ->on('POST', self::HOME.'/wp-json/wp-migrator/v1/transfer-htaccess', fn (): SourceHttpResponse => $this->transferRoute());
+            ->on('GET', self::PAGE, fn (): SourceHttpResponse => $this->migratorPage())
+            ->on('POST', self::API.'token/generate-and-save', fn (array $headers): SourceHttpResponse => $this->makeToken($headers))
+            ->on('GET', self::API.'list-migrations', fn (array $headers): SourceHttpResponse => ! $this->tokenRefused
+                && $this->pluginToken !== null && ($headers['X-Migrator-Token'] ?? null) === $this->pluginToken
+                ? new SourceHttpResponse('{"success":true,"migrations":[]}', 200)
+                : RoutedSourceHttpClient::restError(401, 'rest_forbidden'));
     }
 
-    private function transferRoute(): SourceHttpResponse
+    private function informationPage(): SourceHttpResponse
     {
-        return $this->openTransferRoutes
-            ? RoutedSourceHttpClient::restError(400, 'missing_destination')
-            : RoutedSourceHttpClient::restError(401, 'rest_forbidden');
+        return new SourceHttpResponse($this->directoryOffered
+            ? '<html><a data-slug="panelalpha-migrator" id="plugin_install_from_iframe" class="button button-primary right" '
+                .'href="'.self::HOME.'/wp-admin/update.php?action=install-plugin&#038;plugin=panelalpha-migrator&#038;_wpnonce=ab12cd34ef" '
+                .'target="_parent">Install Now</a></html>'
+            : '<html><body id="error-page"><div class="wp-die-message">An unexpected error occurred.</div></body></html>', 200);
     }
 
-    private function deleteAnswer(string $body): SourceHttpResponse
+    private function directoryInstall(): SourceHttpResponse
     {
-        if (str_contains($body, 'slug=panelalpha-migrator')) {
-            if (! $this->newerSlugStays) {
-                $this->newerSlugState = 'none';
-            }
-
-            return new SourceHttpResponse('<html></html>', 200);
+        if (! $this->directoryInstalls) {
+            return new SourceHttpResponse('<div class="wrap"><p>Downloading installation package&#8230;</p>'
+                .'<p><strong>Error:</strong> Download failed. Could not resolve host: downloads.wordpress.org</p></div>', 200);
         }
 
-        return $this->moveTo('none');
-    }
-
-    private function pluginList(): SourceHttpResponse
-    {
-        $plugin = 'plugin=wordpress-migrator%2Fwordpress-migrator.php';
-        $link = match ($this->pluginState) {
-            'active' => '<a href="plugins.php?action=deactivate&amp;'.$plugin.'&amp;_wpnonce=d1">Deactivate</a>',
-            'inactive' => '<a href="plugins.php?action=activate&amp;'.$plugin.'&amp;_wpnonce=a1">Activate</a>',
-            default => '',
-        };
-
-        $newer = 'plugin=panelalpha-migrator%2Fpanelalpha-migrator.php';
-        $newerLink = match ($this->newerSlugState) {
-            'active' => '<a href="plugins.php?action=deactivate&amp;'.$newer.'&amp;_wpnonce=d2">Deactivate</a>',
-            'inactive' => '<a href="plugins.php?action=activate&amp;'.$newer.'&amp;_wpnonce=a2">Activate</a>',
-            default => '',
-        };
-        $version = $this->shownVersion ?? $this->releaseVersion;
-        $state = $this->pluginState === 'active' ? 'active' : 'inactive';
-        $row = $this->pluginState === 'none' || $version === ''
-            ? ''
-            : '<table>'
-                .'<tr class="'.$state.' update" data-slug="wordpress-migrator" data-plugin="wordpress-migrator/wordpress-migrator.php">'
-                .'<td><div class="'.$state.' second plugin-version-author-uri">'.$this->versionLabel.' '.$version
-                .' | By PanelAlpha | View details</div></td></tr>'
-                .'<tr class="plugin-update-tr '.$state.'" data-plugin="wordpress-migrator/wordpress-migrator.php">'
-                .'<td colspan="3"><div class="update-message">There is a new version available.</div></td></tr>'
-                .'</table>';
-
-        return new SourceHttpResponse('<html><script>var s={"_ajax_nonce":"n0nce42"};</script>'.$link.$newerLink.$row.'</html>', 200);
+        return $this->installed();
     }
 
     private function upload(): SourceHttpResponse
@@ -567,16 +470,78 @@ class WordpressMigrationInstallSourcePluginTest extends WordpressMigrationTestCa
             );
         }
 
-        if ($this->pluginState === 'none' || $this->overwriteHonoured) {
-            $this->pluginState = $this->pluginState === 'none' ? 'inactive' : $this->pluginState;
-            $this->installedToken = end($this->packagedTokens) ?: null;
-        }
+        return $this->installed();
+    }
 
-        if ($this->uploadAlsoInstallsNewer) {
-            $this->newerSlugState = 'inactive';
-        }
+    private function installed(): SourceHttpResponse
+    {
+        $this->pluginState = $this->pluginState === 'none' ? 'inactive' : $this->pluginState;
 
         return new SourceHttpResponse('<html>Plugin installed successfully.</html>', 200);
+    }
+
+    private function migratorPage(): SourceHttpResponse
+    {
+        if ($this->pageWithoutData || $this->pluginState !== 'active') {
+            return new SourceHttpResponse('<html>Sorry, you are not allowed to access this page.</html>', 200);
+        }
+
+        $data = json_encode(['restUrl' => self::HOME.'/wp-json/panelalpha-migrator/v1', 'nonce' => 'rest1', 'token' => $this->pluginToken ?? '', 'i18n' => ['error' => 'An error occurred']]);
+
+        return new SourceHttpResponse(
+            "<html><script id=\"panelalpha-migrator-admin-js-extra\">\nvar panelalphaMigrator = {$data};\n</script></html>",
+            200,
+        );
+    }
+
+    /**
+     * @param  array<string, string>  $headers
+     */
+    private function makeToken(array $headers): SourceHttpResponse
+    {
+        if (($headers['X-WP-Nonce'] ?? null) !== 'rest1') {
+            return RoutedSourceHttpClient::restError(403, 'rest_cookie_invalid_nonce');
+        }
+        $this->pluginToken = bin2hex(random_bytes(32));
+        $this->madeTokens[] = $this->pluginToken;
+
+        return new SourceHttpResponse((string) json_encode(['success' => true, 'token' => $this->pluginToken]), 200);
+    }
+
+    private function deleteAnswer(string $body): SourceHttpResponse
+    {
+        if (str_contains($body, 'slug=wordpress-migrator')) {
+            return $this->retireTo('none');
+        }
+
+        $this->pluginToken = null;
+
+        return $this->moveTo('none');
+    }
+
+    private function pluginList(): SourceHttpResponse
+    {
+        return new SourceHttpResponse('<html><script>var s={"_ajax_nonce":"n0nce42"};</script><table>'
+            .self::row('panelalpha-migrator', $this->pluginState, '1', $this->shownVersion)
+            .self::row('wordpress-migrator', $this->retiredState, '2', '1.1.4').'</table></html>', 200);
+    }
+
+    /** A plugins-page row: its activate or deactivate link and the version line wp-admin prints under it. */
+    private static function row(string $slug, string $state, string $nonce, ?string $version): string
+    {
+        $plugin = 'plugin='.$slug.'%2F'.$slug.'.php';
+        $link = match ($state) {
+            'active' => '<a href="plugins.php?action=deactivate&amp;'.$plugin.'&amp;_wpnonce=d'.$nonce.'">Deactivate</a>',
+            'inactive' => '<a href="plugins.php?action=activate&amp;'.$plugin.'&amp;_wpnonce=a'.$nonce.'">Activate</a>',
+            default => null,
+        };
+        if ($link === null) {
+            return '';
+        }
+        $byline = $version === null ? 'By PanelAlpha' : 'Version '.$version.' | By PanelAlpha';
+
+        return '<tr class="'.$state.'" data-slug="'.$slug.'" data-plugin="'.$slug.'/'.$slug.'.php"><td>'.$link.'</td>'
+            .'<td><div class="second plugin-version-author-uri">'.$byline.'</div></td></tr>';
     }
 
     /** What the run does when a step fails: the step marked failed, then the source plugin's cleanup. */
@@ -598,14 +563,30 @@ class WordpressMigrationInstallSourcePluginTest extends WordpressMigrationTestCa
 
     private function assertOperatorsCopyKept(RoutedSourceHttpClient $http): void
     {
-        $this->assertSame(0, $http->count('POST', self::DELETE));
+        $this->assertSame(0, $this->deletes($http, 'panelalpha-migrator'));
         $this->assertSame('active', $this->pluginState);
-        $this->assertSame(self::RELEASE_TOKEN, $this->installedToken);
+        $this->assertSame(self::OPERATORS_TOKEN, $this->pluginToken);
+    }
+
+    private function deletes(RoutedSourceHttpClient $http, string $slug): int
+    {
+        return count(array_filter(
+            $http->calls,
+            static fn (array $call): bool => $call['method'] === 'POST' && $call['url'] === self::DELETE
+                && str_contains((string) $call['body'], 'slug='.$slug.'&'),
+        ));
     }
 
     private function moveTo(string $state): SourceHttpResponse
     {
         $this->pluginState = $state;
+
+        return new SourceHttpResponse('<html></html>', 200);
+    }
+
+    private function retireTo(string $state): SourceHttpResponse
+    {
+        $this->retiredState = $state;
 
         return new SourceHttpResponse('<html></html>', 200);
     }
@@ -629,24 +610,25 @@ class WordpressMigrationInstallSourcePluginTest extends WordpressMigrationTestCa
         {
             public function __construct(private WordpressMigrationInstallSourcePluginTest $test) {}
 
-            public function packageWithToken(string $token, ?string $releaseUrl = null): string
+            public function installZipFor(int $migrationId, ?string $releaseUrl = null): string
             {
-                return $this->test->package($token);
+                return $this->test->releaseZip();
             }
         };
     }
 
-    public function package(string $token): string
+    public function releaseZip(): string
     {
-        $path = (string) tempnam(sys_get_temp_dir(), 'wp-migrator-package-');
-        $zip = new ZipArchive;
-        $zip->open($path, ZipArchive::OVERWRITE);
-        $zip->addFromString('wordpress-migrator/wordpress-migrator.php', "<?php\n/**\n * Version: {$this->releaseVersion}\n */\n");
-        $zip->addFromString('wordpress-migrator/config.php', "<?php\nreturn ['token' => '{$token}'];\n");
-        $zip->close();
-        $this->packagedTokens[] = $token;
-        $this->packages[] = $path;
+        $this->zipDownloads++;
+        $path = sys_get_temp_dir().'/wp-migrator-test-'.bin2hex(random_bytes(4)).'.zip';
+        file_put_contents($path, 'PK');
 
         return $path;
+    }
+
+    protected function tearDown(): void
+    {
+        array_map('unlink', glob(sys_get_temp_dir().'/wp-migrator-test-*.zip') ?: []);
+        parent::tearDown();
     }
 }

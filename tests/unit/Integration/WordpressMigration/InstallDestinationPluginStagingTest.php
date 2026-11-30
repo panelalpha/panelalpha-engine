@@ -47,10 +47,10 @@ class InstallDestinationPluginStagingTest extends TestCase
     {
         $staged = $this->step()->stageZip($this->source(), $this->home, $this->account, '7');
 
-        $this->assertSame($this->home.'/.panelalpha/wordpress-migrator/7.zip', $staged);
+        $this->assertSame($this->home.'/.panelalpha/panelalpha-migrator/7.zip', $staged);
         $this->assertSame('zip', file_get_contents($staged));
         $this->assertSame('0700', $this->mode($this->home.'/.panelalpha'));
-        $this->assertSame('0755', $this->mode($this->home.'/.panelalpha/wordpress-migrator'));
+        $this->assertSame('0755', $this->mode($this->home.'/.panelalpha/panelalpha-migrator'));
         $this->assertSame('0644', $this->mode($staged));
         $this->assertSame(
             [Privileged::scripts()->makeHomeEntry($this->home.'/.panelalpha', '0700', $this->account)],
@@ -64,7 +64,7 @@ class InstallDestinationPluginStagingTest extends TestCase
         mkdir($victim, 0750, true);
         chmod($victim, 0750);
         mkdir($this->home.'/.panelalpha', 0700);
-        symlink($victim, $this->home.'/.panelalpha/wordpress-migrator');
+        symlink($victim, $this->home.'/.panelalpha/panelalpha-migrator');
 
         try {
             $this->step()->stageZip($this->source(), $this->home, $this->account, '7');

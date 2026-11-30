@@ -30,13 +30,13 @@ check() {
 
 command="$TMP/docker"
 
-check "the migrate secrets reach artisan" \
-    "compose exec -e WORDPRESS_MIGRATE_PASSWORD=secret -e WORDPRESS_MIGRATE_SOURCE_TOKEN=token core php artisan wordpress:migrate https://example.com admin" \
-    "$(PATH="$TMP/bin:$PATH" WORDPRESS_MIGRATE_PASSWORD=secret WORDPRESS_MIGRATE_SOURCE_TOKEN=token bash "$SCRIPT_DIR/pae.sh" wordpress:migrate https://example.com admin)"
+check "the migrate password reaches artisan" \
+    "compose exec -e WORDPRESS_MIGRATE_PASSWORD=secret core php artisan wordpress:migrate https://example.com admin" \
+    "$(PATH="$TMP/bin:$PATH" WORDPRESS_MIGRATE_PASSWORD=secret bash "$SCRIPT_DIR/pae.sh" wordpress:migrate https://example.com admin)"
 
-check "an unset secret is empty, not inherited" \
-    "compose exec -e WORDPRESS_MIGRATE_PASSWORD= -e WORDPRESS_MIGRATE_SOURCE_TOKEN= core php artisan wordpress:user:list shop" \
-    "$(env -u WORDPRESS_MIGRATE_PASSWORD -u WORDPRESS_MIGRATE_SOURCE_TOKEN PATH="$TMP/bin:$PATH" bash "$SCRIPT_DIR/pae.sh" wordpress:user:list shop)"
+check "an unset password is empty, not inherited" \
+    "compose exec -e WORDPRESS_MIGRATE_PASSWORD= core php artisan wordpress:user:list shop" \
+    "$(env -u WORDPRESS_MIGRATE_PASSWORD PATH="$TMP/bin:$PATH" bash "$SCRIPT_DIR/pae.sh" wordpress:user:list shop)"
 
 rm -f "$command"
 

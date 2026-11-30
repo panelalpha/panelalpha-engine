@@ -2,7 +2,6 @@
 
 namespace Tests\Unit\WordpressMigration;
 
-use App\Models\WordpressMigration;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceAccess;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceCheckFailed;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceHttpResponse;
@@ -54,16 +53,35 @@ class WordpressMigrationProbeTest extends TestCase
         $this->assertSame(['ok' => false, 'error_type' => 'tls', 'message' => 'SSL certificate problem: self-signed certificate'], $answer);
     }
 
-    public function test_a_manual_plugin_source_answers_unauthorized_for_a_wrong_token(): void
+    public function test_a_source_with_only_the_retired_plugin_answers_plugin_outdated_once_logged_in(): void
     {
-        $http = (new RoutedSourceHttpClient())
-            ->on('GET', 'https://example.com/wp-json/', RoutedSourceHttpClient::restIndex('https://example.com', ['wp-migrator/v1']))
-            ->on('GET', 'https://example.com/wp-json/wp-migrator/v1/info?migration_id=panelalpha-token-check', RoutedSourceHttpClient::restError(401, 'rest_forbidden'));
-        $access = new SourceAccess(url: 'https://example.com', method: WordpressMigration::METHOD_MANUAL_PLUGIN, sourceToken: str_repeat('ab', 32));
+        $http = $this->wordpress(['wp/v2', 'wp-migrator/v1']);
 
-        $answer = (new SourceProbe(fn () => $http, []))->run($access);
+        $answer = (new SourceProbe(fn () => $http, []))->run($this->wpAdmin('secret'));
 
-        $this->assertSame(SourceCheckFailed::UNAUTHORIZED, $answer['error_type']);
+        $this->assertFalse($answer['ok']);
+        $this->assertSame(SourceCheckFailed::PLUGIN_OUTDATED, $answer['error_type']);
+        $this->assertStringContainsString('the engine installs PanelAlpha Migrator itself', $answer['message']);
+        $this->assertSame(0, $http->count('GET', 'https://example.com/wp-json/wp-migrator/v1/info'), 'the retired plugin is not asked anything');
+        foreach ($http->calls as $call) {
+            $this->assertNotSame('https://example.com/wp-admin/admin-ajax.php', $call['url'], 'nothing is changed on the source');
+        }
+    }
+
+    public function test_a_wrong_password_on_a_source_with_the_retired_plugin_still_answers_login_failed(): void
+    {
+        $http = $this->wordpress(['wp/v2', 'wp-migrator/v1'])->on('GET', 'https://example.com/wp-admin', new SourceHttpResponse('<html>login</html>', 200));
+
+        $answer = (new SourceProbe(fn () => $http, []))->run($this->wpAdmin('wrong'));
+
+        $this->assertSame(SourceCheckFailed::LOGIN_FAILED, $answer['error_type']);
+    }
+
+    public function test_a_source_with_panelalpha_migrator_next_to_the_retired_plugin_answers_ok(): void
+    {
+        $answer = (new SourceProbe(fn () => $this->wordpress(['wp/v2', 'wp-migrator/v1', 'panelalpha-migrator/v1']), []))->run($this->wpAdmin('secret'));
+
+        $this->assertTrue($answer['ok']);
     }
 
     public function test_extra_checks_add_fields_or_refuse_with_their_own_error_type(): void
@@ -88,11 +106,14 @@ class WordpressMigrationProbeTest extends TestCase
         $this->assertSame(['ok' => false, 'error_type' => 'domain_taken', 'message' => 'example.com already belongs to a project'], $refused);
     }
 
-    private function wordpress(): RoutedSourceHttpClient
+    /**
+     * @param  list<string>  $namespaces
+     */
+    private function wordpress(array $namespaces = ['wp/v2']): RoutedSourceHttpClient
     {
         return (new RoutedSourceHttpClient())
             ->on('GET', 'https://example.com/wp-login.php', RoutedSourceHttpClient::loginPage('https://example.com', 'https://example.com/wp-login.php'))
-            ->on('GET', 'https://example.com/wp-json/', RoutedSourceHttpClient::restIndex('https://example.com'))
+            ->on('GET', 'https://example.com/wp-json/', RoutedSourceHttpClient::restIndex('https://example.com', $namespaces))
             ->on('POST', 'https://example.com/wp-login.php', new SourceHttpResponse('ok', 200))
             ->on('GET', 'https://example.com/wp-admin', RoutedSourceHttpClient::admin())
             ->on('GET', 'https://example.com/', new SourceHttpResponse('<html><head><meta name="generator" content="WordPress 6.6.2" /></head></html>', 200));

@@ -26,31 +26,29 @@ class WordpressMigrationArtisanTest extends WordpressMigrationTestCase
         $this->assertSame(0, WordpressMigration::query()->count());
     }
 
-    public function test_manual_plugin_needs_a_token_instead_of_a_password(): void
+    public function test_migrate_starts_a_wp_admin_import_with_the_password_from_the_environment(): void
     {
-        putenv('WORDPRESS_MIGRATE_SOURCE_TOKEN');
-
-        $this->artisan('wordpress:migrate', [
-            'url' => 'https://' . TestNetwork::routable(34) . '/blog',
-            '--method' => 'manual_plugin',
-        ])->assertFailed();
-        $this->assertSame(0, WordpressMigration::query()->count());
-
         Queue::fake();
-        putenv('WORDPRESS_MIGRATE_SOURCE_TOKEN=' . str_repeat('c4', 32));
+        putenv('WORDPRESS_MIGRATE_PASSWORD=secret');
         try {
             $this->artisan('wordpress:migrate', [
                 'url' => 'https://' . TestNetwork::routable(34) . '/blog',
-                '--method' => 'manual_plugin',
+                'username' => 'admin',
             ])->assertSuccessful();
         } finally {
-            putenv('WORDPRESS_MIGRATE_SOURCE_TOKEN');
+            putenv('WORDPRESS_MIGRATE_PASSWORD');
         }
 
         $migration = WordpressMigration::query()->sole();
-        $this->assertSame(WordpressMigration::METHOD_MANUAL_PLUGIN, $migration->method);
-        $this->assertNull($migration->username);
-        $this->assertSame(str_repeat('c4', 32), $migration->secretsForWorker()['source_token']);
+        $this->assertSame(WordpressMigration::METHOD_WP_ADMIN, $migration->method);
+        $this->assertSame('admin', $migration->username);
+        $this->assertSame('secret', $migration->secretsForWorker()['password']);
+        $this->assertNull($migration->secretsForWorker()['source_token']);
         Queue::assertPushed(MigrateWordpress::class, 1);
+    }
+
+    public function test_migrate_has_no_method_option_any_more(): void
+    {
+        $this->assertFalse($this->app->make(\Illuminate\Contracts\Console\Kernel::class)->all()['wordpress:migrate']->getDefinition()->hasOption('method'));
     }
 }

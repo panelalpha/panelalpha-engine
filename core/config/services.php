@@ -33,23 +33,26 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | WordPress migrator plugin release
+    | PanelAlpha Migrator plugin release
     |--------------------------------------------------------------------------
     |
-    | The pinned release installed on every source and destination site,
-    | repacked so the install zip root is wordpress-migrator/. A download
-    | that does not match sha256 is refused. To move to a newer release,
-    | set both variables to that release's zip URL and its checksum.
+    | The release every import installs on its destination: from the WordPress
+    | plugin directory at `version`, or, when the directory cannot be reached,
+    | the release zip at release_url, refused unless its SHA-256 is sha256. A
+    | wp_admin source without the plugin gets it through its own plugin
+    | installer, or this zip when that fails. To move to another release, set
+    | all three to that release's version, zip URL and checksum.
     |
     */
     'wordpress_migrator' => [
+        'version' => env('WORDPRESS_MIGRATOR_VERSION', '1.2.2'),
         'release_url' => env(
             'WORDPRESS_MIGRATOR_RELEASE_URL',
-            'https://github.com/panelalpha/panelalpha-wordpress-migrator/releases/download/v1.1.4/wordpress-migrator.zip',
+            'https://github.com/panelalpha/panelalpha-migrator/releases/download/v1.2.2/panelalpha-migrator.zip',
         ),
         'sha256' => env(
             'WORDPRESS_MIGRATOR_SHA256',
-            'f636ceb62c5be51525763f4ae71e669ac0c116d7988eb0190c94b8183a8cb13f',
+            '8d010832277aaae317234ff25900fcfa53ef38a030716700c2628d3a93bf4a93',
         ),
     ],
 

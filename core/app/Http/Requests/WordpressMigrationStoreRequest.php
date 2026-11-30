@@ -19,7 +19,7 @@ use RuntimeException;
  * Start-migration body, also the body of the connection test. The source URL
  * and `source_ip` are rejected here, before any secret is stored.
  *
- * @method array{url: string, method?: string, login_url?: ?string, username?: ?string, password?: ?string, source_token?: ?string, source_ip?: ?string, domain?: ?string, project?: ?string, project_name?: ?string} validated($key = null, $default = null)
+ * @method array{url: string, method?: string, login_url?: ?string, username: string, password: string, source_ip?: ?string, domain?: ?string, project?: ?string, project_name?: ?string} validated($key = null, $default = null)
  */
 class WordpressMigrationStoreRequest extends FormRequest
 {
@@ -43,6 +43,17 @@ class WordpressMigrationStoreRequest extends FormRequest
     }
 
     /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'method.in' => 'The only method is wp_admin: the engine logs into the source wp-admin with username and '
+                .'password and installs PanelAlpha Migrator there itself.',
+        ];
+    }
+
+    /**
      * Also used by wordpress:migrate, which validates its options the same way.
      *
      * @param  array<string, mixed>  $input
@@ -50,16 +61,14 @@ class WordpressMigrationStoreRequest extends FormRequest
      */
     public static function rulesFor(array $input): array
     {
-        $manual = ($input['method'] ?? null) === WordpressMigration::METHOD_MANUAL_PLUGIN;
         $pinned = is_string($input['source_ip'] ?? null) && $input['source_ip'] !== '';
 
         return [
             'url' => ['required', 'string', self::sourceUrlRule($pinned)],
             'method' => ['sometimes', 'string', Rule::in(WordpressMigration::METHODS)],
             'login_url' => ['nullable', 'string', 'url', self::sourceUrlRule($pinned)],
-            'username' => [Rule::requiredIf(! $manual), 'nullable', 'string'],
-            'password' => [Rule::requiredIf(! $manual), 'nullable', 'string'],
-            'source_token' => [Rule::requiredIf($manual), 'nullable', 'string', 'regex:/^[0-9a-f]{64}$/'],
+            'username' => ['required', 'string'],
+            'password' => ['required', 'string'],
             'source_ip' => ['nullable', 'string', 'ip', self::sourceIpRule()],
             ...self::targetRules(),
         ];

@@ -28,9 +28,6 @@ class WordpressMigrateStatusCommand extends Command
         foreach ($status['steps'] as $step) {
             $this->line($step['name'].': '.$step['status']);
         }
-        foreach ($status['notices'] as $notice) {
-            $this->warn($notice);
-        }
 
         return self::SUCCESS;
     }

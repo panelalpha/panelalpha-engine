@@ -11,7 +11,7 @@ use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
 /**
- * Pins each refusal of the destination plugin install, in the order it checks them.
+ * Pins each refusal of the destination plugin install, in the order it checks them, before any WP-CLI runs.
  * The install itself runs WP-CLI in the account and is not reached here.
  */
 class InstallDestinationPluginRunCharacterisationTest extends TestCase
@@ -48,30 +48,6 @@ class InstallDestinationPluginRunCharacterisationTest extends TestCase
         $this->makeMainDomain($this->makeUser('alice'), 'alice.test');
 
         $this->assertRefused('alice.test', "No UID/GID for project 'alice'.");
-    }
-
-    public function test_a_missing_install_zip_is_refused_before_anything_is_staged(): void
-    {
-        $this->makeMainDomain($this->makeUser('alice', ['UID' => 1001, 'GID' => 1001]), 'alice.test');
-        $zip = new class extends WordpressMigratorZip {
-            /** @var list<int> */
-            public array $asked = [];
-
-            public function installZipFor(int $migrationId, ?string $releaseUrl = null): string
-            {
-                $this->asked[] = $migrationId;
-
-                return '/nonexistent/wordpress-migrator-install.zip';
-            }
-        };
-
-        try {
-            (new InstallDestinationPluginStep($zip))->run($this->migration('alice.test'));
-            $this->fail('a missing zip was installed');
-        } catch (RuntimeException $e) {
-            $this->assertSame('Migrator install zip is missing after download/repack.', $e->getMessage());
-        }
-        $this->assertSame([7], $zip->asked);
     }
 
     private function assertRefused(?string $label, string $message): void

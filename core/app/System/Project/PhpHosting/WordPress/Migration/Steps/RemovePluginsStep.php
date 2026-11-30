@@ -14,8 +14,9 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Uninstall wordpress-migrator on the source (wp_admin only) and the destination, both tried so one failing never
- * leaves the other exposed. A source plugin the import did not install stays ({@see WordpressMigration::keepsSourcePlugin}).
+ * Uninstall PanelAlpha Migrator on the source and the destination, both tried so one failing never
+ * leaves the other exposed; WordPress's own Delete runs the plugin's uninstall, which drops its token. A source plugin
+ * the import did not install stays ({@see WordpressMigration::keepsSourcePlugin}).
  */
 final class RemovePluginsStep implements MigrationStep
 {

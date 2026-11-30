@@ -20,6 +20,17 @@ final class ApiFeatures
     /** PUT /projects/{username}/wp/auto-update takes `plugin_items` and `theme_items` for single plugins and themes. */
     public const WP_AUTO_UPDATE_ITEMS = 'wp_auto_update_items';
 
+    /**
+     * WordPress migrations run on PanelAlpha Migrator 1.2.1 or later, which the engine installs itself on the source
+     * (through its wp-admin) and on the new site; manual_plugin and the plugin package endpoint no longer exist.
+     */
+    public const WORDPRESS_MIGRATION_DIRECTORY_PLUGIN = 'wordpress_migration_directory_plugin';
+
     /** @var list<string> */
-    public const ALL = [self::PROJECT_SOURCE, self::PROJECT_SOURCE_ATTACH_COPY, self::WP_AUTO_UPDATE_ITEMS];
+    public const ALL = [
+        self::PROJECT_SOURCE,
+        self::PROJECT_SOURCE_ATTACH_COPY,
+        self::WP_AUTO_UPDATE_ITEMS,
+        self::WORDPRESS_MIGRATION_DIRECTORY_PLUGIN,
+    ];
 }

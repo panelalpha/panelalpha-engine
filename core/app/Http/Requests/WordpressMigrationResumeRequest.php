@@ -7,7 +7,7 @@ use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 /**
- * Resume body: the source's secret again, required once
+ * Resume body: the wp-admin password again, required once
  * {@see WordpressMigration::expireIdleSecrets} has cleared it.
  */
 class WordpressMigrationResumeRequest extends FormRequest
@@ -26,7 +26,6 @@ class WordpressMigrationResumeRequest extends FormRequest
 
         return [
             'password' => [Rule::requiredIf($missing === 'password'), 'nullable', 'string'],
-            'source_token' => [Rule::requiredIf($missing === 'source_token'), 'nullable', 'string', 'regex:/^[0-9a-f]{64}$/'],
         ];
     }
 
@@ -39,15 +38,13 @@ class WordpressMigrationResumeRequest extends FormRequest
 
         return [
             'password.required' => "The wp-admin password {$cleared}: send it again as password.",
-            'source_token.required' => "The plugin token {$cleared}: send it again as source_token.",
         ];
     }
 
-    /** The secret the body gives for the migration's method, if any. */
-    public function sourceSecret(): ?string
+    /** The wp-admin password the body gives, if any. */
+    public function wpAdminPassword(): ?string
     {
-        $field = $this->migration()?->usesManualPlugin() ? 'source_token' : 'password';
-        $secret = $this->validated($field);
+        $secret = $this->validated('password');
 
         return is_string($secret) && $secret !== '' ? $secret : null;
     }

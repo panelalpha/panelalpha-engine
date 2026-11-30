@@ -85,7 +85,6 @@ use App\Http\Controllers\WordpressMigrationController;
 use App\Http\Middleware\LimitConcurrentRequests;
 use App\Http\Middleware\PmaSso;
 use App\Rules\WpCliArgument;
-use App\System\Project\PhpHosting\WordPress\Migration\MigratorPluginPackage;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceProbe;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -177,13 +176,6 @@ Route::post('/wordpress/migrations', [WordpressMigrationController::class, 'stor
 // passes; two at once leaves the rest of the pool to the REST API and MCP.
 Route::post('/wordpress/migrations/test', [WordpressMigrationController::class, 'test'])
     ->middleware(LimitConcurrentRequests::using('wordpress-migration-test', 2, 2 * SourceProbe::DEADLINE_SECONDS));
-Route::post('/wordpress/migrations/plugin-package', [WordpressMigrationController::class, 'pluginPackage']);
-// Unauthenticated: the signature is the capability, and the link outlives the
-// panel request that minted it (the Client Area's download button follows it).
-Route::get('/wordpress/migrations/plugin-package/download', [WordpressMigrationController::class, 'downloadPluginPackage'])
-    ->name(MigratorPluginPackage::ROUTE)
-    ->withoutMiddleware('auth:api')
-    ->middleware(['signed', 'throttle:plugin-package-download']);
 Route::get('/wordpress/migrations/{id}', [WordpressMigrationController::class, 'show'])->whereNumber('id');
 Route::post('/wordpress/migrations/{id}/resume', [WordpressMigrationController::class, 'resume'])->whereNumber('id');
 Route::post('/wordpress/migrations/{id}/cancel', [WordpressMigrationController::class, 'cancel'])->whereNumber('id');

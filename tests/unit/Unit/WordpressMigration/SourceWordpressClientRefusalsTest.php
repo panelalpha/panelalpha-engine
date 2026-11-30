@@ -12,13 +12,12 @@ use Tests\Support\FakeSourceHttpClient;
 
 /**
  * Where the source client stops: a blocked login, a REST index or plugin that does not answer, a wp-admin that
- * refuses the upload, a plugin that stays or is missing, and a transfer the plugin refuses.
+ * offers no install or refuses the upload, a retired plugin that stays, a plugin that is missing, a Migrator page
+ * without a token, and a transfer the plugin refuses.
  */
 class SourceWordpressClientRefusalsTest extends TestCase
 {
     private const HOME = 'https://shop.example.com';
-
-    private const PLUGIN_LINK = '<a href="plugins.php?action=activate&amp;plugin=panelalpha-migrator%2Fpanelalpha-migrator.php&amp;_wpnonce=a2">Activate</a>';
 
     private FakeSourceHttpClient $http;
 
@@ -108,49 +107,88 @@ class SourceWordpressClientRefusalsTest extends TestCase
         }
     }
 
+    public function test_an_information_page_without_an_install_link_stops_the_directory_install(): void
+    {
+        $this->answer('<html><body id="error-page"><div class="wp-die-message">An unexpected error occurred.</div></body></html>');
+
+        try {
+            $this->loggedInClient()->installFromDirectory();
+            $this->fail('a page without Install Now must stop the install');
+        } catch (RuntimeException $e) {
+            $this->assertSame('wp-admin on the source site did not offer to install PanelAlpha Migrator from the WordPress plugin directory', $e->getMessage());
+        }
+
+        $this->assertSame([['GET', self::HOME.'/wp-admin/plugin-install.php?tab=plugin-information&plugin=panelalpha-migrator']], $this->requests());
+    }
+
     public function test_an_upload_page_without_a_nonce_stops_the_install(): void
     {
-        $this->answer('<html></html>');
-        $this->answer('<html></html>');
         $this->answer('<html><form></form></html>');
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Could not retrieve nonce for plugin upload. Make sure you are logged in.');
 
-        $this->loggedInClient()->installPluginFromZip('/nonexistent/wordpress-migrator.zip');
+        $this->loggedInClient()->installPluginFromZip('/nonexistent/panelalpha-migrator.zip');
     }
 
     public function test_a_missing_zip_stops_the_install_before_the_upload(): void
     {
-        $this->answer('<html></html>');
-        $this->answer('<html></html>');
         $this->answer('<html><input name="_wpnonce" value="u9"></html>');
 
         try {
-            $this->loggedInClient()->installPluginFromZip('/nonexistent/wordpress-migrator.zip');
+            $this->loggedInClient()->installPluginFromZip('/nonexistent/panelalpha-migrator.zip');
             $this->fail('a missing zip must stop the install');
         } catch (RuntimeException $e) {
-            $this->assertSame('Migrator install zip is missing: /nonexistent/wordpress-migrator.zip', $e->getMessage());
+            $this->assertSame('Migrator install zip is missing: /nonexistent/panelalpha-migrator.zip', $e->getMessage());
         }
 
-        $this->assertCount(3, $this->http->calls);
+        $this->assertCount(1, $this->http->calls);
     }
 
-    public function test_a_newer_plugin_wp_admin_still_lists_stops_the_install(): void
+    public function test_the_installed_version_is_the_one_wp_admin_shows_for_panelalpha_migrator(): void
     {
-        $list = '<html>'.self::PLUGIN_LINK.'<script>var s={"_ajax_nonce":"aj4x"};</script></html>';
-        $this->answer($list);
-        $this->answer('1');
-        $this->answer($list);
+        $this->answer('<table><tr data-plugin="panelalpha-migrator/panelalpha-migrator.php"><td><div class="plugin-version-author-uri">Version 1.2.2 | By PanelAlpha</div></td></tr>'
+            .'<tr data-plugin="wordpress-migrator/wordpress-migrator.php"><td><div class="plugin-version-author-uri">Version 1.1.4 | By PanelAlpha</div></td></tr></table>');
+        $this->answer('<table><tr data-plugin="wordpress-migrator/wordpress-migrator.php"><td><div class="plugin-version-author-uri">Version 1.1.4</div></td></tr></table>');
+
+        $client = $this->loggedInClient();
+
+        $this->assertSame('1.2.2', $client->installedPluginVersion());
+        $this->assertNull($client->installedPluginVersion(), 'the retired plugin\'s version is not PanelAlpha Migrator\'s');
+    }
+
+    public function test_a_token_the_migrator_page_shows_is_used_without_a_rest_call(): void
+    {
+        $token = str_repeat('c4', 32);
+        $this->answer("<script>\nvar panelalphaMigrator = {\"nonce\":\"n1\",\"token\":\"{$token}\",\"i18n\":{\"error\":\"x\"}};\n</script>");
+
+        $this->assertSame($token, $this->loggedInClient()->migratorToken());
+        $this->assertSame([['GET', self::HOME.'/wp-admin/admin.php?page=panelalpha-migrator']], $this->requests());
+    }
+
+    public function test_a_migrator_page_without_its_script_data_stops_before_any_rest_call(): void
+    {
+        $this->answer('<html>Sorry, you are not allowed to access this page.</html>');
 
         try {
-            $this->loggedInClient()->installPluginFromZip('/nonexistent/wordpress-migrator.zip');
-            $this->fail('a panelalpha-migrator that stays must stop the install');
+            $this->loggedInClient()->migratorToken();
+            $this->fail('a page without the script data must stop');
         } catch (RuntimeException $e) {
-            $this->assertStringStartsWith('The source site has a panelalpha-migrator plugin. The Engine removes it', $e->getMessage());
+            $this->assertStringContainsString('shows neither a token nor the REST nonce', $e->getMessage());
         }
 
-        $this->assertSame('action=delete-plugin&plugin=panelalpha-migrator%2Fpanelalpha-migrator.php&slug=panelalpha-migrator&_ajax_nonce=aj4x', $this->http->calls[1]['body']);
+        $this->assertCount(1, $this->http->calls);
+    }
+
+    public function test_a_token_the_plugin_does_not_make_stops_the_install(): void
+    {
+        $this->answer("<script>\nvar panelalphaMigrator = {\"nonce\":\"n1\",\"token\":\"\"};\n</script>");
+        $this->answer('{"success":true,"token":"short"}');
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('PanelAlpha Migrator on the source site did not make a token');
+
+        $this->loggedInClient()->migratorToken();
     }
 
     public function test_activating_a_plugin_the_source_does_not_have_fails(): void
@@ -158,7 +196,7 @@ class SourceWordpressClientRefusalsTest extends TestCase
         $this->answer('<html></html>');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Plugin "wordpress-migrator" is not installed on the source site');
+        $this->expectExceptionMessage('Plugin "panelalpha-migrator" is not installed on the source site');
 
         $this->loggedInClient()->activatePlugin();
     }

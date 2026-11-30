@@ -3,20 +3,14 @@
 namespace App\Console\Commands\Wordpress;
 
 /**
- * The wp-admin password or plugin token of a WordPress import, from the
- * environment (WORDPRESS_MIGRATE_PASSWORD, WORDPRESS_MIGRATE_SOURCE_TOKEN)
+ * The wp-admin password of a WordPress import, from WORDPRESS_MIGRATE_PASSWORD
  * or a silent prompt, never from an argument.
  */
 trait ReadsMigrationSecret
 {
-    /**
-     * @param  string  $field  `password` or `source_token`, as the API names it
-     */
-    private function migrationSecret(string $field): ?string
+    private function migrationPassword(): ?string
     {
-        return $field === 'source_token'
-            ? $this->resolveSecret('WORDPRESS_MIGRATE_SOURCE_TOKEN', 'Migrator plugin token', 'Source token')
-            : $this->resolveSecret('WORDPRESS_MIGRATE_PASSWORD', 'WordPress admin password', 'Password');
+        return $this->resolveSecret('WORDPRESS_MIGRATE_PASSWORD', 'WordPress admin password', 'Password');
     }
 
     /**

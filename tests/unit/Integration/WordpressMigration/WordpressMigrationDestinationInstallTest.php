@@ -32,9 +32,9 @@ class WordpressMigrationDestinationInstallTest extends WordpressMigrationTestCas
 
     private const LABEL = 'dest.example.test';
 
-    private const STATUS_URL = 'https://wp.com/blog/wp-json/wp-migrator/v1/remote-sync/status/mig-fin';
+    private const STATUS_URL = 'https://wp.com/blog/wp-json/panelalpha-migrator/v1/remote-sync/status/mig-fin';
 
-    private const HTACCESS_URL = 'https://wp.com/blog/wp-json/wp-migrator/v1/transfer-htaccess';
+    private const HTACCESS_URL = 'https://wp.com/blog/wp-json/panelalpha-migrator/v1/transfer-htaccess';
 
     /** @var list<list<string>> */
     private array $wpCli = [];
@@ -58,7 +58,7 @@ class WordpressMigrationDestinationInstallTest extends WordpressMigrationTestCas
     {
         $this->domainOfAlice('/dest.example.test/public_html');
 
-        (new RemovePluginsStep(new SourceConnection(fn () => new RoutedSourceHttpClient)))->run($this->manualPluginImport('https://wp.com/blog'));
+        (new RemovePluginsStep(new SourceConnection(fn () => new RoutedSourceHttpClient)))->run($this->keptSourcePluginImport('https://wp.com/blog'));
 
         $path = '--path=/home/alice/dest.example.test/public_html/blog';
         $this->assertSame([
@@ -71,7 +71,7 @@ class WordpressMigrationDestinationInstallTest extends WordpressMigrationTestCas
     {
         $this->domainOfAlice('/custom/root');
 
-        $migration = $this->manualPluginImport('https://wp.com/wp-admin/');
+        $migration = $this->keptSourcePluginImport('https://wp.com/wp-admin/');
         (new RemovePluginsStep(new SourceConnection(fn () => new RoutedSourceHttpClient)))->run($migration);
 
         $this->assertSame(['plugin', 'uninstall', SourceWordpressClient::PLUGIN_SLUG, '--deactivate', '--path=/home/alice/custom/root'], $this->wpCli[1]);
@@ -176,7 +176,7 @@ class WordpressMigrationDestinationInstallTest extends WordpressMigrationTestCas
     private function assertRemovalFails(string $message): void
     {
         try {
-            (new RemovePluginsStep(new SourceConnection(fn () => new RoutedSourceHttpClient)))->run($this->manualPluginImport('https://wp.com/blog'));
+            (new RemovePluginsStep(new SourceConnection(fn () => new RoutedSourceHttpClient)))->run($this->keptSourcePluginImport('https://wp.com/blog'));
             $this->fail('The removal must fail');
         } catch (RuntimeException $e) {
             $this->assertSame(RuntimeException::class, $e::class);
@@ -196,14 +196,13 @@ class WordpressMigrationDestinationInstallTest extends WordpressMigrationTestCas
         }
     }
 
-    private function manualPluginImport(string $sourceUrl): WordpressMigration
+    /** An import whose source plugin was there before, so only the destination is touched. */
+    private function keptSourcePluginImport(string $sourceUrl): WordpressMigration
     {
-        return WordpressMigration::start(
-            sourceUrl: $sourceUrl,
-            target: MigrationTarget::newProject(self::LABEL, null),
-            method: WordpressMigration::METHOD_MANUAL_PLUGIN,
-            sourceToken: self::SOURCE_TOKEN,
-        )->fresh();
+        $migration = WordpressMigration::start($sourceUrl, 'admin', 'secret', MigrationTarget::newProject(self::LABEL, null));
+        $migration->recordSourcePluginPreinstalled(true);
+
+        return $migration->fresh();
     }
 
     private function wpAdminImport(?bool $preinstalled): WordpressMigration
@@ -217,10 +216,10 @@ class WordpressMigrationDestinationInstallTest extends WordpressMigrationTestCas
         return $migration->fresh();
     }
 
-    /** The source's wp-admin, whose wordpress-migrator is active until it is deactivated and deleted. */
+    /** The source's wp-admin, whose panelalpha-migrator is active until it is deactivated and deleted. */
     private function adminSource(): RoutedSourceHttpClient
     {
-        $plugin = 'plugin=wordpress-migrator/wordpress-migrator.php';
+        $plugin = 'plugin=panelalpha-migrator/panelalpha-migrator.php';
 
         return (new RoutedSourceHttpClient)
             ->on('POST', 'https://wp.com/blog/wp-login.php', new SourceHttpResponse('ok', 200))
@@ -232,7 +231,7 @@ class WordpressMigrationDestinationInstallTest extends WordpressMigrationTestCas
 
     private function sourcePluginList(): SourceHttpResponse
     {
-        $plugin = 'plugin=wordpress-migrator%2Fwordpress-migrator.php';
+        $plugin = 'plugin=panelalpha-migrator%2Fpanelalpha-migrator.php';
         $link = match ($this->sourcePlugin) {
             'active' => '<a href="plugins.php?action=deactivate&amp;'.$plugin.'&amp;_wpnonce=d1">Deactivate</a>',
             'inactive' => '<a href="plugins.php?action=activate&amp;'.$plugin.'&amp;_wpnonce=a1">Activate</a>',
@@ -257,8 +256,8 @@ class WordpressMigrationDestinationInstallTest extends WordpressMigrationTestCas
             username: 'admin',
             password: 'secret',
             target: MigrationTarget::newProject(self::LABEL, null),
-            sourceToken: self::SOURCE_TOKEN,
         );
+        $migration->storeSourceToken(self::SOURCE_TOKEN);
         $migration->storePluginMigrationId('mig-fin');
         $migration->storeResolvedSource('https://wp.com/blog', null, SourceSite::REST_WP_JSON);
 

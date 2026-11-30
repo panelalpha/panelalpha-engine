@@ -4,24 +4,22 @@ namespace Tests\Integration\WordpressMigration;
 
 use App\Http\Requests\WordpressMigrationStoreRequest;
 use App\Jobs\MigrateWordpress;
+use App\Lib\Host\ApiFeatures;
 use App\Models\WordpressMigration;
 use App\System\Project\PhpHosting\WordPress\Migration\EngineAddresses;
-use App\System\Project\PhpHosting\WordPress\Migration\MigratorPluginPackage;
+use App\System\Project\PhpHosting\WordPress\Migration\MigrationTarget;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceFetchGuard;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceHttpResponse;
 use App\System\Project\PhpHosting\WordPress\Migration\SourceProbe;
-use App\System\Project\PhpHosting\WordPress\Migration\WordpressMigratorZip;
-use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Tests\Support\TestNetwork;
-use ZipArchive;
 use Tests\Support\RoutedSourceHttpClient;
 
 /**
- * The method, test and plugin-package API: manual_plugin starts with a token
- * and no credentials, the test creates nothing, source_ip is refused unless
- * public, and the plugin package downloads from a signed link.
+ * The method and test API: wp_admin is the only method and always takes the wp-admin login, manual_plugin and
+ * source_token are gone, the test creates nothing, source_ip is refused unless public, and no plugin package is handed out.
  */
 class WordpressMigrationMethodsHttpTest extends WordpressMigrationTestCase
 {
@@ -54,39 +52,70 @@ class WordpressMigrationMethodsHttpTest extends WordpressMigrationTestCase
         parent::tearDown();
     }
 
-    public function test_manual_plugin_starts_with_a_token_and_no_credentials(): void
+    public function test_manual_plugin_is_refused_with_the_only_method_named(): void
+    {
+        Queue::fake();
+
+        foreach (['/api/wordpress/migrations', '/api/wordpress/migrations/test'] as $path) {
+            $response = $this->postJson($path, [
+                'url' => 'https://example.com',
+                'method' => 'manual_plugin',
+                'source_token' => self::TOKEN,
+            ]);
+
+            $response->assertStatus(422)->assertJsonValidationErrors(['method', 'username', 'password']);
+            $this->assertStringContainsString('The only method is wp_admin', (string) $response->json('errors.method.0'));
+            $this->assertArrayNotHasKey('source_token', (array) $response->json('errors'));
+        }
+
+        $this->assertSame(0, WordpressMigration::query()->count());
+        Queue::assertNothingPushed();
+    }
+
+    public function test_a_start_without_the_wp_admin_login_is_refused(): void
+    {
+        $this->postJson('/api/wordpress/migrations', ['url' => 'https://example.com', 'username' => 'admin'])
+            ->assertStatus(422)->assertJsonValidationErrors('password');
+        $this->postJson('/api/wordpress/migrations', ['url' => 'https://example.com', 'password' => 'secret'])
+            ->assertStatus(422)->assertJsonValidationErrors('username');
+        $this->postJson('/api/wordpress/migrations', ['url' => 'https://example.com', 'username' => 'admin', 'password' => 'secret', 'method' => 'ftp'])
+            ->assertStatus(422)->assertJsonValidationErrors('method');
+
+        $this->assertSame(0, WordpressMigration::query()->count());
+    }
+
+    public function test_a_wp_admin_start_ignores_a_source_token_and_stores_none(): void
     {
         Queue::fake();
 
         $response = $this->postJson('/api/wordpress/migrations', [
             'url' => 'https://example.com',
-            'method' => 'manual_plugin',
+            'method' => 'wp_admin',
+            'username' => 'admin',
+            'password' => 'secret',
             'source_token' => self::TOKEN,
         ]);
 
-        $response->assertStatus(202);
-        $response->assertJsonPath('method', 'manual_plugin');
-        $response->assertJsonPath('username', null);
+        $response->assertStatus(202)->assertJsonPath('method', 'wp_admin')->assertJsonMissingPath('notices');
         $names = array_column($response->json('steps'), 'name');
-        $this->assertContains(WordpressMigration::STEP_VERIFY_SOURCE_PLUGIN, $names);
-        $this->assertNotContains(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN, $names);
-        $this->assertStringNotContainsString(self::TOKEN, (string) $response->getContent());
-        $this->assertSame(self::TOKEN, WordpressMigration::query()->sole()->secretsForWorker()['source_token']);
+        $this->assertContains(WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN, $names);
+        $this->assertNull(WordpressMigration::query()->sole()->secretsForWorker()['source_token']);
         Queue::assertPushed(MigrateWordpress::class, 1);
     }
 
-    public function test_manual_plugin_without_a_token_and_wp_admin_without_a_password_are_refused(): void
+    public function test_resuming_an_import_stored_with_manual_plugin_answers_409_without_asking_for_a_password(): void
     {
-        $this->postJson('/api/wordpress/migrations', ['url' => 'https://example.com', 'method' => 'manual_plugin'])
-            ->assertStatus(422)->assertJsonValidationErrors('source_token');
-        $this->postJson('/api/wordpress/migrations', ['url' => 'https://example.com', 'method' => 'manual_plugin', 'source_token' => 'short'])
-            ->assertStatus(422)->assertJsonValidationErrors('source_token');
-        $this->postJson('/api/wordpress/migrations', ['url' => 'https://example.com', 'username' => 'admin'])
-            ->assertStatus(422)->assertJsonValidationErrors('password');
-        $this->postJson('/api/wordpress/migrations', ['url' => 'https://example.com', 'method' => 'ftp'])
-            ->assertStatus(422)->assertJsonValidationErrors('method');
+        Queue::fake();
+        $migration = WordpressMigration::start('https://example.com', 'admin', 'secret', MigrationTarget::newProject('example.com', null));
+        DB::table('wordpress_migrations')->where('id', $migration->id)
+            ->update(['method' => 'manual_plugin', 'username' => null, 'password' => null, 'status' => WordpressMigration::STATUS_FAILED]);
 
-        $this->assertSame(0, WordpressMigration::query()->count());
+        $this->postJson("/api/wordpress/migrations/{$migration->id}/resume", [])
+            ->assertStatus(409)
+            ->assertJsonPath('message', 'This import was started with method manual_plugin, which this engine no longer runs: cancel it and start a new import');
+
+        $this->assertSame(WordpressMigration::STATUS_FAILED, $migration->fresh()->status);
+        Queue::assertNothingPushed();
     }
 
     public function test_wp_admin_start_keeps_login_url_and_source_ip(): void
@@ -175,95 +204,10 @@ class WordpressMigrationMethodsHttpTest extends WordpressMigrationTestCase
         Queue::assertNothingPushed();
     }
 
-    public function test_the_plugin_package_is_downloaded_from_its_signed_link_with_the_token_inside(): void
+    public function test_the_engine_says_so_and_hands_out_no_plugin_package(): void
     {
-        $this->app->instance(WordpressMigratorZip::class, $this->fixtureZip());
-
-        $package = $this->postJson('/api/wordpress/migrations/plugin-package')->assertOk();
-        $token = $package->json('token');
-        $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $token);
-        $url = $package->json('download_url');
-        $this->assertStringNotContainsString($token, $url);
-
-        $download = $this->get($url);
-        $download->assertOk();
-        $config = $this->configInZip($download->baseResponse->getFile()->getPathname());
-        $this->assertStringContainsString("'token' => '".$token."'", $config);
-    }
-
-    public function test_the_download_link_names_the_engine_address_not_the_request_host(): void
-    {
-        config(['app.url' => 'https://engine.example.test:2011']);
-
-        $url = $this->postJson('/api/wordpress/migrations/plugin-package')->json('download_url');
-        $other = $this->postJson('https://'.TestNetwork::LOOPBACK.':2011/api/wordpress/migrations/plugin-package')
-            ->json('download_url');
-
-        $this->assertStringStartsWith(
-            'https://engine.example.test:2011/api/wordpress/migrations/plugin-package/download?',
-            $url,
-        );
-        $this->assertSame(parse_url($url, PHP_URL_HOST), parse_url($other, PHP_URL_HOST));
-    }
-
-    public function test_the_download_link_is_signed_instead_of_authenticated(): void
-    {
-        $middleware = Route::getRoutes()->getByName(MigratorPluginPackage::ROUTE)?->gatherMiddleware() ?? [];
-
-        $this->assertContains('signed', $middleware);
-        $this->assertNotContains('auth:api', $middleware);
-    }
-
-    public function test_a_link_whose_package_does_not_decrypt_is_not_found(): void
-    {
-        $this->assertPackageNotFound('garbage');
-        $this->assertPackageNotFound('');
-    }
-
-    public function test_a_link_whose_package_is_not_a_token_is_not_found(): void
-    {
-        $this->assertPackageNotFound(Crypt::encryptString('not-a-token'));
-        $this->assertPackageNotFound(Crypt::encryptString(strtoupper(self::TOKEN)));
-    }
-
-    private function assertPackageNotFound(string $package): void
-    {
-        $this->getJson('/api/wordpress/migrations/plugin-package/download?'.http_build_query(['package' => $package]))
-            ->assertNotFound()
-            ->assertExactJson(['message' => 'Not found']);
-    }
-
-    private function fixtureZip(): WordpressMigratorZip
-    {
-        return new class extends WordpressMigratorZip
-        {
-            public function downloadAndRepack(?string $releaseUrl = null): string
-            {
-                $source = sys_get_temp_dir().'/wp-migrator-fixture-'.bin2hex(random_bytes(4)).'.zip';
-                $zip = new ZipArchive;
-                $zip->open($source, ZipArchive::CREATE);
-                $zip->addFromString('panelalpha-wordpress-migrator-1.2.0/wordpress-migrator.php', "<?php\n");
-                $zip->addFromString('panelalpha-wordpress-migrator-1.2.0/config.php', "<?php\n\nreturn [\n    'token' => '',\n    'mode' => 'source',\n];\n");
-                $zip->close();
-
-                $workDir = sys_get_temp_dir().'/wp-migrator-'.bin2hex(random_bytes(4));
-                mkdir($workDir, 0700, true);
-                try {
-                    return $this->repackFromTagArchive($source, $workDir);
-                } finally {
-                    @unlink($source);
-                }
-            }
-        };
-    }
-
-    private function configInZip(string $path): string
-    {
-        $zip = new ZipArchive;
-        $this->assertTrue($zip->open($path) === true);
-        $config = (string) $zip->getFromName('wordpress-migrator/config.php');
-        $zip->close();
-
-        return $config;
+        $this->assertContains('wordpress_migration_directory_plugin', ApiFeatures::ALL);
+        $this->assertNull(Route::getRoutes()->getByName('wordpress.migrations.plugin-package.download'));
+        $this->assertArrayNotHasKey('api/wordpress/migrations/plugin-package', Route::getRoutes()->getRoutesByMethod()['POST'] ?? []);
     }
 }

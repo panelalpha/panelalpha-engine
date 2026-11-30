@@ -8,7 +8,7 @@ use InvalidArgumentException;
 
 /**
  * Resumes a failed or stalled WordPress migration and queues its job again.
- * A secret cleared for inactivity is read again as wordpress:migrate reads it.
+ * A password cleared for inactivity is read again as wordpress:migrate reads it.
  */
 class WordpressMigrateResumeCommand extends Command
 {
@@ -23,13 +23,13 @@ class WordpressMigrateResumeCommand extends Command
     {
         $migration = WordpressMigrateStatusCommand::find((string) $this->argument('id'));
         $missing = $migration->missingSourceSecret();
-        $secret = $missing === null ? null : $this->migrationSecret($missing);
-        if ($missing !== null && $secret === null) {
+        $password = $missing === null ? null : $this->migrationPassword();
+        if ($missing !== null && $password === null) {
             return self::FAILURE;
         }
 
         try {
-            $migration->resume($secret);
+            $migration->resume($password);
         } catch (InvalidArgumentException $e) {
             $this->error($e->getMessage());
 

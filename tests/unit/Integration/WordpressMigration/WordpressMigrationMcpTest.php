@@ -46,7 +46,7 @@ class WordpressMigrationMcpTest extends WordpressMigrationTestCase
         $this->assertArrayHasKey('post', $paths['/wordpress/migrations/{id}/cancel'] ?? []);
         $this->assertArrayHasKey('delete', $paths['/wordpress/migrations/{id}']);
         $this->assertArrayHasKey('post', $paths['/wordpress/migrations/test'] ?? []);
-        $this->assertArrayHasKey('post', $paths['/wordpress/migrations/plugin-package'] ?? []);
+        $this->assertArrayNotHasKey('/wordpress/migrations/plugin-package', $paths);
         $this->assertArrayNotHasKey('/wordpress/migrations/plugin-package/download', $paths);
 
         /** @var array<string, string> $map */
@@ -57,7 +57,7 @@ class WordpressMigrationMcpTest extends WordpressMigrationTestCase
         $this->assertSame('wordpress_migration_cancel', $map['POST /wordpress/migrations/{id}/cancel'] ?? null);
         $this->assertSame('wordpress_migration_delete', $map['DELETE /wordpress/migrations/{id}'] ?? null);
         $this->assertSame('wordpress_migration_test', $map['POST /wordpress/migrations/test'] ?? null);
-        $this->assertSame('wordpress_migration_package_create', $map['POST /wordpress/migrations/plugin-package'] ?? null);
+        $this->assertArrayNotHasKey('POST /wordpress/migrations/plugin-package', $map);
 
         $this->assertFileExists(app_path('Mcp/Tools/Api/WordPressMigrations/WordpressMigrationCreateTool.php'));
         $this->assertFileExists(app_path('Mcp/Tools/Api/WordPressMigrations/WordpressMigrationGetTool.php'));
@@ -65,7 +65,7 @@ class WordpressMigrationMcpTest extends WordpressMigrationTestCase
         $this->assertFileExists(app_path('Mcp/Tools/Api/WordPressMigrations/WordpressMigrationCancelTool.php'));
         $this->assertFileExists(app_path('Mcp/Tools/Api/WordPressMigrations/WordpressMigrationDeleteTool.php'));
         $this->assertFileExists(app_path('Mcp/Tools/Api/WordPressMigrations/WordpressMigrationTestTool.php'));
-        $this->assertFileExists(app_path('Mcp/Tools/Api/WordPressMigrations/WordpressMigrationPackageCreateTool.php'));
+        $this->assertFileDoesNotExist(app_path('Mcp/Tools/Api/WordPressMigrations/WordpressMigrationPackageCreateTool.php'));
 
         $exit = Artisan::call('mcp:tool:generate', ['--dry-run' => true, '--spec' => $this->dir . '/api-docs.json']);
         $this->assertSame(

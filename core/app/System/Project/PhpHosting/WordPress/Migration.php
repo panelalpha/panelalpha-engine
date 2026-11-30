@@ -22,7 +22,6 @@ use App\System\Project\PhpHosting\WordPress\Migration\Steps\MigrateFilesStep;
 use App\System\Project\PhpHosting\WordPress\Migration\Steps\RemoteSyncStep;
 use App\System\Project\PhpHosting\WordPress\Migration\Steps\RemovePluginsStep;
 use App\System\Project\PhpHosting\WordPress\Migration\Steps\ResolveSourceStep;
-use App\System\Project\PhpHosting\WordPress\Migration\Steps\VerifySourcePluginStep;
 use App\System\Project\PhpHosting\WordPress\Migration\WordpressMigratorZip;
 use InvalidArgumentException;
 use RuntimeException;
@@ -60,21 +59,18 @@ final class Migration
     }
 
     /**
-     * Ordered step names stored on a new record of the method, the only author of that order.
-     * manual_plugin verifies the plugin the user installed where wp_admin installs it.
+     * Ordered step names stored on a new record, the only author of that order.
      *
      * @return list<string>
      */
-    public static function stepNames(string $method = WordpressMigration::METHOD_WP_ADMIN): array
+    public static function stepNames(): array
     {
         return [
             WordpressMigration::STEP_RESOLVE_SOURCE,
             WordpressMigration::STEP_CREATE_PROJECT,
             WordpressMigration::STEP_INSTALL_WORDPRESS,
             WordpressMigration::STEP_INSTALL_DESTINATION_PLUGIN,
-            $method === WordpressMigration::METHOD_MANUAL_PLUGIN
-                ? WordpressMigration::STEP_VERIFY_SOURCE_PLUGIN
-                : WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN,
+            WordpressMigration::STEP_INSTALL_SOURCE_PLUGIN,
             WordpressMigration::STEP_REMOTE_SYNC,
             WordpressMigration::STEP_MIGRATE_DATABASE,
             WordpressMigration::STEP_MIGRATE_FILES,
@@ -89,10 +85,10 @@ final class Migration
      *
      * @return list<array{name: string, status: string}>
      */
-    public static function initialSteps(string $method = WordpressMigration::METHOD_WP_ADMIN): array
+    public static function initialSteps(): array
     {
         $steps = [];
-        foreach (self::stepNames($method) as $name) {
+        foreach (self::stepNames() as $name) {
             $steps[] = [
                 'name' => $name,
                 'status' => WordpressMigration::STEP_STATUS_PENDING,
@@ -250,7 +246,7 @@ final class Migration
     }
 
     /**
-     * Every handler of both methods. The source steps share one connection, so
+     * Every step's handler. The source steps share one connection, so
      * a run finds the source and logs into wp-admin at most once.
      *
      * @return list<MigrationStep>
@@ -263,7 +259,6 @@ final class Migration
             new InstallWordpressStep,
             new InstallDestinationPluginStep,
             new InstallSourcePluginStep($source),
-            new VerifySourcePluginStep($source),
             new RemoteSyncStep($source),
             new MigrateDatabaseStep($source),
             new MigrateFilesStep($source),

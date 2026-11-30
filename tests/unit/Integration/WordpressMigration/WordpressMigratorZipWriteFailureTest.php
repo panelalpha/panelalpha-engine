@@ -40,8 +40,8 @@ class WordpressMigratorZipWriteFailureTest extends TestCase
 
     public function test_an_entry_that_fails_its_crc_is_refused_and_the_own_work_directory_removed(): void
     {
-        $zip = self::storedZip('migrator-1.1.4/wordpress-migrator.php', "<?php\n/* Version: 1.1.4 */\n");
-        file_put_contents($this->tmp.'/tag.zip', substr_replace($zip, 'X', 31 + strlen('migrator-1.1.4/wordpress-migrator.php'), 1));
+        $zip = self::storedZip('migrator-1.2.2/panelalpha-migrator.php', "<?php\n/* Version: 1.2.2 */\n");
+        file_put_contents($this->tmp.'/tag.zip', substr_replace($zip, 'X', 31 + strlen('migrator-1.2.2/panelalpha-migrator.php'), 1));
 
         $this->assertRefusal('Could not read migrator archive entry', null);
         $this->assertSame([], $this->repackDirs());
@@ -75,7 +75,7 @@ class WordpressMigratorZipWriteFailureTest extends TestCase
     {
         $zip = new ZipArchive;
         $zip->open($this->tmp.'/tag.zip', ZipArchive::CREATE | ZipArchive::OVERWRITE);
-        $zip->addFromString('migrator-1.1.4/wordpress-migrator.php', "<?php\n/* Version: 1.1.4 */\n");
+        $zip->addFromString('migrator-1.2.2/panelalpha-migrator.php', "<?php\n/* Version: 1.2.2 */\n");
         $zip->close();
     }
 

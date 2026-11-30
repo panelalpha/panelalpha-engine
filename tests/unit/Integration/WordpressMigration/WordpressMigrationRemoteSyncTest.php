@@ -20,9 +20,9 @@ use Tests\Support\RoutedSourceHttpClient;
  */
 class WordpressMigrationRemoteSyncTest extends WordpressMigrationTestCase
 {
-    private const REMOTE_SYNC = 'https://example.com/wp-json/wp-migrator/v1/remote-sync';
+    private const REMOTE_SYNC = 'https://example.com/wp-json/panelalpha-migrator/v1/remote-sync';
 
-    private const REMOTE_SYNC_QUERY = 'https://example.com?rest_route=/wp-migrator/v1/remote-sync';
+    private const REMOTE_SYNC_QUERY = 'https://example.com?rest_route=/panelalpha-migrator/v1/remote-sync';
 
     public function test_success_false_does_not_complete_the_step(): void
     {
@@ -207,6 +207,6 @@ class WordpressMigrationRemoteSyncTest extends WordpressMigrationTestCase
     {
         return (new RoutedSourceHttpClient())
             ->requiringToken(self::SOURCE_TOKEN)
-            ->on('POST', $home . '/wp-json/wp-migrator/v1/remote-sync', $remoteSync);
+            ->on('POST', $home . '/wp-json/panelalpha-migrator/v1/remote-sync', $remoteSync);
     }
 }

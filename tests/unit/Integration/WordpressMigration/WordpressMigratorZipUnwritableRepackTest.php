@@ -36,12 +36,12 @@ class WordpressMigratorZipUnwritableRepackTest extends TestCase
     {
         $zip = new ZipArchive;
         $zip->open($this->tmp.'/tag.zip', ZipArchive::CREATE | ZipArchive::OVERWRITE);
-        $zip->addFromString('migrator-1.1.4/wordpress-migrator.php', "<?php\n/* Version: 1.1.4 */\n");
+        $zip->addFromString('migrator-1.2.2/panelalpha-migrator.php', "<?php\n/* Version: 1.2.2 */\n");
         $zip->close();
-        mkdir($this->tmp.'/work/wordpress-migrator-install.zip', 0700, true);
+        mkdir($this->tmp.'/work/panelalpha-migrator-install.zip', 0700, true);
 
         $this->assertRefusal('Could not create migrator install zip', $this->tmp.'/tag.zip', $this->tmp.'/work');
-        $this->assertFileExists($this->tmp.'/work/extracted/migrator-1.1.4/wordpress-migrator.php');
+        $this->assertFileExists($this->tmp.'/work/extracted/migrator-1.2.2/panelalpha-migrator.php');
     }
 
     private function assertRefusal(string $message, string $archive, string $workDir): void

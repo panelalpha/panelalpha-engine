@@ -34,7 +34,6 @@ class CapabilityLinkThrottleTest extends TestCase
     public static function routes(): array
     {
         return [
-            'plugin package download' => ['GET', '/api/wordpress/migrations/plugin-package/download', 'plugin-package-download'],
             'app SSO token' => ['GET', '/api/projects/someone/app/sso-token', 'app-sso-token'],
             'app SSO token, legacy alias' => ['GET', '/api/users/someone/app/sso-token', 'app-sso-token'],
             'phpMyAdmin SSO token' => ['PUT', '/api/mysql/phpmyadmin-sso-token', 'phpmyadmin-sso-token'],

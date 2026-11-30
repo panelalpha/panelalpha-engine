@@ -28,10 +28,8 @@ final class MigrationStarter
             sourceUrl: $access->url,
             username: $access->username,
             password: $access->password,
-            method: $access->method,
             loginUrl: $access->loginUrl,
             sourceIp: $access->sourceIp,
-            sourceToken: $access->sourceToken,
             target: $target,
         );
         MigrateWordpress::dispatch($migration->id);

@@ -321,7 +321,6 @@ return [
     \App\Mcp\Tools\Api\SecretVault\VaultSecretDeleteTool::class,
     \App\Mcp\Tools\Api\SecretVault\VaultSecretStatusTool::class,
     \App\Mcp\Tools\Api\WordPressMigrations\WordpressMigrationCreateTool::class,
-    \App\Mcp\Tools\Api\WordPressMigrations\WordpressMigrationPackageCreateTool::class,
     \App\Mcp\Tools\Api\WordPressMigrations\WordpressMigrationTestTool::class,
     \App\Mcp\Tools\Api\WordPressMigrations\WordpressMigrationDeleteTool::class,
     \App\Mcp\Tools\Api\WordPressMigrations\WordpressMigrationGetTool::class,

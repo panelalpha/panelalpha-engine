@@ -16,7 +16,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Description(<<<'MARKDOWN'
     Cancel a WordPress migration and remove what it made
 
-    Sets status cancelling and queues the cancel; a running migration stops between steps and batches. The cancel stops the transfer on the source (manual_plugin), removes the migrator plugin from the source (wp_admin only: a manual_plugin source keeps the plugin the user installed), deletes the project the import created, or removes the imported files and database from an existing `project`, removes the preview tunnel and clears the stored password and tokens. It ends as cancelled. What could not be done on the source is noted in step_log; anything left on this engine keeps the migration cancelling, and cancelling it again retries. Allowed for pending, running, failed and cancelling migrations; 409 for completed or cancelled ones.
+    Sets status cancelling and queues the cancel; a running migration stops between steps and batches. The cancel stops the transfer on a source plugin it leaves in place, removes PanelAlpha Migrator from the source (only a copy the import installed: one that was already there stays), deletes the project the import created, or removes the imported files and database from an existing `project`, removes the preview tunnel and clears the stored password and tokens. It ends as cancelled. What could not be done on the source is noted in step_log; anything left on this engine keeps the migration cancelling, and cancelling it again retries. Allowed for pending, running, failed and cancelling migrations; 409 for completed or cancelled ones.
     MARKDOWN)]
 #[IsDestructive]
 class WordpressMigrationCancelTool extends ApiTool

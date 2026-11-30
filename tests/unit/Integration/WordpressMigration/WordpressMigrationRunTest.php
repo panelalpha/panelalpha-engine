@@ -104,7 +104,7 @@ class WordpressMigrationRunTest extends WordpressMigrationTestCase
         $module->advanceOnce($migration->fresh());
 
         $this->assertSame(WordpressMigration::STEP_STATUS_COMPLETED, $migration->fresh()->stepStatus(WordpressMigration::STEP_MIGRATE_FILES));
-        $this->assertSame(3, $http->countWithToken('POST', 'https://example.com/wp-json/wp-migrator/v1/remote-sync/process-batch'));
+        $this->assertSame(3, $http->countWithToken('POST', 'https://example.com/wp-json/panelalpha-migrator/v1/remote-sync/process-batch'));
     }
 
     public function test_a_step_that_returns_unfinished_without_being_batched_fails(): void
@@ -196,11 +196,11 @@ class WordpressMigrationRunTest extends WordpressMigrationTestCase
 
         return (new RoutedSourceHttpClient())
             ->requiringToken(self::SOURCE_TOKEN)
-            ->on('GET', 'https://example.com/wp-json/wp-migrator/v1/remote-sync/status/mig-files', new SourceHttpResponse(
+            ->on('GET', 'https://example.com/wp-json/panelalpha-migrator/v1/remote-sync/status/mig-files', new SourceHttpResponse(
                 json_encode(['success' => true, 'status' => ['status' => 'in_progress', 'phase' => 'ready', 'backup_running' => false]], JSON_THROW_ON_ERROR),
                 200,
             ))
-            ->on('POST', 'https://example.com/wp-json/wp-migrator/v1/remote-sync/process-batch', function () use (&$sent, $batches): SourceHttpResponse {
+            ->on('POST', 'https://example.com/wp-json/panelalpha-migrator/v1/remote-sync/process-batch', function () use (&$sent, $batches): SourceHttpResponse {
                 $sent++;
 
                 return new SourceHttpResponse(json_encode([

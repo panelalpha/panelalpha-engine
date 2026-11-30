@@ -6,13 +6,13 @@ use App\Models\WordpressMigration;
 
 /**
  * How to reach the source WordPress, as the caller gave it: the start and test
- * bodies, or a stored migration record. Holds secrets; never log or return it.
+ * bodies, or a stored migration record, whose source token is the one the
+ * import read from the plugin it put there. Holds secrets; never log or return it.
  */
 final class SourceAccess
 {
     public function __construct(
         public readonly string $url,
-        public readonly string $method = WordpressMigration::METHOD_WP_ADMIN,
         public readonly ?string $loginUrl = null,
         public readonly ?string $username = null,
         public readonly ?string $password = null,
@@ -27,11 +27,9 @@ final class SourceAccess
     {
         return new self(
             url: (string) $validated['url'],
-            method: self::stringOrNull($validated['method'] ?? null) ?? WordpressMigration::METHOD_WP_ADMIN,
             loginUrl: self::stringOrNull($validated['login_url'] ?? null),
             username: self::stringOrNull($validated['username'] ?? null),
             password: self::stringOrNull($validated['password'] ?? null),
-            sourceToken: self::stringOrNull($validated['source_token'] ?? null),
             sourceIp: self::stringOrNull($validated['source_ip'] ?? null),
         );
     }
@@ -42,18 +40,12 @@ final class SourceAccess
 
         return new self(
             url: $migration->source_url,
-            method: $migration->importMethod(),
             loginUrl: $migration->login_url,
             username: $migration->username,
             password: $secrets['password'],
             sourceToken: $secrets['source_token'],
             sourceIp: $migration->source_ip,
         );
-    }
-
-    public function usesManualPlugin(): bool
-    {
-        return $this->method === WordpressMigration::METHOD_MANUAL_PLUGIN;
     }
 
     /**

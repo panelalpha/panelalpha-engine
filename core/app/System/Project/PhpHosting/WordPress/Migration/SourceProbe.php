@@ -105,11 +105,7 @@ final class SourceProbe
 
     private function find(SourceWordpressClient $client, SourceAccess $access): SourceSite
     {
-        $resolver = new SourceSiteResolver($client);
-
-        return $access->usesManualPlugin()
-            ? $resolver->findPlugin($access)
-            : $resolver->logIn($access, confirmAdminEmail: false);
+        return (new SourceSiteResolver($client))->logIn($access, confirmAdminEmail: false);
     }
 
     private function wordpressVersion(SourceWordpressClient $client, SourceSite $site): ?string

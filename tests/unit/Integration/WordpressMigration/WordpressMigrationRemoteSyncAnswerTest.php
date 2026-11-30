@@ -17,7 +17,7 @@ use Tests\Support\RoutedSourceHttpClient;
  */
 class WordpressMigrationRemoteSyncAnswerTest extends WordpressMigrationTestCase
 {
-    private const REMOTE_SYNC = 'https://example.com/wp-json/wp-migrator/v1/remote-sync';
+    private const REMOTE_SYNC = 'https://example.com/wp-json/panelalpha-migrator/v1/remote-sync';
 
     /**
      * @return array<string, array{array<string, mixed>, string}>
