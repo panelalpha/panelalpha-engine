@@ -499,6 +499,7 @@ Route::post('/backup-containers/{id}/test', [BackupContainerController::class, '
 Route::get('/backups/kept', [KeptBackupController::class, 'index']);
 Route::get('/backups/kept/{id}', [KeptBackupController::class, 'show']);
 Route::delete('/backups/kept/{id}', [KeptBackupController::class, 'destroy']);
+Route::post('/backups/kept/{id}/restore-into', [KeptBackupController::class, 'restoreInto']);
 
 // Same shape, and this one hands back MySQL credentials, so it gets the same
 // floor. PmaSso is the second gate: only the phpMyAdmin container's own TCP

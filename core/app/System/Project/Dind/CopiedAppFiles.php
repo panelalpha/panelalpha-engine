@@ -2,7 +2,6 @@
 
 namespace App\System\Project\Dind;
 
-use App\Models\User;
 use App\System\Project\Dind as DindProject;
 
 /**
@@ -28,9 +27,9 @@ final class CopiedAppFiles
     /**
      * @return list<string> the files rewritten, relative to the checkout
      */
-    public function repointFrom(User $source): array
+    public function repointFrom(CopiedFrom $source): array
     {
-        $from = AppDatabase::credentialsOf($source);
+        $from = $source->appDatabase();
         $to = AppDatabase::credentialsOf($this->project->userModel());
         if ($from === null || $to === null || $from['password'] === '') {
             return [];
@@ -161,9 +160,9 @@ final class CopiedAppFiles
     }
 
     /** @return array{0: string, 1: string}|null the source's public host and this project's */
-    private function hosts(User $source): ?array
+    private function hosts(CopiedFrom $source): ?array
     {
-        $from = (string) parse_url((string) Networking::publicUrlOf($source), PHP_URL_HOST);
+        $from = (string) parse_url((string) $source->publicUrl(), PHP_URL_HOST);
         $to = (string) parse_url((string) Networking::publicUrlOf($this->project->userModel()), PHP_URL_HOST);
 
         return $from !== '' && $to !== '' && $from !== $to ? [$from, $to] : null;

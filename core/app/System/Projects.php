@@ -27,6 +27,7 @@ use App\System\Project\Dind\Paths;
 use App\System\Project\Dind\ProvisionedAppDatabase;
 use App\System\Project\EmptyTarget;
 use App\System\Project\HomeSwap;
+use App\System\Project\PhpHosting\CopiedSite;
 use App\System\Project\PhpHosting\WordPress\ContainerSiteCopy;
 use App\System\Project\PhpHosting\WordPress\Install;
 use App\System\Project\PhpHosting\WordPress\InstallLocator;
@@ -1062,12 +1063,21 @@ class Projects
         ModelsUser $dest,
         DomainModel $domain,
     ): void {
-        $sourceRoot = self::sourceDocumentRoot($source);
-        $rebased = self::rebasedDocumentRoot($sourceRoot, $source->domain, $dest->domain);
+        $this->rebaseDocumentRootFrom($destProject, self::sourceDocumentRoot($source), (string) $source->domain, $dest, $domain);
+    }
+
+    private function rebaseDocumentRootFrom(
+        Project $destProject,
+        string $sourceRoot,
+        string $sourceDomain,
+        ModelsUser $dest,
+        DomainModel $domain,
+    ): void {
+        $rebased = self::rebasedDocumentRoot($sourceRoot, $sourceDomain, $dest->domain);
 
         if ($rebased !== $sourceRoot) {
             $home = rtrim($destProject->homeDirPath(), '/');
-            $this->moveAccountDirectory($home.'/'.$source->domain, $home.'/'.$dest->domain);
+            $this->moveAccountDirectory($home.'/'.$sourceDomain, $home.'/'.$dest->domain);
             $destProject->fixPermissions();
         }
 
@@ -1570,15 +1580,26 @@ class Projects
      */
     public function serveRestoredSite(ModelsUser $source, ModelsUser $copy, DatabaseCopyResult $databases): void
     {
+        $this->serveSiteCopiedFrom(new CopiedSite(
+            (string) $source->domain,
+            self::sourceDocumentRoot($source),
+            rtrim($this->system->project($source)->homeDirPath(), '/'),
+            ClassicAppType::installPathOf($source),
+        ), $copy, $databases);
+    }
+
+    /** {@see serveRestoredSite()} for a source known by where it served its site. */
+    public function serveSiteCopiedFrom(CopiedSite $source, ModelsUser $copy, DatabaseCopyResult $databases): void
+    {
         $domain = $copy->getMainDomain() ?? throw new \RuntimeException("Project '{$copy->username}' has no main domain.");
         $copyProject = $this->system->project($copy);
-        $this->rebaseDocumentRoot($copyProject, $source, $copy, $domain);
+        $this->rebaseDocumentRootFrom($copyProject, $source->documentRoot, $source->domain, $copy, $domain);
 
         $home = rtrim($copyProject->homeDirPath(), '/');
         $install = $this->wordPressInstalls()->find(
             $home,
             $home.$domain->getDocumentRoot(),
-            $this->restoredInstallPath($source, $copy, $home),
+            self::restoredInstallPath($source, $copy, $home),
         );
         if ($install === null) {
             return;
@@ -1589,15 +1610,14 @@ class Projects
     }
 
     /** Where the source recorded its WordPress, under the copy's home and domain; null when it recorded none there. */
-    private function restoredInstallPath(ModelsUser $source, ModelsUser $copy, string $copyHome): ?string
+    private static function restoredInstallPath(CopiedSite $source, ModelsUser $copy, string $copyHome): ?string
     {
-        $recorded = ClassicAppType::installPathOf($source);
-        $sourceHome = rtrim($this->system->project($source)->homeDirPath(), '/');
-        if ($recorded === null || ! str_starts_with($recorded, $sourceHome.'/')) {
+        $recorded = $source->installPath;
+        if ($recorded === null || ! str_starts_with($recorded, $source->home.'/')) {
             return null;
         }
 
-        return $copyHome.self::rebasedDocumentRoot(substr($recorded, strlen($sourceHome)), (string) $source->domain, (string) $copy->domain);
+        return $copyHome.self::rebasedDocumentRoot(substr($recorded, strlen($source->home)), $source->domain, (string) $copy->domain);
     }
 
     /**
@@ -1606,9 +1626,9 @@ class Projects
      * and the cache plugin writes its own again. One that names no other home reaches only the copy's own cache, as
      * every project runs its own Redis, and stays.
      */
-    private function removeSourceCacheDropIns(ModelsUser $source, ModelsUser $copy, Install $install): void
+    private function removeSourceCacheDropIns(CopiedSite $source, ModelsUser $copy, Install $install): void
     {
-        $sourceHome = rtrim($this->system->project($source)->homeDirPath(), '/').'/';
+        $sourceHome = $source->home.'/';
         $filesystem = $this->system->filesystem();
         foreach (self::CACHE_DROP_INS as $dropIn) {
             $path = $install->dir.'/wp-content/'.$dropIn;

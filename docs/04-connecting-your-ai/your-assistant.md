@@ -108,7 +108,7 @@ A tool has to be in an enabled group (or named in `MCP_TOOLS`), allowed by the p
 
 ### How many tools the assistant loads
 
-The full list is 325 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
+The full list is 326 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
 
 - `search_tools` finds any other tool by what it does, for example `mysql user` or `cron`.
 - `execute_tools` runs the tool it found.
@@ -372,7 +372,7 @@ pae mcp:tool:list
 | [Lighthouse](#lighthouse) | `lighthouse` | On | 1 |
 | [Backup stores](#backup-stores) | `backupcontainers` | On | 6 |
 | [Bug reports](#bug-reports) | `bugreports` | On | 1 |
-| [Backups](#backups) | `backups` | On | 12 |
+| [Backups](#backups) | `backups` | On | 14 |
 | [Tunnels](#tunnels) | `tunnels` | On | 3 |
 | [CDN](#cdn) | `cdn` | On | 3 |
 | [Git](#git) | `git` | On | 17 |
@@ -822,12 +822,14 @@ Moves a WordPress site from another host onto this engine: [Move a WordPress sit
 | `backup_item_download` | Download one item of a finished backup |
 | `backup_list` | List backups for a project |
 | `backup_restore` | Restore a project backup |
+| `backup_restore_into` | Restore a project backup into a new project |
 | `backup_schedule_delete` | Remove a project's automatic backup schedule |
 | `backup_schedule_get` | Show a project's automatic backup schedule |
 | `backup_schedule_set` | Create or replace a project's automatic backup schedule |
 | `kept_backup_delete` | Delete a backup kept from a deleted project |
 | `kept_backup_get` | Get a backup kept from a deleted project |
 | `kept_backup_list` | List the backups kept from deleted projects |
+| `kept_backup_restore_into` | Restore a backup kept from a deleted project into a new project |
 
 ## Tunnels
 

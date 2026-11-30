@@ -204,6 +204,7 @@ Context: [Connecting with Git](../05-capabilities/connecting-with-git.md), [Push
 | `pae backup:container:ensure-default` | Creates the default local store on a server that has none; an install and an update run it. |
 | `pae backup:kept:list [--project={name}] [--json]` | Lists the backups kept from deleted projects (`project:delete --keep-backups`), with when each project was deleted and when its backup expires. |
 | `pae backup:kept:show {id}` | Shows one kept backup and its items. |
+| `pae backup:kept:restore-into {id} --as={new project} [--domain={domain}] [--disk-space-limit=MB ...]` | Restores a kept backup into a new project of the deleted project's kind, as `project:backup:restore-into` does for a project that still exists, and leaves the kept backup as it is. The deleted project's MySQL users are made again from what the backup recorded of them. The new project's limits take the options of `pae project:limit:set`. |
 | `pae backup:kept:delete {id}` | Deletes a kept backup and its files. Asks you to confirm; `--force` skips that. |
 | `pae backup:kept:prune` | Deletes the kept backups older than the retention, `deleted_project_backup_days` (30 days unless set, 0 keeps them). It runs once a day by itself. |
 

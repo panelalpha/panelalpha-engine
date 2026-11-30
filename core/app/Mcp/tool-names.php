@@ -460,6 +460,7 @@ return [
     'GET /backups/kept' => 'kept_backup_list',
     'GET /backups/kept/{id}' => 'kept_backup_get',
     'DELETE /backups/kept/{id}' => 'kept_backup_delete',
+    'POST /backups/kept/{id}/restore-into' => 'kept_backup_restore_into',
 
     // WordPress site migrations. username here is the wp-admin account on the
     // source site, not a hosting project name.

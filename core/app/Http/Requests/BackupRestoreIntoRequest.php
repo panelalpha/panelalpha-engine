@@ -63,7 +63,7 @@ class BackupRestoreIntoRequest extends FormRequest
      * have less memory than a container project, which runs its own Docker daemon. A source that does not exist is
      * answered with 404 by the controller.
      */
-    private function restoresContainer(): bool
+    protected function restoresContainer(): bool
     {
         $username = $this->route('username');
         $source = is_string($username) ? User::findByUsername($username) : null;

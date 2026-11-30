@@ -31,18 +31,27 @@ class Backup
 
     private ?AppStack $stack = null;
 
-    private ?RestoreCopy $copy = null;
-
     public function __construct(
         private UserProject $project,
         private BackupRecord $record,
         ?JobDeadline $deadline = null,
+        private ?RestoreCopy $copy = null,
     ) {
         $this->deadline = $deadline ?? JobDeadline::startingNow();
 
-        if ($this->record->user_id !== $this->project->model()->id) {
+        if ($this->copy === null && $this->record->user_id !== $this->project->model()->id) {
             throw new \RuntimeException('Backup not found');
         }
+    }
+
+    /** A backup kept from a deleted project, to {@see restore()} into $target as {@see restoreInto()} does. */
+    public static function keptFor(UserProject $target, BackupRecord $record, string $sourcePrefix): self
+    {
+        if ($record->user_id !== null) {
+            throw new \RuntimeException('Backup not found');
+        }
+
+        return new self($target, $record, copy: new RestoreCopy($sourcePrefix, $target));
     }
 
     public function model(): BackupRecord
@@ -104,7 +113,7 @@ class Backup
     public function restoreInto(UserProject $target): void
     {
         $source = $this->project;
-        $this->copy = new RestoreCopy($source, $target);
+        $this->copy = new RestoreCopy($source->model()->getMysqlPrefix(), $target);
         $this->aimAt($target);
 
         try {

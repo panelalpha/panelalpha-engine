@@ -30,6 +30,14 @@ final class CopiedRunFile
      */
     public function repointFrom(User $source, string $path): bool
     {
+        return $this->repoint(new CopiedFromProject($source), $path);
+    }
+
+    /**
+     * @return bool whether the file changed
+     */
+    public function repoint(CopiedFrom $source, string $path): bool
+    {
         (new CopiedAccountUserFiles($this->project))->repointFrom($source, dirname($path));
         (new CopiedApiAccess($this->project))->repointIn($path);
         $database = $this->databaseValues($source);
@@ -90,7 +98,7 @@ final class CopiedRunFile
      * @param  array<mixed>  $vars
      * @return array<mixed>
      */
-    public function repointedEnvVars(User $source, array $vars): array
+    public function repointedEnvVars(CopiedFrom $source, array $vars): array
     {
         return self::repointedEnvironment($vars, $this->databaseValues($source), $this->addressValues($source));
     }
@@ -144,9 +152,9 @@ final class CopiedRunFile
      *
      * @return array<string, list<array{0: string, 1: string}>>
      */
-    private function databaseValues(User $source): array
+    private function databaseValues(CopiedFrom $source): array
     {
-        $from = AppDatabase::credentialsOf($source);
+        $from = $source->appDatabase();
         $to = AppDatabase::credentialsOf($this->project->userModel());
         if ($from === null || $to === null) {
             return [];
@@ -171,9 +179,9 @@ final class CopiedRunFile
      *
      * @return array<string, string>
      */
-    private function addressValues(User $source): array
+    private function addressValues(CopiedFrom $source): array
     {
-        $from = Networking::publicUrlOf($source);
+        $from = $source->publicUrl();
         $to = Networking::publicUrlOf($this->project->userModel());
         $fromHost = is_string($from) ? (string) parse_url($from, PHP_URL_HOST) : '';
         $toHost = is_string($to) ? (string) parse_url($to, PHP_URL_HOST) : '';
@@ -194,10 +202,10 @@ final class CopiedRunFile
      *
      * @return array<string, string>
      */
-    private function identityValues(User $source): array
+    private function identityValues(CopiedFrom $source): array
     {
         $to = $this->project->userModel();
-        $ids = [$source->getUid(), $source->getGid(), $to->getUid(), $to->getGid()];
+        $ids = [$source->uid(), $source->gid(), $to->getUid(), $to->getGid()];
         if (in_array(null, $ids, true) || [$ids[0], $ids[1]] === [$ids[2], $ids[3]]) {
             return [];
         }
@@ -211,9 +219,9 @@ final class CopiedRunFile
      *
      * @return array<string, string>
      */
-    private function homeValues(User $source): array
+    private function homeValues(CopiedFrom $source): array
     {
-        $from = rtrim($source->getHomeDir(), '/');
+        $from = rtrim($source->homeDir(), '/');
         $to = rtrim($this->project->userModel()->getHomeDir(), '/');
         if ($from === '' || $to === '' || $from === $to) {
             return [];

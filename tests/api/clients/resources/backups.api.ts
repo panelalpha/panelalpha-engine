@@ -192,6 +192,14 @@ export class BackupsApi extends EngineApiBase {
     return this.rawCall(response);
   }
 
+  async restoreKeptBackupIntoRaw(
+    id: number,
+    data: Record<string, unknown>
+  ): Promise<{ status: number; body: any }> {
+    const response = await this.api.post(`backups/kept/${id}/restore-into`, { data });
+    return this.rawCall(response);
+  }
+
   async getBackupSchedule(username: string): Promise<ApiResponse<BackupSchedule | null>> {
     const response = await this.api.get(`projects/${username}/backup-schedule`);
     await this.assertStatus(response, 200);

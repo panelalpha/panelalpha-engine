@@ -4,7 +4,6 @@ namespace App\System\Project\Dind;
 
 use App\Lib\Deploy\Checkout\EngineArtifacts;
 use App\Lib\Deploy\Platform\Runtime\Php\AccountUserFiles;
-use App\Models\User;
 use App\System\Privileged;
 use App\System\Project\Dind as DindProject;
 
@@ -18,11 +17,11 @@ final class CopiedAccountUserFiles
 
     public function __construct(private DindProject $project) {}
 
-    public function repointFrom(User $source, string $projectDir): void
+    public function repointFrom(CopiedFrom $source, string $projectDir): void
     {
         $to = $this->project->userModel();
-        $fromUid = $source->getUid();
-        $fromGid = $source->getGid();
+        $fromUid = $source->uid();
+        $fromGid = $source->gid();
         $uid = $to->getUid();
         $gid = $to->getGid();
         if ($fromUid === null || $fromGid === null || $uid === null || $gid === null) {
