@@ -2,14 +2,22 @@
 
 namespace App\System\Project\PhpHosting\WordPress;
 
+use App\Exceptions\ProblemException;
+
 /**
- * Auto-updates of core (WP_AUTO_UPDATE_CORE: off|on|minor), plugins and themes (`auto-updates enable|disable --all`).
- * The read lists every plugin and theme too, since the aggregate cannot show a partly enabled type.
- * It reports the wp-config.php constants that block updates and never fails on an unknown core value.
+ * Auto-updates of core (WP_AUTO_UPDATE_CORE: off|on|minor), plugins and themes (`auto-updates enable|disable --all`),
+ * and of single plugins and themes by slug. The read lists every plugin and theme too, since the aggregate cannot show
+ * a partly enabled type. It reports the wp-config.php constants that block updates and never fails on an unknown core value.
  */
 final class AutoUpdate
 {
     private const CORE_CONSTANT = 'WP_AUTO_UPDATE_CORE';
+
+    /** The field that sets single items of each type. */
+    private const ITEM_FIELDS = ['plugin' => 'plugin_items', 'theme' => 'theme_items'];
+
+    /** The WP-CLI action that gives an item each state. */
+    private const ITEM_ACTIONS = ['on' => 'enable', 'off' => 'disable'];
 
     /** Constants that block automatic updates when true, in the order they are reported. */
     private const BLOCKING_CONSTANTS = ['DISALLOW_FILE_MODS', 'AUTOMATIC_UPDATER_DISABLED'];
@@ -52,11 +60,21 @@ final class AutoUpdate
     }
 
     /**
-     * @param  array{core?: string, plugins?: string, themes?: string}  $fields
-     * @return array{core?: string, plugins?: string, themes?: string}
+     * A slug that is not installed refuses the whole call before anything is written.
+     *
+     * @param  array{core?: string, plugins?: string, themes?: string, plugin_items?: array<string, string>, theme_items?: array<string, string>}  $fields
+     * @return array{core?: string, plugins?: string, themes?: string, plugin_items?: array<string, string>, theme_items?: array<string, string>}
      */
     public function set(array $fields): array
     {
+        $items = [];
+        foreach (self::ITEM_FIELDS as $type => $field) {
+            if (($fields[$field] ?? []) !== []) {
+                $items[$type] = $fields[$field];
+            }
+        }
+        $this->refuseMissingItems($items);
+
         $written = [];
         if (isset($fields['core'])) {
             $this->writeCore($fields['core']);
@@ -69,6 +87,10 @@ final class AutoUpdate
         if (isset($fields['themes'])) {
             $this->writeTypeStatus('theme', $fields['themes']);
             $written['themes'] = $fields['themes'];
+        }
+        foreach ($items as $type => $states) {
+            $this->writeItemStatuses($type, $states);
+            $written[self::ITEM_FIELDS[$type]] = $states;
         }
 
         return $written;
@@ -195,6 +217,72 @@ final class AutoUpdate
         foreach ($this->readItems($type) as $status) {
             if ($this->isEnabled($status) !== ($mode === 'on')) {
                 throw new Exception($this->cli->failureMessage($result));
+            }
+        }
+    }
+
+    /**
+     * @param  array<string, array<string, string>>  $items  type => slug => on|off
+     *
+     * @throws ProblemException 422 on `<field>.<slug>` for each slug that is not installed
+     */
+    private function refuseMissingItems(array $items): void
+    {
+        $problems = [];
+        foreach ($items as $type => $states) {
+            $installed = $this->readItems($type);
+            foreach (array_keys($states) as $slug) {
+                if (! array_key_exists($slug, $installed)) {
+                    $problems[] = [
+                        'field' => self::ITEM_FIELDS[$type].'.'.$slug,
+                        'code' => $type.'_not_installed',
+                        'message' => "No {$type} '{$slug}' is installed.",
+                    ];
+                }
+            }
+        }
+
+        if ($problems !== []) {
+            throw ProblemException::of($problems);
+        }
+    }
+
+    /**
+     * One WP-CLI call per state, with every slug that gets it. WP-CLI exits non-zero when one already had the state
+     * ("Auto-updates already enabled"); that is success as long as each now has it.
+     *
+     * @param  array<string, string>  $states  slug => on|off
+     */
+    private function writeItemStatuses(string $type, array $states): void
+    {
+        $failed = [];
+        foreach (self::ITEM_ACTIONS as $mode => $action) {
+            $slugs = [];
+            foreach ($states as $slug => $state) {
+                if (! isset(self::ITEM_ACTIONS[$state])) {
+                    throw new Exception("Invalid {$type} auto-update mode for {$slug}: {$state}.");
+                }
+                if ($state === $mode) {
+                    $slugs[] = WpCli::positional((string) $slug);
+                }
+            }
+            if ($slugs === []) {
+                continue;
+            }
+
+            $result = $this->cli->run([$type, 'auto-updates', $action, ...$slugs]);
+            if ($result['exit_code'] !== 0) {
+                $failed[$mode] = $result;
+            }
+        }
+        if ($failed === []) {
+            return;
+        }
+
+        $now = $this->readItems($type);
+        foreach ($states as $slug => $state) {
+            if (isset($failed[$state]) && $this->isEnabled($now[$slug] ?? '') !== ($state === 'on')) {
+                throw new Exception($this->cli->failureMessage($failed[$state]));
             }
         }
     }

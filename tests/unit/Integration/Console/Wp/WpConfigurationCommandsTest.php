@@ -51,6 +51,10 @@ class WpConfigurationCommandsTest extends TestCase
             }
         }
 
+        $setAutoUpdate = (new WpAutoUpdateSetCommand())->getDefinition();
+        $this->assertTrue($setAutoUpdate->getOption('plugin')->isArray());
+        $this->assertTrue($setAutoUpdate->getOption('theme')->isArray());
+
         $setConfig = new WpConfigSetCommand();
         $this->assertTrue($setConfig->getDefinition()->hasOption('raw'));
 

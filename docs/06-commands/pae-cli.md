@@ -257,7 +257,7 @@ A WP-CLI flag it does not name itself goes after `--`, or the engine's own comma
 | `pae wordpress:maintenance:get {project}` / `maintenance:set {project} {1\|0}` | Reads or switches maintenance mode. |
 | `pae wordpress:config:list {project}` | Lists `wp-config.php` entries; `DB_PASSWORD` and every `*_KEY` and `*_SALT` read as masked. Also `config:get`, `config:set`, `config:delete` (`--type=constant`, `variable` or `all`) and `config:create {dbname} {dbuser}`. |
 | `pae wordpress:option:list {project}` | Lists options. Also `option:get {option}` and `option:set {option} {value}`. |
-| `pae wordpress:auto-update:get {project}` / `auto-update:set {project} {core} {plugins} {themes}` | Reads or sets automatic updates: core `off`, `on` or `minor`; plugins and themes `off` or `on`. |
+| `pae wordpress:auto-update:get {project}` / `auto-update:set {project} {core} {plugins} {themes}` | Reads or sets automatic updates: core `off`, `on` or `minor`; plugins and themes `off` or `on`. `auto-update:set {project} --plugin=akismet=on --theme=astra=off` sets single plugins and themes instead, leaving the others as they are; repeat the option for more. |
 | `pae wordpress:language:set {project} {language}` | Sets the site language, for example `pl_PL`. |
 | `pae wordpress:search-replace {project} {search} {replacement}` | Replaces a string in the database. After that, table names, and its flags (`--dry-run`, `--precise`, `--all-tables`, `--all-tables-with-prefix`, `--regex`, `--skip-columns=`, `--regex-delimiter=`) following `--`. |
 | `pae wordpress:database:export {project} {file}` | Exports the database to a file only the project's user can read. `--tables=` (comma-separated) limits it. Also `database:import {project} {file}`. |

@@ -10,6 +10,11 @@ interface Option {
   value: string;
 }
 
+interface AutoUpdates {
+  plugins: string;
+  plugin_items: Record<string, string>;
+}
+
 /** A site run through the typed `wp/` endpoints, each change read back where WordPress shows it. */
 test.describe('a WordPress site through the wp/ endpoints', () => {
   test('install, options, language, maintenance, config, auto-update and a database round trip', async ({
@@ -150,6 +155,19 @@ test.describe('a WordPress site through the wp/ endpoints', () => {
       );
       expect(after.plugins).toBe('on');
       expect(Object.values(after.plugin_items).every((state) => state === 'enabled')).toBe(true);
+    });
+
+    await test.step('one plugin switches off on its own, also when it already is', async () => {
+      const before = await api.wp<AutoUpdates>(name, 'GET', 'auto-update');
+      const [one] = Object.keys(before.plugin_items);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(
+          await api.wp(name, 'PUT', 'auto-update', { plugin_items: { [one]: 'off' } })
+        ).toEqual({ plugin_items: { [one]: 'off' } });
+      }
+      const after = await api.wp<AutoUpdates>(name, 'GET', 'auto-update');
+      expect(after.plugin_items).toEqual({ ...before.plugin_items, [one]: 'disabled' });
+      expect(after.plugins).toBe('off');
     });
 
     await test.step('an exported database brings a changed option back on import', async () => {

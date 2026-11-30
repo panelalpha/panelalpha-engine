@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'MARKDOWN'
     Set WordPress auto-update settings
 
-    Writes any of core (`off`|`on`|`minor`), plugins (`off`|`on`), and themes (`off`|`on`); at least one is required and the others are left as they are. Core maps to WP_AUTO_UPDATE_CORE; plugins and themes map to enable/disable across that type, and succeed when some already had the requested state. Optional `path` selects the install.
+    Writes any of core (`off`|`on`|`minor`), plugins (`off`|`on`), themes (`off`|`on`), and single plugins and themes (`plugin_items`, `theme_items`: slug => `on`|`off`); at least one is required and the others are left as they are. Core maps to WP_AUTO_UPDATE_CORE; plugins and themes map to enable/disable across that type, and the item maps to enable/disable of the slugs named, leaving every other item as it is. A write succeeds when an item already had the requested state. A type is set either whole or item by item: `plugins` with `plugin_items` (or `themes` with `theme_items`) is a 422, and so is a slug that is not installed, before anything is written. Optional `path` selects the install.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]
@@ -52,6 +52,8 @@ class WpAutoUpdateSetTool extends ApiTool
             'core',
             'plugins',
             'themes',
+            'plugin_items',
+            'theme_items',
             'path',
             'service',
             'skip_plugins',
@@ -78,6 +80,8 @@ class WpAutoUpdateSetTool extends ApiTool
             'core' => $schema->string()->description('One of: off, on, minor.'),
             'plugins' => $schema->string()->description('One of: off, on.'),
             'themes' => $schema->string()->description('One of: off, on.'),
+            'plugin_items' => $schema->object()->description('Plugin slug => on|off, at most 100, for single plugins; the others are left as they are. Not with `plugins`. Every slug must be installed. Example: {"akismet":"on"}.'),
+            'theme_items' => $schema->object()->description('Theme slug => on|off, at most 100, for single themes; the others are left as they are. Not with `themes`. Every slug must be installed. Example: {"twentytwentyfive":"off"}.'),
             'path' => $schema->string()->description('WordPress directory. On PHP hosting it is inside the project home, read as the file manager reads a path: absolute, or relative to the home. Omitted: the main domain document root, or, on a project running in its own containers, the install the engine finds there. On such a project it is the directory as the container sees it, absolute or relative to its working directory.'),
             'service' => $schema->string()->description('Compose service whose container runs WordPress, on a project running in its own containers. Omitted: the first container with both PHP and WordPress.'),
             'skip_plugins' => $schema->boolean()->description('Run without loading plugins and themes (--skip-plugins --skip-themes), so a plugin or theme with a fatal error does not block the operation. Omitted: false.'),

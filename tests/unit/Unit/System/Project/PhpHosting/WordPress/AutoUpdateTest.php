@@ -369,6 +369,87 @@ class AutoUpdateTest extends TestCase
         }
     }
 
+    public function test_set_items_runs_one_call_per_state_with_only_the_slugs_named(): void
+    {
+        $sequence = [];
+        $auto = $this->autoUpdateWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 0, 'stdout' => '[{"name":"akismet","status":"disabled"},{"name":"hello","status":"disabled"},{"name":"jetpack","status":"enabled"}]', 'stderr' => ''],
+                ['exit_code' => 0, 'stdout' => '[{"name":"astra","status":"enabled"}]', 'stderr' => ''],
+            ],
+        );
+
+        $body = $auto->set(['plugin_items' => ['akismet' => 'on', 'jetpack' => 'off', 'hello' => 'on'], 'theme_items' => ['astra' => 'off']]);
+
+        $root = '--path=/home/alice/example.test/public_html';
+        $this->assertSame([
+            ['plugin', 'auto-updates', 'status', '--all', '--format=json', $root],
+            ['theme', 'auto-updates', 'status', '--all', '--format=json', $root],
+            ['plugin', 'auto-updates', 'enable', 'akismet', 'hello', $root],
+            ['plugin', 'auto-updates', 'disable', 'jetpack', $root],
+            ['theme', 'auto-updates', 'disable', 'astra', $root],
+        ], $sequence);
+        $this->assertSame(['plugin_items' => ['akismet' => 'on', 'jetpack' => 'off', 'hello' => 'on'], 'theme_items' => ['astra' => 'off']], $body);
+    }
+
+    public function test_set_items_succeeds_when_an_item_already_had_the_state(): void
+    {
+        $statuses = ['exit_code' => 0, 'stdout' => '[{"name":"akismet","status":"enabled"},{"name":"hello","status":"disabled"}]', 'stderr' => ''];
+        $sequence = [];
+        $auto = $this->autoUpdateWithFakeRunner(
+            $sequence,
+            results: [
+                $statuses,
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => "Warning: Auto-updates already enabled for plugin akismet.\nError: No plugins auto-updates enabled."],
+                $statuses,
+            ],
+        );
+
+        $this->assertSame(['plugin_items' => ['akismet' => 'on']], $auto->set(['plugin_items' => ['akismet' => 'on']]));
+        $this->assertCount(3, $sequence);
+        $this->assertSame(['plugin', 'auto-updates', 'status', '--all', '--format=json', '--path=/home/alice/example.test/public_html'], $sequence[2]);
+    }
+
+    public function test_set_items_fails_with_the_call_of_the_item_that_did_not_get_its_state(): void
+    {
+        $sequence = [];
+        $auto = $this->autoUpdateWithFakeRunner(
+            $sequence,
+            results: [
+                ['exit_code' => 0, 'stdout' => '[{"name":"a","status":"disabled"},{"name":"b","status":"enabled"}]', 'stderr' => ''],
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => 'Warning: Auto-updates already enabled for theme a.'],
+                ['exit_code' => 1, 'stdout' => '', 'stderr' => 'Error: Could not disable b.'],
+                ['exit_code' => 0, 'stdout' => '[{"name":"a","status":"enabled"},{"name":"b","status":"enabled"}]', 'stderr' => ''],
+            ],
+        );
+
+        try {
+            $auto->set(['theme_items' => ['a' => 'on', 'b' => 'off']]);
+            $this->fail('Expected WordPressException');
+        } catch (WordPressException $e) {
+            $this->assertSame('Error: Could not disable b.', $e->getMessage());
+            $this->assertSame(422, $e->httpStatus);
+        }
+    }
+
+    public function test_set_items_refuses_a_state_other_than_on_or_off_before_any_write(): void
+    {
+        $sequence = [];
+        $auto = $this->autoUpdateWithFakeRunner(
+            $sequence,
+            results: [['exit_code' => 0, 'stdout' => '[{"name":"akismet","status":"disabled"}]', 'stderr' => '']],
+        );
+
+        try {
+            $auto->set(['plugin_items' => ['akismet' => 'enabled']]);
+            $this->fail('Expected WordPressException');
+        } catch (WordPressException $e) {
+            $this->assertSame('Invalid plugin auto-update mode for akismet: enabled.', $e->getMessage());
+        }
+        $this->assertCount(1, $sequence, 'only the read ran');
+    }
+
     /**
      * Each mode reads back as written: WP-CLI echoes a false constant as an empty line, so the read asks for JSON.
      */

@@ -88,10 +88,14 @@ class WpAutoUpdateController extends WordPressController
     #[OA\Put(
         path: '/projects/{username}/wp/auto-update',
         summary: 'Set WordPress auto-update settings',
-        description: 'Writes any of core (`off`|`on`|`minor`), plugins (`off`|`on`), and themes '
-            .'(`off`|`on`); at least one is required and the others are left as they are. Core maps '
-            .'to WP_AUTO_UPDATE_CORE; plugins and themes map to enable/disable across that type, '
-            .'and succeed when some already had the requested state. Optional `path` selects the install.',
+        description: 'Writes any of core (`off`|`on`|`minor`), plugins (`off`|`on`), themes '
+            .'(`off`|`on`), and single plugins and themes (`plugin_items`, `theme_items`: slug => `on`|`off`); '
+            .'at least one is required and the others are left as they are. Core maps to WP_AUTO_UPDATE_CORE; '
+            .'plugins and themes map to enable/disable across that type, and the item maps to enable/disable '
+            .'of the slugs named, leaving every other item as it is. A write succeeds when an item already had '
+            .'the requested state. A type is set either whole or item by item: `plugins` with `plugin_items` '
+            .'(or `themes` with `theme_items`) is a 422, and so is a slug that is not installed, before anything '
+            .'is written. Optional `path` selects the install.',
         security: [['bearerAuth' => []]],
         tags: ['WP-CLI'],
         parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -100,6 +104,20 @@ class WpAutoUpdateController extends WordPressController
                 new OA\Property(property: 'core', type: 'string', enum: ['off', 'on', 'minor']),
                 new OA\Property(property: 'plugins', type: 'string', enum: ['off', 'on']),
                 new OA\Property(property: 'themes', type: 'string', enum: ['off', 'on']),
+                new OA\Property(
+                    property: 'plugin_items',
+                    type: 'object',
+                    additionalProperties: new OA\AdditionalProperties(type: 'string', enum: ['on', 'off']),
+                    example: ['akismet' => 'on'],
+                    description: 'Plugin slug => on|off, at most 100, for single plugins; the others are left as they are. Not with `plugins`. Every slug must be installed.',
+                ),
+                new OA\Property(
+                    property: 'theme_items',
+                    type: 'object',
+                    additionalProperties: new OA\AdditionalProperties(type: 'string', enum: ['on', 'off']),
+                    example: ['twentytwentyfive' => 'off'],
+                    description: 'Theme slug => on|off, at most 100, for single themes; the others are left as they are. Not with `themes`. Every slug must be installed.',
+                ),
                 new OA\Property(
                     property: 'path',
                     type: 'string',
@@ -120,21 +138,23 @@ class WpAutoUpdateController extends WordPressController
             ],
         )),
         responses: [
-            new OA\Response(response: 200, description: 'Auto-update settings updated', content: new OA\JsonContent(
+            new OA\Response(response: 200, description: 'Auto-update settings updated: the fields written, as sent', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', type: 'object', properties: [
                     new OA\Property(property: 'core', type: 'string'),
                     new OA\Property(property: 'plugins', type: 'string'),
                     new OA\Property(property: 'themes', type: 'string'),
+                    new OA\Property(property: 'plugin_items', type: 'object', additionalProperties: new OA\AdditionalProperties(type: 'string')),
+                    new OA\Property(property: 'theme_items', type: 'object', additionalProperties: new OA\AdditionalProperties(type: 'string')),
                 ])],
             )),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'WP-CLI failed, or no WordPress install was found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'No field to write, a key of plugin_items or theme_items that is no slug (`plugin_items_invalid_slug`, `plugin_items_option_like`) or a value other than on or off (`plugin_items_invalid_state`), `plugins` with `plugin_items` or `themes` with `theme_items` (`plugin_items_prohibits`), a slug that is not installed (`plugin_not_installed` or `theme_not_installed` on `plugin_items.<slug>` or `theme_items.<slug>`), WP-CLI failed, or no WordPress install was found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function update(string $username, WpAutoUpdateSetRequest $request): JsonResponse
     {
         return $this->respond($username, $request, fn (WordPress $wp, array $validated) => $wp->autoUpdate()->set(
-            array_intersect_key($validated, array_flip(['core', 'plugins', 'themes']))
+            array_intersect_key($validated, array_flip(['core', 'plugins', 'themes', 'plugin_items', 'theme_items']))
         ));
     }
 }
