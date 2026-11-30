@@ -45,10 +45,9 @@ class ProjectUsageSummaryTest extends TestCase
         $other = $this->makeUser('blog');
         $this->rows($user, addon: 2, sub: 1, ftp: 3, sftp: 1, mysql: 2);
         $this->rows($other, addon: 1, sub: 2, ftp: 1, sftp: 2, mysql: 1);
-        DB::table('project_disk_usage')->insert([
-            ['timestamp' => '2026-10-01 00:00:00', 'username' => 'shop', 'files_bytes' => 1, 'docker_bytes' => 1],
-            ['timestamp' => '2026-10-02 00:00:00', 'username' => 'shop', 'files_bytes' => 5 * 1048576 + 1, 'docker_bytes' => 999],
-        ]);
+        DB::table('project_usage')->insert(
+            ['disk_measured_at' => '2026-10-02 00:00:00', 'username' => 'shop', 'files_bytes' => 5 * 1048576 + 1, 'docker_bytes' => 999]
+        );
         $this->files->shouldNotReceive('diskUsage');
         $this->files->shouldReceive('containerLogBytes')->once()->andReturn(4096);
 
@@ -92,8 +91,8 @@ class ProjectUsageSummaryTest extends TestCase
     public function test_a_measurement_without_files_still_runs_du_and_keeps_its_docker_bytes(): void
     {
         $user = $this->makeUser('shop');
-        DB::table('project_disk_usage')->insert(
-            ['timestamp' => '2026-10-02 00:00:00', 'username' => 'shop', 'files_bytes' => null, 'docker_bytes' => 5]
+        DB::table('project_usage')->insert(
+            ['disk_measured_at' => '2026-10-02 00:00:00', 'username' => 'shop', 'files_bytes' => null, 'docker_bytes' => 5]
         );
         $this->files->shouldReceive('diskUsage')->once()->andReturn(12);
         $this->files->shouldReceive('containerLogBytes')->once()->andReturn(0);

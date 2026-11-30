@@ -5,7 +5,7 @@ namespace Tests\Integration\Console\Usage;
 use App\Lib\Host\ProjectDisk;
 use App\Lib\Host\ProjectStats;
 use App\Lib\Project\ClassicAppType;
-use App\Lib\Usage\ProjectBandwidth;
+use App\Lib\Usage\ProjectTraffic;
 use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\InMemoryDatabase;
@@ -27,7 +27,7 @@ class MetricsSampleCommandsTest extends TestCase
     {
         return [
             'disk' => ['metrics:projects:disk', ProjectDisk::class, 'sample', 3, '3 project(s).'],
-            'bandwidth' => ['metrics:projects:bandwidth', ProjectBandwidth::class, 'sample', 4, '4 project(s).'],
+            'traffic' => ['metrics:projects:traffic', ProjectTraffic::class, 'sample', 4, '4 project(s).'],
             'stats' => ['metrics:projects:sample', ProjectStats::class, 'sample', ['projects' => 2, 'containers' => 5], '2 project(s), 5 container(s).'],
             'app type' => ['projects:app-type:sample', ClassicAppType::class, 'sweep', 1, '1 project(s) changed type.'],
         ];

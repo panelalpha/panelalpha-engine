@@ -13,7 +13,8 @@ use App\Lib\Project\ProjectOverview;
 use App\Lib\Project\PublicRouting\ProjectPublicRouting;
 use App\Lib\Project\PublicRouting\PublicRoutingGrants;
 use App\Lib\Ssl\KeptCertificate;
-use App\Lib\Usage\ProjectBandwidth;
+use App\Lib\Usage\ProjectTraffic;
+use App\Lib\Usage\StoredProjectUsage;
 use App\Models\User;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Project\Dind\Networking;
@@ -59,8 +60,9 @@ class UserResource extends JsonResource
                 : null,
             'details' => $this->publicDetails($user),
             'app_credentials' => $this->appCredentials($user),
-            'disk' => $this->disk($user),
+            'disk' => $this->disk($user, $request),
             'bandwidth' => $this->bandwidth($user, $request),
+            'visitors' => $this->visitors($user, $request),
             'unreadable_secrets' => $user->unreadableSecrets(),
             'warning' => $user->unreadableSecretsWarning(),
             'app' => ProjectOverview::for($user, $facts),
@@ -84,9 +86,9 @@ class UserResource extends JsonResource
      *
      * @return ?array<string, mixed>
      */
-    private function disk(User $user): ?array
+    private function disk(User $user, Request $request): ?array
     {
-        $disk = ProjectDisk::latest((string) $user->username);
+        $disk = ProjectDisk::fromRow($this->storedUsage($request, $user));
         if ($disk === null) {
             return null;
         }
@@ -107,7 +109,7 @@ class UserResource extends JsonResource
      */
     private function bandwidth(User $user, Request $request): ?array
     {
-        $measured = $this->measuredBandwidth($request)[(string) $user->username] ?? null;
+        $measured = ProjectTraffic::fromRow($this->storedUsage($request, $user));
         if ($measured === null) {
             return null;
         }
@@ -120,6 +122,26 @@ class UserResource extends JsonResource
         ];
     }
 
+    /**
+     * Stored with the transfer; null until a sample has read the visitors.
+     *
+     * @return ?array{month: string, unique: int, visits: int, measured_at: string}
+     */
+    private function visitors(User $user, Request $request): ?array
+    {
+        $measured = ProjectTraffic::fromRow($this->storedUsage($request, $user));
+        if ($measured === null || $measured['unique'] === null || $measured['visits'] === null) {
+            return null;
+        }
+
+        return [
+            'month' => $measured['month'],
+            'unique' => $measured['unique'],
+            'visits' => $measured['visits'],
+            'measured_at' => $measured['measured_at'],
+        ];
+    }
+
     /** Loaded once for a whole list by UserCollection; a project shown alone loads its own. */
     private function listFacts(Request $request, User $user): ProjectListFacts
     {
@@ -128,19 +150,17 @@ class UserResource extends JsonResource
         return $facts instanceof ProjectListFacts && $facts->covers($user) ? $facts : ProjectListFacts::load([$user]);
     }
 
-    /**
-     * Read once per request, so a project list costs one query however long it is.
-     *
-     * @return array<string, array{month: string, used_bytes: int, measured_at: string}>
-     */
-    private function measuredBandwidth(Request $request): array
+    /** Read once per request, so a project list costs one query however long it is. */
+    private function storedUsage(Request $request, User $user): ?object
     {
-        if (! $request->attributes->has(ProjectBandwidth::class)) {
-            $request->attributes->set(ProjectBandwidth::class, ProjectBandwidth::all());
+        if (! $request->attributes->has(StoredProjectUsage::class)) {
+            $request->attributes->set(StoredProjectUsage::class, StoredProjectUsage::all());
         }
 
-        /** @var array<string, array{month: string, used_bytes: int, measured_at: string}> */
-        return $request->attributes->get(ProjectBandwidth::class);
+        /** @var array<string, object> $rows */
+        $rows = $request->attributes->get(StoredProjectUsage::class);
+
+        return $rows[(string) $user->username] ?? null;
     }
 
     /**

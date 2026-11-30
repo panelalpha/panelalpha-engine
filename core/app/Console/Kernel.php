@@ -232,8 +232,8 @@ class Kernel extends ConsoleKernel
      * sit inside the deploy request), repair accounts sysbox unmapped, sample
      * project CPU and memory every minute (minute rows kept two days, hourly
      * averages the month), measure project disk use (`du` walks every file, so
-     * a quarter-hour; the API reads the stored figure) and this month's
-     * transfer, record whether each PHP hosting project holds WordPress, name
+     * a quarter-hour; the API reads the stored figure), this month's transfer
+     * and visitors, record whether each PHP hosting project holds WordPress, name
      * the projects and builds the outbound limits stopped, sweep application
      * health, and update the AWStats databases.
      */
@@ -245,7 +245,7 @@ class Kernel extends ConsoleKernel
         $schedule->command('system:egress:sync')->everyMinute()->withoutOverlapping(self::MUTEX_MINUTE);
         $schedule->command('metrics:projects:rollup')->hourlyAt(2)->withoutOverlapping(self::MUTEX_HOURLY);
         $schedule->command('metrics:projects:disk')->everyFifteenMinutes()->withoutOverlapping(self::MUTEX_LONG_RUNNING);
-        $schedule->command('metrics:projects:bandwidth')->hourly()->withoutOverlapping(self::MUTEX_HOURLY);
+        $schedule->command('metrics:projects:traffic')->hourly()->withoutOverlapping(self::MUTEX_HOURLY);
         $schedule->command('projects:app-type:sample')->everyMinute()->withoutOverlapping(self::MUTEX_MINUTE);
         $schedule->command('project:health:report')->everySixHours()->withoutOverlapping(self::MUTEX_SIX_HOURS);
         $schedule->command('stats:update')->daily()->withoutOverlapping(self::MUTEX_DAILY);

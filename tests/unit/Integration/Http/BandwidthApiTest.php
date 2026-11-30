@@ -79,7 +79,7 @@ class BandwidthApiTest extends TestCase
             $table->timestamps();
         });
 
-        (require database_path('migrations/2026_10_07_000000_create_project_disk_usage_table.php'))->up();
+        (require database_path('migrations/2026_11_30_000000_create_project_usage_table.php'))->up();
 
         $this->statistics = new FakeStatistics;
         $this->statistics->domainSeries = [
@@ -263,8 +263,8 @@ class BandwidthApiTest extends TestCase
     public function test_usage_reads_the_stored_disk_measurement_and_runs_no_du(): void
     {
         $user = $this->makeProject();
-        DB::table('project_disk_usage')->insert([
-            'timestamp' => '2026-10-07 09:15:00', 'username' => $user->username,
+        DB::table('project_usage')->insert([
+            'disk_measured_at' => '2026-10-07 09:15:00', 'username' => $user->username,
             'files_bytes' => 5 * 1048576 + 1, 'docker_bytes' => 1848709120,
         ]);
         $this->system->ran = [];

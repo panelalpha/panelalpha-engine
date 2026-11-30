@@ -146,4 +146,23 @@ class AwstatsBandwidthTest extends TestCase
 
         $this->assertSame(8700, $stats->projectCalendarMonthBytes(['example.com', 'other.com']));
     }
+
+    public function test_calendar_month_visitors_sum_unique_and_visits_over_the_domains(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-09-17 15:00:00', 'UTC'));
+        config(['app.timezone' => 'UTC']);
+
+        $stats = new Awstats($this->dataDir);
+
+        $this->assertSame(['unique' => 10, 'visits' => 20], $stats->projectCalendarMonthVisitors(['example.com', 'other.com']));
+        $this->assertSame(['unique' => 0, 'visits' => 0], $stats->projectCalendarMonthVisitors(['missing.com', 'empty.com']));
+    }
+
+    public function test_calendar_month_visitors_leave_out_the_previous_month(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-08-31 12:00:00', 'UTC'));
+        config(['app.timezone' => 'UTC']);
+
+        $this->assertSame(['unique' => 0, 'visits' => 2], (new Awstats($this->dataDir))->projectCalendarMonthVisitors(['example.com']));
+    }
 }

@@ -68,7 +68,7 @@ class UsageCommandsTest extends TestCase
             });
         }
 
-        (require database_path('migrations/2026_10_07_000000_create_project_disk_usage_table.php'))->up();
+        (require database_path('migrations/2026_11_30_000000_create_project_usage_table.php'))->up();
 
         $this->statistics = new FakeStatistics;
         $this->statistics->domainSeries = [

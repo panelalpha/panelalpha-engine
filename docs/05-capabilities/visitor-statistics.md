@@ -26,6 +26,8 @@ The status-code breakdown is the exception: it follows the dates you name and gi
 
 A date range can span at most ten years.
 
+Every project in the project list also carries this month's figures (`visitors`: `unique` and `visits`). They are read every hour from the statistics, which take in the access logs once a day. They are its domains' figures added together, so someone who visited two of its domains counts twice. `visitors` is `null` until the first measurement.
+
 Transfer counts every response, including crawlers, so it is higher than the visitor chart for the same days. Only traffic logged after you update is counted. Older logs are left out.
 
 Country, continent and region lists stay empty until a City database is on this VPS. That download is not part of install and it is not on a schedule. Visitor addresses are looked up on this VPS only. They are never sent to a public geolocation service.

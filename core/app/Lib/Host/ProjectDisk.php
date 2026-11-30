@@ -2,17 +2,17 @@
 
 namespace App\Lib\Host;
 
+use App\Lib\Usage\StoredProjectUsage;
 use App\Models\User;
 use App\System;
 use App\System\Privileged;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
  * Disk use of every project, read on the host one project at a time and stored so reading never waits on `du`:
- * its files (home without ~/docker), and ~/docker with the root-owned images, build cache and volumes.
+ * its files (home without ~/docker), and ~/docker with the root-owned images, build cache and volumes. Only the
+ * latest measurement is kept.
  */
 class ProjectDisk
 {
@@ -25,7 +25,12 @@ class ProjectDisk
         $this->runOnHost = $runOnHost ?? fn (array $argv): string => (new System)->exec($argv);
     }
 
-    /** @return int rows written */
+    /**
+     * A project deleted while its walk ran gets a row after its cleanup, so rows of projects that no longer exist are
+     * dropped at the end.
+     *
+     * @return int projects measured
+     */
     public function sample(?Carbon $now = null): int
     {
         $at = ($now ?? Carbon::now('UTC'))->copy()->setTimezone('UTC')->format('Y-m-d H:i:s');
@@ -33,6 +38,7 @@ class ProjectDisk
         foreach (self::homes() as $username => $home) {
             $written += $this->sampleOne($username, $home, $at);
         }
+        StoredProjectUsage::forgetDeletedProjects();
 
         return $written;
     }
@@ -64,15 +70,12 @@ class ProjectDisk
         if ($bytes === null) {
             return 0;
         }
-        DB::table('project_disk_usage')->insert(['timestamp' => $at, 'username' => $username] + $bytes);
+        StoredProjectUsage::write(
+            [['username' => $username, 'disk_measured_at' => $at] + $bytes],
+            ['files_bytes', 'docker_bytes', 'disk_measured_at'],
+        );
 
         return 1;
-    }
-
-    /** Every measurement of $username, so a project created again under that name shows none until its own. */
-    public static function forget(string $username): void
-    {
-        DB::table('project_disk_usage')->where('username', $username)->delete();
     }
 
     /**
@@ -83,15 +86,17 @@ class ProjectDisk
      */
     public static function latest(string $username): ?array
     {
-        try {
-            $row = DB::table('project_disk_usage')
-                ->where('username', $username)
-                ->orderByDesc('timestamp')
-                ->first();
-        } catch (QueryException) {
-            return null;
-        }
-        if ($row === null) {
+        return self::fromRow(StoredProjectUsage::of($username));
+    }
+
+    /**
+     * The disk part of a stored usage row; null when there is no row or its disk was never measured.
+     *
+     * @return ?array{files_bytes: ?int, docker_bytes: ?int, total_bytes: ?int, measured_at: string}
+     */
+    public static function fromRow(?object $row): ?array
+    {
+        if ($row === null || ($row->disk_measured_at ?? null) === null) {
             return null;
         }
         $files = $row->files_bytes === null ? null : (int) $row->files_bytes;
@@ -101,14 +106,8 @@ class ProjectDisk
             'files_bytes' => $files,
             'docker_bytes' => $docker,
             'total_bytes' => $files === null && $docker === null ? null : (int) $files + (int) $docker,
-            'measured_at' => Carbon::parse((string) $row->timestamp, 'UTC')->toIso8601ZuluString(),
+            'measured_at' => Carbon::parse((string) $row->disk_measured_at, 'UTC')->toIso8601ZuluString(),
         ];
-    }
-
-    /** How long measurements are kept. */
-    public static function daysKept(): int
-    {
-        return max(1, (int) env('PROJECT_DISK_USAGE_DAYS', 30));
     }
 
     /** @return array<string, array{files_bytes: ?int, docker_bytes: ?int}> */

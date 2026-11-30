@@ -93,7 +93,8 @@ class ProjectDiskTest extends TestCase
         $files = 3000;
         $disk->sample(Carbon::parse('2026-10-07 09:15:00', 'UTC'));
 
-        $this->assertSame(0, DB::table('project_disk_usage')->where('username', 'stranger')->count());
+        $this->assertSame(0, DB::table('project_usage')->where('username', 'stranger')->count());
+        $this->assertSame(1, DB::table('project_usage')->where('username', 'shop')->count(), 'only the latest is kept');
         $this->assertSame([
             'files_bytes' => 3000,
             'docker_bytes' => 5000,
@@ -108,7 +109,7 @@ class ProjectDiskTest extends TestCase
         $disk = new ProjectDisk(fn (array $argv): string => throw new \RuntimeException('nsenter failed'));
 
         $this->assertSame(0, $disk->sample());
-        $this->assertSame(0, DB::table('project_disk_usage')->count());
+        $this->assertSame(0, DB::table('project_usage')->count());
     }
 
     public function test_a_project_whose_walk_times_out_loses_only_its_own_row(): void
@@ -128,7 +129,7 @@ class ProjectDiskTest extends TestCase
         });
 
         $this->assertSame(2, $disk->sample());
-        $this->assertSame(['blog', 'shop'], DB::table('project_disk_usage')->orderBy('username')->pluck('username')->all());
+        $this->assertSame(['blog', 'shop'], DB::table('project_usage')->orderBy('username')->pluck('username')->all());
     }
 
     public function test_every_project_carries_its_disk_use_without_running_du(): void
@@ -137,8 +138,8 @@ class ProjectDiskTest extends TestCase
         $this->project('blog', ['disk_space_limit' => -1]);
         $this->project('fresh');
         foreach (['shop' => [1000, 5000], 'blog' => [7, null]] as $username => [$files, $docker]) {
-            DB::table('project_disk_usage')->insert([
-                'timestamp' => '2026-10-07 09:15:00', 'username' => $username, 'files_bytes' => $files, 'docker_bytes' => $docker,
+            DB::table('project_usage')->insert([
+                'disk_measured_at' => '2026-10-07 09:15:00', 'username' => $username, 'files_bytes' => $files, 'docker_bytes' => $docker,
             ]);
         }
         $token = Admin::rootAccount()->createToken('admin', ['*'])->plainTextToken;
@@ -161,23 +162,35 @@ class ProjectDiskTest extends TestCase
     public function test_an_engine_not_migrated_yet_still_serves_its_projects(): void
     {
         $this->project('shop');
-        DB::statement('DROP TABLE project_disk_usage');
+        DB::statement('DROP TABLE project_usage');
         $token = Admin::rootAccount()->createToken('admin', ['*'])->plainTextToken;
 
         $this->assertNull(ProjectDisk::latest('shop'));
         $this->withToken($token)->getJson('/api/projects/all')->assertOk()->assertJsonPath('data.0.disk', null);
     }
 
-    public function test_prune_drops_measurements_past_the_retention(): void
+    public function test_a_row_left_by_a_project_deleted_during_its_walk_is_dropped_by_the_next_sample(): void
     {
-        foreach (['2026-08-01 00:00:00', '2026-10-06 00:00:00'] as $at) {
-            DB::table('project_disk_usage')->insert(['timestamp' => $at, 'username' => 'shop', 'files_bytes' => 1, 'docker_bytes' => 1]);
-        }
-        $this->travelTo(Carbon::parse('2026-10-07 12:00:00', 'UTC'));
+        $this->project('shop');
+        DB::table('project_usage')->insert(['username' => 'deleted', 'files_bytes' => 1, 'docker_bytes' => 1, 'disk_measured_at' => '2026-10-07 09:00:00']);
 
-        $this->artisan('metrics:prune')->assertSuccessful();
+        (new ProjectDisk(fn (array $argv): string => "D\tshop\t1000\t5000\n"))->sample(Carbon::parse('2026-10-07 09:15:00', 'UTC'));
 
-        $this->assertSame(['2026-10-06 00:00:00'], DB::table('project_disk_usage')->pluck('timestamp')->all());
+        $this->assertSame(['shop'], DB::table('project_usage')->pluck('username')->all());
+    }
+
+    public function test_a_disk_sample_keeps_the_transfer_on_the_same_row(): void
+    {
+        $this->project('shop');
+        DB::table('project_usage')->insert([
+            'username' => 'shop', 'month' => '2026-10', 'used_bytes' => 4096, 'unique_visitors' => 3, 'visits' => 9,
+            'traffic_measured_at' => '2026-10-07 09:00:00',
+        ]);
+
+        (new ProjectDisk(fn (array $argv): string => "D\tshop\t1000\t5000\n"))->sample(Carbon::parse('2026-10-07 09:15:00', 'UTC'));
+
+        $row = DB::table('project_usage')->where('username', 'shop')->first();
+        $this->assertSame([1000, 5000, 4096, 3, 9], [(int) $row->files_bytes, (int) $row->docker_bytes, (int) $row->used_bytes, (int) $row->unique_visitors, (int) $row->visits]);
     }
 
     /** @param array<string, mixed> $details */

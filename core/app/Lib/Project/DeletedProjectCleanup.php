@@ -3,8 +3,8 @@
 namespace App\Lib\Project;
 
 use App\Auth\TokenAbilities;
-use App\Lib\Host\ProjectDisk;
 use App\Lib\Host\ProjectStats;
+use App\Lib\Usage\StoredProjectUsage;
 use App\Models\PersonalAccessToken;
 use App\Models\SecretVaultEntry;
 use Illuminate\Database\DetectsConcurrencyErrors;
@@ -25,7 +25,7 @@ class DeletedProjectCleanup
     public function forget(string $username): void
     {
         $this->attempt('metrics', $username, static fn () => ProjectStats::forget($username));
-        $this->attempt('disk usage', $username, static fn () => ProjectDisk::forget($username));
+        $this->attempt('usage', $username, static fn () => StoredProjectUsage::forget($username));
         $this->attempt('token scopes', $username, fn () => $this->forgetTokenScopes($username));
         $this->attempt('vault entries', $username, fn () => $this->forgetVaultEntries($username));
     }

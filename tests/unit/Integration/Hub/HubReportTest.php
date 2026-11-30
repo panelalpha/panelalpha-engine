@@ -204,6 +204,23 @@ class HubReportTest extends HubTestCase
             'memory_limit_bytes' => null, 'sampled_at' => '2026-11-24T09:59:07Z'], $containers[0]);
     }
 
+    public function test_disk_is_the_stored_measurement_and_null_while_only_the_transfer_is_known(): void
+    {
+        $connection = $this->pushConnection();
+        $this->project('shop');
+        $this->project('blog');
+        DB::table('project_usage')->insert([
+            ['username' => 'shop', 'files_bytes' => 1000, 'docker_bytes' => 5000, 'disk_measured_at' => '2026-11-24 09:45:00', 'month' => null, 'used_bytes' => null, 'traffic_measured_at' => null],
+            ['username' => 'blog', 'files_bytes' => null, 'docker_bytes' => null, 'disk_measured_at' => null, 'month' => '2026-11', 'used_bytes' => 7, 'traffic_measured_at' => '2026-11-24 09:00:00'],
+        ]);
+
+        $disks = array_column(HubReport::build($connection)['projects'], 'disk', 'username');
+
+        $this->assertSame(['total_bytes' => 6000, 'files_bytes' => 1000, 'docker_bytes' => 5000, 'measured_at' => '2026-11-24T09:45:00Z'],
+            array_diff_key($disks['shop'], ['limit_bytes' => true]));
+        $this->assertNull($disks['blog']);
+    }
+
     public function test_a_report_of_many_projects_is_built_from_the_database_in_well_under_a_second(): void
     {
         $connection = $this->pushConnection();

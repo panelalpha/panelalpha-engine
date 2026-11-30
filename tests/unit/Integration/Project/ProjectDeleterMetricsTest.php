@@ -21,7 +21,7 @@ class ProjectDeleterMetricsTest extends TestCase
         'project_metrics_hourly',
         'project_container_metrics',
         'project_container_metrics_hourly',
-        'project_disk_usage',
+        'project_usage',
     ];
 
     protected function setUp(): void
@@ -56,7 +56,7 @@ class ProjectDeleterMetricsTest extends TestCase
         DB::table('project_metrics_hourly')->insert(['timestamp' => $hour, 'username' => $username, 'cpu_percent' => 1.0, 'samples' => 1]);
         DB::table('project_container_metrics')->insert(['timestamp' => $at, 'username' => $username, 'cpu_percent' => 1.0] + $container);
         DB::table('project_container_metrics_hourly')->insert(['timestamp' => $hour, 'username' => $username, 'cpu_percent' => 1.0, 'samples' => 1] + $container);
-        DB::table('project_disk_usage')->insert(['timestamp' => $at, 'username' => $username, 'files_bytes' => 1, 'docker_bytes' => 1]);
+        DB::table('project_usage')->insert(['disk_measured_at' => $at, 'username' => $username, 'files_bytes' => 1, 'docker_bytes' => 1]);
     }
 
     private function deleter(): ProjectDeleter

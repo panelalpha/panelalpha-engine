@@ -109,6 +109,21 @@ use OpenApi\Attributes as OA;
             nullable: true,
         ),
         new OA\Property(
+            property: 'visitors',
+            description: 'Visitors this calendar month, measured hourly in the background from the visitor statistics; '
+                .'null before the first measurement. month is the month it counts. unique and visits are the '
+                .'unique and visits.total that GET /projects/{username}/domains/{domain}/visitors gives for that '
+                .'month, summed over the project\'s domains, so a visitor of two of its domains counts twice.',
+            properties: [
+                new OA\Property(property: 'month', type: 'string', example: '2026-11'),
+                new OA\Property(property: 'unique', type: 'integer', example: 412),
+                new OA\Property(property: 'visits', type: 'integer', example: 1287),
+                new OA\Property(property: 'measured_at', type: 'string', example: '2026-11-30T09:00:01Z'),
+            ],
+            type: 'object',
+            nullable: true,
+        ),
+        new OA\Property(
             property: 'unreadable_secrets',
             type: 'array',
             items: new OA\Items(type: 'string'),

@@ -36,6 +36,15 @@ interface Statistics
     public function projectCalendarMonthBytes(array $domains): int;
 
     /**
+     * Calendar-month visitors of a project in the host timezone: unique hosts
+     * and visits, each summed over the given domains.
+     *
+     * @param  list<string>  $domains
+     * @return array{unique: int, visits: int}
+     */
+    public function projectCalendarMonthVisitors(array $domains): array;
+
+    /**
      * Visitor overview for a domain.
      *
      * @return array{

@@ -71,6 +71,23 @@ class Awstats implements Statistics
         return $sum;
     }
 
+    public function projectCalendarMonthVisitors(array $domains): array
+    {
+        $now = Carbon::now();
+        $start = $now->copy()->startOfMonth()->toDateString();
+        $end = $now->copy()->endOfMonth()->toDateString();
+        $unique = 0;
+        $visits = 0;
+        foreach ($domains as $domain) {
+            foreach ($this->monthFiles($domain, $start, $end) as $contents) {
+                $unique += $this->generalInt($contents, 'TotalUnique');
+                $visits += array_sum(array_column($this->parseDayRows($contents), 'visits'));
+            }
+        }
+
+        return ['unique' => $unique, 'visits' => $visits];
+    }
+
     public function domainVisitors(string $domain, string $start, string $end): array
     {
         $unique = 0;

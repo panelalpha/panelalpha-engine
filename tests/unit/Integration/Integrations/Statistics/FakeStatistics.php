@@ -80,6 +80,18 @@ final class FakeStatistics implements Statistics
         return $sum;
     }
 
+    public function projectCalendarMonthVisitors(array $domains): array
+    {
+        $unique = 0;
+        $visits = 0;
+        foreach ($domains as $domain) {
+            $unique += (int) ($this->visitors[$domain]['unique'] ?? 0);
+            $visits += (int) ($this->visitors[$domain]['visits']['total'] ?? 0);
+        }
+
+        return ['unique' => $unique, 'visits' => $visits];
+    }
+
     public function domainVisitors(string $domain, string $start, string $end): array
     {
         return $this->visitors[$domain] ?? [

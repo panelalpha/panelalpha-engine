@@ -7,6 +7,7 @@ use App\Lib\Host\ProjectStats;
 use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\ProjectListFacts;
 use App\Lib\Project\ProjectOverview;
+use App\Lib\Usage\StoredProjectUsage;
 use App\Models\Backup;
 use App\Models\HubConnection;
 use App\Models\User;
@@ -230,22 +231,18 @@ final class HubReport
         if ($usernames === []) {
             return [];
         }
-        $newest = DB::table('project_disk_usage')->selectRaw('username, MAX(timestamp) AS newest')
-            ->whereIn('username', $usernames)->groupBy('username');
-        $rows = DB::table('project_disk_usage')
-            ->joinSub($newest, 'newest', fn ($join) => $join->on('project_disk_usage.username', '=', 'newest.username')
-                ->on('project_disk_usage.timestamp', '=', 'newest.newest'))
-            ->get(['project_disk_usage.*']);
-
         $disks = [];
-        foreach ($rows as $row) {
+        foreach (array_intersect_key(StoredProjectUsage::all(), array_flip($usernames)) as $username => $row) {
+            if ($row->disk_measured_at === null) {
+                continue;
+            }
             $files = HubValues::count($row->files_bytes);
             $docker = HubValues::count($row->docker_bytes);
-            $disks[(string) $row->username] = [
+            $disks[(string) $username] = [
                 'total_bytes' => $files === null && $docker === null ? null : (int) $files + (int) $docker,
                 'files_bytes' => $files,
                 'docker_bytes' => $docker,
-                'measured_at' => Carbon::parse((string) $row->timestamp, 'UTC')->toIso8601ZuluString(),
+                'measured_at' => Carbon::parse((string) $row->disk_measured_at, 'UTC')->toIso8601ZuluString(),
             ];
         }
 
