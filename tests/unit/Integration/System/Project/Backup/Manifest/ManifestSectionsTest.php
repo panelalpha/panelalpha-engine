@@ -4,14 +4,18 @@ namespace Tests\Integration\System\Project\Backup\Manifest;
 
 use App\Models\BackupContainer;
 use App\Models\BackupSchedule;
+use App\Models\MysqlDatabase;
 use App\Models\ProxyRule;
 use App\Models\SftpAccount;
+use App\Models\User;
 use App\System\Project\Backup\Manifest\AccessSection;
+use App\System\Project\Backup\Manifest\DatabasesSection;
 use App\System\Project\Backup\Manifest\DeploySection;
 use App\System\Project\Backup\Manifest\EnvironmentSection;
 use App\System\Project\Backup\Manifest\LimitsSection;
 use App\System\Project\Backup\Manifest\ProjectSection;
 use App\System\Project\Backup\Manifest\SftpSection;
+use App\System\Project\Backup\Manifest\WordPressSection;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
@@ -45,6 +49,89 @@ class ManifestSectionsTest extends TestCase
         $this->assertTrue($project['suspended']);
         $this->assertTrue($project['protected']);
         $this->assertFalse($project['system']);
+    }
+
+    public function test_the_project_section_carries_the_account_values_a_restore_rewrites(): void
+    {
+        $user = $this->makeUser('alice', ['template' => 'dind', 'home_dir' => '/home/alice', 'UID' => 1201, 'GID' => 1202]);
+        $this->makeMainDomain($user, 'shop.example.test');
+
+        $project = (new ProjectSection())->describe($this->project($user->fresh()));
+
+        $this->assertSame('alice.example.test', $project['domain']);
+        $this->assertSame('https://shop.example.test', $project['public_url']);
+        $this->assertSame('/home/alice', $project['home_dir']);
+        $this->assertSame(1201, $project['uid']);
+        $this->assertSame(1202, $project['gid']);
+        $this->assertSame('active', $project['status']);
+    }
+
+    public function test_the_databases_section_names_the_application_database(): void
+    {
+        $user = $this->makeUser('alice', ['template' => 'dind', 'mysql_prefix' => 'alice_']);
+        MysqlDatabase::create(['user_id' => $user->id, 'database' => 'alice_app']);
+        MysqlDatabase::create(['user_id' => $user->id, 'database' => 'alice_stats']);
+
+        $mysql = (new DatabasesSection())->describe($this->project($user->fresh()));
+
+        $this->assertSame(['alice_app', 'alice_stats'], $mysql['databases']);
+        $this->assertSame('alice_app', $mysql['app_database']);
+    }
+
+    public function test_a_project_without_the_deploys_database_names_no_application_database(): void
+    {
+        $user = $this->makeUser('alice', ['mysql_prefix' => 'alice_']);
+        MysqlDatabase::create(['user_id' => $user->id, 'database' => 'alice_wp']);
+
+        $this->assertNull((new DatabasesSection())->describe($this->project($user->fresh()))['app_database']);
+    }
+
+    public function test_the_wordpress_section_records_the_addresses_and_the_document_root_below_the_main_domain(): void
+    {
+        $user = $this->wordPressUser(null);
+
+        $wordpress = $this->wordPressSection()->describe($this->project($user));
+
+        $this->assertSame([
+            'home' => 'https://shop.example.test',
+            'siteurl' => 'https://shop.example.test/wp',
+            'document_root' => 'public_html',
+            'install_path' => 'public_html',
+        ], $wordpress);
+    }
+
+    public function test_a_wordpress_in_a_subdirectory_records_its_own_path_below_the_main_domain(): void
+    {
+        $user = $this->wordPressUser('/home/alice/shop.example.test/public_html/blog');
+
+        $wordpress = $this->wordPressSection()->describe($this->project($user));
+
+        $this->assertSame('public_html', $wordpress['document_root']);
+        $this->assertSame('public_html/blog', $wordpress['install_path']);
+    }
+
+    public function test_a_document_root_outside_the_main_domains_directory_is_recorded_as_null(): void
+    {
+        $user = $this->wordPressUser(null);
+        $domain = $user->getMainDomain();
+        $domain->setDocumentRoot('/public_html');
+        $domain->save();
+
+        $wordpress = $this->wordPressSection()->describe($this->project($user->fresh()));
+
+        $this->assertNull($wordpress['document_root']);
+        $this->assertNull($wordpress['install_path']);
+    }
+
+    public function test_only_a_php_hosting_wordpress_has_a_wordpress_section(): void
+    {
+        $php = $this->makeUser('alice');
+        $php->setAttribute('app_type', 'php');
+        $php->save();
+        $container = $this->makeUser('bob', ['template' => 'dind']);
+
+        $this->assertSame([], $this->wordPressSection()->describe($this->project($php)));
+        $this->assertSame([], $this->wordPressSection()->describe($this->project($container)));
     }
 
     public function test_the_limits_section_keeps_unset_and_unlimited_apart(): void
@@ -149,6 +236,25 @@ class ManifestSectionsTest extends TestCase
         $this->assertArrayNotHasKey('cloudflare-api-token', $access['settings']);
         $this->assertStringNotContainsString('cf-secret', json_encode($access, JSON_THROW_ON_ERROR));
         $this->assertFalse($access['site_password']['enabled']);
+    }
+
+    private function wordPressUser(?string $installPath): User
+    {
+        $user = $this->makeUser('alice', [], 'shop.example.test');
+        $user->setAttribute('app_type', 'wordpress');
+        $user->setAttribute('app_path', $installPath);
+        $user->save();
+        $this->makeMainDomain($user, 'shop.example.test');
+
+        return $user->fresh();
+    }
+
+    private function wordPressSection(): WordPressSection
+    {
+        return new WordPressSection(static fn (User $user, string $option): string => [
+            'home' => 'https://shop.example.test',
+            'siteurl' => 'https://shop.example.test/wp',
+        ][$option]);
     }
 
     private function proxyRule(string $username, int $port, bool $generated): void

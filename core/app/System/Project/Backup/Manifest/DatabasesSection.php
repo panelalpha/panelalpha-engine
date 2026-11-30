@@ -5,8 +5,9 @@ namespace App\System\Project\Backup\Manifest;
 use App\Models\MysqlDatabase;
 use App\Models\MysqlUser;
 use App\System\Project as UserProject;
+use App\System\Project\Dind\AppDatabase;
 
-/** The project's databases, and each MySQL user with the password hash it signs in with and its grants. */
+/** The project's databases, its application database, and each MySQL user with the hash it signs in with and its grants. */
 final class DatabasesSection implements ManifestSection
 {
     public function name(): string
@@ -24,6 +25,7 @@ final class DatabasesSection implements ManifestSection
                 static fn (MysqlDatabase $database): string => $database->database,
                 $user->getMysqlDatabases(),
             ),
+            'app_database' => AppDatabase::isOwnedBy($user) ? AppDatabase::nameFor($user) : null,
             'users' => array_map(
                 fn (MysqlUser $account): array => $this->user($project, $account->user),
                 MysqlUser::query()->where('user_id', $user->id)->orderBy('id')->get()->all(),

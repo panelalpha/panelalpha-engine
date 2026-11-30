@@ -39,6 +39,8 @@ engine depends on: use a folder below them. **A store that already sits at one o
 these paths refuses every change, a rename included, until you move it** to a
 folder such as `/opt/panelalpha/backups/`.
 
+**One store per Engine.** Two Engines must never write their regular backups into the same store, or into the same folder or `prefix` of one store. Each Engine files a backup under `<project name>/<backup ID>/` and counts its backup IDs on its own, so a project of the same name on the second Engine writes over the first one's backup files, and deleting a backup on one Engine deletes the other's. Give every Engine its own bucket, folder or `prefix`.
+
 A `local` store is also refused inside a project's home (`/home/<project>` and
 anything below it): a restore of that project replaces its home and the store
 with it, and the project could read every backup written there.
@@ -92,7 +94,23 @@ Back up this project, databases only, with the note "before the plugin update".
 | Traditional PHP | `home.tar.gz` (the home folder), one `database-<name>.sql.gz` per database, `manifest.json` |
 | Container | `files.tar.gz` (`~/project`), `panelalpha.tar.gz` (`~/.panelalpha`: the login and settings the app was set up with), one `volume-<name>.tar.gz` per data volume, one `database-<name>.sql.gz` per database, `manifest.json` |
 
-`manifest.json` describes the project as it was: its domains and their certificates, cron jobs, limits, PHP settings, environment variables, databases with each user's password hash and grants, FTP and SFTP logins, the site password, and the deploy settings and source. It is written last and lists every other item with its size and checksum, so a store folder that holds it holds a complete backup. A part the engine could not read is listed under `incomplete` instead of failing the backup. A restore onto this server reads neither the manifest nor `panelalpha.tar.gz`: they are there so the project can be set up again on another server.
+`manifest.json` describes the project as it was: its domains and their certificates, cron jobs, limits, PHP settings, environment variables, databases with each user's password hash and grants, FTP and SFTP logins, the site password, and the deploy settings and source. It is written last and lists every other item with its size and checksum, so a store folder that holds it holds a complete backup. A part the engine could not read is listed under `incomplete` instead of failing the backup.
+
+The manifest is written so that a new project can be set up from it alone, with no original project and nothing from this engine's database:
+
+| Field | What it holds |
+|---|---|
+| `schema_version` | The layout the rest of the manifest follows, now `1` |
+| `project.domain`, `project.main_domain` | The project's own domain and its main domain |
+| `project.public_url` | The address the project answered on: its main domain, over `https://` unless SSL is turned off for it |
+| `project.home_dir`, `project.uid`, `project.gid` | The account's home folder and its user and group IDs, which the restored files may hold as they are |
+| `project.status` | `active` or `suspended` |
+| `mysql.app_database` | The database a container project's deploy made for its application, or null when it has none |
+| `wordpress.home`, `wordpress.siteurl` | A traditional PHP WordPress site's addresses, as WordPress stores them |
+| `wordpress.document_root` | The main domain's document root, relative to the main domain's folder: `public_html` for `/shop.example.com/public_html`, an empty string for the folder itself, null for a document root outside it |
+| `wordpress.install_path` | The folder WordPress is installed in, relative to the same folder: the document root, or a folder below it such as `public_html/blog` |
+
+`wordpress` is empty for a container project and for a traditional PHP project that is not a WordPress site. A restore onto this server reads neither the manifest nor `panelalpha.tar.gz`: they are there so the project can be set up again on another server.
 
 **Protect the store like the project itself.** The manifest holds the project's secrets as they are: environment variable values, the app's login and its database password, the private keys of installed and issued certificates, and password hashes. Credentials for other services, such as the Git token or deploy key and the Cloudflare and registry tokens, are left out and only named, to be set again.
 

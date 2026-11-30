@@ -42,7 +42,7 @@ class BackupManifestTest extends TestCase
 
         $document = (new BackupManifest($this->project($user), $record, []))->document();
 
-        $this->assertSame(1, $document['manifest_version']);
+        $this->assertSame(1, $document['schema_version']);
         $this->assertSame(['version' => '9.9.9'], $document['engine']);
         $this->assertSame($record->id, $document['backup']['id']);
         $this->assertSame('manual', $document['backup']['kind']);
