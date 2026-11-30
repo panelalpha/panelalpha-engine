@@ -2,8 +2,9 @@
 #
 # installer.sh's stack start and checks against a fake docker: sites-http
 # comes up on its own once the rest of the stack runs, an update fails when a
-# service is not running or runs without a network, and a container left
-# Created by a failed start is removed before `up`.
+# service is not running or runs without a network, a container left
+# Created by a failed start is removed before `up`, and a root-broker container
+# compose keeps restarts its services onto the new tree.
 #
 #   bash tests/scripts/installer-stack.test.sh
 
@@ -14,7 +15,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 # installer.sh installs an engine when sourced, so cut out the functions.
-for fn in remove_unstarted_containers check_engine_stack start_engine_stack; do
+for fn in remove_unstarted_containers check_engine_stack start_engine_stack restart_kept_broker; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -34,6 +35,7 @@ check() {
 }
 
 echo_info() { echo "info:$1"; }
+echo_warning() { echo "warning:$1"; }
 echo_error() {
     echo "error:$1"
     exit 101
@@ -42,13 +44,19 @@ echo_error() {
 sleep() { sed -i 's/ restarting 1$/ running 1/' "$TMP/state"; }
 
 # $TMP/state: one "service id status networks" line per container.
-# $TMP/ups: every `compose up`, as `up <arguments>`.
+# $TMP/ups: every `compose up`, as `up <arguments>`; $TMP/execs: every `compose exec`.
+# $TMP/kept: services whose container `up` leaves running; $TMP/exec-fails: every `compose exec` fails.
 docker() {
     local a svc='' id args="$*"
     case "$1" in
     compose)
         case " $args " in
         *" up "*) compose_up "${args#* up }" ;;
+        *" ps -q "*) awk -v s="${!#}" '$1 == s { print $2 }' "$TMP/state" ;;
+        *" exec "*)
+            echo "exec ${args#* exec }" >>"$TMP/execs"
+            [ ! -f "$TMP/exec-fails" ]
+            ;;
         *) cat "$TMP/services" ;;
         esac
         ;;
@@ -81,6 +89,7 @@ compose_up() { # <up arguments>
     containers >"$TMP/before-$(wc -l <"$TMP/ups")"
     named=$(tr ' ' '\n' <<<"$1" | grep -v '^-')
     for svc in ${named:-$(cat "$TMP/services")}; do
+        grep -qx "$svc" "$TMP/kept" && continue
         sed -i "/^${svc} /d" "$TMP/state"
         echo "${svc} new-${svc} running 1" >>"$TMP/state"
     done
@@ -91,17 +100,22 @@ stack() { # stack <state lines...>
     awk '{ print $1 }' "$TMP/state" >"$TMP/services"
     : >"$TMP/removed"
     : >"$TMP/ups"
-    rm -f "$TMP"/before-*
+    : >"$TMP/execs"
+    : >"$TMP/kept"
+    rm -f "$TMP"/before-* "$TMP/exec-fails"
 }
 
 fresh() { # fresh <enabled services...>
     printf '%s\n' "$@" >"$TMP/services"
     : >"$TMP/state"
     : >"$TMP/ups"
-    rm -f "$TMP"/before-*
+    : >"$TMP/execs"
+    : >"$TMP/kept"
+    rm -f "$TMP"/before-* "$TMP/exec-fails"
 }
 
 ups() { paste -sd'|' "$TMP/ups"; }
+execs() { paste -sd'|' "$TMP/execs"; }
 containers() { awk '{ print $2 }' "$TMP/state" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//'; }
 
 stack "core c1 running 1" "cache-registry c2 running 1" "mail c3 running 1"
@@ -155,6 +169,33 @@ start_engine_stack
 check "a stack without sites-http's profile never names it, which would enable it" \
     "up -d --remove-orphans core root-broker metrics" "$(ups)"
 check "so it gets no container" "new-core new-metrics new-root-broker" "$(containers)"
+
+stack "core c1 running 1" "root-broker c2 running 1" "metrics c4 running 1"
+start_engine_stack >/dev/null
+check "a root-broker compose recreates starts on the new tree by itself" "" "$(execs)"
+
+stack "core c1 running 1" "root-broker c2 running 1" "metrics c4 running 1"
+echo root-broker >"$TMP/kept"
+out=$(start_engine_stack)
+check "a root-broker compose keeps restarts its services, one after the other" \
+    "exec -T root-broker s6-svc -T 10000 -wr -r /run/service/root-broker|exec -T root-broker s6-svc -T 10000 -wr -r /run/service/tenant-network" \
+    "$(execs)"
+check "it keeps its container" "c2 new-core new-metrics" "$(containers)"
+check "and says the broker runs the new code" "info:The root broker runs this tree's code" "$out"
+
+stack "core c1 running 1" "root-broker c2 running 1"
+echo root-broker >"$TMP/kept"
+touch "$TMP/exec-fails"
+out=$(start_engine_stack)
+check "a restart that fails does not fail the update" "0" "$?"
+check "the next service is not tried" "exec -T root-broker s6-svc -T 10000 -wr -r /run/service/root-broker" "$(execs)"
+check "and the operator is told how to finish it" \
+    "warning:The root broker's root-broker did not restart and still runs the previous code; 'docker compose restart root-broker' starts it on this one" \
+    "$out"
+
+fresh core root-broker
+start_engine_stack >/dev/null
+check "a fresh install has no broker to restart" "" "$(execs)"
 
 echo
 echo "$PASS passed, $FAIL failed"

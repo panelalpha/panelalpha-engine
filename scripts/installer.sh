@@ -1883,13 +1883,29 @@ check_engine_stack() {
 
 # --remove-orphans frees ports dropped services hold; sites-http is recreated last, on its own.
 start_engine_stack() {
-    local compose=/opt/panelalpha/shared-hosting/docker-compose.yml services others
+    local compose=/opt/panelalpha/shared-hosting/docker-compose.yml services others broker
+    broker=$(docker compose -f "$compose" ps -q root-broker 2>/dev/null)
     services=$(docker compose -f "$compose" config --services)
     mapfile -t others < <(grep -vx sites-http <<<"$services")
     docker compose -f "$compose" up -d --remove-orphans "${others[@]}"
     if grep -qx sites-http <<<"$services"; then
         docker compose -f "$compose" up -d sites-http
     fi
+    restart_kept_broker "$broker"
+}
+
+# Compose keeps a root-broker container whose image is unchanged, and its services still run the broker code they
+# started with; they restart onto the tree in place. A request already being served finishes in its own process.
+restart_kept_broker() { # <root-broker container before compose up>
+    local compose=/opt/panelalpha/shared-hosting/docker-compose.yml service
+    [ -n "$1" ] && [ "$(docker compose -f "$compose" ps -q root-broker 2>/dev/null)" = "$1" ] || return 0
+    for service in root-broker tenant-network; do
+        if ! docker compose -f "$compose" exec -T root-broker s6-svc -T 10000 -wr -r "/run/service/$service" >/dev/null 2>&1; then
+            echo_warning "The root broker's $service did not restart and still runs the previous code; 'docker compose restart root-broker' starts it on this one"
+            return 0
+        fi
+    done
+    echo_info "The root broker runs this tree's code"
 }
 
 # The build context paths a Dockerfile's COPY and ADD read, skipping COPY --from and here-documents, which are text in
