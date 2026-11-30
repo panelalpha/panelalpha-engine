@@ -15,6 +15,7 @@ return [
     \App\Mcp\Tools\Api\Backups\KeptBackupListTool::class,
     \App\Mcp\Tools\Api\Backups\KeptBackupDeleteTool::class,
     \App\Mcp\Tools\Api\Backups\KeptBackupGetTool::class,
+    \App\Mcp\Tools\Api\Backups\KeptBackupRestoreIntoTool::class,
     \App\Mcp\Tools\Api\BugReports\BugReportCreateTool::class,
     \App\Mcp\Tools\Api\Domains\DomainFindTool::class,
     \App\Mcp\Tools\Api\DomainACME\AcmeChallengeDeleteAllTool::class,

@@ -632,7 +632,13 @@ class EnsureTokenMayUseApiTest extends TestCase
     {
         $scoped = TokenAbilities::build(api: true, mcp: true, projects: ['alice']);
 
-        foreach ([['GET', 'api/backups/kept'], ['GET', 'api/backups/kept/{id}'], ['DELETE', 'api/backups/kept/{id}']] as $route) {
+        $routes = [
+            ['GET', 'api/backups/kept'],
+            ['GET', 'api/backups/kept/{id}'],
+            ['DELETE', 'api/backups/kept/{id}'],
+            ['POST', 'api/backups/kept/{id}/restore-into'],
+        ];
+        foreach ($routes as $route) {
             foreach ([false, true] as $internal) {
                 $this->assertSame(403, $this->through($scoped, internal: $internal, route: $route, params: ['id' => '7']), implode(' ', $route));
             }

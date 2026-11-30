@@ -41,6 +41,9 @@ final class ApiFeatures
      */
     public const BACKUP_KEEP_ON_DELETE = 'backup_keep_on_delete';
 
+    /** POST /backups/kept/{id}/restore-into restores a backup kept from a deleted project into a new project. */
+    public const BACKUP_KEPT_RESTORE_INTO = 'backup_kept_restore_into';
+
     /** @var list<string> */
     public const ALL = [
         self::PROJECT_SOURCE,
@@ -50,5 +53,6 @@ final class ApiFeatures
         self::BACKUP_RESTORE_INTO,
         self::BACKUP_RESTORE_INTO_CLASSIC,
         self::BACKUP_KEEP_ON_DELETE,
+        self::BACKUP_KEPT_RESTORE_INTO,
     ];
 }

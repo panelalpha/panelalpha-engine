@@ -28,6 +28,8 @@ use App\System\Project\Deployment\TemplateDeployMechanics;
 use App\System\Project\Dind;
 use App\System\Project\Dind\AppCredentialDelivery;
 use App\System\Project\Dind\CopiedAppFiles;
+use App\System\Project\Dind\CopiedFrom;
+use App\System\Project\Dind\CopiedFromProject;
 use App\System\Project\Dind\CopiedImages;
 use App\System\Project\Dind\CopiedRunFile;
 use App\System\Project\Dind\CopyVolumes;
@@ -168,6 +170,12 @@ class Project
     public function backup(BackupRecord $record): Backup
     {
         return new Backup($this, $record);
+    }
+
+    /** A backup kept from a deleted project whose MySQL prefix was $sourcePrefix, to be restored into this project. */
+    public function keptBackup(BackupRecord $record, string $sourcePrefix): Backup
+    {
+        return Backup::keptFor($this, $record, $sourcePrefix);
     }
 
     public function snapshots(): Snapshots
@@ -889,13 +897,24 @@ class Project
      */
     public function repointCopiedRunFile(ModelsUser $source, ?string $path = null): void
     {
+        $this->repointRunFileCopiedFrom(new CopiedFromProject($source), $path);
+    }
+
+    /** {@see repointCopiedRunFile()} for files copied from a project known by what they name of it. */
+    public function repointRunFileCopiedFrom(CopiedFrom $source, ?string $path = null): void
+    {
         if ($this->runtime instanceof Dind) {
-            (new CopiedRunFile($this->runtime))->repointFrom($source, $path ?? $this->runtime->userAppComposeFilePath());
+            (new CopiedRunFile($this->runtime))->repoint($source, $path ?? $this->runtime->userAppComposeFilePath());
         }
     }
 
     /** Files the copied application wrote with $source's database login get this project's ({@see CopiedAppFiles}). */
     public function repointCopiedAppFiles(ModelsUser $source): void
+    {
+        $this->repointAppFilesCopiedFrom(new CopiedFromProject($source));
+    }
+
+    public function repointAppFilesCopiedFrom(CopiedFrom $source): void
     {
         if ($this->runtime instanceof Dind) {
             (new CopiedAppFiles($this->runtime))->repointFrom($source);
@@ -930,7 +949,12 @@ class Project
     /** The login a recipe generated for $source, which the copied data was set up with, delivered to this account. */
     public function adoptCopiedAppCredentials(ModelsUser $source): void
     {
-        $stored = $source->getAppCredentials();
+        $this->adoptAppCredentialsCopiedFrom(new CopiedFromProject($source));
+    }
+
+    public function adoptAppCredentialsCopiedFrom(CopiedFrom $source): void
+    {
+        $stored = $source->appCredentials();
         if ($this->runtime instanceof Dind && $stored !== null) {
             (new AppCredentialDelivery($this->runtime))->adoptCopied($stored);
         }
@@ -942,10 +966,15 @@ class Project
      */
     public function adoptCopiedEnvVars(ModelsUser $source): void
     {
+        $this->adoptEnvVarsCopiedFrom(new CopiedFromProject($source));
+    }
+
+    public function adoptEnvVarsCopiedFrom(CopiedFrom $source): void
+    {
         if (! $this->runtime instanceof Dind) {
             return;
         }
-        $details = ModelsUser::copiedEnvDetails($source->getDetails());
+        $details = ModelsUser::copiedEnvDetails($source->details());
         if (is_array($details['env_vars'])) {
             $details['env_vars'] = (new CopiedRunFile($this->runtime))
                 ->repointedEnvVars($source, ApiAccess::withoutReservedKeys($details['env_vars']));

@@ -426,9 +426,20 @@ class User extends Authenticatable
             return [];
         }
 
-        $details = $this->transformSecretStrings($details, $this->decryptSecretString(...));
+        return self::readDetails($details, (string) $this->username);
+    }
 
-        return $this->decryptJsonDetails($details);
+    /**
+     * A details document as stored, read as {@see getDetails()} reads it, for a project whose row is gone.
+     *
+     * @param  array<string, mixed>  $stored
+     * @return array<string, mixed>
+     */
+    public static function readDetails(array $stored, string $owner): array
+    {
+        $decrypt = static fn (string $value): ?string => self::decryptedSecret($value, $owner);
+
+        return self::decryptJsonDetails(self::transformSecretStrings($stored, $decrypt), $decrypt);
     }
 
     /** Another process may have written the details since this model read them: only what it changed is saved ({@see DetailsWrite}). */
@@ -483,7 +494,7 @@ class User extends Authenticatable
         $details = is_array($value) ? $value : [];
 
         $details = $this->keepUnreadableAppDatabasePassword($details);
-        $details = $this->transformSecretStrings($details, $this->encryptSecretString(...));
+        $details = self::transformSecretStrings($details, $this->encryptSecretString(...));
 
         $this->attributes['details'] = json_encode($this->encryptJsonDetails($details));
     }
@@ -495,7 +506,7 @@ class User extends Authenticatable
      * @param  callable(string): ?string  $transform
      * @return array<string, mixed>
      */
-    private function transformSecretStrings(array $details, callable $transform): array
+    private static function transformSecretStrings(array $details, callable $transform): array
     {
         foreach (self::SECRET_STRING_DETAILS as $key) {
             if (self::isNonEmptyString($details[$key] ?? null)) {
@@ -538,13 +549,14 @@ class User extends Authenticatable
 
     /**
      * @param  array<string, mixed>  $details
+     * @param  callable(string): ?string  $decrypt
      * @return array<string, mixed>
      */
-    private function decryptJsonDetails(array $details): array
+    private static function decryptJsonDetails(array $details, callable $decrypt): array
     {
         foreach (self::ENCRYPTED_JSON_DETAILS as $key) {
             if (isset($details[$key]) && is_string($details[$key])) {
-                $decoded = $this->decryptSecretString($details[$key]);
+                $decoded = $decrypt($details[$key]);
                 $decoded = $decoded !== null ? json_decode($decoded, true) : null;
                 $details[$key] = is_array($decoded) ? $decoded : [];
             }
@@ -681,6 +693,11 @@ class User extends Authenticatable
      */
     private function decryptSecretString(string $value): ?string
     {
+        return self::decryptedSecret($value, (string) $this->username);
+    }
+
+    private static function decryptedSecret(string $value, string $owner): ?string
+    {
         if (! str_starts_with($value, self::ENCRYPTED_SECRET_PREFIX)) {
             return $value;
         }
@@ -689,7 +706,7 @@ class User extends Authenticatable
             return Crypt::decryptString(substr($value, strlen(self::ENCRYPTED_SECRET_PREFIX)));
         } catch (\Throwable $e) {
             Log::warning(
-                "Could not decrypt stored secret for user '{$this->username}' "
+                "Could not decrypt stored secret for user '{$owner}' "
                     .'(APP_KEY rotated?): '.$e->getMessage()
             );
 

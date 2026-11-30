@@ -13,7 +13,7 @@ use App\System\Services\Mysql\ImportAccount;
 final readonly class RestoreCopy
 {
     public function __construct(
-        private UserProject $source,
+        private string $sourcePrefix,
         private UserProject $target,
     ) {}
 
@@ -40,11 +40,7 @@ final readonly class RestoreCopy
 
     public function databaseName(string $name): string
     {
-        return DatabaseCopier::mapName(
-            $name,
-            $this->source->model()->getMysqlPrefix(),
-            $this->target->model()->getMysqlPrefix(),
-        );
+        return DatabaseCopier::mapName($name, $this->sourcePrefix, $this->target->model()->getMysqlPrefix());
     }
 
     /** The new project's own account on $database, which a copied dump is loaded as. */

@@ -134,16 +134,29 @@ Over the API that is `DELETE /projects/{username}` with `keep_backups` set to tr
 
 A kept backup belongs to no project. `GET /backups/kept` lists them, with the deleted project's name in `project_username` (`?project_username=shop` lists one project's), when it was deleted, its runtime (`container` or `php_hosting`) and `expires_at`. `GET /backups/kept/{id}` shows one, and `DELETE /backups/kept/{id}` deletes it and its files, as a task. A project created later under the same name does not get them: its backup list, its schedule and its restores never see them.
 
-Each kept backup also records what the project was when it was deleted: its settings, domains, database names, its MySQL users with how each signs in, its password hash and its grants, and the values a restore into a new project needs. The MySQL users are dropped with the project, so a later restore makes them again from this record. That record is what a later engine version uses to restore a kept backup into a new project; this version only keeps, lists and deletes them.
+Each kept backup also records what the project was when it was deleted: its settings, domains, database names, its MySQL users with how each signs in, its password hash and its grants, and the values a restore into a new project needs. The MySQL users are dropped with the project, so a restore makes them again from this record.
+
+### Restoring one into a new project
+
+```text
+Restore the kept backup of shop into a new project called shop2.
+```
+
+A kept backup is restored into a new project the way a backup of a live project is ([Into a new project](#into-a-new-project)): `POST /backups/kept/{id}/restore-into` takes the same `new_username`, `domain`, `email`, `limits` and `settings`, answers the same way (202, the new project and a `task_id`, then `async_status.restore` `completed` or `failed`), and a failed restore leaves the new project `failed`, to inspect and delete. On the server, `pae backup:kept:restore-into {id} --as=shop2`. The new project is of the deleted project's kind, with its settings, environment variables and the login a recipe generated, its databases under the new prefix, and the site on the new domain. What the deleted project was comes from the record above:
+
+- **A traditional PHP hosting backup.** Every MySQL user the project had is made again under the new prefix with a password of its own and the grants it had, and a WordPress is pointed at them and at the new domain.
+- **A container backup.** The new project signs in to its own application database, and the restored files that held the old login get the new one. A database beside the application's keeps the password of each login that used it, under the new prefix, from the password hash in the record. A login that did not sign in with `mysql_native_password` cannot be given its password, so a backup holding a database it used is refused, naming the database.
+
+The kept backup stays as it was, so it can be restored again, and is deleted when its retention ends like any other. A backup whose record cannot be read (one written by a later engine version, or sealed with an `APP_KEY` that has changed since) is refused with 409 before anything is created. GET /system/info lists `backup_kept_restore_into` in `features` on an engine that can do this.
 
 **They are deleted after 30 days**, counted from the project's delete. Change that with `deleted_project_backup_days` in `PUT /system/backup-settings` (0 keeps them until you delete them), or with `DELETED_PROJECT_BACKUP_DAYS` in `.env-core`; the API setting wins. A new value applies to every kept backup at once, those kept before it too. `backup:kept:prune` deletes the ones past it once a day.
 
-Only a token that is not limited to some projects can keep, list or delete them. A project-scoped token is refused with 403 when it sends `keep_backups`, and on every `/backups/kept` route; the assistant tools for them are not offered to it.
+Only a token that is not limited to some projects can keep, list, restore or delete them. A project-scoped token is refused with 403 when it sends `keep_backups`, and on every `/backups/kept` route; the assistant tools for them are not offered to it.
 
 Two things to know:
 
 - A kept backup in a `local` store still takes up space on the server, but it is no project's any more, so it counts toward no project's disk use, and nothing that frees disk space on its own removes it. Delete it, or let the retention do it.
-- The project's secrets in that record (environment variables, the application database password, the login a recipe generated, the MySQL users' password hashes) are encrypted with the engine's key. If the engine's `APP_KEY` changes, they can no longer be read.
+- The project's secrets in that record (environment variables, the application database password, the login a recipe generated, the MySQL users' password hashes) are encrypted with the engine's key. If the engine's `APP_KEY` changes, they can no longer be read, and the backup can no longer be restored into a new project.
 
 ## Download one part
 
@@ -337,6 +350,14 @@ Restore the newest backup of tshop into a new project called tshop2.
 
 Mode: modify. Tools: `backup_restore_into` with `name` (the source project), `id`, `new_name` and `domain`, `task_get`, `project_get`. Check: the call answers 202 with the new project and a `task_id`; poll until `details.async_status.restore` is `completed`; `tshop` still serves and its backup list is unchanged; `tshop2` answers on its own domain.
 
+**Restore a deleted project's backup into a new project**
+
+```text
+Delete tshop3 but keep its backups, then restore its kept backup into a new project called tshop4.
+```
+
+Mode: full. Tools: `project_delete` with `keep_backups`, `kept_backup_list`, `kept_backup_restore_into` with `id`, `new_name` and `domain`, `project_get`. Check: the call answers 202 with the new project and a `task_id`; poll until `details.async_status.restore` is `completed`; `tshop4` answers on its own domain with tshop3's content, and the kept backup is still listed.
+
 **Delete a backup**
 
 ```text
@@ -347,4 +368,4 @@ Mode: full. Tools: `backup_delete`, `backup_list`. Check: only that backup is go
 
 ## From the server
 
-Creating and restoring backups, setting up a store, scheduling and downloading: [CLI commands](../06-commands/pae-cli.md#backups). The schedule and the download have their own commands, `pae project:backup:schedule` and `pae project:backup:download`. A restore into a new project is `pae project:backup:restore-into`. The backups kept from deleted projects are `pae backup:kept:list`, `pae backup:kept:show`, `pae backup:kept:delete` and `pae backup:kept:prune`.
+Creating and restoring backups, setting up a store, scheduling and downloading: [CLI commands](../06-commands/pae-cli.md#backups). The schedule and the download have their own commands, `pae project:backup:schedule` and `pae project:backup:download`. A restore into a new project is `pae project:backup:restore-into`. The backups kept from deleted projects are `pae backup:kept:list`, `pae backup:kept:show`, `pae backup:kept:restore-into`, `pae backup:kept:delete` and `pae backup:kept:prune`.
