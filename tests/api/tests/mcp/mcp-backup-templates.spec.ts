@@ -38,7 +38,9 @@ test.describe('MCP backup templates', () => {
 
       const listed = await session.call('template_list', { container: storeName });
       expect(isMcpToolError(listed), mcpResultText(listed)).toBe(false);
-      expect(JSON.parse(mcpResultText(listed)) as { data: unknown[] }).toMatchObject({ data: [] });
+      expect(
+        (JSON.parse(mcpResultText(listed)) as { data: { data: unknown[] } }).data.data
+      ).toEqual([]);
 
       const missing = await session.call('template_get', {
         container: String(store.data.id),
