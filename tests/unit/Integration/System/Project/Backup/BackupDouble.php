@@ -38,6 +38,9 @@ final class BackupDouble extends Backup
 
     public bool $restoreAccountConfigThrows = false;
 
+    /** The docker name of the one volume whose restore fails, beside $restoreVolumeThrows failing them all. */
+    public ?string $failingVolume = null;
+
     private ProjectContent $contentDouble;
 
     private AppStack $stackDouble;
@@ -159,7 +162,7 @@ final class BackupDouble extends Backup
     public function restoreVolume(string $dockerName, string $archivePath): void
     {
         $this->calls[] = 'restoreVolume:' . $dockerName;
-        if ($this->restoreVolumeThrows) {
+        if ($this->restoreVolumeThrows || $dockerName === $this->failingVolume) {
             throw new \RuntimeException('volume restore failed');
         }
     }
@@ -167,6 +170,11 @@ final class BackupDouble extends Backup
     public function rollbackVolume(string $dockerName): void
     {
         $this->calls[] = 'rollbackVolume:' . $dockerName;
+    }
+
+    public function discardVolumeAside(string $dockerName): void
+    {
+        $this->calls[] = 'discardVolumeAside:' . $dockerName;
     }
 
     /** @return list<string> */
@@ -463,6 +471,11 @@ final class BackupDouble extends Backup
             public function rollback(string $dockerName): void
             {
                 $this->double->rollbackVolume($dockerName);
+            }
+
+            public function discardAside(string $dockerName): void
+            {
+                $this->double->discardVolumeAside($dockerName);
             }
         };
     }

@@ -615,6 +615,51 @@ class BackupRestoreTest extends TestCase
         $this->assertContains('composeStart', $restore->calls);
     }
 
+    /** Each volume keeps what it replaced aside until every item is back, so a later failure can put it back. */
+    public function test_the_second_of_two_volumes_failing_puts_the_first_back_and_starts_the_stack_again(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage();
+        $volumes = self::twoVolumes();
+        $backup = $this->makeCompletedBackup($user, $this->makeContainer(), $storage, volumes: $volumes)->model()->fresh(['items']);
+
+        $restore = new BackupDouble($this->project($user), $backup, $storage, volumes: $volumes);
+        $restore->failingVolume = 'proj_uploads';
+        $restore->restore();
+
+        $backup->refresh();
+        $this->assertSame('failed', $backup->restoreStatus());
+        $this->assertSame('Restore failed: Volume proj_uploads could not be restored: volume restore failed', $backup->error);
+        $this->assertSame(
+            ['restoreVolume:proj_dbdata', 'restoreVolume:proj_uploads', 'rollbackVolume:proj_uploads', 'rollbackVolume:proj_dbdata'],
+            $this->volumeCalls($restore->calls),
+        );
+        $this->assertContains('rollbackProject:project.pre-restore', $restore->calls);
+        $this->assertSame('composeStart', end($restore->calls));
+    }
+
+    public function test_a_restore_that_went_through_discards_what_each_volume_set_aside_before_the_stack_starts(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage();
+        $volumes = self::twoVolumes();
+        $backup = $this->makeCompletedBackup($user, $this->makeContainer(), $storage, volumes: $volumes)->model()->fresh(['items']);
+
+        $restore = new BackupDouble($this->project($user), $backup, $storage, volumes: $volumes);
+        $restore->restore();
+
+        $this->assertSame('completed', $backup->fresh()->restoreStatus());
+        $this->assertSame(
+            ['restoreVolume:proj_dbdata', 'restoreVolume:proj_uploads', 'discardVolumeAside:proj_dbdata', 'discardVolumeAside:proj_uploads'],
+            $this->volumeCalls($restore->calls),
+        );
+        $this->assertLessThan(
+            array_search('discardVolumeAside:proj_dbdata', $restore->calls, true),
+            array_search('restoreDatabase:alice_app', $restore->calls, true),
+        );
+        $this->assertSame('composeStart', end($restore->calls));
+    }
+
     public function test_a_database_restore_failure_rolls_back_on_the_cleanup_reserve(): void
     {
         $user = $this->makeUser('alice');
@@ -647,6 +692,21 @@ class BackupRestoreTest extends TestCase
         ));
     }
 
+    /** @return list<array{name: string, docker_name: string}> */
+    private static function twoVolumes(): array
+    {
+        return [['name' => 'dbdata', 'docker_name' => 'proj_dbdata'], ['name' => 'uploads', 'docker_name' => 'proj_uploads']];
+    }
+
+    /**
+     * @param list<string> $calls
+     * @return list<string>
+     */
+    private function volumeCalls(array $calls): array
+    {
+        return array_values(array_filter($calls, static fn (string $call): bool => preg_match('/^(restore|rollback|discard)Volume/', $call) === 1));
+    }
+
     /**
      * @param list<string> $calls
      */
@@ -669,15 +729,17 @@ class BackupRestoreTest extends TestCase
         return false;
     }
 
+    /** @param  list<array{name: string, docker_name: string}>  $volumes */
     private function makeCompletedBackup(
         User $user,
         BackupContainer $container,
         FakeStorage $storage,
         bool $hasAccountConfig = true,
+        array $volumes = [['name' => 'dbdata', 'docker_name' => 'proj_dbdata']],
     ): BackupDouble {
         $project = $this->project($user);
         $record = BackupRecord::prepare($user, $container, 'artisan');
-        $backup = new BackupDouble($project, $record, $storage, hasAccountConfig: $hasAccountConfig);
+        $backup = new BackupDouble($project, $record, $storage, volumes: $volumes, hasAccountConfig: $hasAccountConfig);
 
         try {
             $backup->run();

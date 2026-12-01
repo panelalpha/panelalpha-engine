@@ -4,6 +4,7 @@ namespace Tests\Integration\Backup;
 
 use App\Lib\Project\NewProjectInput;
 use App\Lib\Project\ProjectRestore;
+use App\Lib\Project\Restore\RestoreSource;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
 use App\Models\User;
@@ -230,11 +231,11 @@ class ProjectBackupRestoreIntoCommandTest extends TestCase
 
             public function __construct(private ?\RuntimeException $failure = null) {}
 
-            public function restoreNow(User $source, BackupRecord $record, NewProjectInput $input): User
+            public function restoreNowFrom(RestoreSource $source, BackupRecord $record, NewProjectInput $input): User
             {
                 $this->calls[] = [
                     'backup' => $record->id,
-                    'source' => $source->username,
+                    'source' => $source->username(),
                     'params' => $input->params,
                 ];
 

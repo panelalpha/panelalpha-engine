@@ -96,8 +96,18 @@ class StoredBackups
     /** @throws ProblemException 422 `manifest_invalid`, or `manifest_schema_unsupported` for one a later engine wrote */
     public function manifest(BackupStorage $storage, StoredLocation $location, string $field): StoredManifest
     {
+        return $this->manifestAt($storage, $location->manifestKey(), $location, $field);
+    }
+
+    /**
+     * {@see manifest()} read from $key, where a backup row of this engine recorded it.
+     *
+     * @throws ProblemException 422 `manifest_invalid`, or `manifest_schema_unsupported` for one a later engine wrote
+     */
+    public function manifestAt(BackupStorage $storage, string $key, StoredLocation $location, string $field): StoredManifest
+    {
         try {
-            $manifest = StoredManifest::parse($this->read($storage, $location->manifestKey()), $this->keys);
+            $manifest = StoredManifest::parse($this->read($storage, $key), $this->keys);
             $location->assertHolds($manifest);
 
             return $manifest;

@@ -240,7 +240,11 @@ class BackupController extends Controller
             .'`restore_into_database_unsupported`, naming it. The account\'s ~/.panelalpha, where an application '
             .'keeps the settings it starts with, comes from the backup, or from the source\'s account as it is now '
             .'for a backup taken before backups held it, and a WordPress in the project\'s containers gets its '
-            .'addresses on the new domain. `limits` and `settings` give the new project its '
+            .'addresses on the new domain. What the restored files and dumps name of the source, its databases and '
+            .'logins, deploy fields, environment, application database password, address and domain, is read from the '
+            .'backup\'s manifest, as the source was when the backup was taken; a backup without a manifest is read from '
+            .'the source as it is now. A manifest sealed with a backup key this engine does not hold is refused with '
+            .'409 `backup_key_mismatch`, naming its `key_fingerprint`. `limits` and `settings` give the new project its '
             .'resource limits and hosting settings as POST /projects takes them (or the flat create\'s '
             .'`disk_space_limit`, `memory_limit`, `php_fpm_pool_settings`, ... instead of the objects), checked as '
             .'the new project\'s kind takes them; they are in force before the project is provisioned, so the restore '
@@ -282,7 +286,7 @@ class BackupController extends Controller
         responses: [
             new OA\Response(response: 202, description: 'Restore accepted; the new project is in the body', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'Backup is not completed, or a database or database user the new project would get already exists', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Backup is not completed, its manifest is sealed with a backup key this engine does not hold (`backup_key_mismatch`), or a database or database user the new project would get already exists', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error, `backup_exceeds_disk_limit` or `restore_into_database_unsupported`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]

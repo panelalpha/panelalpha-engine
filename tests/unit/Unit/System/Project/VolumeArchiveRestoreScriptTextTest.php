@@ -36,7 +36,6 @@ for entry in .panelalpha-incoming/* .panelalpha-incoming/.*; do
   mv "$entry" .
 done
 rm -rf .panelalpha-incoming
-rm -rf .panelalpha-aside
 SH;
 
     public function test_the_restore_script_is_unchanged(): void

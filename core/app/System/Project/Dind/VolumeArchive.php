@@ -121,10 +121,7 @@ final class VolumeArchive
         }
     }
 
-    /**
-     * Ash-compatible restore-beside script for named volumes.
-     * Leaves .panelalpha-aside in place if anything fails before the final cleanup.
-     */
+    /** Ash-compatible restore-beside script for named volumes; what the volume held waits in .panelalpha-aside. */
     public static function volumeRestoreScript(): string
     {
         return str_replace("\r", '', self::volumeRestoreShell());
@@ -160,21 +157,18 @@ for entry in .panelalpha-incoming/* .panelalpha-incoming/.*; do
   mv "$entry" .
 done
 rm -rf .panelalpha-incoming
-rm -rf .panelalpha-aside
 SH;
     }
 
-    /**
-     * Ash-compatible rollback of a failed volume restore from .panelalpha-aside.
-     */
+    /** Ash-compatible rollback from .panelalpha-aside; without one nothing was set aside and only the unpacked part goes. */
     public static function volumeRollbackScript(): string
     {
         return str_replace("\r", '', <<<'SH'
 set -e
 cd /data
 if [ ! -d .panelalpha-aside ]; then
-  echo "no .panelalpha-aside to roll back" >&2
-  exit 1
+  rm -rf .panelalpha-incoming
+  exit 0
 fi
 rm -rf .panelalpha-failed
 mkdir .panelalpha-failed
@@ -198,6 +192,7 @@ rm -rf .panelalpha-aside .panelalpha-failed .panelalpha-incoming
 SH);
     }
 
+    /** The scratch copy of the archive goes whether the restore went through or not. */
     public function restoreVolume(string $dockerName, string $archivePath): void
     {
         $this->assertDockerVolumeName($dockerName);
@@ -207,15 +202,16 @@ SH);
         $scratchArchive = rtrim($scratchDir, '/').'/'.$basename;
 
         $this->ensureDirectoryOnHost($scratchDir);
-        $this->project->system()->exec(Privileged::hostFiles()->copy($archivePath, $scratchArchive));
-
-        $this->runTarImage(
-            [[$dockerName, '/data', 'rw'], [$scratchArchive, '/archive', 'ro']],
-            [...ArchivePriority::configured()->prefix(), 'sh', '-c', self::volumeRestoreScript()],
-        );
-
-        $this->project->system()->exec(Privileged::hostFiles()->removeIfExists($scratchArchive));
-        $this->cleanScratchDir($scratchDir);
+        try {
+            $this->project->system()->exec(Privileged::hostFiles()->copy($archivePath, $scratchArchive));
+            $this->runTarImage(
+                [[$dockerName, '/data', 'rw'], [$scratchArchive, '/archive', 'ro']],
+                [...ArchivePriority::configured()->prefix(), 'sh', '-c', self::volumeRestoreScript()],
+            );
+        } finally {
+            $this->project->system()->exec(Privileged::hostFiles()->removeIfExists($scratchArchive));
+            $this->cleanScratchDir($scratchDir);
+        }
     }
 
     /** The volume's data replaced by an archive already in the account's home, as a copy stages it. */
@@ -245,6 +241,24 @@ SH);
         $this->assertDockerVolumeName($dockerName);
 
         $this->runTarImage([[$dockerName, '/data', 'rw']], ['sh', '-c', self::volumeRollbackScript()]);
+    }
+
+    /** What {@see restoreVolume()} set aside, removed once the whole restore went through. */
+    public function discardVolumeAside(string $dockerName): void
+    {
+        $this->assertDockerVolumeName($dockerName);
+
+        $this->runTarImage([[$dockerName, '/data', 'rw']], ['sh', '-c', self::volumeDiscardAsideScript()]);
+    }
+
+    /** Ash-compatible: the volume's .panelalpha-aside removed. */
+    public static function volumeDiscardAsideScript(): string
+    {
+        return str_replace("\r", '', <<<'SH'
+set -e
+cd /data
+rm -rf .panelalpha-aside
+SH);
     }
 
     /**

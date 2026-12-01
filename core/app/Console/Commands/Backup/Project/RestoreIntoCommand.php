@@ -88,7 +88,15 @@ class RestoreIntoCommand extends Command
     {
         return $this->reportRestore(
             $record,
-            fn (): User => app(ProjectRestore::class)->restoreNow($user, $record, $this->newProjectInput(LiveProjectSource::of($user), $newUsername)),
+            fn (): User => $this->restoreFromLive($user, $record, $newUsername),
         );
+    }
+
+    /** The backup's manifest is read once, for the new project's kind and for the restore. */
+    private function restoreFromLive(User $user, BackupRecord $record, string $newUsername): User
+    {
+        $source = LiveProjectSource::of($user, $record);
+
+        return app(ProjectRestore::class)->restoreNowFrom($source, $record, $this->newProjectInput($source, $newUsername));
     }
 }

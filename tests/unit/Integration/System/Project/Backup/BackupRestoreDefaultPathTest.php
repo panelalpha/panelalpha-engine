@@ -137,6 +137,7 @@ class BackupRestoreDefaultPathTest extends TestCase
             'composeStop',
             'ensureVolume:proj_dbdata',
             'restoreVolume:proj_dbdata',
+            'discardVolumeAside:proj_dbdata',
             'composeStart',
         ], $restore->calls);
     }
