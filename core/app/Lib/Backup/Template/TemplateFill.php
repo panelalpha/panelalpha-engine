@@ -23,7 +23,8 @@ use Throwable;
 /**
  * An empty project filled from a template, as a new project is restored from one, keeping its name, domains, limits
  * and settings. What the restore replaces stays aside until the fill is done, so a failure puts the project back to
- * empty: its files and account config, its fields and document root, and none of the databases or users made for it.
+ * empty: its files and account config, its fields, document root and page, and none of the databases, users or routes
+ * made for it.
  */
 class TemplateFill
 {
@@ -78,6 +79,15 @@ class TemplateFill
         $this->system->reloadWebserver();
     }
 
+    /** No route is detected here: an empty project has no application, and a route to one would answer 502. */
+    private function serveAsBefore(User $target): void
+    {
+        foreach ($target->getDomains() as $domain) {
+            $domain->projectDomain()->rebuild();
+        }
+        $this->system->reloadWebserver();
+    }
+
     private function rollBack(UserProject $project, BackupRecord $record, FilledProject $before, Throwable $e): RuntimeException
     {
         $target = $project->model();
@@ -86,7 +96,8 @@ class TemplateFill
             ...FilledProject::attempt('putting the project\'s files back', fn () => $this->putFilesBack($project, $record)),
             ...$before->dropCreated($this->system->mysql()),
             ...FilledProject::attempt('putting the project\'s fields back', fn () => $before->restoreFields($this->appType)),
-            ...FilledProject::attempt('serving the project\'s domain again', fn () => $this->serve($project)),
+            ...FilledProject::attempt('removing the routes to the application', $before->dropCreatedRoutes(...)),
+            ...FilledProject::attempt('serving the project\'s domains as before', fn () => $this->serveAsBefore($target)),
         ];
         $message = $failures === []
             ? $e->getMessage()
