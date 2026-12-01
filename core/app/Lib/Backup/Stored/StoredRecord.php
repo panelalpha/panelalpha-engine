@@ -1,33 +1,32 @@
 <?php
 
-namespace App\Lib\Backup\Template;
+namespace App\Lib\Backup\Stored;
 
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupItem;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
- * A template read as the completed backup a restore takes: a backup row and its items built from the manifest and
- * never saved, each item at the template's own key with the checksum the manifest lists.
+ * A backup in a store read as the completed backup a restore takes: a backup row and its items built from the manifest
+ * and never saved, each item at its own key in the folder with the checksum the manifest lists. A row another engine, or
+ * this one, keeps of the same backup is neither read nor written.
  */
-final class TemplateBackup
+final class StoredRecord
 {
-    public const string KIND = 'template';
-
-    public static function record(Template $template): BackupRecord
+    public static function record(StoredBackup $stored): BackupRecord
     {
-        $manifest = $template->manifest;
+        $manifest = $stored->manifest;
         $record = new BackupRecord;
         $record->id = 0;
         $record->user_id = null;
         $record->username = $manifest->username();
-        $record->container_id = $template->location->container->id;
-        $record->kind = self::KIND;
-        $record->contents = ['files' => true, 'databases' => true];
+        $record->container_id = $stored->location->container->id;
+        $record->kind = $manifest->kind();
+        $record->contents = $manifest->contents();
         $record->setBackupStatus('completed');
-        $record->setRelation('container', $template->location->container);
+        $record->setRelation('container', $stored->location->container);
         $record->setRelation('items', new Collection(array_map(
-            static fn (array $item, int $index): BackupItem => self::item($template->location, $item, $index + 1),
+            static fn (array $item, int $index): BackupItem => self::item($stored->location, $item, $index + 1),
             $manifest->items(),
             array_keys($manifest->items()),
         )));
@@ -36,7 +35,7 @@ final class TemplateBackup
     }
 
     /** @param  array{file: string, type: string, name: string, sha256: string, size_bytes: int, scope?: string, docker_name?: string}  $listed */
-    private static function item(TemplateLocation $location, array $listed, int $id): BackupItem
+    private static function item(StoredLocation $location, array $listed, int $id): BackupItem
     {
         $item = new BackupItem;
         $item->id = $id;

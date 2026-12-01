@@ -13,7 +13,7 @@ interface BackupStorage
 
     public function deletePrefix(string $prefix): void;
 
-    /** @return array<string, int> every object below $prefix, its key => its size in bytes */
+    /** @return array<string, int> every object below $prefix, its key => its size in bytes; the whole store for an empty prefix */
     public function listFiles(string $prefix): array;
 
     public function exists(string $key): bool;

@@ -68,6 +68,22 @@ class LocalTest extends TestCase
         fclose($read);
     }
 
+    public function test_an_empty_prefix_lists_the_whole_store_and_a_prefix_only_what_is_below_it(): void
+    {
+        $storage = new Local($this->root);
+        foreach (['shop/12/manifest.json' => 'abc', 'shop/12/home.tar.gz' => 'abcdef', 'templates/wp/manifest.json' => 'a'] as $key => $contents) {
+            $stream = fopen('php://memory', 'rb+');
+            fwrite($stream, $contents);
+            rewind($stream);
+            $storage->put($key, $stream);
+            fclose($stream);
+        }
+
+        $this->assertSame(['shop/12/home.tar.gz' => 6, 'shop/12/manifest.json' => 3, 'templates/wp/manifest.json' => 1], $storage->listFiles(''));
+        $this->assertSame(['shop/12/home.tar.gz' => 6, 'shop/12/manifest.json' => 3], $storage->listFiles('shop/'));
+        $this->assertSame([], $storage->listFiles('nobody/'));
+    }
+
     public function test_put_creates_parent_directories(): void
     {
         $storage = new Local($this->root);

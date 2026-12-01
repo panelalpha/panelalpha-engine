@@ -3,9 +3,10 @@
 namespace App\Jobs;
 
 use App\Jobs\Concerns\AttachTask;
+use App\Lib\Backup\Stored\RecordedSource;
+use App\Lib\Backup\Stored\StoredLocation;
 use App\Lib\Backup\Template\TemplateRestore;
 use App\Lib\Backup\Template\WordPressAdmin;
-use App\Models\BackupContainer;
 use App\Models\User;
 use App\Support\JobBudget;
 use Illuminate\Bus\Queueable;
@@ -16,8 +17,8 @@ use Illuminate\Queue\SerializesModels;
 use RuntimeException;
 use Throwable;
 
-/** The fill behind an empty project filled from a template ({@see TemplateRestore::queueFill()}), put back to empty when it fails. */
-class FillFromTemplate implements ShouldQueue
+/** The restore behind a project made from a template or a backup in a store ({@see TemplateRestore::queueProject()}). */
+class RestoreStoredInto implements ShouldQueue
 {
     use AttachTask;
     use Dispatchable;
@@ -29,10 +30,12 @@ class FillFromTemplate implements ShouldQueue
 
     public int $timeout = JobBudget::SECONDS;
 
-    /** @param  array<string, mixed>|null  $admin  {@see WordPressAdmin::sealed()} */
+    /**
+     * @param  array<string, mixed>  $source  the template or the project's backup, as {@see StoredLocation::source()} records it
+     * @param  array<string, mixed>|null  $admin  {@see WordPressAdmin::sealed()}
+     */
     public function __construct(
-        public int $containerId,
-        public string $name,
+        public array $source,
         public string $manifestSha256,
         public string $targetUsername,
         public ?array $admin = null,
@@ -45,11 +48,10 @@ class FillFromTemplate implements ShouldQueue
         $this->runTask(function (): void {
             $target = User::findByUsername($this->targetUsername)
                 ?? throw new RuntimeException("Project '{$this->targetUsername}' no longer exists.");
-            $container = BackupContainer::query()->find($this->containerId)
-                ?? throw new RuntimeException('The backup store of this template no longer exists.');
+            $location = RecordedSource::location($this->source);
 
-            $this->logTask("Restoring template '{$this->name}' into {$this->targetUsername}");
-            $outcome = app(TemplateRestore::class)->fillProject($container, $this->name, $this->manifestSha256, $target, WordPressAdmin::unsealed($this->admin));
+            $this->logTask('Restoring '.$location->label()." into {$this->targetUsername}");
+            $outcome = app(TemplateRestore::class)->restoreProject($location, $this->manifestSha256, $target, WordPressAdmin::unsealed($this->admin));
             $this->task()?->mergeDetails($outcome);
         });
     }
@@ -58,11 +60,11 @@ class FillFromTemplate implements ShouldQueue
     {
         $target = User::findByUsername($this->targetUsername);
         if ($target !== null && ! in_array($target->asyncStatus()['restore'] ?? null, ['completed', 'failed'], true)) {
-            $target->markRestoreFailed($e?->getMessage() ?? 'Fill from the template failed');
+            $target->markRestoreFailed($e?->getMessage() ?? 'Restore from the backup store failed');
         }
         $task = $this->task();
         if ($task !== null && ! $task->isTerminal()) {
-            $this->markFailed($e ?? new RuntimeException('Fill from the template failed'));
+            $this->markFailed($e ?? new RuntimeException('Restore from the backup store failed'));
         }
     }
 }

@@ -94,7 +94,21 @@ final class SourceSpec
         ];
     }
 
-    /** A template's store: its id or its name, as sent. */
+    /** The project a `backup` source names in the store. */
+    public function backupProject(): ?string
+    {
+        return $this->string('project');
+    }
+
+    /** The backup's id, as the engine that wrote it numbered it. */
+    public function backupId(): ?string
+    {
+        $backup = $this->fields['backup'] ?? null;
+
+        return is_int($backup) ? (string) $backup : $this->string('backup');
+    }
+
+    /** The store of a template or of a project's backup: its id or its name, as sent. */
     public function templateContainer(): ?string
     {
         $container = $this->fields['container'] ?? null;

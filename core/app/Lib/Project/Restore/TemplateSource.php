@@ -2,9 +2,9 @@
 
 namespace App\Lib\Project\Restore;
 
-use App\Lib\Backup\Template\Template;
-use App\Lib\Backup\Template\TemplateLibrary;
-use App\Lib\Backup\Template\TemplateProject;
+use App\Lib\Backup\Stored\StoredBackup;
+use App\Lib\Backup\Stored\StoredBackups;
+use App\Lib\Backup\Stored\StoredProject;
 use App\Lib\Backup\Template\WordPressAdmin;
 use App\Lib\Project\ClassicAppType;
 use App\Models\Backup as BackupRecord;
@@ -24,10 +24,11 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * A template in a backup store, read from its manifest alone: no project, no row and no MySQL user of this engine is
- * asked about it. Each item is downloaded through this engine's store and checked against the manifest's checksum, and
- * an archive root unpacks is checked for what it may hold. A container template brings its ~/.panelalpha back too; a
- * WordPress gets salts of its own and the administrator the request named.
+ * A backup in a store, a template or a project's backup, read from its manifest alone: no project, no row and no MySQL
+ * user of this engine is asked about it. Each item is downloaded through this engine's store and checked against the
+ * manifest's checksum, and an archive root unpacks is checked for what it may hold. A container brings its
+ * ~/.panelalpha back too. A template's WordPress gets salts of its own and the administrator the request named; a
+ * project's backup is that site coming back, so its WordPress keeps its users, keys and salts.
  */
 final class TemplateSource implements RestoreSource
 {
@@ -40,15 +41,15 @@ final class TemplateSource implements RestoreSource
     /** @param  bool  $keepsAside  the files and account config a fill replaces stay aside, for it to put back or discard */
     public function __construct(
         private readonly System $system,
-        private readonly TemplateLibrary $library,
-        private readonly Template $template,
+        private readonly StoredBackups $library,
+        private readonly StoredBackup $template,
         private readonly ?WordPressAdmin $admin = null,
         private readonly bool $keepsAside = false,
     ) {}
 
-    public static function of(Template $template, ?WordPressAdmin $admin = null, bool $keepsAside = false): self
+    public static function of(StoredBackup $template, ?WordPressAdmin $admin = null, bool $keepsAside = false): self
     {
-        return new self(app(System::class), app(TemplateLibrary::class), $template, $admin, $keepsAside);
+        return new self(app(System::class), app(StoredBackups::class), $template, $admin, $keepsAside);
     }
 
     public function template(): ?string
@@ -115,7 +116,7 @@ final class TemplateSource implements RestoreSource
 
     public function repointCopiedFiles(Project $target): void
     {
-        $project = new TemplateProject($this->template->manifest);
+        $project = new StoredProject($this->template->manifest);
         $target->repointRunFileCopiedFrom($project);
         $target->adoptEnvVarsCopiedFrom($project);
         $target->adoptAppCredentialsCopiedFrom($project);
@@ -124,12 +125,12 @@ final class TemplateSource implements RestoreSource
 
     public function serveRestoredSite(User $target, DatabaseCopyResult $databases): void
     {
-        $this->system->projects()->serveSiteCopiedFrom((new TemplateProject($this->template->manifest))->site(), $target, $databases);
+        $this->system->projects()->serveSiteCopiedFrom((new StoredProject($this->template->manifest))->site(), $target, $databases);
     }
 
     /**
-     * A WordPress answers on $target's domain with salts of its own; then the administrator is set, and a failure there
-     * is recorded rather than thrown, since the site itself is in place.
+     * A WordPress answers on $target's domain, a template's with salts of its own; then the administrator is set, and a
+     * failure there is recorded rather than thrown, since the site itself is in place.
      */
     public function settle(Project $target): void
     {
@@ -137,9 +138,11 @@ final class TemplateSource implements RestoreSource
             return;
         }
         $user = $target->model();
-        $target->runsInDind()
-            ? RestoredContainerSite::in($this->system)->pointAtItself($user, $this->templateHosts())
-            : $this->siteOf($user)->renewSalts();
+        if ($target->runsInDind()) {
+            RestoredContainerSite::in($this->system)->pointAtItself($user, $this->templateHosts());
+        } elseif (! $this->keepsIdentity()) {
+            $this->siteOf($user)->renewSalts();
+        }
         $this->claimAdmin($user);
     }
 
@@ -162,13 +165,18 @@ final class TemplateSource implements RestoreSource
         }
     }
 
-    /** ~/.panelalpha, which the restore of a backup leaves out, with a container WordPress's keys and salts made new. */
+    /** ~/.panelalpha, which the restore of a backup leaves out, with a template's container WordPress keys and salts made new. */
     private function restoreConfig(BackupRecord $record, Project $target): void
     {
         $config = new AccountConfigRestore($target, $record, $this->checkStaged(...), $this->keepsAside);
-        if ($config->restore($this->library->storage($this->template->location->container))) {
+        if ($config->restore($this->library->storage($this->template->location->container)) && ! $this->keepsIdentity()) {
             (new WordPressEnvFile($target))->renewSalts();
         }
+    }
+
+    private function keepsIdentity(): bool
+    {
+        return $this->template->location->keepsIdentity();
     }
 
     /** @return list<string> the hosts the template's WordPress answered on, with its project's domains */

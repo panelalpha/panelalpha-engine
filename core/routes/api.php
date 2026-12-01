@@ -19,6 +19,7 @@ use App\Http\Controllers\ServerMetricsController;
 use App\Http\Controllers\SitePasswordGateController;
 use App\Http\Controllers\SourceInspectionController;
 use App\Http\Controllers\SourceRefsController;
+use App\Http\Controllers\StoredBackupController;
 use App\Http\Controllers\SystemApiAccessController;
 use App\Http\Controllers\SystemBackupSettingsController;
 use App\Http\Controllers\SystemBuildCacheController;
@@ -507,6 +508,11 @@ Route::post('/backups/kept/{id}/restore-into', [KeptBackupController::class, 're
 Route::get('/backup-containers/{container}/templates', [TemplateController::class, 'index']);
 Route::get('/backup-containers/{container}/templates/{name}', [TemplateController::class, 'show']);
 Route::delete('/backup-containers/{container}/templates/{name}', [TemplateController::class, 'destroy']);
+
+// The backups projects filed in a backup store, read by their manifests whichever engine wrote them. Only an unscoped
+// token reaches them, and nothing here writes to the store.
+Route::get('/backup-containers/{container}/stored-backups', [StoredBackupController::class, 'index']);
+Route::get('/backup-containers/{container}/stored-backups/{project}/{backup}', [StoredBackupController::class, 'show']);
 
 // Same shape, and this one hands back MySQL credentials, so it gets the same
 // floor. PmaSso is the second gate: only the phpMyAdmin container's own TCP

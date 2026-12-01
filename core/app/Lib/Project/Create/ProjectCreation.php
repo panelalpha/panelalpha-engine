@@ -3,6 +3,7 @@
 namespace App\Lib\Project\Create;
 
 use App\Exceptions\ProblemException;
+use App\Lib\Backup\Stored\ProjectBackupRestore;
 use App\Lib\Backup\Template\TemplateRestore;
 use App\Lib\Project\NewProjectInput;
 use App\Lib\Project\ProjectCopier;
@@ -14,7 +15,8 @@ use Throwable;
 
 /**
  * POST /projects, queued: a flat body goes to {@see ProjectCreator}; a typed copy goes through {@see ProjectCopier}, a
- * template through {@see TemplateRestore}, any other typed body through ProjectCreator plus its source's follow-up.
+ * template through {@see TemplateRestore}, a backup in a store through {@see ProjectBackupRestore}, any other typed body
+ * through ProjectCreator plus its source's follow-up.
  */
 class ProjectCreation
 {
@@ -22,6 +24,7 @@ class ProjectCreation
         private readonly ProjectCreator $creator,
         private readonly ProjectCopier $copier,
         private readonly TemplateRestore $templates,
+        private readonly ProjectBackupRestore $backups,
     ) {}
 
     /**
@@ -37,6 +40,7 @@ class ProjectCreation
         return CreateFields::answering(fn (): QueuedDeploy => match ($source->type) {
             CreateShape::SOURCE_PROJECT => new QueuedDeploy($this->queueCopy($spec->input, $source)),
             CreateShape::SOURCE_TEMPLATE => new QueuedDeploy($this->queueFromTemplate($spec->input, $source)),
+            CreateShape::SOURCE_BACKUP => new QueuedDeploy($this->queueFromBackup($spec->input, $source)),
             default => $this->queueCreate($spec->input, $source),
         });
     }
@@ -46,6 +50,13 @@ class ProjectCreation
         [$template, $admin] = $this->templates->resolve($source->templateContainer(), $source->templateName(), $source->templateWordpress());
 
         return $this->templates->queueProject($template, $admin, $input);
+    }
+
+    private function queueFromBackup(NewProjectInput $input, SourceSpec $source): Task
+    {
+        $stored = $this->backups->resolve($source->templateContainer(), $source->backupProject(), $source->backupId());
+
+        return $this->backups->queueProject($stored, $input);
     }
 
     private function queueCreate(NewProjectInput $input, SourceSpec $source): QueuedDeploy

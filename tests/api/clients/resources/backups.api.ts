@@ -240,6 +240,26 @@ export class BackupsApi extends EngineApiBase {
     return this.rawCall(response);
   }
 
+  async listStoredBackupsRaw(
+    container: number | string,
+    project?: string
+  ): Promise<{ status: number; body: any }> {
+    const query = project === undefined ? '' : `?project=${encodeURIComponent(project)}`;
+    const response = await this.api.get(`backup-containers/${container}/stored-backups${query}`);
+    return this.rawCall(response);
+  }
+
+  async getStoredBackupRaw(
+    container: number | string,
+    project: string,
+    backup: number | string
+  ): Promise<{ status: number; body: any }> {
+    const response = await this.api.get(
+      `backup-containers/${container}/stored-backups/${project}/${backup}`
+    );
+    return this.rawCall(response);
+  }
+
   async getBackupSchedule(username: string): Promise<ApiResponse<BackupSchedule | null>> {
     const response = await this.api.get(`projects/${username}/backup-schedule`);
     await this.assertStatus(response, 200);

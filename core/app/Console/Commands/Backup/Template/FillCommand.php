@@ -4,7 +4,7 @@ namespace App\Console\Commands\Backup\Template;
 
 use App\Console\Commands\Concerns\ConfirmsChanges;
 use App\Exceptions\ProblemException;
-use App\Lib\Backup\Template\Template;
+use App\Lib\Backup\Stored\StoredBackup;
 use App\Lib\Backup\Template\TemplateLibrary;
 use App\Lib\Backup\Template\TemplateRestore;
 use App\Lib\Backup\Template\WordPressAdmin;
@@ -54,7 +54,7 @@ class FillCommand extends Command
 
             return 1;
         }
-        if (! $this->option('force') && ! $this->confirm("Fill project '{$target->username}' from template '{$template->name()}'?")) {
+        if (! $this->option('force') && ! $this->confirm("Fill project '{$target->username}' from {$template->location->label()}?")) {
             $this->info('Cancelled.');
 
             return 0;
@@ -63,7 +63,7 @@ class FillCommand extends Command
         return $this->fill($restore, $target, $template, $admin);
     }
 
-    private function fill(TemplateRestore $restore, User $target, Template $template, ?WordPressAdmin $admin): int
+    private function fill(TemplateRestore $restore, User $target, StoredBackup $template, ?WordPressAdmin $admin): int
     {
         try {
             $outcome = $restore->fillNow($target, $template, $admin);
@@ -77,7 +77,7 @@ class FillCommand extends Command
             return 1;
         }
 
-        $this->info("Project '{$target->username}' filled from template '{$template->name()}' ({$target->domain}).");
+        $this->info("Project '{$target->username}' filled from {$template->location->label()} ({$target->domain}).");
         $this->reportAdmin($outcome['wordpress'] ?? []);
 
         return 0;

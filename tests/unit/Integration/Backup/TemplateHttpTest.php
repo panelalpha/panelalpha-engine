@@ -2,33 +2,20 @@
 
 namespace Tests\Integration\Backup;
 
-use App\Http\Middleware\Authenticate;
 use App\Jobs\CreateTemplate;
 use App\Jobs\DeleteTemplate;
-use App\Jobs\FillFromTemplate;
-use App\Jobs\RestoreTemplateInto;
-use App\Lib\Backup\Template\TemplateLibrary;
+use App\Jobs\FillFromStored;
+use App\Jobs\RestoreStoredInto;
+use App\Lib\Backup\Stored\StoredBackups;
 use App\Lib\Backup\Template\WordPressAdmin;
-use App\Lib\Deploy\DeployLog\DeployLogPaths;
 use App\Lib\Host\ApiFeatures;
-use App\Lib\Project\ProjectRebuild;
-use App\Lib\Project\ProvisionEnvironment;
-use App\Lib\Project\SystemProvisionEnvironment;
-use App\Models\BackupContainer;
-use App\Models\Setting;
 use App\Models\Task;
 use App\Models\User;
 use App\System;
-use App\System\Project\EmptyTarget;
-use App\System\Services\Mysql;
-use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Testing\TestResponse;
-use Tests\Integration\System\Project\Backup\FakeStorage;
-use Tests\Support\InMemoryDatabase;
-use Tests\Support\LocalRoot;
-use Tests\Support\RecordingMysql;
-use Tests\Support\TemplateManifestFixture;
+use Tests\Support\InMemoryBackupStore;
+use Tests\Support\StoredManifestFixture;
 use Tests\TestCase;
 
 /**
@@ -37,86 +24,17 @@ use Tests\TestCase;
  */
 class TemplateHttpTest extends TestCase
 {
-    use InMemoryDatabase;
-
-    private FakeStorage $store;
-
-    private BackupContainer $container;
-
-    private RecordingMysql $mysql;
+    use InMemoryBackupStore;
 
     protected function setUp(): void
     {
         parent::setUp();
-        config(['app.key' => 'base64:'.base64_encode(str_repeat('k', 32))]);
-        $this->app->forgetInstance('encrypter');
-        Crypt::clearResolvedInstance('encrypter');
-        $this->bootInMemoryDatabase();
-        Setting::clearRuntimeSettings();
-        $this->withoutMiddleware(Authenticate::class);
-        Queue::fake();
-        LocalRoot::answerLocally();
-        $this->store = new FakeStorage;
-        $this->app->instance(TemplateLibrary::class, new TemplateLibrary(fn (): FakeStorage => $this->store));
-        $this->container = BackupContainer::query()->create(['name' => 'shared', 'driver' => 'local', 'location' => '/srv/backups', 'credentials' => ['prefix' => 'engines']]);
-        $this->mysql = new RecordingMysql;
-        $this->app->instance(System::class, new class($this->mysql) extends System
-        {
-            public function __construct(private readonly Mysql $recorded) {}
-
-            public function mysql(): Mysql
-            {
-                return $this->recorded;
-            }
-        });
-        $this->app->instance(ProvisionEnvironment::class, new class(new SystemProvisionEnvironment) implements ProvisionEnvironment
-        {
-            public function __construct(private readonly ProvisionEnvironment $host) {}
-
-            public function usernameRowExists(string $username): bool
-            {
-                return $this->host->usernameRowExists($username);
-            }
-
-            public function usernameAvailableOnHost(string $username): bool
-            {
-                return $this->host->usernameAvailableOnHost($username);
-            }
-
-            public function usernameHolders(string $username): array
-            {
-                return $this->host->usernameHolders($username);
-            }
-
-            public function templates(): array
-            {
-                return ['default', 'dind'];
-            }
-
-            public function domainOrAliasExists(string $domain): bool
-            {
-                return $this->host->domainOrAliasExists($domain);
-            }
-
-            public function freeDedicatedIpExists(int $family): bool
-            {
-                return $this->host->freeDedicatedIpExists($family);
-            }
-        });
-        $this->app->instance(ProjectRebuild::class, new class extends ProjectRebuild
-        {
-            protected function lockQueue(DeployLogPaths $paths)
-            {
-                return fopen('php://memory', 'r');
-            }
-        });
-        $this->app->instance(EmptyTarget::class, new EmptyTarget(fn (): bool => true));
+        $this->bootBackupStore();
     }
 
     protected function tearDown(): void
     {
-        LocalRoot::answerByBroker();
-        Setting::clearRuntimeSettings();
+        $this->shutBackupStore();
         parent::tearDown();
     }
 
@@ -185,7 +103,7 @@ class TemplateHttpTest extends TestCase
 
     public function test_a_template_reads_back_with_what_its_folder_holds(): void
     {
-        $this->storeTemplate('wp-shop', TemplateManifestFixture::container(), skip: ['volume-db_data.tar.gz']);
+        $this->storeTemplate('wp-shop', StoredManifestFixture::container(), skip: ['volume-db_data.tar.gz']);
         $this->store->objects['engines/templates/wp-shop/database-shop_extra.sql.gz'] = str_repeat('x', 4);
 
         $response = $this->getJson("/api/backup-containers/{$this->container->id}/templates/wp-shop");
@@ -204,18 +122,20 @@ class TemplateHttpTest extends TestCase
     public function test_a_name_without_a_manifest_is_not_found_and_a_manifest_this_engine_does_not_take_is_refused(): void
     {
         $this->store->objects['engines/templates/half/files.tar.gz'] = 'x';
-        $this->store->objects['engines/templates/bad/manifest.json'] = TemplateManifestFixture::json(TemplateManifestFixture::container(['schema_version' => 9]));
+        $this->store->objects['engines/templates/bad/manifest.json'] = StoredManifestFixture::json(StoredManifestFixture::container(['schema_version' => 9]));
 
         $this->assertProblem($this->getJson("/api/backup-containers/{$this->container->id}/templates/half"), 404, 'name', 'template_not_found');
         $this->assertProblem($this->getJson("/api/backup-containers/{$this->container->id}/templates/none"), 404, 'name', 'template_not_found');
         $this->assertProblem($this->getJson("/api/backup-containers/{$this->container->id}/templates/BAD"), 404, 'name', 'template_not_found');
-        $this->assertProblem($this->getJson("/api/backup-containers/{$this->container->id}/templates/bad"), 422, 'name', 'manifest_invalid');
+        $this->store->objects['engines/templates/odd/manifest.json'] = StoredManifestFixture::json(StoredManifestFixture::container(['backup' => ['kind' => 'manual']]));
+        $this->assertProblem($this->getJson("/api/backup-containers/{$this->container->id}/templates/bad"), 422, 'name', 'manifest_schema_unsupported');
+        $this->assertProblem($this->getJson("/api/backup-containers/{$this->container->id}/templates/odd"), 422, 'name', 'manifest_invalid');
         $this->getJson('/api/backup-containers/999/templates/bad')->assertNotFound();
     }
 
     public function test_the_list_reads_every_folder_under_templates_and_nothing_else(): void
     {
-        $this->storeTemplate('wp-shop', TemplateManifestFixture::container());
+        $this->storeTemplate('wp-shop', StoredManifestFixture::container());
         $this->store->objects['engines/templates/half/files.tar.gz'] = 'abc';
         $this->store->objects['engines/shop/12/files.tar.gz'] = 'a backup, not a template';
         $this->store->objects['engines/templates/Not-A-Name/manifest.json'] = '{}';
@@ -231,14 +151,14 @@ class TemplateHttpTest extends TestCase
 
     public function test_a_store_that_cannot_be_read_is_a_502(): void
     {
-        $this->app->instance(TemplateLibrary::class, new TemplateLibrary(fn () => throw new \RuntimeException('connection refused')));
+        $this->app->instance(StoredBackups::class, new StoredBackups(fn () => throw new \RuntimeException('connection refused')));
 
         $this->assertProblem($this->getJson("/api/backup-containers/{$this->container->id}/templates"), 502, 'container', 'store_unreachable');
     }
 
     public function test_a_delete_is_a_task_that_names_no_project_and_an_empty_name_is_not_found(): void
     {
-        $this->storeTemplate('wp-shop', TemplateManifestFixture::container());
+        $this->storeTemplate('wp-shop', StoredManifestFixture::container());
 
         $response = $this->deleteJson("/api/backup-containers/{$this->container->id}/templates/wp-shop");
 
@@ -253,7 +173,7 @@ class TemplateHttpTest extends TestCase
 
     public function test_a_new_project_is_made_from_a_container_template_as_a_container_project(): void
     {
-        $this->storeTemplate('app', TemplateManifestFixture::container());
+        $this->storeTemplate('app', StoredManifestFixture::container());
 
         $response = $this->postJson('/api/projects', [
             'name' => 'copyproj',
@@ -272,13 +192,13 @@ class TemplateHttpTest extends TestCase
         $task = Task::query()->findOrFail((int) $response->json('data.id'));
         $this->assertSame('copyproj', $task->username);
         $this->assertSame('create_from_template', $task->details['action']);
-        Queue::assertPushed(RestoreTemplateInto::class, static fn (RestoreTemplateInto $job): bool => $job->targetUsername === 'copyproj'
-            && $job->name === 'app' && $job->admin === null);
+        Queue::assertPushed(RestoreStoredInto::class, static fn (RestoreStoredInto $job): bool => $job->targetUsername === 'copyproj'
+            && $job->source['name'] === 'app' && $job->admin === null);
     }
 
     public function test_a_wordpress_template_needs_its_administrator_and_seals_the_password_in_the_job(): void
     {
-        $this->storeTemplate('wp', TemplateManifestFixture::wordPress());
+        $this->storeTemplate('wp', StoredManifestFixture::wordPress());
         $source = ['type' => 'template', 'container' => 'shared', 'name' => 'wp'];
 
         $missing = $this->postJson('/api/projects', ['name' => 'blog', 'domain' => ['name' => 'blog.test'], 'source' => $source]);
@@ -291,7 +211,7 @@ class TemplateHttpTest extends TestCase
         $this->assertSame(202, $response->getStatusCode(), (string) $response->getContent());
         $this->assertNotSame('dind', User::findByUsername('blog')?->getTemplate(), 'a PHP hosting template makes a PHP hosting project');
         $this->assertStringNotContainsString('a long passphrase', (string) json_encode(Task::query()->findOrFail((int) $response->json('data.id'))->details));
-        Queue::assertPushed(RestoreTemplateInto::class, static function (RestoreTemplateInto $job): bool {
+        Queue::assertPushed(RestoreStoredInto::class, static function (RestoreStoredInto $job): bool {
             $unsealed = WordPressAdmin::unsealed($job->admin);
 
             return ! str_contains((string) json_encode($job->admin), 'a long passphrase')
@@ -301,7 +221,7 @@ class TemplateHttpTest extends TestCase
 
     public function test_the_template_source_is_checked_before_anything_is_created(): void
     {
-        $this->storeTemplate('app', TemplateManifestFixture::container());
+        $this->storeTemplate('app', StoredManifestFixture::container());
         $body = fn (array $source): array => ['name' => 'copyproj', 'domain' => ['name' => 'copyproj.test'], 'source' => ['type' => 'template', ...$source]];
 
         $this->assertProblem($this->postJson('/api/projects', $body(['container' => 'shared', 'name' => 'none'])), 422, 'source.name', 'template_not_found');
@@ -318,7 +238,7 @@ class TemplateHttpTest extends TestCase
 
     public function test_a_database_name_the_server_already_has_is_a_409(): void
     {
-        $this->storeTemplate('app', TemplateManifestFixture::container());
+        $this->storeTemplate('app', StoredManifestFixture::container());
         $this->mysql->existingDatabases = ['copyproj_extra'];
 
         $response = $this->postJson('/api/projects', [
@@ -334,7 +254,7 @@ class TemplateHttpTest extends TestCase
 
     public function test_an_empty_project_is_filled_from_a_template_of_its_kind(): void
     {
-        $this->storeTemplate('app', TemplateManifestFixture::container());
+        $this->storeTemplate('app', StoredManifestFixture::container());
         $this->container('app1');
 
         $response = $this->fill('app1', ['container' => 'shared', 'name' => 'app']);
@@ -342,13 +262,13 @@ class TemplateHttpTest extends TestCase
         $this->assertSame(202, $response->getStatusCode(), (string) $response->getContent());
         $response->assertJsonPath('data.details.action', 'fill_from_template');
         $this->assertSame(['type' => 'template', 'container' => $this->container->id, 'name' => 'app'], User::findByUsername('app1')?->getDetails()['source']);
-        Queue::assertPushed(FillFromTemplate::class, static fn (FillFromTemplate $job): bool => $job->targetUsername === 'app1' && $job->name === 'app');
+        Queue::assertPushed(FillFromStored::class, static fn (FillFromStored $job): bool => $job->targetUsername === 'app1' && $job->source['name'] === 'app');
     }
 
     public function test_a_fill_from_a_template_of_the_other_kind_or_into_a_used_project_is_refused(): void
     {
-        $this->storeTemplate('app', TemplateManifestFixture::container());
-        $this->storeTemplate('wp', TemplateManifestFixture::wordPress());
+        $this->storeTemplate('app', StoredManifestFixture::container());
+        $this->storeTemplate('wp', StoredManifestFixture::wordPress());
         $blog = $this->makeUser('blog', ['mysql_prefix' => 'blog_']);
         $this->makeMainDomain($blog, $blog->domain);
         $this->container('ran', ['deployment_status' => 'success']);
@@ -377,7 +297,7 @@ class TemplateHttpTest extends TestCase
                 $this->store->objects["engines/templates/{$name}/{$item['file']}"] = str_repeat('x', $item['size_bytes']);
             }
         }
-        $this->store->objects["engines/templates/{$name}/manifest.json"] = TemplateManifestFixture::json($document);
+        $this->store->objects["engines/templates/{$name}/manifest.json"] = StoredManifestFixture::json($document);
     }
 
     private function folderSize(string $name): int
@@ -390,25 +310,9 @@ class TemplateHttpTest extends TestCase
         return $size;
     }
 
-    /** @param  array<string, mixed>  $details */
-    private function container(string $username, array $details = []): User
-    {
-        $user = $this->makeUser($username, ['template' => 'dind', 'mysql_prefix' => $username.'_', ...$details]);
-        $this->makeMainDomain($user, $user->domain);
-
-        return $user;
-    }
-
     /** @param  array<string, mixed>  $source */
     private function fill(string $username, array $source): TestResponse
     {
         return $this->putJson("/api/projects/{$username}/source", ['source' => ['type' => 'template', ...$source]]);
-    }
-
-    private function assertProblem(TestResponse $response, int $status, string $field, string $code): void
-    {
-        $this->assertSame($status, $response->getStatusCode(), (string) $response->getContent());
-        $response->assertJsonPath('problems.0.field', $field);
-        $response->assertJsonPath('problems.0.code', $code);
     }
 }

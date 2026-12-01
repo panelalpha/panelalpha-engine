@@ -96,7 +96,7 @@ final class FakeStorage implements BackupStorage
     {
         $files = [];
         foreach ($this->objects as $key => $contents) {
-            if (str_starts_with($key, rtrim($prefix, '/').'/')) {
+            if (trim($prefix, '/') === '' || str_starts_with($key, rtrim($prefix, '/').'/')) {
                 $files[$key] = strlen($contents);
             }
         }

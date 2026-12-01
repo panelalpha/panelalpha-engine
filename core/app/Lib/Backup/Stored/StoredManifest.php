@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Lib\Backup\Template;
+namespace App\Lib\Backup\Stored;
 
 use App\Lib\Project\Create\CreateShape;
 use App\Models\User;
@@ -11,11 +11,11 @@ use App\System\UsernamePolicy;
 use InvalidArgumentException;
 
 /**
- * A template's manifest.json, read as input this engine does not trust: another engine, or anyone with the store's
- * credentials, may have written it. Every value a restore uses is checked here, against a size, a count or a pattern,
- * before anything reads it.
+ * The manifest.json of a backup in a store, a template's or a project's, read as input this engine does not trust:
+ * another engine, or anyone with the store's credentials, may have written it. Every value a restore uses is checked
+ * here, against a size, a count or a pattern, before anything reads it.
  */
-final class TemplateManifest
+final class StoredManifest
 {
     public const int MAX_BYTES = 8 * 1024 * 1024;
 
@@ -23,7 +23,12 @@ final class TemplateManifest
 
     private const int MAX_ITEM_BYTES = 1024 ** 4;
 
-    private const string KIND = 'template';
+    public const string TEMPLATE = 'template';
+
+    /** The sections a restore reads; one the manifest could not describe leaves nothing to restore from. */
+    public const array RESTORED_SECTIONS = ['project', 'mysql', 'domains', 'environment', 'deploy', 'wordpress'];
+
+    private const string KIND = '/^[a-z][a-z0-9_-]{0,31}$/D';
 
     private const string SHA256 = '/^[0-9a-f]{64}$/D';
 
@@ -115,6 +120,62 @@ final class TemplateManifest
         return $this->runtime() === CreateShape::RUNTIME_CONTAINER;
     }
 
+    /** What wrote it: `template`, or a backup's kind such as `manual` or `scheduled`. */
+    public function kind(): string
+    {
+        return (string) self::object($this->document, 'backup')['kind'];
+    }
+
+    public function isTemplate(): bool
+    {
+        return $this->kind() === self::TEMPLATE;
+    }
+
+    /** The id the backup has on the engine that wrote it; null for a template, which has none. */
+    public function backupId(): ?int
+    {
+        return self::intOrNull(self::object($this->document, 'backup')['id'] ?? null);
+    }
+
+    /** @return array{files: bool, databases: bool} */
+    public function contents(): array
+    {
+        $contents = self::object(self::object($this->document, 'backup'), 'contents');
+
+        return ['files' => ($contents['files'] ?? true) === true, 'databases' => ($contents['databases'] ?? true) === true];
+    }
+
+    public function isWhole(): bool
+    {
+        return $this->contents() === ['files' => true, 'databases' => true] && in_array('files', array_column($this->items, 'type'), true);
+    }
+
+    /** @return list<string> the sections the engine that wrote it could not describe */
+    public function incomplete(): array
+    {
+        return array_values(array_map(
+            static fn (array $part): string => (string) $part['section'],
+            $this->document['incomplete'],
+        ));
+    }
+
+    /** @throws InvalidArgumentException unless this is a template's manifest, which describes a whole project */
+    public function assertTemplate(): void
+    {
+        if (! $this->isTemplate()) {
+            throw new InvalidArgumentException('The manifest does not describe a template.');
+        }
+        if ($this->contents() !== ['files' => true, 'databases' => true]) {
+            throw new InvalidArgumentException('The template does not hold both the files and the databases.');
+        }
+        if ($this->incomplete() !== []) {
+            throw new InvalidArgumentException('The manifest says it could not describe every part of its project.');
+        }
+        if (! $this->isWhole()) {
+            throw new InvalidArgumentException('The manifest lists no files to restore.');
+        }
+    }
+
     public function createdAt(): ?string
     {
         $created = self::object($this->document, 'backup')['created_at'] ?? null;
@@ -185,7 +246,7 @@ final class TemplateManifest
         return array_keys($this->users);
     }
 
-    /** @return array<string, string> database => privileges, only on the template's own databases */
+    /** @return array<string, string> database => privileges, only on the backup's own databases */
     public function grantsOf(string $user): array
     {
         return $this->users[$user]['grants'] ?? [];
@@ -209,7 +270,7 @@ final class TemplateManifest
         return User::copiedDeploySnapshot(is_array($snapshot) ? $snapshot : []);
     }
 
-    /** @return array<string, mixed> the env vars and app secrets of a container template */
+    /** @return array<string, mixed> the env vars and app secrets of a container project */
     public function environment(): array
     {
         return self::object($this->document, 'environment');
@@ -232,7 +293,7 @@ final class TemplateManifest
         return $this->wordpress !== [];
     }
 
-    /** @return array<string, mixed> the WordPress section, empty for a template without WordPress */
+    /** @return array<string, mixed> the WordPress section, empty without WordPress */
     public function wordPress(): array
     {
         return $this->wordpress;
@@ -244,7 +305,7 @@ final class TemplateManifest
         return $this->items;
     }
 
-    /** @return list<string> the files the template's folder must hold besides the manifest */
+    /** @return list<string> the files the folder must hold besides the manifest */
     public function files(): array
     {
         return array_column($this->items, 'file');
@@ -264,19 +325,33 @@ final class TemplateManifest
     /** @param  array<string, mixed>  $document */
     private static function assertHeader(array $document): void
     {
-        if (($document['schema_version'] ?? null) !== BackupManifest::VERSION) {
+        $version = $document['schema_version'] ?? null;
+        if (is_int($version) && $version > BackupManifest::VERSION) {
+            throw new UnsupportedManifestVersion("The manifest has schema_version {$version}, written by a later engine; this one reads ".BackupManifest::VERSION.'.');
+        }
+        if ($version !== BackupManifest::VERSION) {
             throw new InvalidArgumentException('This engine reads manifest schema_version '.BackupManifest::VERSION.' only.');
         }
         $backup = self::object($document, 'backup');
-        if (($backup['kind'] ?? null) !== self::KIND) {
-            throw new InvalidArgumentException('The manifest does not describe a template.');
+        if (! is_string($backup['kind'] ?? null) || preg_match(self::KIND, $backup['kind']) !== 1) {
+            throw new InvalidArgumentException('backup.kind is not a kind of backup.');
         }
-        $contents = self::object($backup, 'contents');
-        if (($contents['files'] ?? true) !== true || ($contents['databases'] ?? true) !== true) {
-            throw new InvalidArgumentException('The template does not hold both the files and the databases.');
+        $id = $backup['id'] ?? null;
+        if ($id !== null && (! is_int($id) || $id < 1)) {
+            throw new InvalidArgumentException('backup.id is not a backup id.');
         }
-        if (($document['incomplete'] ?? null) !== []) {
-            throw new InvalidArgumentException('The manifest says it could not describe every part of its project.');
+        self::assertIncomplete($document['incomplete'] ?? null);
+    }
+
+    private static function assertIncomplete(mixed $incomplete): void
+    {
+        if (! is_array($incomplete) || ! array_is_list($incomplete) || count($incomplete) > self::MAX_ITEMS) {
+            throw new InvalidArgumentException('incomplete must be a list of the sections the manifest could not describe.');
+        }
+        foreach ($incomplete as $part) {
+            if (! is_array($part) || ! is_string($part['section'] ?? null) || strlen($part['section']) > 64) {
+                throw new InvalidArgumentException('incomplete holds an entry that names no section.');
+            }
         }
     }
 
@@ -374,7 +449,7 @@ final class TemplateManifest
     }
 
     /**
-     * Grants on another project's database are left out: a restore makes only the template's own.
+     * Grants on another project's database are left out: a restore makes only the backup's own.
      *
      * @param  array<string, mixed>  $grants
      * @param  list<string>  $databases
@@ -475,9 +550,6 @@ final class TemplateManifest
             }
             $items[] = self::item($item, $container);
         }
-        if (! in_array('files', array_column($items, 'type'), true)) {
-            throw new InvalidArgumentException('The manifest lists no files to restore.');
-        }
         if (count($items) !== count(array_unique(array_column($items, 'file')))) {
             throw new InvalidArgumentException('The manifest lists one file twice.');
         }
@@ -493,7 +565,7 @@ final class TemplateManifest
         }
         $file = $item['file'];
         if (self::expectedFile($item, $container) !== $file) {
-            throw new InvalidArgumentException("The manifest item '".mb_substr($file, 0, 80)."' is not one a template of its runtime holds.");
+            throw new InvalidArgumentException("The manifest item '".mb_substr($file, 0, 80)."' is not one a backup of its runtime holds.");
         }
         $size = $item['size_bytes'] ?? null;
         if (! is_string($item['sha256'] ?? null) || preg_match(self::SHA256, $item['sha256']) !== 1 || ! is_int($size) || $size < 0 || $size > self::MAX_ITEM_BYTES) {

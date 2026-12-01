@@ -466,6 +466,9 @@ return [
     'GET /backup-containers/{container}/templates' => 'template_list',
     'GET /backup-containers/{container}/templates/{name}' => 'template_get',
     'DELETE /backup-containers/{container}/templates/{name}' => 'template_delete',
+    // Project backups in a backup store, read by their manifests whichever engine wrote them.
+    'GET /backup-containers/{container}/stored-backups' => 'stored_backup_list',
+    'GET /backup-containers/{container}/stored-backups/{project}/{backup}' => 'stored_backup_get',
 
     // WordPress site migrations. username here is the wp-admin account on the
     // source site, not a hosting project name.

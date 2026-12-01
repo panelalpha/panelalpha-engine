@@ -41,6 +41,12 @@ class ProjectSourceController extends Controller
             .'required for a WordPress template. The project keeps its name, domains, limits and settings and takes the '
             .'template\'s files, databases under its own prefix, ~/.panelalpha for a container, and new WordPress salts; '
             .'a failed fill puts it back to empty. Only an unscoped token may send it (`details.action` `fill_from_template`). '
+            .'**backup**: `container`, `project` and `backup` fill a project that holds nothing yet, by the same rules, '
+            .'from a project\'s backup in a backup store, whichever engine wrote it (422 on `source.backup`: '
+            .'`source_kind_mismatch`, `stored_backup_not_found`, `manifest_invalid`, `manifest_schema_unsupported`, '
+            .'`backup_not_whole`, `manifest_incomplete`, `backup_items_missing`). Its WordPress keeps its users, keys '
+            .'and salts and no administrator is set; a failed fill puts the project back to empty. Only an unscoped '
+            .'token may send it (`details.action` `fill_from_backup`). '
             .'`build.env_vars` are merged onto the project\'s own (null clears them); `build.recipe` is '
             .'stored for later deploys that name none, and `build.stages` apply to this deploy only. Answers 202 with the deploy task, followed like a create '
             .'(`details.action` `attach_source`, `deploy_archive` or `attach_copy`); 409 with `task_id` while another '
@@ -70,7 +76,9 @@ class ProjectSourceController extends Controller
             .'{upload_id | url | path}, which replaces a container project\'s ~/project, or project {from, '
             .'copy_databases}, which fills a project that holds nothing yet with a copy of another project of the '
             .'same kind on this engine (a suspended one too), or template {container, name, wordpress?}, which fills an '
-            .'empty project from a template in a backup store. Answers a task id; follow it with task_get.'],
+            .'empty project from a template in a backup store, or backup {container, project, backup}, which fills an '
+            .'empty project from a project\'s backup in a backup store, whichever engine wrote it. Answers a task id; '
+            .'follow it with task_get.'],
     )]
     public function update(string $username, ProjectSourceSetRequest $request, ProjectSourceSetter $setter): JsonResponse
     {

@@ -34,7 +34,7 @@ class ShowCommand extends Command
 
         $manifest = $template->manifest;
         $wordPress = $manifest->wordPress();
-        $this->line('Template:    '.$template->name());
+        $this->line('Template:    '.$this->argument('name'));
         $this->line('Container:   #'.$template->location->container->id);
         $this->line('Written:     '.($manifest->createdAt() ?? '-'));
         $this->line('From:        '.$manifest->username().' ('.$manifest->runtime().')');

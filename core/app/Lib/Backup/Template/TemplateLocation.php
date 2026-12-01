@@ -2,12 +2,15 @@
 
 namespace App\Lib\Backup\Template;
 
+use App\Lib\Backup\Stored\StoredLocation;
+use App\Lib\Backup\Stored\StoredManifest;
+use App\Lib\Project\Create\CreateShape;
 use App\Models\BackupContainer;
 use App\System\Project\Backup\BackupTransfer;
 use App\System\Project\Backup\Manifest\BackupManifest;
 
 /** Where a template lives: `[<store prefix>/]templates/<name>/` in a backup store. */
-final readonly class TemplateLocation
+final readonly class TemplateLocation implements StoredLocation
 {
     public const string FOLDER = 'templates';
 
@@ -35,5 +38,40 @@ final readonly class TemplateLocation
     public function manifestKey(): string
     {
         return $this->key(BackupManifest::FILE);
+    }
+
+    public function label(): string
+    {
+        return "template '{$this->name}'";
+    }
+
+    public function field(): string
+    {
+        return 'name';
+    }
+
+    public function absence(): array
+    {
+        return ['code' => 'template_not_found', 'message' => "No template named '{$this->name}' in this store."];
+    }
+
+    public function identity(): array
+    {
+        return ['name' => $this->name];
+    }
+
+    public function source(): array
+    {
+        return ['type' => CreateShape::SOURCE_TEMPLATE, 'container' => $this->container->id, ...$this->identity()];
+    }
+
+    public function keepsIdentity(): bool
+    {
+        return false;
+    }
+
+    public function assertHolds(StoredManifest $manifest): void
+    {
+        $manifest->assertTemplate();
     }
 }

@@ -114,9 +114,6 @@ final class Ftp extends AbstractStorage
     public function listFiles(string $prefix): array
     {
         $normalized = $this->normalizeRelativePath($prefix);
-        if ($normalized === '') {
-            return [];
-        }
 
         try {
             $files = [];

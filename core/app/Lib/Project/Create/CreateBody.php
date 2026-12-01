@@ -4,6 +4,7 @@ namespace App\Lib\Project\Create;
 
 use App\Exceptions\ProblemException;
 use App\Http\Requests\Wp\WpCoreDownloadRequest;
+use App\Lib\Backup\Stored\ProjectBackupLocation;
 use App\Lib\Backup\Template\TemplateName;
 use App\Lib\Deploy\Source\GitRepoInput;
 use App\Lib\Vault\RequestVault;
@@ -90,7 +91,7 @@ final class CreateBody
         foreach (CreateShape::GROUPS as $group => $fields) {
             $flat += $this->flatGroup($group, $fields);
         }
-        if (! $this->attach && ! in_array($this->sourceType(), [CreateShape::SOURCE_PROJECT, CreateShape::SOURCE_TEMPLATE], true)) {
+        if (! $this->attach && ! in_array($this->sourceType(), [CreateShape::SOURCE_PROJECT, ...CreateShape::STORED_SOURCE_TYPES], true)) {
             $flat['template'] = CreateShape::templateFor($this->runtime());
         }
 
@@ -220,6 +221,7 @@ final class CreateBody
             CreateShape::SOURCE_PROJECT => $this->checkProjectSource($source),
             CreateShape::SOURCE_WORDPRESS => $this->checkWordpressSource($source),
             CreateShape::SOURCE_TEMPLATE => $this->checkTemplateSource($source),
+            CreateShape::SOURCE_BACKUP => $this->checkBackupSource($source),
             default => null,
         };
     }
@@ -346,13 +348,34 @@ final class CreateBody
         }
     }
 
+    /** @param array<string, mixed> $source a project's backup in a store, named by its project and its id alone, never by a path */
+    private function checkBackupSource(array $source): void
+    {
+        $this->requireStore($source);
+        $project = $source['project'] ?? null;
+        $backup = $source['backup'] ?? null;
+        $named = $this->requireString('source.project', $project);
+        if (! is_int($backup) && ! $this->requireString('source.backup', $backup)) {
+            return;
+        }
+        if ($named && ! ProjectBackupLocation::isValid((string) $project, (string) $backup)) {
+            $this->problem('source.backup', 'source_backup_invalid', 'source.project is a project name and source.backup the id of one of its backups.');
+        }
+    }
+
     /** @param array<string, mixed> $source */
-    private function checkTemplateSource(array $source): void
+    private function requireStore(array $source): void
     {
         $container = $source['container'] ?? null;
         if (! is_int($container)) {
             $this->requireString('source.container', $container);
         }
+    }
+
+    /** @param array<string, mixed> $source */
+    private function checkTemplateSource(array $source): void
+    {
+        $this->requireStore($source);
         $name = $source['name'] ?? null;
         if ($this->requireString('source.name', $name) && ! TemplateName::isValid((string) $name)) {
             $this->problem('source.name', 'template_name_invalid', 'source.name is not a template name.');
@@ -436,8 +459,8 @@ final class CreateBody
 
             return;
         }
-        if ($type === CreateShape::SOURCE_TEMPLATE) {
-            $this->refuseOnTemplate();
+        if (in_array($type, CreateShape::STORED_SOURCE_TYPES, true)) {
+            $this->refuseOnStored($type);
 
             return;
         }
@@ -448,26 +471,26 @@ final class CreateBody
         $this->checkBuildFor($type);
     }
 
-    /** A copy or a template brings the files as they are, so there is nothing to build. */
+    /** A copy, a template or a backup brings the files as they are, so there is nothing to build. */
     private function refuseBuildOnAttachedCopy(): void
     {
-        if (in_array($this->sourceType(), [CreateShape::SOURCE_PROJECT, CreateShape::SOURCE_TEMPLATE], true) && ($this->body['build'] ?? null) !== null) {
+        if (in_array($this->sourceType(), [CreateShape::SOURCE_PROJECT, ...CreateShape::STORED_SOURCE_TYPES], true) && ($this->body['build'] ?? null) !== null) {
             $this->problem('build', 'field_not_allowed', "A {$this->sourceType()} source brings the files as they are, so build is not sent.");
         }
     }
 
-    /** A template decides the runtime and brings its files built; the new project takes its name, domain, email, limits and settings. */
-    private function refuseOnTemplate(): void
+    /** A template or a backup decides the runtime and brings its files built; the new project takes its name, domain, email, limits and settings. */
+    private function refuseOnStored(string $type): void
     {
         foreach (['runtime', 'site_password', 'network', 'build'] as $key) {
             if (($this->body[$key] ?? null) !== null) {
-                $this->problem($key, 'field_not_allowed', "A template source takes {$key} from the template, so it is not sent.");
+                $this->problem($key, 'field_not_allowed', "A {$type} source takes {$key} from the {$type}, so it is not sent.");
             }
         }
         $domain = $this->body['domain'] ?? null;
         foreach (['tunnel', 'redirect_url'] as $key) {
             if (is_array($domain) && ($domain[$key] ?? null) !== null) {
-                $this->problem("domain.{$key}", 'field_not_allowed', "A template source takes domain.name only, not domain.{$key}.");
+                $this->problem("domain.{$key}", 'field_not_allowed', "A {$type} source takes domain.name only, not domain.{$key}.");
             }
         }
     }

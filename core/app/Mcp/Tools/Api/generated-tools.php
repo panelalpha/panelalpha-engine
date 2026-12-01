@@ -8,6 +8,8 @@
 return [
     \App\Mcp\Tools\Api\BackupContainers\BackupContainerListTool::class,
     \App\Mcp\Tools\Api\BackupContainers\BackupContainerCreateTool::class,
+    \App\Mcp\Tools\Api\Backups\StoredBackupListTool::class,
+    \App\Mcp\Tools\Api\Backups\StoredBackupGetTool::class,
     \App\Mcp\Tools\Api\Backups\TemplateListTool::class,
     \App\Mcp\Tools\Api\Backups\TemplateDeleteTool::class,
     \App\Mcp\Tools\Api\Backups\TemplateGetTool::class,
