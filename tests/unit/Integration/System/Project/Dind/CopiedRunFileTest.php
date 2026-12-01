@@ -8,6 +8,7 @@ use App\System\Project as ProjectAggregate;
 use App\System\Project\Dind;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Project\Dind\CopiedRunFile;
+use App\System\Project\Dind\Paths;
 use App\System\Project\Dind\Strategy\ManifestDatabase;
 use Illuminate\Support\Facades\Facade;
 use Symfony\Component\Yaml\Yaml;
@@ -158,6 +159,76 @@ class CopiedRunFileTest extends TestCase
         );
         $this->assertSame("root:x:0:\napp:x:1002:\n", file_get_contents($dir.EngineArtifacts::RUN_GROUP));
         $this->assertSame('644', sprintf('%o', fileperms($dir.EngineArtifacts::RUN_PASSWD) & 0777));
+    }
+
+    public function test_the_overrides_layered_over_the_run_file_name_the_copys_account(): void
+    {
+        [$live, $stg] = $this->pair(liveHasDatabase: false);
+        $this->writeRunFile(['services' => ['app' => ['image' => 'acme/app']]]);
+        $generated = "# Written by a recipe's prepare hook.\nservices:\n  init:\n    image: acme/app\n    user: \"1001:1001\"\n  app:\n    image: acme/app\n    user: \"1001:1001\"\n";
+        $this->writeLayeredFile(Paths::CLIENT_OVERRIDE_FILENAME, $generated, 0664);
+        $this->writeLayeredFile(EngineArtifacts::RUN_CLIENT_OVERRIDE, $generated, 0644);
+        $this->writeLayeredFile(EngineArtifacts::RUN_COMPOSE_OVERRIDE, Yaml::dump([
+            'services' => ['app' => ['environment' => ['SITE_URL' => 'https://live.example.test'], 'volumes' => ['/home/live/.panelalpha/app:/data']]],
+        ], 6, 2), 0600);
+
+        $this->assertFalse($this->runFile($stg)->repointFrom($live, $this->path()));
+
+        foreach ([Paths::CLIENT_OVERRIDE_FILENAME => '644', EngineArtifacts::RUN_CLIENT_OVERRIDE => '644'] as $name => $mode) {
+            $services = $this->layeredFile($name)['services'];
+            $this->assertSame('1002:1002', $services['init']['user'], $name);
+            $this->assertSame('1002:1002', $services['app']['user'], $name);
+            $this->assertSame('acme/app', $services['app']['image'], $name);
+            $this->assertSame($mode, $this->envFileMode($name), $name);
+        }
+        $appConfig = $this->layeredFile(EngineArtifacts::RUN_COMPOSE_OVERRIDE)['services']['app'];
+        $this->assertSame(['SITE_URL' => 'https://stg.example.test'], $appConfig['environment']);
+        $this->assertSame(['/home/stg/.panelalpha/app:/data'], $appConfig['volumes']);
+        $this->assertSame('600', $this->envFileMode(EngineArtifacts::RUN_COMPOSE_OVERRIDE));
+    }
+
+    public function test_an_override_naming_another_user_is_left_as_it_was_written(): void
+    {
+        [$live, $stg] = $this->pair(liveHasDatabase: false);
+        $this->writeRunFile(['services' => ['app' => ['image' => 'acme/app', 'user' => '1001:1001']]]);
+        $own = "# The repository's own.\nservices:\n  app:\n    user: \"33:33\"\n";
+        $this->writeLayeredFile(Paths::CLIENT_OVERRIDE_FILENAME, $own, 0644);
+        $this->writeLayeredFile(EngineArtifacts::RUN_CLIENT_OVERRIDE, "services: {}\n", 0644);
+
+        $this->assertTrue($this->runFile($stg)->repointFrom($live, $this->path()));
+
+        $this->assertSame($own, $this->envFile(Paths::CLIENT_OVERRIDE_FILENAME));
+        $this->assertSame("services: {}\n", $this->envFile(EngineArtifacts::RUN_CLIENT_OVERRIDE));
+    }
+
+    public function test_a_symlinked_or_unreadable_override_is_left_alone(): void
+    {
+        [$live, $stg] = $this->pair(liveHasDatabase: false);
+        $this->writeRunFile(['services' => ['app' => ['image' => 'acme/app', 'user' => '1001:1001']]]);
+        file_put_contents($this->root.'/elsewhere.yml', "services:\n  app:\n    user: \"1001:1001\"\n");
+        symlink($this->root.'/elsewhere.yml', dirname($this->path()).'/'.Paths::CLIENT_OVERRIDE_FILENAME);
+        $this->writeLayeredFile(EngineArtifacts::RUN_CLIENT_OVERRIDE, "services: [unclosed\n", 0644);
+
+        $this->assertTrue($this->runFile($stg)->repointFrom($live, $this->path()));
+
+        $this->assertStringContainsString('1001:1001', (string) file_get_contents($this->root.'/elsewhere.yml'));
+        $this->assertTrue(is_link(dirname($this->path()).'/'.Paths::CLIENT_OVERRIDE_FILENAME));
+        $this->assertSame("services: [unclosed\n", $this->envFile(EngineArtifacts::RUN_CLIENT_OVERRIDE));
+    }
+
+    public function test_the_overrides_beside_a_pushed_run_file_are_repointed_where_it_waits(): void
+    {
+        [$live, $stg] = $this->pair(liveHasDatabase: false);
+        $incoming = $this->root.'/home/stg/.incoming/project';
+        mkdir($incoming, 0777, true);
+        file_put_contents($incoming.'/'.EngineArtifacts::RUN_COMPOSE, Yaml::dump(['services' => ['app' => ['image' => 'acme/app']]], 6, 2));
+        file_put_contents($incoming.'/'.EngineArtifacts::RUN_CLIENT_OVERRIDE, "services:\n  app:\n    user: \"1001:1001\"\n");
+        $this->writeLayeredFile(EngineArtifacts::RUN_CLIENT_OVERRIDE, "services:\n  app:\n    user: \"1001:1001\"\n", 0644);
+
+        $this->runFile($stg)->repointFrom($live, $incoming.'/'.EngineArtifacts::RUN_COMPOSE);
+
+        $this->assertSame('1002:1002', Yaml::parseFile($incoming.'/'.EngineArtifacts::RUN_CLIENT_OVERRIDE)['services']['app']['user']);
+        $this->assertSame('1001:1001', $this->layeredFile(EngineArtifacts::RUN_CLIENT_OVERRIDE)['services']['app']['user']);
     }
 
     public function test_the_copy_mounts_its_own_home_not_the_sources(): void
@@ -325,6 +396,17 @@ class CopiedRunFileTest extends TestCase
         $path = dirname($this->path()).'/'.$name;
         file_put_contents($path, $contents);
         chmod($path, $mode);
+    }
+
+    private function writeLayeredFile(string $name, string $contents, int $mode): void
+    {
+        $this->writeEnvFile($name, $contents, $mode);
+    }
+
+    /** @return array<string, mixed> */
+    private function layeredFile(string $name): array
+    {
+        return (array) Yaml::parse($this->envFile($name));
     }
 
     private function envFile(string $name): string
