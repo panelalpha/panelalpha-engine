@@ -7,7 +7,6 @@ use App\Console\Commands\Concerns\ConfirmsChanges;
 use App\Lib\Backup\Template\Template;
 use App\Lib\Backup\Template\TemplateBackup;
 use App\Lib\Backup\Template\TemplateLibrary;
-use App\Lib\Backup\Template\WordPressAdmin;
 use App\Lib\Project\ProjectRestore;
 use App\Lib\Project\Restore\TemplateSource;
 use Illuminate\Console\Command;
@@ -19,6 +18,7 @@ class RestoreIntoCommand extends Command
     use ConfirmsChanges;
     use RestoresIntoNewProject;
     use TemplateStore;
+    use WordPressAdminOptions;
 
     protected $signature = 'backup:template:restore-into
         {name : Template name}
@@ -90,20 +90,5 @@ class RestoreIntoCommand extends Command
         }
 
         return 0;
-    }
-
-    /** A WordPress template needs its administrator; the password is asked for, never taken as an option. */
-    private function admin(Template $template): ?WordPressAdmin
-    {
-        if (! $template->manifest->isWordPress()) {
-            return null;
-        }
-        $user = trim((string) $this->option('admin-user'));
-        $email = trim((string) $this->option('admin-email'));
-        if ($user === '' || $email === '') {
-            throw ValidationException::withMessages(['admin-user' => ["Template '{$template->name()}' is a WordPress: pass --admin-user and --admin-email."]]);
-        }
-
-        return new WordPressAdmin($user, $email, (string) $this->secret('The administrator\'s password (at least 8 characters)'));
     }
 }
