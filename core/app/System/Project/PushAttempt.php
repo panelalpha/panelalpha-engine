@@ -29,10 +29,8 @@ final class PushAttempt
     /** A fill's target main domain document root before the copy took the source's, which its rollback puts back. */
     public ?string $documentRootBefore = null;
 
-    /** Whether a fill routed the target's domain to the copied app, and the port it was routed to before. */
-    public bool $routedToCopiedApp = false;
-
-    public ?int $appPortBefore = null;
+    /** A fill's target app port and routes before its domain was routed to the copied app; null when it was not. */
+    public ?RoutingBefore $routingBefore = null;
 
     public ?ProvisionedAppDatabase $provisioned = null;
 

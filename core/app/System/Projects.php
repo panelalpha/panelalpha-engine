@@ -38,6 +38,7 @@ use App\System\Project\PhpHosting\WordPress\SiteCopy;
 use App\System\Project\PhpHosting\WordPress\UnclearInstall;
 use App\System\Project\PhpHosting\WordPress\WordPress;
 use App\System\Project\PushAttempt;
+use App\System\Project\RoutingBefore;
 use App\System\Services\Mysql;
 use App\System\Services\Mysql\AccountMap;
 use App\System\Services\Mysql\DatabaseCopier;
@@ -114,7 +115,8 @@ class Projects
 
     /**
      * An empty project filled with a copy of another, staged and swapped in as a push is. A failure puts the target back
-     * to empty: its own home, document root, routing and deploy fields, and none of the databases or users made for it.
+     * to empty: its own home, document root, routing and deploy fields, and none of the databases, users, routes or
+     * application made for it.
      *
      * @param  callable(string): void  $log
      */
@@ -236,8 +238,7 @@ class Projects
 
     private function routeToCopiedApp(PushAttempt $fill, DomainModel $domain): void
     {
-        $fill->appPortBefore = $fill->to->getAppPort();
-        $fill->routedToCopiedApp = true;
+        $fill->routingBefore = RoutingBefore::of($fill->to);
         $this->adoptAppPortFrom($fill->from, $fill->to, $fill->toProject);
         $fill->toProject->syncGeneratedProxyRules();
         $this->serveDomain($domain);
@@ -282,6 +283,7 @@ class Projects
     private function rollBackFill(PushAttempt $fill, \Throwable $e): \RuntimeException
     {
         $unrestored = [
+            ...$this->removeCopiedApp($fill),
             ...$this->undoPush($fill, $e),
             ...$this->dropCreatedUsers($fill),
             ...$this->restoreFilledServing($fill),
@@ -293,6 +295,26 @@ class Projects
         }
 
         return $this->failFill($fill->to, $e, $unrestored);
+    }
+
+    /** @return list<string> every step that could not be undone; the copy's run file must still be in place */
+    private function removeCopiedApp(PushAttempt $fill): array
+    {
+        if (! $fill->isDindDest || ! $fill->homeSwap->hasStarted() || ! $fill->toProject->hasUserApp()) {
+            return [];
+        }
+        try {
+            $fill->toProject->abortRunningDeploy(stopInnerDocker: false, removeVolumes: true);
+        } catch (\Throwable $e) {
+            Log::error('Removing the copied application after a failed fill failed', [
+                'username' => $fill->to->username,
+                'exception' => $e->getMessage(),
+            ]);
+
+            return ['removing the copied application'];
+        }
+
+        return [];
     }
 
     /** @return list<string> every step that could not be undone */
@@ -334,20 +356,27 @@ class Projects
 
     private function restoreFilledDomain(PushAttempt $fill): void
     {
-        $domain = $fill->to->getMainDomain();
-        if ($domain === null || ($fill->documentRootBefore === null && ! $fill->routedToCopiedApp)) {
+        if ($fill->routingBefore !== null) {
+            $this->serveWithoutCopiedApp($fill->to, $fill->routingBefore);
+
             return;
         }
-        if ($fill->documentRootBefore !== null) {
-            $domain->setDocumentRoot($fill->documentRootBefore);
-            $domain->save();
+        $domain = $fill->to->getMainDomain();
+        if ($domain === null || $fill->documentRootBefore === null) {
+            return;
         }
-        if ($fill->routedToCopiedApp) {
-            $fill->to->setAppPort($fill->appPortBefore);
-            $fill->to->save();
-            $fill->toProject->syncGeneratedProxyRules();
-        }
+        $domain->setDocumentRoot($fill->documentRootBefore);
+        $domain->save();
         $this->serveDomain($domain);
+    }
+
+    /** The app port and routes from before the fill, and no route detected: an empty project has no application. */
+    private function serveWithoutCopiedApp(ModelsUser $to, RoutingBefore $before): void
+    {
+        $to->setAppPort($before->appPort);
+        $to->save();
+        $before->dropCreatedRoutes();
+        $before->serveAsBefore($this->system);
     }
 
     /** @param  list<string>  $unrestored */
