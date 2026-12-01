@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Description(<<<'MARKDOWN'
     Inspect a project backup in a backup store
 
-    Shows one project backup in a backup store, read from its manifest: the project it was taken of (runtime, domains, databases, WordPress version; it holds the project's secrets, shown as {"encrypted": true} when sealed with a backup key), its items with checksums, which are present or missing, and whether a project can be made from it (`restorable`, `refusal`; `encryption.readable` says whether this engine holds the key). 404 stored_backup_not_found, 422 manifest_invalid. Refused 403 for a project-scoped token.
+    Shows one project backup in a backup store, read from its manifest: the project it was taken of (runtime, domains, databases, WordPress version; secret values are never returned: {"hidden": true} in a plain manifest, {"encrypted": true} in one sealed with a backup key), its items with checksums, which are present or missing, and whether a project can be made from it (`restorable`, `refusal`; `encryption.readable` says whether this engine holds the key). 404 stored_backup_not_found, 422 manifest_invalid. Refused 403 for a project-scoped token.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]

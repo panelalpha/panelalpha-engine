@@ -20,7 +20,7 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'manifest', type: 'object', description: 'manifest.json: `schema_version`, `backup` (kind `template`), '
             .'`project` (its `runtime`), `mysql`, `deploy`, `environment`, `wordpress` (with `version` and '
             .'`woocommerce.version`, null when absent), `items` with their sha256, and the other sections of a backup '
-            .'manifest. A plain manifest carries the project\'s secrets; one sealed with a backup key is shown with `{"encrypted": true}` in place of each.'),
+            .'manifest. Its secret values are never returned: `{"hidden": true}` stands for each in a plain manifest, `{"encrypted": true}` in one sealed with a backup key.'),
         new OA\Property(property: 'items_present', type: 'array', items: new OA\Items(type: 'string'), description: 'The items in the folder at the size the manifest lists.'),
         new OA\Property(property: 'missing', type: 'array', items: new OA\Items(type: 'string'), description: 'The items the manifest lists that are not there, or not at that size. A template with any is not restored.'),
     ],

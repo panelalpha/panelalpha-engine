@@ -5,6 +5,7 @@ namespace App\Lib\Backup\Stored;
 use App\Lib\Backup\ManifestKey\ManifestEncryption;
 use App\Lib\Backup\ManifestKey\ManifestKeyring;
 use App\Lib\Backup\ManifestKey\SealedManifest;
+use App\Lib\Backup\ManifestKey\SecretFields;
 use App\Lib\Project\Create\CreateShape;
 use App\Models\User;
 use App\Rules\DomainName;
@@ -110,10 +111,10 @@ final class StoredManifest
         );
     }
 
-    /** @return array<string, mixed> the manifest as it was read, a sealed value shown as `{"encrypted": true}` */
+    /** @return array<string, mixed> the manifest as it is shown: `{"encrypted": true}` for a sealed secret value, `{"hidden": true}` for a plain one */
     public function document(): array
     {
-        return $this->sealed === null ? $this->document : $this->sealed->shown;
+        return $this->sealed === null ? SecretFields::hidden($this->document) : $this->sealed->shown;
     }
 
     /** @return array{cipher: string, key_fingerprint: string, readable: bool}|null how its secret values are sealed; null when they are plain */

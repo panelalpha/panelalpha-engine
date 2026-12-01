@@ -249,7 +249,36 @@ class ManifestEncryptionTest extends TestCase
 
         $this->assertNull($manifest->encryption());
         $this->assertNull($manifest->missingKey());
-        $this->assertSame('db-pass', $manifest->document()['environment']['app_database_password']);
+        $this->assertSame('db-pass', $manifest->environment()['app_database_password']);
+        $this->assertSame('*'.str_repeat('B', 40), $manifest->passwordHashOf('shop_ex'));
+    }
+
+    public function test_what_is_shown_of_a_plain_manifest_hides_every_secret_value_and_nothing_else(): void
+    {
+        $plain = self::document();
+        $plain['environment']['env_vars']['EMPTY'] = null;
+        $plain['environment']['app_credentials'] = null;
+
+        $shown = StoredManifest::parse(StoredManifestFixture::json($plain))->document();
+        $text = StoredManifestFixture::json($shown);
+
+        foreach ([...self::SECRETS, str_repeat('A', 40), str_repeat('B', 40)] as $secret) {
+            $this->assertStringNotContainsString($secret, $text);
+        }
+        $this->assertSame(['APP_KEY' => ['hidden' => true], 'EMPTY' => null], $shown['environment']['env_vars']);
+        $this->assertNull($shown['environment']['app_credentials']);
+        $this->assertSame(['hidden' => true], $shown['environment']['app_database_password']);
+        $this->assertSame(['crt' => ['hidden' => true], 'key' => ['hidden' => true]], $shown['domains'][0]['certificate']['files']);
+        $this->assertSame(['enabled' => true, 'hash' => ['hidden' => true], 'version' => 2], $shown['access']['site_password']);
+        $this->assertSame(['plugin' => 'mysql_native_password', 'authentication_string' => ['hidden' => true]], $shown['mysql']['users'][1]['sign_in']);
+        $this->assertSame(['hidden' => true], $shown['ftp_accounts'][0]['password_hash']);
+        $this->assertSame(['hidden' => true], $shown['sftp_accounts'][0]['password_hash']);
+        $this->assertSame('ssh-ed25519 AAAA', $shown['sftp_accounts'][0]['public_key']);
+        $this->assertSame(1, $shown['schema_version']);
+        $this->assertArrayNotHasKey('encryption', $shown);
+        foreach (['project', 'deploy', 'wordpress', 'items', 'backup', 'incomplete'] as $section) {
+            $this->assertSame($plain[$section], $shown[$section]);
+        }
     }
 
     /** @param  array<string, mixed>  $changes */

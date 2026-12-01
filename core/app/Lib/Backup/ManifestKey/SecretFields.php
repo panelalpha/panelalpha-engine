@@ -5,6 +5,9 @@ namespace App\Lib\Backup\ManifestKey;
 /** Where manifest.json holds a value that grants access; everything else stays readable. */
 final class SecretFields
 {
+    /** What stands for a plain secret value where a manifest is shown. */
+    public const array HIDDEN = ['hidden' => true];
+
     private const string EACH = '*';
 
     /** @var list<list<string>> */
@@ -31,6 +34,21 @@ final class SecretFields
         }
 
         return $paths;
+    }
+
+    /**
+     * @param  array<string, mixed>  $document  a manifest with plain secret values
+     * @return array<string, mixed> the manifest with {@see HIDDEN} where each secret value is; a null stays null
+     */
+    public static function hidden(array $document): array
+    {
+        foreach (self::in($document) as $path) {
+            if (self::valueAt($document, $path) !== null) {
+                $document = self::withValueAt($document, $path, self::HIDDEN);
+            }
+        }
+
+        return $document;
     }
 
     /**

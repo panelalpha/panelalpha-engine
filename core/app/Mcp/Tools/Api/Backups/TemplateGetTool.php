@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Description(<<<'MARKDOWN'
     Inspect a template in a backup store
 
-    Shows a template in a backup store: its manifest (runtime, databases, WordPress and WooCommerce versions, items with checksums; it holds the project's secrets, shown as {"encrypted": true} when sealed with a backup key, and encryption.readable says whether this engine holds that key), size, and which items are present or missing. 404 template_not_found, 422 manifest_invalid. Refused 403 for a project-scoped token.
+    Shows a template in a backup store: its manifest (runtime, databases, WordPress and WooCommerce versions, items with checksums; secret values are never returned: {"hidden": true} in a plain manifest, {"encrypted": true} in one sealed with a backup key, where encryption.readable says whether this engine holds that key), size, and which items are present or missing. 404 template_not_found, 422 manifest_invalid. Refused 403 for a project-scoped token.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]

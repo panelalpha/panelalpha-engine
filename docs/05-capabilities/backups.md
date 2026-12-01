@@ -190,11 +190,13 @@ Each secret value is replaced by `{"$encrypted": "<base64>"}`: a 24-byte nonce o
 
 - **With the key**, a project is made or filled from the backup or template as from a plain one.
 - **Without it**, the create or fill is refused before anything is made: 409 `backup_key_mismatch` on `source.name` or `source.backup`, with the `key_fingerprint` the manifest needs. Set that key and ask again. The task checks again when it starts, and fails with `details.error_code` `backup_key_mismatch` if the key was removed in between; a fill then leaves its project empty.
-- **Listing and inspecting answer either way.** Both give `encryption`: null for a plain manifest, else `{cipher, key_fingerprint, readable}`, where `readable` says whether this Engine holds the key. The inspect shows a sealed manifest with `{"encrypted": true}` in place of each sealed value, with or without the key: a sealed value is never shown. `restorable` is false and `refusal.code` is `backup_key_mismatch` when the key is not held.
+- **Listing and inspecting answer either way.** Both give `encryption`: null for a plain manifest, else `{cipher, key_fingerprint, readable}`, where `readable` says whether this Engine holds the key. The inspect shows a sealed manifest with `{"encrypted": true}` in place of each sealed value, with or without the key: a secret value is never shown. `restorable` is false and `refusal.code` is `backup_key_mismatch` when the key is not held.
 - **A sealed value that was changed**, moved, or replaced by a plain one makes the whole manifest `manifest_invalid` (422), on inspect, create and fill alike. All sealed values are opened before anything is restored, so a restore never stops halfway over one.
 - **An Engine older than this** reads `schema_version` 1 only and answers `manifest_schema_unsupported` for a sealed manifest. It never takes a sealed value for a password.
 
-**Plain manifests stay readable.** One written before a key was set, or by an Engine without one, restores as before on any Engine, key or no key. An inspect of a plain manifest still shows its secrets, to a token that is not limited to some projects.
+**Plain manifests stay readable.** One written before a key was set, or by an Engine without one, restores as before on any Engine, key or no key.
+
+**An inspect never returns a secret value.** The same values a key seals are left out of what `GET /backup-containers/{container}/templates/{name}`, `GET /backup-containers/{container}/stored-backups/{project}/{backup}`, their `pae ... show --json` commands and the `template_get` and `stored_backup_get` tools answer. In a plain manifest each is shown as `{"hidden": true}`, in a sealed one as `{"encrypted": true}`, so the two can be told apart. A value that is null in a plain manifest, such as the hash of a site password that is not set, stays null. A restore reads the real values from the store; the answer is only what is shown. To read a plain manifest's values, read `manifest.json` in the store itself, or download that item from the backup on the Engine that took it (`GET /projects/{username}/backups/{id}/items/{item}/download`), which hands over the stored file as it is.
 
 **Changing the key.** Set the new key on every Engine that shares the store. Each keeps the old one as an earlier key, so the backups and templates written so far still restore, and new ones are sealed with the new key. Nothing already in the store is rewritten. Remove the old key from an Engine once nothing sealed with it is left to restore. An Engine that was given only the new key refuses the older backups with `backup_key_mismatch` until it is given the old key too: set the old one, then the new one again, so the new one is current.
 
@@ -320,7 +322,7 @@ A restore of a template checks it again when its task starts: one deleted, or wr
 Two things to know:
 
 - **A store shared for templates should hold no Engine's regular backups**: see [One store per Engine](#first-somewhere-to-put-them).
-- **The manifest carries the project's secrets**: environment values, MySQL password hashes and app logins, sealed when a [backup key](#a-key-for-the-secrets-in-the-manifest) is set and plain otherwise. Only the inspect request shows it, and only to a token that is not limited to some projects. The task of a template's creation does not hold it, so a token scoped to that project, which can read its tasks, never sees it.
+- **The manifest carries the project's secrets**: environment values, MySQL password hashes and app logins, sealed when a [backup key](#a-key-for-the-secrets-in-the-manifest) is set and plain otherwise. The inspect request shows the manifest without them (`{"hidden": true}` or `{"encrypted": true}` in their place), and only to a token that is not limited to some projects. The task of a template's creation does not hold it, so a token scoped to that project, which can read its tasks, never sees it.
 
 ## Backups another Engine wrote
 

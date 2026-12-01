@@ -202,16 +202,42 @@ class BackupKeyHttpTest extends TestCase
         }
     }
 
-    public function test_a_plain_manifest_is_inspected_as_before_whether_or_not_a_key_is_set(): void
+    public function test_a_plain_manifest_is_inspected_with_its_secret_values_hidden_whether_or_not_a_key_is_set(): void
     {
         $this->storeBackup('shop', 13, StoredManifestFixture::backup(['backup' => ['id' => 13]]));
-        $this->setKey(FixedManifestKeys::key(1));
+        $this->storeTemplate('plain', StoredManifestFixture::container());
 
-        $response = $this->getJson('/api/backup-containers/shared/stored-backups/shop/13');
+        foreach ([null, FixedManifestKeys::key(1)] as $key) {
+            if ($key !== null) {
+                $this->setKey($key);
+            }
+            $backup = $this->getJson('/api/backup-containers/shared/stored-backups/shop/13');
+            $template = $this->getJson('/api/backup-containers/shared/templates/plain');
 
-        $response->assertJsonPath('data.encryption', null);
-        $response->assertJsonPath('data.restorable', true);
-        $response->assertJsonPath('data.manifest.environment.app_database_password', 'db-pass');
+            $backup->assertJsonPath('data.restorable', true);
+            foreach ([$backup, $template] as $response) {
+                $response->assertOk();
+                $response->assertJsonPath('data.encryption', null);
+                $response->assertJsonPath('data.manifest.schema_version', 1);
+                $response->assertJsonPath('data.manifest.mysql.prefix', 'shop_');
+                $response->assertJsonPath('data.manifest.environment.app_database_password', ['hidden' => true]);
+                $response->assertJsonPath('data.manifest.environment.app_credentials', ['hidden' => true]);
+                $response->assertJsonPath('data.manifest.environment.env_vars', ['APP_KEY' => ['hidden' => true]]);
+                $response->assertJsonPath('data.manifest.mysql.users.0.sign_in', ['plugin' => 'mysql_native_password', 'authentication_string' => ['hidden' => true]]);
+                $this->assertHoldsNoSecret((string) $response->getContent());
+            }
+        }
+    }
+
+    public function test_a_project_is_still_made_from_a_plain_manifest_whose_inspect_hides_its_secret_values(): void
+    {
+        $this->storeBackup('shop', 13, StoredManifestFixture::backup(['backup' => ['id' => 13]]));
+
+        $response = $this->create('fromplain', ['type' => 'backup', 'container' => 'shared', 'project' => 'shop', 'backup' => '13']);
+
+        $this->assertSame(202, $response->getStatusCode(), (string) $response->getContent());
+        $this->assertHoldsNoSecret((string) $response->getContent());
+        Queue::assertPushed(RestoreStoredInto::class, 1);
     }
 
     public function test_a_template_inspect_says_how_its_secret_values_are_sealed(): void

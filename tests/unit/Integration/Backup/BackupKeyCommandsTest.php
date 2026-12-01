@@ -131,6 +131,25 @@ class BackupKeyCommandsTest extends TestCase
         $this->assertStringNotContainsString('db-pass', Artisan::output());
     }
 
+    public function test_the_show_commands_print_a_plain_manifest_with_its_secret_values_hidden(): void
+    {
+        $this->storeFolder('shop/12', StoredManifestFixture::backup());
+        $this->storeFolder('templates/app', StoredManifestFixture::container());
+
+        $this->assertSame(0, Artisan::call('backup:stored:show', ['project' => 'shop', 'backup' => '12', '--json' => true]));
+        $backup = Artisan::output();
+        $this->assertSame(0, Artisan::call('backup:template:show', ['name' => 'app', '--json' => true]));
+        $template = Artisan::output();
+
+        foreach ([$backup, $template] as $output) {
+            $this->assertSame(['hidden' => true], json_decode($output, true)['manifest']['environment']['app_database_password']);
+            foreach (['db-pass', 'base64:abc', str_repeat('A', 40), str_repeat('B', 40)] as $secret) {
+                $this->assertStringNotContainsString($secret, $output);
+            }
+        }
+        $this->artisan('backup:stored:show shop 12')->expectsOutputToContain('Secrets:     plain')->assertExitCode(0);
+    }
+
     /** @param  array<string, mixed>  $document */
     private function storeFolder(string $folder, array $document): void
     {
