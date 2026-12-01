@@ -82,11 +82,18 @@ final class Local extends AbstractStorage
         return $this->resolveKey($key);
     }
 
+    /** As root when the web user cannot: an object the CLI wrote is root-owned. One that stays is for the caller to find. */
     public function delete(string $key): void
     {
         $path = $this->resolveKey($key);
-        if (is_file($path)) {
-            @unlink($path);
+        if (! is_file($path) || @unlink($path)) {
+            return;
+        }
+
+        try {
+            $this->asRoot(Privileged::backupStore()->removeTree($path));
+        } catch (RuntimeException|InvalidArgumentException $e) {
+            Log::warning("Could not remove the backup object {$key}: ".$e->getMessage());
         }
     }
 
