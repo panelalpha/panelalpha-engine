@@ -151,7 +151,7 @@ Which backup key does this server use?
 | Request | What it does |
 |---|---|
 | `GET /system/backup-key` | `set`, the current key's `fingerprint` and `set_at`, the `cipher`, the `earlier` keys kept for reading (`fingerprint`, `set_at`), and `unreadable`. Never a key. |
-| `PUT /system/backup-key` `{"encryption_key"}` | Makes the key current. `encryption_key` is the key, or the `vault:<key>` of a [vault entry that holds it](#setting-the-key-without-showing-it). The key it replaces becomes an earlier key. Setting a key the Engine already holds makes it current again. 422 for anything but 32 bytes in standard base64, and for a vault reference that cannot be used; 409 `backup_keys_full` when 16 keys are held. |
+| `PUT /system/backup-key` `{"encryption_key", "current"}` | Makes the key current; with `"current": false` only [adds it for reading](#adding-a-key-for-reading-only). `encryption_key` is the key, or the `vault:<key>` of a [vault entry that holds it](#setting-the-key-without-showing-it). The key it replaces becomes an earlier key. Setting a key the Engine already holds makes it current again. 422 for anything but 32 bytes in standard base64, and for a vault reference that cannot be used; 409 `backup_keys_full` when 16 keys are held. |
 | `DELETE /system/backup-key/{fingerprint}` | Removes that key. 404 `backup_key_not_found` for one the Engine does not hold. |
 
 **The key** is 32 random bytes in standard base64, 44 characters, for example the output of `openssl rand -base64 32`. Its **fingerprint** is the first 16 hex characters of the SHA-256 of those 32 bytes, which is how the key is named everywhere: in the answers above, in a manifest, and in a refusal. The Engine never returns the key, writes it to no log and no task, and shows nothing of it to a token limited to some projects, which is refused here with 403. Keep the key in the panel: the Engine is not where it is recovered from.
@@ -198,7 +198,21 @@ Each secret value is replaced by `{"$encrypted": "<base64>"}`: a 24-byte nonce o
 
 **An inspect never returns a secret value.** The same values a key seals are left out of what `GET /backup-containers/{container}/templates/{name}`, `GET /backup-containers/{container}/stored-backups/{project}/{backup}`, their `pae ... show --json` commands and the `template_get` and `stored_backup_get` tools answer. In a plain manifest each is shown as `{"hidden": true}`, in a sealed one as `{"encrypted": true}`, so the two can be told apart. A value that is null in a plain manifest, such as the hash of a site password that is not set, stays null. A restore reads the real values from the store; the answer is only what is shown. To read a plain manifest's values, read `manifest.json` in the store itself, or download that item from the backup on the Engine that took it (`GET /projects/{username}/backups/{id}/items/{item}/download`), which hands over the stored file as it is.
 
-**Changing the key.** Set the new key on every Engine that shares the store. Each keeps the old one as an earlier key, so the backups and templates written so far still restore, and new ones are sealed with the new key. Nothing already in the store is rewritten. Remove the old key from an Engine once nothing sealed with it is left to restore. An Engine that was given only the new key refuses the older backups with `backup_key_mismatch` until it is given the old key too: set the old one, then the new one again, so the new one is current.
+**Changing the key.** Set the new key on every Engine that shares the store. Each keeps the old one as an earlier key, so the backups and templates written so far still restore, and new ones are sealed with the new key. Nothing already in the store is rewritten. Remove the old key from an Engine once nothing sealed with it is left to restore. An Engine that was given only the new key refuses the older backups with `backup_key_mismatch` until it is given the old key too: add the old one [for reading only](#adding-a-key-for-reading-only), which leaves the new one current.
+
+### Adding a key for reading only
+
+`PUT /system/backup-key` `{"encryption_key": "...", "current": false}` adds a key to the earlier keys without making it current. Use it to read the backups and templates another Engine, or this one before a key change, sealed with that key. The current key does not change at any moment, so nothing is sealed with the added key, not even a backup that is being written while the request runs. `current` defaults to true, which is the request as it was.
+
+| Before | After `"current": false` |
+|---|---|
+| A current key, the sent key not held | The sent key is an earlier key. `fingerprint` and `set_at` are as they were. |
+| No current key | The sent key is an earlier key, `set` stays false, and manifests are still written plain. |
+| The sent key is the current key | Nothing changes, 200. It stays current: the request asks that the Engine can read with the key, and it can. It never takes the current key away; `DELETE` does that. |
+| The sent key is an earlier key | Nothing changes, 200, and its `set_at` stays. |
+| 16 keys held, the sent key not among them | 409 `backup_keys_full`, as for a key that would become current. |
+
+A `vault:<key>` reference works the same way, as do `pae backup:key:set --reading-only` and `current: false` on `system_backup_key_set`. A `current` that is not a boolean is a 422.
 
 **Removing the current key** leaves the Engine with no current key. It writes manifests with plain secret values again, and no earlier key takes its place. It also stops reading what was sealed with the removed key.
 
@@ -224,7 +238,7 @@ The entry must be of type `encryption_key` and scope `global`, because the key b
 
 The Engine copies the key out of the vault when it is set, so deleting the vault entry afterwards takes nothing away, and is the tidy thing to do. The vault never shows the key again either: keep your own copy before you paste it.
 
-GET /system/info lists `backup_manifest_key` in `features`. From the server: `pae backup:key:show`, `pae backup:key:set` (asks for the key, or `openssl rand -base64 32 | pae backup:key:set --key-stdin`, or `--vault=vault:<key>` for a key pasted into the vault) and `pae backup:key:forget {fingerprint}`. With an assistant: `system_backup_key_get`, `system_backup_key_set`, `system_backup_key_delete`.
+GET /system/info lists `backup_manifest_key` in `features`. From the server: `pae backup:key:show`, `pae backup:key:set` (asks for the key, or `openssl rand -base64 32 | pae backup:key:set --key-stdin`, or `--vault=vault:<key>` for a key pasted into the vault; `--reading-only` with any of them adds the key for reading only) and `pae backup:key:forget {fingerprint}`. With an assistant: `system_backup_key_get`, `system_backup_key_set`, `system_backup_key_delete`.
 
 ## Restoring
 

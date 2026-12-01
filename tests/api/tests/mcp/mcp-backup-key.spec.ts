@@ -42,6 +42,13 @@ test.describe('MCP backup key', () => {
       const refused = await session.call('system_backup_key_set', { encryption_key: notAKey });
       expectMcpToolError(refused, 'system_backup_key_set');
       expect(mcpResultText(refused)).not.toContain(notAKey);
+      const setTool = await session.describeTool('system_backup_key_set');
+      expect(JSON.stringify(setTool), 'the reading-only option is offered').toContain('"current"');
+      const notForReading = await session.call('system_backup_key_set', {
+        encryption_key: notAKey,
+        current: false,
+      });
+      expectMcpToolError(notForReading, 'system_backup_key_set');
 
       const missing = await session.call('system_backup_key_delete', {
         fingerprint: '0000000000000000',

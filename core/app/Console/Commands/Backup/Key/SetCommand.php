@@ -17,7 +17,8 @@ class SetCommand extends Command
 {
     protected $signature = 'backup:key:set
         {--key-stdin : Read the key from standard input}
-        {--vault= : Read the key from a global vault entry of type encryption_key, named as vault:<key>}';
+        {--vault= : Read the key from a global vault entry of type encryption_key, named as vault:<key>}
+        {--reading-only : Hold the key for reading only: the current key and what manifests are sealed with do not change}';
 
     protected $description = 'Set the backup key: 32 random bytes in base64, which seal the secret values of every manifest written from now on';
 
@@ -25,7 +26,7 @@ class SetCommand extends Command
     {
         try {
             $key = ManifestKey::fromBase64($this->entered());
-            $keys->set($key);
+            $this->option('reading-only') ? $keys->keep($key) : $keys->set($key);
         } catch (InvalidArgumentException|TooManyManifestKeys $e) {
             $this->error($e->getMessage());
 
@@ -35,9 +36,18 @@ class SetCommand extends Command
 
             return 1;
         }
-        $this->info('Backup key '.$key->fingerprint().' is the current key. Keep the key itself: this engine never shows it again.');
+        $this->info($this->held($key, $keys).' Keep the key itself: this engine never shows it again.');
 
         return 0;
+    }
+
+    private function held(ManifestKey $key, ManifestKeyring $keys): string
+    {
+        $fingerprint = $key->fingerprint();
+
+        return $keys->describe()['fingerprint'] === $fingerprint
+            ? "Backup key {$fingerprint} is the current key."
+            : "Backup key {$fingerprint} is held for reading; the current key did not change.";
     }
 
     private function entered(): string

@@ -284,6 +284,80 @@ class BackupKeyHttpTest extends TestCase
         }
     }
 
+    public function test_a_key_is_added_for_reading_without_becoming_current(): void
+    {
+        $current = FixedManifestKeys::key(1);
+        $reading = FixedManifestKeys::key(2);
+        $before = $this->setKey($current)->json('data');
+
+        $added = $this->addReadingKey($reading);
+
+        $added->assertOk();
+        $this->assertSame([$before['fingerprint'], $before['set_at']], [$added->json('data.fingerprint'), $added->json('data.set_at')]);
+        $this->assertSame([$reading->fingerprint()], array_column($added->json('data.earlier'), 'fingerprint'));
+        $this->assertSame($current->fingerprint(), (new ManifestKeyring)->current()?->fingerprint());
+        $this->assertNotNull((new ManifestKeyring)->find($reading->fingerprint()));
+        $this->assertStringNotContainsString($reading->encoded(), (string) $added->getContent());
+    }
+
+    public function test_a_reading_key_on_an_engine_without_a_current_key_makes_none_current(): void
+    {
+        $reading = FixedManifestKeys::key(2);
+        $this->storeTemplate('app', ManifestEncryption::seal(StoredManifestFixture::container(), $reading));
+
+        $added = $this->addReadingKey($reading);
+
+        $added->assertOk();
+        $added->assertJsonPath('data.set', false);
+        $added->assertJsonPath('data.fingerprint', null);
+        $this->assertSame([$reading->fingerprint()], array_column($added->json('data.earlier'), 'fingerprint'));
+        $this->assertNull((new ManifestKeyring)->current());
+        $this->getJson('/api/backup-containers/shared/templates/app')->assertJsonPath('data.encryption.readable', true);
+    }
+
+    public function test_a_reading_key_already_held_changes_nothing_whether_it_is_current_or_earlier(): void
+    {
+        $earlier = FixedManifestKeys::key(1);
+        $current = FixedManifestKeys::key(2);
+        $this->setKey($earlier);
+        $held = $this->setKey($current)->json('data');
+
+        $asCurrent = $this->addReadingKey($current);
+        $asEarlier = $this->addReadingKey($earlier);
+
+        foreach ([$asCurrent, $asEarlier] as $response) {
+            $response->assertOk();
+            $this->assertSame($held, $response->json('data'));
+        }
+    }
+
+    public function test_a_reading_key_counts_towards_the_limit_and_a_held_one_is_still_answered_at_the_limit(): void
+    {
+        $this->setKey(FixedManifestKeys::key(1));
+        foreach (range(2, ManifestKeyring::MAX_KEYS) as $byte) {
+            $this->addReadingKey(FixedManifestKeys::key($byte))->assertOk();
+        }
+
+        $this->assertProblem($this->addReadingKey(FixedManifestKeys::key(100)), 409, 'encryption_key', 'backup_keys_full');
+        $this->addReadingKey(FixedManifestKeys::key(5))->assertOk();
+        $this->getJson('/api/system/backup-key')->assertJsonPath('data.fingerprint', FixedManifestKeys::key(1)->fingerprint());
+        $this->assertCount(ManifestKeyring::MAX_KEYS - 1, $this->getJson('/api/system/backup-key')->json('data.earlier'));
+    }
+
+    public function test_current_is_a_boolean_and_true_is_the_request_as_it_was(): void
+    {
+        $key = FixedManifestKeys::key(1);
+
+        foreach (['no', 2, ['a'], null] as $current) {
+            $response = $this->putJson('/api/system/backup-key', ['encryption_key' => $key->encoded(), 'current' => $current]);
+            $this->assertSame(422, $response->getStatusCode(), (string) json_encode($current));
+            $this->assertArrayHasKey('current', $response->json('errors'));
+            $this->assertStringNotContainsString($key->encoded(), (string) $response->getContent());
+        }
+        $this->getJson('/api/system/backup-key')->assertJsonPath('data.earlier', []);
+        $this->putJson('/api/system/backup-key', ['encryption_key' => $key->encoded(), 'current' => true])->assertJsonPath('data.fingerprint', $key->fingerprint());
+    }
+
     public function test_a_project_is_made_and_filled_from_a_sealed_backup_and_template_with_the_key(): void
     {
         $key = FixedManifestKeys::key(1);
@@ -398,6 +472,11 @@ class BackupKeyHttpTest extends TestCase
     private function setKey(ManifestKey $key): TestResponse
     {
         return $this->putJson('/api/system/backup-key', ['encryption_key' => $key->encoded()]);
+    }
+
+    private function addReadingKey(ManifestKey $key): TestResponse
+    {
+        return $this->putJson('/api/system/backup-key', ['encryption_key' => $key->encoded(), 'current' => false]);
     }
 
     /** @param  array<string, mixed>  $source */

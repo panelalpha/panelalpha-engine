@@ -49,20 +49,25 @@ class SystemBackupKeyController extends Controller
             .'not pass through the caller: an entry of another type, one of scope `project`, one with nothing pasted '
             .'or an unknown reference is a 422 on `encryption_key`, and what the entry holds is held to the same '
             .'rule as a key sent directly. It becomes the current '
-            .'key: every manifest.json written from now on has its secret values sealed with it (XChaCha20-Poly1305, '
+            .'key unless `current` is false: every manifest.json written from now on has its secret values sealed with it (XChaCha20-Poly1305, '
             .'one nonce per value, each value bound to its field and its manifest). The key it replaces is kept as an '
             .'earlier key, so manifests written with it are still read; setting a key this engine already holds makes '
             .'it current again. Engines that share a backup store need the same key to restore each other\'s backups '
-            .'and templates. The engine stores the key sealed with its APP_KEY and never returns it: keep it in the '
+            .'and templates. With `current: false` the key is only added to the earlier keys, for reading the manifests '
+            .'another engine or an earlier setup sealed with it: the current key, and so what this engine seals with, '
+            .'does not change at any moment. Without a current key it is held the same way, none becomes current and '
+            .'manifests stay plain; a key this engine already holds, current or earlier, is left as it is and answered '
+            .'200; the limit of '.ManifestKeyring::MAX_KEYS.' keys counts it. The engine stores the key sealed with its APP_KEY and never returns it: keep it in the '
             .'panel. A manifest sealed with a key no engine holds any more cannot be restored. 409 `backup_keys_full` '
             .'when '.ManifestKeyring::MAX_KEYS.' keys are held already. Refused with 403 for a token scoped to some projects.',
         security: [['bearerAuth' => []]],
         tags: ['System'],
-        x: ['mcp-description' => 'Sets the backup key that seals the secret values of every backup and template manifest this engine writes from now on. **Never ask for the key in the conversation and never generate one yourself.** Call vault_secret_create with `type: encryption_key` and `scope: global`, give the operator the paste `url` (the page says how to make a key and refuses anything but 32 random bytes in base64), wait until vault_secret_status says it is filled, then pass the returned `vault:<key>` as `encryption_key`. An entry of scope `project` or of another type is refused. A literal base64 key is accepted too, for a panel that holds the key itself. The key it replaces is kept for reading. Engines sharing a backup store need the same key. The key is never returned, so keep it: a manifest sealed with a key no engine holds cannot be restored. Ask the operator to confirm first. Refused 403 for a project-scoped token.'],
+        x: ['mcp-description' => 'Sets the backup key that seals the secret values of every backup and template manifest this engine writes from now on. **Never ask for the key in the conversation and never generate one yourself.** Call vault_secret_create with `type: encryption_key` and `scope: global`, give the operator the paste `url` (the page says how to make a key and refuses anything but 32 random bytes in base64), wait until vault_secret_status says it is filled, then pass the returned `vault:<key>` as `encryption_key`. An entry of scope `project` or of another type is refused. A literal base64 key is accepted too, for a panel that holds the key itself. The key it replaces is kept for reading. Pass `current: false` to add a key for reading only, for backups and templates sealed with another key: what this engine seals with does not change, and a key already held stays as it is. Engines sharing a backup store need the same key. The key is never returned, so keep it: a manifest sealed with a key no engine holds cannot be restored. Ask the operator to confirm first. Refused 403 for a project-scoped token.'],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: [BackupKeySetRequest::FIELD],
             properties: [
                 new OA\Property(property: BackupKeySetRequest::FIELD, type: 'string', format: 'password', maxLength: ManifestKey::ENCODED_LENGTH, description: 'The `vault:<key>` of a global vault entry of type `encryption_key`, or the key itself: 32 random bytes in standard base64, for example the output of `openssl rand -base64 32`.'),
+                new OA\Property(property: BackupKeySetRequest::CURRENT, type: 'boolean', default: true, description: 'True, the default, makes the key the current one. False adds it to the earlier keys, for reading only: the current key and what manifests are sealed with stay as they are.'),
             ],
         )),
         responses: [
@@ -71,13 +76,13 @@ class SystemBackupKeyController extends Controller
             )),
             new OA\Response(response: 403, description: 'The caller\'s token is scoped to some projects', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: '`backup_keys_full`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 422, description: 'Not 32 bytes in standard base64, or a vault reference that cannot be used for it', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Not 32 bytes in standard base64, a vault reference that cannot be used for it, or a `current` that is not a boolean', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function update(BackupKeySetRequest $request): BackupKeyResource
     {
         try {
-            $this->keys->set($request->key());
+            $request->becomesCurrent() ? $this->keys->set($request->key()) : $this->keys->keep($request->key());
         } catch (TooManyManifestKeys $e) {
             throw ProblemException::conflict(BackupKeySetRequest::FIELD, 'backup_keys_full', $e->getMessage());
         }

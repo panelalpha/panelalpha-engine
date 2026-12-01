@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'MARKDOWN'
     Set the backup key manifests are sealed with
 
-    Sets the backup key that seals the secret values of every backup and template manifest this engine writes from now on. **Never ask for the key in the conversation and never generate one yourself.** Call vault_secret_create with `type: encryption_key` and `scope: global`, give the operator the paste `url` (the page says how to make a key and refuses anything but 32 random bytes in base64), wait until vault_secret_status says it is filled, then pass the returned `vault:<key>` as `encryption_key`. An entry of scope `project` or of another type is refused. A literal base64 key is accepted too, for a panel that holds the key itself. The key it replaces is kept for reading. Engines sharing a backup store need the same key. The key is never returned, so keep it: a manifest sealed with a key no engine holds cannot be restored. Ask the operator to confirm first. Refused 403 for a project-scoped token.
+    Sets the backup key that seals the secret values of every backup and template manifest this engine writes from now on. **Never ask for the key in the conversation and never generate one yourself.** Call vault_secret_create with `type: encryption_key` and `scope: global`, give the operator the paste `url` (the page says how to make a key and refuses anything but 32 random bytes in base64), wait until vault_secret_status says it is filled, then pass the returned `vault:<key>` as `encryption_key`. An entry of scope `project` or of another type is refused. A literal base64 key is accepted too, for a panel that holds the key itself. The key it replaces is kept for reading. Pass `current: false` to add a key for reading only, for backups and templates sealed with another key: what this engine seals with does not change, and a key already held stays as it is. Engines sharing a backup store need the same key. The key is never returned, so keep it: a manifest sealed with a key no engine holds cannot be restored. Ask the operator to confirm first. Refused 403 for a project-scoped token.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]
@@ -40,6 +40,7 @@ class SystemBackupKeySetTool extends ApiTool
     {
         return [
             'encryption_key',
+            'current',
         ];
     }
 
@@ -50,6 +51,7 @@ class SystemBackupKeySetTool extends ApiTool
     {
         return [
             'encryption_key' => $schema->string()->max(44)->description('The `vault:<key>` of a global vault entry of type `encryption_key`, or the key itself: 32 random bytes in standard base64, for example the output of `openssl rand -base64 32`.')->required(),
+            'current' => $schema->boolean()->description('True, the default, makes the key the current one. False adds it to the earlier keys, for reading only: the current key and what manifests are sealed with stay as they are.'),
         ];
     }
 }
