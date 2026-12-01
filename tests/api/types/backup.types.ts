@@ -74,6 +74,7 @@ export interface BackupTemplate {
   container_id: number;
   size_bytes: number;
   created_at: string | null;
+  encryption: ManifestEncryption | null;
   manifest: Record<string, unknown>;
   items_present: string[];
   missing: string[];
@@ -84,6 +85,8 @@ export interface BackupTemplateSummary {
   name: string;
   complete: boolean;
   size_bytes: number;
+  encryption: ManifestEncryption | null;
+  error?: string;
 }
 
 export interface CreateProjectBackupRequest {

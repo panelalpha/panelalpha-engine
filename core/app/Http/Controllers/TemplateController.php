@@ -76,10 +76,14 @@ class TemplateController extends Controller
         summary: 'List the templates in a backup store',
         description: 'Every folder under the store\'s `templates/`, by name, read from the store itself, so a template '
             .'another engine wrote is listed too. `complete` is false for a folder without manifest.json, such as one a '
-            .'failed write left; `size_bytes` is what the folder holds. Refused with 403 for a token scoped to some projects.',
+            .'failed write left; `size_bytes` is what the folder holds. `encryption` is null for a manifest with plain secret '
+            .'values, or {cipher, key_fingerprint, readable} for one sealed with a backup key, as the inspect answers '
+            .'it: each manifest is read once for it, so the list costs one small read per template beside the listing. '
+            .'A template whose manifest this engine does not take is still listed, with `error` (`manifest_invalid` or '
+            .'`manifest_schema_unsupported`) and a null `encryption`. Refused with 403 for a token scoped to some projects.',
         security: [['bearerAuth' => []]],
         tags: ['Backups'],
-        x: ['mcp-description' => 'Lists the templates in a backup store (by its id or name), read from the store, with each one\'s size and whether its manifest is there. Refused 403 for a project-scoped token.'],
+        x: ['mcp-description' => 'Lists the templates in a backup store (by its id or name), read from the store, with each one\'s size, whether its manifest is there and `encryption`: null for plain secret values, or {cipher, key_fingerprint, readable}, where readable says whether this engine holds the backup key a restore needs. Refused 403 for a project-scoped token.'],
         parameters: [new OA\Parameter(name: 'container', in: 'path', required: true, schema: new OA\Schema(type: 'string'), description: 'The backup container\'s id or name.')],
         responses: [
             new OA\Response(response: 200, description: 'The templates', content: new OA\JsonContent(
