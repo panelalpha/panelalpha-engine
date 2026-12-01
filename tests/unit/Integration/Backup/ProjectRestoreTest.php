@@ -54,6 +54,7 @@ class ProjectRestoreTest extends TestCase
         $this->assertSame([
             'provision:bob',
             'restoreInto:bob',
+            'restoreAccountConfig:bob',
             'fixPermissions:bob',
             'repointCopiedRunFile:bob:alice',
             'adoptCopiedEnvVars:bob:alice',
@@ -62,10 +63,37 @@ class ProjectRestoreTest extends TestCase
             'renameCopiedDatabaseLogins:bob:',
             'syncGeneratedProxyRules:bob',
             'createDomain:bob.example.test',
+            'pointRestoredContainerSiteAtItself:bob:alice.example.test',
         ], $system->steps);
         $target->refresh();
         $this->assertSame('completed', $target->asyncStatus()['restore']);
         $this->assertSame('active', $target->status);
+    }
+
+    /** A backup taken before backups held ~/.panelalpha: the source's account still has it, as it is now. */
+    public function test_a_backup_from_before_backups_held_the_account_config_takes_it_from_the_source_account(): void
+    {
+        [$source, $target, $record] = $this->copyOfAlice(items: []);
+        $system = new RestoreRecordingSystem(restoreFails: false);
+
+        (new ProjectRestore($system, app(ProjectCreator::class)))->restore($source, $record, $target);
+
+        $this->assertSame(
+            ['restoreInto:bob', 'restoreAccountConfig:bob', 'copyAccountConfigFrom:bob:alice', 'fixPermissions:bob'],
+            array_slice($system->steps, 1, 4),
+        );
+        $this->assertSame('completed', $target->fresh()->asyncStatus()['restore']);
+    }
+
+    /** A manifest and no account config: the account had no ~/.panelalpha when the backup was taken. */
+    public function test_a_backup_of_an_account_without_config_brings_none(): void
+    {
+        [$source, $target, $record] = $this->copyOfAlice(items: ['manifest']);
+        $system = new RestoreRecordingSystem(restoreFails: false);
+
+        (new ProjectRestore($system, app(ProjectCreator::class)))->restore($source, $record, $target);
+
+        $this->assertSame(['restoreInto:bob', 'restoreAccountConfig:bob', 'fixPermissions:bob'], array_slice($system->steps, 1, 3));
     }
 
     /** Left as a failed deploy leaves a project, so it is not stuck pending and can be inspected or deleted. */
@@ -187,11 +215,12 @@ class ProjectRestoreTest extends TestCase
 
     /**
      * @param  list<string>  $databases  the databases the backup holds
+     * @param  list<string>  $items  the items it holds beside its files, volumes and databases
      * @return array{0: User, 1: User, 2: BackupRecord}
      */
-    private function copyOfAlice(string $template = 'dind', array $databases = []): array
+    private function copyOfAlice(string $template = 'dind', array $databases = [], array $items = ['config', 'manifest']): array
     {
-        $source = $this->makeUser('alice', ['template' => $template, 'mysql_prefix' => 'alice_']);
+        $source = $this->makeUser('alice', ['template' => $template, 'mysql_prefix' => 'alice_'], 'alice.example.test');
         $target = $this->makeUser('bob', ['template' => $template, 'mysql_prefix' => 'bob_']);
         $target->status = 'pending';
         $target->mergeAsyncStatus(['restore' => 'pending']);
@@ -214,6 +243,14 @@ class ProjectRestoreTest extends TestCase
             $item->remote_path = "alice/{$record->id}/database-{$name}.sql.gz";
             $item->size_bytes = 1;
             $item->details = ['type' => 'database', 'name' => $name, 'sha256' => hash('sha256', $name)];
+            $item->save();
+        }
+        foreach ($items as $type) {
+            $item = new BackupItem();
+            $item->backup_id = $record->id;
+            $item->remote_path = "alice/{$record->id}/{$type}";
+            $item->size_bytes = 1;
+            $item->details = ['type' => $type, 'name' => $type, 'sha256' => hash('sha256', $type)];
             $item->save();
         }
 
@@ -260,6 +297,11 @@ class RestoreRecordingSystem extends System
                     throw new RuntimeException(ProjectRestoreTest::SERVE_FAILURE);
                 }
             }
+
+            public function pointRestoredContainerSiteAtItself(User $copy, array $knownHosts): void
+            {
+                $this->recorder->steps[] = 'pointRestoredContainerSiteAtItself:'.$copy->username.':'.implode(',', $knownHosts);
+            }
         };
     }
 }
@@ -299,6 +341,18 @@ class RestoreRecordingProject extends Project
                 }
             }
         };
+    }
+
+    public function restoreAccountConfig(BackupRecord $record): bool
+    {
+        $this->recorder->steps[] = 'restoreAccountConfig:'.$this->username();
+
+        return $record->accountConfigItem() !== null;
+    }
+
+    public function copyAccountConfigFrom(Project $source): void
+    {
+        $this->recorder->steps[] = 'copyAccountConfigFrom:'.$this->username().':'.$source->username();
     }
 
     public function fixPermissions(): void

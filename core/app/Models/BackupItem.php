@@ -32,6 +32,8 @@ class BackupItem extends Model
         'size_bytes' => 'integer',
     ];
 
+    public const string TYPE_CONFIG = 'config';
+
     /** The items a restore puts back; the account config and the manifest are read by an import. */
     public const array RESTORED_TYPES = ['files', 'volume', 'database'];
 

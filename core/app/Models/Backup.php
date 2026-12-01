@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\System\Project\Backup\Manifest\BackupManifest;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -89,6 +90,20 @@ class Backup extends Model
     public function items(): HasMany
     {
         return $this->hasMany(BackupItem::class);
+    }
+
+    /** The item holding a container account's ~/.panelalpha; null for a backup that holds none. */
+    public function accountConfigItem(): ?BackupItem
+    {
+        return $this->items->first(static fn (BackupItem $item): bool => ($item->details['type'] ?? null) === BackupItem::TYPE_CONFIG);
+    }
+
+    /** Whether it was taken before backups held the account config: such a backup holds no manifest either. */
+    public function predatesAccountConfig(): bool
+    {
+        return ! $this->items->contains(
+            static fn (BackupItem $item): bool => in_array($item->details['type'] ?? null, [BackupItem::TYPE_CONFIG, BackupManifest::TYPE], true),
+        );
     }
 
     /**

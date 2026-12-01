@@ -19,8 +19,11 @@ use App\Models\Backup as BackupRecord;
 use App\Models\Domain as DomainModel;
 use App\Models\ProxyRule;
 use App\Models\User as ModelsUser;
+use App\Support\JobDeadline;
 use App\System as EngineSystem;
 use App\System\Project\Backup;
+use App\System\Project\Backup\AccountConfig;
+use App\System\Project\Backup\AccountConfigRestore;
 use App\System\Project\Cron;
 use App\System\Project\Deployment\DeploymentWorkflow;
 use App\System\Project\Deployment\RollBackProject;
@@ -176,6 +179,23 @@ class Project
     public function keptBackup(BackupRecord $record, string $sourcePrefix): Backup
     {
         return Backup::keptFor($this, $record, $sourcePrefix);
+    }
+
+    /** The ~/.panelalpha $record holds put into this account, which a backup restore leaves out; false when it holds none. */
+    public function restoreAccountConfig(BackupRecord $record): bool
+    {
+        $record->loadMissing(['container', 'items']);
+        if ($record->container === null) {
+            throw new \RuntimeException('Backup container not found for record '.$record->id);
+        }
+
+        return (new AccountConfigRestore($this, $record))->restore($record->container->storage());
+    }
+
+    /** $source's ~/.panelalpha as its account holds it now, for a backup taken before backups held it. */
+    public function copyAccountConfigFrom(self $source): void
+    {
+        (new AccountConfig($this, JobDeadline::startingNow()))->copyFrom($source);
     }
 
     public function snapshots(): Snapshots

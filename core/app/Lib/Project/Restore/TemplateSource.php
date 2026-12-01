@@ -11,16 +11,12 @@ use App\Models\Backup as BackupRecord;
 use App\Models\BackupItem;
 use App\Models\User;
 use App\Support\JobBudget;
-use App\Support\JobDeadline;
 use App\System;
 use App\System\Project;
 use App\System\Project\Backup;
-use App\System\Project\Backup\BackupTransfer;
+use App\System\Project\Backup\AccountConfigRestore;
 use App\System\Project\Backup\HostArchive;
-use App\System\Project\Backup\ProjectContent;
-use App\System\Project\Backup\StagingDirectory;
 use App\System\Project\Dind\WordPressEnvFile;
-use App\System\Project\PhpHosting\WordPress\ContainerSiteCopy;
 use App\System\Project\PhpHosting\WordPress\TemplateSite;
 use App\System\Project\PhpHosting\WordPress\WordPress;
 use App\System\Services\Mysql\DatabaseCopyResult;
@@ -36,12 +32,6 @@ use Throwable;
 final class TemplateSource implements RestoreSource
 {
     private const string NATIVE_PASSWORD = 'mysql_native_password';
-
-    private const string CONFIG_STAGING = 'template-config';
-
-    private const int CONTAINER_ATTEMPTS = 24;
-
-    private const int CONTAINER_RETRY_SECONDS = 5;
 
     private ?string $adminLogin = null;
 
@@ -147,7 +137,9 @@ final class TemplateSource implements RestoreSource
             return;
         }
         $user = $target->model();
-        $target->runsInDind() ? $this->pointContainerSiteAtItself($user) : $this->siteOf($user)->renewSalts();
+        $target->runsInDind()
+            ? RestoredContainerSite::in($this->system)->pointAtItself($user, $this->templateHosts())
+            : $this->siteOf($user)->renewSalts();
         $this->claimAdmin($user);
     }
 
@@ -173,43 +165,9 @@ final class TemplateSource implements RestoreSource
     /** ~/.panelalpha, which the restore of a backup leaves out, with a container WordPress's keys and salts made new. */
     private function restoreConfig(BackupRecord $record, Project $target): void
     {
-        $item = $record->items->first(static fn (BackupItem $item): bool => ($item->details['type'] ?? null) === 'config');
-        if ($item === null) {
-            return;
-        }
-        $deadline = JobDeadline::startingNow();
-        $staging = new StagingDirectory($target);
-        $stagingDir = $staging->path($target->username(), self::CONFIG_STAGING);
-        $staging->ensure($stagingDir);
-        try {
-            $storage = $this->library->storage($this->template->location->container);
-            $path = (new BackupTransfer($record, $deadline))->download(collect([$item]), $storage, $stagingDir)[$item->id];
-            $this->checkStaged($item, $path);
-            $content = ProjectContent::of($target, $deadline);
-            $content->config->restore($path, $content->files, $this->keepsAside);
+        $config = new AccountConfigRestore($target, $record, $this->checkStaged(...), $this->keepsAside);
+        if ($config->restore($this->library->storage($this->template->location->container))) {
             (new WordPressEnvFile($target))->renewSalts();
-        } finally {
-            $staging->clean($stagingDir);
-        }
-    }
-
-    /** The database may still be starting with the stack, so the rewrite is tried again for a while. */
-    private function pointContainerSiteAtItself(User $user): void
-    {
-        $copy = new ContainerSiteCopy(fn (User $project): WordPress => WordPress::for($project, system: $this->system, skipPlugins: true));
-        for ($attempt = 1; ; $attempt++) {
-            try {
-                if (! $copy->pointCopyAtItself($user, $this->templateHosts())) {
-                    Log::warning("WordPress in '{$user->username}' uses a database another project owns; its addresses were not rewritten.");
-                }
-
-                return;
-            } catch (\RuntimeException $e) {
-                if ($attempt >= self::CONTAINER_ATTEMPTS) {
-                    throw $e;
-                }
-                sleep(self::CONTAINER_RETRY_SECONDS);
-            }
         }
     }
 
