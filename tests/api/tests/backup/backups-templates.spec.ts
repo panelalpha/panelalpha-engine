@@ -102,7 +102,6 @@ test.describe('templates in a backup store', () => {
         await test.step('a new project is made from it, with the files and the database', async () => {
           const accepted = await api.createTypedProjectRaw({
             name: made,
-            domain: { tunnel: 'none' },
             source: { type: 'template', container: String(store.data.id), name },
           });
           await expectStatus(accepted, 202, JSON.stringify(accepted.body));
