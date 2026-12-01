@@ -74,8 +74,8 @@ class TokenAbilities
     /** The creates and attaches that take a `source`, and the source types only an unscoped token may name in one. */
     private const SOURCE_OPERATIONS = ['POST /projects', 'PUT /projects/{username}/source'];
 
-    /** A template is read from a backup store, which belongs to no project. */
-    private const OPERATOR_SOURCE_TYPES = [CreateShape::SOURCE_TEMPLATE];
+    /** A template or another engine's backup is read from a backup store, which belongs to no project. */
+    private const OPERATOR_SOURCE_TYPES = CreateShape::STORED_SOURCE_TYPES;
 
     /** The project update, whose limits and runtime sizing are the operator's. */
     private const PROJECT_UPDATE = 'PUT /projects/{username}';
@@ -313,7 +313,7 @@ class TokenAbilities
         return ! $this->isProjectScoped() || ! in_array($operation, self::OPERATOR_ROUTES, true);
     }
 
-    /** Whether this token may send $source to $operation: a project-scoped one never names a template. */
+    /** Whether this token may send $source to $operation: a project-scoped one never names a template or a backup in a store. */
     public function mayUseSource(?string $operation, mixed $source): bool
     {
         return ! $this->isProjectScoped()

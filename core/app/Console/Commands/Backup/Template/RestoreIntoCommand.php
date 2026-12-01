@@ -4,8 +4,8 @@ namespace App\Console\Commands\Backup\Template;
 
 use App\Console\Commands\Backup\RestoresIntoNewProject;
 use App\Console\Commands\Concerns\ConfirmsChanges;
-use App\Lib\Backup\Template\Template;
-use App\Lib\Backup\Template\TemplateBackup;
+use App\Lib\Backup\Stored\StoredBackup;
+use App\Lib\Backup\Stored\StoredRecord;
 use App\Lib\Backup\Template\TemplateLibrary;
 use App\Lib\Project\ProjectRestore;
 use App\Lib\Project\Restore\TemplateSource;
@@ -58,7 +58,7 @@ class RestoreIntoCommand extends Command
         if ($this->refusedWithoutConfirmation()) {
             return 1;
         }
-        if (! $this->option('force') && ! $this->confirm("Make a new project '{$newUsername}' from template '{$template->name()}'?")) {
+        if (! $this->option('force') && ! $this->confirm("Make a new project '{$newUsername}' from {$template->location->label()}?")) {
             $this->info('Cancelled.');
 
             return 0;
@@ -67,10 +67,10 @@ class RestoreIntoCommand extends Command
         return $this->restoreFrom($restore, TemplateSource::of($template, $admin), $template, $newUsername);
     }
 
-    private function restoreFrom(ProjectRestore $restore, TemplateSource $source, Template $template, string $newUsername): int
+    private function restoreFrom(ProjectRestore $restore, TemplateSource $source, StoredBackup $template, string $newUsername): int
     {
         try {
-            $target = $restore->restoreNowFrom($source, TemplateBackup::record($template), $this->newProjectInput($source, $newUsername));
+            $target = $restore->restoreNowFrom($source, StoredRecord::record($template), $this->newProjectInput($source, $newUsername));
         } catch (ValidationException $e) {
             $this->error(self::reason($e));
 
@@ -81,7 +81,7 @@ class RestoreIntoCommand extends Command
             return 1;
         }
 
-        $this->info("Template '{$template->name()}' restored into project '{$target->username}' ({$target->domain}).");
+        $this->info("{$template->name()} restored into project '{$target->username}' ({$target->domain}).");
         if ($source->adminLogin() !== null) {
             $this->info("WordPress administrator: {$source->adminLogin()}");
         }

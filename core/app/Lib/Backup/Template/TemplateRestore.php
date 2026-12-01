@@ -3,8 +3,12 @@
 namespace App\Lib\Backup\Template;
 
 use App\Exceptions\ProblemException;
-use App\Jobs\FillFromTemplate;
-use App\Jobs\RestoreTemplateInto;
+use App\Jobs\FillFromStored;
+use App\Jobs\RestoreStoredInto;
+use App\Lib\Backup\Stored\StoredBackup;
+use App\Lib\Backup\Stored\StoredBackups;
+use App\Lib\Backup\Stored\StoredLocation;
+use App\Lib\Backup\Stored\StoredRecord;
 use App\Lib\Project\Create\CreateFields;
 use App\Lib\Project\Create\CreateShape;
 use App\Lib\Project\NewProjectInput;
@@ -22,9 +26,10 @@ use App\System\Projects;
 use RuntimeException;
 
 /**
- * A project made from a template: a new one (POST /projects with a `template` source), or an empty one filled
- * (PUT /projects/{username}/source). The template is read when the call is made and again when its task runs, and a
- * task whose template changed in between fails rather than restoring another one.
+ * A project made from a backup in a store, a template or a project's backup ({@see StoredBackup}): a new one (POST
+ * /projects with a `template` or `backup` source), or an empty one filled (PUT /projects/{username}/source). The backup is
+ * read when the call is made and again when its task runs, and a task whose backup changed in between fails rather
+ * than restoring another one.
  */
 class TemplateRestore
 {
@@ -35,6 +40,7 @@ class TemplateRestore
     public function __construct(
         private readonly System $system,
         private readonly TemplateLibrary $library,
+        private readonly StoredBackups $stored,
         private readonly ProjectRestore $restore,
         private readonly ProjectRebuild $rebuild,
         private readonly EmptyTarget $emptyTarget,
@@ -45,7 +51,7 @@ class TemplateRestore
      * The template a `template` source names, with the administrator it takes.
      *
      * @param  array<string, mixed>|null  $wordpress
-     * @return array{Template, ?WordPressAdmin}
+     * @return array{StoredBackup, ?WordPressAdmin}
      *
      * @throws ProblemException 422 naming `source.container`, `source.name` or `source.wordpress`
      */
@@ -56,33 +62,33 @@ class TemplateRestore
         try {
             $template = $this->library->find($store, (string) $name, 'source.name');
         } catch (ProblemException $e) {
-            throw self::asCreateField($e);
+            throw self::asRefusal($e);
         }
 
         return [$template, self::admin($template, $wordpress)];
     }
 
-    /** The new project, created before the task so the caller can poll it, of the template's kind. */
-    public function queueProject(Template $template, ?WordPressAdmin $admin, NewProjectInput $input): Task
+    /** The new project, created before the task so the caller can poll it, of the backup's kind. */
+    public function queueProject(StoredBackup $template, ?WordPressAdmin $admin, NewProjectInput $input): Task
     {
         $source = TemplateSource::of($template, $admin);
         $target = CreateFields::answering(
-            fn (): User => $this->restore->createTarget($source, TemplateBackup::record($template), $input),
-            self::createField(...),
+            fn (): User => $this->restore->createTarget($source, StoredRecord::record($template), $input),
+            static fn (string $field): string => $field === 'backup' ? self::sourceField($template) : CreateFields::typed($field),
         );
         $this->recordSource($target, $template);
 
-        return $this->start(RestoreTemplateInto::class, self::ACTION_CREATE, $target, $template, $admin);
+        return $this->start(RestoreStoredInto::class, 'create', $target, $template, $admin);
     }
 
     /** @throws ProblemException 422 `source_kind_mismatch`, 409 `project_not_empty`, `project_not_eligible` or `database_exists` */
-    public function queueFill(User $target, Template $template, ?WordPressAdmin $admin): Task
+    public function queueFill(User $target, StoredBackup $template, ?WordPressAdmin $admin): Task
     {
         return $this->acceptFill(
             $target,
             $template,
             TemplateSource::of($template, $admin, keepsAside: true),
-            fn (): Task => $this->start(FillFromTemplate::class, self::ACTION_FILL, $target, $template, $admin),
+            fn (): Task => $this->start(FillFromStored::class, 'fill', $target, $template, $admin),
         );
     }
 
@@ -93,44 +99,44 @@ class TemplateRestore
      *
      * @throws ProblemException as {@see queueFill()}
      */
-    public function fillNow(User $target, Template $template, ?WordPressAdmin $admin): array
+    public function fillNow(User $target, StoredBackup $template, ?WordPressAdmin $admin): array
     {
         $source = TemplateSource::of($template, $admin, keepsAside: true);
         $this->acceptFill($target, $template, $source, static fn (): null => null);
-        $this->fill->fill($source, TemplateBackup::record($template), $target);
+        $this->fill->fill($source, StoredRecord::record($template), $target);
 
         return self::outcome($source);
     }
 
     /**
-     * The new project's task: its project restored from the template.
+     * The new project's task: its project restored from the backup at $location.
      *
      * @return array<string, mixed> what the finished task carries
      */
-    public function restoreProject(BackupContainer $container, string $name, string $sha256, User $target, ?WordPressAdmin $admin): array
+    public function restoreProject(StoredLocation $location, string $sha256, User $target, ?WordPressAdmin $admin): array
     {
         try {
-            $template = $this->current($container, $name, $sha256);
+            $template = $this->current($location, $sha256);
         } catch (\Throwable $e) {
             $this->restore->markFailed($target, $e->getMessage());
 
             throw $e;
         }
         $source = TemplateSource::of($template, $admin);
-        $this->restore->restoreFrom($source, TemplateBackup::record($template), $target);
+        $this->restore->restoreFrom($source, StoredRecord::record($template), $target);
 
         return self::outcome($source);
     }
 
     /**
-     * The fill's task: an empty project filled from the template, put back to empty when it fails.
+     * The fill's task: an empty project filled from the backup at $location, put back to empty when it fails.
      *
      * @return array<string, mixed> what the finished task carries
      */
-    public function fillProject(BackupContainer $container, string $name, string $sha256, User $target, ?WordPressAdmin $admin): array
+    public function fillProject(StoredLocation $location, string $sha256, User $target, ?WordPressAdmin $admin): array
     {
         try {
-            $template = $this->current($container, $name, $sha256);
+            $template = $this->current($location, $sha256);
             $this->emptyTarget->assert($target, self::recorded($template));
         } catch (\Throwable $e) {
             $target->setDetails(['source' => null]);
@@ -139,7 +145,7 @@ class TemplateRestore
             throw $e;
         }
         $source = TemplateSource::of($template, $admin, keepsAside: true);
-        $this->fill->fill($source, TemplateBackup::record($template), $target);
+        $this->fill->fill($source, StoredRecord::record($template), $target);
 
         return self::outcome($source);
     }
@@ -152,15 +158,15 @@ class TemplateRestore
      * @param  callable(): T  $accepted
      * @return T
      */
-    private function acceptFill(User $target, Template $template, TemplateSource $source, callable $accepted): mixed
+    private function acceptFill(User $target, StoredBackup $template, TemplateSource $source, callable $accepted): mixed
     {
         self::assertSameKind($template, $target);
 
         return $this->rebuild->whileIdle($target, function () use ($target, $template, $source, $accepted): mixed {
             $this->emptyTarget->assert($target);
             CreateFields::answering(
-                fn () => $this->databases()->assertCanCarry($source, TemplateBackup::record($template), $target->getMysqlPrefix()),
-                self::fillField(...),
+                fn () => $this->databases()->assertCanCarry($source, StoredRecord::record($template), $target->getMysqlPrefix()),
+                static fn (string $field): string => in_array($field, ['backup', 'new_username'], true) ? self::sourceField($template) : $field,
             );
             $this->recordSource($target, $template);
 
@@ -168,10 +174,10 @@ class TemplateRestore
         });
     }
 
-    /** @return array{type: string, container: int, name: string} */
-    public static function recorded(Template $template): array
+    /** @return array<string, int|string> the `source` a project made from it records */
+    public static function recorded(StoredBackup $template): array
     {
-        return ['type' => CreateShape::SOURCE_TEMPLATE, 'container' => $template->location->container->id, 'name' => $template->name()];
+        return $template->location->source();
     }
 
     /** @return array<string, mixed> */
@@ -187,42 +193,46 @@ class TemplateRestore
         )];
     }
 
-    /** The template as the call saw it: one deleted, or written again under its name, since then is refused. */
-    private function current(BackupContainer $container, string $name, string $sha256): Template
+    /** The backup as the call saw it: one deleted, written again under its name or left without an item since then is refused. */
+    private function current(StoredLocation $location, string $sha256): StoredBackup
     {
-        $template = $this->library->find($container, $name);
+        $template = $this->stored->find($location, $location->field());
         if (! hash_equals($sha256, $template->manifest->sha256())) {
-            throw new RuntimeException("Template '{$name}' changed since this task was queued; it was not restored.");
+            throw new RuntimeException($template->name().' changed since this task was queued; it was not restored.');
+        }
+        if ($template->location->keepsIdentity() && $template->refusal() !== null) {
+            throw new RuntimeException($template->refusal()['message']);
         }
 
         return $template;
     }
 
     /**
-     * @param  class-string<RestoreTemplateInto|FillFromTemplate>  $job
+     * @param  class-string<RestoreStoredInto|FillFromStored>  $job
+     * @param  'create'|'fill'  $verb
      */
-    private function start(string $job, string $action, User $target, Template $template, ?WordPressAdmin $admin): Task
+    private function start(string $job, string $verb, User $target, StoredBackup $template, ?WordPressAdmin $admin): Task
     {
+        $source = $template->location->source();
         $task = Task::start(
             jobType: $job,
             queue: 'default',
             username: $target->username,
             details: [
-                'action' => $action,
+                'action' => "{$verb}_from_{$source['type']}",
                 'trigger' => TaskTrigger::current(),
-                'source_type' => CreateShape::SOURCE_TEMPLATE,
+                'source_type' => $source['type'],
                 'container_id' => $template->location->container->id,
-                'name' => $template->name(),
+                ...$template->location->identity(),
                 'target' => $target->username,
             ],
         );
-        $job::dispatch($template->location->container->id, $template->name(), $template->manifest->sha256(), $target->username, $admin?->sealed())
-            ->attachTask($task);
+        $job::dispatch($source, $template->manifest->sha256(), $target->username, $admin?->sealed())->attachTask($task);
 
         return $task;
     }
 
-    private function recordSource(User $target, Template $template): void
+    private function recordSource(User $target, StoredBackup $template): void
     {
         $target->setDetails(['source' => self::recorded($template)]);
         $target->save();
@@ -233,36 +243,37 @@ class TemplateRestore
      *
      * @throws ProblemException 422 on `source.wordpress`
      */
-    private static function admin(Template $template, ?array $wordpress): ?WordPressAdmin
+    private static function admin(StoredBackup $template, ?array $wordpress): ?WordPressAdmin
     {
         if (! $template->manifest->isWordPress()) {
             if ($wordpress !== null) {
-                throw ProblemException::one('source.wordpress', 'field_not_allowed', "Template '{$template->name()}' holds no WordPress, so source.wordpress is not sent.");
+                throw ProblemException::one('source.wordpress', 'field_not_allowed', $template->name().' holds no WordPress, so source.wordpress is not sent.');
             }
 
             return null;
         }
         if ($wordpress === null) {
             throw ProblemException::one('source.wordpress', 'source_wordpress_required',
-                "Template '{$template->name()}' is a WordPress: source.wordpress {\"admin_user\", \"admin_email\", \"admin_password\"} is required.");
+                $template->name().' is a WordPress: source.wordpress {"admin_user", "admin_email", "admin_password"} is required.');
         }
 
         return WordPressAdmin::of($wordpress);
     }
 
-    private static function assertSameKind(Template $template, User $target): void
+    private static function assertSameKind(StoredBackup $template, User $target): void
     {
         if ($template->manifest->runsInContainers() === Projects::isDind($target)) {
             return;
         }
         $kind = Projects::isDind($target) ? CreateShape::RUNTIME_CONTAINER : CreateShape::RUNTIME_PHP_HOSTING;
 
-        throw ProblemException::one('source.name', 'source_kind_mismatch',
-            "Template '{$template->name()}' is a {$template->manifest->runtime()} project and '{$target->username}' is a {$kind} one; "
-            .'a project is filled only from a template of its own kind.');
+        throw ProblemException::one(self::sourceField($template), 'source_kind_mismatch',
+            "{$template->name()} is a {$template->manifest->runtime()} project and '{$target->username}' is a {$kind} one; "
+            .'a project is filled only from one of its own kind.');
     }
 
-    private static function asCreateField(ProblemException $e): ProblemException
+    /** A store's 404 as the 422 a create or a fill answers for a source it cannot take. */
+    public static function asRefusal(ProblemException $e): ProblemException
     {
         if ($e->status !== TemplateLibrary::STATUS_NOT_FOUND) {
             return $e;
@@ -273,14 +284,10 @@ class TemplateRestore
         return $refusal;
     }
 
-    private static function createField(string $field): string
+    /** The field of a create or a fill that names $template. */
+    public static function sourceField(StoredBackup $template): string
     {
-        return $field === 'backup' ? 'source.name' : CreateFields::typed($field);
-    }
-
-    private static function fillField(string $field): string
-    {
-        return in_array($field, ['backup', 'new_username'], true) ? 'source.name' : $field;
+        return 'source.'.$template->location->field();
     }
 
     private function databases(): RestoredDatabases

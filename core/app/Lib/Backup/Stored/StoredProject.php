@@ -1,16 +1,16 @@
 <?php
 
-namespace App\Lib\Backup\Template;
+namespace App\Lib\Backup\Stored;
 
 use App\Models\User;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Project\Dind\CopiedFrom;
 use App\System\Project\PhpHosting\CopiedSite;
 
-/** The project a template was written from, as far as its restored files name it: read from the manifest alone. */
-final readonly class TemplateProject implements CopiedFrom
+/** The project a backup in a store was taken of, as far as its restored files name it: read from the manifest alone. */
+final readonly class StoredProject implements CopiedFrom
 {
-    public function __construct(private TemplateManifest $manifest) {}
+    public function __construct(private StoredManifest $manifest) {}
 
     public function uid(): ?int
     {
@@ -58,7 +58,7 @@ final readonly class TemplateProject implements CopiedFrom
         return is_array($stored) && $stored !== [] ? $stored : null;
     }
 
-    /** Where the template's PHP hosting site was served, and where its WordPress was installed. */
+    /** Where the PHP hosting site was served, and where its WordPress was installed. */
     public function site(): CopiedSite
     {
         $domain = $this->manifest->domain();

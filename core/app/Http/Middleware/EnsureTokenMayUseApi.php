@@ -108,7 +108,7 @@ class EnsureTokenMayUseApi
             return sprintf('%s; only an unscoped token may call %s.', $this->scoped($scope), $operation);
         }
         if (! $abilities->mayUseSource($operation, $request->input('source'))) {
-            return sprintf('%s; only an unscoped token may make a project from a template.', $this->scoped($scope));
+            return sprintf('%s; only an unscoped token may make a project from a %s in a backup store.', $this->scoped($scope), $request->input('source.type'));
         }
 
         $fields = $abilities->operatorFields($operation, array_keys($request->all()));

@@ -5,6 +5,7 @@ namespace App\Lib\Project\Create;
 use App\Exceptions\ProblemException;
 use App\Http\Requests\DeployPlanInput;
 use App\Http\Requests\RecipeChoiceInput;
+use App\Lib\Backup\Stored\ProjectBackupRestore;
 use App\Lib\Backup\Template\TemplateRestore;
 use App\Lib\Deploy\Platform\DeployPlan;
 use App\Lib\Deploy\Source\GitUrl;
@@ -21,7 +22,8 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * PUT /projects/{username}/source: a git source for a container project that has none, an archive replacing
- * ~/project, or a copy of another project or a template filling an empty one, started while no other deploy runs.
+ * ~/project, or a copy of another project, a template or a backup in a store filling an empty one, started while no
+ * other deploy runs.
  * POST /projects/{username}/source runs the same git attach.
  */
 class ProjectSourceSetter
@@ -32,6 +34,7 @@ class ProjectSourceSetter
         private readonly Uploads $uploads,
         private readonly ProjectFiller $filler,
         private readonly TemplateRestore $templates,
+        private readonly ProjectBackupRestore $backups,
     ) {}
 
     /**
@@ -43,6 +46,7 @@ class ProjectSourceSetter
             CreateShape::SOURCE_GIT => $this->attachGit($user, $set->input),
             CreateShape::SOURCE_PROJECT => new QueuedDeploy($this->filler->queue($user, $set->source)),
             CreateShape::SOURCE_TEMPLATE => new QueuedDeploy($this->fillFromTemplate($user, $set->source)),
+            CreateShape::SOURCE_BACKUP => new QueuedDeploy($this->fillFromBackup($user, $set->source)),
             default => $this->deployArchive($user, $set),
         });
     }
@@ -68,6 +72,13 @@ class ProjectSourceSetter
         [$template, $admin] = $this->templates->resolve($source->templateContainer(), $source->templateName(), $source->templateWordpress());
 
         return $this->templates->queueFill($user, $template, $admin);
+    }
+
+    private function fillFromBackup(User $user, SourceSpec $source): Task
+    {
+        $stored = $this->backups->resolve($source->templateContainer(), $source->backupProject(), $source->backupId());
+
+        return $this->backups->queueFill($user, $stored);
     }
 
     private function deployArchive(User $user, SourceSetInput $set): QueuedDeploy

@@ -39,7 +39,7 @@ engine depends on: use a folder below them. **A store that already sits at one o
 these paths refuses every change, a rename included, until you move it** to a
 folder such as `/opt/panelalpha/backups/`.
 
-**One store per Engine.** Two Engines must never write their regular backups into the same store, or into the same folder or `prefix` of one store. Each Engine files a backup under `<project name>/<backup ID>/` and counts its backup IDs on its own, so a project of the same name on the second Engine writes over the first one's backup files, and deleting a backup on one Engine deletes the other's. Give every Engine its own bucket, folder or `prefix`. [Templates](#templates) are the exception: they live in a folder of their own and are meant to be shared, so a store several Engines attach to for templates should take no Engine's regular backups.
+**One store per Engine.** Two Engines must never write their regular backups into the same store, or into the same folder or `prefix` of one store. Each Engine files a backup under `<project name>/<backup ID>/` and counts its backup IDs on its own, so a project of the same name on the second Engine writes over the first one's backup files, and deleting a backup on one Engine deletes the other's. Give every Engine its own bucket, folder or `prefix`. [Templates](#templates) are the exception: they live in a folder of their own and are meant to be shared, so a store several Engines attach to for templates should take no Engine's regular backups. A second Engine may also attach another Engine's store at the same location and `prefix` to *read* its backups and restore them ([Backups another Engine wrote](#backups-another-engine-wrote)); it must take no backups of its own into it.
 
 A `local` store is also refused inside a project's home (`/home/<project>` and
 anything below it): a restore of that project replaces its home and the store
@@ -205,7 +205,7 @@ Make a new project shop2 from the template wp-shop in the store offsite.
 |---|---|
 | `POST /projects/{username}/templates` `{"container", "name"}` | Writes the project, suspended or not, into the store. 202 with a task; the finished task carries `container_id`, `name` and `size_bytes`; the manifest is read with the inspect request below. A failed one removes what it wrote. |
 | `GET /backup-containers/{container}/templates` | The folders under `templates/`, read from the store: `name`, `complete` (false without a manifest, such as one a failed write left) and `size_bytes`. Every store driver lists, so this works on local, S3, FTP and SFTP stores alike. |
-| `GET /backup-containers/{container}/templates/{name}` | `name`, `container_id`, `size_bytes`, `created_at`, the `manifest`, `items_present` and `missing`. 404 `template_not_found` without a manifest, 422 `manifest_invalid` for one this engine does not take. |
+| `GET /backup-containers/{container}/templates/{name}` | `name`, `container_id`, `size_bytes`, `created_at`, the `manifest`, `items_present` and `missing`. 404 `template_not_found` without a manifest, 422 `manifest_invalid` for one this engine does not take, or `manifest_schema_unsupported` for one a later engine wrote. |
 | `DELETE /backup-containers/{container}/templates/{name}` | Deletes the items, then the manifest, then the folder, as a task. 404 `template_not_found` when the name holds nothing. |
 | `POST /projects` with `"source": {"type": "template", "container", "name"}` | A new project made from the template, with the usual `name`, `domain`, `email`, `limits` and `settings`. It is of the template's runtime, and it never starts suspended. |
 | `PUT /projects/{username}/source` with the same source | Fills a project that holds nothing yet, under the rules of a fill from another project, and puts it back to empty when it fails. A template of the other runtime is refused with 422 `source_kind_mismatch`. |
@@ -230,6 +230,56 @@ Two things to know:
 
 - **A store shared for templates should hold no Engine's regular backups**: see [One store per Engine](#first-somewhere-to-put-them).
 - **The manifest carries the project's secrets**: environment values, MySQL password hashes and app logins. Only the inspect request shows it, and only to a token that is not limited to some projects. The task of a template's creation does not hold it, so a token scoped to that project, which can read its tasks, never sees it.
+
+## Backups another Engine wrote
+
+Every backup has a `manifest.json` beside its items, so an Engine can restore a backup it has no record of, straight from the store. Attach the store the backups are in, with the same location and `prefix` the Engine that wrote them uses, and ask:
+
+```
+List the backups in the store offsite.
+Make a new project shop from backup 12 of shop in the store offsite.
+```
+
+The backups are read by their manifests, from `[<prefix>/]<project name>/<backup ID>/`, exactly where the Engine that took them filed them. This Engine writes no row for them, changes nothing in the store, and has no request that deletes one: they stay the other Engine's.
+
+| Request | What it does |
+|---|---|
+| `GET /backup-containers/{container}/stored-backups[?project=]` | The backups in the store that have a manifest: `project`, `backup`, `created_at`, `kind`, `contents`, `size_bytes`, `runtime`. Templates are not listed here. A backup written before manifests existed has none and is not listed. One whose manifest this Engine does not take is listed with `error`. |
+| `GET /backup-containers/{container}/stored-backups/{project}/{backup}` | The `manifest`, `items_present` and `missing`, as a template's inspect answers, with `kind`, `contents`, `runtime`, `restorable` and, when it is not, `refusal` `{code, message}`. 404 `stored_backup_not_found` without a manifest; 422 `manifest_invalid`, or `manifest_schema_unsupported` for one a later Engine wrote. |
+| `POST /projects` with `"source": {"type": "backup", "container", "project", "backup"}` | A new project made from the backup, with the usual `name`, `domain`, `email`, `limits` and `settings`, of the runtime the manifest says. 202 with a task (`details.action` `create_from_backup`). It never starts suspended, whatever the project was when the backup was taken. |
+| `PUT /projects/{username}/source` with the same source | Fills a project that holds nothing yet, under the rules of a fill from a template, and puts it back to empty when it fails (`details.action` `fill_from_backup`). |
+
+`project` is a project name and `backup` a number. Nothing else is taken, and no path is ever built from anything but those two and the store's own prefix.
+
+**It is the same site coming back.** The databases are made under the new project's prefix with its MySQL users and their passwords, the dumps load with every `DEFINER` rewritten, and the run file, environment, app files and a WordPress's addresses are pointed at the new project and its domain, as a [restore into a new project](#into-a-new-project) does. A container project gets its `~/.panelalpha` back. Unlike a template, **a WordPress keeps its users, their passwords, and its keys and salts**, and no administrator is set: the source takes no `wordpress` object. The new project may take the name the project had, or another.
+
+**What is refused before anything is made**, with 422 on `source.backup`:
+
+| Code | When |
+|---|---|
+| `stored_backup_not_found` | The folder has no manifest. Backups taken before manifests existed are restored only by the Engine that has their rows. |
+| `manifest_invalid` | The manifest is not one this Engine takes, or it describes another project or backup than its folder names. |
+| `manifest_schema_unsupported` | A later Engine wrote it in a schema this one does not know. Update this Engine. |
+| `backup_not_whole` | The backup holds the files or the databases alone. A project needs both: files without their databases start an application that cannot reach its data, and databases alone start nothing. Such a backup is restored into the project it was taken of, on the Engine that has it. |
+| `manifest_incomplete` | The Engine that took it could not describe a part a restore reads (`project`, `mysql`, `domains`, `environment`, `deploy` or `wordpress`). A part a restore does not read may be missing. |
+| `backup_items_missing` | An item the manifest lists is not in the folder, or not at the size it lists. |
+
+Each item is checked against the manifest's sha256 as it is downloaded, and the backup is read again when the task starts: one that changed since the call is not restored.
+
+**What is not brought back.** The manifest also records the project's extra domains and their certificates, cron jobs, FTP and SFTP logins, PHP version and settings, the site password, access rules and limits. A restore applies none of them: the new project gets one domain, and the limits and settings the request gives it. Read them from the inspect request and set them again.
+
+Only a token that is not limited to some projects reaches any of this. GET /system/info lists `backup_source_stored` in `features`.
+
+### Restoring onto another server
+
+To move sites to a new server, or to bring them back after the server that held them is lost:
+
+1. On the new Engine, add a backup store with the same driver, location and `prefix` as the old one. Use credentials that can only read, if the store offers them: the new Engine only reads from it.
+2. List what it holds: `GET /backup-containers/{container}/stored-backups`, or `pae backup:stored:list --container={store}`.
+3. Make each project from its latest whole backup, under the name it had: `POST /projects` with the `backup` source, or `pae backup:stored:restore-into {project} {backup} --container={store}`.
+4. Point each domain's DNS at the new server, add the extra domains, cron jobs and logins again, and issue certificates.
+
+Do not take the new Engine's own backups into that store. It counts backup IDs from 1 again, so its backups would overwrite the old ones of projects with the same name. Give it a store, or a `prefix`, of its own for those, and keep the old one for restoring.
 
 ## Download one part
 

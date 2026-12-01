@@ -2,8 +2,8 @@
 
 namespace Tests\Support;
 
-/** A template's manifest.json as a template create writes it, for a container or a PHP hosting WordPress project. */
-final class TemplateManifestFixture
+/** A manifest.json as a template create or a backup writes it, for a container or a PHP hosting WordPress project. */
+final class StoredManifestFixture
 {
     public const string SHA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
@@ -45,6 +45,18 @@ final class TemplateManifestFixture
             ],
             'incomplete' => [],
         ], $changes);
+    }
+
+    /**
+     * Backup 12 of project `shop`, as that project's engine wrote it; $base is the template manifest it differs from.
+     *
+     * @param  array<string, mixed>  $changes
+     * @param  array<string, mixed>|null  $base
+     * @return array<string, mixed>
+     */
+    public static function backup(array $changes = [], ?array $base = null): array
+    {
+        return self::merged(self::merged($base ?? self::container(), ['backup' => ['id' => 12, 'kind' => 'manual']]), $changes);
     }
 
     /**

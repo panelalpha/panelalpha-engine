@@ -10,13 +10,15 @@ use OpenApi\Attributes as OA;
         .'type is refused (`unknown_field`). none: an empty project (a container project waits for files). '
         .'git: `url`, `branch`, `auth`. archive: exactly one of `upload_id`, `url` (or `path`, on PUT '
         .'/projects/{username}/source only). project: `from`, `copy_databases`. wordpress: `title`, `admin`, '
-        .'`locale`, `version`. template: `container`, `name`, and `wordpress` for a WordPress template.',
+        .'`locale`, `version`. template: `container`, `name`, and `wordpress` for a WordPress template. backup: '
+        .'`container`, `project`, `backup`.',
     required: ['type'],
     properties: [
-        new OA\Property(property: 'type', type: 'string', enum: ['none', 'git', 'archive', 'project', 'wordpress', 'template'], example: 'git',
+        new OA\Property(property: 'type', type: 'string', enum: ['none', 'git', 'archive', 'project', 'wordpress', 'template', 'backup'], example: 'git',
             description: 'none: empty project. git: clone a repository (container). archive: deploy a .zip/.tar.gz (container). '
                 .'project: copy another project. wordpress: a php_hosting project with a fresh WordPress. template: a '
-                .'project restored from a template in a backup store (its runtime is the template\'s).'),
+                .'project restored from a template in a backup store (its runtime is the template\'s). backup: a project '
+                .'restored from a project\'s backup in a backup store, whichever engine wrote it (its runtime is the backup\'s).'),
         new OA\Property(property: 'url', type: 'string', example: 'https://github.com/acme/shop',
             description: 'git: the repository. HTTPS (github.com/owner/repo is completed to https://), or an SSH remote '
                 .'(git@host:owner/repo.git, ssh://git@host:port/owner/repo.git), which needs auth type deploy_key. '
@@ -51,8 +53,10 @@ use OpenApi\Attributes as OA;
         ),
         new OA\Property(property: 'locale', type: 'string', example: 'en_US', description: 'wordpress: core language, e.g. en_US, de_DE; default en_US.'),
         new OA\Property(property: 'version', type: 'string', example: 'latest', description: 'wordpress: latest (default) or a version such as 6.6.2.'),
-        new OA\Property(property: 'container', type: 'string', example: '1', description: 'template: the id or name of the backup container the template is in.'),
+        new OA\Property(property: 'container', type: 'string', example: '1', description: 'template, backup: the id or name of the backup container it is in.'),
         new OA\Property(property: 'name', type: 'string', example: 'wp-shop', description: 'template: the template\'s name in that store (GET /backup-containers/{container}/templates).'),
+        new OA\Property(property: 'project', type: 'string', example: 'shop', description: 'backup: the name the project had on the engine that wrote the backup. The new project may take the same name or another.'),
+        new OA\Property(property: 'backup', type: 'string', example: '12', description: 'backup: the backup\'s id on that engine (GET /backup-containers/{container}/stored-backups).'),
         new OA\Property(
             property: 'wordpress',
             description: 'template: the administrator of a WordPress template, all three required for one and refused for '

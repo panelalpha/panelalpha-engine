@@ -3,6 +3,7 @@
 namespace Tests\Integration\Backup;
 
 use App\Integrations\Storage\BackupStorage;
+use App\Lib\Backup\Stored\StoredBackups;
 use App\Lib\Backup\Template\TemplateLibrary;
 use App\Lib\Backup\Template\TemplateRemoval;
 use App\Models\BackupContainer;
@@ -108,6 +109,6 @@ class TemplateRemovalTest extends TestCase
             public function test(): void {}
         };
 
-        return new TemplateRemoval(new TemplateLibrary(static fn (): BackupStorage => $storage));
+        return new TemplateRemoval(new TemplateLibrary(new StoredBackups(static fn (): BackupStorage => $storage)));
     }
 }

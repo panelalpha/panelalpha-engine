@@ -51,6 +51,13 @@ final class ApiFeatures
      */
     public const BACKUP_TEMPLATES = 'backup_templates';
 
+    /**
+     * GET /backup-containers/{container}/stored-backups[/{project}/{backup}] exist, and POST /projects and PUT
+     * /projects/{username}/source take a `backup` source: a project's backup read from the store by its manifest,
+     * whichever engine wrote it.
+     */
+    public const BACKUP_SOURCE_STORED = 'backup_source_stored';
+
     /** @var list<string> */
     public const ALL = [
         self::PROJECT_SOURCE,
@@ -62,5 +69,6 @@ final class ApiFeatures
         self::BACKUP_KEEP_ON_DELETE,
         self::BACKUP_KEPT_RESTORE_INTO,
         self::BACKUP_TEMPLATES,
+        self::BACKUP_SOURCE_STORED,
     ];
 }

@@ -124,3 +124,25 @@ export interface SetBackupScheduleRequest {
   databases?: boolean;
   enabled?: boolean;
 }
+
+/** One row of GET /backup-containers/{container}/stored-backups. */
+export interface StoredBackupSummary {
+  project: string;
+  backup: number;
+  created_at: string | null;
+  kind: string | null;
+  contents: { files: boolean; databases: boolean } | null;
+  size_bytes: number;
+  runtime: string | null;
+  error?: string;
+}
+
+/** GET /backup-containers/{container}/stored-backups/{project}/{backup}. */
+export interface StoredBackup extends StoredBackupSummary {
+  container_id: number;
+  manifest: Record<string, unknown>;
+  items_present: string[];
+  missing: string[];
+  restorable: boolean;
+  refusal: { code: string; message: string } | null;
+}

@@ -141,9 +141,9 @@ final class Local extends AbstractStorage
 
     public function listFiles(string $prefix): array
     {
-        $dir = $this->resolvePrefixDir($prefix);
         $root = $this->rootRealPath();
-        if ($root === null || ! is_dir($dir) || is_link($dir)) {
+        $dir = $this->normalizeRelativePath($prefix) === '' ? $root : $this->resolvePrefixDir($prefix);
+        if ($root === null || $dir === null || ! is_dir($dir) || is_link($dir)) {
             return [];
         }
 
