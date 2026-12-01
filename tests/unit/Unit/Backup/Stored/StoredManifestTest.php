@@ -81,8 +81,8 @@ class StoredManifestTest extends TestCase
         $outsider[1]['name'] = 'root';
         $items = $container['items'];
 
-        yield 'an earlier schema' => [StoredManifestFixture::container(['schema_version' => 0]), 'schema_version 1 only'];
-        yield 'a later schema' => [StoredManifestFixture::container(['schema_version' => 2]), 'written by a later engine'];
+        yield 'an earlier schema' => [StoredManifestFixture::container(['schema_version' => 0]), 'reads manifest schema_version 1'];
+        yield 'a later schema' => [StoredManifestFixture::container(['schema_version' => 3]), 'written by a later engine'];
         yield 'a kind that is not one' => [StoredManifestFixture::container(['backup' => ['kind' => '../x']]), 'backup.kind'];
         yield 'a backup id that is not one' => [StoredManifestFixture::backup(['backup' => ['id' => '12/..']]), 'backup.id'];
         yield 'incomplete that is not a list' => [StoredManifestFixture::container(['incomplete' => 'no']), 'incomplete must be a list'];
@@ -111,7 +111,7 @@ class StoredManifestTest extends TestCase
     {
         $this->expectException(UnsupportedManifestVersion::class);
 
-        StoredManifest::parse(StoredManifestFixture::json(StoredManifestFixture::container(['schema_version' => 2])));
+        StoredManifest::parse(StoredManifestFixture::json(StoredManifestFixture::container(['schema_version' => 3])));
     }
 
     /** @param  array<string, mixed>  $document */

@@ -39,14 +39,23 @@ final class TemplateSource implements RestoreSource
 
     private ?string $adminError = null;
 
-    /** @param  bool  $keepsAside  the files and account config a fill replaces stay aside, for it to put back or discard */
+    /**
+     * @param  bool  $keepsAside  the files and account config a fill replaces stay aside, for it to put back or discard
+     *
+     * @throws CodedFailure `backup_key_mismatch` for a backup whose secret values this engine cannot read
+     */
     public function __construct(
         private readonly System $system,
         private readonly StoredBackups $library,
         private readonly StoredBackup $template,
         private readonly ?WordPressAdmin $admin = null,
         private readonly bool $keepsAside = false,
-    ) {}
+    ) {
+        $key = $template->keyRefusal();
+        if ($key !== null) {
+            throw new CodedFailure($key['code'], $key['message']);
+        }
+    }
 
     public static function of(StoredBackup $template, ?WordPressAdmin $admin = null, bool $keepsAside = false): self
     {

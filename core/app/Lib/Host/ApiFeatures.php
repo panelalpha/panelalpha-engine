@@ -61,6 +61,9 @@ final class ApiFeatures
     /** POST and PUT /backup-containers take `read_only`; a write into, or a delete from, such a store answers 409. */
     public const BACKUP_CONTAINER_READ_ONLY = 'backup_container_read_only';
 
+    /** /system/backup-key exists: with a key set the secret values of manifest.json are sealed, and a restore without it is 409 `backup_key_mismatch`. */
+    public const BACKUP_MANIFEST_KEY = 'backup_manifest_key';
+
     /** @var list<string> */
     public const ALL = [
         self::PROJECT_SOURCE,
@@ -74,5 +77,6 @@ final class ApiFeatures
         self::BACKUP_TEMPLATES,
         self::BACKUP_SOURCE_STORED,
         self::BACKUP_CONTAINER_READ_ONLY,
+        self::BACKUP_MANIFEST_KEY,
     ];
 }

@@ -53,7 +53,7 @@ class TemplateRestore
      * @param  array<string, mixed>|null  $wordpress
      * @return array{StoredBackup, ?WordPressAdmin}
      *
-     * @throws ProblemException 422 naming `source.container`, `source.name` or `source.wordpress`
+     * @throws ProblemException 422 naming `source.container`, `source.name` or `source.wordpress`, 409 `backup_key_mismatch`
      */
     public function resolve(?string $container, ?string $name, ?array $wordpress): array
     {
@@ -64,6 +64,7 @@ class TemplateRestore
         } catch (ProblemException $e) {
             throw self::asRefusal($e);
         }
+        $template->assertReadable('source.name');
 
         return [$template, self::admin($template, $wordpress)];
     }
@@ -199,6 +200,10 @@ class TemplateRestore
         $template = $this->stored->find($location, $location->field());
         if (! hash_equals($sha256, $template->manifest->sha256())) {
             throw new CodedFailure($location->source()['type'].'_changed', $template->name().' changed since this task was queued; it was not restored.');
+        }
+        $key = $template->keyRefusal();
+        if ($key !== null) {
+            throw new CodedFailure($key['code'], $key['message']);
         }
         if ($template->location->keepsIdentity() && $template->refusal() !== null) {
             throw new CodedFailure($template->refusal()['code'], $template->refusal()['message']);

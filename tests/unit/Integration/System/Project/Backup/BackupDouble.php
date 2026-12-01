@@ -17,6 +17,7 @@ use App\System\Project\Backup\ProjectDatabases;
 use App\System\Project\Backup\ProjectFiles;
 use App\System\Project\Backup\ProjectVolumes;
 use App\System\Services\Mysql\ImportAccount;
+use Tests\Support\FixedManifestKeys;
 
 /**
  * Test subclass whose stack, content and storage are doubles recording one shared call list.
@@ -93,7 +94,7 @@ final class BackupDouble extends Backup
     /** No section reaches MySQL, pure-ftpd or the crontab here; the manifest still lists the items. */
     protected function manifest(): BackupManifest
     {
-        return new BackupManifest($this->projectDouble, $this->model(), []);
+        return new BackupManifest($this->projectDouble, $this->model(), [], null, new FixedManifestKeys);
     }
 
     public function tarAccountConfig(string $dest): void

@@ -248,6 +248,18 @@ export class BackupsApi extends EngineApiBase {
     return this.rawCall(response);
   }
 
+  async getBackupKeyRaw(): Promise<{ status: number; body: any }> {
+    return this.rawCall(await this.api.get('system/backup-key'));
+  }
+
+  async setBackupKeyRaw(body: Record<string, unknown>): Promise<{ status: number; body: any }> {
+    return this.rawCall(await this.api.put('system/backup-key', { data: body }));
+  }
+
+  async deleteBackupKeyRaw(fingerprint: string): Promise<{ status: number; body: any }> {
+    return this.rawCall(await this.api.delete(`system/backup-key/${fingerprint}`));
+  }
+
   async listStoredBackupsRaw(
     container: number | string,
     project?: string

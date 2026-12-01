@@ -53,7 +53,7 @@ class StoredBackupHttpTest extends TestCase
         $this->assertSame([['blog', 3], ['shop', 7], ['shop', 12]], array_map(static fn (array $row): array => [$row['project'], $row['backup']], $response->json('data')));
         $this->assertSame([
             'project' => 'shop', 'backup' => 12, 'created_at' => '2026-11-30T12:00:00Z', 'kind' => 'manual',
-            'contents' => ['files' => true, 'databases' => true], 'size_bytes' => $this->folderSize('shop/12'), 'runtime' => 'container',
+            'contents' => ['files' => true, 'databases' => true], 'size_bytes' => $this->folderSize('shop/12'), 'runtime' => 'container', 'encryption' => null,
         ], $response->json('data.2'));
         $response->assertJsonPath('data.0.runtime', 'php_hosting');
         $response->assertJsonPath('data.1.kind', 'scheduled');
@@ -64,7 +64,7 @@ class StoredBackupHttpTest extends TestCase
     {
         $this->storeBackup('shop', 12, StoredManifestFixture::backup());
         $this->storeBackup('blog', 3, StoredManifestFixture::backup(['project' => ['username' => 'blog'], 'backup' => ['id' => 3]]));
-        $this->store->objects['engines/shop/13/manifest.json'] = StoredManifestFixture::json(StoredManifestFixture::backup(['schema_version' => 2, 'backup' => ['id' => 13]]));
+        $this->store->objects['engines/shop/13/manifest.json'] = StoredManifestFixture::json(StoredManifestFixture::backup(['schema_version' => 3, 'backup' => ['id' => 13]]));
         $this->store->objects['engines/shop/14/manifest.json'] = 'not json';
 
         $response = $this->getJson('/api/backup-containers/shared/stored-backups?project=shop');
@@ -158,7 +158,7 @@ class StoredBackupHttpTest extends TestCase
         $this->store->objects['engines/shop/20/manifest.json'] = StoredManifestFixture::json(StoredManifestFixture::backup());
         $this->store->objects['engines/blog/12/manifest.json'] = StoredManifestFixture::json(StoredManifestFixture::backup());
         $this->store->objects['engines/shop/21/manifest.json'] = StoredManifestFixture::json(StoredManifestFixture::container());
-        $this->store->objects['engines/shop/22/manifest.json'] = StoredManifestFixture::json(StoredManifestFixture::backup(['schema_version' => 2, 'backup' => ['id' => 22]]));
+        $this->store->objects['engines/shop/22/manifest.json'] = StoredManifestFixture::json(StoredManifestFixture::backup(['schema_version' => 3, 'backup' => ['id' => 22]]));
         $base = "/api/backup-containers/{$this->container->id}/stored-backups";
 
         $this->assertProblem($this->getJson("{$base}/shop/20"), 422, 'backup', 'manifest_invalid');

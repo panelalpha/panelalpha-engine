@@ -724,6 +724,20 @@ class EnsureTokenMayUseApiTest extends TestCase
         ));
     }
 
+    /** The backup key belongs to the host: a token scoped to some projects neither sees its fingerprints nor changes it. */
+    public function test_a_scoped_token_is_refused_the_backup_key(): void
+    {
+        $scoped = TokenAbilities::build(api: true, mcp: true, projects: ['alice']);
+        $unscoped = TokenAbilities::build(api: true, mcp: false);
+        $routes = [['GET', 'api/system/backup-key'], ['PUT', 'api/system/backup-key'], ['DELETE', 'api/system/backup-key/{fingerprint}']];
+        foreach ($routes as $route) {
+            $params = str_contains($route[1], '{fingerprint}') ? ['fingerprint' => '3f9a1c0b77d2e4a6'] : [];
+            $this->assertSame(403, $this->through($scoped, route: $route, params: $params), implode(' ', $route));
+            $this->assertSame(403, $this->through($scoped, internal: true, route: $route, params: $params), implode(' ', $route));
+            $this->assertSame(200, $this->through($unscoped, route: $route, params: $params), implode(' ', $route));
+        }
+    }
+
     /** Another engine's backups belong to no project of this one, so only the operator lists, reads or restores them. */
     public function test_a_scoped_token_is_refused_the_stored_backups_of_a_store(): void
     {

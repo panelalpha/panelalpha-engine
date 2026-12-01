@@ -99,6 +99,7 @@ class ProjectBackupCatalog
                 'contents' => null,
                 'size_bytes' => (int) array_sum($objects),
                 'runtime' => null,
+                'encryption' => null,
                 'error' => $e->problems[0]['code'] ?? 'manifest_invalid',
             ];
         }

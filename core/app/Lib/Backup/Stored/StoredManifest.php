@@ -2,6 +2,9 @@
 
 namespace App\Lib\Backup\Stored;
 
+use App\Lib\Backup\ManifestKey\ManifestEncryption;
+use App\Lib\Backup\ManifestKey\ManifestKeyring;
+use App\Lib\Backup\ManifestKey\SealedManifest;
 use App\Lib\Project\Create\CreateShape;
 use App\Models\User;
 use App\Rules\DomainName;
@@ -13,7 +16,7 @@ use InvalidArgumentException;
 /**
  * The manifest.json of a backup in a store, a template's or a project's, read as input this engine does not trust:
  * another engine, or anyone with the store's credentials, may have written it. Every value a restore uses is checked
- * here, against a size, a count or a pattern, before anything reads it.
+ * here, against a size, a count or a pattern, before anything reads it. Sealed secret values are opened here, all or none.
  */
 final class StoredManifest
 {
@@ -69,10 +72,15 @@ final class StoredManifest
         private array $items,
         private array $users,
         private array $wordpress,
+        private ?SealedManifest $sealed = null,
     ) {}
 
-    /** @throws InvalidArgumentException naming what the manifest gets wrong */
-    public static function parse(string $json): self
+    /**
+     * @param  ManifestKeyring|null  $keys  the backup keys sealed values are opened with; none without it
+     *
+     * @throws InvalidArgumentException naming what the manifest gets wrong
+     */
+    public static function parse(string $json, ?ManifestKeyring $keys = null): self
     {
         if (strlen($json) > self::MAX_BYTES) {
             throw new InvalidArgumentException('The manifest is larger than '.self::MAX_BYTES.' bytes.');
@@ -81,6 +89,9 @@ final class StoredManifest
         if (! is_array($document) || array_is_list($document)) {
             throw new InvalidArgumentException('The manifest is not a JSON object.');
         }
+        self::assertVersion($document);
+        $sealed = ManifestEncryption::isSealed($document) ? SealedManifest::read($document, $keys) : null;
+        $document = $sealed === null ? $document : $sealed->read;
         self::assertHeader($document);
         self::assertProject(self::object($document, 'project'));
         $mysql = self::object($document, 'mysql');
@@ -95,13 +106,26 @@ final class StoredManifest
             self::listedItems($document, $runtime === CreateShape::RUNTIME_CONTAINER),
             self::users($mysql),
             self::checkedWordPress(self::object($document, 'wordpress')),
+            $sealed,
         );
     }
 
-    /** @return array<string, mixed> the manifest as it was read */
+    /** @return array<string, mixed> the manifest as it was read, a sealed value shown as `{"encrypted": true}` */
     public function document(): array
     {
-        return $this->document;
+        return $this->sealed === null ? $this->document : $this->sealed->shown;
+    }
+
+    /** @return array{cipher: string, key_fingerprint: string, readable: bool}|null how its secret values are sealed; null when they are plain */
+    public function encryption(): ?array
+    {
+        return $this->sealed?->describe();
+    }
+
+    /** The fingerprint of the backup key its secret values need and this engine does not hold; null when it can read them. */
+    public function missingKey(): ?string
+    {
+        return $this->sealed === null || $this->sealed->readable ? null : $this->sealed->fingerprint;
     }
 
     /** The checksum of the manifest itself, which a queued restore compares again when it runs. */
@@ -322,16 +346,26 @@ final class StoredManifest
         return self::object($this->document, 'project');
     }
 
+    /**
+     * A plain manifest has schema_version 1, one with sealed values 2.
+     *
+     * @param  array<string, mixed>  $document
+     */
+    private static function assertVersion(array $document): void
+    {
+        $version = $document['schema_version'] ?? null;
+        if (is_int($version) && $version > ManifestEncryption::SCHEMA_VERSION) {
+            throw new UnsupportedManifestVersion("The manifest has schema_version {$version}, written by a later engine; this one reads up to ".ManifestEncryption::SCHEMA_VERSION.'.');
+        }
+        if ($version !== (ManifestEncryption::isSealed($document) ? ManifestEncryption::SCHEMA_VERSION : BackupManifest::VERSION)) {
+            throw new InvalidArgumentException('This engine reads manifest schema_version '.BackupManifest::VERSION.', and '
+                .ManifestEncryption::SCHEMA_VERSION.' for a manifest whose secret values are sealed (`encryption`).');
+        }
+    }
+
     /** @param  array<string, mixed>  $document */
     private static function assertHeader(array $document): void
     {
-        $version = $document['schema_version'] ?? null;
-        if (is_int($version) && $version > BackupManifest::VERSION) {
-            throw new UnsupportedManifestVersion("The manifest has schema_version {$version}, written by a later engine; this one reads ".BackupManifest::VERSION.'.');
-        }
-        if ($version !== BackupManifest::VERSION) {
-            throw new InvalidArgumentException('This engine reads manifest schema_version '.BackupManifest::VERSION.' only.');
-        }
         $backup = self::object($document, 'backup');
         if (! is_string($backup['kind'] ?? null) || preg_match(self::KIND, $backup['kind']) !== 1) {
             throw new InvalidArgumentException('backup.kind is not a kind of backup.');
@@ -527,8 +561,8 @@ final class StoredManifest
         self::assertUrl('wordpress.siteurl', $section['siteurl'] ?? null, false);
         self::assertPath('wordpress.document_root', $section['document_root'] ?? null, self::RELATIVE_PATH, true);
         self::assertPath('wordpress.install_path', $section['install_path'] ?? null, self::RELATIVE_PATH, true);
-        self::assertVersion('wordpress.version', $section['version'] ?? null);
-        self::assertVersion('wordpress.woocommerce.version', self::object($section, 'woocommerce')['version'] ?? null);
+        self::assertSoftwareVersion('wordpress.version', $section['version'] ?? null);
+        self::assertSoftwareVersion('wordpress.woocommerce.version', self::object($section, 'woocommerce')['version'] ?? null);
 
         return $section;
     }
@@ -629,7 +663,7 @@ final class StoredManifest
         }
     }
 
-    private static function assertVersion(string $field, mixed $version): void
+    private static function assertSoftwareVersion(string $field, mixed $version): void
     {
         if ($version !== null && (! is_string($version) || preg_match(self::VERSION, $version) !== 1)) {
             throw new InvalidArgumentException("{$field} is not a version.");

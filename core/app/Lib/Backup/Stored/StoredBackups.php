@@ -4,6 +4,7 @@ namespace App\Lib\Backup\Stored;
 
 use App\Exceptions\ProblemException;
 use App\Integrations\Storage\BackupStorage;
+use App\Lib\Backup\ManifestKey\ManifestKeyring;
 use App\Models\BackupContainer;
 use App\System\Project\Backup\Manifest\BackupManifest;
 use Closure;
@@ -23,9 +24,12 @@ class StoredBackups
     /** @var Closure(BackupContainer): BackupStorage */
     private Closure $storage;
 
+    private ManifestKeyring $keys;
+
     /** @param  null|callable(BackupContainer): BackupStorage  $storage  the store's storage; the container's own by default */
-    public function __construct(?callable $storage = null)
+    public function __construct(?callable $storage = null, ?ManifestKeyring $keys = null)
     {
+        $this->keys = $keys ?? new ManifestKeyring;
         $this->storage = $storage !== null
             ? Closure::fromCallable($storage)
             : static fn (BackupContainer $container): BackupStorage => $container->storage();
@@ -93,7 +97,7 @@ class StoredBackups
     public function manifest(BackupStorage $storage, StoredLocation $location, string $field): StoredManifest
     {
         try {
-            $manifest = StoredManifest::parse($this->read($storage, $location->manifestKey()));
+            $manifest = StoredManifest::parse($this->read($storage, $location->manifestKey()), $this->keys);
             $location->assertHolds($manifest);
 
             return $manifest;

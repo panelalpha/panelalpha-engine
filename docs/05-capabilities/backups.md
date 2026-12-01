@@ -125,7 +125,7 @@ The manifest is written so that a new project can be set up from it alone, with 
 
 | Field | What it holds |
 |---|---|
-| `schema_version` | The layout the rest of the manifest follows, now `1` |
+| `schema_version` | The layout the rest of the manifest follows: `1`, or `2` when its secret values are sealed with a [backup key](#a-key-for-the-secrets-in-the-manifest) |
 | `project.domain`, `project.main_domain` | The project's own domain and its main domain |
 | `project.public_url` | The address the project answered on: its main domain, over `https://` unless SSL is turned off for it |
 | `project.home_dir`, `project.uid`, `project.gid` | The account's home folder and its user and group IDs, which the restored files may hold as they are |
@@ -138,7 +138,73 @@ The manifest is written so that a new project can be set up from it alone, with 
 
 `wordpress` is empty for a project that is not a WordPress site. A container project's WordPress, the one WP-CLI finds in its containers, has its addresses and versions there, with `document_root` and `install_path` null. A restore onto this server reads neither the manifest nor `panelalpha.tar.gz`: they are there so the project can be set up again on another server.
 
-**Protect the store like the project itself.** The manifest holds the project's secrets as they are: environment variable values, the app's login and its database password, the private keys of installed and issued certificates, and password hashes. Credentials for other services, such as the Git token or deploy key and the Cloudflare and registry tokens, are left out and only named, to be set again.
+**Protect the store like the project itself.** Unless a [backup key](#a-key-for-the-secrets-in-the-manifest) is set, the manifest holds the project's secrets as they are: environment variable values, the app's login and its database password, the private keys of installed and issued certificates, and password hashes. Credentials for other services, such as the Git token or deploy key and the Cloudflare and registry tokens, are left out and only named, to be set again. The archives beside the manifest are never encrypted, with or without a key.
+
+## A key for the secrets in the manifest
+
+A panel that runs several Engines on one store can give them a key, and every manifest they write then has its secret values sealed with it. Whoever reads the store without the key sees which project a backup is of, its domains, databases and items, and none of its passwords.
+
+```
+Which backup key does this server use?
+```
+
+| Request | What it does |
+|---|---|
+| `GET /system/backup-key` | `set`, the current key's `fingerprint` and `set_at`, the `cipher`, the `earlier` keys kept for reading (`fingerprint`, `set_at`), and `unreadable`. Never a key. |
+| `PUT /system/backup-key` `{"encryption_key"}` | Makes the key current. The key it replaces becomes an earlier key. Setting a key the Engine already holds makes it current again. 422 for anything but 32 bytes in standard base64; 409 `backup_keys_full` when 16 keys are held. |
+| `DELETE /system/backup-key/{fingerprint}` | Removes that key. 404 `backup_key_not_found` for one the Engine does not hold. |
+
+**The key** is 32 random bytes in standard base64, 44 characters, for example the output of `openssl rand -base64 32`. Its **fingerprint** is the first 16 hex characters of the SHA-256 of those 32 bytes, which is how the key is named everywhere: in the answers above, in a manifest, and in a refusal. The Engine never returns the key, writes it to no log and no task, and shows nothing of it to a token limited to some projects, which is refused here with 403. Keep the key in the panel: the Engine is not where it is recovered from.
+
+**What is sealed.** Only these values of `manifest.json`, in a backup and in a template alike:
+
+| In the manifest | What it is |
+|---|---|
+| `environment.env_vars.<NAME>` | The value of each environment variable. The names stay readable. |
+| `environment.app_credentials` | The login the app was set up with, whole. |
+| `environment.app_database_password` | The password of a container project's application database. |
+| `domains[].certificate.files.<crt, key, ca, pem>` | Each file of a kept certificate, the private key among them. |
+| `access.site_password.hash` | The site password's hash. |
+| `mysql.users[].sign_in.authentication_string` | Each MySQL user's password hash. |
+| `ftp_accounts[].password_hash` | Each FTP login's password hash. |
+| `sftp_accounts[].password_hash` | Each SFTP login's password hash. |
+
+Everything else stays as it was, so listing and inspecting need no key: the project's name, runtime, domains and their settings, database and user names with their grants, cron jobs, limits, PHP settings, deploy settings and source, the WordPress addresses and versions, and the items with their checksums.
+
+**What is not sealed.** The key covers values of the manifest and nothing else. The archives are stored as before: `home.tar.gz` or `files.tar.gz`, each `volume-<name>.tar.gz`, each `database-<name>.sql.gz`, and a container project's `panelalpha.tar.gz`. They hold secrets of their own. `panelalpha.tar.gz` is the account's `~/.panelalpha` with the env files and logins its app runs with, a home or project archive holds files such as `wp-config.php` or `.env`, and a database dump holds the application's users. Cron commands in the manifest are also left readable. So the key keeps the project's passwords out of the one file that describes it; it does not make the store safe to hand to someone else. Encrypt the store itself, on the storage side, for that.
+
+**How a value is sealed.** A sealed manifest has `schema_version` 2 and says how it was sealed:
+
+```json
+"schema_version": 2,
+"encryption": {"cipher": "xchacha20-poly1305-ietf", "key_fingerprint": "3f9a1c0b77d2e4a6", "id": "…"},
+"environment": {
+  "env_vars": {"APP_KEY": {"$encrypted": "…"}},
+  "app_database_password": {"$encrypted": "…"}
+}
+```
+
+Each secret value is replaced by `{"$encrypted": "<base64>"}`: a 24-byte nonce of its own followed by the XChaCha20-Poly1305 ciphertext of the value's JSON, padded to a multiple of 32 bytes so a short password does not show its length. Each value is bound to the place it was written at: to the key's fingerprint, to the manifest (its random `encryption.id`, the project's name, the backup's kind, ID and time) and to its own path. A value copied into another field, another user, another backup or another project's manifest does not open, and neither does one that was changed.
+
+**Reading.** An Engine opens a sealed manifest with the key whose fingerprint it names, whether that is its current key or an earlier one.
+
+- **With the key**, a project is made or filled from the backup or template as from a plain one.
+- **Without it**, the create or fill is refused before anything is made: 409 `backup_key_mismatch` on `source.name` or `source.backup`, with the `key_fingerprint` the manifest needs. Set that key and ask again. The task checks again when it starts, and fails with `details.error_code` `backup_key_mismatch` if the key was removed in between; a fill then leaves its project empty.
+- **Listing and inspecting answer either way.** Both give `encryption`: null for a plain manifest, else `{cipher, key_fingerprint, readable}`, where `readable` says whether this Engine holds the key. The inspect shows a sealed manifest with `{"encrypted": true}` in place of each sealed value, with or without the key: a sealed value is never shown. `restorable` is false and `refusal.code` is `backup_key_mismatch` when the key is not held.
+- **A sealed value that was changed**, moved, or replaced by a plain one makes the whole manifest `manifest_invalid` (422), on inspect, create and fill alike. All sealed values are opened before anything is restored, so a restore never stops halfway over one.
+- **An Engine older than this** reads `schema_version` 1 only and answers `manifest_schema_unsupported` for a sealed manifest. It never takes a sealed value for a password.
+
+**Plain manifests stay readable.** One written before a key was set, or by an Engine without one, restores as before on any Engine, key or no key. An inspect of a plain manifest still shows its secrets, to a token that is not limited to some projects.
+
+**Changing the key.** Set the new key on every Engine that shares the store. Each keeps the old one as an earlier key, so the backups and templates written so far still restore, and new ones are sealed with the new key. Nothing already in the store is rewritten. Remove the old key from an Engine once nothing sealed with it is left to restore. An Engine that was given only the new key refuses the older backups with `backup_key_mismatch` until it is given the old key too: set the old one, then the new one again, so the new one is current.
+
+**Removing the current key** leaves the Engine with no current key. It writes manifests with plain secret values again, and no earlier key takes its place. It also stops reading what was sealed with the removed key.
+
+**A lost key.** A manifest sealed with a key that no Engine and no panel holds any more cannot be restored through the Engine: there is no other copy of the key and no way around it. Its archives are still in the store and can be put back by hand, without the passwords the manifest held. Its own Engine, while it still has the project's backup row, restores the backup into the project it was taken of, which reads no manifest.
+
+**A changed `APP_KEY`.** The Engine stores its keys sealed with its own `APP_KEY`. After that changes, `GET /system/backup-key` answers `unreadable: true`, backups and templates fail rather than be written plain, and sealed manifests are refused with `backup_key_mismatch`. Set the key again, and any earlier ones still needed.
+
+GET /system/info lists `backup_manifest_key` in `features`. From the server: `pae backup:key:show`, `pae backup:key:set` (asks for the key, or `openssl rand -base64 32 | pae backup:key:set --key-stdin`) and `pae backup:key:forget {fingerprint}`. With an assistant: `system_backup_key_get`, `system_backup_key_set`, `system_backup_key_delete`.
 
 ## Restoring
 
@@ -254,7 +320,7 @@ A restore of a template checks it again when its task starts: one deleted, or wr
 Two things to know:
 
 - **A store shared for templates should hold no Engine's regular backups**: see [One store per Engine](#first-somewhere-to-put-them).
-- **The manifest carries the project's secrets**: environment values, MySQL password hashes and app logins. Only the inspect request shows it, and only to a token that is not limited to some projects. The task of a template's creation does not hold it, so a token scoped to that project, which can read its tasks, never sees it.
+- **The manifest carries the project's secrets**: environment values, MySQL password hashes and app logins, sealed when a [backup key](#a-key-for-the-secrets-in-the-manifest) is set and plain otherwise. Only the inspect request shows it, and only to a token that is not limited to some projects. The task of a template's creation does not hold it, so a token scoped to that project, which can read its tasks, never sees it.
 
 ## Backups another Engine wrote
 
@@ -269,7 +335,7 @@ The backups are read by their manifests, from `[<prefix>/]<project name>/<backup
 
 | Request | What it does |
 |---|---|
-| `GET /backup-containers/{container}/stored-backups[?project=]` | The backups in the store that have a manifest: `project`, `backup`, `created_at`, `kind`, `contents`, `size_bytes`, `runtime`. Templates are not listed here. A backup written before manifests existed has none and is not listed. One whose manifest this Engine does not take is listed with `error`. |
+| `GET /backup-containers/{container}/stored-backups[?project=]` | The backups in the store that have a manifest: `project`, `backup`, `created_at`, `kind`, `contents`, `size_bytes`, `runtime`, `encryption`. Templates are not listed here. A backup written before manifests existed has none and is not listed. One whose manifest this Engine does not take is listed with `error`. |
 | `GET /backup-containers/{container}/stored-backups/{project}/{backup}` | The `manifest`, `items_present` and `missing`, as a template's inspect answers, with `kind`, `contents`, `runtime`, `restorable` and, when it is not, `refusal` `{code, message}`. 404 `stored_backup_not_found` without a manifest; 422 `manifest_invalid`, or `manifest_schema_unsupported` for one a later Engine wrote. |
 | `POST /projects` with `"source": {"type": "backup", "container", "project", "backup"}` | A new project made from the backup, with the usual `name`, `domain`, `email`, `limits` and `settings`, of the runtime the manifest says. 202 with a task (`details.action` `create_from_backup`). It never starts suspended, whatever the project was when the backup was taken. |
 | `PUT /projects/{username}/source` with the same source | Fills a project that holds nothing yet, under the rules of a fill from a template, and puts it back to empty when it fails (`details.action` `fill_from_backup`). |
@@ -278,10 +344,11 @@ The backups are read by their manifests, from `[<prefix>/]<project name>/<backup
 
 **It is the same site coming back.** The databases are made under the new project's prefix with its MySQL users and their passwords, the dumps load with every `DEFINER` rewritten, and the run file, environment, app files and a WordPress's addresses are pointed at the new project and its domain, as a [restore into a new project](#into-a-new-project) does. A container project gets its `~/.panelalpha` back. Unlike a template, **a WordPress keeps its users, their passwords, and its keys and salts**, and no administrator is set: the source takes no `wordpress` object. The new project may take the name the project had, or another.
 
-**What is refused before anything is made**, with 422 on `source.backup`:
+**What is refused before anything is made**, with 422 on `source.backup` (409 for `backup_key_mismatch`):
 
 | Code | When |
 |---|---|
+| `backup_key_mismatch` | Its secret values are sealed with a [backup key](#a-key-for-the-secrets-in-the-manifest) this Engine does not hold. The answer names the key's fingerprint. |
 | `stored_backup_not_found` | The folder has no manifest. Backups taken before manifests existed are restored only by the Engine that has their rows. |
 | `manifest_invalid` | The manifest is not one this Engine takes, or it describes another project or backup than its folder names. |
 | `manifest_schema_unsupported` | A later Engine wrote it in a schema this one does not know. Update this Engine. |
@@ -304,6 +371,7 @@ Only a token that is not limited to some projects reaches any of this. GET /syst
 | `template_not_found`, `stored_backup_not_found` | It was deleted between the call and the task. |
 | `backup_items_missing` | An item went missing between the call and the task. |
 | `manifest_invalid`, `manifest_schema_unsupported` | The manifest was replaced by one this Engine does not take. |
+| `backup_key_mismatch` | The backup key the manifest is sealed with was removed from this Engine between the call and the task. |
 | `archive_unsafe` | An archive holds something no account may be given, such as a device file or a path outside its folder. |
 | `store_unreachable`, `container_not_found` | The store could not be read, or was removed from this Engine. |
 | `project_not_empty` | A fill's project stopped being empty before the task ran. |
@@ -314,7 +382,7 @@ Only a token that is not limited to some projects reaches any of this. GET /syst
 
 To move sites to a new server, or to bring them back after the server that held them is lost:
 
-1. On the new Engine, add a backup store with the same driver, location and `prefix` as the old one. Use credentials that can only read, if the store offers them: the new Engine only reads from it.
+1. On the new Engine, add a backup store with the same driver, location and `prefix` as the old one. If the old Engine sealed its manifests with a [backup key](#a-key-for-the-secrets-in-the-manifest), set that key on the new one first. Use credentials that can only read, if the store offers them: the new Engine only reads from it.
 2. List what it holds: `GET /backup-containers/{container}/stored-backups`, or `pae backup:stored:list --container={store}`.
 3. Make each project from its latest whole backup, under the name it had: `POST /projects` with the `backup` source, or `pae backup:stored:restore-into {project} {backup} --container={store}`.
 4. Point each domain's DNS at the new server, add the extra domains, cron jobs and logins again, and issue certificates.
@@ -531,4 +599,4 @@ Mode: full. Tools: `backup_delete`, `backup_list`. Check: only that backup is go
 
 ## From the server
 
-Creating and restoring backups, setting up a store, scheduling and downloading: [CLI commands](../06-commands/pae-cli.md#backups). The schedule and the download have their own commands, `pae project:backup:schedule` and `pae project:backup:download`. A restore into a new project is `pae project:backup:restore-into`. The backups kept from deleted projects are `pae backup:kept:list`, `pae backup:kept:show`, `pae backup:kept:restore-into`, `pae backup:kept:delete` and `pae backup:kept:prune`. Templates are `pae backup:template:create`, `pae backup:template:list`, `pae backup:template:show`, `pae backup:template:restore-into`, `pae backup:template:fill` and `pae backup:template:delete`.
+Creating and restoring backups, setting up a store, scheduling and downloading: [CLI commands](../06-commands/pae-cli.md#backups). The schedule and the download have their own commands, `pae project:backup:schedule` and `pae project:backup:download`. A restore into a new project is `pae project:backup:restore-into`. The backups kept from deleted projects are `pae backup:kept:list`, `pae backup:kept:show`, `pae backup:kept:restore-into`, `pae backup:kept:delete` and `pae backup:kept:prune`. Templates are `pae backup:template:create`, `pae backup:template:list`, `pae backup:template:show`, `pae backup:template:restore-into`, `pae backup:template:fill` and `pae backup:template:delete`. The backup key is `pae backup:key:show`, `pae backup:key:set` and `pae backup:key:forget`.

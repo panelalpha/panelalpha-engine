@@ -130,6 +130,23 @@ export interface SetBackupScheduleRequest {
   enabled?: boolean;
 }
 
+/** How a manifest's secret values are sealed, and whether this engine holds the key. */
+export interface ManifestEncryption {
+  cipher: string;
+  key_fingerprint: string;
+  readable: boolean;
+}
+
+/** GET and PUT /system/backup-key, and DELETE /system/backup-key/{fingerprint}. */
+export interface BackupKey {
+  set: boolean;
+  fingerprint: string | null;
+  set_at: string | null;
+  cipher: string;
+  earlier: { fingerprint: string; set_at: string | null }[];
+  unreadable: boolean;
+}
+
 /** One row of GET /backup-containers/{container}/stored-backups. */
 export interface StoredBackupSummary {
   project: string;
@@ -139,6 +156,7 @@ export interface StoredBackupSummary {
   contents: { files: boolean; databases: boolean } | null;
   size_bytes: number;
   runtime: string | null;
+  encryption: ManifestEncryption | null;
   error?: string;
 }
 

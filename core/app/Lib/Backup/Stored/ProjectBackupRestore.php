@@ -27,7 +27,7 @@ class ProjectBackupRestore
     /**
      * The backup a `backup` source names, refused unless a project can be made from it.
      *
-     * @throws ProblemException 422 naming `source.container` or `source.backup`
+     * @throws ProblemException 422 naming `source.container` or `source.backup`, 409 `backup_key_mismatch`
      */
     public function resolve(?string $container, ?string $project, ?string $backup): StoredBackup
     {
@@ -64,9 +64,10 @@ class ProjectBackupRestore
         $this->restore->fillNow($target, $stored, null);
     }
 
-    /** @throws ProblemException 422 `backup_not_whole`, `manifest_incomplete` or `backup_items_missing` */
+    /** @throws ProblemException 409 `backup_key_mismatch`; 422 `backup_not_whole`, `manifest_incomplete` or `backup_items_missing` */
     public static function assertRestorable(StoredBackup $stored): void
     {
+        $stored->assertReadable(self::FIELD);
         $refusal = $stored->refusal();
         if ($refusal !== null) {
             throw ProblemException::one(self::FIELD, $refusal['code'], $refusal['message']);
