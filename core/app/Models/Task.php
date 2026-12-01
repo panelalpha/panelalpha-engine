@@ -294,10 +294,14 @@ class Task extends Model
         return $this->save();
     }
 
-    public function markFailed(string $error): bool
+    /** $code is the failure's stable code ({@see FailureCode}), kept as `details.error_code`; a failure without one has none. */
+    public function markFailed(string $error, ?string $code = null): bool
     {
         $details = $this->details ?? [];
         $details['error'] = $error;
+        if ($code !== null) {
+            $details['error_code'] = $code;
+        }
 
         return $this->settle([
             'status' => self::STATUS_FAILED,

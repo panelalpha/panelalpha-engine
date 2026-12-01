@@ -191,8 +191,8 @@ class StoredBackupHttpTest extends TestCase
         $this->assertNotSame('suspended', $target->status, 'the backup was taken of a suspended project');
         $task = Task::query()->findOrFail((int) $response->json('data.id'));
         $this->assertSame('copyproj', $task->username);
-        $this->assertSame(['create_from_backup', 'backup', 'shop', 12, 'copyproj'], [
-            $task->details['action'], $task->details['source_type'], $task->details['project'], $task->details['backup'], $task->details['target'],
+        $this->assertSame(['create_from_backup', 'backup', 'shop', 12, 'copyproj', 'copyproj.test'], [
+            $task->details['action'], $task->details['source_type'], $task->details['project'], $task->details['backup'], $task->details['target'], $task->details['domain'],
         ]);
         Queue::assertPushed(RestoreStoredInto::class, fn (RestoreStoredInto $job): bool => $job->targetUsername === 'copyproj'
             && $job->source === ['type' => 'backup', 'container' => $this->container->id, 'project' => 'shop', 'backup' => 12] && $job->admin === null);

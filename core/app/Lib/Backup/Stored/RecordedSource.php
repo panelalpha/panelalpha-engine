@@ -4,6 +4,7 @@ namespace App\Lib\Backup\Stored;
 
 use App\Lib\Backup\Template\TemplateLocation;
 use App\Lib\Backup\Template\TemplateName;
+use App\Lib\Task\CodedFailure;
 use App\Models\BackupContainer;
 use RuntimeException;
 
@@ -18,7 +19,7 @@ final class RecordedSource
     public static function location(array $source): StoredLocation
     {
         $container = BackupContainer::query()->find((int) ($source['container'] ?? 0))
-            ?? throw new RuntimeException('The backup store this was to be restored from no longer exists.');
+            ?? throw new CodedFailure('container_not_found', 'The backup store this was to be restored from no longer exists.');
         $location = ($source['type'] ?? null) === ProjectBackupLocation::KIND
             ? ProjectBackupLocation::named($container, (string) ($source['project'] ?? ''), (string) ($source['backup'] ?? ''))
             : self::template($container, (string) ($source['name'] ?? ''));

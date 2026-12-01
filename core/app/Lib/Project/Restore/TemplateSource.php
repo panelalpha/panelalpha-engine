@@ -7,6 +7,7 @@ use App\Lib\Backup\Stored\StoredBackups;
 use App\Lib\Backup\Stored\StoredProject;
 use App\Lib\Backup\Template\WordPressAdmin;
 use App\Lib\Project\ClassicAppType;
+use App\Lib\Task\CodedFailure;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupItem;
 use App\Models\User;
@@ -104,10 +105,19 @@ final class TemplateSource implements RestoreSource
         return $this->template->manifest->deploySnapshot();
     }
 
-    /** The restore records its own failure on $target; the account config follows only a restore that went through. */
+    /**
+     * The restore records its own failure on $target and what failed it is thrown on, so its task can carry the failure's
+     * code; the account config follows only a restore that went through.
+     */
     public function restoreBackupInto(BackupRecord $record, Project $target): void
     {
-        Backup::templateFor($target, $record, $this->mysqlPrefix(), $this->checkStaged(...), $this->keepsAside)->restore();
+        $failure = null;
+        Backup::templateFor($target, $record, $this->mysqlPrefix(), $this->checkStaged(...), $this->keepsAside, static function (Throwable $e) use (&$failure): void {
+            $failure = $e;
+        })->restore();
+        if ($failure !== null) {
+            throw $failure;
+        }
         if (($target->model()->asyncStatus()['restore'] ?? null) === 'failed' || ! $this->runsInContainers()) {
             return;
         }
@@ -157,11 +167,16 @@ final class TemplateSource implements RestoreSource
         return $this->adminError;
     }
 
-    /** @throws \InvalidArgumentException for an archive root would unpack that holds what no account may get */
+    /** @throws CodedFailure `archive_unsafe` for an archive root would unpack that holds what no account may get */
     private function checkStaged(BackupItem $item, string $path): void
     {
-        if (in_array($item->details['type'] ?? null, HostArchive::TYPES, true)) {
+        if (! in_array($item->details['type'] ?? null, HostArchive::TYPES, true)) {
+            return;
+        }
+        try {
             HostArchive::assertSafe(basename($item->remote_path), $path, JobBudget::SECONDS);
+        } catch (\InvalidArgumentException $e) {
+            throw new CodedFailure('archive_unsafe', $e->getMessage(), $e);
         }
     }
 

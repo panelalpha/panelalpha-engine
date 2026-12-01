@@ -15,6 +15,7 @@ use App\Lib\Project\NewProjectInput;
 use App\Lib\Project\ProjectRebuild;
 use App\Lib\Project\ProjectRestore;
 use App\Lib\Project\Restore\TemplateSource;
+use App\Lib\Task\CodedFailure;
 use App\Lib\Task\TaskTrigger;
 use App\Models\BackupContainer;
 use App\Models\Task;
@@ -23,7 +24,6 @@ use App\System;
 use App\System\Project\Backup\RestoredDatabases;
 use App\System\Project\EmptyTarget;
 use App\System\Projects;
-use RuntimeException;
 
 /**
  * A project made from a backup in a store, a template or a project's backup ({@see StoredBackup}): a new one (POST
@@ -198,10 +198,10 @@ class TemplateRestore
     {
         $template = $this->stored->find($location, $location->field());
         if (! hash_equals($sha256, $template->manifest->sha256())) {
-            throw new RuntimeException($template->name().' changed since this task was queued; it was not restored.');
+            throw new CodedFailure($location->source()['type'].'_changed', $template->name().' changed since this task was queued; it was not restored.');
         }
         if ($template->location->keepsIdentity() && $template->refusal() !== null) {
-            throw new RuntimeException($template->refusal()['message']);
+            throw new CodedFailure($template->refusal()['code'], $template->refusal()['message']);
         }
 
         return $template;
@@ -225,6 +225,7 @@ class TemplateRestore
                 'container_id' => $template->location->container->id,
                 ...$template->location->identity(),
                 'target' => $target->username,
+                'domain' => $target->domain,
             ],
         );
         $job::dispatch($source, $template->manifest->sha256(), $target->username, $admin?->sealed())->attachTask($task);
