@@ -50,26 +50,61 @@ class TemplateLibrary
     }
 
     /**
-     * Every folder under the store's templates folder, by name, a folder without a manifest marked incomplete.
+     * Every folder under the store's templates folder, by name, a folder without a manifest marked incomplete. Each
+     * manifest there is read once, for how its secret values are sealed; one this engine does not take is listed with
+     * the `error` that says why.
      *
-     * @return list<array{name: string, complete: bool, size_bytes: int}>
+     * @return list<array{name: string, complete: bool, size_bytes: int, encryption: array{cipher: string, key_fingerprint: string, readable: bool}|null, error?: string}>
+     *
+     * @throws ProblemException 502 `store_unreachable` for a store that cannot be read
      */
     public function list(BackupContainer $container): array
     {
-        $folder = TemplateLocation::folder($container);
+        $storage = $this->storage($container);
         $templates = [];
-        foreach ($this->stored->listed($this->storage($container), $folder) as $key => $size) {
-            [$name, $file] = array_pad(explode('/', substr($key, strlen($folder)), 2), 2, '');
-            if (! TemplateName::isValid($name)) {
-                continue;
-            }
-            $templates[$name] ??= ['name' => $name, 'complete' => false, 'size_bytes' => 0];
-            $templates[$name]['size_bytes'] += $size;
-            $templates[$name]['complete'] = $templates[$name]['complete'] || $file === BackupManifest::FILE;
+        foreach ($this->folders($storage, $container) as $name => $objects) {
+            $templates[] = $this->entry($storage, new TemplateLocation($container, $name), $objects);
         }
-        ksort($templates);
 
-        return array_values($templates);
+        return $templates;
+    }
+
+    /** @return array<string, array<string, int>> template name => the folder's files and their sizes, in one listing of the store */
+    private function folders(BackupStorage $storage, BackupContainer $container): array
+    {
+        $folder = TemplateLocation::folder($container);
+        $folders = [];
+        foreach ($this->stored->listed($storage, $folder) as $key => $size) {
+            [$name, $file] = array_pad(explode('/', substr($key, strlen($folder)), 2), 2, '');
+            if (TemplateName::isValid($name)) {
+                $folders[$name][$file] = $size;
+            }
+        }
+        ksort($folders);
+
+        return $folders;
+    }
+
+    /**
+     * @param  array<string, int>  $objects
+     * @return array{name: string, complete: bool, size_bytes: int, encryption: array{cipher: string, key_fingerprint: string, readable: bool}|null, error?: string}
+     */
+    private function entry(BackupStorage $storage, TemplateLocation $location, array $objects): array
+    {
+        $complete = array_key_exists(BackupManifest::FILE, $objects);
+        $entry = ['name' => $location->name, 'complete' => $complete, 'size_bytes' => (int) array_sum($objects), 'encryption' => null];
+        if (! $complete) {
+            return $entry;
+        }
+        try {
+            return [...$entry, 'encryption' => $this->stored->manifest($storage, $location, 'name')->encryption()];
+        } catch (ProblemException $e) {
+            if ($e->status === self::STATUS_STORE_UNREACHABLE) {
+                throw $e;
+            }
+
+            return [...$entry, 'error' => $e->problems[0]['code'] ?? 'manifest_invalid'];
+        }
     }
 
     /** @return array<string, int> the folder's files, each key relative to the folder => its size */

@@ -258,6 +258,32 @@ class BackupKeyHttpTest extends TestCase
         }
     }
 
+    public function test_the_template_list_says_how_each_manifest_is_sealed_at_one_manifest_read_each(): void
+    {
+        $key = FixedManifestKeys::key(1);
+        $this->storeTemplate('plain', StoredManifestFixture::container());
+        $this->storeTemplate('sealed', ManifestEncryption::seal(StoredManifestFixture::container(), $key));
+        $this->store->objects['engines/templates/half/files.tar.gz'] = 'abc';
+
+        $without = $this->getJson('/api/backup-containers/shared/templates');
+        $this->setKey($key);
+        $this->store->calls = [];
+        $with = $this->getJson('/api/backup-containers/shared/templates');
+
+        $sealed = ['cipher' => 'xchacha20-poly1305-ietf', 'key_fingerprint' => $key->fingerprint()];
+        $this->assertSame(['half', 'plain', 'sealed'], array_column($without->json('data'), 'name'));
+        $this->assertSame([null, null, [...$sealed, 'readable' => false]], array_column($without->json('data'), 'encryption'));
+        $this->assertSame([null, null, [...$sealed, 'readable' => true]], array_column($with->json('data'), 'encryption'));
+        $this->assertSame(
+            ['readStream:engines/templates/plain/manifest.json', 'readStream:engines/templates/sealed/manifest.json'],
+            array_values(array_filter($this->store->calls, static fn (string $call): bool => str_starts_with($call, 'readStream:'))),
+        );
+        foreach ([$without, $with] as $response) {
+            $response->assertOk();
+            $this->assertHoldsNoSecret((string) $response->getContent());
+        }
+    }
+
     public function test_a_project_is_made_and_filled_from_a_sealed_backup_and_template_with_the_key(): void
     {
         $key = FixedManifestKeys::key(1);

@@ -29,11 +29,21 @@ class ListCommand extends Command
             return 0;
         }
 
-        $this->table(['Name', 'Complete', 'Size'], array_map(
-            static fn (array $template): array => [$template['name'], $template['complete'] ? 'yes' : 'no', self::bytes($template['size_bytes'])],
+        $this->table(['Name', 'Complete', 'Size', 'Backup key'], array_map(
+            static fn (array $template): array => [$template['name'], $template['complete'] ? 'yes' : 'no', self::bytes($template['size_bytes']), self::sealedWith($template['encryption'])],
             $templates,
         ));
 
         return 0;
+    }
+
+    /** @param  array{key_fingerprint: string, readable: bool}|null  $encryption */
+    private static function sealedWith(?array $encryption): string
+    {
+        if ($encryption === null) {
+            return '-';
+        }
+
+        return $encryption['key_fingerprint'].($encryption['readable'] ? '' : ' (not held)');
     }
 }

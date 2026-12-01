@@ -144,9 +144,27 @@ class TemplateHttpTest extends TestCase
 
         $response->assertOk();
         $this->assertSame([
-            ['name' => 'half', 'complete' => false, 'size_bytes' => 3],
-            ['name' => 'wp-shop', 'complete' => true, 'size_bytes' => $this->folderSize('wp-shop')],
+            ['name' => 'half', 'complete' => false, 'size_bytes' => 3, 'encryption' => null],
+            ['name' => 'wp-shop', 'complete' => true, 'size_bytes' => $this->folderSize('wp-shop'), 'encryption' => null],
         ], $response->json('data'));
+    }
+
+    public function test_the_list_names_a_template_whose_manifest_is_not_taken_with_the_reason(): void
+    {
+        $this->storeTemplate('good', StoredManifestFixture::container());
+        $this->store->objects['engines/templates/later/manifest.json'] = StoredManifestFixture::json(StoredManifestFixture::container(['schema_version' => 9]));
+        $this->store->objects['engines/templates/odd/manifest.json'] = StoredManifestFixture::json(StoredManifestFixture::container(['backup' => ['kind' => 'manual']]));
+
+        $response = $this->getJson("/api/backup-containers/{$this->container->id}/templates");
+
+        $response->assertOk();
+        $this->assertSame(['good', 'later', 'odd'], array_column($response->json('data'), 'name'));
+        $this->assertSame([null, null, null], array_column($response->json('data'), 'encryption'));
+        $this->assertSame(
+            [null, 'manifest_schema_unsupported', 'manifest_invalid'],
+            array_map(static fn (array $row): ?string => $row['error'] ?? null, $response->json('data')),
+        );
+        $this->assertArrayNotHasKey('error', $response->json('data.0'));
     }
 
     public function test_a_store_that_cannot_be_read_is_a_502(): void

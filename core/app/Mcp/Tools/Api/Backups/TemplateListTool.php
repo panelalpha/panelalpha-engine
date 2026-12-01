@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Description(<<<'MARKDOWN'
     List the templates in a backup store
 
-    Lists the templates in a backup store (by its id or name), read from the store, with each one's size and whether its manifest is there. Refused 403 for a project-scoped token.
+    Lists the templates in a backup store (by its id or name), read from the store, with each one's size, whether its manifest is there and `encryption`: null for plain secret values, or {cipher, key_fingerprint, readable}, where readable says whether this engine holds the backup key a restore needs. Refused 403 for a project-scoped token.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]

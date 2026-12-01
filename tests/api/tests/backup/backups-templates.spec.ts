@@ -83,6 +83,7 @@ test.describe('templates in a backup store', () => {
             name,
             complete: true,
             size_bytes: template.size_bytes,
+            encryption: template.encryption,
           });
         });
 
