@@ -79,15 +79,6 @@ class TemplateFill
         $this->system->reloadWebserver();
     }
 
-    /** No route is detected here: an empty project has no application, and a route to one would answer 502. */
-    private function serveAsBefore(User $target): void
-    {
-        foreach ($target->getDomains() as $domain) {
-            $domain->projectDomain()->rebuild();
-        }
-        $this->system->reloadWebserver();
-    }
-
     private function rollBack(UserProject $project, BackupRecord $record, FilledProject $before, Throwable $e): RuntimeException
     {
         $target = $project->model();
@@ -97,7 +88,7 @@ class TemplateFill
             ...$before->dropCreated($this->system->mysql()),
             ...FilledProject::attempt('putting the project\'s fields back', fn () => $before->restoreFields($this->appType)),
             ...FilledProject::attempt('removing the routes to the application', $before->dropCreatedRoutes(...)),
-            ...FilledProject::attempt('serving the project\'s domains as before', fn () => $this->serveAsBefore($target)),
+            ...FilledProject::attempt('serving the project\'s domains as before', fn () => $before->serveAsBefore($this->system)),
         ];
         $message = $failures === []
             ? $e->getMessage()
