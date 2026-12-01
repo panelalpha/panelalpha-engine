@@ -3,6 +3,7 @@
 namespace App\Console\Commands\Backup\Container;
 
 use App\Console\Commands\Concerns\ConfirmsChanges;
+use App\Exceptions\BackupContainerReadOnlyException;
 use App\Lib\Backup\ContainerRemoval;
 use App\Lib\Backup\StoredBackupRemoval;
 use App\Models\Backup as BackupRecord;
@@ -44,6 +45,13 @@ class DeleteCommand extends Command
 
         $backups = $container->backups()->count();
         $hasBackups = $backups > 0;
+        try {
+            ContainerRemoval::assertBackupsDeletable($container, $backups);
+        } catch (BackupContainerReadOnlyException $e) {
+            $this->error($e->getMessage());
+
+            return 1;
+        }
         if ($hasBackups && ! $this->option('delete-backups')) {
             $this->error(ContainerRemoval::backupsRefusal($backups, '--delete-backups'));
 

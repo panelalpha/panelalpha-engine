@@ -187,9 +187,9 @@ Context: [Connecting with Git](../05-capabilities/connecting-with-git.md), [Push
 
 | Command | What it does |
 |---|---|
-| `pae backup:container:create --name= --driver= --location=` | Creates a place to store backups. `--driver` is `local`, `s3`, `ftp`, `ftps` or `sftp`. The first store on a server is the default one. |
-| `pae backup:container:list` | Lists your backup stores and marks the default one. |
-| `pae backup:container:test {store}` | Checks the engine can reach that store. |
+| `pae backup:container:create --name= --driver= --location=` | Creates a place to store backups. `--driver` is `local`, `s3`, `ftp`, `ftps` or `sftp`. The first store on a server is the default one. `--read-only` makes a [read-only store](../05-capabilities/backups.md#a-read-only-store), which is never the default. |
+| `pae backup:container:list` | Lists your backup stores and marks the default one and the read-only ones. |
+| `pae backup:container:test {store}` | Checks the engine can reach that store. A read-only store is listed, never written to. |
 | `pae project:backup:create {project} --container={store}` | Takes a full backup of the project. Without `--container` it goes to the default store. |
 | `pae project:backup:list {project}` | Lists that project's backups. |
 | `pae project:backup:schedule {project} --container={store} --cron='0 3 * * *' --keep=7` | Sets the project's automatic backup, or replaces it. The time is in UTC, and a backup may run at most once an hour. `--keep` is how many finished automatic backups are kept, 1 to 365. Without `--container` the schedule keeps its store, and a new one uses the default store. `--disable` turns the schedule off. |
@@ -198,10 +198,10 @@ Context: [Connecting with Git](../05-capabilities/connecting-with-git.md), [Push
 | `pae project:backup:restore {project} {id}` | Restores a backup. **This overwrites the live site.** |
 | `pae project:backup:restore-into {project} {id} --as={new project} [--domain={domain}] [--disk-space-limit=MB ...]` | Restores a backup into a new project of the same kind, leaving the original project and its backups alone. Its databases get the new project's prefix, and a WordPress answers on the new domain. The new project's limits take the options of `pae project:limit:set`. |
 | `pae project:backup:delete {project} {id}` | Deletes one backup. |
-| `pae backup:container:show {store}` | Shows a store's settings, and whether it is the default. |
-| `pae backup:container:update {store}` | Changes a store's connection details. `--default` makes it the store a panel uses when nobody configured one. |
-| `pae backup:container:delete {store}` | Removes a store. The oldest store left becomes the default. A store a project's enabled automatic backup schedule uses is refused, naming the projects; a disabled schedule does not hold it and is removed with the store. |
-| `pae backup:container:ensure-default` | Creates the default local store on a server that has none; an install and an update run it. |
+| `pae backup:container:show {store}` | Shows a store's settings, and whether it is the default or read-only. |
+| `pae backup:container:update {store}` | Changes a store's connection details. `--default` makes it the store a panel uses when nobody configured one. `--read-only` stops every write into it and delete from it, `--writable` allows them again. |
+| `pae backup:container:delete {store}` | Removes a store. The oldest store left becomes the default. A store a project's enabled automatic backup schedule uses is refused, naming the projects; a disabled schedule does not hold it and is removed with the store. A read-only store that still holds backups is refused. |
+| `pae backup:container:ensure-default` | Creates the default local store on a server that has none it can write into; an install and an update run it. |
 | `pae backup:kept:list [--project={name}] [--json]` | Lists the backups kept from deleted projects (`project:delete --keep-backups`), with when each project was deleted and when its backup expires. |
 | `pae backup:kept:show {id}` | Shows one kept backup and its items. |
 | `pae backup:kept:restore-into {id} --as={new project} [--domain={domain}] [--disk-space-limit=MB ...]` | Restores a kept backup into a new project of the deleted project's kind, as `project:backup:restore-into` does for a project that still exists, and leaves the kept backup as it is. The deleted project's MySQL users are made again from what the backup recorded of them. The new project's limits take the options of `pae project:limit:set`. |

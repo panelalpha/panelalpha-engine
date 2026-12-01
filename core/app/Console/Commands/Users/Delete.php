@@ -3,6 +3,7 @@
 namespace App\Console\Commands\Users;
 
 use App\Console\Commands\Concerns\ConfirmsChanges;
+use App\Exceptions\BackupContainerReadOnlyException;
 use App\Exceptions\ProblemException;
 use App\Exceptions\ProjectBusyException;
 use App\Lib\Project\ProjectDeleter;
@@ -107,7 +108,7 @@ class Delete extends Command
             }
 
             return true;
-        } catch (ProjectBusyException $e) {
+        } catch (ProjectBusyException|BackupContainerReadOnlyException $e) {
             $this->failLine($e->getMessage());
 
             return false;

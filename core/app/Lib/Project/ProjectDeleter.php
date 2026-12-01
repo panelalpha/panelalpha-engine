@@ -2,6 +2,7 @@
 
 namespace App\Lib\Project;
 
+use App\Exceptions\BackupContainerReadOnlyException;
 use App\Exceptions\DeployAlreadyRunningException;
 use App\Exceptions\ProjectBusyException;
 use App\Jobs\CopyProject;
@@ -65,6 +66,7 @@ class ProjectDeleter
      * @return list<int> the ids of the backups kept
      *
      * @throws ProjectBusyException
+     * @throws BackupContainerReadOnlyException before anything is cancelled or torn down
      */
     public function delete(User $user, bool $keepBackups = false): array
     {
@@ -78,6 +80,7 @@ class ProjectDeleter
         try {
             $this->assertIdle($user);
             $user->project()->assertDeletable();
+            $user->project()->assertBackupsDeletable($keepBackups);
             $this->cancelQueued($user);
             $this->assertIdle($user);
             $this->releaseApiAccess($user);

@@ -196,6 +196,17 @@ final class Local extends AbstractStorage
         @unlink($probe);
     }
 
+    public function testReadable(): void
+    {
+        $root = $this->rootRealPath();
+        if ($root === null || ! is_dir($root)) {
+            throw new RuntimeException("Backup storage root does not exist: {$this->root}");
+        }
+        if (! is_readable($root) || @scandir($root) === false) {
+            throw new RuntimeException("Backup storage root is not readable: {$this->root}");
+        }
+    }
+
     /**
      * As root, the directories a deleted prefix left empty on its way up, the storage root excluded.
      * Best effort: the objects are already gone, so a failure here only leaves empty directories.

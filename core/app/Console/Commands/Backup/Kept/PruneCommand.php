@@ -9,7 +9,8 @@ use Illuminate\Console\Command;
 
 /**
  * Deletes the kept backups past the retention (`deleted_project_backup_days`), counted from their project's delete,
- * so a changed retention applies to those kept before it too. Daily, from the scheduler.
+ * so a changed retention applies to those kept before it too. Daily, from the scheduler. One in a read-only store
+ * stays and is named as skipped.
  */
 class PruneCommand extends Command
 {
@@ -28,15 +29,21 @@ class PruneCommand extends Command
 
         $failed = 0;
         $deleted = 0;
+        $skipped = 0;
         foreach (KeptBackupRetention::due()->with(['container', 'items'])->get() as $backup) {
-            if ($this->remove($backup)) {
+            if ($backup->container?->read_only === true) {
+                $this->line("Skipped backup {$backup->id} of '{$backup->username}': backup container '{$backup->container->name}' is read-only.");
+                $skipped++;
+            } elseif ($this->remove($backup)) {
                 $deleted++;
             } else {
                 $failed++;
             }
         }
 
-        $this->info("Deleted {$deleted} kept backup(s) older than {$days} day(s)".($failed > 0 ? ", {$failed} failed." : '.'));
+        $this->info("Deleted {$deleted} kept backup(s) older than {$days} day(s)"
+            .($skipped > 0 ? ", {$skipped} skipped in a read-only container" : '')
+            .($failed > 0 ? ", {$failed} failed." : '.'));
 
         return $failed > 0 ? 1 : 0;
     }

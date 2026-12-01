@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Backup\Container;
 
+use App\Exceptions\BackupContainerReadOnlyException;
 use App\Http\Requests\Concerns\NormalizesBackupContainerCredentials;
 use App\Lib\Backup\ContainerRemoval;
 use App\Models\BackupContainer;
@@ -12,6 +13,7 @@ class UpdateCommand extends BackupContainerCommand
     use NormalizesBackupContainerCredentials;
 
     protected $signature = 'backup:container:update {container : Container ID or name}'.self::OPTIONS.'
+        {--writable : Turn read-only off}
         {--default : Make this container the default one}';
 
     protected $description = 'Update a backup container';
@@ -101,6 +103,15 @@ class UpdateCommand extends BackupContainerCommand
             $updates['location'] = $location;
         }
 
+        if ($this->option('read-only') && $this->option('writable')) {
+            $this->error('Pass --read-only or --writable, not both.');
+
+            return null;
+        }
+        if ($this->option('read-only') || $this->option('writable')) {
+            $updates['read_only'] = (bool) $this->option('read-only');
+        }
+
         $effectiveDriver = $updates['driver'] ?? $container->driver;
         if ($effectiveDriver === 'local') {
             try {
@@ -144,6 +155,11 @@ class UpdateCommand extends BackupContainerCommand
             return $relocation;
         }
 
+        $readOnlyDefault = $this->readOnlyDefaultRefusal($container, $updates, $makeDefault);
+        if ($readOnlyDefault !== null) {
+            return $readOnlyDefault;
+        }
+
         $resultingDriver = $updates['driver'] ?? $container->driver;
         $resultingCredentials = array_key_exists('credentials', $updates)
             ? $updates['credentials']
@@ -162,6 +178,22 @@ class UpdateCommand extends BackupContainerCommand
         return null;
     }
 
+    /** @param  array<string, mixed>  $updates */
+    private function readOnlyDefaultRefusal(BackupContainer $container, array $updates, bool $makeDefault): ?string
+    {
+        if (! ($updates['read_only'] ?? $container->read_only)) {
+            return null;
+        }
+        if ($makeDefault) {
+            return BackupContainerReadOnlyException::of($container, 'it cannot be the default container')->getMessage();
+        }
+        if ($container->is_default) {
+            return "Backup container '{$container->name}' is the default one, which the host backs up into. Make another container the default first.";
+        }
+
+        return null;
+    }
+
     /** @param array<string, mixed> $updates */
     private function showChanges(BackupContainer $container, array $updates, bool $makeDefault): void
     {
@@ -171,9 +203,15 @@ class UpdateCommand extends BackupContainerCommand
         $this->line("  Location: {$container->location}");
         $this->line('  Has credentials: '.($container->credentials !== null ? 'yes' : 'no'));
         $this->line('  Default: '.($container->is_default ? 'yes' : 'no'));
+        $this->line('  Read-only: '.($container->read_only ? 'yes' : 'no'));
 
         $this->info('New values:');
         foreach ($updates as $key => $value) {
+            if ($key === 'read_only') {
+                $this->line('  Read-only: '.($value ? 'yes' : 'no'));
+
+                continue;
+            }
             if ($key === 'credentials') {
                 $this->line('  Credentials: '.($value === null ? 'none' : 'updated'));
 

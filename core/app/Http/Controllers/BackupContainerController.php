@@ -26,6 +26,11 @@ class BackupContainerController extends Controller
         .'secret_access_key, password, private_key and passphrase also take a `vault:<key>` reference to a global vault '
         .'entry in place of the secret. Not used by local.';
 
+    private const READ_ONLY_DESCRIPTION = 'A read-only store is only read from: listing, inspecting, downloading and '
+        .'restoring its backups and templates work, and everything that would write into it or delete from it is '
+        .'refused with 409 `backup_container_read_only` (a backup, a schedule, a template create or delete, a backup '
+        .'delete, deleting a project whose backups are in it). Its connection test lists the location and writes nothing.';
+
     #[OA\Get(
         path: '/backup-containers',
         summary: 'List backup containers',
@@ -77,6 +82,7 @@ class BackupContainerController extends Controller
                 new OA\Property(property: 'driver', type: 'string', enum: ['local', 's3', 'ftp', 'ftps', 'sftp']),
                 new OA\Property(property: 'location', type: 'string'),
                 new OA\Property(property: 'credentials', description: self::CREDENTIALS_DESCRIPTION, type: 'object', nullable: true),
+                new OA\Property(property: 'read_only', type: 'boolean', description: self::READ_ONLY_DESCRIPTION.' Default false. A read-only store never becomes the default one.'),
             ],
         )),
         tags: ['Backup Containers'],
@@ -103,6 +109,7 @@ class BackupContainerController extends Controller
             'driver' => $validated['driver'],
             'location' => $validated['location'],
             'credentials' => $request->credentials(),
+            'read_only' => $request->readOnly(),
         ]);
         $container->claimDefaultWhenNone();
 
@@ -119,7 +126,8 @@ class BackupContainerController extends Controller
                 new OA\Property(property: 'driver', type: 'string', enum: ['local', 's3', 'ftp', 'ftps', 'sftp']),
                 new OA\Property(property: 'location', type: 'string', description: 'A store that holds backups keeps its driver and location: changing either is refused with 409 `container_has_backups`, as its backups would no longer be found.'),
                 new OA\Property(property: 'credentials', description: self::CREDENTIALS_DESCRIPTION, type: 'object', nullable: true),
-                new OA\Property(property: 'default', type: 'boolean', description: 'Make this store the default one the host backs up into; the store that was the default stops being it. Read back as `default`.'),
+                new OA\Property(property: 'default', type: 'boolean', description: 'Make this store the default one the host backs up into; the store that was the default stops being it. Read back as `default`. Refused with 409 `backup_container_read_only` for a read-only store.'),
+                new OA\Property(property: 'read_only', type: 'boolean', description: self::READ_ONLY_DESCRIPTION.' Turning it on for the default store is refused with 409 `container_is_default`: make another store the default first. Backups and templates already in the store stay and can be restored, but not deleted, until it is turned off again.'),
             ],
         )),
         tags: ['Backup Containers'],
@@ -127,7 +135,7 @@ class BackupContainerController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Backup container updated', content: new OA\JsonContent(ref: '#/components/schemas/BackupContainer')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'The store holds backups, so its driver and location stay', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: '`container_has_backups`: the store holds backups, so its driver and location stay. `backup_container_read_only`: a read-only store cannot be the default one. `container_is_default`: the default store cannot be made read-only', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -140,7 +148,8 @@ class BackupContainerController extends Controller
          *   name?: string,
          *   driver?: string,
          *   location?: string,
-         *   credentials?: ?array
+         *   credentials?: ?array,
+         *   read_only?: bool
          * } $validated
          */
         $validated = $request->validated();
@@ -151,6 +160,7 @@ class BackupContainerController extends Controller
             }
         }
         $this->applyCredentials($container, $validated, $request);
+        $container->read_only = $request->readOnly($container);
 
         $container->save();
 
@@ -182,6 +192,7 @@ class BackupContainerController extends Controller
         path: '/backup-containers/{id}',
         summary: 'Delete a backup container',
         description: 'A store a project\'s enabled automatic backup schedule uses is refused with 409 naming the projects; a disabled schedule does not hold it and is removed with the store. A store that still holds backups is refused with 409 unless `delete_backups` is set, which removes the backups with the store (as an asynchronous task, answered 202 with a task_id). '
+            .'A read-only store that holds backups is refused with 409 `backup_container_read_only` with or without `delete_backups`, as its backups are never deleted; one that holds none is removed and everything in its location stays. '
             .'With `delete_backups` the backups it holds go for good; this cannot be undone. Ask the operator to '
             .'confirm first.',
         security: [['bearerAuth' => []]],
@@ -206,7 +217,7 @@ class BackupContainerController extends Controller
                 ],
             )),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'Container is in use: an enabled schedule uses it, or it holds backups and delete_backups was not set', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Container is in use: an enabled schedule uses it, it holds backups and delete_backups was not set, or it is read-only and holds backups (`backup_container_read_only`)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function destroy(string $id, Request $request): BackupContainerResource|JsonResponse
@@ -228,6 +239,7 @@ class BackupContainerController extends Controller
 
             return new BackupContainerResource($container);
         }
+        ContainerRemoval::assertBackupsDeletable($container, $backups);
         if (! $deleteBackups) {
             return new JsonResponse([
                 'message' => ContainerRemoval::backupsRefusal($backups, 'delete_backups'),
@@ -258,7 +270,7 @@ class BackupContainerController extends Controller
     #[OA\Post(
         path: '/backup-containers/{id}/test',
         summary: 'Test backup container connectivity',
-        description: 'Writes and removes a probe file. A failure answers 422 with `message`: the driver, host and location, then the storage\'s own error, its secrets masked.',
+        description: 'Writes and removes a probe file; for a read-only store it lists the location instead and writes nothing. A failure answers 422 with `message`: the driver, host and location, then the storage\'s own error, its secrets masked.',
         security: [['bearerAuth' => []]],
         tags: ['Backup Containers'],
         parameters: [new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],

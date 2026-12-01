@@ -11,7 +11,6 @@ use App\Http\Resources\BackupCollection;
 use App\Http\Resources\BackupResource;
 use App\Http\Resources\UserResource;
 use App\Integrations\Storage\BackupStorage;
-use App\Integrations\Storage\Local;
 use App\Jobs\CreateBackup;
 use App\Jobs\DeleteBackup;
 use App\Jobs\RestoreBackup;
@@ -71,7 +70,7 @@ class BackupController extends Controller
         security: [['bearerAuth' => []]],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             properties: [
-                new OA\Property(property: 'container', description: 'Backup container id or name; one that does not exist answers 422 `container_not_found`. Without it the default store is used (`default_backup_container` in GET /system/info); a host with no default answers 422 `no_default_container`.', type: 'string'),
+                new OA\Property(property: 'container', description: 'Backup container id or name; one that does not exist answers 422 `container_not_found`. Without it the default store is used (`default_backup_container` in GET /system/info); a host with no default answers 422 `no_default_container`. A read-only store answers 409 `backup_container_read_only`.', type: 'string'),
                 new OA\Property(property: 'files', description: 'Include the project files (default true).', type: 'boolean'),
                 new OA\Property(property: 'databases', description: 'Include the databases; on DinD this also includes the volumes (default true).', type: 'boolean'),
                 new OA\Property(property: 'note', description: 'Free-form note shown with the backup.', type: 'string', nullable: true, maxLength: 255),
@@ -99,6 +98,7 @@ class BackupController extends Controller
 
         $container = $request->backupContainer()
             ?? throw ProblemException::one('container', 'container_not_found', 'Backup container not found');
+        $container->assertWritable("no backup of '{$user->username}' was taken into it");
 
         $backup = BackupRecord::prepare($user, $container, 'api', $contents, $request->note());
         $task = Task::start(
@@ -313,6 +313,7 @@ class BackupController extends Controller
         responses: [
             new OA\Response(response: 202, description: 'Delete accepted', content: new OA\JsonContent(ref: '#/components/schemas/Backup')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: '`backup_container_read_only`: the backup is in a read-only store, so it stays', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function destroy(string $username, string $id): JsonResponse
@@ -320,6 +321,7 @@ class BackupController extends Controller
         $user = $this->projectOr404($username);
 
         $backup = $this->backupOr404($user, $id);
+        $backup->container?->assertWritable("backup {$backup->id} was not deleted");
 
         $backup->setDeleteStatus('pending');
         $backup->error = null;
@@ -376,8 +378,9 @@ class BackupController extends Controller
             return new JsonResponse(['message' => "Backup object not found: {$remotePath}"], 404);
         }
         $filename = $username.'-backup-'.$backup->id.'-'.basename($remotePath);
-        if ($storage instanceof Local) {
-            $response = response()->download($storage->path($remotePath), $filename);
+        $localPath = $backup->container->localPath($remotePath);
+        if ($localPath !== null) {
+            $response = response()->download($localPath, $filename);
             $response->headers->set('Content-Type', $backupItem->contentType());
 
             return $response;

@@ -2,6 +2,7 @@
 
 namespace App\Lib\Backup;
 
+use App\Exceptions\BackupContainerReadOnlyException;
 use App\Integrations\Storage\BackupStorage;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
@@ -15,7 +16,8 @@ use Throwable;
  * project, so a backup whose project was deleted goes the same way as any other. Everything under the backup's own
  * prefix goes in one call, and an object recorded outside it (a store whose prefix changed since) by its path.
  *
- * A store that refuses keeps the row, marked failed with the reason, so the delete can be asked again.
+ * A store that refuses keeps the row, marked failed with the reason, so the delete can be asked again. A read-only store
+ * is not asked: the delete is refused and the row stays as it was.
  */
 class StoredBackupRemoval
 {
@@ -30,9 +32,11 @@ class StoredBackupRemoval
             : static fn (BackupContainer $container): BackupStorage => $container->storage();
     }
 
+    /** @throws BackupContainerReadOnlyException with the row left as it was */
     public function remove(BackupRecord $record): void
     {
         $container = self::containerOf($record);
+        $container->assertWritable("backup {$record->id} was not deleted");
         $storage = ($this->storage)($container);
         $record->saveDeleteStatus('running');
 

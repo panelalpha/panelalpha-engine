@@ -13,7 +13,7 @@ A backup has to be written somewhere, and that somewhere is called a **store**. 
 
 **The engine sets one up for you.** An install creates a local store named `local` in `/opt/panelalpha/backups/local` and marks it the **default**: the store a panel uses when nobody has configured one. So a fresh install can back a project up without anyone creating a store first. An Engine update does the same on a server that has no store at all, and nothing on a server that has one: your stores are kept as they are, and the oldest is the default.
 
-The default is not fixed. `GET /system/info` reports it as `default_backup_container` and `GET /backup-containers` marks it `"default": true`; ask the assistant, or use `pae backup:container:update <store> --default`, to make another store the default. Deleting the default store works like deleting any other; the oldest store left takes the flag over, and `pae backup:container:ensure-default` (which the installer runs) creates `local` again on a server that has no store.
+The default is not fixed. `GET /system/info` reports it as `default_backup_container` and `GET /backup-containers` marks it `"default": true`; ask the assistant, or use `pae backup:container:update <store> --default`, to make another store the default. Deleting the default store works like deleting any other; the oldest store left takes the flag over, and `pae backup:container:ensure-default` (which the installer runs) creates `local` again on a server that has no store it can write into. A [read-only store](#a-read-only-store) is never the default.
 
 | Kind | Where the files go |
 |---|---|
@@ -48,6 +48,31 @@ with it, and the project could read every backup written there.
 A store that holds backups keeps its kind and its folder or bucket: the engine
 moves nothing, so a change of either is refused with a 409
 `container_has_backups`. Delete the backups first, or create another store.
+
+### A read-only store
+
+A store can be marked **read-only**: the engine reads from it and never writes into it or deletes from it. That is how to attach a folder, bucket or account another Engine backs up into, only to restore from it, without any risk of changing it by mistake.
+
+```text
+Create a read-only backup store named panel-a at sftp://backup.example.com/engine-a.
+```
+
+Set `read_only` when you create the store or change it later (`pae backup:container:create ... --read-only`, `pae backup:container:update <store> --read-only` or `--writable`). `GET /backup-containers` shows it as `"read_only": true`, and `GET /system/info` lists `backup_container_read_only` in `features`.
+
+What still works on a read-only store: listing and inspecting its backups and templates, downloading backup items, restoring a backup, restoring one into a new project, and restoring from a template. Its connection test only lists the location and writes no probe file, so the account or folder behind it needs no write permission.
+
+Everything that would write or delete is refused with a 409 `backup_container_read_only` that names the store, when the call is made and again when its task starts:
+
+- a backup into it, an enabled schedule into it, a template written into it;
+- deleting a backup or a template that is in it;
+- deleting a project whose backups it holds, refused before anything of the project is touched. With `keep_backups` only the backups that are not kept count;
+- making it the default store. The default store cannot be made read-only either (409 `container_is_default`): make another store the default first.
+
+The automatic clean-ups skip it and say so: a schedule whose store became read-only skips each run and records why in its `last_error`, a schedule's `keep_last` leaves the older backups in a read-only store where they are, and the daily prune of backups kept from deleted projects names each one it skipped.
+
+A read-only store that holds none of this Engine's backups can be removed like any other, and everything in its location stays, empty folders included. One that still holds backups of this Engine is not removed, with or without `delete_backups`: turn read-only off first, or keep the store.
+
+A store is read-only for this Engine only. Marking it does not change permissions on the folder, bucket or server, and a backup or template task that was already running when the store was marked finishes its write. For a store nobody may change, also give the Engine an account that can only read.
 
 Keep local stores under `/opt/panelalpha/backups/`. Avoid a folder directly in
 `/home`: every project's home is `/home/<project name>`, so `/home/backups`

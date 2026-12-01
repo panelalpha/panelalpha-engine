@@ -34,6 +34,7 @@ class ShowCommand extends Command
         $this->line("  Location: {$container->location}");
         $this->line('  Has credentials: '.($container->credentials !== null ? 'yes' : 'no'));
         $this->line('  Default: '.($container->is_default ? 'yes' : 'no'));
+        $this->line('  Read-only: '.($container->read_only ? 'yes' : 'no'));
         $this->line("  Created: {$container->created_at}");
         $this->line("  Updated: {$container->updated_at}");
 

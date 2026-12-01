@@ -79,12 +79,14 @@ class Backup
 
     /**
      * Capture ~/project, the named volumes and the databases with the stack stopped, then upload them.
-     * The deploy lock keeps a rebuild, a push or a git action off the stopped stack; a running deploy refuses the backup.
+     * The deploy lock keeps a rebuild, a push or a git action off the stopped stack; a running deploy refuses the backup,
+     * and a read-only store refuses it before the stack is touched.
      */
     public function run(): void
     {
         $record = $this->record;
         $container = $this->requireContainer();
+        $container->assertWritable("backup {$record->id} of '{$record->username}' was not taken");
         $storage = null;
 
         $lock = DeployLock::acquireFor($this->project->username(), DeployLock::HOLDER_BACKUP);
