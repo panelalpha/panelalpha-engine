@@ -1748,9 +1748,12 @@ class DeployFailureExplainer
                     .'|gyp ERR! stack Error: not found: (?:make|g\+\+|gcc|cc|c\+\+)\b'
                     .'|(?:cmake|python3?): (?:command )?not found|Cannot find python3? interpreter'
                     .'|make(?:\[\d+\])?: (?:g\+\+|gcc|cc|c\+\+): (?:Command not found|No such file or directory))/i',
+                // Both routes: a compose or dockerfile project builds its own image, where the image a
+                // panelalpha.yaml names is not used, and those are the projects that still reach this rule.
                 static fn (): string => 'A dependency has to be compiled during install, and this build image has no '
-                        .'Python, C or CMake toolchain for it. Name an image that does in a panelalpha.yaml, '
-                        .'or use a release of this dependency that ships a prebuilt binary.',
+                        .'Python, C or CMake toolchain for it. Add the missing tools where the build runs, in the '
+                        ."project's own Dockerfile when it builds one or in an image a panelalpha.yaml names. "
+                        .'Or use a release of this dependency that ships a prebuilt binary.',
             ],
             'vite-unresolved-import' => [
                 '/(?:Could not resolve|Failed to resolve import) [\'"][^\'"\n]+[\'"]/',

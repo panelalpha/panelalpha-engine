@@ -1127,6 +1127,27 @@ OUT;
         $this->assertStringContainsString('compiled during install', $match['message']);
     }
 
+    /**
+     * A compose project builds the repository's own Dockerfile, where neither the engine nor an
+     * image a panelalpha.yaml names can add the toolchain -- so the sentence has to point at the
+     * Dockerfile too, that being the only place the reader can fix it.
+     */
+    public function test_the_missing_toolchain_sentence_names_the_project_dockerfile(): void
+    {
+        $output = "#11 15.51 npm error path /app/node_modules/better-sqlite3\n"
+            . "#11 15.51 npm error command sh -c node-gyp rebuild\n"
+            . "#11 15.51 npm error gyp ERR! find Python\n"
+            . "#11 15.51 npm error gyp ERR! stack Error: Could not find any Python installation to use\n"
+            . '#11 ERROR: process "/bin/sh -c npm ci" did not complete successfully: exit code: 1';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('native-build-toolchain-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('Dockerfile', $match['message']);
+        $this->assertStringContainsString('the missing tools', $match['message']);
+        $this->assertStringNotContainsString('Name an image', $match['message']);
+    }
+
     /** A Lovable project: Bun builds better-sqlite3 9.6.0 for Node 26, which has no prebuild and no Python. */
     public function test_a_native_addon_bun_cannot_build_points_at_the_bun_lockfile(): void
     {
