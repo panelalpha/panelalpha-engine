@@ -19,14 +19,19 @@ final class BackupManifest
 
     public const string TYPE = 'manifest';
 
-    /** @param  list<ManifestSection>  $sections */
+    /**
+     * @param  list<ManifestSection>  $sections
+     * @param  list<array<string, mixed>>|null  $items  the items as {@see items()} lists them, for a backup with no rows
+     */
     public function __construct(
         private UserProject $project,
         private BackupRecord $record,
         private array $sections,
+        private ?array $items = null,
     ) {}
 
-    public static function of(UserProject $project, BackupRecord $record): self
+    /** @param  list<array<string, mixed>>|null  $items  null: the items recorded for $record */
+    public static function of(UserProject $project, BackupRecord $record, ?array $items = null): self
     {
         return new self($project, $record, [
             new ProjectSection,
@@ -41,14 +46,17 @@ final class BackupManifest
             new SftpSection,
             new AccessSection,
             new WordPressSection,
-        ]);
+        ], $items);
     }
 
-    /** @return array{path: string, file: string, type: string, name: string} the entry the transfer uploads */
-    public function write(string $stagingDir): array
+    /**
+     * @param  array<string, mixed>|null  $document  the {@see document()} already read, so it is not read twice
+     * @return array{path: string, file: string, type: string, name: string} the entry the transfer uploads
+     */
+    public function write(string $stagingDir, ?array $document = null): array
     {
         $path = $stagingDir.self::FILE;
-        $json = json_encode($this->document(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $json = json_encode($document ?? $this->document(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         if (file_put_contents($path, $json."\n") === false) {
             throw new \RuntimeException('Failed to write the backup manifest: '.$path);
         }
@@ -92,6 +100,12 @@ final class BackupManifest
 
     /** @return list<array<string, mixed>> */
     private function items(): array
+    {
+        return $this->items ?? $this->recordedItems();
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function recordedItems(): array
     {
         return BackupItem::query()
             ->where('backup_id', $this->record->id)

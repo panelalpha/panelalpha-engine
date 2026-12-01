@@ -106,6 +106,8 @@ class GenerateApiToolsCommand extends Command
         // tool calls it `admin_username`.
         'POST /wordpress/migrations' => ['username' => 'admin_username'],
         'POST /wordpress/migrations/test' => ['username' => 'admin_username'],
+        // Path `username` is the project, as everywhere; body `name` is the template's name in the store.
+        'POST /projects/{username}/templates' => ['name' => 'template'],
     ];
 
     /** Where a `$ref` property points: the document's component schemas. */

@@ -32,6 +32,7 @@ use App\Http\Controllers\SystemPrewarmController;
 use App\Http\Controllers\SystemSitesDbController;
 use App\Http\Controllers\SystemTelemetryController;
 use App\Http\Controllers\TaskController;
+use App\Http\Controllers\TemplateController;
 use App\Http\Controllers\TokenController;
 use App\Http\Controllers\UploadController;
 use App\Http\Controllers\User\AppCredentialsController;
@@ -273,6 +274,7 @@ $projectRoutes = function (): void {
     Route::get('/{username}/backups/{id}/items/{item}/download', [BackupController::class, 'download']);
     Route::post('/{username}/backups/{id}/restore', [BackupController::class, 'restore']);
     Route::post('/{username}/backups/{id}/restore-into', [BackupController::class, 'restoreInto']);
+    Route::post('/{username}/templates', [TemplateController::class, 'store']);
     Route::delete('/{username}/backups/{id}', [BackupController::class, 'destroy']);
 
     Route::get('/{username}/backup-schedule', [BackupScheduleController::class, 'show']);
@@ -500,6 +502,11 @@ Route::get('/backups/kept', [KeptBackupController::class, 'index']);
 Route::get('/backups/kept/{id}', [KeptBackupController::class, 'show']);
 Route::delete('/backups/kept/{id}', [KeptBackupController::class, 'destroy']);
 Route::post('/backups/kept/{id}/restore-into', [KeptBackupController::class, 'restoreInto']);
+
+// Named templates in a backup store. Only an unscoped token reaches them.
+Route::get('/backup-containers/{container}/templates', [TemplateController::class, 'index']);
+Route::get('/backup-containers/{container}/templates/{name}', [TemplateController::class, 'show']);
+Route::delete('/backup-containers/{container}/templates/{name}', [TemplateController::class, 'destroy']);
 
 // Same shape, and this one hands back MySQL credentials, so it gets the same
 // floor. PmaSso is the second gate: only the phpMyAdmin container's own TCP

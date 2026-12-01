@@ -15,6 +15,7 @@ use App\System\Project\Backup\Manifest\EnvironmentSection;
 use App\System\Project\Backup\Manifest\LimitsSection;
 use App\System\Project\Backup\Manifest\ProjectSection;
 use App\System\Project\Backup\Manifest\SftpSection;
+use App\System\Project\Backup\Manifest\WordPressReader;
 use App\System\Project\Backup\Manifest\WordPressSection;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
@@ -97,6 +98,24 @@ class ManifestSectionsTest extends TestCase
             'siteurl' => 'https://shop.example.test/wp',
             'document_root' => 'public_html',
             'install_path' => 'public_html',
+            'version' => '6.8.1',
+            'woocommerce' => ['version' => '9.4.2'],
+        ], $wordpress);
+    }
+
+    public function test_a_container_wordpress_records_its_addresses_and_versions_without_paths(): void
+    {
+        $container = $this->makeUser('bob', ['template' => 'dind']);
+
+        $wordpress = $this->wordPressSection('6.7')->describe($this->project($container));
+
+        $this->assertSame([
+            'home' => 'https://shop.example.test',
+            'siteurl' => 'https://shop.example.test/wp',
+            'document_root' => null,
+            'install_path' => null,
+            'version' => '6.7',
+            'woocommerce' => ['version' => null],
         ], $wordpress);
     }
 
@@ -123,7 +142,7 @@ class ManifestSectionsTest extends TestCase
         $this->assertNull($wordpress['install_path']);
     }
 
-    public function test_only_a_php_hosting_wordpress_has_a_wordpress_section(): void
+    public function test_a_php_project_and_a_container_without_wordpress_have_no_wordpress_section(): void
     {
         $php = $this->makeUser('alice');
         $php->setAttribute('app_type', 'php');
@@ -249,12 +268,26 @@ class ManifestSectionsTest extends TestCase
         return $user->fresh();
     }
 
-    private function wordPressSection(): WordPressSection
+    private function wordPressSection(?string $containerVersion = null): WordPressSection
     {
-        return new WordPressSection(static fn (User $user, string $option): string => [
-            'home' => 'https://shop.example.test',
-            'siteurl' => 'https://shop.example.test/wp',
-        ][$option]);
+        return new WordPressSection(new class($containerVersion) extends WordPressReader {
+            public function __construct(private readonly ?string $containerVersion) {}
+
+            public function option(User $user, string $option): string
+            {
+                return ['home' => 'https://shop.example.test', 'siteurl' => 'https://shop.example.test/wp'][$option];
+            }
+
+            public function version(User $user): ?string
+            {
+                return $user->project()->runsInDind() ? $this->containerVersion : '6.8.1';
+            }
+
+            public function woocommerceVersion(User $user): ?string
+            {
+                return $user->username === 'alice' ? '9.4.2' : null;
+            }
+        });
     }
 
     private function proxyRule(string $username, int $port, bool $generated): void

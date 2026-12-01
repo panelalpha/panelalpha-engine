@@ -20,6 +20,8 @@ abstract class AbstractStorage implements BackupStorage
 
     abstract public function deletePrefix(string $prefix): void;
 
+    abstract public function listFiles(string $prefix): array;
+
     abstract public function exists(string $key): bool;
 
     abstract public function size(string $key): int;

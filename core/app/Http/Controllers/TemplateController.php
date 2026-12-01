@@ -1,0 +1,165 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\Requests\TemplateCreateRequest;
+use App\Http\Resources\TaskResource;
+use App\Lib\Backup\Template\TemplateCreation;
+use App\Lib\Backup\Template\TemplateLibrary;
+use App\Lib\Backup\Template\TemplateRemoval;
+use App\Models\BackupContainer;
+use App\Models\Task;
+use App\OpenApi\ApiDefinitions;
+use Illuminate\Http\JsonResponse;
+use OpenApi\Attributes as OA;
+
+/**
+ * Named templates in a backup store: a whole project written under `templates/<name>/` with its manifest, which any
+ * engine with a store at the same location and prefix reads, restores and deletes. No row of this engine records one.
+ * Only an unscoped token reaches these routes.
+ */
+class TemplateController extends Controller
+{
+    #[OA\Post(
+        path: '/projects/{username}/templates',
+        summary: 'Write a project into a backup store as a named template',
+        description: 'Captures the whole project, as a backup does (its files, every database, a container\'s volumes '
+            .'and ~/.panelalpha), into `[<store prefix>/]templates/<name>/` of the store `container` names, with '
+            .'manifest.json written last, and answers 202 with the task. A suspended project is written as it is. The '
+            .'template is standalone: no backup row of this engine records it, and deleting the project, the backup '
+            .'retention and the project\'s tokens never touch it; only DELETE '
+            .'/backup-containers/{container}/templates/{name} removes it. `name` is 1-64 lowercase letters, digits, - '
+            .'and _, starting and ending with a letter or a digit, and not digits only (422 `template_name_invalid`). A '
+            .'name that already holds anything in that store is refused with 409 `template_exists` when the call is '
+            .'made and again when the task starts: a template is never overwritten. The finished task carries '
+            .'`details.container_id`, `name`, `size_bytes` and `manifest`; a failed one removes what it uploaded. '
+            .'Only an unscoped token may call this. GET /system/info lists `backup_templates` in `features`.',
+        security: [['bearerAuth' => []]],
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
+            required: ['container', 'name'],
+            properties: [
+                new OA\Property(property: 'container', type: 'string', example: '1', description: 'The backup container\'s id or name.'),
+                new OA\Property(property: 'name', type: 'string', example: 'wp-shop', description: 'The template\'s name in that store.'),
+            ],
+        )),
+        tags: ['Backups'],
+        x: ['mcp-description' => 'Writes the whole project (files, every database, volumes, a container\'s ~/.panelalpha) '
+            .'into a backup store as a named template, which any engine attached to the same store and prefix can '
+            .'restore into a new project (project_create with source {"type": "template", "container", "name"}) or '
+            .'fill an empty one with. A name that already holds anything is refused with 409 template_exists. Answers '
+            .'a task; task_get shows size_bytes and the manifest once it completes. Refused 403 for a project-scoped token.'],
+        parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
+        responses: [
+            new OA\Response(response: 202, description: 'Template creation queued: the task', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'data', type: 'object')],
+            )),
+            new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: '`template_exists`, `template_busy`, or the project is busy', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, `template_name_invalid` or `container_not_found`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 502, description: '`store_unreachable`: the store could not be read', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+        ],
+    )]
+    public function store(string $username, TemplateCreateRequest $request, TemplateCreation $creation): JsonResponse
+    {
+        $project = $this->projectOr404($username);
+
+        return $this->accepted($creation->queue($project, $request->backupContainer(), $request->templateName()));
+    }
+
+    #[OA\Get(
+        path: '/backup-containers/{container}/templates',
+        summary: 'List the templates in a backup store',
+        description: 'Every folder under the store\'s `templates/`, by name, read from the store itself, so a template '
+            .'another engine wrote is listed too. `complete` is false for a folder without manifest.json, such as one a '
+            .'failed write left; `size_bytes` is what the folder holds. Refused with 403 for a token scoped to some projects.',
+        security: [['bearerAuth' => []]],
+        tags: ['Backups'],
+        x: ['mcp-description' => 'Lists the templates in a backup store (by its id or name), read from the store, with each one\'s size and whether its manifest is there. Refused 403 for a project-scoped token.'],
+        parameters: [new OA\Parameter(name: 'container', in: 'path', required: true, schema: new OA\Schema(type: 'string'), description: 'The backup container\'s id or name.')],
+        responses: [
+            new OA\Response(response: 200, description: 'The templates', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'data', type: 'array', items: new OA\Items(ref: '#/components/schemas/BackupTemplateSummary'))],
+            )),
+            new OA\Response(response: 403, description: 'The caller\'s token is scoped to some projects', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: 'Backup container not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 502, description: '`store_unreachable`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+        ],
+    )]
+    public function index(string $container, TemplateLibrary $library): JsonResponse
+    {
+        return new JsonResponse(['data' => $library->list($this->containerOr404($container))]);
+    }
+
+    #[OA\Get(
+        path: '/backup-containers/{container}/templates/{name}',
+        summary: 'Inspect a template in a backup store',
+        description: 'Reads the template\'s manifest.json from the store and checks it as untrusted input: its schema, '
+            .'its size (at most 8 MB) and item count (at most 256), and every name, path and checksum in it. Answers '
+            .'its name, store, size, the time it was written, the manifest (with the secrets it carries: MySQL password '
+            .'hashes, env vars, app logins), `items_present` (the items in the folder at the size the manifest lists) '
+            .'and `missing` (the rest). 404 `template_not_found` when the folder has no manifest; 422 `manifest_invalid` '
+            .'for one this engine does not take. Refused with 403 for a token scoped to some projects.',
+        security: [['bearerAuth' => []]],
+        tags: ['Backups'],
+        x: ['mcp-description' => 'Shows a template in a backup store: its manifest (runtime, databases, WordPress and WooCommerce versions, items with checksums; it holds the project\'s secrets), size, and which items are present or missing. 404 template_not_found, 422 manifest_invalid. Refused 403 for a project-scoped token.'],
+        parameters: [
+            new OA\Parameter(name: 'container', in: 'path', required: true, schema: new OA\Schema(type: 'string'), description: 'The backup container\'s id or name.'),
+            new OA\Parameter(name: 'name', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'The template', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'data', ref: '#/components/schemas/BackupTemplate')],
+            )),
+            new OA\Response(response: 403, description: 'The caller\'s token is scoped to some projects', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: '`template_not_found`, or the backup container does not exist', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: '`manifest_invalid`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 502, description: '`store_unreachable`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+        ],
+    )]
+    public function show(string $container, string $name, TemplateLibrary $library): JsonResponse
+    {
+        return new JsonResponse(['data' => $library->find($this->containerOr404($container), $name)->toArray()]);
+    }
+
+    #[OA\Delete(
+        path: '/backup-containers/{container}/templates/{name}',
+        summary: 'Delete a template from a backup store',
+        description: 'Deletes the template\'s items, then its manifest, then its folder, as a task: answered 202 with '
+            .'the task. Any engine attached to the store may delete it, whichever engine wrote it. A folder a failed '
+            .'write left without a manifest is deleted the same way. 404 `template_not_found` when the name holds '
+            .'nothing; 409 `template_busy` while a create or delete of it runs. This cannot be undone. Refused with 403 '
+            .'for a token scoped to some projects.',
+        security: [['bearerAuth' => []]],
+        tags: ['Backups'],
+        x: ['mcp-description' => 'Deletes a template from a backup store, its items first and its manifest last; no engine can restore it afterwards, and this cannot be undone. Ask the operator to confirm first. Answers a task. Refused 403 for a project-scoped token.'],
+        parameters: [
+            new OA\Parameter(name: 'container', in: 'path', required: true, schema: new OA\Schema(type: 'string'), description: 'The backup container\'s id or name.'),
+            new OA\Parameter(name: 'name', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
+        ],
+        responses: [
+            new OA\Response(response: 202, description: 'Delete queued: the task', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'data', type: 'object')],
+            )),
+            new OA\Response(response: 403, description: 'The caller\'s token is scoped to some projects', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 404, description: '`template_not_found`, or the backup container does not exist', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: '`template_busy`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 502, description: '`store_unreachable`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+        ],
+    )]
+    public function destroy(string $container, string $name, TemplateRemoval $removal): JsonResponse
+    {
+        return $this->accepted($removal->queue($this->containerOr404($container), $name));
+    }
+
+    private function accepted(Task $task): JsonResponse
+    {
+        return TaskResource::make($task)->response()->setStatusCode(202);
+    }
+
+    private function containerOr404(string $container): BackupContainer
+    {
+        return BackupContainer::findByIdOrName($container)
+            ?? abort(new JsonResponse(['message' => 'Backup container not found'], 404));
+    }
+}

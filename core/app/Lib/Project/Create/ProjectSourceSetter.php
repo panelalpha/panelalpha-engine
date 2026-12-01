@@ -5,6 +5,7 @@ namespace App\Lib\Project\Create;
 use App\Exceptions\ProblemException;
 use App\Http\Requests\DeployPlanInput;
 use App\Http\Requests\RecipeChoiceInput;
+use App\Lib\Backup\Template\TemplateRestore;
 use App\Lib\Deploy\Platform\DeployPlan;
 use App\Lib\Deploy\Source\GitUrl;
 use App\Lib\Project\NewProjectInput;
@@ -20,7 +21,7 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * PUT /projects/{username}/source: a git source for a container project that has none, an archive replacing
- * ~/project, or a copy of another project filling an empty one, started while no other deploy runs.
+ * ~/project, or a copy of another project or a template filling an empty one, started while no other deploy runs.
  * POST /projects/{username}/source runs the same git attach.
  */
 class ProjectSourceSetter
@@ -30,6 +31,7 @@ class ProjectSourceSetter
         private readonly ProjectRebuild $rebuild,
         private readonly Uploads $uploads,
         private readonly ProjectFiller $filler,
+        private readonly TemplateRestore $templates,
     ) {}
 
     /**
@@ -40,6 +42,7 @@ class ProjectSourceSetter
         return CreateFields::answering(fn (): QueuedDeploy => match ($set->source->type) {
             CreateShape::SOURCE_GIT => $this->attachGit($user, $set->input),
             CreateShape::SOURCE_PROJECT => new QueuedDeploy($this->filler->queue($user, $set->source)),
+            CreateShape::SOURCE_TEMPLATE => new QueuedDeploy($this->fillFromTemplate($user, $set->source)),
             default => $this->deployArchive($user, $set),
         });
     }
@@ -58,6 +61,13 @@ class ProjectSourceSetter
             $this->attacher->attach($user, $input, $plan, $recipe),
             $this->attacher->inspection(),
         ));
+    }
+
+    private function fillFromTemplate(User $user, SourceSpec $source): Task
+    {
+        [$template, $admin] = $this->templates->resolve($source->templateContainer(), $source->templateName(), $source->templateWordpress());
+
+        return $this->templates->queueFill($user, $template, $admin);
     }
 
     private function deployArchive(User $user, SourceSetInput $set): QueuedDeploy

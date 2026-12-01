@@ -23,7 +23,7 @@ final class StoppedStack
      * @param  (callable(): bool)|null  $shouldRestartOnFailure  null = always restart if stopped
      */
     public function run(
-        int $backupId,
+        int|string $backupId,
         callable $work,
         ?callable $shouldRestartOnFailure = null,
     ): void {
@@ -53,7 +53,7 @@ final class StoppedStack
         }
     }
 
-    public function tryStart(int $backupId): void
+    public function tryStart(int|string $backupId): void
     {
         try {
             $this->stack->start();

@@ -8,6 +8,9 @@
 return [
     \App\Mcp\Tools\Api\BackupContainers\BackupContainerListTool::class,
     \App\Mcp\Tools\Api\BackupContainers\BackupContainerCreateTool::class,
+    \App\Mcp\Tools\Api\Backups\TemplateListTool::class,
+    \App\Mcp\Tools\Api\Backups\TemplateDeleteTool::class,
+    \App\Mcp\Tools\Api\Backups\TemplateGetTool::class,
     \App\Mcp\Tools\Api\BackupContainers\BackupContainerDeleteTool::class,
     \App\Mcp\Tools\Api\BackupContainers\BackupContainerGetTool::class,
     \App\Mcp\Tools\Api\BackupContainers\BackupContainerUpdateTool::class,
@@ -212,6 +215,7 @@ return [
     \App\Mcp\Tools\Api\SSH\SshRunTool::class,
     \App\Mcp\Tools\Api\Projects\ProjectStagingTool::class,
     \App\Mcp\Tools\Api\Projects\ProjectSuspendTool::class,
+    \App\Mcp\Tools\Api\Backups\TemplateCreateTool::class,
     \App\Mcp\Tools\Api\Projects\ProjectUnsuspendTool::class,
     \App\Mcp\Tools\Api\Usage\ProjectUsageTool::class,
     \App\Mcp\Tools\Api\WPCLI\WpAutoUpdateGetTool::class,

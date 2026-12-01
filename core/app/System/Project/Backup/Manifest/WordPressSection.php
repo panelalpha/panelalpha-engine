@@ -5,20 +5,20 @@ namespace App\System\Project\Backup\Manifest;
 use App\Lib\Project\ClassicAppType;
 use App\Models\User;
 use App\System\Project as UserProject;
-use App\System\Project\PhpHosting\WordPress\WordPress;
 
-/** A PHP hosting WordPress: the addresses it answers on, and where it sits below the main domain's directory. */
+/**
+ * A WordPress: the addresses it answers on, its core and WooCommerce versions, and, on PHP hosting, where it sits below
+ * the main domain's directory. A container's WordPress is the one WP-CLI finds in its containers.
+ */
 final class WordPressSection implements ManifestSection
 {
     private const array URL_OPTIONS = ['home', 'siteurl'];
 
-    /** @var \Closure(User, string): string */
-    private \Closure $option;
+    private WordPressReader $reader;
 
-    /** @param (callable(User, string): string)|null $option reads one option of the project's WordPress */
-    public function __construct(?callable $option = null)
+    public function __construct(?WordPressReader $reader = null)
     {
-        $this->option = \Closure::fromCallable($option ?? self::wpCliOption(...));
+        $this->reader = $reader ?? new WordPressReader;
     }
 
     public function name(): string
@@ -29,7 +29,10 @@ final class WordPressSection implements ManifestSection
     public function describe(UserProject $project): array
     {
         $user = $project->model();
-        if ($project->runsInDind() || ClassicAppType::of($user) !== ClassicAppType::WORDPRESS) {
+        if ($project->runsInDind()) {
+            return $this->containerSite($user);
+        }
+        if (ClassicAppType::of($user) !== ClassicAppType::WORDPRESS) {
             return [];
         }
 
@@ -37,7 +40,30 @@ final class WordPressSection implements ManifestSection
             ...$this->urls($user),
             'document_root' => self::belowMainDomain($user, self::documentRoot($user)),
             'install_path' => self::belowMainDomain($user, self::installPath($project)),
+            ...$this->versions($user, $this->reader->version($user)),
         ];
+    }
+
+    /** @return array<string, mixed> empty when no container of the project holds WordPress */
+    private function containerSite(User $user): array
+    {
+        $version = $this->reader->version($user);
+        if ($version === null) {
+            return [];
+        }
+
+        return [
+            ...$this->urls($user),
+            'document_root' => null,
+            'install_path' => null,
+            ...$this->versions($user, $version),
+        ];
+    }
+
+    /** @return array{version: ?string, woocommerce: array{version: ?string}} */
+    private function versions(User $user, ?string $version): array
+    {
+        return ['version' => $version, 'woocommerce' => ['version' => $this->reader->woocommerceVersion($user)]];
     }
 
     /** @return array<string, string> */
@@ -45,15 +71,10 @@ final class WordPressSection implements ManifestSection
     {
         $urls = [];
         foreach (self::URL_OPTIONS as $option) {
-            $urls[$option] = ($this->option)($user, $option);
+            $urls[$option] = $this->reader->option($user, $option);
         }
 
         return $urls;
-    }
-
-    private static function wpCliOption(User $user, string $option): string
-    {
-        return WordPress::for($user, ClassicAppType::installPathOf($user), skipPlugins: true)->options()->get($option)['value'];
     }
 
     /** The main domain's document root, below the home. */

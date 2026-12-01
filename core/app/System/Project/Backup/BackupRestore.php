@@ -17,7 +17,7 @@ final class BackupRestore
 {
     private const string PROJECT_INCOMING = 'project.incoming';
 
-    private const string PROJECT_PRE_RESTORE = 'project.pre-restore';
+    public const string PROJECT_PRE_RESTORE = 'project.pre-restore';
 
     /** Set by a restore rollback step that failed; a stopped stack then stays stopped. */
     private bool $rollbackStepFailed = false;
@@ -88,6 +88,7 @@ final class BackupRestore
             $this->staging->ensure($stagingDir);
 
             $stagedPaths = $this->transfer->download($selectedItems, $storage, $stagingDir);
+            $this->copy?->checkStaged($selectedItems, $stagedPaths);
             $this->restoreClassicItems($selectedItems, $stagedPaths, $stagingDir, $deleteExistingFiles);
 
             $this->saveStatus('completed');
@@ -137,7 +138,7 @@ final class BackupRestore
 
         $home = $this->content->home;
         $incoming = '.restore-'.$this->record->id;
-        $aside = '.pre-restore-'.$this->record->id;
+        $aside = self::homeAside($this->record->id);
         $skip = [$incoming, $aside];
 
         $home->removeEntry($incoming);
@@ -152,8 +153,21 @@ final class BackupRestore
             throw $e;
         }
 
-        $home->discardAside($aside);
+        if (! $this->keepsAside()) {
+            $home->discardAside($aside);
+        }
         $this->handHomeToAccount();
+    }
+
+    /** Where a classic restore moves the home it replaces. */
+    public static function homeAside(int $backupId): string
+    {
+        return '.pre-restore-'.$backupId;
+    }
+
+    private function keepsAside(): bool
+    {
+        return $this->copy?->keepsAside() ?? false;
     }
 
     /** The scratch directory goes whether the merge lands or not; the live home is only ever added to. */
@@ -228,6 +242,7 @@ final class BackupRestore
     private function restoreWhileStopped(Collection $selectedItems, BackupStorage $storage, string $stagingDir): void
     {
         $stagedPaths = $this->transfer->download($selectedItems, $storage, $stagingDir);
+        $this->copy?->checkStaged($selectedItems, $stagedPaths);
 
         $filesItem = $this->findItemByType($selectedItems, 'files');
         if ($filesItem !== null) {
@@ -236,7 +251,7 @@ final class BackupRestore
 
         $this->restoreComponents($selectedItems, $stagedPaths, $stagingDir, $filesItem !== null);
 
-        if ($filesItem !== null) {
+        if ($filesItem !== null && ! $this->keepsAside()) {
             $this->content->files->discardAside(self::PROJECT_PRE_RESTORE);
         }
 

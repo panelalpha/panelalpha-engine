@@ -47,4 +47,7 @@ interface RestoreSource
 
     /** A PHP hosting copy's site served from $target's own domain, its WordPress pointed at $databases. */
     public function serveRestoredSite(User $target, DatabaseCopyResult $databases): void;
+
+    /** What is left to change once $target is started and serves its domain. */
+    public function settle(Project $target): void;
 }

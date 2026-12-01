@@ -27,8 +27,17 @@ final class BackupTransfer
      */
     public function upload(BackupContainer $container, BackupStorage $storage, array $files): void
     {
-        $keyPrefix = self::prefix($container, $this->record->username, $this->record->id);
+        $this->uploadUnder($storage, self::prefix($container, $this->record->username, $this->record->id), $files, $this->saveItem(...));
+    }
 
+    /**
+     * Each file under $keyPrefix, handed to $uploaded once it is stored, so a failure later still knows what to remove.
+     *
+     * @param  list<array{path: string, file: string, type: string, name: string, scope?: string, docker_name?: string}>  $files
+     * @param  callable(string, int, array<string, string>): void  $uploaded  the key, the size and the item's details
+     */
+    public function uploadUnder(BackupStorage $storage, string $keyPrefix, array $files, callable $uploaded): void
+    {
         foreach ($files as $file) {
             $this->deadline->assertTimeLeft();
             $sha256 = $this->sha256Of($file['path']);
@@ -39,7 +48,7 @@ final class BackupTransfer
 
             $key = $keyPrefix.$file['file'];
             $this->putFile($storage, $key, $file['path']);
-            $this->saveItem($key, $sizeBytes, $file, $sha256);
+            $uploaded($key, $sizeBytes, self::details($file, $sha256));
         }
     }
 
@@ -80,8 +89,9 @@ final class BackupTransfer
 
     /**
      * @param  array{type: string, name: string, scope?: string, docker_name?: string}  $file
+     * @return array<string, string>
      */
-    private function saveItem(string $key, int $sizeBytes, array $file, string $sha256): void
+    private static function details(array $file, string $sha256): array
     {
         $details = [
             'type' => $file['type'],
@@ -95,6 +105,12 @@ final class BackupTransfer
             $details['scope'] = $file['scope'];
         }
 
+        return $details;
+    }
+
+    /** @param  array<string, string>  $details */
+    private function saveItem(string $key, int $sizeBytes, array $details): void
+    {
         $item = new BackupItem;
         $item->backup_id = $this->record->id;
         $item->remote_path = $key;
@@ -148,7 +164,8 @@ final class BackupTransfer
         return $sha256;
     }
 
-    private static function credentialPrefix(BackupContainer $container): string
+    /** The store's own prefix, with a trailing slash; empty when it has none. */
+    public static function credentialPrefix(BackupContainer $container): string
     {
         $credentials = $container->credentials;
         if (! is_array($credentials)) {

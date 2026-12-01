@@ -204,7 +204,7 @@ class GeneratedApiToolsTest extends TestCase
         $this->assertSame('object', $properties['source']['type']);
         $this->assertSame(['type'], $properties['source']['required'] ?? null);
         $this->assertSame(
-            ['type', 'url', 'branch', 'auth', 'upload_id', 'path', 'from', 'copy_databases', 'title', 'admin', 'locale', 'version'],
+            ['type', 'url', 'branch', 'auth', 'upload_id', 'path', 'from', 'copy_databases', 'title', 'admin', 'locale', 'version', 'container', 'name', 'wordpress'],
             array_keys($properties['source']['properties']),
         );
         $this->assertSame(['type', 'token', 'key'], array_keys($properties['source']['properties']['auth']['properties']));

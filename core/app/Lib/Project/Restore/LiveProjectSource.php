@@ -93,4 +93,7 @@ final readonly class LiveProjectSource implements RestoreSource
     {
         $this->system->projects()->serveRestoredSite($this->project, $target, $databases);
     }
+
+    /** A copy of a backup is complete once it serves its domain. */
+    public function settle(Project $target): void {}
 }

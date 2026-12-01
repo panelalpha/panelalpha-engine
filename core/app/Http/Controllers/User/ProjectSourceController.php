@@ -35,6 +35,12 @@ class ProjectSourceController extends Controller
             .'under its own domain, and a WordPress pointed at its databases and main domain. A failed copy leaves the '
             .'project empty again, with the reason in the task\'s `details.error`. 422 on `source.from`: '
             .'`source_project_not_found`, `source_is_target`, `source_kind_mismatch`. `build` is not sent with it. '
+            .'**template**: `container` and `name` fill a project that holds nothing yet, by the same rules, from a '
+            .'template in a backup store of the same kind (422 `source_kind_mismatch` on `source.name`, '
+            .'`template_not_found`, `manifest_invalid`); `wordpress` {admin_user, admin_email, admin_password} is '
+            .'required for a WordPress template. The project keeps its name, domains, limits and settings and takes the '
+            .'template\'s files, databases under its own prefix, ~/.panelalpha for a container, and new WordPress salts; '
+            .'a failed fill puts it back to empty. Only an unscoped token may send it (`details.action` `fill_from_template`). '
             .'`build.env_vars` are merged onto the project\'s own (null clears them); `build.recipe` is '
             .'stored for later deploys that name none, and `build.stages` apply to this deploy only. Answers 202 with the deploy task, followed like a create '
             .'(`details.action` `attach_source`, `deploy_archive` or `attach_copy`); 409 with `task_id` while another '
@@ -63,7 +69,8 @@ class ProjectSourceController extends Controller
             .'project_create: git {url, branch, auth} for a container project created without a source, archive '
             .'{upload_id | url | path}, which replaces a container project\'s ~/project, or project {from, '
             .'copy_databases}, which fills a project that holds nothing yet with a copy of another project of the '
-            .'same kind on this engine (a suspended one too). Answers a task id; follow it with task_get.'],
+            .'same kind on this engine (a suspended one too), or template {container, name, wordpress?}, which fills an '
+            .'empty project from a template in a backup store. Answers a task id; follow it with task_get.'],
     )]
     public function update(string $username, ProjectSourceSetRequest $request, ProjectSourceSetter $setter): JsonResponse
     {

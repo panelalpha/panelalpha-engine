@@ -55,6 +55,21 @@ class Backup
         return new self($target, $record, copy: new RestoreCopy($sourcePrefix, $target));
     }
 
+    /**
+     * A template's items, read through a record that is never saved, to {@see restore()} into $target as a kept backup
+     * is; each item is checked by $checkStaged once it is downloaded, and with $keepAside the files it replaces stay aside.
+     *
+     * @param  \Closure(BackupItem, string): void  $checkStaged
+     */
+    public static function templateFor(UserProject $target, BackupRecord $record, string $sourcePrefix, \Closure $checkStaged, bool $keepAside = false): self
+    {
+        if ($record->exists) {
+            throw new \RuntimeException('Backup not found');
+        }
+
+        return new self($target, $record, copy: new RestoreCopy($sourcePrefix, $target, $checkStaged, $keepAside));
+    }
+
     public function model(): BackupRecord
     {
         return $this->record;

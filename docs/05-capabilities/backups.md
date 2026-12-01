@@ -39,7 +39,7 @@ engine depends on: use a folder below them. **A store that already sits at one o
 these paths refuses every change, a rename included, until you move it** to a
 folder such as `/opt/panelalpha/backups/`.
 
-**One store per Engine.** Two Engines must never write their regular backups into the same store, or into the same folder or `prefix` of one store. Each Engine files a backup under `<project name>/<backup ID>/` and counts its backup IDs on its own, so a project of the same name on the second Engine writes over the first one's backup files, and deleting a backup on one Engine deletes the other's. Give every Engine its own bucket, folder or `prefix`.
+**One store per Engine.** Two Engines must never write their regular backups into the same store, or into the same folder or `prefix` of one store. Each Engine files a backup under `<project name>/<backup ID>/` and counts its backup IDs on its own, so a project of the same name on the second Engine writes over the first one's backup files, and deleting a backup on one Engine deletes the other's. Give every Engine its own bucket, folder or `prefix`. [Templates](#templates) are the exception: they live in a folder of their own and are meant to be shared, so a store several Engines attach to for templates should take no Engine's regular backups.
 
 A `local` store is also refused inside a project's home (`/home/<project>` and
 anything below it): a restore of that project replaces its home and the store
@@ -109,8 +109,9 @@ The manifest is written so that a new project can be set up from it alone, with 
 | `wordpress.home`, `wordpress.siteurl` | A traditional PHP WordPress site's addresses, as WordPress stores them |
 | `wordpress.document_root` | The main domain's document root, relative to the main domain's folder: `public_html` for `/shop.example.com/public_html`, an empty string for the folder itself, null for a document root outside it |
 | `wordpress.install_path` | The folder WordPress is installed in, relative to the same folder: the document root, or a folder below it such as `public_html/blog` |
+| `wordpress.version`, `wordpress.woocommerce.version` | The WordPress core version, and the installed WooCommerce's version; null when there is none |
 
-`wordpress` is empty for a container project and for a traditional PHP project that is not a WordPress site. A restore onto this server reads neither the manifest nor `panelalpha.tar.gz`: they are there so the project can be set up again on another server.
+`wordpress` is empty for a project that is not a WordPress site. A container project's WordPress, the one WP-CLI finds in its containers, has its addresses and versions there, with `document_root` and `install_path` null. A restore onto this server reads neither the manifest nor `panelalpha.tar.gz`: they are there so the project can be set up again on another server.
 
 **Protect the store like the project itself.** The manifest holds the project's secrets as they are: environment variable values, the app's login and its database password, the private keys of installed and issued certificates, and password hashes. Credentials for other services, such as the Git token or deploy key and the Cloudflare and registry tokens, are left out and only named, to be set again.
 
@@ -186,6 +187,49 @@ Two things to know:
 
 - A kept backup in a `local` store still takes up space on the server, but it is no project's any more, so it counts toward no project's disk use, and nothing that frees disk space on its own removes it. Delete it, or let the retention do it.
 - The project's secrets in that record (environment variables, the application database password, the login a recipe generated, the MySQL users' password hashes) are encrypted with the engine's key. If the engine's `APP_KEY` changes, they can no longer be read, and the backup can no longer be restored into a new project.
+
+## Templates
+
+A template is a whole project written into a backup store under a name of your own, to make new projects from, on this engine or on any other one whose store points at the same place:
+
+```text
+Save the project shop as the template wp-shop in the store offsite.
+Make a new project shop2 from the template wp-shop in the store offsite.
+```
+
+**It is standalone.** A template lives in the store's `templates/<name>/` folder (under the store's prefix when it has one): the items a backup holds, files, every database, a container's volumes and `~/.panelalpha`, and `manifest.json`, written last. No record of this engine ties it to the project it was made from. Deleting that project, the backup retention, and the project's tokens never touch it; only deleting the template does. Every engine with a store at the same location and prefix lists, reads, restores and deletes it, including after the engine that wrote it is gone.
+
+**The name is yours, and it is never overwritten.** 1 to 64 lowercase letters, digits, `-` and `_`, starting and ending with a letter or a digit, and not digits only (a project named `templates` files its numbered backups in the same folder). A name that already holds anything in that store is refused with 409 `template_exists`, when you ask and again when the task starts.
+
+| Request | What it does |
+|---|---|
+| `POST /projects/{username}/templates` `{"container", "name"}` | Writes the project, suspended or not, into the store. 202 with a task; the finished task carries `container_id`, `name`, `size_bytes` and the `manifest`. A failed one removes what it wrote. |
+| `GET /backup-containers/{container}/templates` | The folders under `templates/`, read from the store: `name`, `complete` (false without a manifest, such as one a failed write left) and `size_bytes`. Every store driver lists, so this works on local, S3, FTP and SFTP stores alike. |
+| `GET /backup-containers/{container}/templates/{name}` | `name`, `container_id`, `size_bytes`, `created_at`, the `manifest`, `items_present` and `missing`. 404 `template_not_found` without a manifest, 422 `manifest_invalid` for one this engine does not take. |
+| `DELETE /backup-containers/{container}/templates/{name}` | Deletes the items, then the manifest, then the folder, as a task. 404 `template_not_found` when the name holds nothing. |
+| `POST /projects` with `"source": {"type": "template", "container", "name"}` | A new project made from the template, with the usual `name`, `domain`, `email`, `limits` and `settings`. It is of the template's runtime, and it never starts suspended. |
+| `PUT /projects/{username}/source` with the same source | Fills a project that holds nothing yet, under the rules of a fill from another project, and puts it back to empty when it fails. A template of the other runtime is refused with 422 `source_kind_mismatch`. |
+
+**The manifest is read as untrusted input.** Anyone with the store's credentials can write into it, so before anything is restored the manifest's schema is checked, it may be at most 8 MB with at most 256 items, and every name, path, grant and checksum in it must match the shape the engine writes. Every item is downloaded through this engine's store and checked against its sha256, and an archive that root unpacks on the server is refused when it holds a device, a pipe, or a setuid or setgid file.
+
+**What a project made from a template gets.** Its databases are made under its own prefix with new users, the dumps load as its own account with every `DEFINER` rewritten, and its files, run file, environment and app login point at the new project, as a restore into a new project does. A container template brings `~/.panelalpha` back too, so the engine's container WordPress finds its `wordpress.env` and `db.env`. A traditional PHP WordPress answers on the new domain: the template's `home` and `siteurl`, `WP_HOME` and `WP_SITEURL`, the database, user and password in `wp-config.php` all point at the new project, and cache drop-ins naming the template's folders are removed. A container WordPress gets its addresses rewritten the same way once it runs.
+
+**Every WordPress made from a template gets new keys and salts**: in `wp-config.php` on traditional PHP, in `~/.panelalpha/wordpress/wordpress.env` for the engine's container WordPress. No login cookie of the template's site is valid on it.
+
+**The WordPress administrator.** A WordPress template needs `"wordpress": {"admin_user", "admin_email", "admin_password"}` in the source, all three; any other template refuses it.
+
+1. If `admin_email` is the e-mail of a user in the template, that user gets `admin_password` and the administrator role; `admin_user` is ignored.
+2. Otherwise, if a user has the login `admin_user`, it gets the e-mail, the password and the administrator role.
+3. Otherwise a new administrator `admin_user` is created.
+
+No login is renamed and every other user is kept as it was. The finished task reports `details.wordpress.admin_login`, the login the rule used. If the administrator cannot be set, the project is still made and the task reports `details.wordpress.admin_error`.
+
+A restore of a template checks it again when its task starts: one deleted, or written again under the same name, since the call is not restored. Only a token that is not limited to some projects reaches any of this; a project-scoped one is refused with 403 and is not offered the tools. GET /system/info lists `backup_templates` in `features`.
+
+Two things to know:
+
+- **A store shared for templates should hold no Engine's regular backups**: see [One store per Engine](#first-somewhere-to-put-them).
+- The task of a template's creation carries the manifest, and the manifest carries the project's secrets. A token scoped to that project can read its tasks.
 
 ## Download one part
 
@@ -397,4 +441,4 @@ Mode: full. Tools: `backup_delete`, `backup_list`. Check: only that backup is go
 
 ## From the server
 
-Creating and restoring backups, setting up a store, scheduling and downloading: [CLI commands](../06-commands/pae-cli.md#backups). The schedule and the download have their own commands, `pae project:backup:schedule` and `pae project:backup:download`. A restore into a new project is `pae project:backup:restore-into`. The backups kept from deleted projects are `pae backup:kept:list`, `pae backup:kept:show`, `pae backup:kept:restore-into`, `pae backup:kept:delete` and `pae backup:kept:prune`.
+Creating and restoring backups, setting up a store, scheduling and downloading: [CLI commands](../06-commands/pae-cli.md#backups). The schedule and the download have their own commands, `pae project:backup:schedule` and `pae project:backup:download`. A restore into a new project is `pae project:backup:restore-into`. The backups kept from deleted projects are `pae backup:kept:list`, `pae backup:kept:show`, `pae backup:kept:restore-into`, `pae backup:kept:delete` and `pae backup:kept:prune`. Templates are `pae backup:template:create`, `pae backup:template:list`, `pae backup:template:show`, `pae backup:template:restore-into` and `pae backup:template:delete`.

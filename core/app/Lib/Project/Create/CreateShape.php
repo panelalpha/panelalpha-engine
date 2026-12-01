@@ -24,16 +24,19 @@ final class CreateShape
 
     public const SOURCE_WORDPRESS = 'wordpress';
 
+    public const SOURCE_TEMPLATE = 'template';
+
     public const SOURCE_TYPES = [
         self::SOURCE_NONE,
         self::SOURCE_GIT,
         self::SOURCE_ARCHIVE,
         self::SOURCE_PROJECT,
         self::SOURCE_WORDPRESS,
+        self::SOURCE_TEMPLATE,
     ];
 
     /** What an attach to an existing project takes: the source types that deploy into one. */
-    public const ATTACHABLE_SOURCE_TYPES = [self::SOURCE_GIT, self::SOURCE_ARCHIVE, self::SOURCE_PROJECT];
+    public const ATTACHABLE_SOURCE_TYPES = [self::SOURCE_GIT, self::SOURCE_ARCHIVE, self::SOURCE_PROJECT, self::SOURCE_TEMPLATE];
 
     public const AUTH_NONE = 'none';
 
@@ -101,11 +104,15 @@ final class CreateShape
         self::SOURCE_ARCHIVE => ['upload_id', 'url', 'path'],
         self::SOURCE_PROJECT => ['from', 'copy_databases'],
         self::SOURCE_WORDPRESS => ['title', 'admin', 'locale', 'version'],
+        self::SOURCE_TEMPLATE => ['container', 'name', 'wordpress'],
     ];
 
     public const AUTH_KEYS = ['type', 'token', 'key'];
 
     public const WORDPRESS_ADMIN_KEYS = ['user', 'email', 'password'];
+
+    /** The administrator a WordPress made from a template gets. */
+    public const TEMPLATE_WORDPRESS_KEYS = ['admin_user', 'admin_email', 'admin_password'];
 
     /** The flat body's own spelling of a field the typed body has elsewhere. */
     public const LEGACY_FIELDS = [

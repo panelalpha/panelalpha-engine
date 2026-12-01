@@ -132,6 +132,23 @@ final class Local extends AbstractStorage
         }
     }
 
+    public function listFiles(string $prefix): array
+    {
+        $dir = $this->resolvePrefixDir($prefix);
+        $root = $this->rootRealPath();
+        if ($root === null || ! is_dir($dir) || is_link($dir)) {
+            return [];
+        }
+
+        $files = [];
+        foreach ($this->filesBelow($dir) as $path => $size) {
+            $files[substr($path, strlen($root) + 1)] = $size;
+        }
+        ksort($files);
+
+        return $files;
+    }
+
     public function exists(string $key): bool
     {
         $path = $this->resolveKey($key);
@@ -200,6 +217,28 @@ final class Local extends AbstractStorage
         }
 
         return $parents;
+    }
+
+    /**
+     * Links are not followed and not listed: no key this driver writes is one.
+     *
+     * @return array<string, int>
+     */
+    private function filesBelow(string $dir): array
+    {
+        $files = [];
+        try {
+            $entries = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS));
+            foreach ($entries as $entry) {
+                if ($entry->isFile() && ! $entry->isLink()) {
+                    $files[$entry->getPathname()] = (int) $entry->getSize();
+                }
+            }
+        } catch (UnexpectedValueException $e) {
+            throw new RuntimeException("Could not list backup objects under {$dir}: ".$e->getMessage(), 0, $e);
+        }
+
+        return $files;
     }
 
     /** A location that cannot be listed holds something this driver must not remove. */

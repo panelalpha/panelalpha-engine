@@ -104,6 +104,9 @@ final readonly class KeptBackupSource implements RestoreSource
         $this->system->projects()->serveSiteCopiedFrom($site, $target, $databases);
     }
 
+    /** A copy of a backup is complete once it serves its domain. */
+    public function settle(Project $target): void {}
+
     /**
      * Sealed with the APP_KEY the project was deleted under, so a changed one refuses the restore.
      *

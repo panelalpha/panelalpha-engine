@@ -31,7 +31,8 @@ final class StagingDirectory
         return self::$root ?? self::ROOT;
     }
 
-    public function path(string $username, int $backupId): string
+    /** $backupId names the run: a backup's id, or another job's own label. */
+    public function path(string $username, int|string $backupId): string
     {
         return self::root().'/'.$username.'/'.$backupId.'/';
     }

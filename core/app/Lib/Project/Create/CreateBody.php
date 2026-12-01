@@ -4,6 +4,7 @@ namespace App\Lib\Project\Create;
 
 use App\Exceptions\ProblemException;
 use App\Http\Requests\Wp\WpCoreDownloadRequest;
+use App\Lib\Backup\Template\TemplateName;
 use App\Lib\Deploy\Source\GitRepoInput;
 use App\Lib\Vault\RequestVault;
 
@@ -89,7 +90,7 @@ final class CreateBody
         foreach (CreateShape::GROUPS as $group => $fields) {
             $flat += $this->flatGroup($group, $fields);
         }
-        if (! $this->attach && $this->sourceType() !== CreateShape::SOURCE_PROJECT) {
+        if (! $this->attach && ! in_array($this->sourceType(), [CreateShape::SOURCE_PROJECT, CreateShape::SOURCE_TEMPLATE], true)) {
             $flat['template'] = CreateShape::templateFor($this->runtime());
         }
 
@@ -218,6 +219,7 @@ final class CreateBody
             CreateShape::SOURCE_ARCHIVE => $this->checkArchiveSource($source),
             CreateShape::SOURCE_PROJECT => $this->checkProjectSource($source),
             CreateShape::SOURCE_WORDPRESS => $this->checkWordpressSource($source),
+            CreateShape::SOURCE_TEMPLATE => $this->checkTemplateSource($source),
             default => null,
         };
     }
@@ -345,6 +347,44 @@ final class CreateBody
     }
 
     /** @param array<string, mixed> $source */
+    private function checkTemplateSource(array $source): void
+    {
+        $container = $source['container'] ?? null;
+        if (! is_int($container)) {
+            $this->requireString('source.container', $container);
+        }
+        $name = $source['name'] ?? null;
+        if ($this->requireString('source.name', $name) && ! TemplateName::isValid((string) $name)) {
+            $this->problem('source.name', 'template_name_invalid', 'source.name is not a template name.');
+        }
+        $wordpress = $source['wordpress'] ?? null;
+        if ($wordpress === null) {
+            return;
+        }
+        if (! $this->isObject($wordpress)) {
+            $this->mustBeObject('source.wordpress', '{"admin_user": "admin", "admin_email": "you@example.com", "admin_password": "..."}');
+
+            return;
+        }
+        $this->unknownKeys('source.wordpress', $wordpress, CreateShape::TEMPLATE_WORDPRESS_KEYS);
+        $this->checkTemplateAdmin($wordpress);
+    }
+
+    /** @param array<string, mixed> $admin */
+    private function checkTemplateAdmin(array $admin): void
+    {
+        if ($this->requireString('source.wordpress.admin_user', $admin['admin_user'] ?? null) && ! preg_match('/^[A-Za-z0-9 _.@-]{1,60}$/', (string) $admin['admin_user'])) {
+            $this->problem('source.wordpress.admin_user', 'source_wordpress_admin_user_invalid', 'source.wordpress.admin_user must be 1-60 letters, digits, spaces or _ . @ -.');
+        }
+        if ($this->requireString('source.wordpress.admin_email', $admin['admin_email'] ?? null) && filter_var($admin['admin_email'], FILTER_VALIDATE_EMAIL) === false) {
+            $this->problem('source.wordpress.admin_email', 'source_wordpress_admin_email_invalid', 'source.wordpress.admin_email must be an email address.');
+        }
+        if ($this->requireString('source.wordpress.admin_password', $admin['admin_password'] ?? null) && mb_strlen((string) $admin['admin_password']) < 8) {
+            $this->problem('source.wordpress.admin_password', 'source_wordpress_admin_password_too_short', 'source.wordpress.admin_password must be at least 8 characters.');
+        }
+    }
+
+    /** @param array<string, mixed> $source */
     private function checkWordpressSource(array $source): void
     {
         if ($this->requireString('source.title', $source['title'] ?? null) && mb_strlen((string) $source['title']) > 255) {
@@ -396,6 +436,11 @@ final class CreateBody
 
             return;
         }
+        if ($type === CreateShape::SOURCE_TEMPLATE) {
+            $this->refuseOnTemplate();
+
+            return;
+        }
         if (is_string($runtime) && $implied !== null && $runtime !== $implied) {
             $this->problem('runtime', 'source_conflicts_with_runtime',
                 "A {$type} source runs as {$implied}; omit runtime or send {$implied}.");
@@ -403,11 +448,27 @@ final class CreateBody
         $this->checkBuildFor($type);
     }
 
-    /** A copy brings the original project's files as they are, so there is nothing to build. */
+    /** A copy or a template brings the files as they are, so there is nothing to build. */
     private function refuseBuildOnAttachedCopy(): void
     {
-        if ($this->sourceType() === CreateShape::SOURCE_PROJECT && ($this->body['build'] ?? null) !== null) {
-            $this->problem('build', 'field_not_allowed', 'A project source copies the original project as it is, so build is not sent.');
+        if (in_array($this->sourceType(), [CreateShape::SOURCE_PROJECT, CreateShape::SOURCE_TEMPLATE], true) && ($this->body['build'] ?? null) !== null) {
+            $this->problem('build', 'field_not_allowed', "A {$this->sourceType()} source brings the files as they are, so build is not sent.");
+        }
+    }
+
+    /** A template decides the runtime and brings its files built; the new project takes its name, domain, email, limits and settings. */
+    private function refuseOnTemplate(): void
+    {
+        foreach (['runtime', 'site_password', 'network', 'build'] as $key) {
+            if (($this->body[$key] ?? null) !== null) {
+                $this->problem($key, 'field_not_allowed', "A template source takes {$key} from the template, so it is not sent.");
+            }
+        }
+        $domain = $this->body['domain'] ?? null;
+        foreach (['tunnel', 'redirect_url'] as $key) {
+            if (is_array($domain) && ($domain[$key] ?? null) !== null) {
+                $this->problem("domain.{$key}", 'field_not_allowed', "A template source takes domain.name only, not domain.{$key}.");
+            }
         }
     }
 

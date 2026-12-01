@@ -83,7 +83,7 @@ class ProjectRestore
     }
 
     /** The backup restore records its own failure on the new project rather than throwing it. */
-    private static function assertRestored(User $target): void
+    public static function assertRestored(User $target): void
     {
         if (($target->asyncStatus()['restore'] ?? null) !== 'failed') {
             return;
@@ -163,6 +163,7 @@ class ProjectRestore
                 $source->serveRestoredSite($target, $databases);
             }
             $this->publish($target);
+            $source->settle($this->system->project($target));
             $this->markRestored($target);
         } catch (Throwable $e) {
             $this->markFailed($target, $e->getMessage());
@@ -185,10 +186,13 @@ class ProjectRestore
     }
 
     /**
+     * The new project, of the source's kind and with its deploy fields, waiting for its restore: what a queued restore
+     * answers before its task runs.
+     *
      * @throws ValidationException
      * @throws ProblemException
      */
-    private function createTarget(RestoreSource $source, BackupRecord $record, NewProjectInput $input): User
+    public function createTarget(RestoreSource $source, BackupRecord $record, NewProjectInput $input): User
     {
         self::assertRestorable($record);
         self::assertFitsDiskLimit($record, $input);
@@ -221,7 +225,7 @@ class ProjectRestore
      * the source account and are handed to this one first, as a clone does, with the source's environment,
      * its generated login and its database logins made this project's.
      */
-    private function start(RestoreSource $source, User $target, DatabaseCopyResult $databases): void
+    public function start(RestoreSource $source, User $target, DatabaseCopyResult $databases): void
     {
         $project = $this->system->project($target);
         $project->fixPermissions();
@@ -256,7 +260,7 @@ class ProjectRestore
     }
 
     /** As a failed deploy leaves a project: there to inspect or delete, with the reason in its error. */
-    private function markFailed(User $target, string $error): void
+    public function markFailed(User $target, string $error): void
     {
         $target->markRestoreFailed($error);
         $target->setDetails(['deployment_status' => 'failed']);
