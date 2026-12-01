@@ -79,6 +79,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'bun-native-addon-failed',
             'native-build-toolchain-missing',
             'vite-unresolved-import',
+            'vite-unloadable-dependency',
             'missing-embedded-assets',
             'go-cgo-required',
             'go-package-excluded',

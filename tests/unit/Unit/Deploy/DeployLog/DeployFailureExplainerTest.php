@@ -3201,4 +3201,70 @@ OUT;
 
         $this->assertNotSame('dependency-download-failed', DeployFailureExplainer::match($output)['rule'] ?? null);
     }
+
+    /**
+     * antiwork/gumroad, as logged: `$app/utils/routes` is an alias Rolldown resolves to a path, and the file there is
+     * written by a Rails task (`rails js:export`) and ignored by git, so the asset build finds nothing to load.
+     */
+    public function test_a_vite_build_that_cannot_load_a_generated_file_names_it_and_its_importer(): void
+    {
+        $output = <<<'OUT'
+#18 164.2 error during build:
+#18 164.2 Build failed with 1 error:
+#18 164.2
+#18 164.2 [UNLOADABLE_DEPENDENCY] Could not load app/javascript/utils/routes
+#18 164.2    ╭─[ app/javascript/data/view_event.ts:4:25 ]
+#18 164.2    │
+#18 164.2  4 │ import * as Routes from '$app/utils/routes';
+#18 164.2    │                         ─────────┬─────────
+#18 164.2    │                                  ╰─────────── No such file or directory (os error 2)
+#18 164.2 ───╯
+#18 164.2
+#18 164.2     at aggregateBindingErrorsIntoJsError (file:///app/node_modules/rolldown/dist/shared/error-Dsqzw0Oa.mjs:49:18)
+#18 164.2     at async CAC.<anonymous> (file:///app/node_modules/vite/dist/node/cli.js:780:3) {
+#18 164.2   errors: [Getter/Setter]
+#18 164.2 }
+#18 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('vite-unloadable-dependency', $match['rule'] ?? null);
+        $this->assertStringContainsString('cannot load `app/javascript/utils/routes`', $match['message'] ?? '');
+        $this->assertStringContainsString('`app/javascript/data/view_event.ts` imports', $match['message'] ?? '');
+        $this->assertStringContainsString('generated before the build', $match['message'] ?? '');
+    }
+
+    /** Without the importer's frame the path alone is still named. */
+    public function test_an_unloadable_dependency_without_its_importer_names_the_path(): void
+    {
+        $output = "[UNLOADABLE_DEPENDENCY] Could not load src/generated/api\nNo such file or directory (os error 2)\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('vite-unloadable-dependency', $match['rule'] ?? null);
+        $this->assertStringContainsString('cannot load `src/generated/api`:', $match['message'] ?? '');
+    }
+
+    /** A package's own file an install left out, or a load that failed for another reason, is not a file the project lacks. */
+    #[DataProvider('notAMissingProjectFileProvider')]
+    public function test_an_unloadable_dependency_that_is_not_a_missing_project_file_is_not_named(string $output): void
+    {
+        $this->assertNotSame('vite-unloadable-dependency', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function notAMissingProjectFileProvider(): array
+    {
+        return [
+            'inside node_modules' => [
+                "[UNLOADABLE_DEPENDENCY] Could not load node_modules/some-lib/dist/index.mjs\nNo such file or directory (os error 2)\n",
+            ],
+            'another reason' => [
+                "[UNLOADABLE_DEPENDENCY] Could not load src/assets/logo.svg\n╭─[ src/App.tsx:1:18 ]\nPermission denied (os error 13)\n",
+            ],
+        ];
+    }
 }

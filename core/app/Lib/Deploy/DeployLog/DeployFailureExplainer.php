@@ -346,6 +346,30 @@ class DeployFailureExplainer
     }
 
     /**
+     * The path Rolldown could not load and the file importing it, when the path does not exist: Rolldown resolves an alias
+     * (`$app/utils/routes`) to a path first and fails to read it, `[UNLOADABLE_DEPENDENCY] Could not load <path>`, then
+     * frames the importer as `╭─[ <file>:<line>:<col> ]` and the reason under it. Another reason to fail a load, or a path
+     * inside node_modules, which an install owns, is not a file missing from the project.
+     *
+     * @return ?array{0: string, 1: ?string}
+     */
+    private static function unloadableDependency(string $output): ?array
+    {
+        $plain = (string) preg_replace('/\x1B(?:\[[0-9;?]*[A-Za-z]|\][^\x07]*\x07)/', '', $output);
+        if (preg_match('/\[UNLOADABLE_DEPENDENCY\] Could not load (\S+)/', $plain, $m, PREG_OFFSET_CAPTURE) !== 1) {
+            return null;
+        }
+        $path = $m[1][0];
+        $report = implode("\n", array_slice(explode("\n", substr($plain, $m[0][1])), 0, 12));
+        if (str_contains($path, 'node_modules/') || ! preg_match('/No such file or directory|\bENOENT\b/', $report)) {
+            return null;
+        }
+        $importer = preg_match('/╭─\[\s*([^\]\s]+?)(?::\d+){0,2}\s*\]/u', $report, $f) === 1 ? $f[1] : null;
+
+        return [$path, $importer];
+    }
+
+    /**
      * The file an import failed in, by its name alone: Vite resolves a config through a `vite.config.ts.timestamp-…mjs`
      * copy, and the checkout's path would only repeat the account's.
      */
@@ -1772,6 +1796,23 @@ class DeployFailureExplainer
                         .'stage, so an import that leaves the copied directory — or a file its COPY list leaves out, '
                         .'or .dockerignore excludes — has nothing to resolve. Copy it into the image where the import '
                         .'expects it, or build the image from the repository root, then deploy again.';
+                },
+            ],
+            'vite-unloadable-dependency' => [
+                '/\[UNLOADABLE_DEPENDENCY\] Could not load \S+/',
+                static function (array $m, string $output = ''): ?string {
+                    $found = self::unloadableDependency($output);
+                    if ($found === null) {
+                        return null;
+                    }
+                    [$path, $importer] = $found;
+                    $imports = $importer === null ? '' : ", which `{$importer}` imports";
+
+                    return "The Vite build cannot load `{$path}`{$imports}: no such file is in the image the build "
+                        .'runs in. A file like this is usually generated before the build — listed in .gitignore and '
+                        .'written by a setup step the project runs first, such as a framework task that exports its '
+                        .'routes or translations — or left out by the Dockerfile\'s COPY list. Commit the file, run the '
+                        .'step that generates it before the build, or copy it into the image, then deploy again.';
                 },
             ],
         ];
