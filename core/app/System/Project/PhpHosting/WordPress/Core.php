@@ -108,7 +108,7 @@ final class Core
      */
     private function notInstalledState(array $result): string
     {
-        $output = $this->output($result);
+        $output = self::output($result);
         foreach (self::NOT_INSTALLED_REASONS as $message => $state) {
             if (str_contains($output, $message)) {
                 return $state;
@@ -129,12 +129,12 @@ final class Core
             return self::STATE_NO_DB_CLIENT;
         }
         if (($probe['exit_code'] ?? 1) === 0) {
-            return $this->withoutPhpDiagnostics($isInstalledOutput) === ''
+            return self::withoutPhpDiagnostics($isInstalledOutput) === ''
                 ? self::STATE_NOT_INSTALLED
                 : self::STATE_UNKNOWN;
         }
 
-        return preg_match(self::MYSQL_CLIENT_ERROR_PATTERN, $this->output($probe)) === 1
+        return preg_match(self::MYSQL_CLIENT_ERROR_PATTERN, self::output($probe)) === 1
             ? self::STATE_DB_UNREACHABLE
             : self::STATE_UNKNOWN;
     }
@@ -142,16 +142,16 @@ final class Core
     /**
      * @param  array{exit_code?: int, stdout?: string, stderr?: string}  $result
      */
-    private function output(array $result): string
+    public static function output(array $result): string
     {
         return trim(($result['stderr'] ?? '')."\n".($result['stdout'] ?? ''));
     }
 
-    private function withoutPhpDiagnostics(string $output): string
+    public static function withoutPhpDiagnostics(string $output): string
     {
         $lines = array_filter(
             preg_split('/\R/', $output) ?: [],
-            fn (string $line): bool => trim($line) !== '' && preg_match(self::PHP_DIAGNOSTIC_PATTERN, ltrim($line)) !== 1,
+            static fn (string $line): bool => trim($line) !== '' && preg_match(self::PHP_DIAGNOSTIC_PATTERN, ltrim($line)) !== 1,
         );
 
         return implode("\n", $lines);

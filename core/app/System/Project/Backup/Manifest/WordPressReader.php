@@ -4,8 +4,11 @@ namespace App\System\Project\Backup\Manifest;
 
 use App\Lib\Project\ClassicAppType;
 use App\Models\User;
+use App\System\Project\PhpHosting\WordPress\InstallAnswer;
+use App\System\Project\PhpHosting\WordPress\InstallState;
 use App\System\Project\PhpHosting\WordPress\WordPress;
 use App\System\Project\PhpHosting\WordPress\WordPressNotFound;
+use App\System\Projects;
 
 /** What the manifest reads of a project's WordPress, through WP-CLI without its plugins and themes. */
 class WordPressReader
@@ -19,7 +22,23 @@ class WordPressReader
 
     public function option(User $user, string $option): string
     {
-        return $this->attempts($user, fn (): string => $this->wordPress($user)->options()->get($option)['value']);
+        return $this->wordPress($user)->options()->get($option)['value'];
+    }
+
+    /** False at once for one that was never installed; a container's is asked again while it does not answer, then throws. */
+    public function isInstalled(User $user): bool
+    {
+        $attempts = Projects::isDind($user) ? self::CONTAINER_ATTEMPTS : 1;
+        for ($attempt = 1; ; $attempt++) {
+            $answer = $this->installAnswer($user);
+            if ($answer->state !== InstallState::NotAnswering) {
+                return $answer->isInstalled();
+            }
+            if ($attempt >= $attempts) {
+                throw new \RuntimeException(self::neverAnswered($answer));
+            }
+            $this->pause();
+        }
     }
 
     /** The core version read from wp-includes/version.php, which needs no database; null when the project has no WordPress. */
@@ -49,24 +68,20 @@ class WordPressReader
         return WordPress::for($user, ClassicAppType::installPathOf($user), skipPlugins: true);
     }
 
-    /**
-     * @template T
-     *
-     * @param  callable(): T  $read
-     * @return T
-     */
-    private function attempts(User $user, callable $read): mixed
+    protected function installAnswer(User $user): InstallAnswer
     {
-        $attempts = $user->project()->runsInDind() ? self::CONTAINER_ATTEMPTS : 1;
-        for ($attempt = 1; ; $attempt++) {
-            try {
-                return $read();
-            } catch (\RuntimeException $e) {
-                if ($attempt >= $attempts || $e instanceof WordPressNotFound) {
-                    throw $e;
-                }
-                sleep(self::CONTAINER_RETRY_SECONDS);
-            }
-        }
+        return InstallAnswer::from($this->wordPress($user)->cli());
+    }
+
+    protected function pause(): void
+    {
+        sleep(self::CONTAINER_RETRY_SECONDS);
+    }
+
+    private static function neverAnswered(InstallAnswer $answer): string
+    {
+        $said = $answer->said === '' ? '' : ': '.$answer->said;
+
+        return 'WordPress did not answer whether it is installed'.$said;
     }
 }

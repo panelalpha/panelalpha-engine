@@ -83,11 +83,7 @@ final class ContainerSiteCopy
 
     private static function isInstalled(WordPress $wordPress): bool
     {
-        try {
-            return ($wordPress->cli()->run(['core', 'is-installed'])['exit_code'] ?? 1) === 0;
-        } catch (\RuntimeException) {
-            return false;
-        }
+        return InstallAnswer::from($wordPress->cli())->isInstalled();
     }
 
     private static function ownerInEngine(string $database): ?int

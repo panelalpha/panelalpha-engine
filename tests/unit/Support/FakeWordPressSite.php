@@ -29,8 +29,11 @@ final class FakeWordPressSite
     /** Network tables holding real rows: when set, `wp db query` runs on them instead. */
     public ?\PDO $networkTables = null;
 
-    /** What `core is-installed` answers: an installed site, one that is not, or no WordPress at all. */
-    public bool|\RuntimeException $installed = true;
+    /** What `core is-installed` answers: an installed site, one that is not, no WordPress at all, or WP-CLI's own result. */
+    public bool|\RuntimeException|array $installed = true;
+
+    /** @var list<bool|\RuntimeException|array{exit_code: int, stdout: string, stderr: string}> answered first, one per call */
+    public array $installedFirst = [];
 
     /**
      * @param array<string, mixed>  $constants wp-config.php
@@ -222,11 +225,15 @@ final class FakeWordPressSite
     /** @return array{exit_code: int, stdout: string, stderr: string} */
     private function isInstalled(): array
     {
-        if ($this->installed instanceof \RuntimeException) {
-            throw $this->installed;
+        $installed = $this->installedFirst === [] ? $this->installed : array_shift($this->installedFirst);
+        if ($installed instanceof \RuntimeException) {
+            throw $installed;
+        }
+        if (is_array($installed)) {
+            return $installed;
         }
 
-        return $this->installed ? $this->ok('') : ['exit_code' => 1, 'stdout' => '', 'stderr' => ''];
+        return $installed ? $this->ok('') : ['exit_code' => 1, 'stdout' => '', 'stderr' => ''];
     }
 
     /** @return array{exit_code: int, stdout: string, stderr: string} */
