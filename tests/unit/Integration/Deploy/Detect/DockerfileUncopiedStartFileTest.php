@@ -14,23 +14,23 @@ final class DockerfileUncopiedStartFileTest extends TestCase
 {
     /** ifmeorg/ifme's Dockerfile, cut to the instructions that matter. */
     private const IFME = "FROM ruby:3.3\n"
-        . "RUN apt-get update -qq && \\\n    apt-get install -y build-essential libpq-dev\n"
-        . "RUN mkdir /app\nWORKDIR /app\n"
-        . "RUN gem install bundler -v 2.1.4\n"
-        . "ENTRYPOINT [\"./docker-entrypoint.sh\"]\nCMD [\"bash\"]";
+        ."RUN apt-get update -qq && \\\n    apt-get install -y build-essential libpq-dev\n"
+        ."RUN mkdir /app\nWORKDIR /app\n"
+        ."RUN gem install bundler -v 2.1.4\n"
+        ."ENTRYPOINT [\"./docker-entrypoint.sh\"]\nCMD [\"bash\"]";
 
     private string $dir;
 
     protected function setUp(): void
     {
-        $this->dir = sys_get_temp_dir() . '/pa-dockerfile-start-' . bin2hex(random_bytes(6));
+        $this->dir = sys_get_temp_dir().'/pa-dockerfile-start-'.bin2hex(random_bytes(6));
         mkdir($this->dir);
-        file_put_contents($this->dir . '/docker-entrypoint.sh', "#!/bin/sh\nexec \"\$@\"\n");
+        file_put_contents($this->dir.'/docker-entrypoint.sh', "#!/bin/sh\nexec \"\$@\"\n");
     }
 
     protected function tearDown(): void
     {
-        exec('rm -rf ' . escapeshellarg($this->dir));
+        exec('rm -rf '.escapeshellarg($this->dir));
     }
 
     public function test_ifme_starts_a_checkout_file_it_never_copies_in(): void
@@ -41,14 +41,14 @@ final class DockerfileUncopiedStartFileTest extends TestCase
     /** So it is no candidate, and detection moves on to the stack the checkout itself shows. */
     public function test_such_a_dockerfile_is_not_found(): void
     {
-        file_put_contents($this->dir . '/Dockerfile', self::IFME);
+        file_put_contents($this->dir.'/Dockerfile', self::IFME);
 
         $this->assertNull(DockerfileFinder::find($this->dir, ['dockerfile' => true]));
     }
 
     public function test_a_shell_form_cmd_counts_when_there_is_no_entrypoint(): void
     {
-        file_put_contents($this->dir . '/start.sh', "#!/bin/sh\n");
+        file_put_contents($this->dir.'/start.sh', "#!/bin/sh\n");
 
         $this->assertSame('./start.sh', DockerfileFinder::uncopiedStartFile("FROM node:22\nWORKDIR /app\nCMD ./start.sh --port 80\n", $this->dir));
     }

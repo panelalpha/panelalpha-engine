@@ -371,6 +371,23 @@ class SidecarCredentialsTest extends TestCase
         ], SidecarCredentials::envFromWorkstationAppService($service));
     }
 
+    /**
+     * ifmeorg/ifme's dev compose points bundler at its own volume; carried to the Rails build, which installed its gems
+     * elsewhere, the app restarted on `bundler: command not found: puma`.
+     */
+    public function test_env_from_workstation_app_service_leaves_toolchain_paths_to_the_build(): void
+    {
+        $service = ['environment' => [
+            'BUNDLE_PATH=/bundle/vendor',
+            'GEM_HOME=/bundle',
+            'path=/workstation/bin',
+            'NODE_PATH=/app/client/node_modules',
+            'PSQL_HOST=db',
+        ]];
+
+        $this->assertSame(['PSQL_HOST' => 'db'], SidecarCredentials::envFromWorkstationAppService($service));
+    }
+
     public function test_published_secrets_in_flags_a_literal_secret_like_key(): void
     {
         $service = ['environment' => [

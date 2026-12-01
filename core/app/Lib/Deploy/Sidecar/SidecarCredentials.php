@@ -13,6 +13,18 @@ use App\Lib\Deploy\Compose\SecretFileEnvironment;
  */
 class SidecarCredentials
 {
+    /**
+     * Where a workstation's toolchain keeps what it installed: in the dev compose a path in its own volumes or binds,
+     * in the image built in its place wrong. ifmeorg/ifme's `BUNDLE_PATH=/bundle/vendor` hid the gems the Rails build
+     * installed, and its app restarted on `bundler: command not found: puma`.
+     *
+     * @var list<string>
+     */
+    private const TOOLCHAIN_PATH_KEYS = [
+        'PATH', 'BUNDLE_PATH', 'BUNDLE_APP_CONFIG', 'BUNDLE_BIN', 'GEM_HOME', 'GEM_PATH',
+        'NODE_PATH', 'VIRTUAL_ENV', 'PYTHONPATH', 'PYTHONUSERBASE', 'COMPOSER_HOME', 'COMPOSER_VENDOR_DIR',
+    ];
+
     /** `${NAME}` with no default or `:?`; `$${...}` is compose's escape. */
     private const BARE_REFERENCE = '/(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)\}/';
 
@@ -219,7 +231,8 @@ class SidecarCredentials
 
     /**
      * The workstation app service's whole `environment:`, for the app built in
-     * its place. An unresolvable reference is dropped, never injected.
+     * its place. An unresolvable reference is dropped, never injected, and so is
+     * a toolchain path (TOOLCHAIN_PATH_KEYS): the build decides where it installs.
      *
      * @param  array<string, mixed>  $service
      * @param  ?string  $seed  per-account secret for `${VAR:?}` credentials
@@ -230,7 +243,7 @@ class SidecarCredentials
         $out = [];
         foreach (self::environmentMap($service['environment'] ?? null) as $key => $value) {
             $key = trim((string) $key);
-            if ($key === '' || ComposeEnvironment::isReserved($key)) {
+            if ($key === '' || ComposeEnvironment::isReserved($key) || in_array(strtoupper($key), self::TOOLCHAIN_PATH_KEYS, true)) {
                 continue;
             }
             $resolved = self::harvestedValue($key, $value, $seed);
