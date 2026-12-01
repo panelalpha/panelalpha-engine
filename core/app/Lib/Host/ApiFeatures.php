@@ -64,6 +64,9 @@ final class ApiFeatures
     /** /system/backup-key exists: with a key set the secret values of manifest.json are sealed, and a restore without it is 409 `backup_key_mismatch`. */
     public const BACKUP_MANIFEST_KEY = 'backup_manifest_key';
 
+    /** PUT /system/backup-key takes `current`: false adds the key for reading only; an engine without this ignores it and makes the key current. */
+    public const BACKUP_KEY_READING_ONLY = 'backup_key_reading_only';
+
     /** @var list<string> */
     public const ALL = [
         self::PROJECT_SOURCE,
@@ -78,5 +81,6 @@ final class ApiFeatures
         self::BACKUP_SOURCE_STORED,
         self::BACKUP_CONTAINER_READ_ONLY,
         self::BACKUP_MANIFEST_KEY,
+        self::BACKUP_KEY_READING_ONLY,
     ];
 }

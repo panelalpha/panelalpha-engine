@@ -166,6 +166,7 @@ class BackupKeyHttpTest extends TestCase
     public function test_system_info_lists_the_feature(): void
     {
         $this->assertContains('backup_manifest_key', ApiFeatures::ALL);
+        $this->assertContains('backup_key_reading_only', ApiFeatures::ALL);
     }
 
     public function test_the_list_and_the_inspect_of_a_sealed_backup_answer_with_and_without_its_key(): void
