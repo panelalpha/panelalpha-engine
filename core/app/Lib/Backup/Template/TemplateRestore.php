@@ -201,9 +201,9 @@ class TemplateRestore
         if (! hash_equals($sha256, $template->manifest->sha256())) {
             throw new CodedFailure($location->source()['type'].'_changed', $template->name().' changed since this task was queued; it was not restored.');
         }
-        $key = $template->keyRefusal();
-        if ($key !== null) {
-            throw new CodedFailure($key['code'], $key['message']);
+        $unreadable = $template->keyFailure();
+        if ($unreadable !== null) {
+            throw $unreadable;
         }
         if ($template->location->keepsIdentity() && $template->refusal() !== null) {
             throw new CodedFailure($template->refusal()['code'], $template->refusal()['message']);

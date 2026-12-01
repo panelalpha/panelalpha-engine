@@ -214,7 +214,7 @@ class UserController extends Controller
             .'new project\'s domain, allocated when none was sent, and when it fails `details.error_code` beside '
             .'`details.error`: `checksum_mismatch` (an item does not match the manifest\'s sha256), `template_changed` or '
             .'`backup_changed` (the manifest changed since the call), `template_not_found`, `stored_backup_not_found`, '
-            .'`backup_items_missing`, `manifest_invalid`, `manifest_schema_unsupported`, `backup_key_mismatch`, `archive_unsafe` (an archive '
+            .'`backup_items_missing`, `manifest_invalid`, `manifest_schema_unsupported`, `backup_key_mismatch` (with `details.key_fingerprint`, the key the manifest needs), `archive_unsafe` (an archive '
             .'holds what no account may get), `store_unreachable`, `container_not_found`, `database_exists`; a failure '
             .'of another kind has no code. `runtime` is `container` or `php_hosting`; a source implies '
             .'its own (git and archive: container, wordpress: php_hosting, project: the original\'s), omitted it is '

@@ -51,9 +51,9 @@ final class TemplateSource implements RestoreSource
         private readonly ?WordPressAdmin $admin = null,
         private readonly bool $keepsAside = false,
     ) {
-        $key = $template->keyRefusal();
-        if ($key !== null) {
-            throw new CodedFailure($key['code'], $key['message']);
+        $unreadable = $template->keyFailure();
+        if ($unreadable !== null) {
+            throw $unreadable;
         }
     }
 

@@ -189,7 +189,7 @@ Each secret value is replaced by `{"$encrypted": "<base64>"}`: a 24-byte nonce o
 **Reading.** An Engine opens a sealed manifest with the key whose fingerprint it names, whether that is its current key or an earlier one.
 
 - **With the key**, a project is made or filled from the backup or template as from a plain one.
-- **Without it**, the create or fill is refused before anything is made: 409 `backup_key_mismatch` on `source.name` or `source.backup`, with the `key_fingerprint` the manifest needs. Set that key and ask again. The task checks again when it starts, and fails with `details.error_code` `backup_key_mismatch` if the key was removed in between; a fill then leaves its project empty.
+- **Without it**, the create or fill is refused before anything is made: 409 `backup_key_mismatch` on `source.name` or `source.backup`, with the `key_fingerprint` the manifest needs. Set that key and ask again. The task checks again when it starts, and fails with `details.error_code` `backup_key_mismatch` and `details.key_fingerprint`, the same fingerprint the 409 names, if the key was removed in between; a fill then leaves its project empty.
 - **Listing and inspecting answer either way.** The list of a store's backups, the list of its templates and both inspects give `encryption`: null for a plain manifest, else `{cipher, key_fingerprint, readable}`, where `readable` says whether this Engine holds the key. The inspect shows a sealed manifest with `{"encrypted": true}` in place of each sealed value, with or without the key: a secret value is never shown. `restorable` is false and `refusal.code` is `backup_key_mismatch` when the key is not held.
 - **A sealed value that was changed**, moved, or replaced by a plain one makes the whole manifest `manifest_invalid` (422), on inspect, create and fill alike. All sealed values are opened before anything is restored, so a restore never stops halfway over one.
 - **An Engine older than this** reads `schema_version` 1 only and answers `manifest_schema_unsupported` for a sealed manifest. It never takes a sealed value for a password.
@@ -401,7 +401,7 @@ Only a token that is not limited to some projects reaches any of this. GET /syst
 | `template_not_found`, `stored_backup_not_found` | It was deleted between the call and the task. |
 | `backup_items_missing` | An item went missing between the call and the task. |
 | `manifest_invalid`, `manifest_schema_unsupported` | The manifest was replaced by one this Engine does not take. |
-| `backup_key_mismatch` | The backup key the manifest is sealed with was removed from this Engine between the call and the task. |
+| `backup_key_mismatch` | The backup key the manifest is sealed with was removed from this Engine between the call and the task. `details.key_fingerprint` names it. |
 | `archive_unsafe` | An archive holds something no account may be given, such as a device file or a path outside its folder. |
 | `store_unreachable`, `container_not_found` | The store could not be read, or was removed from this Engine. |
 | `project_not_empty` | A fill's project stopped being empty before the task ran. |

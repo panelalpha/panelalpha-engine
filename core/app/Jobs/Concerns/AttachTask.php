@@ -90,7 +90,7 @@ trait AttachTask
 
     public function markFailed(Throwable $e): void
     {
-        $this->task()?->markFailed($e->getMessage(), FailureCode::of($e));
+        $this->task()?->markFailed($e->getMessage(), FailureCode::of($e), FailureCode::facts($e));
     }
 
     public function markCancelled(): void

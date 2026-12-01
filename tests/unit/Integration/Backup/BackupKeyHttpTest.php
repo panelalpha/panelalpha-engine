@@ -380,6 +380,7 @@ class BackupKeyHttpTest extends TestCase
 
         foreach ([$created, $filled] as $details) {
             $this->assertSame('backup_key_mismatch', $details['error_code']);
+            $this->assertSame($key->fingerprint(), $details['key_fingerprint']);
             $this->assertStringContainsString($key->fingerprint(), $details['error']);
         }
         $this->assertNull($target->refresh()->getDetails()['source'] ?? null);
