@@ -26,9 +26,6 @@ final class TemplateCapture
     /** @var list<array<string, mixed>> the items as the manifest lists them */
     private array $items = [];
 
-    /** @var array<string, mixed> */
-    private array $document = [];
-
     private int $sizeBytes = 0;
 
     public function __construct(
@@ -41,9 +38,9 @@ final class TemplateCapture
      * Under the deploy lock as a backup is; a container's stack is stopped while its files, volumes and databases are
      * captured, and started again before the upload. A failure removes what this run uploaded.
      *
-     * @return array{size_bytes: int, manifest: array<string, mixed>}
+     * @return int the bytes stored; the manifest is read from the store, never handed back
      */
-    public function run(BackupStorage $storage): array
+    public function run(BackupStorage $storage): int
     {
         $record = $this->record();
         $lock = DeployLock::acquireFor($this->project->username(), DeployLock::HOLDER_BACKUP);
@@ -60,7 +57,7 @@ final class TemplateCapture
             $lock->release();
         }
 
-        return ['size_bytes' => $this->sizeBytes, 'manifest' => $this->document];
+        return $this->sizeBytes;
     }
 
     /** The staging directory's name for this run, beside the project's backups' numbered ones. */
@@ -103,7 +100,6 @@ final class TemplateCapture
         $document = $manifest->document();
         self::assertComplete($document);
         $transfer->uploadUnder($storage, $this->location->prefix(), [$manifest->write($stagingDir, $document)], $this->uploaded(...));
-        $this->document = $document;
     }
 
     /** @param  array<string, string>  $details */
