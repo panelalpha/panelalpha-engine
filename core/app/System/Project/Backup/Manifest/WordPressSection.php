@@ -7,8 +7,8 @@ use App\Models\User;
 use App\System\Project as UserProject;
 
 /**
- * A WordPress: the addresses it answers on, its core and WooCommerce versions, and, on PHP hosting, where it sits below
- * the main domain's directory. A container's WordPress is the one WP-CLI finds in its containers.
+ * An installed WordPress: the addresses it answers on, its core and WooCommerce versions, and, on PHP hosting, where it
+ * sits below the main domain's directory. A container's WordPress is the one WP-CLI finds in its containers.
  */
 final class WordPressSection implements ManifestSection
 {
@@ -35,6 +35,9 @@ final class WordPressSection implements ManifestSection
         if (ClassicAppType::of($user) !== ClassicAppType::WORDPRESS) {
             return [];
         }
+        if (! $this->reader->isInstalled($user)) {
+            return [];
+        }
 
         return [
             ...$this->urls($user),
@@ -44,11 +47,11 @@ final class WordPressSection implements ManifestSection
         ];
     }
 
-    /** @return array<string, mixed> empty when no container of the project holds WordPress */
+    /** @return array<string, mixed> empty when no container of the project holds an installed WordPress */
     private function containerSite(User $user): array
     {
         $version = $this->reader->version($user);
-        if ($version === null) {
+        if ($version === null || ! $this->reader->isInstalled($user)) {
             return [];
         }
 

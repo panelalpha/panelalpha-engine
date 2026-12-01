@@ -12,12 +12,9 @@ use Illuminate\Support\Facades\Log;
 /** A WordPress in the containers of a project a restore made, whose database still names the addresses it was backed up on. */
 final readonly class RestoredContainerSite
 {
-    private const int ATTEMPTS = 24;
-
     public function __construct(
         private ContainerSiteCopy $copy,
         private WordPressReader $reader,
-        private int $retrySeconds = 5,
     ) {}
 
     public static function in(System $system): self
@@ -28,56 +25,41 @@ final readonly class RestoredContainerSite
         );
     }
 
-    /** @param  list<string>  $sourceHosts  each becomes $user's domain; tried again while the database starts with the stack */
+    /** @param  list<string>  $sourceHosts  each becomes $user's domain once WordPress answers; none for one that was never installed */
     public function pointAtItself(User $user, array $sourceHosts): void
     {
-        for ($attempt = 1; ; $attempt++) {
-            try {
-                if (! $this->copy->pointCopyAtItself($user, $sourceHosts)) {
-                    Log::warning("WordPress in '{$user->username}' uses a database another project owns; its addresses were not rewritten.");
-                }
-
-                return;
-            } catch (\RuntimeException $e) {
-                if ($attempt >= self::ATTEMPTS) {
-                    throw $e;
-                }
-                sleep($this->retrySeconds);
-            }
+        if ($this->reader->isInstalled($user)) {
+            $this->rewrite($user, $sourceHosts);
         }
     }
 
     /** @param  list<string>  $knownHosts  rewritten with the hosts its own database names; nothing without an installed WordPress */
     public function pointAtItselfFromItsOwnAddresses(User $user, array $knownHosts): void
     {
-        $named = $this->holdsWordPress($user) ? $this->hostsOnceItAnswers($user) : [];
+        $named = $this->holdsInstalledWordPress($user) ? $this->copy->sourceHosts($user) : [];
         $hosts = $named === [] ? [] : array_diff([...$knownHosts, ...$named], ['', (string) $user->domain]);
         if ($hosts !== []) {
-            $this->pointAtItself($user, array_values(array_unique($hosts)));
+            $this->rewrite($user, array_values(array_unique($hosts)));
+        }
+    }
+
+    /** @param  list<string>  $sourceHosts */
+    private function rewrite(User $user, array $sourceHosts): void
+    {
+        if (! $this->copy->pointCopyAtItself($user, $sourceHosts)) {
+            Log::warning("WordPress in '{$user->username}' uses a database another project owns; its addresses were not rewritten.");
         }
     }
 
     /** Containers that cannot be asked are taken to hold none, so a restore that went through is not failed by the question. */
-    private function holdsWordPress(User $user): bool
+    private function holdsInstalledWordPress(User $user): bool
     {
         try {
-            return $this->reader->version($user) !== null;
+            return $this->reader->version($user) !== null && $this->reader->isInstalled($user);
         } catch (\RuntimeException $e) {
             Log::warning("The containers of '{$user->username}' could not be asked for a WordPress: ".$e->getMessage());
 
             return false;
-        }
-    }
-
-    /** @return list<string> none when no installed WordPress answered in time */
-    private function hostsOnceItAnswers(User $user): array
-    {
-        for ($attempt = 1; ; $attempt++) {
-            $hosts = $this->copy->sourceHosts($user);
-            if ($hosts !== [] || $attempt >= self::ATTEMPTS) {
-                return $hosts;
-            }
-            sleep($this->retrySeconds);
         }
     }
 }

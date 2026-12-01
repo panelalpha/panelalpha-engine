@@ -257,6 +257,16 @@ class ManifestSectionsTest extends TestCase
         $this->assertFalse($access['site_password']['enabled']);
     }
 
+    public function test_a_wordpress_that_was_never_installed_has_no_wordpress_section(): void
+    {
+        $php = $this->wordPressUser(null);
+        $container = $this->makeUser('bob', ['template' => 'dind']);
+        $section = $this->wordPressSection('6.7', installed: false);
+
+        $this->assertSame([], $section->describe($this->project($php)));
+        $this->assertSame([], $section->describe($this->project($container)));
+    }
+
     private function wordPressUser(?string $installPath): User
     {
         $user = $this->makeUser('alice', [], 'shop.example.test');
@@ -268,10 +278,15 @@ class ManifestSectionsTest extends TestCase
         return $user->fresh();
     }
 
-    private function wordPressSection(?string $containerVersion = null): WordPressSection
+    private function wordPressSection(?string $containerVersion = null, bool $installed = true): WordPressSection
     {
-        return new WordPressSection(new class($containerVersion) extends WordPressReader {
-            public function __construct(private readonly ?string $containerVersion) {}
+        return new WordPressSection(new class($containerVersion, $installed) extends WordPressReader {
+            public function __construct(private readonly ?string $containerVersion, private readonly bool $installed) {}
+
+            public function isInstalled(User $user): bool
+            {
+                return $this->installed;
+            }
 
             public function option(User $user, string $option): string
             {
