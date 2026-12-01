@@ -151,7 +151,7 @@ Which backup key does this server use?
 | Request | What it does |
 |---|---|
 | `GET /system/backup-key` | `set`, the current key's `fingerprint` and `set_at`, the `cipher`, the `earlier` keys kept for reading (`fingerprint`, `set_at`), and `unreadable`. Never a key. |
-| `PUT /system/backup-key` `{"encryption_key"}` | Makes the key current. The key it replaces becomes an earlier key. Setting a key the Engine already holds makes it current again. 422 for anything but 32 bytes in standard base64; 409 `backup_keys_full` when 16 keys are held. |
+| `PUT /system/backup-key` `{"encryption_key"}` | Makes the key current. `encryption_key` is the key, or the `vault:<key>` of a [vault entry that holds it](#setting-the-key-without-showing-it). The key it replaces becomes an earlier key. Setting a key the Engine already holds makes it current again. 422 for anything but 32 bytes in standard base64, and for a vault reference that cannot be used; 409 `backup_keys_full` when 16 keys are held. |
 | `DELETE /system/backup-key/{fingerprint}` | Removes that key. 404 `backup_key_not_found` for one the Engine does not hold. |
 
 **The key** is 32 random bytes in standard base64, 44 characters, for example the output of `openssl rand -base64 32`. Its **fingerprint** is the first 16 hex characters of the SHA-256 of those 32 bytes, which is how the key is named everywhere: in the answers above, in a manifest, and in a refusal. The Engine never returns the key, writes it to no log and no task, and shows nothing of it to a token limited to some projects, which is refused here with 403. Keep the key in the panel: the Engine is not where it is recovered from.
@@ -206,7 +206,25 @@ Each secret value is replaced by `{"$encrypted": "<base64>"}`: a 24-byte nonce o
 
 **A changed `APP_KEY`.** The Engine stores its keys sealed with its own `APP_KEY`. After that changes, `GET /system/backup-key` answers `unreadable: true`, backups and templates fail rather than be written plain, and sealed manifests are refused with `backup_key_mismatch`. Set the key again, and any earlier ones still needed.
 
-GET /system/info lists `backup_manifest_key` in `features`. From the server: `pae backup:key:show`, `pae backup:key:set` (asks for the key, or `openssl rand -base64 32 | pae backup:key:set --key-stdin`) and `pae backup:key:forget {fingerprint}`. With an assistant: `system_backup_key_get`, `system_backup_key_set`, `system_backup_key_delete`.
+### Setting the key without showing it
+
+A panel sends the key itself. An assistant should never see it: it asks the [secret vault](../04-connecting-your-ai/your-assistant.md#secret-vault) for a paste page, you paste the key there, and the assistant sets the key by the reference it got back.
+
+```
+Set a backup key on this server. I will paste it myself.
+```
+
+| Step | Request |
+|---|---|
+| A paste page | `POST /vault/secrets` `{"type": "encryption_key", "scope": "global", "purpose": "..."}` answers `ref` (`vault:<key>`) and `url`. |
+| The paste | You open `url` and paste the key. The page saves only 32 bytes in base64 and asks again for anything else; the space around a pasted key is ignored. |
+| The key | `PUT /system/backup-key` `{"encryption_key": "vault:<key>"}`. The answer is the same as for a key sent directly: fingerprints, never the key. |
+
+The entry must be of type `encryption_key` and scope `global`, because the key belongs to the Engine and to no project. A reference of another type, one of scope `project` (owned by a project or not), one with nothing pasted yet, an expired one and an unknown one are each a 422 on `encryption_key`, and the Engine's keys are left as they were. A token limited to some projects is refused with 403 before any reference is read.
+
+The Engine copies the key out of the vault when it is set, so deleting the vault entry afterwards takes nothing away, and is the tidy thing to do. The vault never shows the key again either: keep your own copy before you paste it.
+
+GET /system/info lists `backup_manifest_key` in `features`. From the server: `pae backup:key:show`, `pae backup:key:set` (asks for the key, or `openssl rand -base64 32 | pae backup:key:set --key-stdin`, or `--vault=vault:<key>` for a key pasted into the vault) and `pae backup:key:forget {fingerprint}`. With an assistant: `system_backup_key_get`, `system_backup_key_set`, `system_backup_key_delete`.
 
 ## Restoring
 

@@ -44,7 +44,11 @@ class SystemBackupKeyController extends Controller
     #[OA\Put(
         path: '/system/backup-key',
         summary: 'Set the backup key manifests are sealed with',
-        description: '`encryption_key` is 32 random bytes in standard base64 (44 characters). It becomes the current '
+        description: '`encryption_key` is 32 random bytes in standard base64 (44 characters), or a `vault:<key>` '
+            .'reference to a vault entry of type `encryption_key` and scope `global` that holds one, so the key need '
+            .'not pass through the caller: an entry of another type, one of scope `project`, one with nothing pasted '
+            .'or an unknown reference is a 422 on `encryption_key`, and what the entry holds is held to the same '
+            .'rule as a key sent directly. It becomes the current '
             .'key: every manifest.json written from now on has its secret values sealed with it (XChaCha20-Poly1305, '
             .'one nonce per value, each value bound to its field and its manifest). The key it replaces is kept as an '
             .'earlier key, so manifests written with it are still read; setting a key this engine already holds makes '
@@ -54,11 +58,11 @@ class SystemBackupKeyController extends Controller
             .'when '.ManifestKeyring::MAX_KEYS.' keys are held already. Refused with 403 for a token scoped to some projects.',
         security: [['bearerAuth' => []]],
         tags: ['System'],
-        x: ['mcp-description' => 'Sets the backup key (encryption_key: 32 random bytes, base64) that seals the secret values of every backup and template manifest this engine writes from now on. The key it replaces is kept for reading. Engines sharing a backup store need the same key. The key is never returned, so keep it: a manifest sealed with a key no engine holds cannot be restored. Ask the operator to confirm first. Refused 403 for a project-scoped token.'],
+        x: ['mcp-description' => 'Sets the backup key that seals the secret values of every backup and template manifest this engine writes from now on. **Never ask for the key in the conversation and never generate one yourself.** Call vault_secret_create with `type: encryption_key` and `scope: global`, give the operator the paste `url` (the page says how to make a key and refuses anything but 32 random bytes in base64), wait until vault_secret_status says it is filled, then pass the returned `vault:<key>` as `encryption_key`. An entry of scope `project` or of another type is refused. A literal base64 key is accepted too, for a panel that holds the key itself. The key it replaces is kept for reading. Engines sharing a backup store need the same key. The key is never returned, so keep it: a manifest sealed with a key no engine holds cannot be restored. Ask the operator to confirm first. Refused 403 for a project-scoped token.'],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: [BackupKeySetRequest::FIELD],
             properties: [
-                new OA\Property(property: BackupKeySetRequest::FIELD, type: 'string', format: 'password', minLength: ManifestKey::ENCODED_LENGTH, maxLength: ManifestKey::ENCODED_LENGTH, description: '32 random bytes in standard base64, for example the output of `openssl rand -base64 32`.'),
+                new OA\Property(property: BackupKeySetRequest::FIELD, type: 'string', format: 'password', maxLength: ManifestKey::ENCODED_LENGTH, description: 'The `vault:<key>` of a global vault entry of type `encryption_key`, or the key itself: 32 random bytes in standard base64, for example the output of `openssl rand -base64 32`.'),
             ],
         )),
         responses: [
@@ -67,7 +71,7 @@ class SystemBackupKeyController extends Controller
             )),
             new OA\Response(response: 403, description: 'The caller\'s token is scoped to some projects', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: '`backup_keys_full`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
-            new OA\Response(response: 422, description: 'Not 32 bytes in standard base64', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Not 32 bytes in standard base64, or a vault reference that cannot be used for it', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function update(BackupKeySetRequest $request): BackupKeyResource

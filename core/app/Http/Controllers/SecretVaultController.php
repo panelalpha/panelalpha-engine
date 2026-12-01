@@ -49,7 +49,8 @@ class SecretVaultController extends Controller
             .'same calls the engine makes when it uses one: a git token against `verify_with.repo_url` '
             .'(required for the check), a Cloudflare token for its account and Tunnel access, plus the zone '
             .'of `verify_with.hostname` when given. A refused token is not stored and the link stays open. '
-            .'`verification` on status then says whether it was checked.',
+            .'`verification` on status then says whether it was checked. An `encryption_key` (the backup key, '
+            .'PUT /system/backup-key) must be `global`, and the form saves only 32 bytes in base64.',
         security: [['bearerAuth' => []]],
         tags: ['Secret Vault'],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
