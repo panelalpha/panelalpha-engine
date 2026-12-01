@@ -47,6 +47,9 @@ test.describe('the backup key for the secrets in a manifest', () => {
     const info = await api.get('system/info');
     await expectStatus(info, 200, 'system/info');
     expect(JSON.stringify(await info.json()), 'the feature flag').toContain('backup_manifest_key');
+    expect(JSON.stringify(await info.json()), 'the reading-only flag').toContain(
+      'backup_key_reading_only'
+    );
 
     const shown = await api.getBackupKeyRaw();
     await expectStatus(shown, 200, JSON.stringify(shown.body));

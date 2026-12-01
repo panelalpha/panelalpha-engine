@@ -212,6 +212,8 @@ Each secret value is replaced by `{"$encrypted": "<base64>"}`: a 24-byte nonce o
 | The sent key is an earlier key | Nothing changes, 200, and its `set_at` stays. |
 | 16 keys held, the sent key not among them | 409 `backup_keys_full`, as for a key that would become current. |
 
+**Check that the Engine knows the option before you send it.** An Engine older than this ignores an unknown `current` and makes the key current, which is the opposite of what was asked. GET /system/info lists `backup_key_reading_only` in `features` on an Engine that takes `current`; send `"current": false` only to one that does.
+
 A `vault:<key>` reference works the same way, as do `pae backup:key:set --reading-only` and `current: false` on `system_backup_key_set`. A `current` that is not a boolean is a 422.
 
 **Removing the current key** leaves the Engine with no current key. It writes manifests with plain secret values again, and no earlier key takes its place. It also stops reading what was sealed with the removed key.
