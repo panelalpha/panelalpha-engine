@@ -906,7 +906,7 @@ Cloudflare cache and security level for a domain, with the project's own Cloudfl
 
 ## Secret vault
 
-Used when a private repository or a Cloudflare tunnel needs a token. You paste the value on a page the engine sends you, not in the chat: [A private repository](../05-capabilities/connecting-with-git.md#a-private-repository) · [Cloudflare](../05-capabilities/cloudflare.md).
+Used when a private repository or a Cloudflare tunnel needs a token, or the server a backup key. You paste the value on a page the engine sends you, not in the chat: [A private repository](../05-capabilities/connecting-with-git.md#a-private-repository) · [Cloudflare](../05-capabilities/cloudflare.md) · [The backup key](../05-capabilities/backups.md#setting-the-key-without-showing-it).
 
 | Tool | What it does |
 |---|---|
@@ -945,6 +945,14 @@ acme Git token.
 ```
 
 The assistant passes the secret's reference, such as `vault:Kq3xT9bL...`, in place of the token. The reference is random, so a token that may not list the vault cannot use a secret by guessing it. A project created without a token gets none, even when the engine holds global secrets. Inspecting a repository can use a global secret, or a project secret that no project owns yet. Inspecting does not make the secret belong to anything; the first project given it does.
+
+A secret of the server itself is always global. The [backup key](../05-capabilities/backups.md#setting-the-key-without-showing-it) is the one there is today:
+
+```text
+Set a backup key on this server. I will paste it myself.
+```
+
+The assistant asks for a global `encryption_key` entry, gives you the link, and sets the key from the reference once you have pasted it. The page saves only a real key, 32 random bytes in base64, and a project secret is refused for it.
 
 The paste page closes after an hour. A secret is kept until it is deleted, unless you give it an expiry when you ask for the link ("keep it for 7 days"); after that it is refused and the engine deletes it by itself. A project stores the secret it was given, so deleting the vault entry does not take it away from projects that already used it. The engine never looks a secret up in the vault on a project's behalf.
 

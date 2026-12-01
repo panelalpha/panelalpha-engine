@@ -4,6 +4,7 @@ namespace App\Lib\Vault;
 
 use App\Lib\Apis\Cloudflare;
 use App\Lib\Apis\Cloudflare\CloudflareException;
+use App\Lib\Backup\ManifestKey\ManifestKey;
 use App\Lib\Deploy\Source\GitProbeResult;
 use App\Lib\Deploy\Source\GitRemoteProbe;
 use App\Lib\Deploy\Source\GitRepoInput;
@@ -14,6 +15,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 
 /**
  * Checks a pasted secret against the `verify_with` details given at mint time, with the same input rules, git
@@ -125,8 +127,25 @@ final class PasteCheck
         return match ($entry->type) {
             SecretVaultEntry::TYPE_GIT_TOKEN => $this->runGit($entry, $secret),
             SecretVaultEntry::TYPE_CLOUDFLARE_API_TOKEN => $this->runCloudflare($entry, $secret),
+            SecretVaultEntry::TYPE_ENCRYPTION_KEY => self::runEncryptionKey($secret),
             default => ['rejected' => null, 'verification' => null],
         };
+    }
+
+    /**
+     * A backup key that is not 32 bytes in base64 would be refused when it is set, with the paste already final.
+     *
+     * @return array{rejected: ?string, verification: ?array<string, string>}
+     */
+    private static function runEncryptionKey(string $secret): array
+    {
+        try {
+            ManifestKey::fromBase64(trim($secret));
+        } catch (InvalidArgumentException $e) {
+            return self::rejected($e->getMessage());
+        }
+
+        return ['rejected' => null, 'verification' => null];
     }
 
     /**
