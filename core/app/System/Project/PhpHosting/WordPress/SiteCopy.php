@@ -36,8 +36,19 @@ final class SiteCopy
         }
 
         $this->useCopiedDatabase($wordPress->config(), $databases);
+        if (self::wasNeverInstalled($wordPress)) {
+            $this->answerAs($wordPress, [], (string) $copy->domain);
+
+            return;
+        }
         $this->answerAs($wordPress, $this->hosts($wordPress), (string) $copy->domain);
         $wordPress->cache()->flush();
+    }
+
+    /** Asked once wp-config.php uses the copied database: one without the tables names no host and has no cache to flush. */
+    private static function wasNeverInstalled(WordPress $wordPress): bool
+    {
+        return InstallAnswer::from($wordPress->cli())->state === InstallState::NotInstalled;
     }
 
     /** Before a push: what the target's install keeps. */

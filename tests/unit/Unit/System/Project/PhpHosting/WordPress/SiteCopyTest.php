@@ -44,6 +44,32 @@ class SiteCopyTest extends TestCase
         }
     }
 
+    public function test_a_copy_that_was_never_installed_uses_its_copied_database_and_is_not_asked_for_addresses(): void
+    {
+        $copy = $this->liveSite();
+        $copy->constants['WP_HOME'] = 'https://www.shop.example';
+        $copy->installed = false;
+
+        $this->siteCopy(['stg' => $copy])->pointCopyAtItself($this->user('stg', 'staging.shop.test'), $this->copiedDatabases());
+
+        $this->assertSame('stg_wp', $copy->constants['DB_NAME']);
+        $this->assertSame('https://staging.shop.test', $copy->constants['WP_HOME']);
+        $this->assertSame([], $copy->searchReplaces());
+        foreach ($copy->calls as $args) {
+            $this->assertNotContains($args[0], ['option', 'cache'], 'a site without its tables answers neither');
+        }
+    }
+
+    public function test_a_copy_whose_database_does_not_answer_is_not_taken_for_one_never_installed(): void
+    {
+        $copy = $this->liveSite();
+        $copy->installed = ['exit_code' => 1, 'stdout' => '', 'stderr' => 'Error: Error establishing a database connection.'];
+
+        $this->siteCopy(['stg' => $copy])->pointCopyAtItself($this->user('stg', 'staging.shop.test'), $this->copiedDatabases());
+
+        $this->assertSame('https://staging.shop.test', $copy->options['home']);
+    }
+
     public function test_a_copy_whose_database_the_project_does_not_own_is_refused_untouched(): void
     {
         $copy = $this->liveSite();
