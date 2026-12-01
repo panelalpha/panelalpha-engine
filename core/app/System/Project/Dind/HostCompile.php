@@ -37,6 +37,7 @@ use App\Lib\Deploy\Platform\Runtime\MissingBuildTool;
 use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
 use App\Lib\Deploy\Platform\Runtime\PhpRuntime;
+use App\Lib\Deploy\Platform\Runtime\Python\BuildTooling;
 use App\Lib\Deploy\Platform\Runtime\PythonRuntime;
 use App\Lib\Deploy\Platform\Runtime\Requirement;
 use App\Lib\Deploy\Platform\Runtime\Ruby\RubyApp;
@@ -997,8 +998,26 @@ class HostCompile
         if ($strategy === Strategies::JAVA && $declared !== '') {
             return $this->javaCompileImage($declared, $projectDir);
         }
+        if ($strategy === Strategies::PYTHON || $strategy === Strategies::DJANGO) {
+            return $this->pythonCompileImage($declared, $projectDir);
+        }
 
         return PythonBase::imageFor($this->project, $projectDir, $declared);
+    }
+
+    /**
+     * Python builds in the shared base carrying the headers a source build needs ({@see PythonBase}), plus
+     * Node when the project's own setup script builds a frontend (omnigent's web UI). Only the build gets
+     * Node: the wheel carries what it produced, and the container still runs the recipe's image.
+     */
+    private function pythonCompileImage(string $declared, string $projectDir): string
+    {
+        $image = PythonBase::imageFor($this->project, $projectDir, $declared);
+        $node = BuildTooling::nodeImageFor($projectDir);
+
+        return $node === null
+            ? $image
+            : ($this->project->innerDocker()->bases()->ensureNodeBuild($image, $node) ?? $image);
     }
 
     /**
