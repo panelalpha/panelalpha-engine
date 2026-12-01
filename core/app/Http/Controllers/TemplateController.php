@@ -100,14 +100,14 @@ class TemplateController extends Controller
         summary: 'Inspect a template in a backup store',
         description: 'Reads the template\'s manifest.json from the store and checks it as untrusted input: its schema, '
             .'its size (at most 8 MB) and item count (at most 256), and every name, path and checksum in it. Answers '
-            .'its name, store, size, the time it was written, the manifest (a plain one with the secrets it carries: MySQL '
-            .'password hashes, env vars, app logins; one sealed with a backup key with `{"encrypted": true}` in place of '
-            .'each secret value), `encryption` (null, or {cipher, key_fingerprint, readable}), `items_present` (the items in the folder at the size the manifest lists) '
+            .'its name, store, size, the time it was written, the manifest without its secret values (MySQL password '
+            .'hashes, env values, app logins and the like: `{"hidden": true}` in place of each in a plain manifest, '
+            .'`{"encrypted": true}` in one sealed with a backup key), `encryption` (null, or {cipher, key_fingerprint, readable}), `items_present` (the items in the folder at the size the manifest lists) '
             .'and `missing` (the rest). 404 `template_not_found` when the folder has no manifest; 422 `manifest_invalid` '
             .'for one this engine does not take. Refused with 403 for a token scoped to some projects.',
         security: [['bearerAuth' => []]],
         tags: ['Backups'],
-        x: ['mcp-description' => 'Shows a template in a backup store: its manifest (runtime, databases, WordPress and WooCommerce versions, items with checksums; it holds the project\'s secrets, shown as {"encrypted": true} when sealed with a backup key, and encryption.readable says whether this engine holds that key), size, and which items are present or missing. 404 template_not_found, 422 manifest_invalid. Refused 403 for a project-scoped token.'],
+        x: ['mcp-description' => 'Shows a template in a backup store: its manifest (runtime, databases, WordPress and WooCommerce versions, items with checksums; secret values are never returned: {"hidden": true} in a plain manifest, {"encrypted": true} in one sealed with a backup key, where encryption.readable says whether this engine holds that key), size, and which items are present or missing. 404 template_not_found, 422 manifest_invalid. Refused 403 for a project-scoped token.'],
         parameters: [
             new OA\Parameter(name: 'container', in: 'path', required: true, schema: new OA\Schema(type: 'string'), description: 'The backup container\'s id or name.'),
             new OA\Parameter(name: 'name', in: 'path', required: true, schema: new OA\Schema(type: 'string')),

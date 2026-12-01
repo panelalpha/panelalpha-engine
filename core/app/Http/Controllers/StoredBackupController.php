@@ -63,9 +63,10 @@ class StoredBackupController extends Controller
         description: 'Reads the manifest.json of `[<store prefix>/]<project>/<backup id>/` and checks it as untrusted '
             .'input: its schema, its size (at most 8 MB) and item count (at most 256), every name, path and checksum in '
             .'it, and that it describes this project and backup. `project` is a project name and `backup` a number; '
-            .'nothing else is ever read. Answers the manifest (a plain one with the secrets it carries: MySQL password hashes, env '
-            .'vars, app logins; one sealed with a backup key with `{"encrypted": true}` in place of each secret value, '
-            .'whether or not this engine holds the key, and `encryption` {cipher, key_fingerprint, readable}), `items_present` (the items in the folder at the size the manifest lists) and `missing` '
+            .'nothing else is ever read. Answers the manifest without its secret values (MySQL, FTP and SFTP password '
+            .'hashes, env values, the app login and database password, certificate files, the site password hash): each is '
+            .'shown as `{"hidden": true}` in a plain manifest and `{"encrypted": true}` in one sealed with a backup key, '
+            .'whether or not this engine holds the key; `encryption` is null or {cipher, key_fingerprint, readable}. Also `items_present` (the items in the folder at the size the manifest lists) and `missing` '
             .'(the rest), with `restorable` and, when it is false, `refusal` {code, message}: `backup_not_whole` for a '
             .'backup of the files or the databases alone, `manifest_incomplete` when it was written without a section '
             .'a restore reads, `backup_items_missing`, or `backup_key_mismatch` when this engine does not hold the key. 404 `stored_backup_not_found` when the folder has no manifest, '
@@ -76,7 +77,7 @@ class StoredBackupController extends Controller
         security: [['bearerAuth' => []]],
         tags: ['Backups'],
         x: ['mcp-description' => 'Shows one project backup in a backup store, read from its manifest: the project it was '
-            .'taken of (runtime, domains, databases, WordPress version; it holds the project\'s secrets, shown as {"encrypted": true} when sealed with a backup key), its items '
+            .'taken of (runtime, domains, databases, WordPress version; secret values are never returned: {"hidden": true} in a plain manifest, {"encrypted": true} in one sealed with a backup key), its items '
             .'with checksums, which are present or missing, and whether a project can be made from it (`restorable`, '
             .'`refusal`; `encryption.readable` says whether this engine holds the key). 404 stored_backup_not_found, 422 manifest_invalid. Refused 403 for a project-scoped token.'],
         parameters: [
