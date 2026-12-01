@@ -2,9 +2,13 @@
 
 namespace App\Lib\Backup\Stored;
 
+use App\Exceptions\ProblemException;
+
 /** A backup found in its store, a template or a project's: its manifest, checked, and what the folder holds beside it. */
 final readonly class StoredBackup
 {
+    public const string KEY_MISMATCH = 'backup_key_mismatch';
+
     /** @param  array<string, int>  $objects  the folder's files, each key relative to the folder => its size */
     public function __construct(
         public StoredLocation $location,
@@ -54,6 +58,10 @@ final readonly class StoredBackup
      */
     public function refusal(): ?array
     {
+        $key = $this->keyRefusal();
+        if ($key !== null) {
+            return ['code' => $key['code'], 'message' => $key['message']];
+        }
         if (! $this->manifest->isWhole()) {
             return ['code' => 'backup_not_whole', 'message' => $this->name().' does not hold both the files and the databases of its '
                 .'project, so no project can be made from it; the engine that wrote it restores it into the project it was taken of.'];
@@ -71,6 +79,31 @@ final readonly class StoredBackup
         return null;
     }
 
+    /** @return array{code: string, message: string, key_fingerprint: string}|null why this engine cannot read its secret values; null when it can */
+    public function keyRefusal(): ?array
+    {
+        $fingerprint = $this->manifest->missingKey();
+        if ($fingerprint === null) {
+            return null;
+        }
+
+        return ['code' => self::KEY_MISMATCH, 'key_fingerprint' => $fingerprint, 'message' => $this->name().' has its secret values sealed with the '
+            ."backup key {$fingerprint}, which this engine does not hold. Set that key on this engine to restore it."];
+    }
+
+    /** @throws ProblemException 409 `backup_key_mismatch`, naming the fingerprint of the key the manifest needs */
+    public function assertReadable(string $field): void
+    {
+        $refusal = $this->keyRefusal();
+        if ($refusal === null) {
+            return;
+        }
+        $e = ProblemException::one($field, $refusal['code'], $refusal['message'], ['key_fingerprint' => $refusal['key_fingerprint']]);
+        $e->status = ProblemException::STATUS_CONFLICT;
+
+        throw $e;
+    }
+
     /** @return array<string, mixed> what a list of the store's backups shows of it */
     public function summary(): array
     {
@@ -81,6 +114,7 @@ final readonly class StoredBackup
             'contents' => $this->manifest->contents(),
             'size_bytes' => $this->sizeBytes(),
             'runtime' => $this->manifest->runtime(),
+            'encryption' => $this->manifest->encryption(),
         ];
     }
 
@@ -92,6 +126,7 @@ final readonly class StoredBackup
             'container_id' => $this->location->container->id,
             'size_bytes' => $this->sizeBytes(),
             'created_at' => $this->manifest->createdAt(),
+            'encryption' => $this->manifest->encryption(),
             'manifest' => $this->manifest->document(),
             'items_present' => $this->itemsPresent(),
             'missing' => $this->missing(),

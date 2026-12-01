@@ -2,6 +2,9 @@
 
 namespace App\System\Project\Backup\Manifest;
 
+use App\Lib\Backup\ManifestKey\ManifestEncryption;
+use App\Lib\Backup\ManifestKey\ManifestKeyring;
+use App\Lib\Backup\ManifestKey\ManifestKeysUnreadable;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupItem;
 use App\System\Project as UserProject;
@@ -9,7 +12,7 @@ use Throwable;
 
 /**
  * manifest.json: the project's settings and the backup's items with their checksums, uploaded last. It carries the
- * secrets the project holds, as the items carry its data.
+ * secrets the project holds, sealed with the engine's backup key when one is set and plain otherwise.
  */
 final class BackupManifest
 {
@@ -28,6 +31,7 @@ final class BackupManifest
         private BackupRecord $record,
         private array $sections,
         private ?array $items = null,
+        private ?ManifestKeyring $keys = null,
     ) {}
 
     /** @param  list<array<string, mixed>>|null  $items  null: the items recorded for $record */
@@ -52,11 +56,13 @@ final class BackupManifest
     /**
      * @param  array<string, mixed>|null  $document  the {@see document()} already read, so it is not read twice
      * @return array{path: string, file: string, type: string, name: string} the entry the transfer uploads
+     *
+     * @throws ManifestKeysUnreadable when a backup key is stored that this engine can no longer read
      */
     public function write(string $stagingDir, ?array $document = null): array
     {
         $path = $stagingDir.self::FILE;
-        $json = json_encode($document ?? $this->document(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $json = json_encode($this->sealed($document ?? $this->document()), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         if (file_put_contents($path, $json."\n") === false) {
             throw new \RuntimeException('Failed to write the backup manifest: '.$path);
         }
@@ -64,7 +70,7 @@ final class BackupManifest
         return ['path' => $path, 'file' => self::FILE, 'type' => self::TYPE, 'name' => self::TYPE];
     }
 
-    /** @return array<string, mixed> */
+    /** @return array<string, mixed> the manifest with its secret values in plain, as {@see write()} seals them */
     public function document(): array
     {
         $document = [
@@ -84,6 +90,17 @@ final class BackupManifest
         $document['incomplete'] = $incomplete;
 
         return $document;
+    }
+
+    /**
+     * @param  array<string, mixed>  $document
+     * @return array<string, mixed> $document with its secret values sealed with the current backup key; as it is without one
+     */
+    private function sealed(array $document): array
+    {
+        $key = ($this->keys ?? new ManifestKeyring)->current();
+
+        return $key === null ? $document : ManifestEncryption::seal($document, $key);
     }
 
     /** @return array<string, mixed> */

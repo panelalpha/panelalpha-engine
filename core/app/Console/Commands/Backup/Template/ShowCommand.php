@@ -42,6 +42,7 @@ class ShowCommand extends Command
         $this->line('WordPress:   '.($wordPress === [] ? 'no' : ($wordPress['version'] ?? 'yes')));
         $this->line('WooCommerce: '.($wordPress['woocommerce']['version'] ?? '-'));
         $this->line('Missing:     '.($template->missing() === [] ? 'none' : implode(', ', $template->missing())));
+        $this->line('Secrets:     '.self::secrets($manifest->encryption()));
         $this->line('');
         $this->table(['File', 'Type', 'Size'], array_map(
             static fn (array $item): array => [$item['file'], $item['type'], self::bytes($item['size_bytes'])],

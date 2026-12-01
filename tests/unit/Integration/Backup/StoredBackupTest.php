@@ -28,7 +28,7 @@ class StoredBackupTest extends TestCase
         $this->assertSame([], $stored->missing());
         $this->assertSame("Backup 12 of 'shop'", $stored->name());
         $this->assertSame(['project' => 'shop', 'backup' => 12, 'created_at' => '2026-11-30T12:00:00Z', 'kind' => 'manual',
-            'contents' => ['files' => true, 'databases' => true], 'size_bytes' => 185, 'runtime' => 'container'], $stored->summary());
+            'contents' => ['files' => true, 'databases' => true], 'size_bytes' => 185, 'runtime' => 'container', 'encryption' => null], $stored->summary());
     }
 
     public function test_an_item_missing_or_at_another_size_refuses_it(): void

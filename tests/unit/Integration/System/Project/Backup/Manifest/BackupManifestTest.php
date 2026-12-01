@@ -2,10 +2,15 @@
 
 namespace Tests\Integration\System\Project\Backup\Manifest;
 
+use App\Lib\Backup\ManifestKey\ManifestEncryption;
+use App\Lib\Backup\ManifestKey\ManifestKeyring;
+use App\Lib\Backup\ManifestKey\ManifestKeysUnreadable;
 use App\Models\BackupItem;
 use App\System\Project as UserProject;
 use App\System\Project\Backup\Manifest\BackupManifest;
 use App\System\Project\Backup\Manifest\ManifestSection;
+use Illuminate\Support\Facades\Crypt;
+use Tests\Support\FixedManifestKeys;
 use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
@@ -88,6 +93,65 @@ class BackupManifestTest extends TestCase
         $this->assertSame(['kept' => true], $document['last']);
         $this->assertArrayNotHasKey('broken', $document);
         $this->assertSame([['section' => 'broken', 'error' => 'sites-db is down']], $document['incomplete']);
+    }
+
+    public function test_with_a_backup_key_the_written_manifest_has_its_secret_values_sealed_and_the_rest_readable(): void
+    {
+        $user = $this->makeUser('alice', ['template' => 'dind']);
+        $key = FixedManifestKeys::key(1);
+        $manifest = new BackupManifest($this->project($user), $this->backupOf($user), [
+            $this->section('project', fn (): array => ['username' => 'alice']),
+            $this->section('environment', fn (): array => ['env_vars' => ['TOKEN' => 'env-secret'], 'app_credentials' => null, 'app_database_password' => 'db-secret']),
+            $this->section('mysql', fn (): array => ['prefix' => 'alice_', 'users' => [['name' => 'alice_app', 'sign_in' => ['plugin' => 'mysql_native_password', 'authentication_string' => '*HASH']]]]),
+        ], null, new FixedManifestKeys($key));
+
+        $json = (string) file_get_contents($manifest->write($this->stagingDir)['path']);
+        $written = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+
+        foreach (['env-secret', 'db-secret', '*HASH'] as $secret) {
+            $this->assertStringNotContainsString($secret, $json);
+        }
+        $this->assertSame(2, $written['schema_version']);
+        $this->assertSame($key->fingerprint(), $written['encryption']['key_fingerprint']);
+        $this->assertSame(['username' => 'alice'], $written['project']);
+        $this->assertSame(['TOKEN'], array_keys($written['environment']['env_vars']));
+        $this->assertSame('alice_app', $written['mysql']['users'][0]['name']);
+        $this->assertSame('db-secret', ManifestEncryption::open($written, $key)['environment']['app_database_password']);
+        $this->assertSame(1, $manifest->document()['schema_version']);
+    }
+
+    public function test_the_key_set_on_the_engine_is_the_one_a_manifest_is_sealed_with(): void
+    {
+        $user = $this->makeUser('alice', ['template' => 'dind']);
+        $manifest = new BackupManifest($this->project($user), $this->backupOf($user), [
+            $this->section('environment', fn (): array => ['app_database_password' => 'db-secret']),
+        ]);
+
+        $plain = json_decode((string) file_get_contents($manifest->write($this->stagingDir)['path']), true, flags: JSON_THROW_ON_ERROR);
+        (new ManifestKeyring)->set(FixedManifestKeys::key(1));
+        (new ManifestKeyring)->set(FixedManifestKeys::key(2));
+        $sealed = json_decode((string) file_get_contents($manifest->write($this->stagingDir)['path']), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame([1, 'db-secret'], [$plain['schema_version'], $plain['environment']['app_database_password']]);
+        $this->assertArrayNotHasKey('encryption', $plain);
+        $this->assertSame(FixedManifestKeys::key(2)->fingerprint(), $sealed['encryption']['key_fingerprint']);
+    }
+
+    public function test_a_manifest_is_not_written_plain_when_the_stored_key_cannot_be_read(): void
+    {
+        $user = $this->makeUser('alice', ['template' => 'dind']);
+        (new ManifestKeyring)->set(FixedManifestKeys::key(1));
+        config(['app.key' => 'base64:' . base64_encode(str_repeat('z', 32))]);
+        $this->app->forgetInstance('encrypter');
+        Crypt::clearResolvedInstance('encrypter');
+        $manifest = new BackupManifest($this->project($user), $this->backupOf($user), []);
+
+        try {
+            $manifest->write($this->stagingDir);
+            $this->fail('The manifest was written.');
+        } catch (ManifestKeysUnreadable) {
+            $this->assertFileDoesNotExist($this->stagingDir . 'manifest.json');
+        }
     }
 
     public function test_write_puts_the_json_in_the_staging_directory_and_returns_its_entry(): void

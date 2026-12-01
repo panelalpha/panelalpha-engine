@@ -20,6 +20,16 @@ trait TemplateStore
             ?? throw new NotFoundException('Name a backup container with --container: this host has no default one.', BackupContainer::class);
     }
 
+    /** @param  array{cipher: string, key_fingerprint: string, readable: bool}|null  $encryption */
+    private static function secrets(?array $encryption): string
+    {
+        if ($encryption === null) {
+            return 'plain';
+        }
+
+        return "sealed with backup key {$encryption['key_fingerprint']}, ".($encryption['readable'] ? 'which this engine holds' : 'which this engine does not hold');
+    }
+
     private static function bytes(int $bytes): string
     {
         if ($bytes < 1024) {

@@ -48,6 +48,7 @@ class FillCommand extends Command
         }
         try {
             $template = $library->find($this->storeOrFail(), (string) $this->argument('name'));
+            $template->assertReadable('name');
             $admin = $this->admin($template);
         } catch (ValidationException $e) {
             $this->error(self::reason($e));

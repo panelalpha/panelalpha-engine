@@ -108,7 +108,7 @@ A tool has to be in an enabled group (or named in `MCP_TOOLS`), allowed by the p
 
 ### How many tools the assistant loads
 
-The full list is 332 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
+The full list is 335 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
 
 - `search_tools` finds any other tool by what it does, for example `mysql user` or `cron`.
 - `execute_tools` runs the tool it found.
@@ -364,7 +364,7 @@ pae mcp:tool:list
 | [WordPress import](#wordpress-import) | `wordpressmigrations` | On | 6 |
 | [Deploy](#deploy) | `deploy` | On | 7 |
 | [Proxy rules](#proxy-rules) | `proxyrules` | On | 5 |
-| [System](#system) | `system` | On | 29 |
+| [System](#system) | `system` | On | 32 |
 | [Server metrics](#server-metrics) | `servermetrics` | On | 6 |
 | [Firewall](#firewall) | `firewall` | On | 12 |
 | [IP management](#ip-management) | `ipmanagement` | On | 6 |
@@ -699,6 +699,9 @@ Moves a WordPress site from another host onto this engine: [Move a WordPress sit
 | `system_api_access_deny` | Take that access away from a project |
 | `system_api_access_list` | List the projects allowed to call the engine's API |
 | `system_api_access_rotate` | Replace an allowed project's API token |
+| `system_backup_key_delete` | Remove a backup key from this engine |
+| `system_backup_key_get` | Show which backup key this engine seals manifests with |
+| `system_backup_key_set` | Set the backup key manifests are sealed with |
 | `system_build_cache_build` | Build a public repository's caches ahead of its deploys |
 | `system_build_cache_list` | List the build caches the image cache holds |
 | `system_build_cache_remove` | Remove a repository's build caches |

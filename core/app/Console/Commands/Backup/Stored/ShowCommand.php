@@ -44,6 +44,7 @@ class ShowCommand extends Command
         $this->line('Size:        '.self::bytes($stored->sizeBytes()));
         $this->line('WordPress:   '.($wordPress === [] ? 'no' : ($wordPress['version'] ?? 'yes')));
         $this->line('Missing:     '.($stored->missing() === [] ? 'none' : implode(', ', $stored->missing())));
+        $this->line('Secrets:     '.self::secrets($manifest->encryption()));
         $this->line('Restorable:  '.($stored->refusal() === null ? 'yes' : 'no: '.$stored->refusal()['message']));
         $this->line('');
         $this->table(['File', 'Type', 'Size'], array_map(

@@ -19,14 +19,20 @@ use OpenApi\Attributes as OA;
         ], type: 'object'),
         new OA\Property(property: 'size_bytes', type: 'integer', description: 'What the backup\'s folder holds, the manifest included.'),
         new OA\Property(property: 'runtime', type: 'string', enum: ['container', 'php_hosting']),
+        new OA\Property(property: 'encryption', nullable: true, properties: [
+            new OA\Property(property: 'cipher', type: 'string', example: 'xchacha20-poly1305-ietf'),
+            new OA\Property(property: 'key_fingerprint', type: 'string', example: '3f9a1c0b77d2e4a6', description: 'The backup key its secret values are sealed with.'),
+            new OA\Property(property: 'readable', type: 'boolean', description: 'Whether this engine holds that key (GET /system/backup-key), so can restore it.'),
+        ], type: 'object', description: 'How the manifest\'s secret values are sealed; null when they are plain.'),
         new OA\Property(property: 'manifest', type: 'object', description: 'manifest.json: `schema_version`, `backup`, `project`, '
             .'`limits`, `domains` (with kept certificates), `php`, `cron_jobs`, `environment`, `deploy`, `mysql`, `ftp_accounts`, '
-            .'`sftp_accounts`, `access`, `wordpress`, `items` with their sha256, and `incomplete`. It carries the project\'s secrets.'),
+            .'`sftp_accounts`, `access`, `wordpress`, `items` with their sha256, and `incomplete`. A plain manifest (schema_version 1) carries '
+            .'the project\'s secrets; one sealed with a backup key (schema_version 2, `encryption`) is shown with `{"encrypted": true}` in place of each.'),
         new OA\Property(property: 'items_present', type: 'array', items: new OA\Items(type: 'string'), description: 'The items in the folder at the size the manifest lists.'),
         new OA\Property(property: 'missing', type: 'array', items: new OA\Items(type: 'string'), description: 'The items the manifest lists that are not there, or not at that size.'),
         new OA\Property(property: 'restorable', type: 'boolean', description: 'Whether POST /projects or PUT /projects/{username}/source would take it as a `backup` source.'),
         new OA\Property(property: 'refusal', nullable: true, properties: [
-            new OA\Property(property: 'code', type: 'string', enum: ['backup_not_whole', 'manifest_incomplete', 'backup_items_missing']),
+            new OA\Property(property: 'code', type: 'string', enum: ['backup_key_mismatch', 'backup_not_whole', 'manifest_incomplete', 'backup_items_missing']),
             new OA\Property(property: 'message', type: 'string'),
         ], type: 'object', description: 'Why it is not restorable; null when it is.'),
     ],
