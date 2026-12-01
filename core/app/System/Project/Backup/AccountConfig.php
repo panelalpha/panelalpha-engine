@@ -52,9 +52,7 @@ class AccountConfig extends AccountHome
         $files->extract($archivePath, self::INCOMING);
         $live = $this->path(self::DIRECTORY);
         $this->discardAside();
-        if ($this->existsOnHost($live)) {
-            $this->project->system()->exec(Privileged::hostFiles()->move($live, $this->path(self::ASIDE)));
-        }
+        $this->project->system()->exec($this->setAside($live));
         $this->project->system()->exec(Privileged::hostFiles()->move($this->path(self::INCOMING), $live));
         $this->project->system()->exec(Privileged::hostFiles()->changeMode(self::MODE, $live));
         if (! $keepAside) {
@@ -62,18 +60,32 @@ class AccountConfig extends AccountHome
         }
     }
 
-    /** The directory {@see restore()} replaced, back in place; none when there was none. */
+    /** The directory {@see restore()} set aside, back in place; the account's own is left alone when no restore got that far. */
     public function rollBack(): void
     {
+        if (! $this->existsOnHost($this->path(self::ASIDE))) {
+            return;
+        }
         $system = $this->project->system();
         $system->exec(Privileged::hostFiles()->removeTree($this->path(self::DIRECTORY)), [], JobBudget::CLEANUP_SECONDS);
-        if ($this->existsOnHost($this->path(self::ASIDE))) {
-            $system->exec(Privileged::hostFiles()->move($this->path(self::ASIDE), $this->path(self::DIRECTORY)), [], JobBudget::CLEANUP_SECONDS);
-        }
+        $system->exec(Privileged::hostFiles()->move($this->path(self::ASIDE), $this->path(self::DIRECTORY)), [], JobBudget::CLEANUP_SECONDS);
     }
 
     public function discardAside(): void
     {
         $this->project->system()->exec(Privileged::hostFiles()->removeTree($this->path(self::ASIDE)), [], JobBudget::CLEANUP_SECONDS);
+    }
+
+    /**
+     * The live directory moved aside; an account without one gets an empty one there, so {@see rollBack()} can tell a
+     * restore that replaced nothing from one that never ran.
+     *
+     * @return list<string>
+     */
+    private function setAside(string $live): array
+    {
+        return $this->existsOnHost($live)
+            ? Privileged::hostFiles()->move($live, $this->path(self::ASIDE))
+            : Privileged::hostFiles()->makeDirectoryWithMode(self::MODE, $this->path(self::ASIDE));
     }
 }

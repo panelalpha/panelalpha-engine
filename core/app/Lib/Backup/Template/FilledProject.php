@@ -3,13 +3,14 @@
 namespace App\Lib\Backup\Template;
 
 use App\Lib\Project\ClassicAppType;
+use App\Models\ProxyRule;
 use App\Models\User;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Services\Mysql;
 
 /**
- * An empty project as it was before a fill from a template: the fields, document root, databases and users the fill
- * changes, so a failed fill can put them back and remove what it made.
+ * An empty project as it was before a fill from a template: the fields, document root, app port, routes, databases
+ * and users the fill changes, so a failed fill can put them back and remove what it made.
  */
 final readonly class FilledProject
 {
@@ -18,6 +19,7 @@ final readonly class FilledProject
      * @param  array<string, mixed>  $details  the env, app login and database password fields
      * @param  list<string>  $databases
      * @param  list<string>  $users
+     * @param  list<int>  $routes  the ids of its proxy rules
      */
     private function __construct(
         private User $project,
@@ -26,6 +28,8 @@ final readonly class FilledProject
         private ?string $documentRoot,
         private array $databases,
         private array $users,
+        private ?int $appPort,
+        private array $routes,
     ) {}
 
     public static function before(User $project): self
@@ -43,6 +47,8 @@ final readonly class FilledProject
             $project->getMainDomain()?->getDocumentRoot(),
             self::databasesOf($project),
             self::usersOf($project),
+            $project->getAppPort(),
+            self::routesOf($project),
         );
     }
 
@@ -68,11 +74,18 @@ final readonly class FilledProject
         return $failures;
     }
 
-    /** The fields the fill changed, its main domain's document root and its recorded WordPress, as they were. */
+    /** The routes made to the application the fill started: a project that had none answers with its own page again. */
+    public function dropCreatedRoutes(): void
+    {
+        ProxyRule::forUser($this->project->username)->whereNotIn('id', $this->routes)->delete();
+    }
+
+    /** The fields the fill changed, its app port, its main domain's document root and its recorded WordPress, as they were. */
     public function restoreFields(ClassicAppType $appType): void
     {
         $project = $this->project;
         $project->restoreDeploySnapshot($this->deploySnapshot);
+        $project->setAppPort($this->appPort);
         $project->setDetails([...$this->details, 'source' => null]);
         $project->save();
         $domain = $project->getMainDomain();
@@ -108,5 +121,11 @@ final readonly class FilledProject
     private static function usersOf(User $project): array
     {
         return $project->mysqlUsers()->pluck('user')->map(strval(...))->all();
+    }
+
+    /** @return list<int> */
+    private static function routesOf(User $project): array
+    {
+        return ProxyRule::forUser($project->username)->pluck('id')->map(intval(...))->all();
     }
 }

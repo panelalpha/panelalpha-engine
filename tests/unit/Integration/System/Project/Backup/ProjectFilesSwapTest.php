@@ -7,6 +7,7 @@ use App\Support\JobBudget;
 use App\Support\JobDeadline;
 use App\System;
 use App\System\Project as ProjectAggregate;
+use App\System\Project\Backup\AccountConfig;
 use App\System\Project\Backup\HomeFiles;
 use App\System\Project\Backup\ProjectFiles;
 use Illuminate\Support\Facades\Log;
@@ -18,7 +19,8 @@ use Tests\TestCase;
 
 /**
  * Root swaps a restored ~/project in beside the live one and puts the live one back on a rollback; a home is archived
- * whole, and an aside left from an earlier restore is only removed when it is empty.
+ * whole, and an aside left from an earlier restore is only removed when it is empty. A restored ~/.panelalpha sets the
+ * account's own aside, and only a restore that got that far is rolled back.
  */
 class ProjectFilesSwapTest extends TestCase
 {
@@ -136,6 +138,67 @@ class ProjectFilesSwapTest extends TestCase
         $this->homeFiles()->removeEmptyAside('.pre-restore');
 
         $this->assertSame([], $this->ran);
+    }
+
+    public function test_a_restored_account_config_sets_the_live_one_aside(): void
+    {
+        $this->existing = ['/home/alice/.panelalpha'];
+
+        $this->accountConfig()->restore('/tmp/panelalpha.tar.gz', $this->projectFiles(), keepAside: true);
+
+        $this->assertSame([
+            ['mv', '--', '/home/alice/.panelalpha', '/home/alice/.panelalpha.pre-restore'],
+            ['mv', '--', '/home/alice/.panelalpha.incoming', '/home/alice/.panelalpha'],
+        ], $this->moves());
+        $this->assertNotContains('mkdir /home/alice/.panelalpha.pre-restore', $this->made());
+    }
+
+    public function test_a_config_restored_where_the_account_had_none_leaves_an_empty_one_aside(): void
+    {
+        $this->accountConfig()->restore('/tmp/panelalpha.tar.gz', $this->projectFiles(), keepAside: true);
+
+        $this->assertSame([['mv', '--', '/home/alice/.panelalpha.incoming', '/home/alice/.panelalpha']], $this->moves());
+        $this->assertContains('mkdir /home/alice/.panelalpha.pre-restore', $this->made());
+    }
+
+    public function test_a_config_rollback_puts_the_aside_back_in_place_of_the_restored_one(): void
+    {
+        $this->existing = ['/home/alice/.panelalpha', '/home/alice/.panelalpha.pre-restore'];
+
+        $this->accountConfig()->rollBack();
+
+        $this->assertSame([
+            ['rm', '-rf', '--', '/home/alice/.panelalpha'],
+            ['mv', '--', '/home/alice/.panelalpha.pre-restore', '/home/alice/.panelalpha'],
+        ], $this->ran);
+    }
+
+    public function test_a_config_rollback_leaves_the_account_its_own_when_no_restore_set_one_aside(): void
+    {
+        $this->existing = ['/home/alice/.panelalpha'];
+
+        $this->accountConfig()->rollBack();
+
+        $this->assertSame([], $this->ran);
+    }
+
+    /** @return list<list<string>> */
+    private function moves(): array
+    {
+        return array_values(array_filter($this->ran, static fn (array $argv): bool => $argv[0] === 'mv' && ! str_contains(implode(' ', $argv), 'restore-stage')));
+    }
+
+    /** @return list<string> each directory made, as `mkdir <path>` */
+    private function made(): array
+    {
+        $made = array_filter($this->ran, static fn (array $argv): bool => $argv[0] === 'mkdir');
+
+        return array_values(array_map(static fn (array $argv): string => 'mkdir '.end($argv), $made));
+    }
+
+    private function accountConfig(): AccountConfig
+    {
+        return new AccountConfig(new ProjectAggregate($this->system(), $this->user()), JobDeadline::startingNow());
     }
 
     private function projectFiles(): ProjectFiles
