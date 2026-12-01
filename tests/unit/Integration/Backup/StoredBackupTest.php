@@ -65,6 +65,29 @@ class StoredBackupTest extends TestCase
         $this->assertNull($spare->refusal());
     }
 
+    /** A store lists it and reads it; only the project it was taken of takes its PostgreSQL databases back. */
+    public function test_a_backup_holding_a_postgresql_database_is_read_but_makes_no_project(): void
+    {
+        $items = StoredManifestFixture::backup()['items'];
+        array_splice($items, 5, 0, [StoredManifestFixture::item('pgsql-database-shop_pg.sql.gz', 'pgsql_database', 'shop_pg', 7)]);
+        $stored = self::stored(StoredManifestFixture::backup(['items' => $items]));
+
+        $this->assertContains('pgsql-database-shop_pg.sql.gz', $stored->itemsPresent());
+        $this->assertSame('restore_into_pgsql_unsupported', $stored->refusal()['code'] ?? null);
+        $this->assertStringContainsString("Backup 12 of 'shop' holds PostgreSQL databases (shop_pg)", $stored->refusal()['message'] ?? '');
+    }
+
+    public function test_a_postgresql_item_named_for_another_file_is_not_taken(): void
+    {
+        $items = StoredManifestFixture::backup()['items'];
+        $items[] = StoredManifestFixture::item('database-shop_pg.sql.gz', 'pgsql_database', 'shop_pg', 7);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage("'database-shop_pg.sql.gz' is not one a backup of its runtime holds");
+
+        StoredManifest::parse(StoredManifestFixture::json(StoredManifestFixture::backup(['items' => $items])));
+    }
+
     public function test_it_is_restored_through_a_record_that_is_never_saved(): void
     {
         $record = StoredRecord::record(self::stored(StoredManifestFixture::backup(['backup' => ['kind' => 'scheduled']])));

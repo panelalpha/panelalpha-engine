@@ -18,7 +18,7 @@ Throughout this page, `{project}` means the project's name, the value shown as `
 
 | Command | What it does |
 |---|---|
-| `pae configure` | Opens the menu: address and certificate, assistant tokens, API tokens, the queue, backup priority, the Docker Hub login, prewarmed images, the site database caches, telemetry, and the projects allowed to call the engine's API. Pick one, do it, come back for the next. |
+| `pae configure` | Opens the menu: address and certificate, assistant tokens, API tokens, the queue, backup priority, the Docker Hub login, prewarmed images, the site database caches, PostgreSQL, telemetry, and the projects allowed to call the engine's API. Pick one, do it, come back for the next. |
 | `pae configure address` | The address clients connect to, the certificate on that name, and whether a new project without a tunnel is published under a free PanelAlpha name or under the engine's own name. |
 | `pae configure api-access` | Let a project call the engine's API, rotate its token, or take that access away. Same as [Engine API for projects](#engine-api-for-projects). |
 | `pae configure mcp-tokens` | Connect an assistant, or change what assistants may use. |
@@ -28,6 +28,7 @@ Throughout this page, `{project}` means the project's name, the value shown as `
 | `pae configure docker-hub` | The Docker Hub account image downloads go out under. |
 | `pae configure prewarm` | Which base images are kept ready before a deploy asks, and the disk budget and reserve for them. None by default. |
 | `pae configure sites-db` | How much memory the database for hosted PHP sites keeps for its caches. Defaults are 32M, 8M and 8M. Changing one restarts that database for a few seconds. |
+| `pae configure pgsql` | Whether projects can have PostgreSQL databases. Off by default; while off, every PostgreSQL API call is refused. |
 | `pae configure telemetry` | Whether reports are sent, and how much they carry. |
 | `pae configure --dry-run` | Any of the above. Shows what it would write, and writes nothing. |
 
@@ -449,6 +450,13 @@ Images you keep in the server's image cache for every project's Dockerfile to st
 | `pae system:image:update {name:tag} --build < Dockerfile` | Replaces the Dockerfile and rebuilds. `--build-arg`, `--no-build-args` and `--why` change the rest. |
 | `pae system:image:refresh {name:tag}` | Builds again from scratch, downloads again, or publishes your copy again, as the weekly refresh does. |
 | `pae system:image:remove {name:tag}` | Takes the image out of the image cache and forgets it. A new build `FROM` it then fails. |
+
+## PostgreSQL
+
+| Command | What it does |
+|---|---|
+| `pae pgsql:enable` | Starts the shared PostgreSQL server and opens the PostgreSQL API. |
+| `pae pgsql:disable` | Stops it and refuses the PostgreSQL API again. Its data is kept. Refused while a project still has a PostgreSQL database or user. |
 
 ## Build caches for public repositories
 

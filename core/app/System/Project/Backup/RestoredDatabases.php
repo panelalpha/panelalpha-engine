@@ -28,10 +28,11 @@ final class RestoredDatabases
     public function __construct(private readonly Mysql $mysql) {}
 
     /**
-     * @throws ProblemException 422 for a database whose login cannot be carried, 409 for a name already taken
+     * @throws ProblemException 422 for a PostgreSQL database or a database whose login cannot be carried, 409 for a name already taken
      */
     public function assertCanCarry(RestoreSource $source, BackupRecord $record, string $targetPrefix): void
     {
+        PgsqlNotCarried::assertNone($record);
         $uncarried = $this->uncarriedLogins($source, $record);
         if ($uncarried !== []) {
             throw ProblemException::one('backup', 'restore_into_database_unsupported', $uncarried[0]);

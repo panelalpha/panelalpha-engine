@@ -113,7 +113,7 @@ You can push in either direction between the pair: staging to live to release ch
 
 A project can have **one** staging copy, and a staging copy cannot itself have one. A staging copy is refused while the live project is busy, for example during a deploy.
 
-**On a traditional PHP project, the copy gets its own databases.** Every MySQL database the project owns is copied into the staging copy, with new database users, new passwords and the same permissions. The staging copy then serves the copied site, not a placeholder page. A database the project does not own is not copied, and the assistant says so. To leave the databases out:
+**On a traditional PHP project, the copy gets its own databases.** Every MySQL database the project owns is copied into the staging copy, with new database users, new passwords and the same permissions. The staging copy then serves the copied site, not a placeholder page. A database the project does not own is not copied, and the assistant says so. PostgreSQL databases are copied on every kind of project, under the copy's prefix, with the same users, passwords and permissions; point the copy's environment variables at the copied names, or it keeps using the live ones ([Databases](databases.md#postgresql)). To leave the databases out:
 
 ```text
 Make a staging copy of this project without its databases.
@@ -155,7 +155,7 @@ Clone this project.
 
 It copies the files, the stored data, the environment variables and the plan limits. On a traditional PHP project it also copies the MySQL databases, with new users, new passwords and the same permissions, and the clone serves the copied site. To leave the databases out, say so: "Clone this project without its databases." A WordPress site on a traditional PHP project cannot be cloned without them, as for [staging](#staging).
 
-**It does not copy** subdomains, or FTP or SFTP accounts. On a container project it does not copy MySQL databases either: the application's own stored data is copied (unless you ask to leave the databases out, which leaves that data out too), but a database you created for it is not, so create one on the clone. Use clone as a starting template, not as a backup.
+**It does not copy** subdomains, or FTP or SFTP accounts. On a container project it does not copy MySQL databases either: the application's own stored data is copied (unless you ask to leave the databases out, which leaves that data out too), but a MySQL database you created for it is not, so create one on the clone. PostgreSQL databases are copied on both kinds of project. Use clone as a starting template, not as a backup.
 
 ## Suspending
 

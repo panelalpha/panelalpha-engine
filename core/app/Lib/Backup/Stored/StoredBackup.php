@@ -4,6 +4,7 @@ namespace App\Lib\Backup\Stored;
 
 use App\Exceptions\ProblemException;
 use App\Lib\Task\CodedFailure;
+use App\System\Project\Backup\PgsqlNotCarried;
 
 /** A backup found in its store, a template or a project's: its manifest, checked, and what the folder holds beside it. */
 final readonly class StoredBackup
@@ -53,7 +54,7 @@ final readonly class StoredBackup
 
     /**
      * Why no project can be made from it; null when one can. A project needs its files and its databases together, every
-     * item the manifest lists, and every section a restore reads.
+     * item the manifest lists, every section a restore reads, and no PostgreSQL database.
      *
      * @return array{code: string, message: string}|null
      */
@@ -71,6 +72,10 @@ final readonly class StoredBackup
         if ($unread !== []) {
             return ['code' => 'manifest_incomplete', 'message' => $this->name().' was written without the '.implode(', ', $unread)
                 .' of its project, which a restore needs.'];
+        }
+        $pgsql = PgsqlNotCarried::named($this->manifest->items());
+        if ($pgsql !== []) {
+            return ['code' => PgsqlNotCarried::CODE, 'message' => PgsqlNotCarried::message($this->name(), $pgsql)];
         }
         if (! $this->isComplete()) {
             return ['code' => 'backup_items_missing', 'message' => $this->name().' lacks items its manifest lists, or holds them at another size: '

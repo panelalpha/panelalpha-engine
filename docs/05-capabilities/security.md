@@ -47,7 +47,7 @@ Revoking stops it working immediately while keeping it in the list, so you keep 
 
 ## Projects kept apart
 
-Projects can reach the internet, within the [limits on outbound connections](#limits-on-outbound-connections), the server's MySQL databases and image caches, and the server's mail and web services. They cannot connect directly to another project, the engine's API, FTP, SFTP or phpMyAdmin, or private addresses on your network. Visitors still reach the sites through the engine's webserver.
+Projects can reach the internet, within the [limits on outbound connections](#limits-on-outbound-connections), the server's MySQL and PostgreSQL databases and image caches, and the server's mail and web services. They cannot connect directly to another project, the engine's API, FTP, SFTP or phpMyAdmin, or private addresses on your network. Visitors still reach the sites through the engine's webserver.
 
 One exception is on purpose. A project that runs in its own container can be allowed to call the engine's API, for an app that manages the engine, such as a deploy dashboard. The engine gives that project its own token, limited to that project or to chosen projects, or with scope `all` an unscoped token with full privileges over every project and the server itself, and replacing that token, denying the access or deleting the project removes the old one. Allowing and denying is a server command: [CLI commands](../06-commands/pae-cli.md#engine-api-for-projects) (`pae system:api-access:allow`). Allow it only for an app you trust with that reach.
 

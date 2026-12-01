@@ -11,6 +11,7 @@ use App\Lib\Findings\Hints\Actions\CheckCertificate;
 use App\Lib\Findings\Hints\Actions\ConnectRepository;
 use App\Lib\Findings\Hints\Actions\CreateDeployKey;
 use App\Lib\Findings\Hints\Actions\CreateVaultDeployKey;
+use App\Lib\Findings\Hints\Actions\EnablePgsql;
 use App\Lib\Findings\Hints\Actions\FollowTask;
 use App\Lib\Findings\Hints\Actions\InspectWithRecipe;
 use App\Lib\Findings\Hints\Actions\ListEnvVars;
@@ -74,6 +75,7 @@ final class Hints
         SetRegistryAuth::class,
         LogInToDockerHub::class,
         PrewarmImages::class,
+        EnablePgsql::class,
         UpdateGitCredentials::class,
         ListEnvVars::class,
         SetEnvVars::class,

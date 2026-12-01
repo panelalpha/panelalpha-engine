@@ -31,6 +31,9 @@ final class TenantNetwork
     /** sites-db's host number in the subnet; docker-compose.yml pins `<prefix>.0.2`. */
     private const SITES_DB_HOST = 2;
 
+    /** sites-pgsql's host number in the subnet; docker-compose.yml pins `<prefix>.0.8`. */
+    private const SITES_PGSQL_HOST = 8;
+
     /**
      * Creates the network when it is missing and applies its firewall, from the host namespace. Idempotent; run before
      * every account start, because a reboot drops the rules.
@@ -76,6 +79,17 @@ final class TenantNetwork
      */
     public static function sitesDbAddressFor(string $networksJson): ?string
     {
+        return self::pinnedAddressFor($networksJson, self::SITES_DB_HOST);
+    }
+
+    /** {@see sitesDbAddressFor()}, for sites-pgsql. */
+    public static function sitesPgsqlAddressFor(string $networksJson): ?string
+    {
+        return self::pinnedAddressFor($networksJson, self::SITES_PGSQL_HOST);
+    }
+
+    private static function pinnedAddressFor(string $networksJson, int $hostNumber): ?string
+    {
         $networks = json_decode(trim($networksJson), true);
         $endpoint = is_array($networks) ? ($networks[self::NAME] ?? null) : null;
         if (! is_array($endpoint)) {
@@ -91,6 +105,6 @@ final class TenantNetwork
 
         $mask = (0xFFFFFFFF << (32 - $bits)) & 0xFFFFFFFF;
 
-        return long2ip((ip2long($ip) & $mask) + self::SITES_DB_HOST);
+        return long2ip((ip2long($ip) & $mask) + $hostNumber);
     }
 }

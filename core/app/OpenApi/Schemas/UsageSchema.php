@@ -40,6 +40,7 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'ftp_accounts', ref: '#/components/schemas/UsageQuota'),
         new OA\Property(property: 'sftp_accounts', ref: '#/components/schemas/UsageQuota'),
         new OA\Property(property: 'mysql_databases', ref: '#/components/schemas/UsageQuota'),
+        new OA\Property(property: 'pgsql_databases', ref: '#/components/schemas/UsageQuota'),
     ],
     type: 'object',
 )]

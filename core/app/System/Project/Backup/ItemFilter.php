@@ -5,7 +5,7 @@ namespace App\System\Project\Backup;
 use App\Models\BackupItem;
 use Illuminate\Support\Collection;
 
-/** A restore's only/exclude filter: {files?: bool, volumes?: list<string>, databases?: list<string>}. */
+/** A restore's only/exclude filter: {files?: bool, volumes?: list<string>, databases?: list<string>, pgsql_databases?: list<string>}. */
 final class ItemFilter
 {
     public static function isNonEmpty(array $filter): bool
@@ -18,7 +18,7 @@ final class ItemFilter
             return true;
         }
 
-        if (($filter['databases'] ?? []) !== []) {
+        if (($filter['databases'] ?? []) !== [] || ($filter['pgsql_databases'] ?? []) !== []) {
             return true;
         }
 
@@ -55,6 +55,7 @@ final class ItemFilter
             'files' => ($filter['files'] ?? false) === true,
             'volume' => is_string($name) && in_array($name, $filter['volumes'] ?? [], true),
             'database' => is_string($name) && in_array($name, $filter['databases'] ?? [], true),
+            'pgsql_database' => is_string($name) && in_array($name, $filter['pgsql_databases'] ?? [], true),
             default => false,
         };
     }

@@ -18,6 +18,7 @@ use App\System\Projects;
 use App\System\Services\Exim;
 use App\System\Services\Modsec;
 use App\System\Services\Mysql;
+use App\System\Services\Pgsql;
 use App\System\Services\Php;
 use App\System\Services\PureFtpd;
 use App\System\Services\Sftp;
@@ -163,6 +164,11 @@ class System implements ProcessRunner
     public function mysql(): Mysql
     {
         return new Mysql($this);
+    }
+
+    public function pgsql(): Pgsql
+    {
+        return new Pgsql($this);
     }
 
     public function ftp(): PureFtpd

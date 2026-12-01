@@ -17,7 +17,7 @@ final class BackupCapture
     ) {}
 
     /**
-     * @return list<array{path: string, file: string, type: 'files'|'config'|'volume'|'database', name: string, scope?: string, docker_name?: string}>
+     * @return list<array{path: string, file: string, type: 'files'|'config'|'volume'|'database'|'pgsql_database', name: string, scope?: string, docker_name?: string}>
      */
     public function manifest(string $stagingDir): array
     {
@@ -47,6 +47,15 @@ final class BackupCapture
             ];
         }
 
+        foreach ($this->content->pgsqlDatabases->names() as $database) {
+            $files[] = [
+                'path' => $stagingDir.'pgsql-database-'.$database.'.sql.gz',
+                'file' => 'pgsql-database-'.$database.'.sql.gz',
+                'type' => 'pgsql_database',
+                'name' => $database,
+            ];
+        }
+
         return $files;
     }
 
@@ -61,6 +70,7 @@ final class BackupCapture
                 'config' => $this->content->config->archive($file['path']),
                 'volume' => $this->content->volumes->archive($file['docker_name'], $file['path']),
                 'database' => $this->content->databases->dump($file['name'], $file['path']),
+                'pgsql_database' => $this->content->pgsqlDatabases->dump($file['name'], $file['path']),
             };
         }
     }
@@ -74,7 +84,9 @@ final class BackupCapture
 
         $volumes = $this->project->runsInDind() ? count($this->content->volumes->names()) : 0;
 
-        return $estimate + ($volumes + count($this->content->databases->names())) * (100 * 1024 * 1024);
+        $databases = count($this->content->databases->names()) + count($this->content->pgsqlDatabases->names());
+
+        return $estimate + ($volumes + $databases) * (100 * 1024 * 1024);
     }
 
     /**

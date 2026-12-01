@@ -124,11 +124,12 @@ class ToolNamesTest extends TestCase
     public function test_no_name_still_calls_a_project_a_user(): void
     {
         foreach ($this->map() as $operation => $name) {
-            // mysql_user_*, app_user_* and wp_user_* are genuinely other things:
-            // MySQL accounts, and accounts inside the deployed application or
-            // its WordPress install.
+            // mysql_user_*, pgsql_user_*, app_user_* and wp_user_* are genuinely
+            // other things: MySQL and PostgreSQL accounts, and accounts inside
+            // the deployed application or its WordPress install.
             if (
                 str_starts_with($name, 'mysql_user')
+                || str_starts_with($name, 'pgsql_user')
                 || str_starts_with($name, 'app_user')
                 || str_starts_with($name, 'wp_user')
             ) {

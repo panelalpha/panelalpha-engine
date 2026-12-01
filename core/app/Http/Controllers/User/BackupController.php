@@ -237,7 +237,9 @@ class BackupController extends Controller
             .'the new project\'s login and domain, and a database beside the application\'s keeps the password of each '
             .'login that uses it, under the new prefix, with its names changed in the restored files and env vars; '
             .'one whose login does not sign in with mysql_native_password is refused with 422 '
-            .'`restore_into_database_unsupported`, naming it. The account\'s ~/.panelalpha, where an application '
+            .'`restore_into_database_unsupported`, naming it. A backup holding PostgreSQL databases is restored only into '
+            .'the project it was taken of, and refused with 422 `restore_into_pgsql_unsupported`. The account\'s '
+            .'~/.panelalpha, where an application '
             .'keeps the settings it starts with, comes from the backup, or from the source\'s account as it is now '
             .'for a backup taken before backups held it, and a WordPress in the project\'s containers gets its '
             .'addresses on the new domain. What the restored files and dumps name of the source, its databases and '
@@ -287,7 +289,7 @@ class BackupController extends Controller
             new OA\Response(response: 202, description: 'Restore accepted; the new project is in the body', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: 'Backup is not completed, its manifest is sealed with a backup key this engine does not hold (`backup_key_mismatch`), or a database or database user the new project would get already exists', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'Validation error, `backup_exceeds_disk_limit` or `restore_into_database_unsupported`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, `backup_exceeds_disk_limit`, `restore_into_database_unsupported` or `restore_into_pgsql_unsupported`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function restoreInto(string $username, string $id, BackupRestoreIntoRequest $request, ProjectRestore $restore): JsonResponse

@@ -61,6 +61,9 @@ services:
       - "USERS_DB_HOST=database-users.shared-hosting.palocal"
       - "USERS_DB_USERNAME=root"
       - "USERS_DB_PASSWORD=${USERS_MYSQL_ROOT_PASSWORD}"
+      - "USERS_PGSQL_HOST=database-pgsql.shared-hosting.palocal"
+      - "USERS_PGSQL_USERNAME=postgres"
+      - "USERS_PGSQL_PASSWORD=${USERS_PGSQL_ROOT_PASSWORD:-}"
       - "METRICS_LIMIT_DAYS=${METRICS_LIMIT_DAYS:-90}"
       - "METRICS_LIMIT_ENTRIES=${METRICS_LIMIT_ENTRIES:-1000000}"
       - "QUEUE_CONNECTION=database"
@@ -284,6 +287,40 @@ services:
         gw_priority: 1
       tenants:
         ipv4_address: ${TENANT_NETWORK_PREFIX:-10.200}.0.2
+  # Every project's PostgreSQL databases, as sites-db holds their MySQL ones.
+  # Off unless the operator turns it on (`pae configure pgsql`), which puts
+  # `pgsql` in COMPOSE_PROFILES; `full` does not include it.
+  # A major version is a new data format: moving off 18 needs pg_upgrade, so
+  # the tag names the major and the minor, never `latest`.
+  sites-pgsql:
+    profiles: ["pgsql"]
+    image: postgres:18.6-trixie
+    pull_policy: missing
+    restart: always
+    hostname: database-pgsql.shared-hosting.palocal
+    volumes:
+      - database-pgsql-data:/var/lib/postgresql
+      - ./config/sites-pgsql/initdb:/docker-entrypoint-initdb.d:ro
+    environment:
+      - "POSTGRES_PASSWORD=${USERS_PGSQL_ROOT_PASSWORD:-}"
+      - "POSTGRES_INITDB_ARGS=--encoding=UTF8 --locale=C.UTF-8"
+    # PostgreSQL's stock shared_buffers is 128 MB, held even when no project has
+    # a database; raise it for large databases.
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=${SITES_PGSQL_SHARED_BUFFERS:-16MB}"
+      - "-c"
+      - "max_connections=${SITES_PGSQL_MAX_CONNECTIONS:-200}"
+    mem_limit: ${MEM_LIMIT_SITES_PGSQL:-3G}
+    memswap_limit: ${MEMSWAP_LIMIT_SITES_PGSQL:-0}
+    # Accounts reach it on pash-tenants at this address only, through the
+    # host's allow rule. tenant-network-firewall.sh and TenantNetwork assume .0.8.
+    networks:
+      default:
+        gw_priority: 1
+      tenants:
+        ipv4_address: ${TENANT_NETWORK_PREFIX:-10.200}.0.8
   sites-phpmyadmin:
     profiles: ["phpmyadmin", "full"]
     build:
@@ -478,6 +515,7 @@ volumes:
   root-broker-socket: {}
   database-core-data: {}
   database-users-data: {}
+  database-pgsql-data: {}
   registry-proxy-data: {}
   ghcr-proxy-data: {}
 networks:

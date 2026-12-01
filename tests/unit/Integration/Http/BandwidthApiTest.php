@@ -78,6 +78,13 @@ class BandwidthApiTest extends TestCase
             $table->json('details')->nullable();
             $table->timestamps();
         });
+        Schema::create('pgsql_databases', function (Blueprint $table) {
+            $table->id();
+            $table->bigInteger('user_id')->index();
+            $table->string('database');
+            $table->json('details')->nullable();
+            $table->timestamps();
+        });
 
         (require database_path('migrations/2026_11_30_000000_create_project_usage_table.php'))->up();
 
@@ -184,6 +191,7 @@ class BandwidthApiTest extends TestCase
             'disk_space_limit' => -1,
             'bandwidth_limit' => -1,
             'mysql_databases_limit' => -1,
+            'pgsql_databases_limit' => -1,
             'ftp_accounts_limit' => -1,
             'sftp_accounts_limit' => -1,
             'addon_domains_limit' => -1,
@@ -193,7 +201,7 @@ class BandwidthApiTest extends TestCase
         $response = $this->getJson("/api/projects/{$user->username}/usage");
 
         $response->assertOk();
-        foreach (['storage', 'bandwidth', 'addon_domains', 'subdomains', 'ftp_accounts', 'sftp_accounts', 'mysql_databases'] as $key) {
+        foreach (['storage', 'bandwidth', 'addon_domains', 'subdomains', 'ftp_accounts', 'sftp_accounts', 'mysql_databases', 'pgsql_databases'] as $key) {
             $response->assertJsonPath("{$key}.maximum", -1);
         }
     }

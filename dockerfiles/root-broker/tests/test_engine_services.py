@@ -24,6 +24,7 @@ MODSECURITY = 'config/modsecurity/.custom-rules-test-0a1b2c3d4e5f'
 CONTAINERS = {
     'sites-http': 'c' * 64,
     'sites-db': 'd' * 64,
+    'sites-pgsql': '7' * 64,
     'mail': 'a' * 64,
     'sftp': 'b' * 64,
     'ftp': 'f' * 64,
@@ -110,6 +111,13 @@ SITES_DB_COPY = ['bash', '-c', engineservices.import_as(
     '\'alice_wp\' | ' + SITES_DB_REWRITE,
 )]
 SITES_DB_RESTORE_COPY = ['bash', '-c', engineservices.import_as('bob_app', 'bob_wp', SITES_DB_REWRITE)]
+SITES_PGSQL_DUMP = ['bash', '-c', 'set -o pipefail; pg_dump -U postgres --no-owner --no-privileges '
+                                 "--dbname='alice_app'"]
+SITES_PGSQL_RESTORE = ['bash', '-c', "set -o pipefail; psql -U postgres -q -v ON_ERROR_STOP=1 --dbname='bob_app' "
+                                    "-c 'SET ROLE \"bob_app:owner\"' -f -"]
+SITES_PGSQL_COPY = ['bash', '-c', "set -o pipefail; pg_dump -U postgres --no-owner --no-privileges --dbname='alice_app' "
+                                 "| psql -U postgres -q -v ON_ERROR_STOP=1 --dbname='bob_app' "
+                                 "-c 'SET ROLE \"bob_app:owner\"' -f -"]
 # (action, 'file' or 'dir' first value, the rest of the values, on the host, service, Cmd, Env, passing)
 EXECS = [
     ('nginxConfigTest', 'file', [], True, 'sites-http', ['nginx', '-t'], [], ()),
@@ -164,6 +172,11 @@ EXECS = [
     ('sitesDbDropTable', 'dir', ['bob_wp', 'wp_posts'], False, 'sites-db',
      ['bash', '-c', 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mariadb -uroot -e '
                     '\'DROP TABLE IF EXISTS `wp_posts`\' -- \'bob_wp\''], [], ()),
+    ('sitesPgsqlReady', 'dir', [], False, 'sites-pgsql',
+     ['pg_isready', '-q', '-h', '127.0.0.1', '-U', 'postgres'], [], ()),
+    ('sitesPgsqlDump', 'dir', ['alice_app'], False, 'sites-pgsql', SITES_PGSQL_DUMP, [], ()),
+    ('sitesPgsqlRestore', 'dir', ['bob_app'], False, 'sites-pgsql', SITES_PGSQL_RESTORE, [], ()),
+    ('sitesPgsqlCopy', 'dir', ['alice_app', 'bob_app'], False, 'sites-pgsql', SITES_PGSQL_COPY, [], ()),
 ]
 
 
@@ -264,7 +277,7 @@ class ExecTest(EngineTest):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, b'')
                 self.assertEqual(self.bodies(f'/containers/{container}/exec')[-1], {
-                    'AttachStdout': True, 'AttachStderr': True, 'AttachStdin': name in ('sitesDbRestore', 'sitesDbRestoreCopy'),
+                    'AttachStdout': True, 'AttachStderr': True, 'AttachStdin': name in ('sitesDbRestore', 'sitesDbRestoreCopy', 'sitesPgsqlRestore'),
                     'Tty': False, 'Cmd': expected, 'Env': environment,
                 })
 
@@ -489,7 +502,7 @@ class NativeActionsTest(unittest.TestCase):
 
     def test_up_down_and_build_stay_compose(self):
         for name in ('compose.up', 'compose.down', 'compose.downWithVolumes', 'compose.build', 'compose.attach',
-                     'compose.engineUpWithoutDependencies'):
+                     'compose.engineUpWithoutDependencies', 'compose.sitesPgsqlRemove'):
             with self.subTest(action=name):
                 self.assertFalse(registry()[name].native)
 

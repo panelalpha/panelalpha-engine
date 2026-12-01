@@ -9,7 +9,7 @@ import functools
 from .. import cli, composefiles, dockerapi, paths, values
 from ..refused import Refused
 from . import enginesettings, engineservices, hostapi
-from .engineservices import SITES_HTTP, Service, engine_file
+from .engineservices import SITES_HTTP, SITES_PGSQL, Service, engine_file
 from .sequence import Command, flag, group, reads
 
 ACCOUNT_SERVICES = ('php', 'dind')
@@ -148,6 +148,10 @@ ACTIONS = {
     'engineUpWithoutDependencies': Command(
         reads(values.path, values.name),
         lambda context, directory, service: engine_compose(context, directory, 'up', '-d', '--no-deps', '--', service),
+    ),
+    'sitesPgsqlRemove': Command(
+        reads(values.path),
+        lambda context, directory: engine_compose(context, directory, 'rm', '-s', '-f', '--', SITES_PGSQL),
     ),
     'runningServices': hostapi.asking(reads(values.path), running_services, account_running_services),
     'engineRunningServices': hostapi.asking(reads(values.path), running_services, engine_running_services),

@@ -195,6 +195,30 @@ class BackupCreateTest extends TestCase
         $this->assertSame(['sealed' => false], $record->manifest_encryption);
     }
 
+    public function test_postgresql_databases_are_items_of_their_own(): void
+    {
+        $user = $this->makeUser('alice', template: 'default');
+        $container = $this->makeContainer();
+        $storage = new FakeStorage();
+        $record = BackupRecord::prepare($user, $container, 'artisan');
+        $backup = new BackupDouble($this->project($user), $record, $storage, pgsqlDatabases: ['alice_app']);
+
+        $backup->run();
+
+        $record = $backup->model()->fresh(['items']);
+        $this->assertSame('completed', $record->backupStatus());
+        $this->assertContains('dumpDatabase', $backup->calls);
+        $this->assertContains('dumpPgsqlDatabase:alice_app', $backup->calls);
+        $this->assertSame([
+            'alice/1/database-alice_app.sql.gz',
+            'alice/1/home.tar.gz',
+            'alice/1/manifest.json',
+            'alice/1/pgsql-database-alice_app.sql.gz',
+        ], $record->items()->orderBy('remote_path')->pluck('remote_path')->all());
+        $types = $record->items->map(static fn (BackupItem $item): string => $item->details['type'].':'.$item->details['name'])->sort()->values()->all();
+        $this->assertSame(['database:alice_app', 'files:home', 'manifest:manifest', 'pgsql_database:alice_app'], $types);
+    }
+
     public function test_put_failure_marks_backup_failed_and_cleans_up(): void
     {
         $user = $this->makeUser('alice');

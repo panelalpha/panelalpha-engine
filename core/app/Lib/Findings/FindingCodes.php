@@ -5,6 +5,7 @@ namespace App\Lib\Findings;
 use App\Exceptions\DeployBusyException;
 use App\Exceptions\ProjectBusyException;
 use App\Http\Controllers\User\ProjectSettingController;
+use App\Http\Middleware\EnsurePgsqlEnabled;
 use App\Http\Middleware\EnsureProjectNotProtected;
 use App\Http\Middleware\EnsureTokenMayUseApi;
 use App\Http\Middleware\McpAuthMiddleware;
@@ -142,6 +143,7 @@ final class FindingCodes
             ArchiveSources::UPLOAD_GONE,
             HostDomain::CLAIM_REFUSED,
             HttpsPortsChange::NOT_ALLOWED,
+            EnsurePgsqlEnabled::CODE,
             ...self::PROJECT_DEPLOY_KEY,
             ...self::PROJECT_DEPLOY_KEY_HOST,
             ...self::VAULT_DEPLOY_KEY,

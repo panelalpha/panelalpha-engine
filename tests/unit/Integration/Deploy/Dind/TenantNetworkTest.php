@@ -43,6 +43,7 @@ class TenantNetworkTest extends TestCase
         ]);
 
         $this->assertSame(TestNetwork::add($network, 2), TenantNetwork::sitesDbAddressFor((string) $json));
+        $this->assertSame(TestNetwork::add($network, 8), TenantNetwork::sitesPgsqlAddressFor((string) $json));
     }
 
     public function test_an_account_still_on_the_old_network_gets_no_tenant_address(): void
@@ -84,7 +85,7 @@ class TenantNetworkTest extends TestCase
         $compose = $this->repo('docker-compose.yml');
         $script = $this->repo('scripts/tenant-network-firewall.sh');
 
-        foreach (['2' => 'SITES_DB', '3' => 'CACHE_REGISTRY', '4' => 'REGISTRY_PROXY'] as $host => $var) {
+        foreach (['2' => 'SITES_DB', '3' => 'CACHE_REGISTRY', '4' => 'REGISTRY_PROXY', '8' => 'SITES_PGSQL'] as $host => $var) {
             $this->assertStringContainsString('ipv4_address: ${TENANT_NETWORK_PREFIX:-10.200}.0.' . $host, $compose);
             $this->assertStringContainsString($var . '="$prefix.0.' . $host . '"', $script);
         }
@@ -102,6 +103,7 @@ class TenantNetworkTest extends TestCase
 
         $this->assertStringContainsString('com.docker.network.bridge.enable_icc=false', $script);
         $this->assertStringContainsString('-p tcp --dport 3306 -j ACCEPT', $script);
+        $this->assertStringContainsString('-d $SITES_PGSQL/32 -p tcp --dport 5432 -j ACCEPT', $script);
         $this->assertStringContainsString('-p tcp --dport 5000 -j ACCEPT', $script);
         // Account to account, and anything else on the bridge, after the allows.
         $this->assertStringContainsString('-A PA-TENANT-NET -o $BRIDGE -j DROP', $script);

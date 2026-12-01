@@ -312,6 +312,7 @@ class ProjectCreator
      *   device_write_bps?: int,
      *   bandwidth_limit?: int,
      *   mysql_databases_limit?: int,
+     *   pgsql_databases_limit?: int,
      *   ftp_accounts_limit?: int,
      *   sftp_accounts_limit?: int,
      *   addon_domains_limit?: int,

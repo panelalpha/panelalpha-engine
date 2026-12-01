@@ -66,11 +66,13 @@ class BackupRestoreRequestTest extends TestCase
             'files' => false,
             'volumes' => [],
             'databases' => [],
+            'pgsql_databases' => [],
         ], $request->onlyFilter());
         $this->assertSame([
             'files' => false,
             'volumes' => [],
             'databases' => [],
+            'pgsql_databases' => [],
         ], $request->excludeFilter());
     }
 
@@ -104,6 +106,23 @@ class BackupRestoreRequestTest extends TestCase
         );
     }
 
+    public function test_postgresql_databases_are_a_filter_of_their_own(): void
+    {
+        $request = $this->makeRequest([
+            'confirm' => true,
+            'only' => ['pgsql_databases' => ['', 'alice_app']],
+        ]);
+        $request->validateResolved();
+
+        $this->assertSame(['alice_app'], $request->onlyFilter()['pgsql_databases']);
+        $this->assertSame([], $request->onlyFilter()['databases']);
+        $this->assertTrue($this->validatorFails([
+            'confirm' => true,
+            'only' => ['pgsql_databases' => ['alice_app']],
+            'exclude' => ['databases' => ['alice_wp']],
+        ]));
+    }
+
     public function test_normalize_drops_empty_volume_names(): void
     {
         $request = $this->makeRequest([
@@ -119,6 +138,7 @@ class BackupRestoreRequestTest extends TestCase
             'files' => true,
             'volumes' => ['data'],
             'databases' => [],
+            'pgsql_databases' => [],
         ], $request->onlyFilter());
     }
 }

@@ -18,6 +18,7 @@ class ResourceLimitTest extends TestCase
             'device_write_bps',
             'bandwidth_limit',
             'mysql_databases_limit',
+            'pgsql_databases_limit',
             'ftp_accounts_limit',
             'sftp_accounts_limit',
             'addon_domains_limit',

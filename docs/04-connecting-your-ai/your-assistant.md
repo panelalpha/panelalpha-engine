@@ -108,7 +108,7 @@ A tool has to be in an enabled group (or named in `MCP_TOOLS`), allowed by the p
 
 ### How many tools the assistant loads
 
-The full list is 335 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
+The full list is 350 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
 
 - `search_tools` finds any other tool by what it does, for example `mysql user` or `cron`.
 - `execute_tools` runs the tool it found.
@@ -352,6 +352,10 @@ pae mcp:tool:list
 | [MySQL users](#mysql-users) | `mysqlusers` | On | 6 |
 | [MySQL privileges](#mysql-privileges) | `mysqlprivileges` | On | 3 |
 | [MySQL server](#mysql-server) | `mysqlserver` | On | 2 |
+| [PostgreSQL databases](#postgresql-databases) | `postgresqldatabases` | On | 5 |
+| [PostgreSQL users](#postgresql-users) | `postgresqlusers` | On | 6 |
+| [PostgreSQL privileges](#postgresql-privileges) | `postgresqlprivileges` | On | 3 |
+| [PostgreSQL server](#postgresql-server) | `postgresqlserver` | On | 1 |
 | [FTP accounts](#ftp-accounts) | `ftpaccounts` | On | 4 |
 | [SFTP accounts](#sftp-accounts) | `sftpaccounts` | On | 6 |
 | [Cron jobs](#cron-jobs) | `cronjobs` | On | 4 |
@@ -506,6 +510,41 @@ pae mcp:tool:list
 |---|---|
 | `mysql_server_info` | Get MySQL server connection info |
 | `phpmyadmin_sso_token_create` | Create a phpMyAdmin SSO token for a project |
+
+## PostgreSQL databases
+
+| Tool | What it does |
+|---|---|
+| `pgsql_database_create` | Create a PostgreSQL database |
+| `pgsql_database_delete` | Delete a PostgreSQL database |
+| `pgsql_database_get` | Get a PostgreSQL database |
+| `pgsql_database_list` | List PostgreSQL databases of a project |
+| `pgsql_database_rename` | Rename a PostgreSQL database |
+
+## PostgreSQL users
+
+| Tool | What it does |
+|---|---|
+| `pgsql_user_change_password` | Change a PostgreSQL user password |
+| `pgsql_user_create` | Create a PostgreSQL user |
+| `pgsql_user_delete` | Delete a PostgreSQL user |
+| `pgsql_user_get` | Get a PostgreSQL user |
+| `pgsql_user_list` | List PostgreSQL users of a project |
+| `pgsql_user_rename` | Rename a PostgreSQL user |
+
+## PostgreSQL privileges
+
+| Tool | What it does |
+|---|---|
+| `pgsql_privileges_get` | Get PostgreSQL privileges for a user on a database |
+| `pgsql_privileges_revoke` | Revoke all PostgreSQL privileges for a user on a database |
+| `pgsql_privileges_set` | Update PostgreSQL privileges for a user on a database |
+
+## PostgreSQL server
+
+| Tool | What it does |
+|---|---|
+| `pgsql_server_info` | Get PostgreSQL server connection info |
 
 ## FTP accounts
 

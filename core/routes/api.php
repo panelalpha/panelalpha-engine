@@ -58,6 +58,10 @@ use App\Http\Controllers\User\Mysql\DatabaseController;
 use App\Http\Controllers\User\Mysql\PrivilegesController;
 use App\Http\Controllers\User\Mysql\UserController as MysqlUserController;
 use App\Http\Controllers\User\MysqlController;
+use App\Http\Controllers\User\Pgsql\DatabaseController as PgsqlDatabaseController;
+use App\Http\Controllers\User\Pgsql\PrivilegesController as PgsqlPrivilegesController;
+use App\Http\Controllers\User\Pgsql\UserController as PgsqlUserController;
+use App\Http\Controllers\User\PgsqlController;
 use App\Http\Controllers\User\PhpController as UserPhpController;
 use App\Http\Controllers\User\ProjectMetricsController;
 use App\Http\Controllers\User\ProjectOverlayController;
@@ -86,6 +90,7 @@ use App\Http\Controllers\User\Wp\WpThemeController;
 use App\Http\Controllers\User\Wp\WpUserController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\WordpressMigrationController;
+use App\Http\Middleware\EnsurePgsqlEnabled;
 use App\Http\Middleware\LimitConcurrentRequests;
 use App\Http\Middleware\PmaSso;
 use App\Rules\WpCliArgument;
@@ -199,8 +204,9 @@ Route::delete('/wordpress/migrations/{id}', [WordpressMigrationController::class
  * registered outside the shared closure.
  *
  * The inner "users" segments are a different thing and are NOT renamed:
- * mysql/users are MySQL accounts and app/users are accounts inside the
- * deployed application. They keep their spelling under both prefixes.
+ * mysql/users and pgsql/users are database accounts and app/users are
+ * accounts inside the deployed application. They keep their spelling under
+ * both prefixes.
  */
 $projectRoutes = function (): void {
     Route::get('/', [UserController::class, 'index']);
@@ -315,6 +321,27 @@ $projectRoutes = function (): void {
     Route::get('/{username}/mysql/server-info', [MysqlController::class, 'serverInfo']);
 
     Route::post('/{username}/mysql/phpmyadmin-sso-token', [MysqlController::class, 'createPhpmyadminSsoToken']);
+
+    Route::middleware(EnsurePgsqlEnabled::class)->group(function (): void {
+        Route::get('/{username}/pgsql/databases', [PgsqlDatabaseController::class, 'index']);
+        Route::get('/{username}/pgsql/databases/{dbname}', [PgsqlDatabaseController::class, 'show']);
+        Route::post('/{username}/pgsql/databases', [PgsqlDatabaseController::class, 'store']);
+        Route::delete('/{username}/pgsql/databases/{dbname}', [PgsqlDatabaseController::class, 'destroy']);
+        Route::put('/{username}/pgsql/databases/{dbname}/rename', [PgsqlDatabaseController::class, 'rename']);
+
+        Route::get('/{username}/pgsql/users', [PgsqlUserController::class, 'index']);
+        Route::get('/{username}/pgsql/users/{dbuser}', [PgsqlUserController::class, 'show']);
+        Route::post('/{username}/pgsql/users', [PgsqlUserController::class, 'store']);
+        Route::delete('/{username}/pgsql/users/{dbuser}', [PgsqlUserController::class, 'destroy']);
+        Route::put('/{username}/pgsql/users/{dbuser}/rename', [PgsqlUserController::class, 'rename']);
+        Route::put('/{username}/pgsql/users/{dbuser}/change-password', [PgsqlUserController::class, 'changePassword']);
+
+        Route::get('/{username}/pgsql/privileges/{dbuser}/{dbname}', [PgsqlPrivilegesController::class, 'show']);
+        Route::put('/{username}/pgsql/privileges/{dbuser}/{dbname}', [PgsqlPrivilegesController::class, 'update']);
+        Route::delete('/{username}/pgsql/privileges/{dbuser}/{dbname}', [PgsqlPrivilegesController::class, 'destroy']);
+
+        Route::get('/{username}/pgsql/server-info', [PgsqlController::class, 'serverInfo']);
+    });
 
     Route::get('/{username}/cron-jobs', [CronJobController::class, 'index']);
     Route::post('/{username}/cron-jobs', [CronJobController::class, 'store']);

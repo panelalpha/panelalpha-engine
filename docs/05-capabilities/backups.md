@@ -116,10 +116,10 @@ Back up this project, databases only, with the note "before the plugin update".
 
 | Project | Items |
 |---|---|
-| Traditional PHP | `home.tar.gz` (the home folder), one `database-<name>.sql.gz` per database, `manifest.json` |
-| Container | `files.tar.gz` (`~/project`), `panelalpha.tar.gz` (`~/.panelalpha`: the login and settings the app was set up with), one `volume-<name>.tar.gz` per data volume, one `database-<name>.sql.gz` per database, `manifest.json` |
+| Traditional PHP | `home.tar.gz` (the home folder), one `database-<name>.sql.gz` per database, one `pgsql-database-<name>.sql.gz` per PostgreSQL database, `manifest.json` |
+| Container | `files.tar.gz` (`~/project`), `panelalpha.tar.gz` (`~/.panelalpha`: the login and settings the app was set up with), one `volume-<name>.tar.gz` per data volume, one `database-<name>.sql.gz` per database, one `pgsql-database-<name>.sql.gz` per PostgreSQL database, `manifest.json` |
 
-`manifest.json` describes the project as it was: its domains and their certificates, cron jobs, limits, PHP settings, environment variables, databases with each user's password hash and grants, FTP and SFTP logins, the site password, and the deploy settings and source. It is written last and lists every other item with its size and checksum, so a store folder that holds it holds a complete backup. A part the engine could not read is listed under `incomplete` instead of failing the backup.
+`manifest.json` describes the project as it was: its domains and their certificates, cron jobs, limits, PHP settings, environment variables, databases with each user's password hash and grants, PostgreSQL databases with what each PostgreSQL user holds on them (no password), FTP and SFTP logins, the site password, and the deploy settings and source. It is written last and lists every other item with its size and checksum, so a store folder that holds it holds a complete backup. A part the engine could not read is listed under `incomplete` instead of failing the backup.
 
 The manifest is written so that a new project can be set up from it alone, with no original project and nothing from this engine's database:
 
@@ -299,6 +299,8 @@ A restore into a new project runs as a task: the call answers with the new proje
 
 The new project can be given its resource limits and hosting settings in the same call, as `limits` and `settings` objects like a project create takes them (or the create's flat fields, such as `disk_space_limit`), for either kind of project and checked as a create of that kind checks them: a traditional PHP project may have less memory than a container project. They are in force before the new project's account is built, so the restore itself runs inside its disk, memory and CPU limits, and a traditional PHP project serves the restored site with the PHP-FPM settings asked for. A backup larger than the disk limit asked for, its databases included, is refused before anything is created. GET /system/info lists `backup_restore_into` in `features` on an engine whose restore takes them, and `backup_restore_into_classic` on one that restores traditional PHP backups and container backups with more databases.
 
+A backup holding a PostgreSQL database is restored only into the project it was taken from: the new project could not be given the PostgreSQL users that sign in to it, so the call is refused with 422 `restore_into_pgsql_unsupported` before anything is created.
+
 A token limited to some projects can restore only its own projects' backups, and only into a new project name that is in its list.
 
 ## Backups of a deleted project
@@ -326,6 +328,8 @@ A kept backup is restored into a new project the way a backup of a live project 
 - **A traditional PHP hosting backup.** Every MySQL user the project had is made again under the new prefix with a password of its own and the grants it had, and a WordPress is pointed at them and at the new domain.
 - **A container backup.** The new project signs in to its own application database, and the restored files that held the old login get the new one. A database beside the application's keeps the password of each login that used it, under the new prefix, from the password hash in the record. A login that did not sign in with `mysql_native_password` cannot be given its password, so a backup holding a database it used is refused, naming the database. The account's `~/.panelalpha` comes from the backup, and a WordPress in the project's containers is pointed at the new domain. A backup taken before backups held `~/.panelalpha` is refused with 409 `backup_without_account_config` before anything is created: the account that held the directory went with the project, so an application that keeps its settings there could not start.
 
+A kept backup holding a PostgreSQL database is kept like any other, but its PostgreSQL databases went with the project, and restoring it into a new project is refused with 422 `restore_into_pgsql_unsupported`.
+
 The kept backup stays as it was, so it can be restored again, and is deleted when its retention ends like any other. A backup whose record cannot be read (one written by a later engine version, or sealed with an `APP_KEY` that has changed since) is refused with 409 before anything is created. GET /system/info lists `backup_kept_restore_into` in `features` on an engine that can do this.
 
 **They are deleted after 30 days**, counted from the project's delete. Change that with `deleted_project_backup_days` in `PUT /system/backup-settings` (0 keeps them until you delete them), or with `DELETED_PROJECT_BACKUP_DAYS` in `.env-core`; the API setting wins. A new value applies to every kept backup at once, those kept before it too. `backup:kept:prune` deletes the ones past it once a day.
@@ -349,6 +353,8 @@ Make a new project shop2 from the template wp-shop in the store offsite.
 **It is standalone.** A template lives in the store's `templates/<name>/` folder (under the store's prefix when it has one): the items a backup holds, files, every database, a container's volumes and `~/.panelalpha`, and `manifest.json`, written last. No record of this engine ties it to the project it was made from. Deleting that project, the backup retention, and the project's tokens never touch it; only deleting the template does. Every engine with a store at the same location and prefix lists, reads, restores and deletes it, including after the engine that wrote it is gone.
 
 **The name is yours, and it is never overwritten.** 1 to 64 lowercase letters, digits, `-` and `_`, starting and ending with a letter or a digit, and not digits only (a project named `templates` files its numbered backups in the same folder). A name that already holds anything in that store is refused with 409 `template_exists`, when you ask and again when the task starts.
+
+**A project with PostgreSQL databases cannot be written as one**, 409 `template_pgsql_unsupported`, when you ask and again when the task starts: a project made from it could not be given the PostgreSQL users that sign in to them.
 
 | Request | What it does |
 |---|---|
@@ -413,6 +419,7 @@ The backups are read by their manifests, from `[<prefix>/]<project name>/<backup
 | `backup_not_whole` | The backup holds the files or the databases alone. A project needs both: files without their databases start an application that cannot reach its data, and databases alone start nothing. Such a backup is restored into the project it was taken of, on the Engine that has it. |
 | `manifest_incomplete` | The Engine that took it could not describe a part a restore reads (`project`, `mysql`, `domains`, `environment`, `deploy` or `wordpress`). A part a restore does not read may be missing. |
 | `backup_items_missing` | An item the manifest lists is not in the folder, or not at the size it lists. |
+| `restore_into_pgsql_unsupported` | The backup holds PostgreSQL databases, which are restored only into the project they were taken from, on the Engine that has it. |
 
 Each item is checked against the manifest's sha256 as it is downloaded, and the backup is read again when the task starts: one that changed since the call is not restored.
 

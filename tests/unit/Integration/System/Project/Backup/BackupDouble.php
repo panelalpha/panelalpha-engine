@@ -15,6 +15,7 @@ use App\System\Project\Backup\Manifest\BackupManifest;
 use App\System\Project\Backup\ProjectContent;
 use App\System\Project\Backup\ProjectDatabases;
 use App\System\Project\Backup\ProjectFiles;
+use App\System\Project\Backup\ProjectPgsqlDatabases;
 use App\System\Project\Backup\ProjectVolumes;
 use App\System\Services\Mysql\ImportAccount;
 use Tests\Support\FixedManifestKeys;
@@ -66,6 +67,8 @@ final class BackupDouble extends Backup
         private bool $restoreDatabaseThrows = false,
         private ?JobDeadline $deadline = null,
         public bool $hasAccountConfig = true,
+        /** @var list<string> */
+        private array $pgsqlDatabases = [],
     ) {
         parent::__construct($project, $record, $deadline);
         $this->projectDouble = $project;
@@ -78,6 +81,7 @@ final class BackupDouble extends Backup
             $this->volumesDoubleFor($project, $doubleDeadline),
             $this->databasesDoubleFor($project, $doubleDeadline),
             $this->configDoubleFor($project, $doubleDeadline),
+            $this->pgsqlDatabasesDoubleFor($project, $doubleDeadline),
         );
     }
 
@@ -204,6 +208,24 @@ final class BackupDouble extends Backup
     {
         $this->copiedDatabases[$name] = ['from' => $sourceName, 'account' => $account->user];
         $this->restoreDatabase($name, $sqlGzPath);
+    }
+
+    /** @return list<string> */
+    public function pgsqlDatabaseNames(): array
+    {
+        return $this->pgsqlDatabases;
+    }
+
+    public function dumpPgsqlDatabase(string $name, string $dest): void
+    {
+        $this->calls[] = 'dumpPgsqlDatabase:' . $name;
+        $this->writeStubFile($dest);
+    }
+
+    public function restorePgsqlDatabase(string $name, string $sqlGzPath): void
+    {
+        $this->calls[] = 'restorePgsqlDatabase:' . $name;
+        $this->restoredDumps['pgsql:' . $name] = $sqlGzPath;
     }
 
     public function tarProject(string $dest): void
@@ -521,6 +543,36 @@ final class BackupDouble extends Backup
             public function create(string $name): void
             {
                 $this->double->createDatabase($name);
+            }
+        };
+    }
+
+    private function pgsqlDatabasesDoubleFor(ProjectAggregate $project, JobDeadline $deadline): ProjectPgsqlDatabases
+    {
+        return new class ($project, $deadline, $this) extends ProjectPgsqlDatabases {
+            public function __construct(ProjectAggregate $project, JobDeadline $deadline, private BackupDouble $double)
+            {
+                parent::__construct($project, $deadline);
+            }
+
+            public function names(): array
+            {
+                return $this->double->pgsqlDatabaseNames();
+            }
+
+            public function dump(string $name, string $dest): void
+            {
+                $this->double->dumpPgsqlDatabase($name, $dest);
+            }
+
+            public function restore(string $name, string $sqlGzPath, ?int $timeout = null): void
+            {
+                $this->double->restorePgsqlDatabase($name, $sqlGzPath);
+            }
+
+            public function hasRow(string $name): bool
+            {
+                return true;
             }
         };
     }

@@ -73,7 +73,7 @@ class ProjectStagingTool extends ApiTool
             'name' => $schema->string()->required(),
             'new_name' => $schema->string()->description('Sent to the API as `new_username`.'),
             'domain' => $schema->string(),
-            'copy_databases' => $schema->boolean()->description('Copy the source project\'s MySQL databases under the destination prefix. Defaults to true. A classic WordPress site cannot be copied without them: false is refused with 422 `wordpress_copy_needs_databases` before anything is copied.'),
+            'copy_databases' => $schema->boolean()->description('Copy the source project\'s MySQL and PostgreSQL databases under the destination prefix. Defaults to true. A classic WordPress site cannot be copied without them: false is refused with 422 `wordpress_copy_needs_databases` before anything is copied.'),
         ];
     }
 }

@@ -9,6 +9,7 @@ use App\Jobs\RestoreStoredInto;
 use App\Lib\Backup\Stored\StoredBackups;
 use App\Lib\Backup\Template\WordPressAdmin;
 use App\Lib\Host\ApiFeatures;
+use App\Models\PgsqlDatabase;
 use App\Models\Task;
 use App\Models\User;
 use App\System;
@@ -73,6 +74,19 @@ class TemplateHttpTest extends TestCase
         $response = $this->postJson('/api/projects/shop/templates', ['container' => $this->container->id, 'name' => 'wp-shop']);
 
         $this->assertProblem($response, 409, 'name', 'template_exists');
+        Queue::assertNothingPushed();
+    }
+
+    /** A project made from the template could not be given the PostgreSQL users that sign in to them. */
+    public function test_a_project_with_postgresql_databases_is_not_written_as_a_template(): void
+    {
+        $shop = $this->makeUser('shop', ['template' => 'dind', 'mysql_prefix' => 'shop_']);
+        PgsqlDatabase::create(['user_id' => $shop->id, 'database' => 'shop_app']);
+
+        $response = $this->postJson('/api/projects/shop/templates', ['container' => $this->container->id, 'name' => 'wp-shop']);
+
+        $this->assertProblem($response, 409, 'project', 'template_pgsql_unsupported');
+        $this->assertStringContainsString("Project 'shop' has PostgreSQL databases", (string) $response->json('problems.0.message'));
         Queue::assertNothingPushed();
     }
 
@@ -269,6 +283,27 @@ class TemplateHttpTest extends TestCase
         $this->assertSame(409, $response->getStatusCode(), (string) $response->getContent());
         $response->assertJsonPath('problems.0.code', 'database_exists');
         $this->assertNull(User::findByUsername('copyproj'));
+    }
+
+    /** One another engine wrote: neither a new project nor a fill takes its PostgreSQL databases. */
+    public function test_a_template_holding_a_postgresql_database_makes_and_fills_no_project(): void
+    {
+        $document = StoredManifestFixture::container();
+        array_splice($document['items'], 5, 0, [StoredManifestFixture::item('pgsql-database-shop_pg.sql.gz', 'pgsql_database', 'shop_pg', 7)]);
+        $this->storeTemplate('app', $document);
+        $this->container('app1');
+
+        $created = $this->postJson('/api/projects', [
+            'name' => 'copyproj',
+            'domain' => ['name' => 'copyproj.test'],
+            'source' => ['type' => 'template', 'container' => 'shared', 'name' => 'app'],
+        ]);
+
+        $this->assertProblem($created, 422, 'source.name', 'restore_into_pgsql_unsupported');
+        $this->assertProblem($this->fill('app1', ['container' => 'shared', 'name' => 'app']), 422, 'source.name', 'restore_into_pgsql_unsupported');
+        $this->assertNull(User::findByUsername('copyproj'));
+        $this->assertNull(User::findByUsername('app1')?->getDetails()['source'] ?? null);
+        Queue::assertNothingPushed();
     }
 
     public function test_an_empty_project_is_filled_from_a_template_of_its_kind(): void

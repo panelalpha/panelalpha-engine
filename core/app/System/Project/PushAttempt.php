@@ -32,6 +32,12 @@ final class PushAttempt
     /** A fill's target app port and routes before its domain was routed to the copied app; null when it was not. */
     public ?RoutingBefore $routingBefore = null;
 
+    /** @var array<string, string> destination PostgreSQL database => rollback dump */
+    public array $pgsqlRollbacks = [];
+
+    /** @var list<string> */
+    public array $pgsqlCreated = [];
+
     public ?ProvisionedAppDatabase $provisioned = null;
 
     public ?TableReplacement $tableReplacement = null;

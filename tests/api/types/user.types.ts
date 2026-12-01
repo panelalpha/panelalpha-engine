@@ -11,6 +11,7 @@ export interface UserLimits {
   device_write_bps?: number | null;
   bandwidth_limit?: number | null;
   mysql_databases_limit?: number | null;
+  pgsql_databases_limit?: number | null;
   ftp_accounts_limit?: number | null;
   sftp_accounts_limit?: number | null;
   addon_domains_limit?: number | null;
@@ -128,6 +129,7 @@ export interface CreateUserRequest {
   device_write_bps?: number | null;
   bandwidth_limit?: number | null;
   mysql_databases_limit?: number | null;
+  pgsql_databases_limit?: number | null;
   ftp_accounts_limit?: number | null;
   sftp_accounts_limit?: number | null;
   addon_domains_limit?: number | null;
@@ -167,6 +169,7 @@ export interface UpdateUserRequest {
   device_write_bps?: number | null;
   bandwidth_limit?: number | null;
   mysql_databases_limit?: number | null;
+  pgsql_databases_limit?: number | null;
   ftp_accounts_limit?: number | null;
   sftp_accounts_limit?: number | null;
   addon_domains_limit?: number | null;

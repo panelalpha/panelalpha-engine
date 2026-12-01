@@ -43,6 +43,18 @@ test.describe('path to spec mapping', () => {
     expect(selection.specs.some((spec) => spec.startsWith('tests/mysql/'))).toBe(false);
   });
 
+  test('PostgreSQL code selects every pgsql spec and none of the MySQL ones', () => {
+    const selection = select([
+      'core/app/Http/Controllers/User/Pgsql/PrivilegesController.php',
+      'core/app/System/Services/Pgsql/Privileges.php',
+    ]);
+    expect(selection.mode).toBe('selected');
+    expect([...selection.specs].sort()).toEqual(
+      apiSpecs.filter((spec) => spec.startsWith('tests/pgsql/')).sort()
+    );
+    expect(selection.specs.length).toBeGreaterThan(0);
+  });
+
   test('ModSecurity code selects the modsec specs, which run in the serial phase', () => {
     const selection = select(['core/app/Lib/Modsec/RuleSet.php', 'core/app/Foo/ModSecThing.php']);
     expect(selection.mode).toBe('selected');

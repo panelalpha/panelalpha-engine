@@ -23,10 +23,16 @@ final class BackupRestore
 
     public const string PROJECT_PRE_RESTORE = 'project.pre-restore';
 
+    private const string MYSQL = 'database';
+
+    private const string PGSQL = 'pgsql_database';
+
     /** Set by a restore rollback step that failed; a stopped stack then stays stopped. */
     private bool $rollbackStepFailed = false;
 
     private ?DatabaseRestore $databaseRestore = null;
+
+    private ?DatabaseRestore $pgsqlRestore = null;
 
     /** Whether this restore replaced the account's ~/.panelalpha, which then waits aside. */
     private bool $accountConfigReplaced = false;
@@ -78,7 +84,7 @@ final class BackupRestore
     }
 
     /**
-     * Classic restore: no stack to stop, the databases come back through MariaDB and the home is swapped or overwritten.
+     * Classic restore: no stack to stop, the databases come back through their own servers and the home is swapped or overwritten.
      * A copy stages under its own name, so a restore of the same backup in place never shares its directory.
      */
     public function restoreClassic(array $only, array $exclude, bool $deleteExistingFiles): void
@@ -123,9 +129,10 @@ final class BackupRestore
         bool $deleteExistingFiles,
     ): void {
         $databases = $this->startDatabaseRestore($stagingDir);
+        $pgsqlDatabases = $this->startPgsqlRestore($stagingDir);
 
         try {
-            $this->restoreClassicDatabases($selectedItems, $stagedPaths, $databases);
+            $this->restoreClassicDatabases($selectedItems, $stagedPaths, $databases, $pgsqlDatabases);
 
             $filesItem = $this->findItemByType($selectedItems, 'files');
             if ($filesItem !== null) {
@@ -133,6 +140,7 @@ final class BackupRestore
             }
         } catch (Throwable $e) {
             $databases->rollBack();
+            $pgsqlDatabases->rollBack();
 
             throw $this->restoreFailure($e);
         }
@@ -214,19 +222,30 @@ final class BackupRestore
      * @param  Collection<int, BackupItem>  $selectedItems
      * @param  array<int, string>  $stagedPaths
      */
-    private function restoreClassicDatabases(Collection $selectedItems, array $stagedPaths, DatabaseRestore $databases): void
-    {
+    private function restoreClassicDatabases(
+        Collection $selectedItems,
+        array $stagedPaths,
+        DatabaseRestore $databases,
+        DatabaseRestore $pgsqlDatabases,
+    ): void {
         foreach ($selectedItems as $item) {
-            if (($item->details['type'] ?? null) !== 'database') {
-                continue;
-            }
-
+            $type = $item->details['type'] ?? null;
             $name = (string) ($item->details['name'] ?? '');
-            if ($this->copy === null) {
-                $this->content->databases->ensureRow($name);
+            if ($type === self::MYSQL) {
+                $this->restoreClassicDatabaseItem($databases, $name, $stagedPaths[$item->id]);
+            } elseif ($type === self::PGSQL) {
+                $this->restorePgsqlDatabaseItem($pgsqlDatabases, $name, $stagedPaths[$item->id]);
             }
-            $this->restoreDatabaseItem($databases, $name, $stagedPaths[$item->id]);
         }
+    }
+
+    /** A database restored in place whose row was dropped since the dump gets it back; a copy's gets one of its own. */
+    private function restoreClassicDatabaseItem(DatabaseRestore $databases, string $name, string $sqlGzPath): void
+    {
+        if ($this->copy === null) {
+            $this->content->databases->ensureRow($name);
+        }
+        $this->restoreDatabaseItem($databases, $name, $sqlGzPath);
     }
 
     /**
@@ -356,18 +375,22 @@ final class BackupRestore
     ): array {
         $restoredVolumes = [];
         $databases = $this->startDatabaseRestore($stagingDir);
+        $pgsqlDatabases = $this->startPgsqlRestore($stagingDir);
 
         try {
             foreach ($selectedItems as $item) {
                 $type = $item->details['type'] ?? null;
+                $name = (string) ($item->details['name'] ?? '');
                 if ($type === 'volume') {
                     $restoredVolumes[] = $this->restoreVolumeItem($item, $stagedPaths[$item->id]);
-                } elseif ($type === 'database') {
-                    $this->restoreDatabaseItem($databases, (string) ($item->details['name'] ?? ''), $stagedPaths[$item->id]);
+                } elseif ($type === self::MYSQL) {
+                    $this->restoreDatabaseItem($databases, $name, $stagedPaths[$item->id]);
+                } elseif ($type === self::PGSQL) {
+                    $this->restorePgsqlDatabaseItem($pgsqlDatabases, $name, $stagedPaths[$item->id]);
                 }
             }
         } catch (Throwable $e) {
-            $this->rollBackComponents($restoredVolumes, $databases, $filesSwapped);
+            $this->rollBackComponents($restoredVolumes, [$databases, $pgsqlDatabases], $filesSwapped);
 
             throw $this->restoreFailure($e);
         }
@@ -394,7 +417,22 @@ final class BackupRestore
 
         $target = $this->copy->databaseName($name);
         $this->content->databases->ensureRow($target);
-        $databases->restoreCopy($name, $target, $sqlGzPath, $this->copy->account($target));
+        $account = $this->copy->account($target);
+        $databases->restoreBehindDump(
+            $target,
+            fn () => $this->content->databases->restoreCopy($name, $target, $sqlGzPath, $account),
+        );
+    }
+
+    /** A copy never carries one: {@see PgsqlNotCarried} refuses a backup holding PostgreSQL databases first. */
+    private function restorePgsqlDatabaseItem(DatabaseRestore $databases, string $name, string $sqlGzPath): void
+    {
+        if ($this->copy !== null) {
+            throw new \RuntimeException("PostgreSQL database '{$name}' cannot be restored into another project.");
+        }
+
+        $this->content->pgsqlDatabases->ensureRow($name);
+        $databases->restore($name, $sqlGzPath);
     }
 
     private function restoreFailure(Throwable $e): \RuntimeException
@@ -427,14 +465,17 @@ final class BackupRestore
 
     /**
      * @param  list<string>  $restoredVolumes
+     * @param  list<DatabaseRestore>  $databases
      */
-    private function rollBackComponents(array $restoredVolumes, DatabaseRestore $databases, bool $filesSwapped): void
+    private function rollBackComponents(array $restoredVolumes, array $databases, bool $filesSwapped): void
     {
         foreach (array_reverse($restoredVolumes) as $dockerName) {
             $this->attemptRollback(fn () => $this->content->volumes->rollback($dockerName));
         }
 
-        $databases->rollBack();
+        foreach ($databases as $restore) {
+            $restore->rollBack();
+        }
         $this->rollBackAccountConfig();
 
         if ($filesSwapped) {
@@ -485,9 +526,16 @@ final class BackupRestore
         return $this->databaseRestore = new DatabaseRestore($this->content->databases, $stagingDir);
     }
 
+    private function startPgsqlRestore(string $stagingDir): DatabaseRestore
+    {
+        return $this->pgsqlRestore = new DatabaseRestore($this->content->pgsqlDatabases, $stagingDir, 'pre-restore-pgsql-');
+    }
+
     private function rollbackFailed(): bool
     {
-        return $this->rollbackStepFailed || ($this->databaseRestore?->undoFailed() ?? false);
+        return $this->rollbackStepFailed
+            || ($this->databaseRestore?->undoFailed() ?? false)
+            || ($this->pgsqlRestore?->undoFailed() ?? false);
     }
 
     /** Run one rollback step; a failure is recorded, not thrown. */

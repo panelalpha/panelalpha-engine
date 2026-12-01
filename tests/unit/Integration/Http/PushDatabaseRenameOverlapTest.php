@@ -5,7 +5,10 @@ namespace Tests\Integration\Http;
 use App\Http\Middleware\Authenticate;
 use App\Jobs\PushState;
 use App\Jobs\RenameMysqlDatabase;
+use App\Jobs\RenamePgsqlDatabase;
+use App\Models\Setting;
 use App\Models\Task;
+use App\Support\PgsqlFeature;
 use App\Models\User;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\InMemoryDatabase;
@@ -54,6 +57,30 @@ class PushDatabaseRenameOverlapTest extends TestCase
     {
         [$live, $stg] = $this->pair();
         Task::start(jobType: RenameMysqlDatabase::class, queue: 'default', username: $stg->username)->markRunning();
+
+        $this->postJson("/api/projects/{$live->username}/push", ['target' => $stg->username])->assertStatus(409);
+
+        Queue::assertNotPushed(PushState::class);
+    }
+
+    public function test_a_postgresql_rename_on_the_source_of_an_accepted_push_is_refused(): void
+    {
+        [$live, $stg] = $this->pair();
+        Setting::set(PgsqlFeature::SETTING, '1');
+        $live->pgsqlDatabases()->create(['database' => 'live_pg']);
+        $this->postJson("/api/projects/{$live->username}/push", ['target' => $stg->username])->assertStatus(202);
+
+        $this->putJson("/api/projects/{$live->username}/pgsql/databases/pg/rename", ['name' => 'pg2'])
+            ->assertStatus(409)
+            ->assertJsonPath('message', "Project '{$live->username}' is busy: a push is running. Wait for it to finish.");
+
+        Queue::assertNotPushed(RenamePgsqlDatabase::class);
+    }
+
+    public function test_a_push_into_a_project_with_a_running_postgresql_rename_is_refused(): void
+    {
+        [$live, $stg] = $this->pair();
+        Task::start(jobType: RenamePgsqlDatabase::class, queue: 'default', username: $stg->username)->markRunning();
 
         $this->postJson("/api/projects/{$live->username}/push", ['target' => $stg->username])->assertStatus(409);
 

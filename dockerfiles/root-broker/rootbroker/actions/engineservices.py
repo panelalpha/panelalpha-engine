@@ -18,6 +18,9 @@ from .sequence import flag, nothing, reads, rest
 from .shell import escapeshellarg
 
 SITES_HTTP, MAIL, FTP, SFTP, LIGHTHOUSE, SITES_DB = 'sites-http', 'mail', 'ftp', 'sftp', 'lighthouse', 'sites-db'
+SITES_PGSQL = 'sites-pgsql'
+# the services core names by the engine's project directory rather than its compose file
+BY_DIRECTORY = (SITES_DB, SITES_PGSQL)
 
 FTP_PASSWORD = 'PA_FTP_PASSWORD'
 FTP_PASSWORD_PIPE = 'printf \'%s\\n%s\\n\' "$' + FTP_PASSWORD + '" "$' + FTP_PASSWORD + '" | '
@@ -204,9 +207,9 @@ class EngineExec:
     passes: tuple = ()
 
     def prepare(self, context, first, *taken):
-        """`command(context, *values)`, once the first value is the engine's project directory for sites-db and the
-        engine's compose file for every other service."""
-        if self.service == SITES_DB:
+        """`command(context, *values)`, once the first value is the engine's project directory for sites-db and
+        sites-pgsql and the engine's compose file for every other service."""
+        if self.service in BY_DIRECTORY:
             context.engine_directory(first, ())
         else:
             engine_file(context, first)
@@ -230,6 +233,11 @@ def fixed(service, *argv, on_host=False):
 def sites_db(read, script, stdin=None):
     """`script(*values)` run by bash in sites-db, with the root password taken from its own variable."""
     return in_service(SITES_DB, read, lambda context, *taken: ['bash', '-c', SITES_DB_PASSWORD + script(*taken)], stdin)
+
+
+def sites_pgsql(read, script, stdin=None):
+    """`script(*values)` run by bash in sites-pgsql, as its superuser over the local socket."""
+    return in_service(SITES_PGSQL, read, lambda context, *taken: ['bash', '-c', 'set -o pipefail; ' + script(*taken)], stdin)
 
 
 def sites_db_import(read, script, stdin=None):
@@ -400,6 +408,25 @@ def sites_db_restore_copy(source, target, account):
     return import_as(account, target, schema_rewrite(source, target))
 
 
+def pgsql_owner(name):
+    """The role a database's objects belong to; a name `database` accepts holds no double quote."""
+    return '"' + name + ':owner"'
+
+
+def sites_pgsql_dump(name):
+    """A plain dump without owners or grants: a restore runs as the database's owner role."""
+    return 'pg_dump -U postgres --no-owner --no-privileges --dbname=' + escapeshellarg(name)
+
+
+def sites_pgsql_restore(name):
+    return ('psql -U postgres -q -v ON_ERROR_STOP=1 --dbname=' + escapeshellarg(name)
+            + ' -c ' + escapeshellarg('SET ROLE ' + pgsql_owner(name)) + ' -f -')
+
+
+def sites_pgsql_copy(source, target):
+    return sites_pgsql_dump(source) + ' | ' + sites_pgsql_restore(target)
+
+
 def sites_db_drop_table(name, only):
     drop = 'DROP TABLE IF EXISTS `' + only + '`'
     return 'mariadb -uroot -e ' + escapeshellarg(drop) + ' -- ' + escapeshellarg(name)
@@ -416,6 +443,12 @@ ACTIONS = {
         reads(database, database, values.optional(import_account)), sites_db_restore_copy, stdin=dockerapi.CLIENT,
     ),
     'sitesDbDropTable': sites_db(reads(database, table), sites_db_drop_table),
+    'sitesPgsqlReady': in_service(
+        SITES_PGSQL, nothing, lambda context: ['pg_isready', '-q', '-h', '127.0.0.1', '-U', 'postgres'],
+    ),
+    'sitesPgsqlDump': sites_pgsql(database, sites_pgsql_dump),
+    'sitesPgsqlRestore': sites_pgsql(database, sites_pgsql_restore, stdin=dockerapi.CLIENT),
+    'sitesPgsqlCopy': sites_pgsql(reads(database, database), sites_pgsql_copy),
     'nginxConfigTest': fixed(SITES_HTTP, 'nginx', '-t', on_host=True),
     'apacheConfigTest': fixed(SITES_HTTP, 'apachectl', '-t', on_host=True),
     'openTcpSockets': fixed(SITES_HTTP, 'cat', '/proc/net/tcp'),

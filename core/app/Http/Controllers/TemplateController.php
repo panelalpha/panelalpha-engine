@@ -31,10 +31,12 @@ class TemplateController extends Controller
             .'/backup-containers/{container}/templates/{name} removes it. `name` is 1-64 lowercase letters, digits, - '
             .'and _, starting and ending with a letter or a digit, and not digits only (422 `template_name_invalid`). A '
             .'name that already holds anything in that store is refused with 409 `template_exists` when the call is '
-            .'made and again when the task starts: a template is never overwritten. The finished task carries '
+            .'made and again when the task starts: a template is never overwritten. So is a project with PostgreSQL '
+            .'databases, with 409 `template_pgsql_unsupported`: a project made from the template could not be given '
+            .'the PostgreSQL users that sign in to them. The finished task carries '
             .'`details.container_id`, `name` and `size_bytes`; a failed one removes what it uploaded and carries '
             .'`details.error_code` when the reason has one: `template_exists` (the name was taken by the time the task '
-            .'started), `template_busy`, `store_unreachable`. The manifest '
+            .'started), `template_busy`, `template_pgsql_unsupported`, `store_unreachable`. The manifest '
             .'holds the project\'s secrets and is not on the task: GET /backup-containers/{container}/templates/{name} '
             .'reads it. Only an unscoped token may call this. GET /system/info lists `backup_templates` in `features`.',
         security: [['bearerAuth' => []]],
@@ -49,7 +51,8 @@ class TemplateController extends Controller
         x: ['mcp-description' => 'Writes the whole project (files, every database, volumes, a container\'s ~/.panelalpha) '
             .'into a backup store as a named template, which any engine attached to the same store and prefix can '
             .'restore into a new project (project_create with source {"type": "template", "container", "name"}) or '
-            .'fill an empty one with. A name that already holds anything is refused with 409 template_exists. Answers '
+            .'fill an empty one with. A name that already holds anything is refused with 409 template_exists, a project '
+            .'with PostgreSQL databases with 409 template_pgsql_unsupported. Answers '
             .'a task; task_get shows size_bytes once it completes, and template_get reads the manifest. Refused 403 for a '
             .'project-scoped token.'],
         parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -59,7 +62,7 @@ class TemplateController extends Controller
             )),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: '`template_exists`, `template_busy`, `backup_container_read_only` for a read-only store, or the project is busy', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: '`template_exists`, `template_busy`, `template_pgsql_unsupported`, `backup_container_read_only` for a read-only store, or the project is busy', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error, `template_name_invalid` or `container_not_found`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 502, description: '`store_unreachable`: the store could not be read', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],

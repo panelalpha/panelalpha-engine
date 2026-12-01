@@ -26,6 +26,9 @@ final class SitesDbBrokerTest extends TestCase
             "{$client} compose.sitesDbRestoreCopy -- ".self::ENGINE.' alice_wp bob_wp bob_app',
             "{$client} compose.sitesDbCopy -- ".self::ENGINE." alice_wp bob_wp '' ''",
             "{$client} compose.sitesDbDropTable -- ".self::ENGINE.' bob_wp wp_posts',
+            "{$client} compose.sitesPgsqlDump -- ".self::ENGINE.' alice_app',
+            "{$client} compose.sitesPgsqlRestore -- ".self::ENGINE.' bob_app',
+            "{$client} compose.sitesPgsqlCopy -- ".self::ENGINE.' alice_app bob_app',
         ], [
             $lines->sitesDbDump('alice_wp', null),
             $lines->sitesDbDump('alice-wp', 'wp_$posts'),
@@ -35,6 +38,9 @@ final class SitesDbBrokerTest extends TestCase
             $lines->sitesDbRestoreCopy('alice_wp', 'bob_wp', 'bob_app'),
             $lines->sitesDbCopy('alice_wp', 'bob_wp', null, ''),
             $lines->sitesDbDropTable('bob_wp', 'wp_posts'),
+            $lines->sitesPgsqlDump('alice_app'),
+            $lines->sitesPgsqlRestore('bob_app'),
+            $lines->sitesPgsqlCopy('alice_app', 'bob_app'),
         ]);
     }
 
@@ -52,6 +58,9 @@ final class SitesDbBrokerTest extends TestCase
         yield 'restored copy into a database with a quote' => [fn (RootEngineComposeLines $l) => $l->sitesDbRestoreCopy('a', "b'", 'b_u')];
         yield 'restored copy import account with a backtick' => [fn (RootEngineComposeLines $l) => $l->sitesDbRestoreCopy('a', 'b', 'b`u')];
         yield 'restored copy import account that is root' => [fn (RootEngineComposeLines $l) => $l->sitesDbRestoreCopy('a', 'b', 'Root')];
+        yield 'PostgreSQL database with a quote' => [fn (RootEngineComposeLines $l) => $l->sitesPgsqlDump("a'b")];
+        yield 'PostgreSQL database with a double quote' => [fn (RootEngineComposeLines $l) => $l->sitesPgsqlRestore('a"b')];
+        yield 'PostgreSQL copy into a database with a space' => [fn (RootEngineComposeLines $l) => $l->sitesPgsqlCopy('a', 'b c')];
         yield 'relative project directory' => [fn (RootEngineComposeLines $l) => Privileged::engineComposeLines('opt/engine')->sitesDbRestore('a')];
         yield 'project directory climbing out' => [fn (RootEngineComposeLines $l) => Privileged::engineComposeLines('/opt/engine/..')->sitesDbRestore('a')];
     }

@@ -2066,6 +2066,22 @@ EOF
         sed -i 's/USERS_MYSQL_ROOT_PASSWORD=/USERS_MYSQL_ROOT_PASSWORD='$USERS_MYSQL_ROOT_PASSWORD'/' /opt/panelalpha/shared-hosting/.env
     fi
 
+    # sites-pgsql's superuser password. An .env from before sites-pgsql has no
+    # line for it, so it is appended rather than filled in. PostgreSQL keeps
+    # the password it was first started with; this only ever sets it once.
+    USERS_PGSQL_ROOT_PASSWORD=$(grep ^USERS_PGSQL_ROOT_PASSWORD= /opt/panelalpha/shared-hosting/.env | cut -d '=' -f2-)
+    if [ -z "${USERS_PGSQL_ROOT_PASSWORD}" ]; then
+        USERS_PGSQL_ROOT_PASSWORD=$(random-string 24)
+        if grep -q '^USERS_PGSQL_ROOT_PASSWORD=' /opt/panelalpha/shared-hosting/.env; then
+            sed -i 's/^USERS_PGSQL_ROOT_PASSWORD=.*/USERS_PGSQL_ROOT_PASSWORD='$USERS_PGSQL_ROOT_PASSWORD'/' /opt/panelalpha/shared-hosting/.env
+        else
+            if [ -n "$(tail -c1 /opt/panelalpha/shared-hosting/.env)" ]; then
+                echo "" >>/opt/panelalpha/shared-hosting/.env
+            fi
+            echo "USERS_PGSQL_ROOT_PASSWORD=${USERS_PGSQL_ROOT_PASSWORD}" >>/opt/panelalpha/shared-hosting/.env
+        fi
+    fi
+
     # create .env-core files based on example, only if not exists
     copy_missing /opt/panelalpha/shared-hosting/.env-core.example /opt/panelalpha/shared-hosting/.env-core
     # 0640 root:www-data before any secret goes in; sed -i keeps both.

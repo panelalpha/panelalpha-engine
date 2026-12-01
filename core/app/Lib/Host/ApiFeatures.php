@@ -67,6 +67,9 @@ final class ApiFeatures
     /** PUT /system/backup-key takes `current`: false adds the key for reading only; an engine without this ignores it and makes the key current. */
     public const BACKUP_KEY_READING_ONLY = 'backup_key_reading_only';
 
+    /** /projects/{username}/pgsql/ manages PostgreSQL databases; while the server is off every call there is 409 `pgsql_not_enabled`. */
+    public const PGSQL_DATABASES = 'pgsql_databases';
+
     /** @var list<string> */
     public const ALL = [
         self::PROJECT_SOURCE,
@@ -82,5 +85,6 @@ final class ApiFeatures
         self::BACKUP_CONTAINER_READ_ONLY,
         self::BACKUP_MANIFEST_KEY,
         self::BACKUP_KEY_READING_ONLY,
+        self::PGSQL_DATABASES,
     ];
 }

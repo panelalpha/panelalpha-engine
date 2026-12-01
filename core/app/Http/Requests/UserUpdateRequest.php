@@ -59,6 +59,7 @@ class UserUpdateRequest extends FormRequest
             'device_write_bps' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'bandwidth_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'mysql_databases_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
+            'pgsql_databases_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'ftp_accounts_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'sftp_accounts_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],
             'addon_domains_limit' => ['integer', 'nullable', new UnlimitedOrAtLeastZero],

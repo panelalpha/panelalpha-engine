@@ -207,7 +207,8 @@ class UserController extends Controller
             .'under the same name or another; its databases, logins and URL are pointed at the new project, its '
             .'WordPress keeps its users, keys and salts, and no administrator is set; 422 on `source.backup`: '
             .'`stored_backup_not_found`, `manifest_invalid`, `manifest_schema_unsupported`, `backup_not_whole` (a backup '
-            .'of the files or the databases alone), `manifest_incomplete`, `backup_items_missing`; unscoped tokens only; '
+            .'of the files or the databases alone), `manifest_incomplete`, `backup_items_missing`, '
+            .'`restore_into_pgsql_unsupported` (one holding PostgreSQL databases); unscoped tokens only; '
             .'`details.action` `create_from_backup`. A template or a backup whose manifest has its secret values sealed '
             .'with a backup key this engine does not hold (GET /system/backup-key) is refused before anything is made: '
             .'409 `backup_key_mismatch` on `source.name` or `source.backup`, with the `key_fingerprint` it needs. The task of a `template` or `backup` create carries `details.domain`, the '
@@ -341,6 +342,7 @@ class UserController extends Controller
                 new OA\Property(property: 'cpu_limit', type: 'number', format: 'float', example: 1.0, nullable: true, description: 'CPU cores, -1 for unlimited'),
                 new OA\Property(property: 'bandwidth_limit', type: 'integer', nullable: true, description: 'MB a month, -1 for unlimited. Reported against the month\'s transfer, never enforced'),
                 new OA\Property(property: 'mysql_databases_limit', type: 'integer', nullable: true, description: '-1 for unlimited'),
+                new OA\Property(property: 'pgsql_databases_limit', type: 'integer', nullable: true, description: '-1 for unlimited'),
                 new OA\Property(property: 'ftp_accounts_limit', type: 'integer', nullable: true, description: '-1 for unlimited'),
                 new OA\Property(property: 'sftp_accounts_limit', type: 'integer', nullable: true, description: '-1 for unlimited'),
                 new OA\Property(property: 'addon_domains_limit', type: 'integer', nullable: true, description: '-1 for unlimited'),
@@ -1180,6 +1182,7 @@ class UserController extends Controller
                 new OA\Property(property: 'device_write_bps', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
                 new OA\Property(property: 'bandwidth_limit', type: 'integer', nullable: true, description: 'MB a month, -1 for unlimited; null clears the limit. Reported against the month\'s transfer, never enforced', x: ['mcp-nullable' => true]),
                 new OA\Property(property: 'mysql_databases_limit', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
+                new OA\Property(property: 'pgsql_databases_limit', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
                 new OA\Property(property: 'ftp_accounts_limit', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
                 new OA\Property(property: 'sftp_accounts_limit', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
                 new OA\Property(property: 'addon_domains_limit', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
@@ -1220,6 +1223,7 @@ class UserController extends Controller
          *   device_write_bps?: int,
          *   bandwidth_limit?: int,
          *   mysql_databases_limit?: int,
+         *   pgsql_databases_limit?: int,
          *   ftp_accounts_limit?: int,
          *   sftp_accounts_limit?: int,
          *   addon_domains_limit?: int,

@@ -12,6 +12,7 @@ use App\Jobs\FillProject;
 use App\Jobs\PushState;
 use App\Jobs\RebuildProject;
 use App\Jobs\RenameMysqlDatabase;
+use App\Jobs\RenamePgsqlDatabase;
 use App\Jobs\RestoreBackup;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Project\ApiAccess;
@@ -125,6 +126,7 @@ class ProjectBusyException extends \RuntimeException
             FillProject::class => 'project fill',
             PushState::class => 'push',
             RenameMysqlDatabase::class => 'database rename',
+            RenamePgsqlDatabase::class => 'database rename',
             CreateBackup::class => 'backup',
             ApplyEnvVars::class => match ($task->details['action'] ?? null) {
                 ApiAccess::TASK_ACTION => 'API access apply',

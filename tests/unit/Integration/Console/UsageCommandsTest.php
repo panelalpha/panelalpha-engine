@@ -60,7 +60,7 @@ class UsageCommandsTest extends TestCase
             $table->json('details')->nullable();
             $table->timestamps();
         });
-        foreach (['ftp_accounts', 'sftp_accounts', 'mysql_databases'] as $name) {
+        foreach (['ftp_accounts', 'sftp_accounts', 'mysql_databases', 'pgsql_databases'] as $name) {
             Schema::create($name, function (Blueprint $table) {
                 $table->id();
                 $table->bigInteger('user_id')->index();
@@ -116,7 +116,7 @@ class UsageCommandsTest extends TestCase
         $this->assertCommand(0, '{"storage":{"usage":42,"maximum":null},"logs":{"usage":0,"maximum":null},"docker":{"usage":null,"maximum":null},"bandwidth":{"usage":4000,"maximum":10485760},'
             .'"addon_domains":{"usage":1,"maximum":null},"subdomains":{"usage":0,"maximum":null},'
             .'"ftp_accounts":{"usage":0,"maximum":null},"sftp_accounts":{"usage":0,"maximum":null},'
-            .'"mysql_databases":{"usage":1,"maximum":null}}', 'project:usage', ['project' => 'alice']);
+            .'"mysql_databases":{"usage":1,"maximum":null},"pgsql_databases":{"usage":0,"maximum":null}}', 'project:usage', ['project' => 'alice']);
     }
 
     public function test_project_usage_unknown_project(): void
