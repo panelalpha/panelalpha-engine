@@ -3,6 +3,7 @@
 namespace App\Lib\Backup\Stored;
 
 use App\Exceptions\ProblemException;
+use App\Lib\Task\CodedFailure;
 
 /** A backup found in its store, a template or a project's: its manifest, checked, and what the folder holds beside it. */
 final readonly class StoredBackup
@@ -89,6 +90,16 @@ final readonly class StoredBackup
 
         return ['code' => self::KEY_MISMATCH, 'key_fingerprint' => $fingerprint, 'message' => $this->name().' has its secret values sealed with the '
             ."backup key {$fingerprint}, which this engine does not hold. Set that key on this engine to restore it."];
+    }
+
+    /** The failure of a task that finds the key gone: the code, and the fingerprint of the key the manifest needs as a fact. */
+    public function keyFailure(): ?CodedFailure
+    {
+        $refusal = $this->keyRefusal();
+
+        return $refusal === null
+            ? null
+            : new CodedFailure($refusal['code'], $refusal['message'], facts: ['key_fingerprint' => $refusal['key_fingerprint']]);
     }
 
     /** @throws ProblemException 409 `backup_key_mismatch`, naming the fingerprint of the key the manifest needs */
