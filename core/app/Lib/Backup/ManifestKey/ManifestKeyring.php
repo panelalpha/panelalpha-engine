@@ -73,6 +73,14 @@ class ManifestKeyring
         return $held;
     }
 
+    /** @return list<string> the fingerprint of every key held, current and earlier; none when the keys cannot be read */
+    public function fingerprints(): array
+    {
+        $held = $this->describe();
+
+        return array_values(array_filter([$held['fingerprint'], ...array_column($held['earlier'], 'fingerprint')]));
+    }
+
     /** @return array{fingerprint: ?string, set_at: ?string, earlier: list<array{fingerprint: string, set_at: ?string}>, unreadable: bool} never a key */
     public function describe(): array
     {

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Lib\Backup\ManifestKey\RecordedEncryption;
 use App\System\Project\Backup\Manifest\BackupManifest;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -26,6 +27,7 @@ use Illuminate\Support\Carbon;
  * @property ?string $mysql_prefix
  * @property ?array $deleted_project
  * @property ?array<string, string> $mysql_password_hashes
+ * @property ?array{sealed: bool, cipher?: string, key_fingerprint?: string} $manifest_encryption
  * @property Carbon $created_at
  * @property Carbon $updated_at
  * @property ?User $user
@@ -51,6 +53,7 @@ class Backup extends Model
         'mysql_prefix',
         'deleted_project',
         'mysql_password_hashes',
+        'manifest_encryption',
     ];
 
     /** A deleted project's MySQL password hashes are never part of a backup's array or JSON. */
@@ -63,6 +66,7 @@ class Backup extends Model
         'project_deleted_at' => 'datetime',
         'deleted_project' => 'array',
         'mysql_password_hashes' => 'encrypted:array',
+        'manifest_encryption' => 'array',
     ];
 
     /**
@@ -102,6 +106,13 @@ class Backup extends Model
     public function manifestItem(): ?BackupItem
     {
         return $this->items->first(static fn (BackupItem $item): bool => ($item->details['type'] ?? null) === BackupManifest::TYPE);
+    }
+
+    /** Keeps how the manifest just written was sealed: with the backup key of $fingerprint, or plain for null. */
+    public function recordManifestEncryption(?string $fingerprint): void
+    {
+        $this->manifest_encryption = RecordedEncryption::record($fingerprint);
+        $this->save();
     }
 
     /** Whether it was taken before backups held the account config: such a backup holds no manifest either. */

@@ -54,6 +54,8 @@ export interface BackupRecord {
   async_status: Record<string, unknown> | null;
   error: string | null;
   size_bytes?: number;
+  /** null: plain or no manifest; `{recorded: false}`: written before the engine recorded it, so unknown. */
+  encryption?: ManifestEncryption | { recorded: false } | null;
   created_at?: string;
   updated_at?: string;
   container?: BackupContainer;

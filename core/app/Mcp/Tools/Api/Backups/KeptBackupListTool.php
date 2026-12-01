@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Description(<<<'MARKDOWN'
     List the backups kept from deleted projects
 
-    Lists the backups kept when projects were deleted with keep_backups, newest delete first; project_username narrows them to one deleted project's name. A project created later under that name does not own them. Each says when it expires (expires_at). Refused 403 for a project-scoped token.
+    Lists the backups kept when projects were deleted with keep_backups, newest delete first; project_username narrows them to one deleted project's name. A project created later under that name does not own them. Each says when it expires (expires_at) and, in `encryption`, which backup key its manifest is sealed with: null for plain, {cipher, key_fingerprint, readable}, or {"recorded": false} when it was written before the engine recorded that (unknown, not plain). Refused 403 for a project-scoped token.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]

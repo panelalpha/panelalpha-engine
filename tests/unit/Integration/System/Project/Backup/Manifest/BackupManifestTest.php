@@ -118,6 +118,7 @@ class BackupManifestTest extends TestCase
         $this->assertSame('alice_app', $written['mysql']['users'][0]['name']);
         $this->assertSame('db-secret', ManifestEncryption::open($written, $key)['environment']['app_database_password']);
         $this->assertSame(1, $manifest->document()['schema_version']);
+        $this->assertSame($key->fingerprint(), $manifest->sealedWith());
     }
 
     public function test_the_key_set_on_the_engine_is_the_one_a_manifest_is_sealed_with(): void
@@ -128,6 +129,7 @@ class BackupManifestTest extends TestCase
         ]);
 
         $plain = json_decode((string) file_get_contents($manifest->write($this->stagingDir)['path']), true, flags: JSON_THROW_ON_ERROR);
+        $plainSealedWith = $manifest->sealedWith();
         (new ManifestKeyring)->set(FixedManifestKeys::key(1));
         (new ManifestKeyring)->set(FixedManifestKeys::key(2));
         $sealed = json_decode((string) file_get_contents($manifest->write($this->stagingDir)['path']), true, flags: JSON_THROW_ON_ERROR);
@@ -135,6 +137,7 @@ class BackupManifestTest extends TestCase
         $this->assertSame([1, 'db-secret'], [$plain['schema_version'], $plain['environment']['app_database_password']]);
         $this->assertArrayNotHasKey('encryption', $plain);
         $this->assertSame(FixedManifestKeys::key(2)->fingerprint(), $sealed['encryption']['key_fingerprint']);
+        $this->assertSame([null, FixedManifestKeys::key(2)->fingerprint()], [$plainSealedWith, $manifest->sealedWith()]);
     }
 
     public function test_a_manifest_is_not_written_plain_when_the_stored_key_cannot_be_read(): void

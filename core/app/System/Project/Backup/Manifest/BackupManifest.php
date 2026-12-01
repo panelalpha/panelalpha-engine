@@ -22,6 +22,8 @@ final class BackupManifest
 
     public const string TYPE = 'manifest';
 
+    private ?string $sealedWith = null;
+
     /**
      * @param  list<ManifestSection>  $sections
      * @param  list<array<string, mixed>>|null  $items  the items as {@see items()} lists them, for a backup with no rows
@@ -70,6 +72,12 @@ final class BackupManifest
         return ['path' => $path, 'file' => self::FILE, 'type' => self::TYPE, 'name' => self::TYPE];
     }
 
+    /** The fingerprint of the backup key the last {@see write()} sealed with; null when it wrote the secret values plain. */
+    public function sealedWith(): ?string
+    {
+        return $this->sealedWith;
+    }
+
     /** @return array<string, mixed> the manifest with its secret values in plain, as {@see write()} seals them */
     public function document(): array
     {
@@ -99,6 +107,7 @@ final class BackupManifest
     private function sealed(array $document): array
     {
         $key = ($this->keys ?? new ManifestKeyring)->current();
+        $this->sealedWith = $key?->fingerprint();
 
         return $key === null ? $document : ManifestEncryption::seal($document, $key);
     }

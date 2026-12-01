@@ -192,12 +192,23 @@ test.describe('the backup key for the secrets in a manifest', () => {
           const listed = await api.listStoredBackupsRaw(store.data.id, user.username);
           const row = (listed.body as { data: StoredBackupSummary[] }).data[0];
           expect(row.encryption?.readable).toBe(true);
+
+          const own = await api.getProjectBackup(user.username, created.data.id);
+          expect(own.data.encryption, 'recorded on the backup when it was written').toEqual(
+            stored.encryption
+          );
         });
 
         await test.step('without the key it is still listed and inspected, and not restored', async () => {
           const removed = await api.deleteBackupKeyRaw(key.fingerprint);
           await expectStatus(removed, 200, JSON.stringify(removed.body));
           expect(held(removed).set).toBe(false);
+          const own = await api.getProjectBackup(user.username, created.data.id);
+          expect(own.data.encryption, 'the key is no longer held').toEqual({
+            cipher: 'xchacha20-poly1305-ietf',
+            key_fingerprint: key.fingerprint,
+            readable: false,
+          });
 
           for (const holding of [undefined, other]) {
             if (holding !== undefined) {
