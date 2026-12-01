@@ -44,6 +44,10 @@ class ScheduledBackups
             return $this->skipEmpty($schedule);
         }
 
+        if ($schedule->container->read_only) {
+            return $this->skipReadOnly($schedule);
+        }
+
         if ($this->projectBusy($user)) {
             return $this->recordBusy($schedule);
         }
@@ -59,6 +63,16 @@ class ScheduledBackups
         $schedule->save();
 
         return ScheduledBackupRun::nothingSelected($schedule);
+    }
+
+    /** Nothing is written into a read-only store, so the run is given up and says why. */
+    private function skipReadOnly(BackupSchedule $schedule): ScheduledBackupRun
+    {
+        $schedule->last_error = "Backup container '{$schedule->container?->name}' is read-only; this run was skipped.";
+        $schedule->advanceNextRun();
+        $schedule->save();
+
+        return ScheduledBackupRun::readOnlyContainer($schedule);
     }
 
     private function recordBusy(BackupSchedule $schedule): ScheduledBackupRun

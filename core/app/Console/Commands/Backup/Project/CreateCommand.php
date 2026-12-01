@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Backup\Project;
 
+use App\Exceptions\BackupContainerReadOnlyException;
 use App\Exceptions\DeployAlreadyRunningException;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
@@ -35,6 +36,12 @@ class CreateCommand extends Command
             $this->error($containerIdOrName === null
                 ? 'This server has no default backup container; name one with --container.'
                 : "Backup container '{$containerIdOrName}' not found.");
+
+            return 1;
+        }
+
+        if ($container->read_only) {
+            $this->error(BackupContainerReadOnlyException::of($container, "no backup of '{$username}' was taken into it")->getMessage());
 
             return 1;
         }

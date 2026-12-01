@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Exceptions\BackupContainerReadOnlyException;
 use App\Exceptions\DeployAlreadyRunningException;
 use App\Jobs\Concerns\AttachTask;
 use App\Lib\Project\BackupRetention;
@@ -51,7 +52,9 @@ class CreateBackup implements ShouldQueue
                 throw new RuntimeException($record->error ?? 'Backup failed');
             }
 
-            app(BackupRetention::class)->prune($record);
+            foreach (app(BackupRetention::class)->prune($record) as $kept) {
+                $this->logTask("Retention kept backup {$kept->id}: backup container '{$kept->container?->name}' is read-only.");
+            }
         });
     }
 
@@ -67,14 +70,14 @@ class CreateBackup implements ShouldQueue
     }
 
     /**
-     * A deploy, backup or restore already holding the lock fails the row too,
+     * A deploy, backup or restore already holding the lock, or a store that is read-only by now, fails the row too,
      * or a poller would see it stay `pending`.
      */
     private function runBackup(User $user, BackupRecord $record): void
     {
         try {
             $user->project()->backup($record)->run();
-        } catch (DeployAlreadyRunningException $e) {
+        } catch (DeployAlreadyRunningException|BackupContainerReadOnlyException $e) {
             $this->recordFailure($record, $e->getMessage());
 
             throw new RuntimeException($e->getMessage(), 0, $e);

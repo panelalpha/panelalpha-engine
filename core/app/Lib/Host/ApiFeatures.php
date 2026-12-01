@@ -58,6 +58,9 @@ final class ApiFeatures
      */
     public const BACKUP_SOURCE_STORED = 'backup_source_stored';
 
+    /** POST and PUT /backup-containers take `read_only`; a write into, or a delete from, such a store answers 409. */
+    public const BACKUP_CONTAINER_READ_ONLY = 'backup_container_read_only';
+
     /** @var list<string> */
     public const ALL = [
         self::PROJECT_SOURCE,
@@ -70,5 +73,6 @@ final class ApiFeatures
         self::BACKUP_KEPT_RESTORE_INTO,
         self::BACKUP_TEMPLATES,
         self::BACKUP_SOURCE_STORED,
+        self::BACKUP_CONTAINER_READ_ONLY,
     ];
 }

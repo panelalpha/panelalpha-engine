@@ -36,6 +36,7 @@ abstract class BackupContainerCommand extends Command
         {--sftp-password= : SFTP password}
         {--sftp-private-key= : SFTP private key}
         {--sftp-passphrase= : SFTP private key passphrase}
+        {--read-only : Only read from the container: nothing is written into it or deleted from it}
         {--force : Skip confirmation}';
 
     /**

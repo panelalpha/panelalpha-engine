@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use League\Flysystem\AwsS3V3\AwsS3V3Adapter;
 use League\Flysystem\FileAttributes;
 use League\Flysystem\Filesystem;
+use League\Flysystem\FilesystemException;
 use League\Flysystem\FilesystemOperator;
 use League\Flysystem\UnableToDeleteFile;
 use League\Flysystem\UnableToListContents;
@@ -107,6 +108,15 @@ final class S3 extends AbstractStorage
             $this->filesystem->delete(self::PROBE_FILE);
         } catch (UnableToWriteFile|UnableToDeleteFile $exception) {
             throw new RuntimeException('Backup storage is not writable: '.$exception->reason(), 0, $exception);
+        }
+    }
+
+    public function testReadable(): void
+    {
+        try {
+            $this->filesystem->listContents('', false)->toArray();
+        } catch (FilesystemException $exception) {
+            throw new RuntimeException('Backup storage is not readable: '.$exception->getMessage(), 0, $exception);
         }
     }
 

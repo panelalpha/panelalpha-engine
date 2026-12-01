@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Auth\SystemProjects;
 use App\Auth\TokenAbilities;
+use App\Exceptions\BackupContainerReadOnlyException;
 use App\Exceptions\DeployAlreadyRunningException;
 use App\Exceptions\DeployBusyException;
 use App\Exceptions\ProblemException;
@@ -1379,7 +1380,7 @@ class UserController extends Controller
             )),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE.' send `keep_backups`', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'The delete is refused: a task, deploy or push is working on the project, or its staging copy still exists. '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: 'The delete is refused: a task, deploy or push is working on the project, its staging copy still exists, or a backup it would delete is in a read-only backup container (`backup_container_read_only`; nothing is torn down). '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -1407,7 +1408,7 @@ class UserController extends Controller
     {
         try {
             return $this->projectDeleter()->delete($user, $keepBackups);
-        } catch (ProjectBusyException|ProblemException $e) {
+        } catch (ProjectBusyException|ProblemException|BackupContainerReadOnlyException $e) {
             throw $e;
         } catch (\Exception $e) {
             Log::warning(

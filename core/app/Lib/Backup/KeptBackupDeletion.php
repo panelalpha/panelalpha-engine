@@ -2,6 +2,7 @@
 
 namespace App\Lib\Backup;
 
+use App\Exceptions\BackupContainerReadOnlyException;
 use App\Jobs\DeleteBackup;
 use App\Models\Backup as BackupRecord;
 use App\Models\Task;
@@ -13,8 +14,11 @@ use App\Models\Task;
  */
 final class KeptBackupDeletion
 {
+    /** @throws BackupContainerReadOnlyException */
     public static function queue(BackupRecord $backup): Task
     {
+        $backup->loadMissing('container');
+        $backup->container?->assertWritable("backup {$backup->id} was not deleted");
         $backup->setDeleteStatus('pending');
         $backup->error = null;
         $backup->save();

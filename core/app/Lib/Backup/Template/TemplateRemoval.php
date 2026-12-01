@@ -2,6 +2,7 @@
 
 namespace App\Lib\Backup\Template;
 
+use App\Exceptions\BackupContainerReadOnlyException;
 use App\Exceptions\ProblemException;
 use App\Jobs\DeleteTemplate;
 use App\Lib\Task\TaskTrigger;
@@ -19,10 +20,11 @@ class TemplateRemoval
 
     public function __construct(private readonly TemplateLibrary $library) {}
 
-    /** @throws ProblemException 404 `template_not_found` for a name that holds nothing, 409 `template_busy` */
+    /** @throws ProblemException|BackupContainerReadOnlyException 404 `template_not_found` for a name that holds nothing, 409 `template_busy` or `backup_container_read_only` */
     public function queue(BackupContainer $container, string $name): Task
     {
         $location = $this->existing($container, $name);
+        $container->assertWritable("template '{$name}' was not deleted");
         TemplateCreation::assertNoOtherTask($location);
 
         $task = Task::start(
@@ -44,10 +46,12 @@ class TemplateRemoval
      * The manifest goes last: until then the template still reads as one whose items are missing, never as a whole one.
      *
      * @throws ProblemException 404 `template_not_found` for a name that holds nothing
+     * @throws BackupContainerReadOnlyException
      */
     public function remove(BackupContainer $container, string $name): void
     {
         $location = $this->existing($container, $name);
+        $container->assertWritable("template '{$name}' was not deleted");
         $storage = $this->library->storage($container);
         $files = array_keys($this->library->objects($storage, $location));
         usort($files, static fn (string $a, string $b): int => ($a === BackupManifest::FILE) <=> ($b === BackupManifest::FILE));

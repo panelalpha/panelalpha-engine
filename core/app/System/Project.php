@@ -335,6 +335,7 @@ class Project
     public function destroy(bool $keepBackups = false): array
     {
         $this->assertDeletable();
+        $this->assertBackupsDeletable($keepBackups);
         $user = $this->model;
         $kept = $keepBackups ? KeptBackups::of($this) : null;
 
@@ -527,6 +528,20 @@ class Project
         $user = $this->model;
         if ($user->stagingUser()->exists()) {
             throw ProblemException::conflict('project', 'staging', self::stagingRefusal($user));
+        }
+    }
+
+    /** A backup the delete would remove from a read-only store stops it before anything is torn down. */
+    public function assertBackupsDeletable(bool $keepBackups): void
+    {
+        $user = $this->model;
+        foreach ($user->backups()->with(['container', 'items'])->get() as $record) {
+            if (! $record instanceof BackupRecord || ($keepBackups && KeptBackups::keeps($record))) {
+                continue;
+            }
+            $record->container?->assertWritable(
+                "project '{$user->username}' was not deleted, as its backup {$record->id} there cannot be deleted"
+            );
         }
     }
 

@@ -17,6 +17,9 @@ enum ScheduledBackupOutcome
     /** The schedule selects neither files nor databases; this occurrence is given up. */
     case NothingSelected;
 
+    /** Its container is read-only; this occurrence is given up. */
+    case ReadOnlyContainer;
+
     /** Its project or container is gone; the schedule is turned off. */
     case Disabled;
 }

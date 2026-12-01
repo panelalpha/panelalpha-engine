@@ -11,7 +11,7 @@ class TestCommand extends Command
 {
     protected $signature = 'backup:container:test {container : Container ID or name}';
 
-    protected $description = 'Test backup container connectivity';
+    protected $description = 'Test backup container connectivity; a read-only container is listed, never written to';
 
     public function handle(): int
     {

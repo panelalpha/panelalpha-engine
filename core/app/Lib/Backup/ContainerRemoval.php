@@ -12,6 +12,8 @@ final class ContainerRemoval
 
     public const HAS_BACKUPS = 'container_has_backups';
 
+    public const IS_DEFAULT = 'container_is_default';
+
     /**
      * The projects whose enabled schedule backs up into the store, by name.
      *
@@ -80,6 +82,16 @@ final class ContainerRemoval
         $backups = $count === 1 ? '1 backup' : "{$count} backups";
 
         return "Cannot delete backup container while it holds {$backups}. Pass {$deleteFlag} to remove them with the container.";
+    }
+
+    /** A read-only store's backups are never deleted, so it goes only once it holds none. */
+    public static function assertBackupsDeletable(BackupContainer $container, int $count): void
+    {
+        if ($count === 0) {
+            return;
+        }
+        $backups = $count === 1 ? 'the 1 backup' : "the {$count} backups";
+        $container->assertWritable("it was not deleted, as {$backups} it holds cannot be deleted with it");
     }
 
     /** @param  list<string>  $projects */

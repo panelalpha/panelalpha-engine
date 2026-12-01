@@ -2,6 +2,7 @@
 
 namespace App\Lib\Backup\Template;
 
+use App\Exceptions\BackupContainerReadOnlyException;
 use App\Exceptions\ProblemException;
 use App\Jobs\CreateTemplate;
 use App\Jobs\DeleteTemplate;
@@ -23,10 +24,11 @@ class TemplateCreation
 
     public function __construct(private readonly TemplateLibrary $library) {}
 
-    /** @throws ProblemException 409 `template_exists` or `template_busy` */
+    /** @throws ProblemException|BackupContainerReadOnlyException 409 `template_exists`, `template_busy` or `backup_container_read_only` */
     public function queue(User $project, BackupContainer $container, string $name): Task
     {
         Projects::assertIdle($project);
+        $container->assertWritable("template '{$name}' was not written");
         $location = new TemplateLocation($container, TemplateName::assertValid($name));
         self::assertNoOtherTask($location);
         $this->library->assertFree($location);
@@ -55,6 +57,7 @@ class TemplateCreation
      */
     public function create(User $project, BackupContainer $container, string $name, ?int $taskId): array
     {
+        $container->assertWritable("template '{$name}' was not written");
         $location = new TemplateLocation($container, TemplateName::assertValid($name));
         self::assertNoOtherTask($location, $taskId);
         $this->library->assertFree($location);

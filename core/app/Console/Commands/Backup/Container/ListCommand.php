@@ -31,10 +31,11 @@ class ListCommand extends Command
                 'driver' => $container->driver,
                 'location' => $container->location,
                 'default' => $container->is_default ? 'yes' : '',
+                'read_only' => $container->read_only ? 'yes' : '',
             ];
         }
 
-        $this->table(['ID', 'Name', 'Driver', 'Location', 'Default'], $rows);
+        $this->table(['ID', 'Name', 'Driver', 'Location', 'Default', 'Read-only'], $rows);
 
         return 0;
     }
