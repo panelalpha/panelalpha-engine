@@ -2,6 +2,9 @@
 
 namespace App\Console\Commands\Backup\Project;
 
+use App\Lib\Backup\ManifestKey\HeldKeys;
+use App\Lib\Backup\ManifestKey\ManifestKeyring;
+use App\Lib\Backup\ManifestKey\RecordedEncryption;
 use App\Models\Backup as BackupRecord;
 use App\Models\User;
 use Illuminate\Console\Command;
@@ -14,7 +17,7 @@ class ShowCommand extends Command
 
     protected $description = 'Show a project backup and its items';
 
-    public function handle(): int
+    public function handle(ManifestKeyring $keys): int
     {
         $username = (string) $this->argument('project');
         $backupId = (string) $this->argument('backup');
@@ -55,6 +58,7 @@ class ShowCommand extends Command
         $this->line('Created:     '.($backup->created_at?->format('Y-m-d H:i:s') ?? '-'));
         $this->line('Updated:     '.($backup->updated_at?->format('Y-m-d H:i:s') ?? '-'));
         $this->line('Size:        '.$this->formatBytes((int) $backup->items->sum('size_bytes')));
+        $this->line('Backup key:  '.RecordedEncryption::label($backup, HeldKeys::of($keys)));
         if ($backup->error !== null) {
             $this->line('Error:       '.$backup->error);
         }

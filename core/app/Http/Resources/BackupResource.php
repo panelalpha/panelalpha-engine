@@ -2,6 +2,8 @@
 
 namespace App\Http\Resources;
 
+use App\Lib\Backup\ManifestKey\HeldKeys;
+use App\Lib\Backup\ManifestKey\RecordedEncryption;
 use App\Models\Backup as BackupRecord;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -22,6 +24,7 @@ class BackupResource extends JsonResource
             'async_status' => $backup->async_status,
             'error' => $backup->error,
             'size_bytes' => $this->sizeBytes($backup),
+            'encryption' => RecordedEncryption::of($backup, HeldKeys::forRequest($request)),
             'created_at' => $backup->created_at->toIso8601String(),
             'updated_at' => $backup->updated_at->toIso8601String(),
         ];

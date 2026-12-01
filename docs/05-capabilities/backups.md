@@ -194,6 +194,16 @@ Each secret value is replaced by `{"$encrypted": "<base64>"}`: a 24-byte nonce o
 - **A sealed value that was changed**, moved, or replaced by a plain one makes the whole manifest `manifest_invalid` (422), on inspect, create and fill alike. All sealed values are opened before anything is restored, so a restore never stops halfway over one.
 - **An Engine older than this** reads `schema_version` 1 only and answers `manifest_schema_unsupported` for a sealed manifest. It never takes a sealed value for a password.
 
+**Which keys this Engine's own backups use.** `GET /projects/{username}/backups`, a single backup, and the kept backups (`GET /backups/kept`) carry `encryption` on every row, so a panel can count the keys still in use without reading a store. The Engine records it on the backup when it writes the manifest and reads no manifest to answer, which makes it as cheap for a remote store as for a local one. It has three forms:
+
+| `encryption` | Meaning |
+|---|---|
+| `null` | The manifest holds its secret values in plain. Also a backup with no manifest: one still being written, a failed one, or one older than manifests. |
+| `{"cipher", "key_fingerprint", "readable"}` | Sealed with that backup key. `readable` says whether the Engine holds the key now, so it turns false when the key is removed and true when it is set again. |
+| `{"recorded": false}` | The backup has a manifest, written before the Engine recorded this. It may be plain or sealed: do not count it as plain. `GET /backup-containers/{container}/stored-backups/{project}/{backup}` reads the manifest and says which. |
+
+A token limited to the project sees `encryption` on its own backups, though it cannot read `GET /system/backup-key`. What it learns is the fingerprint of the key that sealed them and whether the Engine still holds it. A fingerprint is the start of a SHA-256 of the key: it names the key and gives nothing of it away. `pae project:backup:list`, `project:backup:show`, `backup:kept:list` and `backup:kept:show` print the same as a `Backup key` column or line: `-`, the fingerprint (with `(not held)`), or `not recorded`.
+
 **Plain manifests stay readable.** One written before a key was set, or by an Engine without one, restores as before on any Engine, key or no key.
 
 **An inspect never returns a secret value.** The same values a key seals are left out of what `GET /backup-containers/{container}/templates/{name}`, `GET /backup-containers/{container}/stored-backups/{project}/{backup}`, their `pae ... show --json` commands and the `template_get` and `stored_backup_get` tools answer. In a plain manifest each is shown as `{"hidden": true}`, in a sealed one as `{"encrypted": true}`, so the two can be told apart. A value that is null in a plain manifest, such as the hash of a site password that is not set, stays null. A restore reads the real values from the store; the answer is only what is shown. To read a plain manifest's values, read `manifest.json` in the store itself, or download that item from the backup on the Engine that took it (`GET /projects/{username}/backups/{id}/items/{item}/download`), which hands over the stored file as it is.

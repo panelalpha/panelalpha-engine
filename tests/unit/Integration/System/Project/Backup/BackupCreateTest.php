@@ -71,6 +71,7 @@ class BackupCreateTest extends TestCase
             $table->string('note')->nullable();
             $table->json('contents')->nullable();
             $table->json('async_status')->nullable();
+            $table->json('manifest_encryption')->nullable();
             $table->json('restore_details')->nullable();
             $table->text('error')->nullable();
             $table->timestamps();
@@ -191,6 +192,7 @@ class BackupCreateTest extends TestCase
 
         $this->assertSame(5, count($storage->putKeys));
         $this->assertSame('alice/1/manifest.json', $storage->putKeys[4], 'the manifest goes up last');
+        $this->assertSame(['sealed' => false], $record->manifest_encryption);
     }
 
     public function test_put_failure_marks_backup_failed_and_cleans_up(): void

@@ -51,10 +51,10 @@ class ProjectBackupListShowCommandTest extends TestCase
         $this->backup($bob, $box, 'completed', [7]);
 
         $this->artisan('project:backup:list', ['project' => 'alice'])
-            ->expectsTable(['ID', 'Container', 'Status', 'Created', 'Size', 'Error'], [
-                [$large->id, "box (#{$box->id})", 'completed', $large->created_at->format('Y-m-d H:i:s'), '3 MB', '-'],
-                [$medium->id, "box (#{$box->id})", 'failed', $medium->created_at->format('Y-m-d H:i:s'), '2 KB', 'disk full'],
-                [$small->id, "box (#{$box->id})", 'completed', $small->created_at->format('Y-m-d H:i:s'), '512 B', '-'],
+            ->expectsTable(['ID', 'Container', 'Status', 'Created', 'Size', 'Backup key', 'Error'], [
+                [$large->id, "box (#{$box->id})", 'completed', $large->created_at->format('Y-m-d H:i:s'), '3 MB', '-', '-'],
+                [$medium->id, "box (#{$box->id})", 'failed', $medium->created_at->format('Y-m-d H:i:s'), '2 KB', '-', 'disk full'],
+                [$small->id, "box (#{$box->id})", 'completed', $small->created_at->format('Y-m-d H:i:s'), '512 B', '-', '-'],
             ])
             ->assertExitCode(0);
     }
@@ -71,8 +71,8 @@ class ProjectBackupListShowCommandTest extends TestCase
         ]);
 
         $this->artisan('project:backup:list', ['project' => 'alice'])
-            ->expectsTable(['ID', 'Container', 'Status', 'Created', 'Size', 'Error'], [
-                [$record->id, "box (#{$box->id})", '-', $record->created_at->format('Y-m-d H:i:s'), '0 B', '-'],
+            ->expectsTable(['ID', 'Container', 'Status', 'Created', 'Size', 'Backup key', 'Error'], [
+                [$record->id, "box (#{$box->id})", '-', $record->created_at->format('Y-m-d H:i:s'), '0 B', '-', '-'],
             ])
             ->assertExitCode(0);
     }

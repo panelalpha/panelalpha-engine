@@ -255,7 +255,9 @@ class Backup
     {
         $transfer = $this->transfer();
         $transfer->upload($container, $storage, $this->capture()->manifest($stagingDir));
-        $transfer->upload($container, $storage, [$this->manifest()->write($stagingDir)]);
+        $manifest = $this->manifest();
+        $transfer->upload($container, $storage, [$manifest->write($stagingDir)]);
+        $this->record->recordManifestEncryption($manifest->sealedWith());
     }
 
     private function requireContainer(): BackupContainer

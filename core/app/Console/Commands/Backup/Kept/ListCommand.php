@@ -3,6 +3,9 @@
 namespace App\Console\Commands\Backup\Kept;
 
 use App\Lib\Backup\KeptBackupRetention;
+use App\Lib\Backup\ManifestKey\HeldKeys;
+use App\Lib\Backup\ManifestKey\ManifestKeyring;
+use App\Lib\Backup\ManifestKey\RecordedEncryption;
 use App\Models\Backup as BackupRecord;
 use Illuminate\Console\Command;
 
@@ -16,7 +19,7 @@ class ListCommand extends Command
 
     protected $description = 'List the backups kept from deleted projects';
 
-    public function handle(): int
+    public function handle(ManifestKeyring $keys): int
     {
         $query = BackupRecord::query()->kept()->with(['container', 'items'])
             ->orderByDesc('project_deleted_at')->orderByDesc('created_at')->orderByDesc('id');
@@ -25,9 +28,10 @@ class ListCommand extends Command
             $query->where('username', $project);
         }
         $backups = $query->get();
+        $held = HeldKeys::of($keys);
 
         if ($this->option('json')) {
-            $this->line((string) json_encode($backups->map(fn (BackupRecord $b): array => self::row($b))->all(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+            $this->line((string) json_encode($backups->map(fn (BackupRecord $b): array => self::row($b, $held))->all(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
             return 0;
         }
@@ -39,7 +43,7 @@ class ListCommand extends Command
         }
 
         $this->table(
-            ['ID', 'Project', 'Kind', 'Deleted', 'Expires', 'Container', 'Created', 'Size'],
+            ['ID', 'Project', 'Kind', 'Deleted', 'Expires', 'Container', 'Created', 'Size', 'Backup key'],
             $backups->map(fn (BackupRecord $b): array => [
                 $b->id,
                 $b->username,
@@ -49,6 +53,7 @@ class ListCommand extends Command
                 $b->container !== null ? $b->container->name.' (#'.$b->container->id.')' : '#'.$b->container_id,
                 $b->created_at->format('Y-m-d H:i:s'),
                 self::size($b),
+                RecordedEncryption::label($b, $held),
             ])->all()
         );
 
@@ -56,7 +61,7 @@ class ListCommand extends Command
     }
 
     /** @return array<string, mixed> */
-    private static function row(BackupRecord $backup): array
+    private static function row(BackupRecord $backup, HeldKeys $held): array
     {
         return [
             'id' => $backup->id,
@@ -69,6 +74,7 @@ class ListCommand extends Command
             'note' => $backup->note,
             'created_at' => $backup->created_at->toIso8601String(),
             'size_bytes' => (int) $backup->items->sum('size_bytes'),
+            'encryption' => RecordedEncryption::of($backup, $held),
         ];
     }
 }

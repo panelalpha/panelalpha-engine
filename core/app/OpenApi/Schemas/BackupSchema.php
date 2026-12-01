@@ -35,6 +35,12 @@ use OpenApi\Attributes as OA;
             ]),
         new OA\Property(property: 'error', type: 'string', nullable: true),
         new OA\Property(property: 'size_bytes', type: 'integer', example: 1048576),
+        new OA\Property(property: 'encryption', nullable: true, properties: [
+            new OA\Property(property: 'cipher', type: 'string', example: 'xchacha20-poly1305-ietf', description: 'Only for a sealed manifest.'),
+            new OA\Property(property: 'key_fingerprint', type: 'string', example: '3f9a1c0b77d2e4a6', description: 'Only for a sealed manifest: the backup key its secret values are sealed with.'),
+            new OA\Property(property: 'readable', type: 'boolean', description: 'Only for a sealed manifest: whether this engine holds that key now (GET /system/backup-key).'),
+            new OA\Property(property: 'recorded', type: 'boolean', enum: [false], description: 'Only in `{"recorded": false}`, the whole value for a backup whose manifest was written before the engine recorded this: it may be plain or sealed, and only the store says which (GET /backup-containers/{container}/stored-backups/{project}/{backup}).'),
+        ], type: 'object', description: 'How the secret values of the backup\'s manifest.json are sealed, as the engine recorded it on the backup when it wrote the manifest; no manifest is read for it. One of three: null for plain secret values, and for a backup with no manifest (one still being written, a failed one, one older than manifests); `{cipher, key_fingerprint, readable}` for a manifest sealed with a backup key, `readable` judged by the keys held now; `{"recorded": false}` for a backup written before the engine recorded it, which is unknown and must not be read as plain.'),
         new OA\Property(property: 'created_at', type: 'string', format: 'date-time'),
         new OA\Property(property: 'updated_at', type: 'string', format: 'date-time'),
         new OA\Property(property: 'container', ref: '#/components/schemas/BackupContainer', nullable: true),

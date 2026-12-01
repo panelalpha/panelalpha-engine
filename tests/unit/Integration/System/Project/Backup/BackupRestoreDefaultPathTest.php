@@ -82,6 +82,7 @@ class BackupRestoreDefaultPathTest extends TestCase
             $table->string('note')->nullable();
             $table->json('contents')->nullable();
             $table->json('async_status')->nullable();
+            $table->json('manifest_encryption')->nullable();
             $table->json('restore_details')->nullable();
             $table->text('error')->nullable();
             $table->timestamps();

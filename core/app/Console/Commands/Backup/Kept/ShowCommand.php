@@ -3,6 +3,9 @@
 namespace App\Console\Commands\Backup\Kept;
 
 use App\Lib\Backup\KeptBackupRetention;
+use App\Lib\Backup\ManifestKey\HeldKeys;
+use App\Lib\Backup\ManifestKey\ManifestKeyring;
+use App\Lib\Backup\ManifestKey\RecordedEncryption;
 use App\Models\BackupItem;
 use Illuminate\Console\Command;
 
@@ -14,7 +17,7 @@ class ShowCommand extends Command
 
     protected $description = 'Show a backup kept from a deleted project, and its items';
 
-    public function handle(): int
+    public function handle(ManifestKeyring $keys): int
     {
         $backup = $this->keptOrFail((string) $this->argument('backup'));
         $container = $backup->container;
@@ -27,6 +30,7 @@ class ShowCommand extends Command
         $this->line('Container:   '.($container !== null ? $container->name.' (#'.$container->id.')' : '#'.$backup->container_id));
         $this->line('Created:     '.$backup->created_at->format('Y-m-d H:i:s'));
         $this->line('Size:        '.self::size($backup));
+        $this->line('Backup key:  '.RecordedEncryption::label($backup, HeldKeys::of($keys)));
         if ($backup->note !== null) {
             $this->line('Note:        '.$backup->note);
         }

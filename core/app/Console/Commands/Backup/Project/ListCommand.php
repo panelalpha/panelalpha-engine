@@ -2,6 +2,9 @@
 
 namespace App\Console\Commands\Backup\Project;
 
+use App\Lib\Backup\ManifestKey\HeldKeys;
+use App\Lib\Backup\ManifestKey\ManifestKeyring;
+use App\Lib\Backup\ManifestKey\RecordedEncryption;
 use App\Models\Backup as BackupRecord;
 use App\Models\User;
 use Illuminate\Console\Command;
@@ -12,7 +15,7 @@ class ListCommand extends Command
 
     protected $description = 'List backups for a project';
 
-    public function handle(): int
+    public function handle(ManifestKeyring $keys): int
     {
         $username = (string) $this->argument('project');
 
@@ -35,9 +38,10 @@ class ListCommand extends Command
             return 0;
         }
 
+        $held = HeldKeys::of($keys);
         $this->table(
-            ['ID', 'Container', 'Status', 'Created', 'Size', 'Error'],
-            $backups->map(function (BackupRecord $backup): array {
+            ['ID', 'Container', 'Status', 'Created', 'Size', 'Backup key', 'Error'],
+            $backups->map(function (BackupRecord $backup) use ($held): array {
                 $container = $backup->container;
                 $containerLabel = $container !== null
                     ? $container->name.' (#'.$container->id.')'
@@ -49,6 +53,7 @@ class ListCommand extends Command
                     $backup->backupStatus() ?? '-',
                     $backup->created_at?->format('Y-m-d H:i:s') ?? '-',
                     $this->formatBytes($this->totalSizeBytes($backup)),
+                    RecordedEncryption::label($backup, $held),
                     $backup->error ?? '-',
                 ];
             })->all()
