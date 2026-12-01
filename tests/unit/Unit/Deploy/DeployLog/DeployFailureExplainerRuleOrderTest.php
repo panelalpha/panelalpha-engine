@@ -52,6 +52,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'java-license-check-failed',
             'native-build-interrupted',
             'rust-build-script-system-library',
+            'rust-build-script-frontend-not-built',
             'rust-build-script-failed',
             'rust-compile-failed',
             'registry-rate-limited',

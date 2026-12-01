@@ -1003,15 +1003,22 @@ class HostCompile
 
     /**
      * Rust compiles in the full image (slim has no g++, make, pkg-config or OpenSSL headers), plus the tools
-     * its build scripts call; {@see bundleRustRuntimeLibraries()} covers the gap.
+     * its build scripts call; {@see bundleRustRuntimeLibraries()} covers the gap. A project's own build script
+     * that runs npm or pnpm needs a Node toolchain beside cargo, which no apt package here provides.
      */
     private function rustCompileImage(string $declared, string $projectDir): string
     {
         $image = RustRuntime::compileImage($declared);
         $tools = RustBuildTools::packages($projectDir);
+        if ($tools !== []) {
+            $image = $this->project->innerDocker()->bases()->ensureRustBuild($image, $tools) ?? $image;
+        }
+        $node = RustBuildTools::nodeImageFor($projectDir);
+        if ($node !== null) {
+            return $this->project->innerDocker()->bases()->ensureNodeBuild($image, $node) ?? $image;
+        }
 
-        return $tools === [] ? $image
-            : ($this->project->innerDocker()->bases()->ensureRustBuild($image, $tools) ?? $image);
+        return $image;
     }
 
     /**

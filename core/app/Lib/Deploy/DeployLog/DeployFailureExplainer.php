@@ -1363,6 +1363,21 @@ class DeployFailureExplainer
                 },
             ],
 
+            // A build script that reads what the project's own frontend build wrote instead of running it:
+            // oxdraw panics on "Missing frontend/out/index.html. Run `npm install` and `npm run build` inside
+            // frontend/", opanel's pumpkin assets on a frontend dependency and "run `npm --prefix frontend ci`
+            // before invoking Cargo". Node in the image does not help: the script expects the output to exist.
+            'rust-build-script-frontend-not-built' => [
+                '/failed to run custom build command[\s\S]*?(?:Missing \S*frontend\/\S*(?:index\.html|out\b)'
+                    .'|frontend (?:dependency|dependencies) \S+ (?:is|are) missing'
+                    .'|(?:npm|pnpm|yarn) (?:--prefix \S+ )?(?:ci|install) before (?:invoking Cargo|building) \S+)/i',
+                static fn (): string => "The project's Rust build script needs its own frontend build to have run "
+                        .'before cargo: it reads the built files, or expects node_modules to be there already. The Rust '
+                        .'build runs cargo only, so that step never happened. Deploy the project from a Dockerfile that '
+                        .'installs the frontend dependencies and builds them before `cargo build`, or commit the built '
+                        .'files if the project looks for them in the checkout.',
+            ],
+
             'rust-build-script-failed' => [
                 '/error: failed to run custom build command for `([^`]+)`/',
                 static function (array $m, string $output = ''): string {

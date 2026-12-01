@@ -604,6 +604,48 @@ OUT;
         $this->assertStringNotContainsString('C library', $match['message']);
     }
 
+    /**
+     * oxdraw: the build script reads `frontend/out/index.html`, which only the project's own
+     * `npm run build` writes. The quoted panic was the whole answer before, and it names a step this
+     * deploy has no way to run.
+     */
+    public function test_a_build_script_that_expects_a_frontend_build_names_that_step(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `oxdraw v0.2.1 (/app)`
+        Caused by:
+        process didn't exit successfully: `/app/target/release/build/oxdraw-1/build-script-build` (exit status: 101)
+        --- stdout
+        cargo:rerun-if-changed=frontend/out
+        --- stderr
+        thread 'main' (2273) panicked at build.rs:13:13:
+        Missing frontend/out/index.html. Run `npm install` and `npm run build` inside frontend/ before building oxdraw.
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-frontend-not-built', $match['rule'] ?? null);
+        $this->assertStringContainsString('Dockerfile that installs the frontend dependencies', $match['message']);
+    }
+
+    /** opanel's pumpkin assets, which panic on a frontend dependency before Cargo runs. */
+    public function test_a_missing_frontend_dependency_points_at_the_frontend_build(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `opanel-pumpkin-assets v2.3.0-pre1 (/app/pumpkin/assets)`
+        Caused by:
+        process didn't exit successfully: `/app/target/release/build/opanel-pumpkin-assets-1/build-script-build` (exit status: 101)
+        --- stderr
+        thread 'main' (6771) panicked at pumpkin/assets/build.rs:48:13:
+        frontend dependency vinext is missing; run `npm --prefix frontend ci` before invoking Cargo
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-frontend-not-built', $match['rule'] ?? null);
+        $this->assertStringContainsString('runs cargo only', $match['message']);
+    }
+
     /** The pre-1.73 panic form, from a registry dependency. */
     public function test_an_old_style_build_script_panic_is_quoted(): void
     {
