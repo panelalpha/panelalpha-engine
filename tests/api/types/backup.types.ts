@@ -8,6 +8,8 @@ export interface BackupContainer {
   has_credentials: boolean;
   /** The store a backup that names none goes to. */
   default?: boolean;
+  /** The engine only reads from the store: nothing is written into it or deleted from it. */
+  read_only?: boolean;
   created_at?: string;
   updated_at?: string;
 }
@@ -17,6 +19,7 @@ export interface CreateBackupContainerRequest {
   driver: BackupDriver;
   location: string;
   credentials?: Record<string, unknown> | null;
+  read_only?: boolean;
 }
 
 export interface UpdateBackupContainerRequest {
@@ -24,6 +27,8 @@ export interface UpdateBackupContainerRequest {
   driver?: BackupDriver;
   location?: string;
   credentials?: Record<string, unknown> | null;
+  default?: boolean;
+  read_only?: boolean;
 }
 
 export interface BackupItem {
