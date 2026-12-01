@@ -4,6 +4,7 @@ namespace App\Lib\Project\Restore;
 
 use App\Exceptions\ProblemException;
 use App\Lib\Backup\DeletedProject;
+use App\Lib\Project\ProjectRestore;
 use App\Models\Backup as BackupRecord;
 use App\Models\User;
 use App\System;
@@ -24,7 +25,7 @@ final readonly class KeptBackupSource implements RestoreSource
     ) {}
 
     /**
-     * @throws ProblemException 409 for a backup that is not a readable record of a deleted project
+     * @throws ProblemException 409 for a backup that is not a readable record of a deleted project, or that a new project cannot start from
      */
     public static function of(BackupRecord $record, ?System $system = null): self
     {
@@ -32,7 +33,10 @@ final readonly class KeptBackupSource implements RestoreSource
             throw ProblemException::conflict('backup', 'backup_not_kept', 'This backup belongs to a project that still exists.');
         }
 
-        return new self($system ?? app(System::class), DeletedProject::of($record), self::passwordHashes($record));
+        $project = DeletedProject::of($record);
+        self::assertAccountConfigKept($record, $project);
+
+        return new self($system ?? app(System::class), $project, self::passwordHashes($record));
     }
 
     public function username(): string
@@ -85,9 +89,15 @@ final readonly class KeptBackupSource implements RestoreSource
         return $this->project->deploySnapshot();
     }
 
+    /** A container's ~/.panelalpha follows a restore that went through, from the backup alone. */
     public function restoreBackupInto(BackupRecord $record, Project $target): void
     {
         $target->keptBackup($record, $this->mysqlPrefix())->restore();
+        if (! $this->runsInContainers()) {
+            return;
+        }
+        ProjectRestore::assertRestored($target->model());
+        $target->restoreAccountConfig($record);
     }
 
     public function repointCopiedFiles(Project $target): void
@@ -104,8 +114,30 @@ final readonly class KeptBackupSource implements RestoreSource
         $this->system->projects()->serveSiteCopiedFrom($site, $target, $databases);
     }
 
-    /** A copy of a backup is complete once it serves its domain. */
-    public function settle(Project $target): void {}
+    /** A container WordPress came back naming the addresses it was backed up on, and is made to answer as $target's. */
+    public function settle(Project $target): void
+    {
+        if ($target->runsInDind()) {
+            $this->system->projects()->pointRestoredContainerSiteAtItself($target->model(), [$this->project->domain()]);
+        }
+    }
+
+    /** @throws ProblemException 409 for a container backup taken before backups held ~/.panelalpha, gone with the account */
+    private static function assertAccountConfigKept(BackupRecord $record, DeletedProject $project): void
+    {
+        $record->loadMissing('items');
+        if (! $project->runsInContainers() || ! $record->predatesAccountConfig()) {
+            return;
+        }
+
+        throw ProblemException::conflict(
+            'backup',
+            'backup_without_account_config',
+            'This backup was taken before backups held a container project\'s ~/.panelalpha, where an application '
+                .'keeps the settings it starts with. The project is deleted, so nothing holds them any more, and the '
+                .'backup cannot be restored into a new project.',
+        );
+    }
 
     /**
      * Sealed with the APP_KEY the project was deleted under, so a changed one refuses the restore.

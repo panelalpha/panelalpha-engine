@@ -16,10 +16,11 @@ trait KeptBackupFixture
 {
     /**
      * @param  list<string>  $databases  the databases the backup holds a dump of, beside its files
+     * @param  bool  $beforeAccountConfig  taken before backups held the manifest and a container's ~/.panelalpha
      */
-    protected function keptBackupOf(User $user, Mysql $mysql, array $databases = []): BackupRecord
+    protected function keptBackupOf(User $user, Mysql $mysql, array $databases = [], bool $beforeAccountConfig = false): BackupRecord
     {
-        $backup = $this->completedBackupOf($user, $databases);
+        $backup = $this->completedBackupOf($user, $databases, $beforeAccountConfig);
         $kept = KeptBackups::of(new Project(new class($mysql) extends System
         {
             public function __construct(private readonly Mysql $answering) {}
@@ -38,7 +39,7 @@ trait KeptBackupFixture
     /**
      * @param  list<string>  $databases
      */
-    protected function completedBackupOf(User $user, array $databases = []): BackupRecord
+    protected function completedBackupOf(User $user, array $databases = [], bool $beforeAccountConfig = false): BackupRecord
     {
         $container = BackupContainer::query()->firstOrCreate(
             ['name' => 'disk'],
@@ -51,6 +52,9 @@ trait KeptBackupFixture
         $this->keptBackupItem($backup, 'files', 'files');
         foreach ($databases as $name) {
             $this->keptBackupItem($backup, 'database', $name);
+        }
+        if (! $beforeAccountConfig) {
+            $this->keptBackupItem($backup, 'manifest', 'manifest');
         }
 
         return $backup->fresh(['container', 'items']) ?? $backup;

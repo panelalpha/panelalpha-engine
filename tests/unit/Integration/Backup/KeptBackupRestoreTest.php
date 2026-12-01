@@ -106,6 +106,7 @@ class KeptBackupRestoreTest extends TestCase
         $this->assertSame([
             'provision:bob',
             'keptBackup:bob:shop_',
+            'restoreAccountConfig:bob',
             'fixPermissions:bob',
             'repointRunFileCopiedFrom:bob',
             'adoptEnvVarsCopiedFrom:bob',
@@ -114,6 +115,7 @@ class KeptBackupRestoreTest extends TestCase
             'renameCopiedDatabaseLogins:bob:shop_extra=bob_extra',
             'syncGeneratedProxyRules:bob',
             'createDomain:bob.example.test',
+            'pointRestoredContainerSiteAtItself:bob:shop.example.test',
         ], $system->steps);
         $calls = $mysql->recorded();
         $this->assertContains(['createDatabase', 'bob_app'], $calls, 'the new project gets an application database of its own');
@@ -152,6 +154,40 @@ class KeptBackupRestoreTest extends TestCase
         $this->assertSame(['createDatabase', 'bob_wp'], $calls[0]);
         $this->assertSame(['createUser', 'bob_wpuser'], array_slice($calls[1], 0, 2));
         $this->assertSame(['updatePrivileges', 'bob_wpuser', 'bob_wp', 'ALL PRIVILEGES'], $calls[2]);
+    }
+
+    /** The restore records its failure on the new project: nothing is put into an account whose files did not arrive. */
+    public function test_a_kept_container_backup_whose_restore_failed_brings_no_account_config(): void
+    {
+        $record = $this->keptShop(withSocketLogin: false);
+        $system = new KeptRestoreRecordingSystem(new RecordingMysql, restoreFails: true);
+        $target = $this->target('bob', 'dind');
+
+        try {
+            (new ProjectRestore($system, app(ProjectCreator::class)))->restoreFrom(KeptBackupSource::of($record, $system), $record, $target);
+            $this->fail('A failed backup restore must fail the copy.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('Restore failed: disk full', $e->getMessage());
+        }
+
+        $this->assertSame(['provision:bob', 'keptBackup:bob:shop_'], $system->steps);
+        $this->assertSame('failed', $target->fresh()?->asyncStatus()['restore']);
+    }
+
+    /** The account that held ~/.panelalpha went with the project, so nothing can bring it back for such a backup. */
+    public function test_a_container_backup_taken_before_backups_held_the_account_config_is_refused(): void
+    {
+        $record = $this->keptShop(beforeAccountConfig: true);
+
+        $this->assertRefused('backup_without_account_config', fn () => KeptBackupSource::of($record, new System));
+    }
+
+    /** A PHP hosting backup holds its ~/.panelalpha in the home archive, whenever it was taken. */
+    public function test_a_php_hosting_backup_taken_before_backups_held_the_account_config_is_read(): void
+    {
+        $source = KeptBackupSource::of($this->keptBlog(beforeAccountConfig: true), new System);
+
+        $this->assertFalse($source->runsInContainers());
     }
 
     public function test_a_backup_that_records_no_project_is_refused(): void
@@ -199,7 +235,7 @@ class KeptBackupRestoreTest extends TestCase
         }
     }
 
-    private function keptShop(bool $withSocketLogin = true): BackupRecord
+    private function keptShop(bool $withSocketLogin = true, bool $beforeAccountConfig = false): BackupRecord
     {
         $user = $this->makeUser('shop', [
             'template' => 'dind',
@@ -233,10 +269,10 @@ class KeptBackupRestoreTest extends TestCase
             $mysql->grants['shop_socket'] = ['shop_app' => 'SELECT'];
         }
 
-        return $this->keptBackupOf($user, $mysql, ['shop_app', 'shop_extra']);
+        return $this->keptBackupOf($user, $mysql, ['shop_app', 'shop_extra'], $beforeAccountConfig);
     }
 
-    private function keptBlog(): BackupRecord
+    private function keptBlog(bool $beforeAccountConfig = false): BackupRecord
     {
         $user = $this->makeUser('blog', ['template' => 'default', 'mysql_prefix' => 'blog_'], 'blog.example.test');
         $this->makeMainDomain($user, 'blog.example.test');
@@ -247,7 +283,7 @@ class KeptBackupRestoreTest extends TestCase
         $mysql->logins = ['blog_wpuser' => ['plugin' => 'mysql_native_password', 'hash' => self::APP_HASH]];
         $mysql->grants = ['blog_wpuser' => ['blog_wp' => 'ALL PRIVILEGES']];
 
-        return $this->keptBackupOf($user, $mysql, ['blog_wp']);
+        return $this->keptBackupOf($user, $mysql, ['blog_wp'], $beforeAccountConfig);
     }
 
     private function target(string $username, string $template): User
@@ -272,7 +308,7 @@ class KeptRestoreRecordingSystem extends System
 
     public ?CopiedSite $copiedSite = null;
 
-    public function __construct(private readonly Mysql $recordingMysql) {}
+    public function __construct(private readonly Mysql $recordingMysql, public readonly bool $restoreFails = false) {}
 
     public function project(User $model): Project
     {
@@ -298,6 +334,11 @@ class KeptRestoreRecordingSystem extends System
                 $this->recorder->copiedSite = $source;
                 $this->recorder->steps[] = 'serveSiteCopiedFrom:'.$copy->username.':'
                     .KeptRestoreRecordingProject::pairs($databases->databases).':'.KeptRestoreRecordingProject::pairs($databases->users);
+            }
+
+            public function pointRestoredContainerSiteAtItself(User $copy, array $knownHosts): void
+            {
+                $this->recorder->steps[] = 'pointRestoredContainerSiteAtItself:'.$copy->username.':'.implode(',', $knownHosts);
             }
         };
     }
@@ -338,8 +379,18 @@ class KeptRestoreRecordingProject extends Project
             public function restore(array $only = [], array $exclude = [], bool $deleteExistingFiles = true): void
             {
                 $this->recorder->steps[] = 'keptBackup:'.$this->target->username().':'.$this->sourcePrefix;
+                if ($this->recorder->restoreFails) {
+                    $this->target->model()->markRestoreFailed('Restore failed: disk full');
+                }
             }
         };
+    }
+
+    public function restoreAccountConfig(BackupRecord $record): bool
+    {
+        $this->recorder->steps[] = 'restoreAccountConfig:'.$this->username();
+
+        return $record->accountConfigItem() !== null;
     }
 
     public function fixPermissions(): void

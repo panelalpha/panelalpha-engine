@@ -5,6 +5,7 @@ namespace App\System\Project\Backup;
 use App\Lib\Backup\ArchivePriority;
 use App\Support\JobBudget;
 use App\System\Privileged;
+use App\System\Project as UserProject;
 
 /** A container account's ~/.panelalpha: the credentials and settings its app was set up with, which no rebuild recreates. */
 class AccountConfig extends AccountHome
@@ -58,6 +59,28 @@ class AccountConfig extends AccountHome
         if (! $keepAside) {
             $this->discardAside();
         }
+    }
+
+    /** The directory as $source's account holds it now, without what an archive leaves out; nothing when it has none. */
+    public function copyFrom(UserProject $source): void
+    {
+        $from = rtrim($source->homeDirPath(), '/').'/'.self::DIRECTORY;
+        if (! $this->existsOnHost($from)) {
+            return;
+        }
+        $live = $this->path(self::DIRECTORY);
+        $system = $this->project->system();
+        if (! $this->existsOnHost($live)) {
+            $system->exec(Privileged::hostFiles()->makeDirectoryWithMode(self::MODE, $live));
+        }
+        $system->exec(Privileged::files()->mirrorExcluding($from.'/', $live.'/', self::leftOutOfCopy()), [], $this->deadline->stepSeconds());
+        $system->exec(Privileged::hostFiles()->changeMode(self::MODE, $live));
+    }
+
+    /** @return list<string> {@see LEFT_OUT} as rsync reads it, from the directory itself */
+    private static function leftOutOfCopy(): array
+    {
+        return array_map(static fn (string $entry): string => substr($entry, strlen(self::DIRECTORY)), self::LEFT_OUT);
     }
 
     /** The directory {@see restore()} set aside, back in place; the account's own is left alone when no restore got that far. */

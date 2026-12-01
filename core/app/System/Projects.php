@@ -14,6 +14,7 @@ use App\Lib\Deploy\DetectAppPort;
 use App\Lib\Project\ClassicAppType;
 use App\Lib\Project\Create\CreateShape;
 use App\Lib\Project\ProjectRebuild;
+use App\Lib\Project\Restore\RestoredContainerSite;
 use App\Models\Domain as DomainModel;
 use App\Models\Task;
 use App\Models\User as ModelsUser;
@@ -1248,6 +1249,12 @@ class Projects
         Log::warning(
             "WordPress in '{$copy->username}' uses a database another project owns; its addresses were not rewritten.",
         );
+    }
+
+    /** @param  list<string>  $knownHosts  the hosts the source of $copy answered on, which its container WordPress stops naming */
+    public function pointRestoredContainerSiteAtItself(ModelsUser $copy, array $knownHosts): void
+    {
+        RestoredContainerSite::in($this->system)->pointAtItselfFromItsOwnAddresses($copy, $knownHosts);
     }
 
     private function databaseCopier(): DatabaseCopier

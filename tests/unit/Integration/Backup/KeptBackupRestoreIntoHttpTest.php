@@ -168,6 +168,21 @@ class KeptBackupRestoreIntoHttpTest extends TestCase
         $this->assertNull(User::findByUsername('copyproj'));
     }
 
+    /** Its ~/.panelalpha went with the deleted project's account, so the call says so before a project is made. */
+    public function test_a_container_backup_taken_before_backups_held_the_account_config_is_a_409(): void
+    {
+        $backup = $this->keptShop();
+        $backup->items()->where('details->type', 'manifest')->delete();
+
+        $response = $this->postJson($this->uri($backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test']);
+
+        $this->assertSame(409, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.code', 'backup_without_account_config');
+        $this->assertStringContainsString('~/.panelalpha', (string) $response->json('problems.0.message'));
+        $this->assertNull(User::findByUsername('copyproj'));
+        Queue::assertNothingPushed();
+    }
+
     public function test_a_live_projects_backup_and_an_unknown_id_are_not_found(): void
     {
         $live = $this->makeUser('live', ['template' => 'dind', 'mysql_prefix' => 'live_']);

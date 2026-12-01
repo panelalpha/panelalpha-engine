@@ -2,6 +2,7 @@
 
 namespace App\Lib\Project\Restore;
 
+use App\Lib\Project\ProjectRestore;
 use App\Models\Backup as BackupRecord;
 use App\Models\User;
 use App\System;
@@ -76,9 +77,18 @@ final readonly class LiveProjectSource implements RestoreSource
         return User::copiedDeploySnapshot($this->project->getDetails());
     }
 
+    /** A container's ~/.panelalpha follows: the backup's, else this account's own for a backup taken before backups held it. */
     public function restoreBackupInto(BackupRecord $record, Project $target): void
     {
-        $this->system->project($this->project)->backup($record)->restoreInto($target);
+        $source = $this->system->project($this->project);
+        $source->backup($record)->restoreInto($target);
+        if (! $this->runsInContainers()) {
+            return;
+        }
+        ProjectRestore::assertRestored($target->model());
+        if (! $target->restoreAccountConfig($record) && $record->predatesAccountConfig()) {
+            $target->copyAccountConfigFrom($source);
+        }
     }
 
     public function repointCopiedFiles(Project $target): void
@@ -94,6 +104,11 @@ final readonly class LiveProjectSource implements RestoreSource
         $this->system->projects()->serveRestoredSite($this->project, $target, $databases);
     }
 
-    /** A copy of a backup is complete once it serves its domain. */
-    public function settle(Project $target): void {}
+    /** A container WordPress came back naming the addresses it was backed up on, and is made to answer as $target's. */
+    public function settle(Project $target): void
+    {
+        if ($target->runsInDind()) {
+            $this->system->projects()->pointRestoredContainerSiteAtItself($target->model(), [(string) $this->project->domain]);
+        }
+    }
 }
