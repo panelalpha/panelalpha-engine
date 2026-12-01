@@ -176,6 +176,17 @@ export class BackupsApi extends EngineApiBase {
     return this.api.get(`projects/${username}/backups/${backupId}/items/${itemId}/download`);
   }
 
+  async restoreProjectBackupIntoRaw(
+    username: string,
+    id: number,
+    data: Record<string, unknown>
+  ): Promise<{ status: number; body: any }> {
+    const response = await this.api.post(`projects/${username}/backups/${id}/restore-into`, {
+      data,
+    });
+    return this.rawCall(response);
+  }
+
   async listKeptBackupsRaw(projectUsername?: string): Promise<{ status: number; body: any }> {
     const query = projectUsername === undefined ? '' : `?project_username=${projectUsername}`;
     const response = await this.api.get(`backups/kept${query}`);
