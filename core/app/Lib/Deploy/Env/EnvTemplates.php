@@ -39,4 +39,19 @@ final class EnvTemplates
     {
         return in_array(basename($path), self::NAMES, true);
     }
+
+    /**
+     * A template for one way of running the app, not for `.env` itself: `.env.selfhost.example` beside
+     * `.env.cloud.example` (Ignidash), `.env.docker.example`. `.env.local.example` is not one of these:
+     * it has a destination of its own.
+     */
+    public static function isVariant(string $path): bool
+    {
+        $name = basename($path);
+        if (self::isTemplate($name) || preg_match('/^\.env\.local\.(?:example|sample|template|dist)$/', $name) === 1) {
+            return false;
+        }
+
+        return preg_match('/^\.env\.[A-Za-z0-9_][A-Za-z0-9_.-]*\.(?:example|sample|template|dist)$/', $name) === 1;
+    }
 }

@@ -480,6 +480,29 @@ class DindProjectEnvironmentTest extends TestCase
         $this->assertSame("VITE_CONSOLE_SITE_URL=https://console.example.test\n", file_get_contents($this->projectDir . '/www/.env'));
     }
 
+    /**
+     * Ignidash: compose starts `convex-init` from `env_file: .env.local`, the repository ships its stack
+     * template as the file to copy there, and the initializer refuses a blank BETTER_AUTH_SECRET -- an
+     * empty `.env.local` failed the whole deploy before the app was ever started.
+     */
+    public function test_a_compose_env_file_from_a_stack_template_gets_its_blank_secrets(): void
+    {
+        file_put_contents(
+            $this->projectDir.'/.env.selfhost.example',
+            "# Copy this file to .env.local\nSELF_HOSTED=true\nBETTER_AUTH_SECRET=\n"
+        );
+        file_put_contents(
+            $this->projectDir.'/docker-compose.yml',
+            "services:\n  convex-init:\n    image: acme/convex-init\n    env_file:\n      - .env.local\n"
+        );
+
+        $this->dind($this->dindModel(['deploy_strategy' => 'compose']))->applyProjectEnvVars();
+
+        $env = $this->vars((string) file_get_contents($this->projectDir.'/.env.local'));
+        $this->assertSame('true', $env['SELF_HOSTED']);
+        $this->assertGreaterThanOrEqual(32, strlen((string) $env['BETTER_AUTH_SECRET']));
+    }
+
     /** A nested file copied from a real .env (not a template) is left exactly as it is. */
     public function test_a_nested_copy_of_a_real_env_is_not_rewritten(): void
     {

@@ -250,6 +250,64 @@ class EnvExampleCopiesTest extends TestCase
         $this->assertSame([], EnvExampleCopies::for(''));
     }
 
+    /**
+     * Ignidash ships `.env.selfhost.example` ("Copy this file to .env.local") beside a
+     * `.env.cloud.example` that names nothing, and starts a one-shot service from `env_file: .env.local`.
+     */
+    public function test_a_stack_variant_template_that_names_the_env_file_seeds_it(): void
+    {
+        $this->write('.env.selfhost.example', "# Copy this file to .env.local and fill in your values\nSELF_HOSTED=true\nBETTER_AUTH_SECRET=\n");
+        $this->write('.env.cloud.example', "# Deployment used by `npx convex dev`\nCONVEX_DEPLOYMENT=\n");
+        $this->write('docker-compose.yml', <<<'YAML'
+        services:
+          convex-init:
+            image: acme/convex-init
+            env_file:
+              - .env.local
+        YAML);
+
+        $sources = array_column(EnvExampleCopies::for($this->dir), 'example', 'relative');
+
+        $this->assertSame($this->dir.'/.env.selfhost.example', $sources['.env.local']);
+        $this->assertSame($this->dir.'/.env.selfhost.example', $sources['.env']);
+    }
+
+    public function test_two_variant_templates_naming_no_env_file_are_not_guessed_between(): void
+    {
+        $this->write('.env.selfhost.example', "SELF_HOSTED=true\n");
+        $this->write('.env.cloud.example', "CONVEX_DEPLOYMENT=\n");
+        $this->write('docker-compose.yml', <<<'YAML'
+        services:
+          convex-init:
+            image: acme/convex-init
+            env_file:
+              - .env.local
+        YAML);
+
+        $sources = array_column(EnvExampleCopies::for($this->dir), 'example', 'relative');
+
+        $this->assertSame('', $sources['.env.local'], 'created empty rather than from a guess');
+        $this->assertArrayNotHasKey('.env', $sources);
+    }
+
+    public function test_a_canonical_template_still_wins_over_a_stack_variant(): void
+    {
+        $this->write('.env.example', "APP_ENV=local\n");
+        $this->write('.env.selfhost.example', "# Copy this file to .env.local\nSELF_HOSTED=true\n");
+        $this->write('docker-compose.yml', <<<'YAML'
+        services:
+          convex-init:
+            image: acme/convex-init
+            env_file:
+              - .env.local
+        YAML);
+
+        $sources = array_column(EnvExampleCopies::for($this->dir), 'example', 'relative');
+
+        $this->assertSame($this->dir.'/.env.example', $sources['.env']);
+        $this->assertSame($this->dir.'/.env.example', $sources['.env.local']);
+    }
+
     private function removeTree(string $dir): void
     {
         if (! is_dir($dir)) {

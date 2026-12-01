@@ -1288,9 +1288,13 @@ class ProjectEnvironment
             ? ''
             : (EnvFile::asUtf8((string) $fs->fileGetContents($copy['example'])) ?? '');
         $replaced = [];
+        $filled = [];
         if ($contents !== '' && self::isTemplateFile($copy['example'])) {
             [$contents, $replaced, $shaped] = $this->withTemplateSecretsReplaced($contents);
             self::logShapedSecrets($shaped, $copy['relative'], $logger);
+            // A blank the app signs with itself (Ignidash's BETTER_AUTH_SECRET) is set at the root the
+            // same way: an empty one reaches the container from env_file and fails its first service.
+            [$contents, $filled] = self::withBlankOwnSecretsFilled($contents, $this->secretSeed());
         }
         if ($contents !== '') {
             $contents = self::withoutComposeRejectedLines(
@@ -1300,14 +1304,15 @@ class ProjectEnvironment
             );
         }
         $fs->writeFileReplacingPath($copy['dest'], $contents, $chown, $this->envMode($copy['dest'], self::NEW_NESTED_COPY));
-        self::logNestedCopy($copy, $replaced, $logger);
+        self::logNestedCopy($copy, $replaced, $filled, $logger);
     }
 
     /**
      * @param  array{example: string, dest: string, relative: string}  $copy
      * @param  list<string>  $replaced
+     * @param  list<string>  $filled
      */
-    private static function logNestedCopy(array $copy, array $replaced, ?DeployLogger $logger): void
+    private static function logNestedCopy(array $copy, array $replaced, array $filled, ?DeployLogger $logger): void
     {
         $logger?->info(
             $copy['example'] === ''
@@ -1316,6 +1321,9 @@ class ProjectEnvironment
         );
         foreach ($replaced as $key) {
             $logger?->info("Replaced the published placeholder in {$key} of {$copy['relative']} with a generated secret");
+        }
+        if ($filled !== []) {
+            $logger?->info("Generated the app's own signing secrets {$copy['relative']} leaves empty: ".implode(', ', $filled));
         }
     }
 
