@@ -203,7 +203,7 @@ Make a new project shop2 from the template wp-shop in the store offsite.
 
 | Request | What it does |
 |---|---|
-| `POST /projects/{username}/templates` `{"container", "name"}` | Writes the project, suspended or not, into the store. 202 with a task; the finished task carries `container_id`, `name`, `size_bytes` and the `manifest`. A failed one removes what it wrote. |
+| `POST /projects/{username}/templates` `{"container", "name"}` | Writes the project, suspended or not, into the store. 202 with a task; the finished task carries `container_id`, `name` and `size_bytes`; the manifest is read with the inspect request below. A failed one removes what it wrote. |
 | `GET /backup-containers/{container}/templates` | The folders under `templates/`, read from the store: `name`, `complete` (false without a manifest, such as one a failed write left) and `size_bytes`. Every store driver lists, so this works on local, S3, FTP and SFTP stores alike. |
 | `GET /backup-containers/{container}/templates/{name}` | `name`, `container_id`, `size_bytes`, `created_at`, the `manifest`, `items_present` and `missing`. 404 `template_not_found` without a manifest, 422 `manifest_invalid` for one this engine does not take. |
 | `DELETE /backup-containers/{container}/templates/{name}` | Deletes the items, then the manifest, then the folder, as a task. 404 `template_not_found` when the name holds nothing. |
@@ -229,7 +229,7 @@ A restore of a template checks it again when its task starts: one deleted, or wr
 Two things to know:
 
 - **A store shared for templates should hold no Engine's regular backups**: see [One store per Engine](#first-somewhere-to-put-them).
-- The task of a template's creation carries the manifest, and the manifest carries the project's secrets. A token scoped to that project can read its tasks.
+- **The manifest carries the project's secrets**: environment values, MySQL password hashes and app logins. Only the inspect request shows it, and only to a token that is not limited to some projects. The task of a template's creation does not hold it, so a token scoped to that project, which can read its tasks, never sees it.
 
 ## Download one part
 

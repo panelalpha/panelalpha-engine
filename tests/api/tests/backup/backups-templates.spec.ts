@@ -55,21 +55,17 @@ test.describe('templates in a backup store', () => {
         const database = (await api.createMySqlDatabase(user.username, rand('db'))).data.database;
         const suffix = database.slice(database.indexOf('_') + 1);
 
-        await test.step('the template is written as a task carrying its manifest', async () => {
+        await test.step('the template is written as a task that does not carry its manifest', async () => {
           const accepted = await api.createTemplateRaw(user.username, {
             container: String(store.data.id),
             name,
           });
           await expectStatus(accepted, 202, JSON.stringify(accepted.body));
           const task = await api.followDeployTask(accepted.body, 'template create');
-          const details = task.details as {
-            name: string;
-            size_bytes: number;
-            manifest: { backup: { kind: string } };
-          };
+          const details = task.details as { name: string; size_bytes: number; manifest?: unknown };
           expect(details.name).toBe(name);
           expect(details.size_bytes, 'what was stored').toBeGreaterThan(0);
-          expect(details.manifest.backup.kind).toBe('template');
+          expect(details.manifest, 'the manifest holds secrets').toBeUndefined();
         });
 
         await test.step('it reads back whole, and is listed', async () => {

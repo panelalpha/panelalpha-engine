@@ -49,18 +49,19 @@ class TemplateCreation
 
     /**
      * The task's work. A template another call or engine wrote under the name since the call was accepted fails it.
+     * The manifest holds the project's secrets, so it is not part of what the task carries.
      *
-     * @return array{container_id: int, name: string, size_bytes: int, manifest: array<string, mixed>}
+     * @return array{container_id: int, name: string, size_bytes: int}
      */
     public function create(User $project, BackupContainer $container, string $name, ?int $taskId): array
     {
         $location = new TemplateLocation($container, TemplateName::assertValid($name));
         self::assertNoOtherTask($location, $taskId);
         $this->library->assertFree($location);
-        $captured = (new TemplateCapture($project->project(), $location, JobDeadline::startingNow()))
+        $sizeBytes = (new TemplateCapture($project->project(), $location, JobDeadline::startingNow()))
             ->run($this->library->storage($container));
 
-        return ['container_id' => $container->id, 'name' => $name, ...$captured];
+        return ['container_id' => $container->id, 'name' => $name, 'size_bytes' => $sizeBytes];
     }
 
     /**

@@ -15,7 +15,7 @@ use Illuminate\Queue\SerializesModels;
 use RuntimeException;
 use Throwable;
 
-/** The capture behind {@see TemplateCreation}; the finished task carries the template's store, name, size and manifest. */
+/** The capture behind {@see TemplateCreation}; the finished task carries the template's store, name and size, never its manifest. */
 class CreateTemplate implements ShouldQueue
 {
     use AttachTask;

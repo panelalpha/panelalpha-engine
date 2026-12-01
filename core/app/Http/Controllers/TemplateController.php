@@ -32,8 +32,9 @@ class TemplateController extends Controller
             .'and _, starting and ending with a letter or a digit, and not digits only (422 `template_name_invalid`). A '
             .'name that already holds anything in that store is refused with 409 `template_exists` when the call is '
             .'made and again when the task starts: a template is never overwritten. The finished task carries '
-            .'`details.container_id`, `name`, `size_bytes` and `manifest`; a failed one removes what it uploaded. '
-            .'Only an unscoped token may call this. GET /system/info lists `backup_templates` in `features`.',
+            .'`details.container_id`, `name` and `size_bytes`; a failed one removes what it uploaded. The manifest '
+            .'holds the project\'s secrets and is not on the task: GET /backup-containers/{container}/templates/{name} '
+            .'reads it. Only an unscoped token may call this. GET /system/info lists `backup_templates` in `features`.',
         security: [['bearerAuth' => []]],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['container', 'name'],
@@ -47,7 +48,8 @@ class TemplateController extends Controller
             .'into a backup store as a named template, which any engine attached to the same store and prefix can '
             .'restore into a new project (project_create with source {"type": "template", "container", "name"}) or '
             .'fill an empty one with. A name that already holds anything is refused with 409 template_exists. Answers '
-            .'a task; task_get shows size_bytes and the manifest once it completes. Refused 403 for a project-scoped token.'],
+            .'a task; task_get shows size_bytes once it completes, and template_get reads the manifest. Refused 403 for a '
+            .'project-scoped token.'],
         parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
         responses: [
             new OA\Response(response: 202, description: 'Template creation queued: the task', content: new OA\JsonContent(
