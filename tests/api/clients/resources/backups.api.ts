@@ -57,6 +57,14 @@ export class BackupsApi extends EngineApiBase {
     return response.json();
   }
 
+  async updateBackupContainerRaw(
+    id: number,
+    data: UpdateBackupContainerRequest
+  ): Promise<{ status: number; body: any }> {
+    const response = await this.api.put(`backup-containers/${id}`, { data });
+    return this.rawCall(response);
+  }
+
   async deleteBackupContainer(
     id: number,
     options: { deleteBackups?: boolean } = {}
