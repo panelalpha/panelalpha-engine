@@ -112,6 +112,7 @@ class SiteCopyMultisiteTest extends TestCase
             'config set DB_NAME stg_wp',
             'config set DB_USER stg_wpuser',
             'config set DB_PASSWORD fresh-secret',
+            'core is-installed',
             'option get home',
             'option get siteurl',
             'search-replace (//|\\\\/\\\\/)www\.shop\.example(?![A-Za-z0-9.-]) ${1}staging.shop.test',
