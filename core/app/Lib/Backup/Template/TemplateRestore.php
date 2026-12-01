@@ -78,19 +78,28 @@ class TemplateRestore
     /** @throws ProblemException 422 `source_kind_mismatch`, 409 `project_not_empty`, `project_not_eligible` or `database_exists` */
     public function queueFill(User $target, Template $template, ?WordPressAdmin $admin): Task
     {
-        self::assertSameKind($template, $target);
+        return $this->acceptFill(
+            $target,
+            $template,
+            TemplateSource::of($template, $admin, keepsAside: true),
+            fn (): Task => $this->start(FillFromTemplate::class, self::ACTION_FILL, $target, $template, $admin),
+        );
+    }
+
+    /**
+     * The same fill for a caller that waits for it, like the CLI, put back to empty when it fails.
+     *
+     * @return array<string, mixed> what a finished fill task carries
+     *
+     * @throws ProblemException as {@see queueFill()}
+     */
+    public function fillNow(User $target, Template $template, ?WordPressAdmin $admin): array
+    {
         $source = TemplateSource::of($template, $admin, keepsAside: true);
+        $this->acceptFill($target, $template, $source, static fn (): null => null);
+        $this->fill->fill($source, TemplateBackup::record($template), $target);
 
-        return $this->rebuild->whileIdle($target, function () use ($target, $template, $admin, $source): Task {
-            $this->emptyTarget->assert($target);
-            CreateFields::answering(
-                fn () => $this->databases()->assertCanCarry($source, TemplateBackup::record($template), $target->getMysqlPrefix()),
-                self::fillField(...),
-            );
-            $this->recordSource($target, $template);
-
-            return $this->start(FillFromTemplate::class, self::ACTION_FILL, $target, $template, $admin);
-        });
+        return self::outcome($source);
     }
 
     /**
@@ -133,6 +142,30 @@ class TemplateRestore
         $this->fill->fill($source, TemplateBackup::record($template), $target);
 
         return self::outcome($source);
+    }
+
+    /**
+     * The checks a fill passes while no deploy runs; the template is recorded as the project's source before $accepted.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $accepted
+     * @return T
+     */
+    private function acceptFill(User $target, Template $template, TemplateSource $source, callable $accepted): mixed
+    {
+        self::assertSameKind($template, $target);
+
+        return $this->rebuild->whileIdle($target, function () use ($target, $template, $source, $accepted): mixed {
+            $this->emptyTarget->assert($target);
+            CreateFields::answering(
+                fn () => $this->databases()->assertCanCarry($source, TemplateBackup::record($template), $target->getMysqlPrefix()),
+                self::fillField(...),
+            );
+            $this->recordSource($target, $template);
+
+            return $accepted();
+        });
     }
 
     /** @return array{type: string, container: int, name: string} */

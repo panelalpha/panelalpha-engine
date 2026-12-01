@@ -3,16 +3,26 @@
 namespace Tests\Integration\Backup;
 
 use App\Exceptions\NotFoundException;
+use App\Lib\Backup\Template\TemplateFill;
 use App\Lib\Backup\Template\TemplateLibrary;
+use App\Lib\Deploy\DeployLog\DeployLogPaths;
+use App\Lib\Project\ProjectRebuild;
+use App\Lib\Project\Restore\TemplateSource;
+use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
+use App\Models\User;
+use App\System;
+use App\System\Project\EmptyTarget;
+use App\System\Services\Mysql;
 use Illuminate\Support\Facades\Artisan;
 use Tests\Integration\System\Project\Backup\FakeStorage;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\LocalRoot;
+use Tests\Support\RecordingMysql;
 use Tests\Support\TemplateManifestFixture;
 use Tests\TestCase;
 
-/** pae backup:template:list, :show, :delete and :restore-into against a store held in memory. */
+/** pae backup:template:list, :show, :delete, :restore-into and :fill against a store held in memory. */
 class TemplateCommandsTest extends TestCase
 {
     use InMemoryDatabase;
@@ -79,6 +89,79 @@ class TemplateCommandsTest extends TestCase
         $this->artisan('backup:template:restore-into wp --as=blog --force')
             ->expectsOutputToContain("Template 'wp' is a WordPress: pass --admin-user and --admin-email.")
             ->assertExitCode(1);
+    }
+
+    public function test_fill_needs_the_project_a_wordpress_administrator_and_a_template_of_its_kind(): void
+    {
+        $this->storeTemplate('wp', TemplateManifestFixture::wordPress());
+        $this->storeTemplate('app', TemplateManifestFixture::container());
+        $blog = $this->makeUser('blog', ['mysql_prefix' => 'blog_']);
+
+        $this->artisan('backup:template:fill wp --force')->expectsOutputToContain('Pass the project to fill with --into.')->assertExitCode(1);
+        $this->artisan('backup:template:fill wp --into=nobody --force')->expectsOutputToContain("Project 'nobody' not found.")->assertExitCode(1);
+        $this->artisan('backup:template:fill none --into=blog --force')->expectsOutputToContain("No template named 'none' in this store.")->assertExitCode(1);
+        $this->artisan('backup:template:fill wp --into=blog --force')
+            ->expectsOutputToContain("Template 'wp' is a WordPress: pass --admin-user and --admin-email.")
+            ->assertExitCode(1);
+        $this->artisan('backup:template:fill app --into=blog --force')
+            ->expectsOutputToContain("Template 'app' is a container project and 'blog' is a php_hosting one")
+            ->assertExitCode(1);
+        $this->assertNull($blog->refresh()->getDetails()['source'] ?? null);
+    }
+
+    public function test_fill_puts_the_template_into_an_empty_project_of_its_kind_and_refuses_a_used_one(): void
+    {
+        $this->storeTemplate('app', TemplateManifestFixture::container());
+        $filled = $this->fillsInMemory();
+        $empty = $this->makeUser('app1', ['template' => 'dind', 'mysql_prefix' => 'app1_']);
+        $this->makeMainDomain($empty, $empty->domain);
+        $used = $this->makeUser('ran', ['template' => 'dind', 'mysql_prefix' => 'ran_', 'deployment_status' => 'success']);
+        $this->makeMainDomain($used, $used->domain);
+
+        $this->artisan('backup:template:fill app --into=ran --force')
+            ->expectsOutputToContain("Project 'ran' already runs an application.")
+            ->assertExitCode(1);
+        $this->artisan('backup:template:fill app --into=app1 --force')
+            ->expectsOutputToContain("Project 'app1' filled from template 'app' (app1.example.test).")
+            ->assertExitCode(0);
+
+        $this->assertSame(['app1'], $filled->getArrayCopy());
+        $this->assertSame('app', $empty->refresh()->getDetails()['source']['name']);
+    }
+
+    /** @return \ArrayObject<int, string> the projects a fill reached, with the host, the deploy queue and MySQL answered in memory */
+    private function fillsInMemory(): \ArrayObject
+    {
+        $filled = new \ArrayObject;
+        $this->app->instance(System::class, new class(new RecordingMysql) extends System
+        {
+            public function __construct(private readonly Mysql $recorded) {}
+
+            public function mysql(): Mysql
+            {
+                return $this->recorded;
+            }
+        });
+        $this->app->instance(ProjectRebuild::class, new class extends ProjectRebuild
+        {
+            protected function lockQueue(DeployLogPaths $paths)
+            {
+                return fopen('php://memory', 'r');
+            }
+        });
+        $this->app->instance(EmptyTarget::class, new EmptyTarget(fn (): bool => true));
+        $this->app->instance(TemplateFill::class, new class($filled) extends TemplateFill
+        {
+            /** @param  \ArrayObject<int, string>  $filled */
+            public function __construct(private readonly \ArrayObject $filled) {}
+
+            public function fill(TemplateSource $source, BackupRecord $record, User $target): void
+            {
+                $this->filled->append($target->username);
+            }
+        });
+
+        return $filled;
     }
 
     /** @param  array<string, mixed>  $document */
