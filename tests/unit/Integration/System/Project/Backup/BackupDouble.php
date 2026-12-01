@@ -80,12 +80,12 @@ final class BackupDouble extends Backup
         return $this->storageDouble ?? parent::resolveStorage($container);
     }
 
-    protected function content(): ProjectContent
+    public function content(): ProjectContent
     {
         return $this->contentDouble;
     }
 
-    protected function stack(): AppStack
+    public function stack(): AppStack
     {
         return $this->stackDouble;
     }

@@ -16,7 +16,7 @@ use Throwable;
  * written: the run reads a {@see BackupRecord} that is never saved, and the items it uploaded are listed in the manifest
  * alone, so nothing of this engine ties the template to the project.
  */
-final class TemplateCapture
+class TemplateCapture
 {
     public const string KIND = 'template';
 
@@ -46,7 +46,7 @@ final class TemplateCapture
         $lock = DeployLock::acquireFor($this->project->username(), DeployLock::HOLDER_BACKUP);
 
         try {
-            $capture = new BackupCapture($this->project, $record, $this->deadline, ProjectContent::of($this->project, $this->deadline));
+            $capture = new BackupCapture($this->project, $record, $this->deadline, $this->content());
             $this->project->system()->filesystem()->assertFreeSpace($capture->requiredBytes());
             $this->project->runsInDind()
                 ? $this->captureContainer($capture, $record, $storage)
@@ -66,9 +66,25 @@ final class TemplateCapture
         return self::KIND.'-'.$this->location->name;
     }
 
+    protected function content(): ProjectContent
+    {
+        return ProjectContent::of($this->project, $this->deadline);
+    }
+
+    protected function stack(): AppStack
+    {
+        return new AppStack($this->project);
+    }
+
+    /** @param  list<array<string, mixed>>  $items */
+    protected function manifest(BackupRecord $record, array $items): BackupManifest
+    {
+        return BackupManifest::of($this->project, $record, $items);
+    }
+
     private function captureContainer(BackupCapture $capture, BackupRecord $record, BackupStorage $storage): void
     {
-        $stack = new StoppedStack($this->project, new AppStack($this->project), new StagingDirectory($this->project));
+        $stack = new StoppedStack($this->project, $this->stack(), new StagingDirectory($this->project));
         $stack->run($this->stagingId(), function (string $stagingDir) use ($capture, $record, $storage, $stack): void {
             $capture->write($stagingDir);
             $stack->tryStart($this->stagingId());
@@ -96,7 +112,7 @@ final class TemplateCapture
         $transfer = new BackupTransfer($record, $this->deadline);
         $transfer->uploadUnder($storage, $this->location->prefix(), $capture->manifest($stagingDir), $this->uploaded(...));
 
-        $manifest = BackupManifest::of($this->project, $record, $this->items);
+        $manifest = $this->manifest($record, $this->items);
         $document = $manifest->document();
         self::assertComplete($document);
         $transfer->uploadUnder($storage, $this->location->prefix(), [$manifest->write($stagingDir, $document)], $this->uploaded(...));
