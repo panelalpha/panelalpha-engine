@@ -13,6 +13,8 @@ class BackupKeySetRequest extends FormRequest
 {
     public const string FIELD = 'encryption_key';
 
+    public const string CURRENT = 'current';
+
     public function authorize(): bool
     {
         return true;
@@ -38,7 +40,14 @@ class BackupKeySetRequest extends FormRequest
     {
         return [
             self::FIELD => ['required', 'string', self::isKey(...)],
+            self::CURRENT => ['sometimes', 'boolean'],
         ];
+    }
+
+    /** Whether the key becomes the one manifests are sealed with; false holds it for reading only. */
+    public function becomesCurrent(): bool
+    {
+        return $this->boolean(self::CURRENT, true);
     }
 
     public function key(): ManifestKey

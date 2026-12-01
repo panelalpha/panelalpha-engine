@@ -37,15 +37,22 @@ class ManifestKeyring
     public function set(ManifestKey $key): void
     {
         $this->change(static function (array $stored) use ($key): array {
-            $fingerprint = $key->fingerprint();
-            if (! isset($stored['keys'][$fingerprint]) && count($stored['keys']) >= self::MAX_KEYS) {
-                throw new TooManyManifestKeys;
-            }
-            $stored['keys'][$fingerprint] ??= ['key' => $key->encoded(), 'set_at' => now()->toIso8601ZuluString()];
-            $stored['current'] = $fingerprint;
+            $stored = self::holding($stored, $key);
+            $stored['current'] = $key->fingerprint();
 
             return $stored;
         });
+    }
+
+    /**
+     * Holds $key for reading only: the current key, and so what manifests are sealed with, stays as it is, none when
+     * there is none. A key already held, current or earlier, is left as it is.
+     *
+     * @throws TooManyManifestKeys when $key would be one more than {@see MAX_KEYS}
+     */
+    public function keep(ManifestKey $key): void
+    {
+        $this->change(static fn (array $stored): array => self::holding($stored, $key));
     }
 
     /** Removes the key with $fingerprint; removing the current one leaves none current. False when it is not held or the keys cannot be read. */
@@ -86,6 +93,23 @@ class ManifestKeyring
             'earlier' => $earlier,
             'unreadable' => false,
         ];
+    }
+
+    /**
+     * @param  array{current: ?string, keys: array<string, array{key: string, set_at: ?string}>}  $stored
+     * @return array{current: ?string, keys: array<string, array{key: string, set_at: ?string}>} $stored with $key among its keys
+     *
+     * @throws TooManyManifestKeys
+     */
+    private static function holding(array $stored, ManifestKey $key): array
+    {
+        $fingerprint = $key->fingerprint();
+        if (! isset($stored['keys'][$fingerprint]) && count($stored['keys']) >= self::MAX_KEYS) {
+            throw new TooManyManifestKeys;
+        }
+        $stored['keys'][$fingerprint] ??= ['key' => $key->encoded(), 'set_at' => now()->toIso8601ZuluString()];
+
+        return $stored;
     }
 
     /** @param  callable(array{current: ?string, keys: array<string, array{key: string, set_at: ?string}>}): array{current: ?string, keys: array<string, array{key: string, set_at: ?string}>}  $change */

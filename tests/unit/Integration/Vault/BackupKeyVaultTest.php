@@ -37,6 +37,40 @@ class BackupKeyVaultTest extends VaultTestCase
         $this->assertNull($entry->project);
     }
 
+    public function test_a_global_entry_adds_a_key_for_reading_only(): void
+    {
+        $current = FixedManifestKeys::key(1);
+        $reading = FixedManifestKeys::key(2);
+        (new ManifestKeyring)->set($current);
+        [$entry] = $this->keyEntry($reading->encoded());
+
+        $response = $this->putJson('/api/system/backup-key', ['encryption_key' => $entry->reference(), 'current' => false]);
+
+        $response->assertOk();
+        $response->assertJsonPath('data.fingerprint', $current->fingerprint());
+        $this->assertSame([$reading->fingerprint()], array_column($response->json('data.earlier'), 'fingerprint'));
+        $this->assertSame($current->fingerprint(), (new ManifestKeyring)->current()?->fingerprint());
+        $this->assertSame(1, $entry->refresh()->use_count);
+    }
+
+    public function test_the_tool_and_the_command_add_a_key_for_reading_only_from_a_reference(): void
+    {
+        $current = FixedManifestKeys::key(1);
+        (new ManifestKeyring)->set($current);
+        [$forTool] = $this->keyEntry(FixedManifestKeys::key(2)->encoded());
+        [$forCommand] = $this->keyEntry(FixedManifestKeys::key(3)->encoded());
+
+        $answer = (string) (new SystemBackupKeySetTool)->handle(new Request(['encryption_key' => $forTool->reference(), 'current' => false]))->content();
+        $this->artisan('backup:key:set --reading-only --vault='.$forCommand->reference())->expectsOutputToContain('is held for reading')->assertExitCode(0);
+
+        $this->assertSame($current->fingerprint(), json_decode($answer, true)['data']['data']['fingerprint']);
+        $this->assertSame($current->fingerprint(), (new ManifestKeyring)->current()?->fingerprint());
+        $this->assertSame(
+            [FixedManifestKeys::key(2)->fingerprint(), FixedManifestKeys::key(3)->fingerprint()],
+            array_column((new ManifestKeyring)->describe()['earlier'], 'fingerprint'),
+        );
+    }
+
     public function test_the_space_around_a_pasted_key_is_ignored(): void
     {
         $key = FixedManifestKeys::key(2);

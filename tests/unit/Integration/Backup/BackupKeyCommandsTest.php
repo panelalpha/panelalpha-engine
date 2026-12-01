@@ -55,6 +55,39 @@ class BackupKeyCommandsTest extends TestCase
         $this->assertSame($key->fingerprint(), (new ManifestKeyring)->current()?->fingerprint());
     }
 
+    public function test_set_with_reading_only_holds_the_key_and_leaves_the_current_one(): void
+    {
+        $current = FixedManifestKeys::key(1);
+        $reading = FixedManifestKeys::key(2);
+        (new ManifestKeyring)->set($current);
+
+        $this->artisan('backup:key:set --reading-only')
+            ->expectsQuestion('Backup key (32 random bytes, base64)', $reading->encoded())
+            ->expectsOutputToContain('Backup key '.$reading->fingerprint().' is held for reading; the current key did not change.')
+            ->doesntExpectOutputToContain($reading->encoded())
+            ->assertExitCode(0);
+        $this->artisan('backup:key:set --reading-only')
+            ->expectsQuestion('Backup key (32 random bytes, base64)', $current->encoded())
+            ->expectsOutputToContain('Backup key '.$current->fingerprint().' is the current key.')
+            ->assertExitCode(0);
+
+        $this->assertSame($current->fingerprint(), (new ManifestKeyring)->current()?->fingerprint());
+        $this->assertSame([$reading->fingerprint()], array_column((new ManifestKeyring)->describe()['earlier'], 'fingerprint'));
+    }
+
+    public function test_set_with_reading_only_on_an_engine_without_a_key_makes_none_current(): void
+    {
+        $reading = FixedManifestKeys::key(2);
+
+        $this->artisan('backup:key:set --reading-only')
+            ->expectsQuestion('Backup key (32 random bytes, base64)', $reading->encoded())
+            ->expectsOutputToContain('is held for reading')
+            ->assertExitCode(0);
+
+        $this->assertNull((new ManifestKeyring)->current());
+        $this->assertNotNull((new ManifestKeyring)->find($reading->fingerprint()));
+    }
+
     public function test_set_refuses_what_is_not_a_key(): void
     {
         $this->artisan('backup:key:set')

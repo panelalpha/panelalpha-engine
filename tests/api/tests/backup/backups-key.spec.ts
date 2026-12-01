@@ -75,6 +75,7 @@ test.describe('the backup key for the secrets in a manifest', () => {
       { encryption_key: Buffer.alloc(32, 7).toString('base64') },
       { encryption_key: randomBytes(31).toString('base64') },
       { key: key.encoded },
+      { encryption_key: key.encoded, current: 'no' },
     ];
 
     for (const body of bodies) {
@@ -113,6 +114,7 @@ test.describe('the backup key for the secrets in a manifest', () => {
       });
       const key = newKey();
       const other = newKey();
+      const reading = newKey();
       const marker = `sealed-${rand()}`;
       const made = randomUsername(12);
       let backupId: number | undefined;
@@ -133,6 +135,26 @@ test.describe('the backup key for the secrets in a manifest', () => {
           const shown = await api.getBackupKeyRaw();
           expect(held(shown)).toEqual(held(set));
           expect(JSON.stringify([set.body, shown.body])).not.toContain(key.encoded);
+        });
+
+        await test.step('a key added for reading only leaves the current key as it is', async () => {
+          const current = held(await api.getBackupKeyRaw());
+          for (const sent of [reading, reading, key]) {
+            const added = await api.setBackupKeyRaw({
+              encryption_key: sent.encoded,
+              current: false,
+            });
+            await expectStatus(added, 200, JSON.stringify(added.body));
+            expect(held(added).fingerprint).toBe(current.fingerprint);
+            expect(held(added).set_at).toBe(current.set_at);
+            expect(held(added).earlier.map((earlier) => earlier.fingerprint)).toEqual([
+              reading.fingerprint,
+            ]);
+            expect(JSON.stringify(added.body)).not.toContain(sent.encoded);
+          }
+          const removed = await api.deleteBackupKeyRaw(reading.fingerprint);
+          await expectStatus(removed, 200, JSON.stringify(removed.body));
+          expect(held(removed)).toEqual(current);
         });
 
         const created = await api.createProjectBackup(user.username, {
@@ -224,6 +246,7 @@ test.describe('the backup key for the secrets in a manifest', () => {
       } finally {
         await api.deleteBackupKeyRaw(key.fingerprint);
         await api.deleteBackupKeyRaw(other.fingerprint);
+        await api.deleteBackupKeyRaw(reading.fingerprint);
         await api.deleteUserSafe(made);
         if (backupId !== undefined) {
           await api.deleteProjectBackupRaw(user.username, backupId);
