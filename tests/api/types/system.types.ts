@@ -121,6 +121,7 @@ export interface UserUsage {
   ftp_accounts: UsageLimitPair;
   sftp_accounts: UsageLimitPair;
   mysql_databases: UsageLimitPair;
+  pgsql_databases: UsageLimitPair;
 }
 
 export interface SslConfig {

@@ -61,10 +61,16 @@ async function guarded(build: Builder): Promise<Section> {
 
 const isNotFound = (error: unknown): boolean => /Got: 404\b/.test(describeError(error));
 
+/** The engine has PostgreSQL off, so a project holds no PostgreSQL databases or users. */
+const isPgsqlOff = (error: unknown): boolean =>
+  /Got: 409\b[\s\S]*pgsql_not_enabled/.test(error instanceof Error ? error.message : String(error));
+
 interface ProjectLister {
   kind: string;
   list: (username: string) => Promise<{ data: Record<string, unknown>[] }>;
   key: (row: Record<string, unknown>) => unknown;
+  /** An error that means the resource does not exist on this engine at all. */
+  absent?: (error: unknown) => boolean;
 }
 
 const PROJECT_LISTERS = (api: EngineApi): ProjectLister[] => [
@@ -82,6 +88,18 @@ const PROJECT_LISTERS = (api: EngineApi): ProjectLister[] => [
     kind: 'mysql-user',
     list: (u) => api.listMySqlUsers(u) as never,
     key: (row) => row.name ?? row.username,
+  },
+  {
+    kind: 'pgsql-db',
+    list: (u) => api.listPgsqlDatabases(u) as never,
+    key: (row) => row.database,
+    absent: isPgsqlOff,
+  },
+  {
+    kind: 'pgsql-user',
+    list: (u) => api.listPgsqlUsers(u) as never,
+    key: (row) => row.user,
+    absent: isPgsqlOff,
   },
   {
     kind: 'ftp',
@@ -136,7 +154,7 @@ async function projectSections(api: EngineApi): Promise<Record<string, Section>>
             }
           } catch (error) {
             // The project went away between the listing and this call: nothing to record.
-            if (!isNotFound(error)) {
+            if (!isNotFound(error) && !(lister.absent?.(error) ?? false)) {
               errors.push(`${username} ${lister.kind}: ${describeError(error)}`);
             }
           }

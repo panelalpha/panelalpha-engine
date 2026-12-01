@@ -24,10 +24,11 @@ class TemplateCreation
 
     public function __construct(private readonly TemplateLibrary $library) {}
 
-    /** @throws ProblemException|BackupContainerReadOnlyException 409 `template_exists`, `template_busy` or `backup_container_read_only` */
+    /** @throws ProblemException|BackupContainerReadOnlyException 409 `template_exists`, `template_busy`, `template_pgsql_unsupported` or `backup_container_read_only` */
     public function queue(User $project, BackupContainer $container, string $name): Task
     {
         Projects::assertIdle($project);
+        self::assertNoPgsql($project);
         $container->assertWritable("template '{$name}' was not written");
         $location = new TemplateLocation($container, TemplateName::assertValid($name));
         self::assertNoOtherTask($location);
@@ -61,10 +62,27 @@ class TemplateCreation
         $location = new TemplateLocation($container, TemplateName::assertValid($name));
         self::assertNoOtherTask($location, $taskId);
         $this->library->assertFree($location);
+        self::assertNoPgsql($project);
         $sizeBytes = (new TemplateCapture($project->project(), $location, JobDeadline::startingNow()))
             ->run($this->library->storage($container));
 
         return ['container_id' => $container->id, 'name' => $name, 'size_bytes' => $sizeBytes];
+    }
+
+    /**
+     * A project made from a template could not be given the PostgreSQL users that sign in to its databases.
+     *
+     * @throws ProblemException 409 `template_pgsql_unsupported`
+     */
+    public static function assertNoPgsql(User $project): void
+    {
+        if (! $project->pgsqlDatabases()->exists()) {
+            return;
+        }
+
+        throw ProblemException::conflict('project', 'template_pgsql_unsupported',
+            "Project '{$project->username}' has PostgreSQL databases, which a template cannot carry: a project made "
+            .'from it could not be given the PostgreSQL users that sign in to them.');
     }
 
     /**

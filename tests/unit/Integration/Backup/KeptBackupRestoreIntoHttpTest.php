@@ -8,6 +8,7 @@ use App\Lib\Host\ApiFeatures;
 use App\Lib\Project\ProvisionEnvironment;
 use App\Lib\Project\SystemProvisionEnvironment;
 use App\Models\Backup as BackupRecord;
+use App\Models\BackupItem;
 use App\Models\MysqlDatabase;
 use App\Models\MysqlUser;
 use App\Models\Task;
@@ -141,6 +142,27 @@ class KeptBackupRestoreIntoHttpTest extends TestCase
         $response->assertJsonPath('problems.0.code', 'restore_into_database_unsupported');
         $this->assertStringContainsString("'shop_socket'", (string) $response->json('problems.0.message'));
         $this->assertNull(User::findByUsername('copyproj'));
+    }
+
+    /** The project's PostgreSQL databases and users went with it; the kept backup stays, holding the dump. */
+    public function test_a_backup_holding_a_postgresql_database_is_kept_and_refused_before_anything_is_created(): void
+    {
+        $backup = $this->keptBlog();
+        BackupItem::query()->create([
+            'backup_id' => $backup->id,
+            'remote_path' => "blog/{$backup->id}/pgsql-database-blog_app.sql.gz",
+            'size_bytes' => 10,
+            'details' => ['type' => 'pgsql_database', 'name' => 'blog_app', 'sha256' => hash('sha256', 'blog_app')],
+        ]);
+
+        $response = $this->postJson($this->uri($backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test']);
+
+        $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.code', 'restore_into_pgsql_unsupported');
+        $this->assertStringContainsString('blog_app', (string) $response->json('problems.0.message'));
+        $this->assertNull(User::findByUsername('copyproj'));
+        $this->assertNotNull(BackupRecord::query()->kept()->find($backup->id));
+        Queue::assertNothingPushed();
     }
 
     public function test_a_backup_larger_than_the_disk_limit_is_refused_before_anything_is_created(): void

@@ -14,6 +14,7 @@ final readonly class ProjectContent
         public ProjectVolumes $volumes,
         public ProjectDatabases $databases,
         public AccountConfig $config,
+        public ProjectPgsqlDatabases $pgsqlDatabases,
     ) {}
 
     public static function of(UserProject $project, JobDeadline $deadline): self
@@ -24,6 +25,7 @@ final readonly class ProjectContent
             new ProjectVolumes($project, $deadline),
             new ProjectDatabases($project, $deadline),
             new AccountConfig($project, $deadline),
+            new ProjectPgsqlDatabases($project, $deadline),
         );
     }
 }

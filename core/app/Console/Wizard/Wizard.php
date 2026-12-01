@@ -8,6 +8,7 @@ use App\Console\Wizard\Sections\BackupPrioritySection;
 use App\Console\Wizard\Sections\DockerHubSection;
 use App\Console\Wizard\Sections\EngineAddressSection;
 use App\Console\Wizard\Sections\McpTokensSection;
+use App\Console\Wizard\Sections\PgsqlSection;
 use App\Console\Wizard\Sections\PrewarmSection;
 use App\Console\Wizard\Sections\QueueSection;
 use App\Console\Wizard\Sections\SitesDbSection;
@@ -32,6 +33,7 @@ class Wizard
         DockerHubSection::class,
         PrewarmSection::class,
         SitesDbSection::class,
+        PgsqlSection::class,
         TelemetrySection::class,
     ];
 

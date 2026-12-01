@@ -9,6 +9,7 @@ use App\Jobs\CreateStaging;
 use App\Jobs\FillProject;
 use App\Jobs\PushState;
 use App\Jobs\RenameMysqlDatabase;
+use App\Jobs\RenamePgsqlDatabase;
 use App\Lib\Deploy\Checkout\EngineArtifacts;
 use App\Lib\Deploy\DetectAppPort;
 use App\Lib\Project\ClassicAppType;
@@ -46,6 +47,7 @@ use App\System\Services\Mysql\DatabaseCopyResult;
 use App\System\Services\Mysql\ImportAccount;
 use App\System\Services\Mysql\TableReplacement;
 use App\System\Services\Mysql\Tables;
+use App\System\Services\Pgsql\ProjectDatabaseCopier;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 
@@ -502,6 +504,20 @@ class Projects
         $push->result = $push->isDindDest
             ? $this->pushAppDatabase($push->from, $push->to, $push->rollbackDir, $push->rollbacks, $push->provisioned)
             : $this->pushClassicDatabases($push);
+        $this->pushPgsqlDatabases($push);
+    }
+
+    /** A push of selected tables carries MySQL tables only; PostgreSQL databases are then left as they are. */
+    private function pushPgsqlDatabases(PushAttempt $push): void
+    {
+        if ($push->replacesTables() || $push->from->pgsqlDatabases->isEmpty()) {
+            return;
+        }
+
+        $this->prepareRollbackDir($push->rollbackDir);
+        $push->result = $push->result->withWarnings(
+            $this->pgsqlCopier()->pushInto($push->from, $push->to, $push->rollbackDir, $push->pgsqlRollbacks, $push->pgsqlCreated)
+        );
     }
 
     private function pushClassicDatabases(PushAttempt $push): DatabaseCopyResult
@@ -633,6 +649,7 @@ class Projects
                 : $this->restorePushedVolumes($push)),
             ...$this->restorePushTables($e, $push->tableReplacement),
             ...$this->restorePushDatabases($push->rollbacks, $push->createdDatabases, $push->from, $push->to),
+            ...$this->pgsqlCopier()->restorePush($push->pgsqlRollbacks, $push->pgsqlCreated, $push->to),
             ...$this->removeProvisionedAppDatabase($push->provisioned, $push->to),
             ...$this->restoreTargetSnapshot($push->to, $push->targetSnapshot),
             ...$this->putBackHeldImage($push->heldImage),
@@ -1291,6 +1308,11 @@ class Projects
         return new DatabaseCopier($this->system->mysql());
     }
 
+    private function pgsqlCopier(): ProjectDatabaseCopier
+    {
+        return new ProjectDatabaseCopier($this->system->pgsql());
+    }
+
     private function appDatabaseCopy(): AppDatabaseCopy
     {
         return new AppDatabaseCopy($this->system->mysql());
@@ -1413,6 +1435,7 @@ class Projects
             $this->adoptAppPort($copy);
             $domainModel = $this->copyDomain($copy);
             $this->copyClassicSite($copy, $domainModel, $log);
+            $this->copyPgsqlDatabases($copy, $log);
             $this->serveCopy($copy, $domainModel);
             $this->startCopiedApp($copy);
             $this->markCopySucceeded($copy);
@@ -1569,6 +1592,14 @@ class Projects
                 $copy->dest,
                 $log ?? static function (string $line): void {}
             );
+        }
+    }
+
+    /** PostgreSQL databases and users are copied under the new prefix whatever the template. */
+    private function copyPgsqlDatabases(CopyAttempt $copy, ?callable $log): void
+    {
+        if ($copy->copyDatabases) {
+            $this->pgsqlCopier()->copyProjectDatabases($copy->source, $copy->dest, $log ?? static function (string $line): void {});
         }
     }
 
@@ -1889,7 +1920,7 @@ class Projects
     {
         $rename = Task::query()
             ->whereIn('username', array_map(static fn (ModelsUser $user): string => $user->username, $users))
-            ->where('job_type', RenameMysqlDatabase::class)
+            ->whereIn('job_type', [RenameMysqlDatabase::class, RenamePgsqlDatabase::class])
             ->whereNotIn('status', Task::TERMINAL_STATUSES)
             ->orderBy('id')
             ->first();
@@ -2015,13 +2046,16 @@ class Projects
             return [];
         }
 
-        return self::copiedNameProblems(
-            $source->getMysqlPrefix(),
-            $source->mysqlDatabases->pluck('database')->map(strval(...))->all(),
-            $source->mysqlUsers->pluck('user')->map(strval(...))->all(),
-            $destPrefix,
-            $field,
-        );
+        return [
+            ...self::copiedNameProblems(
+                $source->getMysqlPrefix(),
+                $source->mysqlDatabases->pluck('database')->map(strval(...))->all(),
+                $source->mysqlUsers->pluck('user')->map(strval(...))->all(),
+                $destPrefix,
+                $field,
+            ),
+            ...ProjectDatabaseCopier::nameProblems($source, $destPrefix, $field),
+        ];
     }
 
     /**
@@ -2117,24 +2151,25 @@ class Projects
 
     /**
      * Without its files a push carries only databases: a container project's application database the engine made for
-     * it, a PHP hosting project's MySQL databases. A source without them would stop and restart both apps to carry nothing.
+     * it, a PHP hosting project's MySQL databases, and either one's PostgreSQL databases. A source without them would stop
+     * and restart both apps to carry nothing.
      *
      * @return list<array{field: string, code: string, message: string}>
      */
     public static function emptyPushProblems(ModelsUser $from, ModelsUser $to, bool $files, bool $databases): array
     {
-        if ($files || ! $databases) {
+        if ($files || ! $databases || $from->pgsqlDatabases()->exists()) {
             return [];
         }
         if (self::isDind($to)) {
             return AppDatabase::isOwnedBy($from) ? [] : [self::nothingToPush(
-                "Nothing to push: files are disabled, and '{$from->username}' has no application database, "
-                    .'the only database a container project pushes without its files.'
+                "Nothing to push: files are disabled, and '{$from->username}' has neither an application database "
+                    .'nor a PostgreSQL database, the only databases a container project pushes without its files.'
             )];
         }
 
         return $from->mysqlDatabases()->exists() ? [] : [self::nothingToPush(
-            "Nothing to push: files are disabled, and '{$from->username}' has no MySQL databases."
+            "Nothing to push: files are disabled, and '{$from->username}' has no MySQL or PostgreSQL databases."
         )];
     }
 

@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Rules\DomainName;
 use App\System\Project\Backup\Manifest\BackupManifest;
 use App\System\Services\Mysql;
+use App\System\Services\Pgsql\NameLimits;
 use App\System\UsernamePolicy;
 use InvalidArgumentException;
 
@@ -636,6 +637,7 @@ final class StoredManifest
             'config' => $container && $name === 'panelalpha' ? 'panelalpha.tar.gz' : null,
             'volume' => $container && self::isVolume($name, $item['docker_name'] ?? null) ? "volume-{$name}.tar.gz" : null,
             'database' => strlen($name) <= 64 && Mysql::isValidDatabaseName($name) ? "database-{$name}.sql.gz" : null,
+            'pgsql_database' => strlen($name) <= NameLimits::DATABASE && Mysql::isValidDatabaseName($name) ? "pgsql-database-{$name}.sql.gz" : null,
             default => null,
         };
     }

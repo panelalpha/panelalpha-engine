@@ -23,11 +23,12 @@ use Laravel\Mcp\Server\Tools\ToolSearch;
     Manages this PanelAlpha engine: its hosting projects and the server.
 
     A **project** is one hosting account: its own container, domains, MySQL
-    databases, FTP/SFTP accounts, cron jobs and files. Every tool takes it as
+    and PostgreSQL databases, FTP/SFTP accounts, cron jobs and files. Every tool takes it as
     `name` (`name: "shop"`). Results and older descriptions call the same value
     `username` or "user"; pass it back as `name`. A project record's own `name`
-    field is an unused label. `mysql_user_*` (MySQL accounts) and `app_user_*`
-    (accounts inside the deployed app) are not projects.
+    field is an unused label. `mysql_user_*` (MySQL accounts), `pgsql_user_*`
+    (PostgreSQL accounts) and `app_user_*` (accounts inside the deployed app)
+    are not projects.
 
     Tool names are `<resource>_<action>`, never carrying parameters.
 
@@ -73,10 +74,12 @@ use Laravel\Mcp\Server\Tools\ToolSearch;
     the operator to deactivate the retired wordpress-migrator on the source.
     The engine installs PanelAlpha Migrator on both sites itself.
 
-    Only the everyday tools are listed. Find any other (MySQL, FTP, cron,
+    Only the everyday tools are listed. Find any other (MySQL, PostgreSQL, FTP, cron,
     backups, firewall, system settings, ...) with `search_tools`, e.g.
     `mysql user`, and run it with `execute_tools` using the exact name and
     arguments returned. Not found means the operator has not enabled it.
+    The `pgsql_*` tools answer `pgsql_not_enabled` while the operator has
+    PostgreSQL turned off on this engine (`pae configure pgsql`).
     MARKDOWN)]
 class EngineServer extends Server
 {

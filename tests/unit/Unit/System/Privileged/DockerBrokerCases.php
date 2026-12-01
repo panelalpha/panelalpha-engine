@@ -201,6 +201,8 @@ final class DockerBrokerCases
         yield 'attach' => [fn () => $account()->attach('dind', user: '1001:1001', workDir: '/home/alice/project'), false];
         yield 'engineUpWithoutDependencies' => [fn () => Privileged::engineCompose(self::ENGINE)->upWithoutDependencies('registry-proxy'), false];
         yield 'sitesDbCacheSizes' => [fn () => Privileged::engineCompose(self::ENGINE)->sitesDbCacheSizes(), false];
+        yield 'sitesPgsqlReady' => [fn () => Privileged::engineCompose(self::ENGINE)->sitesPgsqlReady(), false];
+        yield 'sitesPgsqlRemove' => [fn () => Privileged::engineCompose(self::ENGINE)->sitesPgsqlRemove(), false];
     }
 
     /** @return iterable<string, array{\Closure(): list<string>, bool}> */

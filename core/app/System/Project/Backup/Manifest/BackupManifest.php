@@ -48,6 +48,7 @@ final class BackupManifest
             new EnvironmentSection,
             new DeploySection,
             new DatabasesSection,
+            new PgsqlSection,
             new FtpSection,
             new SftpSection,
             new AccessSection,

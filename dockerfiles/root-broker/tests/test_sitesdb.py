@@ -32,6 +32,49 @@ class LeadingDashTest(unittest.TestCase):
                     self.assertIn("-- '-patest'", script)
 
 
+class PgsqlTest(unittest.TestCase):
+    def setUp(self):
+        self.scratch = dockerwork.Scratch()
+        self.engine = self.scratch.inside(ENGINE)
+
+    def tearDown(self):
+        self.scratch.close()
+
+    def test_a_database_named_like_an_option_is_only_ever_the_value_of_dbname(self):
+        for name, given, build in (
+            ('compose.sitesPgsqlDump', ['-patest'], engineservices.sites_pgsql_dump),
+            ('compose.sitesPgsqlRestore', ['-patest'], engineservices.sites_pgsql_restore),
+            ('compose.sitesPgsqlCopy', ['-patest', '-pbtest'], engineservices.sites_pgsql_copy),
+        ):
+            with self.subTest(action=name):
+                script = build(*registry()[name].check([ENGINE, *given])[1:])
+                self.assertNotIn(" '-patest'", script)
+                self.assertIn("--dbname='-patest'", script)
+
+    def test_the_restore_runs_as_the_databases_own_role(self):
+        self.assertTrue(engineservices.sites_pgsql_restore('bob_app').endswith(
+            "--dbname='bob_app' -c 'SET ROLE \"bob_app:owner\"' -f -"))
+
+    def test_a_name_that_could_leave_its_quotes_is_refused(self):
+        for name in ("a'b", 'a"b', 'a b', 'a;id', '', 'a$b', 'a\nb', 'é'):
+            for action, given in (
+                ('compose.sitesPgsqlDump', [name]),
+                ('compose.sitesPgsqlRestore', [name]),
+                ('compose.sitesPgsqlCopy', [name, 'bob_app']),
+                ('compose.sitesPgsqlCopy', ['alice_app', name]),
+            ):
+                with self.subTest(action=action, name=name), self.assertRaises(Refused):
+                    found = registry()[action]
+                    dockerwork.close(found.plan(found.check([self.engine, *given]), self.scratch.policy, False))
+
+    def test_only_the_engines_project_directory_is_accepted(self):
+        for action, given in (('compose.sitesPgsqlRestore', ['bob_app']), ('compose.sitesPgsqlRemove', [])):
+            found = registry()[action]
+            for directory in (self.scratch.inside(ENGINE + '/users/alice'), '/'):
+                with self.subTest(action=action, directory=directory), self.assertRaises(Refused):
+                    dockerwork.close(found.plan(found.check([directory, *given]), self.scratch.policy, False))
+
+
 class RefusalTest(unittest.TestCase):
     def setUp(self):
         self.scratch = dockerwork.Scratch()

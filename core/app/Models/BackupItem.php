@@ -35,7 +35,7 @@ class BackupItem extends Model
     public const string TYPE_CONFIG = 'config';
 
     /** The items a restore selects and puts back; a container's account config follows its files, and the manifest is read, never restored. */
-    public const array RESTORED_TYPES = ['files', 'volume', 'database'];
+    public const array RESTORED_TYPES = ['files', 'volume', 'database', 'pgsql_database'];
 
     public function backup(): BelongsTo
     {

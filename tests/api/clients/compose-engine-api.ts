@@ -13,6 +13,7 @@ import { LighthouseApi } from './resources/lighthouse.api';
 import { McpApi } from './resources/mcp.api';
 import { ModSecurityApi } from './resources/modsec.api';
 import { MySqlApi } from './resources/mysql.api';
+import { PgsqlApi } from './resources/pgsql.api';
 import { OverlayApi } from './resources/overlay.api';
 import { PhpApi } from './resources/php.api';
 import { ProxyRulesApi } from './resources/proxy-rules.api';
@@ -41,6 +42,7 @@ export const ENGINE_API_CLIENTS = [
   DomainsApi,
   PhpApi,
   MySqlApi,
+  PgsqlApi,
   FtpApi,
   SftpApi,
   CronApi,

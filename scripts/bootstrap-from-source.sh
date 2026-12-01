@@ -243,6 +243,8 @@ prepare_env_files() {
     sed -i '/^PRIVILEGED_\(BROKER_AREAS\|TRANSPORT\)=/d' .env-core
     grep -q '^USERS_MYSQL_ROOT_PASSWORD=.\+' .env ||
         sed -i "s/^USERS_MYSQL_ROOT_PASSWORD=.*/USERS_MYSQL_ROOT_PASSWORD=$(rand)/" .env
+    grep -q '^USERS_PGSQL_ROOT_PASSWORD=.\+' .env ||
+        set_env_value .env USERS_PGSQL_ROOT_PASSWORD "$(rand 24)" '#'
     set_app_url
     set_app_key
     set_app_uid

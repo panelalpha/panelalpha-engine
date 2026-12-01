@@ -33,7 +33,7 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'missing', type: 'array', items: new OA\Items(type: 'string'), description: 'The items the manifest lists that are not there, or not at that size.'),
         new OA\Property(property: 'restorable', type: 'boolean', description: 'Whether POST /projects or PUT /projects/{username}/source would take it as a `backup` source.'),
         new OA\Property(property: 'refusal', nullable: true, properties: [
-            new OA\Property(property: 'code', type: 'string', enum: ['backup_key_mismatch', 'backup_not_whole', 'manifest_incomplete', 'backup_items_missing']),
+            new OA\Property(property: 'code', type: 'string', enum: ['backup_key_mismatch', 'backup_not_whole', 'manifest_incomplete', 'backup_items_missing', 'restore_into_pgsql_unsupported']),
             new OA\Property(property: 'message', type: 'string'),
         ], type: 'object', description: 'Why it is not restorable; null when it is.'),
     ],

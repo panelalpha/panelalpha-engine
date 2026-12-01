@@ -9,6 +9,7 @@ use App\Jobs\FillProject;
 use App\Lib\Deploy\DeployLog\DeployLogPaths;
 use App\Lib\Host\ApiFeatures;
 use App\Lib\Project\ProjectRebuild;
+use App\Models\PgsqlDatabase;
 use App\Models\Setting;
 use App\Models\Task;
 use App\Models\User;
@@ -82,6 +83,20 @@ class ProjectSourceFillHttpTest extends TestCase
 
         $response->assertStatus(202);
         $response->assertJsonPath('data.details.copy_databases', false);
+        Queue::assertPushed(FillProject::class, static fn (FillProject $job): bool => ! $job->copyDatabases);
+    }
+
+    /** A fill copies MySQL databases only; the source's PostgreSQL ones would be left behind. */
+    public function test_a_source_with_postgresql_databases_fills_only_without_its_databases(): void
+    {
+        $template = $this->classic('tpl');
+        PgsqlDatabase::create(['user_id' => $template->id, 'database' => 'tpl_app']);
+        $this->classic('shop');
+
+        $this->assertRefused($this->fill('shop', ['from' => 'tpl']), 422, 'source.copy_databases', 'copy_pgsql_unsupported');
+        $this->assertNull(User::findByUsername('shop')?->getDetails()['source'] ?? null);
+
+        $this->fill('shop', ['from' => 'tpl', 'copy_databases' => false])->assertStatus(202);
         Queue::assertPushed(FillProject::class, static fn (FillProject $job): bool => ! $job->copyDatabases);
     }
 

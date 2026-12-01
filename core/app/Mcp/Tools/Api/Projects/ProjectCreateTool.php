@@ -71,6 +71,7 @@ class ProjectCreateTool extends ApiTool
                 'device_write_bps' => $schema->integer()->description('Bytes a second'),
                 'bandwidth' => $schema->integer()->description('MB a month. Reported against the month\'s transfer, never enforced'),
                 'mysql_databases' => $schema->integer(),
+                'pgsql_databases' => $schema->integer(),
                 'ftp_accounts' => $schema->integer(),
                 'sftp_accounts' => $schema->integer(),
                 'addon_domains' => $schema->integer(),

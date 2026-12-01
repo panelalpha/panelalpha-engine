@@ -34,6 +34,7 @@ class ComposeProjectTest extends TestCase
     {
         $this->assertSame(ComposeProject::NAME . '-sites-db-1', ComposeProject::container('sites-db'));
         $this->assertContains(ComposeProject::container('sites-db'), TenantEgressGuard::DATABASE_NAMES);
+        $this->assertContains(ComposeProject::container('sites-pgsql'), TenantEgressGuard::PGSQL_NAMES);
         $this->assertTrue(LighthouseTarget::blocks(ComposeProject::container('core')));
     }
 }

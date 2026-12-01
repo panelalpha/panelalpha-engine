@@ -53,6 +53,9 @@ use Laravel\Sanctum\HasApiTokens;
  * @property Collection<array-key, MysqlSsoToken> $mysqlSsoTokens
  * @property Collection<array-key, MysqlDatabase> $mysqlDatabases
  * @property int $mysql_databases_count
+ * @property Collection<array-key, PgsqlUser> $pgsqlUsers
+ * @property Collection<array-key, PgsqlDatabase> $pgsqlDatabases
+ * @property int $pgsql_databases_count
  * @property Collection<array-key, IpAssigned> $assignedIpAddresses
  * @property Collection<int, Backup> $backups
  *
@@ -751,6 +754,12 @@ class User extends Authenticatable
         return $this->mysqlUsers->contains('user', $qualified) ? $qualified : $name;
     }
 
+    /** PostgreSQL databases and users carry the same prefix as MySQL ones. */
+    public function qualifyPgsqlName(string $name): string
+    {
+        return $this->withMysqlPrefix($name);
+    }
+
     private function withMysqlPrefix(string $name): string
     {
         return self::withPrefix($this->getMysqlPrefix(), $name);
@@ -890,6 +899,16 @@ class User extends Authenticatable
     public function mysqlUsers(): HasMany
     {
         return $this->hasMany(MysqlUser::class);
+    }
+
+    public function pgsqlDatabases(): HasMany
+    {
+        return $this->hasMany(PgsqlDatabase::class);
+    }
+
+    public function pgsqlUsers(): HasMany
+    {
+        return $this->hasMany(PgsqlUser::class);
     }
 
     public function mysqlSsoTokens(): HasMany
@@ -1036,6 +1055,16 @@ class User extends Authenticatable
     public function setMysqlDatabasesLimit(?int $value): void
     {
         $this->setLimit(ResourceLimit::byKey('mysql_databases_limit'), $value);
+    }
+
+    public function getPgsqlDatabasesLimit(): ?int
+    {
+        return $this->limit(ResourceLimit::byKey('pgsql_databases_limit'));
+    }
+
+    public function setPgsqlDatabasesLimit(?int $value): void
+    {
+        $this->setLimit(ResourceLimit::byKey('pgsql_databases_limit'), $value);
     }
 
     public function getFtpAccountsLimit(): ?int
@@ -1195,6 +1224,7 @@ class User extends Authenticatable
             'device_write_bps' => $this->getDeviceWriteBps(),
             'bandwidth_limit' => $this->getBandwidthLimit(),
             'mysql_databases_limit' => $this->getMysqlDatabasesLimit(),
+            'pgsql_databases_limit' => $this->getPgsqlDatabasesLimit(),
             'ftp_accounts_limit' => $this->getFtpAccountsLimit(),
             'sftp_accounts_limit' => $this->getSftpAccountsLimit(),
             'addon_domains_limit' => $this->getAddonDomainsLimit(),

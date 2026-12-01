@@ -87,8 +87,21 @@ class ProjectFiller
             throw ProblemException::of(array_map(self::asSourceField(...), $problems));
         }
         if ($copyDatabases) {
+            self::assertNoPgsql($original);
             Projects::assertDatabaseNamesFit($original, $target->getMysqlPrefix(), 'source.from');
         }
+    }
+
+    /** A fill copies MySQL databases only, so one that would leave the source's PostgreSQL databases behind is refused. */
+    private static function assertNoPgsql(User $original): void
+    {
+        if (! $original->pgsqlDatabases()->exists()) {
+            return;
+        }
+
+        throw ProblemException::one('source.copy_databases', 'copy_pgsql_unsupported',
+            "Project '{$original->username}' has PostgreSQL databases, which a fill does not copy. Send copy_databases "
+            .'false to fill with its files alone.');
     }
 
     /**

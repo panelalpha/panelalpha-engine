@@ -164,6 +164,23 @@ return [
     'GET /projects/{username}/mysql/server-info' => 'mysql_server_info',
     'POST /projects/{username}/mysql/phpmyadmin-sso-token' => 'phpmyadmin_sso_token_create',
 
+    // PostgreSQL. As above, these "users" are PostgreSQL accounts, not projects.
+    'GET /projects/{username}/pgsql/databases' => 'pgsql_database_list',
+    'POST /projects/{username}/pgsql/databases' => 'pgsql_database_create',
+    'GET /projects/{username}/pgsql/databases/{dbname}' => 'pgsql_database_get',
+    'DELETE /projects/{username}/pgsql/databases/{dbname}' => 'pgsql_database_delete',
+    'PUT /projects/{username}/pgsql/databases/{dbname}/rename' => 'pgsql_database_rename',
+    'GET /projects/{username}/pgsql/users' => 'pgsql_user_list',
+    'POST /projects/{username}/pgsql/users' => 'pgsql_user_create',
+    'GET /projects/{username}/pgsql/users/{dbuser}' => 'pgsql_user_get',
+    'DELETE /projects/{username}/pgsql/users/{dbuser}' => 'pgsql_user_delete',
+    'PUT /projects/{username}/pgsql/users/{dbuser}/rename' => 'pgsql_user_rename',
+    'PUT /projects/{username}/pgsql/users/{dbuser}/change-password' => 'pgsql_user_change_password',
+    'GET /projects/{username}/pgsql/privileges/{dbuser}/{dbname}' => 'pgsql_privileges_get',
+    'PUT /projects/{username}/pgsql/privileges/{dbuser}/{dbname}' => 'pgsql_privileges_set',
+    'DELETE /projects/{username}/pgsql/privileges/{dbuser}/{dbname}' => 'pgsql_privileges_revoke',
+    'GET /projects/{username}/pgsql/server-info' => 'pgsql_server_info',
+
     // Cron jobs
     'GET /projects/{username}/cron-jobs' => 'cron_job_list',
     'POST /projects/{username}/cron-jobs' => 'cron_job_create',

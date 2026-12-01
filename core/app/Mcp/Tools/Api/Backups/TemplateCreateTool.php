@@ -16,7 +16,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Description(<<<'MARKDOWN'
     Write a project into a backup store as a named template
 
-    Writes the whole project (files, every database, volumes, a container's ~/.panelalpha) into a backup store as a named template, which any engine attached to the same store and prefix can restore into a new project (project_create with source {"type": "template", "container", "name"}) or fill an empty one with. A name that already holds anything is refused with 409 template_exists. Answers a task; task_get shows size_bytes once it completes, and template_get reads the manifest. Refused 403 for a project-scoped token.
+    Writes the whole project (files, every database, volumes, a container's ~/.panelalpha) into a backup store as a named template, which any engine attached to the same store and prefix can restore into a new project (project_create with source {"type": "template", "container", "name"}) or fill an empty one with. A name that already holds anything is refused with 409 template_exists, a project with PostgreSQL databases with 409 template_pgsql_unsupported. Answers a task; task_get shows size_bytes once it completes, and template_get reads the manifest. Refused 403 for a project-scoped token.
     MARKDOWN)]
 #[IsDestructive]
 class TemplateCreateTool extends ApiTool

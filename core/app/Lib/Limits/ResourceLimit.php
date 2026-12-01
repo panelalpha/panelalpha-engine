@@ -42,6 +42,7 @@ final class ResourceLimit
             new self('device_write_bps', 'device-write-bps', 'LIMIT_IN_BPS', ' bps', false, false, true),
             new self('bandwidth_limit', 'bandwidth-limit', 'LIMIT_IN_MB', ' MB', false, false, false),
             new self('mysql_databases_limit', 'mysql-databases-limit', 'LIMIT', '', false, false, false),
+            new self('pgsql_databases_limit', 'pgsql-databases-limit', 'LIMIT', '', false, false, false),
             new self('ftp_accounts_limit', 'ftp-accounts-limit', 'LIMIT', '', false, false, false),
             new self('sftp_accounts_limit', 'sftp-accounts-limit', 'LIMIT', '', false, false, false),
             new self('addon_domains_limit', 'addon-domains-limit', 'LIMIT', '', false, false, false),

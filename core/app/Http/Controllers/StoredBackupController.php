@@ -69,7 +69,7 @@ class StoredBackupController extends Controller
             .'whether or not this engine holds the key; `encryption` is null or {cipher, key_fingerprint, readable}. Also `items_present` (the items in the folder at the size the manifest lists) and `missing` '
             .'(the rest), with `restorable` and, when it is false, `refusal` {code, message}: `backup_not_whole` for a '
             .'backup of the files or the databases alone, `manifest_incomplete` when it was written without a section '
-            .'a restore reads, `backup_items_missing`, or `backup_key_mismatch` when this engine does not hold the key. 404 `stored_backup_not_found` when the folder has no manifest, '
+            .'a restore reads, `backup_items_missing`, `restore_into_pgsql_unsupported` for one holding PostgreSQL databases, or `backup_key_mismatch` when this engine does not hold the key. 404 `stored_backup_not_found` when the folder has no manifest, '
             .'which includes every backup written before manifests existed; 422 `manifest_invalid` (a sealed value that '
             .'was changed or does not open with the key included), or '
             .'`manifest_schema_unsupported` for one a later engine wrote. No backup row of this engine is read or '

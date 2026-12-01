@@ -42,7 +42,9 @@ esac
 exit 0
 SH);
         $dbNames = implode('|', TenantEgressGuard::DATABASE_NAMES);
+        $pgsqlNames = implode('|', TenantEgressGuard::PGSQL_NAMES);
         $db = TestNetwork::container2(3);
+        $pg = TestNetwork::container2(8);
         $cache = TestNetwork::container2(9);
         $proxy = TestNetwork::container2(2);
         $docker = TestNetwork::container(1);
@@ -51,6 +53,7 @@ SH);
 [ -f "\$SHIM_DIR/nodns" ] && exit 2
 case "\$2" in
   {$dbNames}) echo "{$db}      STREAM \$2" ;;
+  {$pgsqlNames}) echo "{$pg}      STREAM \$2" ;;
   panelalpha-cache-registry) echo "{$cache}      STREAM \$2" ;;
   panelalpha-registry-proxy) echo "{$proxy}      STREAM \$2" ;;
   host.docker.internal) echo "{$docker}      STREAM \$2" ;;
@@ -96,10 +99,11 @@ SH);
         return strtoupper(bin2hex(strrev((string) inet_pton($address))));
     }
 
-    public function test_only_mysql_the_registries_and_mail_or_sites_on_the_host_get_through(): void
+    public function test_only_the_databases_the_registries_and_mail_or_sites_on_the_host_get_through(): void
     {
         $rules = $this->rules($this->guardRun());
         $db = TestNetwork::container2(3);
+        $pg = TestNetwork::container2(8);
         $proxy = TestNetwork::container2(2);
         $cache = TestNetwork::container2(9);
         $docker = TestNetwork::container(1);
@@ -112,6 +116,7 @@ SH);
             '-A PA-TENANT-EGRESS -o lo -j RETURN',
             '-A PA-TENANT-EGRESS -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN',
             "-A PA-TENANT-EGRESS -d {$db} -p tcp --dport 3306 -j RETURN",
+            "-A PA-TENANT-EGRESS -d {$pg} -p tcp --dport 5432 -j RETURN",
             "-A PA-TENANT-EGRESS -d {$proxy} -p tcp --dport 5000 -j RETURN",
             "-A PA-TENANT-EGRESS -d {$cache} -p tcp --dport 5000 -j RETURN",
             "-A PA-TENANT-EGRESS -d {$docker} -p tcp --dport 25 -j RETURN",

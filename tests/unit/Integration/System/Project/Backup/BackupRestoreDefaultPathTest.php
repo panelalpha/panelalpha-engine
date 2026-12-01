@@ -17,6 +17,7 @@ use App\System\Project\Backup\HomeFiles;
 use App\System\Project\Backup\ProjectContent;
 use App\System\Project\Backup\ProjectDatabases;
 use App\System\Project\Backup\ProjectFiles;
+use App\System\Project\Backup\ProjectPgsqlDatabases;
 use App\System\Project\Backup\ProjectVolumes;
 use App\System\Project\Backup\StagingDirectory;
 use Illuminate\Database\Schema\Blueprint;
@@ -388,6 +389,7 @@ class ProjectSwapBackup extends Backup
             $this->volumesFor($project, $deadline),
             $this->databasesFor($project, $deadline),
             new AccountConfig($project, $deadline),
+            new ProjectPgsqlDatabases($project, $deadline),
         );
     }
 

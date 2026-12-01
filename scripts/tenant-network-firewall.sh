@@ -6,8 +6,9 @@
 # with a privileged container of their own. Here they get their own bridge, and
 # the policy lives in the host's netfilter, out of the tenant's reach:
 #   - account to account: dropped (enable_icc=false, and again below),
-#   - to the shared services on this bridge: sites-db 3306 and the image
-#     registries 5000 only, at addresses pinned in docker-compose.yml,
+#   - to the shared services on this bridge: sites-db 3306, sites-pgsql 5432
+#     and the image registries 5000 only, at addresses pinned in
+#     docker-compose.yml,
 #   - the engine's own API on :2011, for the projects the engine allowed,
 #     named in config/tenant-api-access, and for no one else,
 #   - anything else private, link-local or reserved: refused, which covers
@@ -263,6 +264,7 @@ SITES_DB="$prefix.0.2"
 CACHE_REGISTRY="$prefix.0.3"
 REGISTRY_PROXY="$prefix.0.4"
 GHCR_PROXY="$prefix.0.6"
+SITES_PGSQL="$prefix.0.8"
 
 # The engine's API port, for the accounts the engine allowed. Judged before
 # the private ranges are refused, and by the address Docker gave the container
@@ -290,6 +292,7 @@ flock 9
     echo '-A PA-TENANT-NET -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT'
     echo "-A PA-TENANT-NET ! -i $BRIDGE -j DROP"
     echo "-A PA-TENANT-NET -o $BRIDGE -d $SITES_DB/32 -p tcp --dport 3306 -j ACCEPT"
+    echo "-A PA-TENANT-NET -o $BRIDGE -d $SITES_PGSQL/32 -p tcp --dport 5432 -j ACCEPT"
     echo "-A PA-TENANT-NET -o $BRIDGE -d $CACHE_REGISTRY/32 -p tcp --dport 5000 -j ACCEPT"
     echo "-A PA-TENANT-NET -o $BRIDGE -d $REGISTRY_PROXY/32 -p tcp --dport 5000 -j ACCEPT"
     echo "-A PA-TENANT-NET -o $BRIDGE -d $GHCR_PROXY/32 -p tcp --dport 5000 -j ACCEPT"

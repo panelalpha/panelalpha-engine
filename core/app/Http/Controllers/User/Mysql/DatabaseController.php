@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\User\Mysql;
 
 use App\Exceptions\ProblemException;
-use App\Exceptions\ProjectBusyException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MysqlDatabaseRenameRequest;
 use App\Http\Requests\MysqlDatabaseStoreRequest;
@@ -11,8 +10,8 @@ use App\Http\Resources\MysqlDatabaseCollection;
 use App\Http\Resources\MysqlDatabaseResource;
 use App\Http\Resources\TaskResource;
 use App\Jobs\RenameMysqlDatabase;
-use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Limits\ResourceLimit;
+use App\Lib\Project\ProjectIdle;
 use App\Models\MysqlDatabase;
 use App\Models\Task;
 use App\Models\User;
@@ -358,17 +357,6 @@ class DatabaseController extends Controller
     private function assertIdle(User $user): void
     {
         Projects::assertNoPushInPair($user);
-        $busy = Task::query()
-            ->where('username', $user->username)
-            ->whereIn('status', [Task::STATUS_QUEUED, Task::STATUS_RUNNING])
-            ->orderBy('id')
-            ->first();
-        if ($busy !== null) {
-            throw ProjectBusyException::taskRunning($user->username, $busy);
-        }
-
-        if (DeployLogger::isLockedFor($user->username)) {
-            throw ProjectBusyException::lockHeld($user->username);
-        }
+        ProjectIdle::assert($user);
     }
 }

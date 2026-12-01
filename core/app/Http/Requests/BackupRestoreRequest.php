@@ -26,12 +26,16 @@ class BackupRestoreRequest extends FormRequest
             'only.volumes.*' => ['string'],
             'only.databases' => ['sometimes', 'array'],
             'only.databases.*' => ['string'],
+            'only.pgsql_databases' => ['sometimes', 'array'],
+            'only.pgsql_databases.*' => ['string'],
             'exclude' => ['sometimes', 'array'],
             'exclude.files' => ['sometimes', 'boolean'],
             'exclude.volumes' => ['sometimes', 'array'],
             'exclude.volumes.*' => ['string'],
             'exclude.databases' => ['sometimes', 'array'],
             'exclude.databases.*' => ['string'],
+            'exclude.pgsql_databases' => ['sometimes', 'array'],
+            'exclude.pgsql_databases.*' => ['string'],
         ];
     }
 
@@ -98,6 +102,10 @@ class BackupRestoreRequest extends FormRequest
                 is_array($filter['databases'] ?? null) ? $filter['databases'] : [],
                 static fn ($value): bool => is_string($value) && $value !== '',
             )),
+            'pgsql_databases' => array_values(array_filter(
+                is_array($filter['pgsql_databases'] ?? null) ? $filter['pgsql_databases'] : [],
+                static fn ($value): bool => is_string($value) && $value !== '',
+            )),
         ];
     }
 
@@ -114,7 +122,7 @@ class BackupRestoreRequest extends FormRequest
             return true;
         }
 
-        if (($filter['databases'] ?? []) !== []) {
+        if (($filter['databases'] ?? []) !== [] || ($filter['pgsql_databases'] ?? []) !== []) {
             return true;
         }
 

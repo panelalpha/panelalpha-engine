@@ -27,6 +27,7 @@ import { LighthouseApi } from './resources/lighthouse.api';
 import { McpApi } from './resources/mcp.api';
 import { ModSecurityApi } from './resources/modsec.api';
 import { MySqlApi } from './resources/mysql.api';
+import { PgsqlApi } from './resources/pgsql.api';
 import { OverlayApi } from './resources/overlay.api';
 import { PhpApi } from './resources/php.api';
 import { ProxyRulesApi } from './resources/proxy-rules.api';
@@ -45,6 +46,7 @@ export interface EngineApi
     DomainsApi,
     PhpApi,
     MySqlApi,
+    PgsqlApi,
     FtpApi,
     SftpApi,
     CronApi,
@@ -90,6 +92,7 @@ export class EngineApi extends EngineApiBase {
     domains: DomainsApi;
     php: PhpApi;
     mysql: MySqlApi;
+    pgsql: PgsqlApi;
     ftp: FtpApi;
     sftp: SftpApi;
     cron: CronApi;
@@ -130,6 +133,7 @@ export class EngineApi extends EngineApiBase {
       domains: new DomainsApi(transport),
       php: new PhpApi(transport),
       mysql: new MySqlApi(transport),
+      pgsql: new PgsqlApi(transport),
       ftp: new FtpApi(transport),
       sftp: new SftpApi(transport),
       cron: new CronApi(transport),

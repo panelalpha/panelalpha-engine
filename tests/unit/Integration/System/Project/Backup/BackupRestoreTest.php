@@ -244,6 +244,41 @@ class BackupRestoreTest extends TestCase
         $this->assertSame(2, $this->countCalls($restore->calls, 'restoreDatabase:alice_app'), 'the import, then the pre-restore dump');
     }
 
+    public function test_a_postgresql_database_is_restored_by_its_own_server_and_filtered_by_its_own_key(): void
+    {
+        $user = $this->makeUser('alice', template: 'default');
+        $container = $this->makeContainer();
+        $storage = new FakeStorage();
+        $record = BackupRecord::prepare($user, $container, 'artisan');
+        (new BackupDouble($this->project($user), $record, $storage, pgsqlDatabases: ['alice_app']))->run();
+        $backup = $record->fresh(['items']);
+
+        $restore = new BackupDouble($this->project($user), $backup, $storage, pgsqlDatabases: ['alice_app']);
+        $restore->restore(['files' => false, 'volumes' => [], 'databases' => [], 'pgsql_databases' => ['alice_app']]);
+
+        $this->assertSame('completed', $backup->fresh()->restoreStatus());
+        $this->assertContains('restorePgsqlDatabase:alice_app', $restore->calls);
+        $this->assertNotContains('restoreDatabase:alice_app', $restore->calls);
+    }
+
+    public function test_a_container_restore_puts_both_kinds_of_database_back(): void
+    {
+        $user = $this->makeUser('alice');
+        $container = $this->makeContainer();
+        $storage = new FakeStorage();
+        $record = BackupRecord::prepare($user, $container, 'artisan');
+        (new BackupDouble($this->project($user), $record, $storage, pgsqlDatabases: ['alice_app']))->run();
+        $backup = $record->fresh(['items']);
+
+        $restore = new BackupDouble($this->project($user), $backup, $storage, pgsqlDatabases: ['alice_app']);
+        $restore->restore();
+
+        $this->assertSame('completed', $backup->fresh()->restoreStatus());
+        $this->assertContains('dumpPgsqlDatabase:alice_app', $restore->calls);
+        $this->assertContains('restorePgsqlDatabase:alice_app', $restore->calls);
+        $this->assertContains('restoreDatabase:alice_app', $restore->calls);
+    }
+
     public function test_incomplete_backup_cannot_restore(): void
     {
         $user = $this->makeUser('alice');

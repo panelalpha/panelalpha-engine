@@ -350,6 +350,7 @@ class Project
         $this->tearDownHosting();
         $this->deleteFtpLogins($user);
         $this->deleteMysqlDatabasesAndUsers($user);
+        $this->deletePgsqlDatabasesAndUsers($user);
         $this->deleteOwnedRows($user);
         DeployLogger::deleteUserLogs($user->username);
         $this->deleteAccountRow($user, $kept);
@@ -512,12 +513,39 @@ class Project
         }
     }
 
+    /**
+     * Not best-effort, for the reason MySQL's are not: a database or user left
+     * on the shared server is handed to the next project given this prefix.
+     */
+    private function deletePgsqlDatabasesAndUsers(ModelsUser $user): void
+    {
+        /** @var list<string> $databases */
+        $databases = $user->pgsqlDatabases->pluck('database')->all();
+        /** @var list<string> $users */
+        $users = $user->pgsqlUsers->pluck('user')->all();
+        if ($databases === [] && $users === []) {
+            return;
+        }
+
+        $pgsql = $this->system->pgsql();
+        foreach ($users as $pgsqlUser) {
+            if ($pgsql->users()->userExists($pgsqlUser)) {
+                $pgsql->users()->deleteUser($pgsqlUser, $databases);
+            }
+        }
+        foreach ($databases as $database) {
+            $pgsql->databases()->deleteDatabase($database);
+        }
+    }
+
     /** The hook_deliveries rows go with deploy_hooks through the DB-level cascade. */
     private function deleteOwnedRows(ModelsUser $user): void
     {
         $user->mysqlUsers()->delete();
         $user->mysqlSsoUsers()->delete();
         $user->mysqlDatabases()->delete();
+        $user->pgsqlUsers()->delete();
+        $user->pgsqlDatabases()->delete();
         $user->ftpAccounts()->delete();
         $user->deployHooks()->delete();
     }

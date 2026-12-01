@@ -273,6 +273,18 @@ export const EXPECTED_SKIPS: readonly ExpectedSkip[] = [
     category: 'environment',
     why: 'Depends on the SFTP server build.',
   },
+  {
+    id: 'pgsql-not-enabled',
+    match: /^PostgreSQL is not enabled on this engine; an operator turns it on with /,
+    category: 'environment',
+    why: 'PostgreSQL is an optional engine component, off until an operator enables it.',
+  },
+  {
+    id: 'pgsql-enabled',
+    match: /^PostgreSQL is enabled on this engine; the pgsql_not_enabled refusal /,
+    category: 'environment',
+    why: 'The refusal of a PostgreSQL-less engine cannot be seen while PostgreSQL is on.',
+  },
 
   // Opt-in: a destructive or costly test that runs only when asked for.
   {

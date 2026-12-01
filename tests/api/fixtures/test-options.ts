@@ -12,6 +12,7 @@ import {
   DomainFactory,
   FtpFactory,
   MySqlFactory,
+  PgsqlFactory,
   UserFactory,
   WordPressFactory,
 } from '@/test-data/factories';
@@ -53,6 +54,7 @@ export interface EngineFixtures {
   wordpressFactory: WordPressFactory;
   ftpFactory: FtpFactory;
   mysqlFactory: MySqlFactory;
+  pgsqlFactory: PgsqlFactory;
   cronFactory: CronFactory;
 
   userAssertions: UserAssertions;
@@ -241,6 +243,10 @@ export const test = base.extend<EngineFixtures, WorkerFixtures>({
 
   mysqlFactory: async ({ api }, use) => {
     await use(new MySqlFactory(api));
+  },
+
+  pgsqlFactory: async ({ api }, use) => {
+    await use(new PgsqlFactory(api));
   },
 
   cronFactory: async ({ api }, use) => {

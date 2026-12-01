@@ -15,6 +15,7 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'device_write_bps', type: 'integer', description: 'Bytes a second'),
         new OA\Property(property: 'bandwidth', type: 'integer', description: 'MB a month. Reported against the month\'s transfer, never enforced'),
         new OA\Property(property: 'mysql_databases', type: 'integer'),
+        new OA\Property(property: 'pgsql_databases', type: 'integer'),
         new OA\Property(property: 'ftp_accounts', type: 'integer'),
         new OA\Property(property: 'sftp_accounts', type: 'integer'),
         new OA\Property(property: 'addon_domains', type: 'integer'),
