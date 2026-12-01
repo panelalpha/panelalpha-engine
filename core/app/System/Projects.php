@@ -12,6 +12,7 @@ use App\Jobs\RenameMysqlDatabase;
 use App\Lib\Deploy\Checkout\EngineArtifacts;
 use App\Lib\Deploy\DetectAppPort;
 use App\Lib\Project\ClassicAppType;
+use App\Lib\Project\Create\CreateShape;
 use App\Lib\Project\ProjectRebuild;
 use App\Models\Domain as DomainModel;
 use App\Models\Task;
@@ -145,7 +146,7 @@ class Projects
     {
         $from = ModelsUser::findByUsernameOrFail($sourceUsername);
         $to = ModelsUser::findByUsernameOrFail($targetUsername);
-        app(EmptyTarget::class)->assert($to, fillingFrom: $from->username);
+        app(EmptyTarget::class)->assert($to, ['type' => CreateShape::SOURCE_PROJECT, 'from' => $from->username]);
         $this->assertWordPressCanBeCopied($from, $copyDatabases);
 
         $targetSnapshot = ModelsUser::copiedDeploySnapshot($to->getDetails());

@@ -108,7 +108,7 @@ A tool has to be in an enabled group (or named in `MCP_TOOLS`), allowed by the p
 
 ### How many tools the assistant loads
 
-The full list is 326 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
+The full list is 330 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
 
 - `search_tools` finds any other tool by what it does, for example `mysql user` or `cron`.
 - `execute_tools` runs the tool it found.
@@ -372,7 +372,7 @@ pae mcp:tool:list
 | [Lighthouse](#lighthouse) | `lighthouse` | On | 1 |
 | [Backup stores](#backup-stores) | `backupcontainers` | On | 6 |
 | [Bug reports](#bug-reports) | `bugreports` | On | 1 |
-| [Backups](#backups) | `backups` | On | 14 |
+| [Backups](#backups) | `backups` | On | 18 |
 | [Tunnels](#tunnels) | `tunnels` | On | 3 |
 | [CDN](#cdn) | `cdn` | On | 3 |
 | [Git](#git) | `git` | On | 17 |
@@ -396,7 +396,7 @@ pae mcp:tool:list
 | `env_var_list` | List the environment variables a container project holds, with the values hidden unless asked for |
 | `env_var_set` | Set or remove environment variables of a container project, and apply them without a rebuild if asked |
 | `project_clone` | Clone a project |
-| `project_create` | Create a project from a source: an empty one, a git repository (HTTPS, or SSH with a deploy key), an archive, a copy of another project, or a new WordPress; deployed in the background |
+| `project_create` | Create a project from a source: an empty one, a git repository (HTTPS, or SSH with a deploy key), an archive, a copy of another project, a new WordPress, or a template from a backup store; deployed in the background |
 | `project_create_sync` | Create a project and wait for the deploy in the same call. Takes the flat body (`git_repo`, `template`) |
 | `project_delete` | Delete a project and everything in it |
 | `project_deploy_archive` | Deploy an uploaded zip/tar into ~/project |
@@ -830,6 +830,10 @@ Moves a WordPress site from another host onto this engine: [Move a WordPress sit
 | `kept_backup_get` | Get a backup kept from a deleted project |
 | `kept_backup_list` | List the backups kept from deleted projects |
 | `kept_backup_restore_into` | Restore a backup kept from a deleted project into a new project |
+| `template_create` | Write a project into a backup store as a named template |
+| `template_delete` | Delete a template from a backup store |
+| `template_get` | Inspect a template in a backup store |
+| `template_list` | List the templates in a backup store |
 
 ## Tunnels
 

@@ -461,6 +461,11 @@ return [
     'GET /backups/kept/{id}' => 'kept_backup_get',
     'DELETE /backups/kept/{id}' => 'kept_backup_delete',
     'POST /backups/kept/{id}/restore-into' => 'kept_backup_restore_into',
+    // Named templates in a backup store; no row of this engine records them.
+    'POST /projects/{username}/templates' => 'template_create',
+    'GET /backup-containers/{container}/templates' => 'template_list',
+    'GET /backup-containers/{container}/templates/{name}' => 'template_get',
+    'DELETE /backup-containers/{container}/templates/{name}' => 'template_delete',
 
     // WordPress site migrations. username here is the wp-admin account on the
     // source site, not a hosting project name.

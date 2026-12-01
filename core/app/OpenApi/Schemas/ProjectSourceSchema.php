@@ -10,12 +10,13 @@ use OpenApi\Attributes as OA;
         .'type is refused (`unknown_field`). none: an empty project (a container project waits for files). '
         .'git: `url`, `branch`, `auth`. archive: exactly one of `upload_id`, `url` (or `path`, on PUT '
         .'/projects/{username}/source only). project: `from`, `copy_databases`. wordpress: `title`, `admin`, '
-        .'`locale`, `version`.',
+        .'`locale`, `version`. template: `container`, `name`, and `wordpress` for a WordPress template.',
     required: ['type'],
     properties: [
-        new OA\Property(property: 'type', type: 'string', enum: ['none', 'git', 'archive', 'project', 'wordpress'], example: 'git',
+        new OA\Property(property: 'type', type: 'string', enum: ['none', 'git', 'archive', 'project', 'wordpress', 'template'], example: 'git',
             description: 'none: empty project. git: clone a repository (container). archive: deploy a .zip/.tar.gz (container). '
-                .'project: copy another project. wordpress: a php_hosting project with a fresh WordPress.'),
+                .'project: copy another project. wordpress: a php_hosting project with a fresh WordPress. template: a '
+                .'project restored from a template in a backup store (its runtime is the template\'s).'),
         new OA\Property(property: 'url', type: 'string', example: 'https://github.com/acme/shop',
             description: 'git: the repository. HTTPS (github.com/owner/repo is completed to https://), or an SSH remote '
                 .'(git@host:owner/repo.git, ssh://git@host:port/owner/repo.git), which needs auth type deploy_key. '
@@ -50,6 +51,22 @@ use OpenApi\Attributes as OA;
         ),
         new OA\Property(property: 'locale', type: 'string', example: 'en_US', description: 'wordpress: core language, e.g. en_US, de_DE; default en_US.'),
         new OA\Property(property: 'version', type: 'string', example: 'latest', description: 'wordpress: latest (default) or a version such as 6.6.2.'),
+        new OA\Property(property: 'container', type: 'string', example: '1', description: 'template: the id or name of the backup container the template is in.'),
+        new OA\Property(property: 'name', type: 'string', example: 'wp-shop', description: 'template: the template\'s name in that store (GET /backup-containers/{container}/templates).'),
+        new OA\Property(
+            property: 'wordpress',
+            description: 'template: the administrator of a WordPress template, all three required for one and refused for '
+                .'any other. A user with `admin_email` gets `admin_password` and the administrator role (its login is kept); '
+                .'else a user with the login `admin_user` gets the e-mail, the password and the role; else a new '
+                .'administrator `admin_user` is made. No login is renamed and every other user is kept. The task reports '
+                .'`details.wordpress.admin_login`, the login used. The password is never stored or shown.',
+            properties: [
+                new OA\Property(property: 'admin_user', type: 'string', example: 'admin', description: '1-60 letters, digits, spaces or _ . @ -'),
+                new OA\Property(property: 'admin_email', type: 'string', format: 'email', example: 'owner@example.com'),
+                new OA\Property(property: 'admin_password', type: 'string', example: 'a long passphrase', description: 'At least 8 characters.'),
+            ],
+            type: 'object',
+        ),
     ],
     type: 'object',
 )]

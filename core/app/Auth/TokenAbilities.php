@@ -3,6 +3,7 @@
 namespace App\Auth;
 
 use App\Lib\Limits\ResourceLimit;
+use App\Lib\Project\Create\CreateShape;
 use App\Mcp\ToolPolicy;
 use App\Mcp\Tools\Api\ApiTool;
 use App\Models\PersonalAccessToken;
@@ -67,7 +68,14 @@ class TokenAbilities
     private const OPERATOR_ROUTES = [
         'PUT /projects/{username}/suspend',
         'PUT /projects/{username}/unsuspend',
+        'POST /projects/{username}/templates',
     ];
+
+    /** The creates and attaches that take a `source`, and the source types only an unscoped token may name in one. */
+    private const SOURCE_OPERATIONS = ['POST /projects', 'PUT /projects/{username}/source'];
+
+    /** A template is read from a backup store, which belongs to no project. */
+    private const OPERATOR_SOURCE_TYPES = [CreateShape::SOURCE_TEMPLATE];
 
     /** The project update, whose limits and runtime sizing are the operator's. */
     private const PROJECT_UPDATE = 'PUT /projects/{username}';
@@ -303,6 +311,15 @@ class TokenAbilities
     public function mayCallOperatorRoute(?string $operation): bool
     {
         return ! $this->isProjectScoped() || ! in_array($operation, self::OPERATOR_ROUTES, true);
+    }
+
+    /** Whether this token may send $source to $operation: a project-scoped one never names a template. */
+    public function mayUseSource(?string $operation, mixed $source): bool
+    {
+        return ! $this->isProjectScoped()
+            || ! in_array($operation, self::SOURCE_OPERATIONS, true)
+            || ! is_array($source)
+            || ! in_array($source['type'] ?? null, self::OPERATOR_SOURCE_TYPES, true);
     }
 
     /**

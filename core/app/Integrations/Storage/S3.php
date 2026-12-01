@@ -6,9 +6,11 @@ use App\Models\BackupContainer;
 use Aws\S3\S3Client;
 use InvalidArgumentException;
 use League\Flysystem\AwsS3V3\AwsS3V3Adapter;
+use League\Flysystem\FileAttributes;
 use League\Flysystem\Filesystem;
 use League\Flysystem\FilesystemOperator;
 use League\Flysystem\UnableToDeleteFile;
+use League\Flysystem\UnableToListContents;
 use League\Flysystem\UnableToReadFile;
 use League\Flysystem\UnableToRetrieveMetadata;
 use League\Flysystem\UnableToWriteFile;
@@ -63,6 +65,28 @@ final class S3 extends AbstractStorage
                 $this->filesystem->delete($attributes->path());
             }
         }
+    }
+
+    public function listFiles(string $prefix): array
+    {
+        $normalized = $this->normalizeRelativePath($prefix);
+        if ($normalized === '') {
+            return [];
+        }
+
+        try {
+            $files = [];
+            foreach ($this->filesystem->listContents($normalized, true) as $attributes) {
+                if ($attributes instanceof FileAttributes) {
+                    $files[$attributes->path()] = (int) ($attributes->fileSize() ?? $this->filesystem->fileSize($attributes->path()));
+                }
+            }
+        } catch (UnableToListContents $exception) {
+            throw new RuntimeException("Could not list backup objects under {$prefix}", 0, $exception);
+        }
+        ksort($files);
+
+        return $files;
     }
 
     public function exists(string $key): bool

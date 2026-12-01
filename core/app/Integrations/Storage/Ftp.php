@@ -4,6 +4,7 @@ namespace App\Integrations\Storage;
 
 use App\Models\BackupContainer;
 use InvalidArgumentException;
+use League\Flysystem\FileAttributes;
 use League\Flysystem\Filesystem;
 use League\Flysystem\FilesystemOperator;
 use League\Flysystem\Ftp\FtpAdapter;
@@ -108,6 +109,28 @@ final class Ftp extends AbstractStorage
             } catch (UnableToDeleteDirectory|UnableToListContents) {
             }
         }
+    }
+
+    public function listFiles(string $prefix): array
+    {
+        $normalized = $this->normalizeRelativePath($prefix);
+        if ($normalized === '') {
+            return [];
+        }
+
+        try {
+            $files = [];
+            foreach ($this->filesystem->listContents($normalized, true) as $attributes) {
+                if ($attributes instanceof FileAttributes) {
+                    $files[$attributes->path()] = (int) ($attributes->fileSize() ?? $this->filesystem->fileSize($attributes->path()));
+                }
+            }
+        } catch (UnableToListContents $exception) {
+            throw new RuntimeException("Could not list backup objects under {$prefix}", 0, $exception);
+        }
+        ksort($files);
+
+        return $files;
     }
 
     public function exists(string $key): bool

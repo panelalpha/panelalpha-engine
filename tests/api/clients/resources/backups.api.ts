@@ -200,6 +200,35 @@ export class BackupsApi extends EngineApiBase {
     return this.rawCall(response);
   }
 
+  async createTemplateRaw(
+    username: string,
+    data: { container: string; name: string }
+  ): Promise<{ status: number; body: any }> {
+    const response = await this.api.post(`projects/${username}/templates`, { data });
+    return this.rawCall(response);
+  }
+
+  async listTemplatesRaw(container: number | string): Promise<{ status: number; body: any }> {
+    const response = await this.api.get(`backup-containers/${container}/templates`);
+    return this.rawCall(response);
+  }
+
+  async getTemplateRaw(
+    container: number | string,
+    name: string
+  ): Promise<{ status: number; body: any }> {
+    const response = await this.api.get(`backup-containers/${container}/templates/${name}`);
+    return this.rawCall(response);
+  }
+
+  async deleteTemplateRaw(
+    container: number | string,
+    name: string
+  ): Promise<{ status: number; body: any }> {
+    const response = await this.api.delete(`backup-containers/${container}/templates/${name}`);
+    return this.rawCall(response);
+  }
+
   async getBackupSchedule(username: string): Promise<ApiResponse<BackupSchedule | null>> {
     const response = await this.api.get(`projects/${username}/backup-schedule`);
     await this.assertStatus(response, 200);

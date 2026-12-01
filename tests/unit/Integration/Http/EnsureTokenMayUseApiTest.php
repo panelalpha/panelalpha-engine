@@ -669,6 +669,61 @@ class EnsureTokenMayUseApiTest extends TestCase
         $this->assertSame(200, $this->through(TokenAbilities::build(api: true, mcp: false), route: $route, params: ['username' => 'alice'], body: ['keep_backups' => true]));
     }
 
+    /** A template outlives every project and token, so only the operator writes, reads, deletes or restores one. */
+    public function test_a_scoped_token_is_refused_every_template_route(): void
+    {
+        $scoped = TokenAbilities::build(api: true, mcp: true, projects: ['alice']);
+        $unscoped = TokenAbilities::build(api: true, mcp: false);
+        $global = [
+            ['GET', 'api/backup-containers/{container}/templates'],
+            ['GET', 'api/backup-containers/{container}/templates/{name}'],
+            ['DELETE', 'api/backup-containers/{container}/templates/{name}'],
+        ];
+        foreach ($global as $route) {
+            $params = ['container' => '1', 'name' => 'shop'];
+            $this->assertSame(403, $this->through($scoped, route: $route, params: $params), implode(' ', $route));
+            $this->assertSame(403, $this->through($scoped, internal: true, route: $route, params: $params), implode(' ', $route));
+            $this->assertSame(200, $this->through($unscoped, route: $route, params: $params), implode(' ', $route));
+        }
+
+        $create = ['POST', 'api/projects/{username}/templates'];
+        $response = $this->dispatched($scoped, route: $create, params: ['username' => 'alice'], body: ['container' => '1', 'name' => 'shop']);
+        $this->assertSame(403, $response->getStatusCode());
+        $this->assertSame(
+            'This token is limited to projects alice; only an unscoped token may call POST /projects/{username}/templates.',
+            $response->getData(true)['message'],
+        );
+        $this->assertSame(200, $this->through($unscoped, route: $create, params: ['username' => 'alice']));
+    }
+
+    public function test_a_scoped_token_may_not_make_or_fill_a_project_from_a_template(): void
+    {
+        $scoped = TokenAbilities::build(api: true, mcp: true, projects: ['alice']);
+        $template = ['type' => 'template', 'container' => '1', 'name' => 'shop'];
+        $calls = [
+            [['POST', 'api/projects'], [], ['name' => 'alice', 'source' => $template]],
+            [['PUT', 'api/projects/{username}/source'], ['username' => 'alice'], $template],
+        ];
+        foreach ($calls as [$route, $params, $body]) {
+            $sent = $route[0] === 'PUT' ? ['source' => $body] : $body;
+            $response = $this->dispatched($scoped, route: $route, params: $params, body: $sent);
+            $this->assertSame(403, $response->getStatusCode(), implode(' ', $route));
+            $this->assertSame(
+                'This token is limited to projects alice; only an unscoped token may make a project from a template.',
+                $response->getData(true)['message'],
+            );
+            $this->assertSame(403, $this->through($scoped, internal: true, route: $route, params: $params, body: $sent));
+            $this->assertSame(200, $this->through(TokenAbilities::build(api: true, mcp: false), route: $route, params: $params, body: $sent));
+        }
+
+        $this->assertSame(200, $this->through(
+            $scoped,
+            route: ['PUT', 'api/projects/{username}/source'],
+            params: ['username' => 'alice'],
+            body: ['source' => ['type' => 'git', 'url' => 'https://example.test/a.git']],
+        ));
+    }
+
     public function test_an_unscoped_token_is_not_project_refused(): void
     {
         $abilities = TokenAbilities::build(api: true, mcp: false);

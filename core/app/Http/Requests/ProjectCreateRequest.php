@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Lib\Backup\Template\TemplateRestore;
 use App\Lib\Project\Create\CreateBody;
 use App\Lib\Project\Create\CreateFields;
 use App\Lib\Project\Create\CreateShape;
@@ -28,9 +29,25 @@ class ProjectCreateRequest extends UserStoreRequest
 
         $this->body = CreateBody::forCreate($this->all());
         $this->body->assertWellFormed();
-        $flat = $this->body->flat();
+        $flat = [...$this->body->flat(), ...$this->templateRuntime()];
         [$changes] = NewProjectRules::normalised($flat, $this->hostMemory());
         $this->replace(array_replace($flat, $changes));
+    }
+
+    /**
+     * A template decides the new project's kind, so its limits are checked as that kind takes them.
+     *
+     * @return array<string, ?string>
+     */
+    private function templateRuntime(): array
+    {
+        $source = $this->body?->source();
+        if ($source === null || $source->type !== CreateShape::SOURCE_TEMPLATE) {
+            return [];
+        }
+        [$template] = app(TemplateRestore::class)->resolve($source->templateContainer(), $source->templateName(), $source->templateWordpress());
+
+        return ['template' => $template->manifest->runsInContainers() ? CreateShape::templateFor(CreateShape::RUNTIME_CONTAINER) : null];
     }
 
     public function rules(): array

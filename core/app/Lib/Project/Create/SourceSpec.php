@@ -94,6 +94,27 @@ final class SourceSpec
         ];
     }
 
+    /** A template's store: its id or its name, as sent. */
+    public function templateContainer(): ?string
+    {
+        $container = $this->fields['container'] ?? null;
+
+        return is_int($container) ? (string) $container : $this->string('container');
+    }
+
+    public function templateName(): ?string
+    {
+        return $this->string('name');
+    }
+
+    /** @return array<string, mixed>|null the administrator a WordPress template is to get, as sent */
+    public function templateWordpress(): ?array
+    {
+        $wordpress = $this->fields['wordpress'] ?? null;
+
+        return is_array($wordpress) ? $wordpress : null;
+    }
+
     private function string(string $key): ?string
     {
         return self::trimmed($this->fields[$key] ?? null);

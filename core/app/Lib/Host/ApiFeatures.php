@@ -44,6 +44,13 @@ final class ApiFeatures
     /** POST /backups/kept/{id}/restore-into restores a backup kept from a deleted project into a new project. */
     public const BACKUP_KEPT_RESTORE_INTO = 'backup_kept_restore_into';
 
+    /**
+     * POST /projects/{username}/templates, GET /backup-containers/{container}/templates[/{name}] and DELETE
+     * /backup-containers/{container}/templates/{name} exist, and POST /projects and PUT /projects/{username}/source take
+     * a `template` source.
+     */
+    public const BACKUP_TEMPLATES = 'backup_templates';
+
     /** @var list<string> */
     public const ALL = [
         self::PROJECT_SOURCE,
@@ -54,5 +61,6 @@ final class ApiFeatures
         self::BACKUP_RESTORE_INTO_CLASSIC,
         self::BACKUP_KEEP_ON_DELETE,
         self::BACKUP_KEPT_RESTORE_INTO,
+        self::BACKUP_TEMPLATES,
     ];
 }

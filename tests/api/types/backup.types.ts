@@ -63,6 +63,24 @@ export interface KeptBackupRecord extends BackupRecord {
   expires_at: string | null;
 }
 
+/** GET /backup-containers/{container}/templates/{name}. */
+export interface BackupTemplate {
+  name: string;
+  container_id: number;
+  size_bytes: number;
+  created_at: string | null;
+  manifest: Record<string, unknown>;
+  items_present: string[];
+  missing: string[];
+}
+
+/** One row of GET /backup-containers/{container}/templates. */
+export interface BackupTemplateSummary {
+  name: string;
+  complete: boolean;
+  size_bytes: number;
+}
+
 export interface CreateProjectBackupRequest {
   container: string;
   files?: boolean;

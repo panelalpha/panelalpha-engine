@@ -207,6 +207,11 @@ Context: [Connecting with Git](../05-capabilities/connecting-with-git.md), [Push
 | `pae backup:kept:restore-into {id} --as={new project} [--domain={domain}] [--disk-space-limit=MB ...]` | Restores a kept backup into a new project of the deleted project's kind, as `project:backup:restore-into` does for a project that still exists, and leaves the kept backup as it is. The deleted project's MySQL users are made again from what the backup recorded of them. The new project's limits take the options of `pae project:limit:set`. |
 | `pae backup:kept:delete {id}` | Deletes a kept backup and its files. Asks you to confirm; `--force` skips that. |
 | `pae backup:kept:prune` | Deletes the kept backups older than the retention, `deleted_project_backup_days` (30 days unless set, 0 keeps them). It runs once a day by itself. |
+| `pae backup:template:create {project} {name} [--container={store}]` | Writes the whole project into the store (the default one when omitted) as the template `{name}`. A name that already holds anything there is refused. |
+| `pae backup:template:list [--container={store}] [--json]` | Lists the templates in the store, read from the store itself, with whether each has its manifest. |
+| `pae backup:template:show {name} [--container={store}] [--json]` | Shows a template: where it was made, its runtime, WordPress and WooCommerce versions, its items and any that are missing. `--json` prints the manifest too. |
+| `pae backup:template:restore-into {name} --as={new project} [--container={store}] [--domain={domain}] [--admin-user= --admin-email=] [--disk-space-limit=MB ...]` | Makes a new project from the template. A WordPress template takes `--admin-user` and `--admin-email` and asks for the password. |
+| `pae backup:template:delete {name} [--container={store}]` | Deletes the template from the store, its manifest last. Asks you to confirm; `--force` skips that. |
 
 After an install there is a store named `local` in `/opt/panelalpha/backups/local`, and it is the default. An update creates it only on a server that has no store at all, and never changes a store you made: yours are kept, the oldest as the default. A backup that a panel takes without being given a store goes to the default one; `GET /system/info` names it in `default_backup_container`.
 
