@@ -43,6 +43,12 @@ class ProjectVolumes
         $this->archiver(JobBudget::CLEANUP_SECONDS)->rollbackVolume($dockerName);
     }
 
+    /** What {@see restore()} set aside, once every item of the restore is back. */
+    public function discardAside(string $dockerName): void
+    {
+        $this->archiver(JobBudget::CLEANUP_SECONDS)->discardVolumeAside($dockerName);
+    }
+
     private function archiver(int $timeout): VolumeArchive
     {
         return new VolumeArchive(DindRuntime::of($this->project), $timeout);

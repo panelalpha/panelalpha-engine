@@ -94,10 +94,14 @@ class ProjectRestore
         throw new RuntimeException(is_string($error) && $error !== '' ? $error : 'Restore failed.');
     }
 
-    /** The new project, created before the task so the caller can poll it. */
+    /**
+     * The new project, created before the task so the caller can poll it.
+     *
+     * @throws ProblemException as {@see LiveProjectSource::of()}
+     */
     public function queue(User $source, BackupRecord $record, NewProjectInput $input): Task
     {
-        return $this->queueFrom($this->live($source), $record, $input);
+        return $this->queueFrom(LiveProjectSource::of($source, $record, $this->system), $record, $input);
     }
 
     public function queueFrom(RestoreSource $source, BackupRecord $record, NewProjectInput $input): Task
@@ -121,11 +125,6 @@ class ProjectRestore
     }
 
     /** The same run for a caller that waits for it, like the CLI. */
-    public function restoreNow(User $source, BackupRecord $record, NewProjectInput $input): User
-    {
-        return $this->restoreNowFrom($this->live($source), $record, $input);
-    }
-
     public function restoreNowFrom(RestoreSource $source, BackupRecord $record, NewProjectInput $input): User
     {
         $target = $this->createTarget($source, $record, $input);
@@ -143,9 +142,17 @@ class ProjectRestore
         return $this->target;
     }
 
+    /** A backup of a project that still exists, read as {@see LiveProjectSource} reads it; what refuses it fails $target. */
     public function restore(User $source, BackupRecord $record, User $target): void
     {
-        $this->restoreFrom($this->live($source), $record, $target);
+        try {
+            $live = LiveProjectSource::queued($source, $record, $this->system);
+        } catch (Throwable $e) {
+            $this->markFailed($target, $e->getMessage());
+
+            throw $e;
+        }
+        $this->restoreFrom($live, $record, $target);
     }
 
     public function restoreFrom(RestoreSource $source, BackupRecord $record, User $target): void
@@ -207,12 +214,6 @@ class ProjectRestore
         $target->save();
 
         return $this->target = $target;
-    }
-
-    /** A backup of a project that still exists is read from that project. */
-    private function live(User $source): LiveProjectSource
-    {
-        return new LiveProjectSource($this->system, $source);
     }
 
     private function restoredDatabases(): RestoredDatabases

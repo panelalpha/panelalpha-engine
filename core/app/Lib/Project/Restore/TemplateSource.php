@@ -33,8 +33,6 @@ use Throwable;
  */
 final class TemplateSource implements RestoreSource
 {
-    private const string NATIVE_PASSWORD = 'mysql_native_password';
-
     private ?string $adminLogin = null;
 
     private ?string $adminError = null;
@@ -99,9 +97,7 @@ final class TemplateSource implements RestoreSource
 
     public function nativePasswordHash(string $user): ?string
     {
-        $manifest = $this->template->manifest;
-
-        return $manifest->pluginOf($user) === self::NATIVE_PASSWORD ? $manifest->passwordHashOf($user) : null;
+        return $this->template->manifest->nativePasswordHashOf($user);
     }
 
     public function ownsAppDatabase(): bool

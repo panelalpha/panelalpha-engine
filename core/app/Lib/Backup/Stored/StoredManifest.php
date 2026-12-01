@@ -46,6 +46,8 @@ final class StoredManifest
 
     private const string PLUGIN = '/^[a-z0-9_]{1,64}$/D';
 
+    private const string NATIVE_PASSWORD = 'mysql_native_password';
+
     private const string ABSOLUTE_PATH = '~^/[A-Za-z0-9._@+ /-]{0,1023}$~D';
 
     private const string RELATIVE_PATH = '~^[A-Za-z0-9._@+ /-]{0,1024}$~D';
@@ -285,6 +287,12 @@ final class StoredManifest
     public function passwordHashOf(string $user): ?string
     {
         return $this->users[$user]['hash'] ?? null;
+    }
+
+    /** The mysql_native_password hash $user signed in with, null when it signed in any other way. */
+    public function nativePasswordHashOf(string $user): ?string
+    {
+        return $this->pluginOf($user) === self::NATIVE_PASSWORD ? $this->passwordHashOf($user) : null;
     }
 
     /** @return array<string, mixed> the details the deploy settled on, as {@see User::copiedDeploySnapshot()} keeps them */

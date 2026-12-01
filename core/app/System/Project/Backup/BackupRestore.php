@@ -260,8 +260,9 @@ final class BackupRestore
             $this->restoreAccountState($stagedPaths);
         }
 
-        $this->restoreComponents($selectedItems, $stagedPaths, $stagingDir, $filesItem !== null);
+        $restoredVolumes = $this->restoreComponents($selectedItems, $stagedPaths, $stagingDir, $filesItem !== null);
 
+        $this->discardVolumesAside($restoredVolumes);
         if ($filesItem !== null && ! $this->keepsAside()) {
             $this->content->files->discardAside(self::PROJECT_PRE_RESTORE);
         }
@@ -345,13 +346,14 @@ final class BackupRestore
      *
      * @param  Collection<int, BackupItem>  $selectedItems
      * @param  array<int, string>  $stagedPaths
+     * @return list<string> the docker names of the volumes restored, each holding what it replaced aside
      */
     private function restoreComponents(
         Collection $selectedItems,
         array $stagedPaths,
         string $stagingDir,
         bool $filesSwapped,
-    ): void {
+    ): array {
         $restoredVolumes = [];
         $databases = $this->startDatabaseRestore($stagingDir);
 
@@ -368,6 +370,16 @@ final class BackupRestore
             $this->rollBackComponents($restoredVolumes, $databases, $filesSwapped);
 
             throw $this->restoreFailure($e);
+        }
+
+        return $restoredVolumes;
+    }
+
+    /** @param  list<string>  $dockerNames */
+    private function discardVolumesAside(array $dockerNames): void
+    {
+        foreach ($dockerNames as $dockerName) {
+            $this->content->volumes->discardAside($dockerName);
         }
     }
 
@@ -406,7 +418,8 @@ final class BackupRestore
             $volumes->restore($dockerName, $archivePath);
         } catch (Throwable $e) {
             $this->attemptRollback(fn () => $volumes->rollback($dockerName));
-            throw $e;
+
+            throw new \RuntimeException("Volume {$dockerName} could not be restored: ".$e->getMessage(), 0, $e);
         }
 
         return $dockerName;

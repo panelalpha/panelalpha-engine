@@ -64,7 +64,7 @@ class ProjectFilesSwapTest extends TestCase
 
     public function test_a_rollback_replaces_an_earlier_failed_tree_and_brings_the_aside_back(): void
     {
-        $this->existing = ['/home/alice/project', '/home/alice/project.failed-restore'];
+        $this->existing = ['/home/alice/project', '/home/alice/project.failed-restore', '/home/alice/project.pre-restore'];
 
         $this->projectFiles()->rollback('project.pre-restore');
 
@@ -79,12 +79,24 @@ class ProjectFilesSwapTest extends TestCase
 
     public function test_a_rollback_without_a_live_tree_only_brings_the_aside_back(): void
     {
+        $this->existing = ['/home/alice/project.pre-restore'];
+
         $this->projectFiles()->rollback('project.pre-restore');
 
         $this->assertSame([
             ['mv', '--', '/home/alice/project.pre-restore', '/home/alice/project'],
             ['rm', '-rf', '--', '/home/alice/project.failed-restore'],
         ], $this->ran);
+    }
+
+    /** A swap that failed before it moved the live tree aside left it in place, and nothing is moved. */
+    public function test_a_rollback_without_an_aside_leaves_the_live_tree_alone(): void
+    {
+        $this->existing = ['/home/alice/project'];
+
+        $this->projectFiles()->rollback('project.pre-restore');
+
+        $this->assertSame([], $this->ran);
     }
 
     public function test_a_stage_that_cannot_be_removed_after_a_failed_extraction_is_only_logged(): void

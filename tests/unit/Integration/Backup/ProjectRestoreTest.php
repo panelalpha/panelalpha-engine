@@ -2,8 +2,14 @@
 
 namespace Tests\Integration\Backup;
 
+use App\Exceptions\ProblemException;
+use App\Lib\Backup\ManifestKey\ManifestEncryption;
+use App\Lib\Backup\Stored\StoredBackups;
+use App\Lib\Backup\Stored\StoredProject;
+use App\Lib\Project\NewProjectInput;
 use App\Lib\Project\ProjectCreator;
 use App\Lib\Project\ProjectRestore;
+use App\Lib\Task\CodedFailure;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
 use App\Models\BackupItem;
@@ -14,23 +20,33 @@ use App\Models\User;
 use App\System;
 use App\System\Project;
 use App\System\Project\Backup;
+use App\System\Project\Dind\AppDatabase;
+use App\System\Project\Dind\CopiedFrom;
 use App\System\Project\Domain as DomainProject;
+use App\System\Project\PhpHosting\CopiedSite;
 use App\System\Projects;
 use App\System\Services\Mysql;
 use App\System\Services\Mysql\DatabaseCopyResult;
 use RuntimeException;
+use Tests\Integration\System\Project\Backup\FakeStorage;
+use Tests\Support\FixedManifestKeys;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\RecordingMysql;
+use Tests\Support\StoredManifestFixture;
 use Tests\TestCase;
 
 /**
  * The run that turns a provisioned account into a working copy of a backup:
  * the restore protocol records its own failure instead of throwing it, so the
  * copy must stop there rather than start and publish a half-restored project.
+ * What the restored files name of the source comes from the backup's manifest,
+ * the source as it was backed up, and from the source as it is now without one.
  */
 class ProjectRestoreTest extends TestCase
 {
     use InMemoryDatabase;
+
+    private FakeStorage $store;
 
     public const string RESTORE_FAILURE = 'Restore failed: disk full';
 
@@ -41,6 +57,8 @@ class ProjectRestoreTest extends TestCase
         parent::setUp();
         $this->bootInMemoryDatabase();
         config(['app.key' => 'base64:'.base64_encode(str_repeat('k', 32))]);
+        $this->store = new FakeStorage;
+        $this->app->instance(StoredBackups::class, new StoredBackups(fn (): FakeStorage => $this->store, new FixedManifestKeys));
     }
 
     /** The restored files carry the source account's owner, so they are handed over before anything starts. */
@@ -56,10 +74,10 @@ class ProjectRestoreTest extends TestCase
             'restoreInto:bob',
             'restoreAccountConfig:bob',
             'fixPermissions:bob',
-            'repointCopiedRunFile:bob:alice',
-            'adoptCopiedEnvVars:bob:alice',
-            'adoptCopiedAppCredentials:bob:alice',
-            'repointCopiedAppFiles:bob:alice',
+            'repointRunFileCopiedFrom:bob:as backed up:-',
+            'adoptEnvVarsCopiedFrom:bob:as backed up:-',
+            'adoptAppCredentialsCopiedFrom:bob:as backed up:-',
+            'repointAppFilesCopiedFrom:bob:as backed up:-',
             'renameCopiedDatabaseLogins:bob:',
             'syncGeneratedProxyRules:bob',
             'createDomain:bob.example.test',
@@ -123,10 +141,10 @@ class ProjectRestoreTest extends TestCase
      */
     public function test_a_php_hosting_copy_gets_databases_and_logins_of_its_own_then_its_site_is_served(): void
     {
-        [$source, $target, $record] = $this->copyOfAlice(template: 'default', databases: ['alice_wp']);
-        MysqlUser::create(['user_id' => $source->id, 'user' => 'alice_wpuser']);
+        [$source, $target, $record] = $this->copyOfAlice(template: 'default', databases: ['alice_wp'], manifest: ['mysql' => ['users' => [
+            ['name' => 'alice_wpuser', 'sign_in' => ['plugin' => 'mysql_native_password', 'authentication_string' => '*'.str_repeat('C', 40)], 'grants' => ['alice_wp' => 'ALL PRIVILEGES']],
+        ]]]);
         $mysql = new RecordingMysql();
-        $mysql->grants = ['alice_wpuser' => ['alice_wp' => 'ALL PRIVILEGES']];
         $system = new RestoreRecordingSystem(restoreFails: false, mysql: $mysql);
 
         (new ProjectRestore($system, app(ProjectCreator::class)))->restore($source, $record, $target);
@@ -134,7 +152,7 @@ class ProjectRestoreTest extends TestCase
         $this->assertSame([
             'provision:bob',
             'restoreInto:bob',
-            'serveRestoredSite:alice:bob:alice_wp=bob_wp:alice_wpuser=bob_wpuser',
+            'serveSiteCopiedFrom:alice.example.test:/alice.example.test/public_html:/home/alice:bob:alice_wp=bob_wp:alice_wpuser=bob_wpuser',
             'syncGeneratedProxyRules:bob',
             'createDomain:bob.example.test',
         ], $system->steps);
@@ -189,16 +207,18 @@ class ProjectRestoreTest extends TestCase
     }
 
     /**
-     * A container backup's other database gets the new prefix, and its login keeps its password under the new name, so
-     * the restored files only need the names changed.
+     * A container backup's other database gets the new prefix, and its login keeps the password and grants it had when
+     * the backup was taken under the new name, so the restored files only need the names changed.
      */
     public function test_a_container_copys_other_database_keeps_its_logins_password_under_the_new_names(): void
     {
-        [$source, $target, $record] = $this->copyOfAlice(databases: ['alice_app', 'alice_shop']);
+        [$source, $target, $record] = $this->copyOfAlice(databases: ['alice_app', 'alice_shop'], manifest: ['mysql' => ['users' => [
+            ['name' => 'alice_shopuser', 'sign_in' => ['plugin' => 'mysql_native_password', 'authentication_string' => '*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19'], 'grants' => ['alice_shop' => 'SELECT, INSERT, UPDATE, DELETE']],
+        ]]]);
         MysqlUser::create(['user_id' => $source->id, 'user' => 'alice_shopuser']);
         $mysql = new RecordingMysql();
-        $mysql->grants = ['alice_shopuser' => ['alice_shop' => 'SELECT, INSERT, UPDATE, DELETE']];
-        $mysql->nativeHashes = ['alice_shopuser' => '*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19'];
+        $mysql->grants = ['alice_shopuser' => ['alice_shop' => 'SELECT']];
+        $mysql->nativeHashes = ['alice_shopuser' => '*'.str_repeat('D', 40)];
         $system = new RestoreRecordingSystem(restoreFails: false, mysql: $mysql);
 
         (new ProjectRestore($system, app(ProjectCreator::class)))->restore($source, $record, $target);
@@ -213,13 +233,152 @@ class ProjectRestoreTest extends TestCase
         $this->assertSame('completed', $target->fresh()->asyncStatus()['restore']);
     }
 
+    /** The application database password changed after the backup: the restored files hold the one the manifest names. */
+    public function test_the_files_are_repointed_from_the_app_database_password_they_were_backed_up_with(): void
+    {
+        [$source, $target, $record] = $this->copyOfAlice(databases: ['alice_app'], manifest: self::appDatabaseBackedUp('backed-up'));
+        $this->changeAppDatabasePassword($source, 'changed-since');
+        $system = new RestoreRecordingSystem(restoreFails: false, mysql: new RecordingMysql());
+
+        (new ProjectRestore($system, app(ProjectCreator::class)))->restore($source, $record, $target);
+
+        $this->assertSame([
+            'repointRunFileCopiedFrom:bob:as backed up:backed-up',
+            'adoptEnvVarsCopiedFrom:bob:as backed up:backed-up',
+            'adoptAppCredentialsCopiedFrom:bob:as backed up:backed-up',
+            'repointAppFilesCopiedFrom:bob:as backed up:backed-up',
+        ], self::repointed($system->steps));
+        $this->assertTrue(MysqlDatabase::query()->where('user_id', $target->id)->where('database', 'bob_app')->exists());
+        $this->assertSame('completed', $target->fresh()->asyncStatus()['restore']);
+    }
+
+    /** A backup taken before backups held a manifest names the project as it is now, which is all there is to read. */
+    public function test_a_backup_without_a_manifest_is_repointed_from_the_project_as_it_is_now(): void
+    {
+        [$source, $target, $record] = $this->copyOfAlice(databases: ['alice_app'], items: ['config']);
+        $this->changeAppDatabasePassword($source, 'changed-since');
+        $system = new RestoreRecordingSystem(restoreFails: false, mysql: new RecordingMysql());
+
+        (new ProjectRestore($system, app(ProjectCreator::class)))->restore($source, $record, $target);
+
+        $this->assertSame([
+            'repointRunFileCopiedFrom:bob:as now:changed-since',
+            'adoptEnvVarsCopiedFrom:bob:as now:changed-since',
+            'adoptAppCredentialsCopiedFrom:bob:as now:changed-since',
+            'repointAppFilesCopiedFrom:bob:as now:changed-since',
+        ], self::repointed($system->steps));
+        $this->assertSame([], $this->store->calls, 'nothing is read from the store before the restore itself');
+    }
+
+    public function test_a_manifest_that_could_not_describe_the_environment_is_read_from_the_project_as_it_is_now(): void
+    {
+        [$source, $target, $record] = $this->copyOfAlice(databases: ['alice_app'], manifest: [
+            ...self::appDatabaseBackedUp('backed-up'),
+            'incomplete' => [['section' => 'environment', 'error' => 'details unreadable']],
+        ]);
+        $this->changeAppDatabasePassword($source, 'changed-since');
+        $system = new RestoreRecordingSystem(restoreFails: false, mysql: new RecordingMysql());
+
+        (new ProjectRestore($system, app(ProjectCreator::class)))->restore($source, $record, $target);
+
+        $this->assertContains('repointRunFileCopiedFrom:bob:as now:changed-since', $system->steps);
+    }
+
+    /** The secret values the restored files hold cannot be read, so the project made would not reach its database. */
+    public function test_a_queued_restore_whose_manifest_needs_a_key_this_engine_does_not_hold_fails_with_its_code(): void
+    {
+        [$source, $target, $record] = $this->copyOfAlice(databases: ['alice_app'], manifest: self::appDatabaseBackedUp('backed-up'), sealedWith: 7);
+        $system = new RestoreRecordingSystem(restoreFails: false, mysql: new RecordingMysql());
+
+        try {
+            (new ProjectRestore($system, app(ProjectCreator::class)))->restore($source, $record, $target);
+            $this->fail('A manifest this engine cannot open must fail the restore.');
+        } catch (CodedFailure $e) {
+            $this->assertSame('backup_key_mismatch', $e->errorCode);
+            $this->assertSame(['key_fingerprint' => FixedManifestKeys::key(7)->fingerprint()], $e->facts);
+        }
+
+        $this->assertSame([], $system->steps);
+        $this->assertSame('failed', $target->fresh()->asyncStatus()['restore']);
+    }
+
+    public function test_a_restore_into_from_a_manifest_this_engine_cannot_open_is_refused_before_a_project_is_made(): void
+    {
+        [$source, , $record] = $this->copyOfAlice(databases: ['alice_app'], manifest: self::appDatabaseBackedUp('backed-up'), sealedWith: 7);
+        $system = new RestoreRecordingSystem(restoreFails: false, mysql: new RecordingMysql());
+
+        try {
+            (new ProjectRestore($system, app(ProjectCreator::class)))->queue($source, $record, NewProjectInput::fromArray(['username' => 'carol']));
+            $this->fail('A manifest this engine cannot open must be refused.');
+        } catch (ProblemException $e) {
+            $this->assertSame(ProblemException::STATUS_CONFLICT, $e->status);
+            $this->assertSame('backup_key_mismatch', $e->problems[0]['code']);
+            $this->assertSame(FixedManifestKeys::key(7)->fingerprint(), $e->problems[0]['key_fingerprint']);
+        }
+
+        $this->assertNull(User::findByUsername('carol'));
+    }
+
+    public function test_a_manifest_the_store_holds_in_place_of_the_one_the_backup_wrote_is_refused(): void
+    {
+        [$source, $target, $record] = $this->copyOfAlice(databases: ['alice_app'], manifest: self::appDatabaseBackedUp('backed-up'));
+        $item = $record->manifestItem();
+        $item->details = [...$item->details, 'sha256' => str_repeat('0', 64)];
+        $item->save();
+        $system = new RestoreRecordingSystem(restoreFails: false, mysql: new RecordingMysql());
+
+        try {
+            (new ProjectRestore($system, app(ProjectCreator::class)))->restore($source, $record->fresh(['items']), $target);
+            $this->fail('A manifest that is not the one the backup wrote must be refused.');
+        } catch (ProblemException $e) {
+            $this->assertSame('checksum_mismatch', $e->problems[0]['code']);
+        }
+
+        $this->assertSame([], $system->steps);
+        $this->assertSame('failed', $target->fresh()->asyncStatus()['restore']);
+    }
+
+    /** @return array<string, mixed> */
+    private static function appDatabaseBackedUp(string $password): array
+    {
+        return [
+            'mysql' => ['app_database' => 'alice_app', 'users' => [
+                ['name' => 'alice_app', 'sign_in' => ['plugin' => 'mysql_native_password', 'authentication_string' => '*'.str_repeat('A', 40)], 'grants' => ['alice_app' => 'ALL PRIVILEGES']],
+            ]],
+            'environment' => ['app_database_password' => $password],
+        ];
+    }
+
+    private function changeAppDatabasePassword(User $source, string $password): void
+    {
+        MysqlDatabase::create(['user_id' => $source->id, 'database' => 'alice_app']);
+        $source->setDetails([AppDatabase::PASSWORD_DETAIL => $password]);
+        $source->save();
+    }
+
+    /**
+     * @param  list<string>  $steps
+     * @return list<string>
+     */
+    private static function repointed(array $steps): array
+    {
+        return array_values(array_filter($steps, static fn (string $step): bool => str_contains($step, 'CopiedFrom:')));
+    }
+
     /**
      * @param  list<string>  $databases  the databases the backup holds
      * @param  list<string>  $items  the items it holds beside its files, volumes and databases
+     * @param  array<string, mixed>  $manifest  what its manifest says beside alice's name, address and databases
+     * @param  ?int  $sealedWith  the byte of the backup key its secret values are sealed with, which this engine does not hold
      * @return array{0: User, 1: User, 2: BackupRecord}
      */
-    private function copyOfAlice(string $template = 'dind', array $databases = [], array $items = ['config', 'manifest']): array
-    {
+    private function copyOfAlice(
+        string $template = 'dind',
+        array $databases = [],
+        array $items = ['config', 'manifest'],
+        array $manifest = [],
+        ?int $sealedWith = null,
+    ): array {
         $source = $this->makeUser('alice', ['template' => $template, 'mysql_prefix' => 'alice_'], 'alice.example.test');
         $target = $this->makeUser('bob', ['template' => $template, 'mysql_prefix' => 'bob_']);
         $target->status = 'pending';
@@ -250,11 +409,41 @@ class ProjectRestoreTest extends TestCase
             $item->backup_id = $record->id;
             $item->remote_path = "alice/{$record->id}/{$type}";
             $item->size_bytes = 1;
-            $item->details = ['type' => $type, 'name' => $type, 'sha256' => hash('sha256', $type)];
+            $content = $type === 'manifest' ? $this->aliceAsBackedUp($record->id, $template, $databases, $manifest, $sealedWith) : $type;
+            $this->store->objects[$item->remote_path] = $content;
+            $item->details = ['type' => $type, 'name' => $type, 'sha256' => hash('sha256', $content)];
             $item->save();
         }
+        $this->store->calls = [];
 
         return [$source, $target, $record->fresh(['items'])];
+    }
+
+    /**
+     * @param  list<string>  $databases
+     * @param  array<string, mixed>  $changes
+     */
+    private function aliceAsBackedUp(int $backupId, string $template, array $databases, array $changes, ?int $sealedWith): string
+    {
+        $document = StoredManifestFixture::backup($changes, StoredManifestFixture::container([
+            'backup' => ['id' => $backupId],
+            'project' => [
+                'username' => 'alice', 'runtime' => $template === 'dind' ? 'container' : 'php_hosting', 'template' => $template,
+                'domain' => 'alice.example.test', 'main_domain' => 'alice.example.test', 'public_url' => 'https://alice.example.test',
+                'home_dir' => '/home/alice',
+            ],
+            'mysql' => ['prefix' => 'alice_', 'databases' => $databases, 'app_database' => null, 'users' => []],
+            'environment' => [],
+            'deploy' => ['snapshot' => []],
+            'domains' => [['domain' => 'alice.example.test', 'type' => 'main', 'details' => [], 'certificate' => ['kind' => 'none']]],
+            'items' => [],
+        ]));
+        $document['backup']['id'] = $backupId;
+        if ($sealedWith !== null) {
+            $document = ManifestEncryption::seal($document, FixedManifestKeys::key($sealedWith));
+        }
+
+        return StoredManifestFixture::json($document);
     }
 }
 
@@ -292,6 +481,15 @@ class RestoreRecordingSystem extends System
             public function serveRestoredSite(User $source, User $copy, DatabaseCopyResult $databases): void
             {
                 $this->recorder->steps[] = 'serveRestoredSite:'.$source->username.':'.$copy->username.':'
+                    .RestoreRecordingProject::pairs($databases->databases).':'.RestoreRecordingProject::pairs($databases->users);
+                if ($this->recorder->serveFails) {
+                    throw new RuntimeException(ProjectRestoreTest::SERVE_FAILURE);
+                }
+            }
+
+            public function serveSiteCopiedFrom(CopiedSite $source, User $copy, DatabaseCopyResult $databases): void
+            {
+                $this->recorder->steps[] = 'serveSiteCopiedFrom:'.$source->domain.':'.$source->documentRoot.':'.$source->home.':'.$copy->username.':'
                     .RestoreRecordingProject::pairs($databases->databases).':'.RestoreRecordingProject::pairs($databases->users);
                 if ($this->recorder->serveFails) {
                     throw new RuntimeException(ProjectRestoreTest::SERVE_FAILURE);
@@ -360,24 +558,30 @@ class RestoreRecordingProject extends Project
         $this->recorder->steps[] = 'fixPermissions:'.$this->username();
     }
 
-    public function repointCopiedRunFile(User $source, ?string $path = null): void
+    /** Which reading of the source the files are repointed from, and the application database password it names. */
+    public static function origin(CopiedFrom $source): string
     {
-        $this->recorder->steps[] = 'repointCopiedRunFile:'.$this->username().':'.$source->username;
+        return ($source instanceof StoredProject ? 'as backed up' : 'as now').':'.($source->appDatabase()['password'] ?? '-');
     }
 
-    public function adoptCopiedEnvVars(User $source): void
+    public function repointRunFileCopiedFrom(CopiedFrom $source, ?string $path = null): void
     {
-        $this->recorder->steps[] = 'adoptCopiedEnvVars:'.$this->username().':'.$source->username;
+        $this->recorder->steps[] = 'repointRunFileCopiedFrom:'.$this->username().':'.self::origin($source);
     }
 
-    public function adoptCopiedAppCredentials(User $source): void
+    public function adoptEnvVarsCopiedFrom(CopiedFrom $source): void
     {
-        $this->recorder->steps[] = 'adoptCopiedAppCredentials:'.$this->username().':'.$source->username;
+        $this->recorder->steps[] = 'adoptEnvVarsCopiedFrom:'.$this->username().':'.self::origin($source);
     }
 
-    public function repointCopiedAppFiles(User $source): void
+    public function adoptAppCredentialsCopiedFrom(CopiedFrom $source): void
     {
-        $this->recorder->steps[] = 'repointCopiedAppFiles:'.$this->username().':'.$source->username;
+        $this->recorder->steps[] = 'adoptAppCredentialsCopiedFrom:'.$this->username().':'.self::origin($source);
+    }
+
+    public function repointAppFilesCopiedFrom(CopiedFrom $source): void
+    {
+        $this->recorder->steps[] = 'repointAppFilesCopiedFrom:'.$this->username().':'.self::origin($source);
     }
 
     public function renameCopiedDatabaseLogins(array $names): void

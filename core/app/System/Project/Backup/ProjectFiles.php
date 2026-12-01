@@ -66,8 +66,12 @@ class ProjectFiles extends AccountHome
         $this->project->system()->exec(Privileged::hostFiles()->move($incoming, $live));
     }
 
+    /** The tree {@see swap()} set aside back in place; without one the swap never moved the live tree, which stays. */
     public function rollback(string $asideDir): void
     {
+        if (! $this->existsOnHost($this->path($asideDir))) {
+            return;
+        }
         $live = $this->home().'/project';
         $failed = $this->path(self::FAILED_RESTORE);
 

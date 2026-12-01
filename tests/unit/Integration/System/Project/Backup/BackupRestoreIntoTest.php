@@ -127,6 +127,7 @@ class BackupRestoreIntoTest extends TestCase
             'restoreVolume:proj_dbdata',
             'dumpDatabase',
             'restoreDatabase:bob_app',
+            'discardVolumeAside:proj_dbdata',
             'discardProjectAside:project.pre-restore',
         ], $copy->calls);
         $this->assertArrayNotHasKey('alice_app', $copy->restoredDumps);
@@ -197,7 +198,9 @@ class BackupRestoreIntoTest extends TestCase
 
         $target->refresh();
         $this->assertSame('failed', $target->asyncStatus()['restore']);
-        $this->assertStringStartsWith('Restore failed: ', (string) $target->getDetails()['error']);
+        $this->assertSame('Restore failed: Volume proj_dbdata could not be restored: volume restore failed', $target->getDetails()['error']);
+        $this->assertContains('rollbackVolume:proj_dbdata', $copy->calls);
+        $this->assertNotContains('discardVolumeAside:proj_dbdata', $copy->calls);
         $this->assertNull($backup->fresh()->restore_details);
         $this->assertNull($backup->fresh()->error);
     }

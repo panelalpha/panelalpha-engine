@@ -23,7 +23,7 @@ class BackupRollbackProjectTest extends TestCase
 
     public function test_the_pre_restore_tree_is_back_before_the_failed_tree_is_deleted(): void
     {
-        $system = $this->recordingSystem(existing: [self::HOME . '/project']);
+        $system = $this->recordingSystem(existing: [self::HOME . '/project', self::HOME . '/project.pre-restore']);
 
         $this->projectFilesFor($system)->rollback('project.pre-restore');
 
@@ -37,7 +37,7 @@ class BackupRollbackProjectTest extends TestCase
     public function test_a_delete_that_fails_still_leaves_the_pre_restore_tree_in_place(): void
     {
         Log::spy();
-        $system = $this->recordingSystem(existing: [self::HOME . '/project'], failingDelete: true);
+        $system = $this->recordingSystem(existing: [self::HOME . '/project', self::HOME . '/project.pre-restore'], failingDelete: true);
 
         $this->projectFilesFor($system)->rollback('project.pre-restore');
 
@@ -47,7 +47,7 @@ class BackupRollbackProjectTest extends TestCase
 
     public function test_a_failed_tree_left_by_an_earlier_rollback_is_cleared_first(): void
     {
-        $system = $this->recordingSystem(existing: [self::HOME . '/project', self::HOME . '/project.failed-restore']);
+        $system = $this->recordingSystem(existing: [self::HOME . '/project', self::HOME . '/project.failed-restore', self::HOME . '/project.pre-restore']);
 
         $this->projectFilesFor($system)->rollback('project.pre-restore');
 
