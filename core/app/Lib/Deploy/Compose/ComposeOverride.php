@@ -29,6 +29,7 @@ final class ComposeOverride
             return ['yaml' => null, 'removed' => []];
         }
         [$parsed, $sources] = self::withIncludesMerged($parsed, $read);
+        [$parsed, $rewritten] = CheckoutBindVolumes::asServiceBinds($parsed);
         [$parsed, $removed] = ServiceHardener::withoutVolumeDriverOptions($parsed);
         [$parsed, $removed] = self::withServicesHardened($parsed, $removed, $env, $accountUser, $projectDir);
         [$parsed, $files] = ServiceHardener::withoutUnsafeFileSources($parsed, $env, $accountUser, $projectDir);
@@ -38,7 +39,7 @@ final class ComposeOverride
             return ['yaml' => ComposeYaml::dump($parsed, $raw, 6, 2, ...$sources), 'removed' => $removed];
         }
 
-        return $removed === []
+        return $removed === [] && $rewritten === []
             ? ['yaml' => $raw, 'removed' => []]
             : ['yaml' => Yaml::dump($parsed, 6, 2), 'removed' => $removed];
     }

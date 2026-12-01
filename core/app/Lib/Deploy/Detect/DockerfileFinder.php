@@ -12,7 +12,8 @@ use Generator;
 
 /**
  * The Dockerfile a repository ships, if it ships one the engine can build. A
- * Dockerfile that maps the host UID is a development file, not a candidate.
+ * Dockerfile that maps the host UID, or starts a checkout file it never copies
+ * in, is a development file, not a candidate.
  */
 final class DockerfileFinder
 {
@@ -56,6 +57,9 @@ final class DockerfileFinder
 
     /** A whole `COPY` or `ADD` line, after continuations have been joined. */
     private const COPY_LINE_PATTERN = '/^[ \t]*(?:COPY|ADD)[ \t]+(.+)$/mi';
+
+    /** A whole `ENTRYPOINT` or `CMD` line, after continuations have been joined. */
+    private const START_LINE_PATTERN = '/^[ \t]*(ENTRYPOINT|CMD)[ \t]+(.+)$/mi';
 
     /** A `FROM` line: the base it starts from, and the stage name it gives, if any. */
     public const FROM_LINE_PATTERN = '/^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*$/i';
@@ -469,6 +473,44 @@ final class DockerfileFinder
     }
 
     /**
+     * The `./<file>` an image starts with when only a bind of the checkout can provide it: the Dockerfile has no `COPY`
+     * or `ADD` and never clones, so WORKDIR is empty, yet its ENTRYPOINT (or CMD) runs a file the checkout has.
+     * ifmeorg/ifme's compose mounts `.:/app` over it; built alone it fails `exec: "./docker-entrypoint.sh": no such file`.
+     */
+    public static function uncopiedStartFile(string $contents, string $contextDir): ?string
+    {
+        $instructions = self::withoutHeredocBodies($contents);
+        if (preg_match(self::COPY_LINE_PATTERN, $instructions) === 1 || preg_match('/\bgit\s+clone\b/i', $instructions) === 1) {
+            return null;
+        }
+        $start = self::startArgv($contents)[0] ?? '';
+        if (preg_match('#^\./([^$*?\[]+)$#', $start, $m) !== 1 || preg_match('#(?:^|/)\.\.(?:/|$)#', $m[1]) === 1) {
+            return null;
+        }
+
+        return is_file(rtrim($contextDir, '/').'/'.$m[1]) ? $start : null;
+    }
+
+    /**
+     * What the image runs first: the last `ENTRYPOINT`, else the last `CMD`.
+     *
+     * @return list<string>
+     */
+    private static function startArgv(string $contents): array
+    {
+        $joined = preg_replace('/\\\\[ \t]*\r?\n/', ' ', self::withoutHeredocBodies($contents)) ?? $contents;
+        $last = ['ENTRYPOINT' => null, 'CMD' => null];
+        if (preg_match_all(self::START_LINE_PATTERN, $joined, $lines, PREG_SET_ORDER) > 0) {
+            foreach ($lines as $line) {
+                $last[strtoupper($line[1])] = trim($line[2]);
+            }
+        }
+        $line = $last['ENTRYPOINT'] ?? $last['CMD'];
+
+        return $line === null ? [] : self::instructionArgv($line);
+    }
+
+    /**
      * The sources of every `COPY`/`ADD` that reads from the build context, continuations joined, with the index of the
      * stage that runs it: not a `--from` stage, not the destination (the last argument), not a `<<EOF` heredoc's inline
      * content.
@@ -733,6 +775,7 @@ final class DockerfileFinder
             return false;
         }
 
-        return self::missingContextSource($contents, $this->projectDir) === null;
+        return self::missingContextSource($contents, $this->projectDir) === null
+            && self::uncopiedStartFile($contents, $this->projectDir) === null;
     }
 }

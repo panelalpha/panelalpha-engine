@@ -57,6 +57,7 @@ class ComposeHarden
      */
     public static function applyReporting(array $compose, ?int $accountMemoryMb = null, ?array $asWritten = null, array $env = [], ?string $accountUser = null, ?string $projectDir = null, array $procFiles = [], ?callable $imageEnvironment = null, bool $systemProject = false): array
     {
+        [$compose] = CheckoutBindVolumes::asServiceBinds($compose);
         [$compose, $removed] = ServiceHardener::withoutUnsafeFileSources($compose, $env, $accountUser, $projectDir);
         if (! is_array($compose['services'] ?? null)) {
             return ['compose' => $compose, 'removed' => $removed];
