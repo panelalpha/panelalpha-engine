@@ -270,6 +270,21 @@ Each item is checked against the manifest's sha256 as it is downloaded, and the 
 
 Only a token that is not limited to some projects reaches any of this. GET /system/info lists `backup_source_stored` in `features`.
 
+**When the task fails.** The task of a create or a fill from a template or a backup carries `details.domain`, the project's domain, and a failed one has the reason twice: the sentence in `details.error`, and a stable code in `details.error_code` to act on. A failure of a kind not listed here has no code.
+
+| `details.error_code` | What happened |
+|---|---|
+| `checksum_mismatch` | An item in the store does not match the sha256 its manifest lists. Nothing of it was used. |
+| `template_changed`, `backup_changed` | The manifest changed between the call and the task. Ask again. |
+| `template_not_found`, `stored_backup_not_found` | It was deleted between the call and the task. |
+| `backup_items_missing` | An item went missing between the call and the task. |
+| `manifest_invalid`, `manifest_schema_unsupported` | The manifest was replaced by one this Engine does not take. |
+| `archive_unsafe` | An archive holds something no account may be given, such as a device file or a path outside its folder. |
+| `store_unreachable`, `container_not_found` | The store could not be read, or was removed from this Engine. |
+| `project_not_empty` | A fill's project stopped being empty before the task ran. |
+| `database_exists` | A database or MySQL user the project needs was made by someone else in the meantime. |
+| `template_exists`, `template_busy` | On a template's *create* task: the name was taken, or is being written or deleted, by the time the task started. |
+
 ### Restoring onto another server
 
 To move sites to a new server, or to bring them back after the server that held them is lost:

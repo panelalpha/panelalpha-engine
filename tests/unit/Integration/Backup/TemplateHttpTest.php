@@ -192,6 +192,7 @@ class TemplateHttpTest extends TestCase
         $task = Task::query()->findOrFail((int) $response->json('data.id'));
         $this->assertSame('copyproj', $task->username);
         $this->assertSame('create_from_template', $task->details['action']);
+        $this->assertSame('copyproj.test', $task->details['domain']);
         Queue::assertPushed(RestoreStoredInto::class, static fn (RestoreStoredInto $job): bool => $job->targetUsername === 'copyproj'
             && $job->source['name'] === 'app' && $job->admin === null);
     }

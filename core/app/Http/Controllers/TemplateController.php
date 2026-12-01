@@ -32,7 +32,9 @@ class TemplateController extends Controller
             .'and _, starting and ending with a letter or a digit, and not digits only (422 `template_name_invalid`). A '
             .'name that already holds anything in that store is refused with 409 `template_exists` when the call is '
             .'made and again when the task starts: a template is never overwritten. The finished task carries '
-            .'`details.container_id`, `name` and `size_bytes`; a failed one removes what it uploaded. The manifest '
+            .'`details.container_id`, `name` and `size_bytes`; a failed one removes what it uploaded and carries '
+            .'`details.error_code` when the reason has one: `template_exists` (the name was taken by the time the task '
+            .'started), `template_busy`, `store_unreachable`. The manifest '
             .'holds the project\'s secrets and is not on the task: GET /backup-containers/{container}/templates/{name} '
             .'reads it. Only an unscoped token may call this. GET /system/info lists `backup_templates` in `features`.',
         security: [['bearerAuth' => []]],

@@ -8,6 +8,7 @@ use App\System\Services\Mysql\DatabaseCopier;
 use App\System\Services\Mysql\ImportAccount;
 use Closure;
 use Illuminate\Support\Collection;
+use Throwable;
 
 /**
  * A backup restored into a new project rather than the one that owns it: the databases take the new
@@ -18,13 +19,22 @@ final readonly class RestoreCopy
     /**
      * @param  (Closure(BackupItem, string): void)|null  $checkStaged  refuses an item downloaded to the path given, before it is used
      * @param  bool  $keepsAside  the files the restore replaced stay aside for its caller to put back or discard
+     * @param  (Closure(Throwable): void)|null  $failed  told what failed the restore, which records only its sentence
      */
     public function __construct(
         private string $sourcePrefix,
         private UserProject $target,
         private ?Closure $checkStaged = null,
         private bool $keepsAside = false,
+        private ?Closure $failed = null,
     ) {}
+
+    public function failed(Throwable $e): void
+    {
+        if ($this->failed !== null) {
+            ($this->failed)($e);
+        }
+    }
 
     public function keepsAside(): bool
     {

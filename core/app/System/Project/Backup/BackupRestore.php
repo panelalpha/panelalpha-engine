@@ -65,6 +65,7 @@ final class BackupRestore
             $this->saveStatus('completed');
         } catch (Throwable $e) {
             $this->saveStatus('failed', $e->getMessage());
+            $this->copy?->failed($e);
         }
     }
 
@@ -94,6 +95,7 @@ final class BackupRestore
             $this->saveStatus('completed');
         } catch (Throwable $e) {
             $this->saveStatus('failed', $e->getMessage());
+            $this->copy?->failed($e);
         } finally {
             $this->staging->clean($stagingDir);
         }

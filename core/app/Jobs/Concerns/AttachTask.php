@@ -5,6 +5,7 @@ namespace App\Jobs\Concerns;
 use App\Exceptions\TaskCancelledException;
 use App\Jobs\Middleware\RecordCoverage;
 use App\Lib\Deploy\DeployLog\ProcessIdentity;
+use App\Lib\Task\FailureCode;
 use App\Lib\Task\TaskPruner;
 use App\Lib\Task\TaskReconciler;
 use App\Models\Task;
@@ -89,7 +90,7 @@ trait AttachTask
 
     public function markFailed(Throwable $e): void
     {
-        $this->task()?->markFailed($e->getMessage());
+        $this->task()?->markFailed($e->getMessage(), FailureCode::of($e));
     }
 
     public function markCancelled(): void

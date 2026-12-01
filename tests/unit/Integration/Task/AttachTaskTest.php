@@ -2,7 +2,9 @@
 
 namespace Tests\Integration\Task;
 
+use App\Exceptions\ProblemException;
 use App\Exceptions\TaskCancelledException;
+use App\Lib\Task\CodedFailure;
 use App\Models\Task;
 use App\Models\TaskLog;
 use Illuminate\Contracts\Queue\Job as QueueJob;
@@ -60,6 +62,36 @@ class AttachTaskTest extends SqliteTaskTestCase
         $this->assertSame(42, $result);
         $this->assertSame(0, Task::count());
         $this->assertSame(0, TaskLog::count());
+    }
+
+    public function test_a_failure_with_a_code_leaves_it_on_the_task_beside_the_sentence(): void
+    {
+        $coded = $this->failedWith(new CodedFailure('checksum_mismatch', 'Checksum mismatch'));
+        $wrapped = $this->failedWith(new RuntimeException('Restore failed: Checksum mismatch', 0, new CodedFailure('checksum_mismatch', 'Checksum mismatch')));
+        $refused = $this->failedWith(ProblemException::conflict('name', 'template_exists', 'The store already holds a template named shop.'));
+        $plain = $this->failedWith(new RuntimeException('disk full'));
+
+        $this->assertSame(['Checksum mismatch', 'checksum_mismatch'], [$coded['error'], $coded['error_code']]);
+        $this->assertSame(['Restore failed: Checksum mismatch', 'checksum_mismatch'], [$wrapped['error'], $wrapped['error_code']]);
+        $this->assertSame('template_exists', $refused['error_code']);
+        $this->assertSame('disk full', $plain['error']);
+        $this->assertArrayNotHasKey('error_code', $plain);
+    }
+
+    /** @return array<string, mixed> the details of a task whose work threw $e */
+    private function failedWith(\Throwable $e): array
+    {
+        $task = Task::start(jobType: StubTaskJob::class, queue: 'default');
+        $job = new StubTaskJob();
+        $job->attachTask($task);
+        try {
+            $job->runTask(static fn () => throw $e);
+            $this->fail('The work did not throw.');
+        } catch (\Throwable $thrown) {
+            $this->assertSame($e, $thrown);
+        }
+
+        return $task->refresh()->details ?? [];
     }
 
     public function test_missing_task_row_is_treated_as_unattached(): void

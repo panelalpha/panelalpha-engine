@@ -176,12 +176,16 @@ class TaskController extends Controller
         path: '/tasks/{id}',
         summary: 'Poll a task status and new log lines after a cursor',
         description: 'Returns the task and a page of at most `limit` log rows after `after_id`. While `more` '
-            .'is true there are rows after this page: ask again with `after_id` set to `next_after_id`.',
+            .'is true there are rows after this page: ask again with `after_id` set to `next_after_id`. A failed task '
+            .'carries the reason as the sentence `details.error` and, when the failure has a stable code, as '
+            .'`details.error_code` (for example `checksum_mismatch`, `template_exists`, `template_changed`, '
+            .'`backup_changed`): match the code, never the sentence. A failure without a code has no `error_code`.',
         x: ['mcp-description' => 'Returns the task and a page of at most `limit` log rows after `after_id`. While '
             .'`more` is true there are rows after this page: ask again with `after_id` set to `next_after_id`. '
             .'A deploy or rebuild usually takes a few minutes, a clone or staging copy about as long as its files '
             .'take to copy, and either can run past ten minutes on a large app: keep polling every 20-30 seconds '
-            .'until `status` is `completed` or `failed` (or `cancelled`) and do not answer the user before that.'],
+            .'until `status` is `completed` or `failed` (or `cancelled`) and do not answer the user before that. A '
+            .'failed task has the reason in details.error and, when it has a stable code, in details.error_code.'],
         security: [['bearerAuth' => []]],
         tags: ['Tasks'],
         parameters: [

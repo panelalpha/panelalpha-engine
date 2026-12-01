@@ -3,6 +3,7 @@
 namespace App\System\Project\Backup;
 
 use App\Integrations\Storage\BackupStorage;
+use App\Lib\Task\CodedFailure;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
 use App\Models\BackupItem;
@@ -150,7 +151,7 @@ final class BackupTransfer
         }
 
         if (! hash_equals($expectedSha256, $this->sha256Of($localPath))) {
-            throw new \RuntimeException('Checksum mismatch');
+            throw new CodedFailure('checksum_mismatch', 'Checksum mismatch');
         }
     }
 
