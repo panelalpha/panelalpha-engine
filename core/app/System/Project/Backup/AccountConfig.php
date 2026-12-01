@@ -6,6 +6,7 @@ use App\Lib\Backup\ArchivePriority;
 use App\Support\JobBudget;
 use App\System\Privileged;
 use App\System\Project as UserProject;
+use Throwable;
 
 /** A container account's ~/.panelalpha: the credentials and settings its app was set up with, which no rebuild recreates. */
 class AccountConfig extends AccountHome
@@ -50,15 +51,42 @@ class AccountConfig extends AccountHome
      */
     public function restore(string $archivePath, ProjectFiles $files, bool $keepAside = false): void
     {
-        $files->extract($archivePath, self::INCOMING);
-        $live = $this->path(self::DIRECTORY);
         $this->discardAside();
-        $this->project->system()->exec($this->setAside($live));
-        $this->project->system()->exec(Privileged::hostFiles()->move($this->path(self::INCOMING), $live));
-        $this->project->system()->exec(Privileged::hostFiles()->changeMode(self::MODE, $live));
+        $files->extract($archivePath, self::INCOMING);
+        try {
+            $this->replaceWithIncoming();
+        } catch (Throwable $e) {
+            $this->discardIncoming();
+
+            throw $e;
+        }
         if (! $keepAside) {
             $this->discardAside();
         }
+    }
+
+    /**
+     * {@see restore()} into the account the archive was taken of: what an archive leaves out is not the backup's to
+     * replace and stays, and the directory replaced stays aside for {@see rollBack()} or {@see discardAside()}.
+     */
+    public function restoreInPlace(string $archivePath, ProjectFiles $files): void
+    {
+        $this->restore($archivePath, $files, keepAside: true);
+        $this->moveLeftOut($this->path(self::ASIDE), $this->path(self::DIRECTORY));
+    }
+
+    private function replaceWithIncoming(): void
+    {
+        $live = $this->path(self::DIRECTORY);
+        $system = $this->project->system();
+        $system->exec($this->setAside($live));
+        $system->exec(Privileged::hostFiles()->move($this->path(self::INCOMING), $live));
+        $system->exec(Privileged::hostFiles()->changeMode(self::MODE, $live));
+    }
+
+    private function discardIncoming(): void
+    {
+        $this->project->system()->runProcess(Privileged::hostFiles()->removeTree($this->path(self::INCOMING)));
     }
 
     /** The directory as $source's account holds it now, without what an archive leaves out; nothing when it has none. */
@@ -83,13 +111,17 @@ class AccountConfig extends AccountHome
         return array_map(static fn (string $entry): string => substr($entry, strlen(self::DIRECTORY)), self::LEFT_OUT);
     }
 
-    /** The directory {@see restore()} set aside, back in place; the account's own is left alone when no restore got that far. */
+    /**
+     * The directory {@see restore()} set aside, back in place with what {@see restoreInPlace()} kept out of it; the
+     * account's own is left alone when no restore got that far.
+     */
     public function rollBack(): void
     {
         if (! $this->existsOnHost($this->path(self::ASIDE))) {
             return;
         }
         $system = $this->project->system();
+        $this->moveLeftOut($this->path(self::DIRECTORY), $this->path(self::ASIDE));
         $system->exec(Privileged::hostFiles()->removeTree($this->path(self::DIRECTORY)), [], JobBudget::CLEANUP_SECONDS);
         $system->exec(Privileged::hostFiles()->move($this->path(self::ASIDE), $this->path(self::DIRECTORY)), [], JobBudget::CLEANUP_SECONDS);
     }
@@ -97,6 +129,46 @@ class AccountConfig extends AccountHome
     public function discardAside(): void
     {
         $this->project->system()->exec(Privileged::hostFiles()->removeTree($this->path(self::ASIDE)), [], JobBudget::CLEANUP_SECONDS);
+    }
+
+    /** Each entry of $from an archive leaves out moved into $to, unless $to holds one of that name. */
+    private function moveLeftOut(string $from, string $to): void
+    {
+        $kept = $this->entriesOf($to);
+        foreach (array_diff($this->leftOutIn($from), $kept) as $name) {
+            $this->project->system()->exec(Privileged::hostFiles()->move($from.'/'.$name, $to.'/'.$name), [], JobBudget::CLEANUP_SECONDS);
+        }
+    }
+
+    /** @return list<string> */
+    private function leftOutIn(string $dir): array
+    {
+        return array_values(array_filter($this->entriesOf($dir), self::isLeftOut(...)));
+    }
+
+    private static function isLeftOut(string $name): bool
+    {
+        foreach (self::LEFT_OUT as $pattern) {
+            if (fnmatch($pattern, self::DIRECTORY.'/'.$name)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return list<string> none for a directory that cannot be listed */
+    private function entriesOf(string $dir): array
+    {
+        $listed = $this->project->system()->runProcess(Privileged::files()->listAllNames($dir));
+        if (! $listed->isSuccessful()) {
+            return [];
+        }
+
+        return array_values(array_filter(
+            array_map(trim(...), explode("\n", $listed->getOutput())),
+            static fn (string $name): bool => ! in_array($name, ['', '.', '..'], true),
+        ));
     }
 
     /**

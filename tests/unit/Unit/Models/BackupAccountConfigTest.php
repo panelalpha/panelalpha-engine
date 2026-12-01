@@ -37,6 +37,12 @@ class BackupAccountConfigTest extends TestCase
         $this->assertSame('alice/1/config', $item?->remote_path);
     }
 
+    public function test_the_manifest_is_the_item_of_its_type_and_none_for_a_backup_taken_before_it(): void
+    {
+        $this->assertSame('alice/1/manifest', $this->backupHolding(['files', 'config', 'manifest'])->manifestItem()?->remote_path);
+        $this->assertNull($this->backupHolding(['files', 'volume', 'database'])->manifestItem());
+    }
+
     /** @param  list<string>  $types */
     private function backupHolding(array $types): Backup
     {

@@ -995,6 +995,14 @@ class Project
         }
     }
 
+    /** The login the project holds written into its account again ({@see AppCredentialDelivery::deliverStored()}). */
+    public function deliverStoredAppCredentials(): void
+    {
+        if ($this->runtime instanceof Dind) {
+            (new AppCredentialDelivery($this->runtime))->deliverStored();
+        }
+    }
+
     /**
      * Store the env vars the files copied from $source were written with, so
      * the next rebuild writes them again instead of dropping or reverting them.

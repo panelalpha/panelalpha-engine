@@ -6,12 +6,16 @@ use App\System\Project\Dind as DindProject;
 
 /**
  * Files an application wrote with the source's database login (Matomo's config/config.ini.php) arrive in a
- * copy as they were, so the copy would sign in to the source's database. Each checkout file holding the
- * source's database password gets this project's login and address instead, rewritten as the account.
+ * copy as they were, so the copy would sign in to the source's database. Each file of the checkout, and of the
+ * ~/.panelalpha a recipe keeps its settings in, holding the source's database password gets this project's login
+ * and address instead, rewritten as the account.
  */
 final class CopiedAppFiles
 {
     private const TIMEOUT_SECONDS = 300;
+
+    /** Where a recipe keeps what a redeploy must not wipe, and how a file there is named in the log. */
+    private const CONFIG_DIRECTORY = '.panelalpha';
 
     /**
      * $1 the checkout, $2 the source's password, then sed arguments. Regular files only, never through a
@@ -25,7 +29,7 @@ final class CopiedAppFiles
     public function __construct(private DindProject $project) {}
 
     /**
-     * @return list<string> the files rewritten, relative to the checkout
+     * @return list<string> the files rewritten, relative to the checkout, one of ~/.panelalpha named from the home
      */
     public function repointFrom(CopiedFrom $source): array
     {
@@ -41,14 +45,12 @@ final class CopiedAppFiles
 
         $logger = $this->project->shell()->logger();
         try {
-            $output = $this->project->shell()->execAsUserQuiet(self::command(rtrim($this->project->userAppDirPath(), '/'), $from['password'], $arguments), [], self::TIMEOUT_SECONDS);
+            $rewritten = $this->rewrite($from['password'], $arguments);
         } catch (\Throwable $e) {
             $logger?->warn('Could not point the copied application files at this project\'s database: '.trim($e->getMessage()));
 
             return [];
         }
-
-        $rewritten = array_values(array_filter(array_map('trim', explode("\n", $output))));
         if ($rewritten !== []) {
             $logger?->info('Pointed the copied application files at this project\'s database: '.implode(', ', $rewritten));
         }
@@ -62,7 +64,7 @@ final class CopiedAppFiles
      * A failure is thrown, not logged: the old names still sign in, to the source's database.
      *
      * @param  array<string, string>  $names  source database or user => this project's
-     * @return list<string> the files rewritten, relative to the checkout
+     * @return list<string> the files rewritten, relative to the checkout, one of ~/.panelalpha named from the home
      */
     public function renameDatabaseLogins(array $names): array
     {
@@ -71,12 +73,10 @@ final class CopiedAppFiles
             return [];
         }
 
-        $projectDir = rtrim($this->project->userAppDirPath(), '/');
         $arguments = self::sedArguments($names);
         $rewritten = [];
         foreach (array_keys($names) as $needle) {
-            $output = $this->project->shell()->execAsUserQuiet(self::command($projectDir, (string) $needle, $arguments), [], self::TIMEOUT_SECONDS);
-            array_push($rewritten, ...array_filter(array_map('trim', explode("\n", $output))));
+            array_push($rewritten, ...$this->rewrite((string) $needle, $arguments));
         }
         $rewritten = array_values(array_unique($rewritten));
         if ($rewritten !== []) {
@@ -84,6 +84,32 @@ final class CopiedAppFiles
         }
 
         return $rewritten;
+    }
+
+    /**
+     * @param  list<string>  $sedArguments
+     * @return list<string> the files holding $needle, rewritten
+     */
+    private function rewrite(string $needle, array $sedArguments): array
+    {
+        $rewritten = [];
+        foreach ($this->roots() as $root => $shownAs) {
+            $output = $this->project->shell()->execAsUserQuiet(self::command($root, $needle, $sedArguments), [], self::TIMEOUT_SECONDS);
+            foreach (array_filter(array_map('trim', explode("\n", $output))) as $file) {
+                $rewritten[] = $shownAs.$file;
+            }
+        }
+
+        return $rewritten;
+    }
+
+    /** @return array<string, string> each directory searched => what its files are named under */
+    private function roots(): array
+    {
+        return [
+            rtrim($this->project->userAppDirPath(), '/') => '',
+            rtrim($this->project->homeDirPath(), '/').'/'.self::CONFIG_DIRECTORY => '~/'.self::CONFIG_DIRECTORY.'/',
+        ];
     }
 
     /**

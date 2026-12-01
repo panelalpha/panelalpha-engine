@@ -12,7 +12,11 @@ use App\System\Project\PhpHosting\WpConfigRestriction;
 use Illuminate\Support\Collection;
 use Throwable;
 
-/** Puts a completed backup's items back; the first failure undoes every item restored before it. */
+/**
+ * Puts a completed backup's items back; the first failure undoes every item restored before it. A container project
+ * restored in place gets its ~/.panelalpha back with its files: the directory holds what the run file in ~/project
+ * starts with, so the two come back together or not at all ({@see RestoredInPlace} for what then wins).
+ */
 final class BackupRestore
 {
     private const string PROJECT_INCOMING = 'project.incoming';
@@ -23,6 +27,9 @@ final class BackupRestore
     private bool $rollbackStepFailed = false;
 
     private ?DatabaseRestore $databaseRestore = null;
+
+    /** Whether this restore replaced the account's ~/.panelalpha, which then waits aside. */
+    private bool $accountConfigReplaced = false;
 
     private StagingDirectory $staging;
 
@@ -48,13 +55,14 @@ final class BackupRestore
     {
         $record = $this->record;
         $this->rollbackStepFailed = false;
+        $this->accountConfigReplaced = false;
 
         try {
             $storage = ($this->storage)();
             $selectedItems = $this->restorableItems($only, $exclude);
 
             $this->project->system()->filesystem()->assertFreeSpace(
-                $this->sumSelectedBytes($selectedItems),
+                $this->sumSelectedBytes($selectedItems->concat($this->accountStateItems($selectedItems))),
             );
 
             $this->withStackStopped(
@@ -243,12 +251,13 @@ final class BackupRestore
      */
     private function restoreWhileStopped(Collection $selectedItems, BackupStorage $storage, string $stagingDir): void
     {
-        $stagedPaths = $this->transfer->download($selectedItems, $storage, $stagingDir);
+        $stagedPaths = $this->transfer->download($selectedItems->concat($this->accountStateItems($selectedItems)), $storage, $stagingDir);
         $this->copy?->checkStaged($selectedItems, $stagedPaths);
 
         $filesItem = $this->findItemByType($selectedItems, 'files');
         if ($filesItem !== null) {
             $this->swapInProjectArchive($stagedPaths[$filesItem->id]);
+            $this->restoreAccountState($stagedPaths);
         }
 
         $this->restoreComponents($selectedItems, $stagedPaths, $stagingDir, $filesItem !== null);
@@ -256,10 +265,66 @@ final class BackupRestore
         if ($filesItem !== null && ! $this->keepsAside()) {
             $this->content->files->discardAside(self::PROJECT_PRE_RESTORE);
         }
+        if ($this->accountConfigReplaced) {
+            $this->content->config->discardAside();
+        }
 
         if ($this->copy === null) {
             $this->stack->start();
         }
+    }
+
+    /**
+     * The account config and the manifest of a backup restored in place with its files; none for a copy, whose caller
+     * brings the config into the new account, or when the files are left out of the restore.
+     *
+     * @param  Collection<int, BackupItem>  $selectedItems
+     * @return Collection<int, BackupItem>
+     */
+    private function accountStateItems(Collection $selectedItems): Collection
+    {
+        if ($this->copy !== null || $this->findItemByType($selectedItems, 'files') === null) {
+            return new Collection;
+        }
+
+        return (new Collection([$this->record->accountConfigItem(), $this->record->manifestItem()]))->filter()->values();
+    }
+
+    /**
+     * ~/.panelalpha as the backup holds it, in place of the account's own, then both it and ~/project made to agree with
+     * the project's record; a failure puts the directory and the files back.
+     *
+     * @param  array<int, string>  $stagedPaths
+     */
+    private function restoreAccountState(array $stagedPaths): void
+    {
+        if ($this->copy !== null) {
+            return;
+        }
+        $config = $this->record->accountConfigItem();
+        $manifest = $this->record->manifestItem();
+
+        try {
+            if ($config !== null) {
+                $this->accountConfigReplaced = true;
+                $this->content->config->restoreInPlace($stagedPaths[$config->id], $this->content->files);
+            }
+            (new RestoredInPlace($this->project))->agreeWithRecord($manifest === null ? null : $stagedPaths[$manifest->id]);
+        } catch (Throwable $e) {
+            $this->rollBackAccountConfig();
+            $this->rollBackProjectFiles(' after account config restore error');
+
+            throw $this->restoreFailure($e);
+        }
+    }
+
+    private function rollBackAccountConfig(): void
+    {
+        if (! $this->accountConfigReplaced) {
+            return;
+        }
+        $this->attemptRollback(fn () => $this->content->config->rollBack());
+        $this->accountConfigReplaced = false;
     }
 
     private function swapInProjectArchive(string $archivePath): void
@@ -357,6 +422,7 @@ final class BackupRestore
         }
 
         $databases->rollBack();
+        $this->rollBackAccountConfig();
 
         if ($filesSwapped) {
             $this->rollBackProjectFiles(' after component restore error');

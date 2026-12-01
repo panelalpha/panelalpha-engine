@@ -34,7 +34,7 @@ class BackupItem extends Model
 
     public const string TYPE_CONFIG = 'config';
 
-    /** The items a restore puts back; the account config and the manifest are read by an import. */
+    /** The items a restore selects and puts back; a container's account config follows its files, and the manifest is read, never restored. */
     public const array RESTORED_TYPES = ['files', 'volume', 'database'];
 
     public function backup(): BelongsTo
