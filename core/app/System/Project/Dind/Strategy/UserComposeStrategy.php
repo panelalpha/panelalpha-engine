@@ -12,6 +12,7 @@ use App\Lib\Deploy\Compose\ComposeInclude;
 use App\Lib\Deploy\Compose\ComposeOverride;
 use App\Lib\Deploy\Compose\ComposePlaceholders;
 use App\Lib\Deploy\Compose\ComposeYaml;
+use App\Lib\Deploy\Compose\EmptyPortEntries;
 use App\Lib\Deploy\Compose\LocalImageBuilds;
 use App\Lib\Deploy\Compose\LocalImageEvidence;
 use App\Lib\Deploy\Compose\MovedImages;
@@ -392,6 +393,7 @@ class UserComposeStrategy
         $services = $parsed['services'];
         $parsed = $this->withoutHostIngress($parsed, $logger);
         $this->writeClientOverride($projectDir, $chown, $logger, $replaced, $env, $this->droppedServices($services, $parsed));
+        $parsed = $this->withoutPortEntriesNamingNoPort($parsed, $env, $logger);
         $parsed = $this->withWorkers($parsed, $logger);
         $parsed = Workload::isWorker($this->dind->userModel()) ? $parsed : $this->withPublishedPorts($parsed, $composePath, $projectDir, $logger);
         $this->reportServiceAdjustments($parsed, $logger);
@@ -480,6 +482,24 @@ class UserComposeStrategy
                 $logger?->info("Gave {$name}'s healthcheck a 60s start period: its CPU is capped and the check allows no slow start");
             }
         }
+    }
+
+    /**
+     * Before port detection, so it sees the ports compose would have accepted; an entry that names no port is
+     * the file compose refuses outright ("no port specified: :<empty>") rather than one service publishing less.
+     *
+     * @param  array<string, mixed>  $parsed
+     * @param  array<string, list<?string>>  $env
+     * @return array<string, mixed>
+     */
+    private function withoutPortEntriesNamingNoPort(array $parsed, array $env, ?DeployLogger $logger): array
+    {
+        ['compose' => $parsed, 'dropped' => $empty] = EmptyPortEntries::dropped($parsed, $env);
+        foreach ($empty as $what) {
+            $logger?->info("A port entry variable is not set, so it publishes no port: {$what}");
+        }
+
+        return $parsed;
     }
 
     /**
