@@ -13,6 +13,7 @@ use App\System\Project;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Process;
 use Tests\Support\HostCommand;
 use Tests\TestCase;
@@ -328,23 +329,177 @@ class BackupRestoreTest extends TestCase
         $this->assertLessThan($startIndex, $volumeIndex);
     }
 
-    public function test_a_restore_reads_neither_the_manifest_nor_the_account_config(): void
+    public function test_a_container_restore_puts_the_account_config_back_with_the_files(): void
     {
         $user = $this->makeUser('alice');
         $storage = new FakeStorage();
         $backup = $this->makeCompletedBackup($user, $this->makeContainer(), $storage)->model()->fresh(['items']);
         $storage->calls = [];
 
-        (new BackupDouble($this->project($user), $backup, $storage))->restore();
+        $restore = new BackupDouble($this->project($user), $backup, $storage);
+        $restore->restore();
 
         $this->assertSame('completed', $backup->fresh()->restoreStatus());
-        $read = array_values(array_filter($storage->calls, static fn (string $call): bool => str_starts_with($call, 'readStream:')));
-        sort($read);
         $this->assertSame([
             'readStream:alice/1/database-alice_app.sql.gz',
             'readStream:alice/1/files.tar.gz',
+            'readStream:alice/1/manifest.json',
+            'readStream:alice/1/panelalpha.tar.gz',
             'readStream:alice/1/volume-dbdata.tar.gz',
-        ], $read);
+        ], $this->read($storage));
+        $swap = array_search('swapProject:project.incoming:project.pre-restore', $restore->calls, true);
+        $config = array_search('restoreAccountConfigInPlace:panelalpha.tar.gz', $restore->calls, true);
+        $volume = array_search('restoreVolume:proj_dbdata', $restore->calls, true);
+        $discard = array_search('discardAccountConfigAside', $restore->calls, true);
+        $start = array_search('composeStart', $restore->calls, true);
+        $this->assertNotFalse($config);
+        $this->assertNotFalse($discard);
+        $this->assertLessThan($config, $swap, 'the files come back first');
+        $this->assertLessThan($volume, $config, 'and the directory before anything that can still fail');
+        $this->assertLessThan($discard, $volume, 'the directory replaced is kept until every component is back');
+        $this->assertLessThan($start, $discard);
+        $this->assertNotContains('rollbackAccountConfig', $restore->calls);
+    }
+
+    public function test_only_the_files_bring_the_account_config_with_them(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage();
+        $backup = $this->makeCompletedBackup($user, $this->makeContainer(), $storage)->model()->fresh(['items']);
+
+        $restore = new BackupDouble($this->project($user), $backup, $storage);
+        $restore->restore(['files' => true]);
+
+        $this->assertSame('completed', $backup->fresh()->restoreStatus());
+        $this->assertContains('restoreAccountConfigInPlace:panelalpha.tar.gz', $restore->calls);
+        $this->assertNotContains('restoreVolume:proj_dbdata', $restore->calls);
+    }
+
+    /**
+     * @param array<string, mixed> $only
+     * @param array<string, mixed> $exclude
+     */
+    #[DataProvider('selectionsWithoutTheFiles')]
+    public function test_a_restore_that_leaves_the_files_out_leaves_the_account_config_as_it_is(array $only, array $exclude): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage();
+        $backup = $this->makeCompletedBackup($user, $this->makeContainer(), $storage)->model()->fresh(['items']);
+        $storage->calls = [];
+
+        $restore = new BackupDouble($this->project($user), $backup, $storage);
+        $restore->restore($only, $exclude);
+
+        $this->assertSame('completed', $backup->fresh()->restoreStatus());
+        $this->assertNotContains('readStream:alice/1/panelalpha.tar.gz', $storage->calls);
+        $this->assertNotContains('readStream:alice/1/manifest.json', $storage->calls);
+        $this->assertNotContains('restoreAccountConfigInPlace:panelalpha.tar.gz', $restore->calls);
+        $this->assertNotContains('discardAccountConfigAside', $restore->calls);
+    }
+
+    /** @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>}> */
+    public static function selectionsWithoutTheFiles(): array
+    {
+        return [
+            'only a volume' => [['volumes' => ['dbdata']], []],
+            'only a database' => [['databases' => ['alice_app']], []],
+            'all but the files' => [[], ['files' => true]],
+        ];
+    }
+
+    public function test_all_but_a_volume_still_brings_the_account_config(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage();
+        $backup = $this->makeCompletedBackup($user, $this->makeContainer(), $storage)->model()->fresh(['items']);
+
+        $restore = new BackupDouble($this->project($user), $backup, $storage);
+        $restore->restore([], ['volumes' => ['dbdata']]);
+
+        $this->assertSame('completed', $backup->fresh()->restoreStatus());
+        $this->assertContains('restoreAccountConfigInPlace:panelalpha.tar.gz', $restore->calls);
+        $this->assertNotContains('restoreVolume:proj_dbdata', $restore->calls);
+    }
+
+    public function test_a_backup_without_the_account_config_leaves_the_directory_as_it_is(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage();
+        $backup = $this->makeCompletedBackup($user, $this->makeContainer(), $storage, hasAccountConfig: false)->model()->fresh(['items']);
+        $storage->calls = [];
+
+        $restore = new BackupDouble($this->project($user), $backup, $storage);
+        $restore->restore();
+
+        $this->assertSame('completed', $backup->fresh()->restoreStatus());
+        $this->assertNotContains('readStream:alice/1/panelalpha.tar.gz', $storage->calls);
+        $this->assertSame([], array_values(array_filter($restore->calls, static fn (string $call): bool => str_contains($call, 'AccountConfig'))));
+        $this->assertContains('swapProject:project.incoming:project.pre-restore', $restore->calls);
+    }
+
+    public function test_a_component_that_fails_puts_the_account_config_back_before_the_files(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage();
+        $backup = $this->makeCompletedBackup($user, $this->makeContainer(), $storage)->model()->fresh(['items']);
+
+        $restore = new BackupDouble($this->project($user), $backup, $storage, restoreVolumeThrows: true);
+        $restore->restore();
+
+        $this->assertSame('failed', $backup->fresh()->restoreStatus());
+        $config = array_search('rollbackAccountConfig', $restore->calls, true);
+        $files = array_search('rollbackProject:project.pre-restore', $restore->calls, true);
+        $this->assertNotFalse($config);
+        $this->assertNotFalse($files);
+        $this->assertLessThan($files, $config);
+        $this->assertSame(1, $this->countCalls($restore->calls, 'rollbackAccountConfig'));
+        $this->assertNotContains('discardAccountConfigAside', $restore->calls);
+        $this->assertContains('composeStart', $restore->calls);
+    }
+
+    public function test_an_account_config_that_cannot_be_put_back_fails_the_restore_before_any_component(): void
+    {
+        $user = $this->makeUser('alice');
+        $storage = new FakeStorage();
+        $backup = $this->makeCompletedBackup($user, $this->makeContainer(), $storage)->model()->fresh(['items']);
+
+        $restore = new BackupDouble($this->project($user), $backup, $storage);
+        $restore->restoreAccountConfigThrows = true;
+        $restore->restore();
+
+        $backup->refresh();
+        $this->assertSame('failed', $backup->restoreStatus());
+        $this->assertSame('Restore failed: account config restore failed', $backup->error);
+        $this->assertContains('rollbackAccountConfig', $restore->calls);
+        $this->assertContains('rollbackProject:project.pre-restore', $restore->calls);
+        $this->assertNotContains('restoreVolume:proj_dbdata', $restore->calls);
+        $this->assertNotContains('restoreDatabase:alice_app', $restore->calls);
+        $this->assertNotContains('discardProjectAside:project.pre-restore', $restore->calls);
+        $this->assertContains('composeStart', $restore->calls);
+    }
+
+    public function test_a_php_hosting_restore_reads_neither_the_manifest_nor_an_account_config(): void
+    {
+        $user = $this->makeUser('alice', template: 'default');
+        $storage = new FakeStorage();
+        $backup = $this->makeCompletedBackup($user, $this->makeContainer(), $storage)->model()->fresh(['items']);
+        $storage->calls = [];
+
+        $restore = new BackupDouble($this->project($user), $backup, $storage);
+        $restore->restore();
+
+        $this->assertSame('completed', $backup->fresh()->restoreStatus());
+        $this->assertSame(['readStream:alice/1/database-alice_app.sql.gz', 'readStream:alice/1/home.tar.gz'], $this->read($storage));
+        $this->assertSame([], array_values(array_filter($restore->calls, static fn (string $call): bool => str_contains($call, 'AccountConfig'))));
+    }
+
+    /** @return list<string> what the restore read from the store, sorted */
+    private function read(FakeStorage $storage): array
+    {
+        $read = array_values(array_filter($storage->calls, static fn (string $call): bool => str_starts_with($call, 'readStream:')));
+        sort($read);
+
+        return $read;
     }
 
     /** A restore holds the deploy lock too; the lock names it so a refusal can say which. */
@@ -517,10 +672,11 @@ class BackupRestoreTest extends TestCase
         User $user,
         BackupContainer $container,
         FakeStorage $storage,
+        bool $hasAccountConfig = true,
     ): BackupDouble {
         $project = $this->project($user);
         $record = BackupRecord::prepare($user, $container, 'artisan');
-        $backup = new BackupDouble($project, $record, $storage);
+        $backup = new BackupDouble($project, $record, $storage, hasAccountConfig: $hasAccountConfig);
 
         try {
             $backup->run();

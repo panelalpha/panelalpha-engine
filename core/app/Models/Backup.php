@@ -98,6 +98,12 @@ class Backup extends Model
         return $this->items->first(static fn (BackupItem $item): bool => ($item->details['type'] ?? null) === BackupItem::TYPE_CONFIG);
     }
 
+    /** The item holding the manifest, which describes the project as it was backed up; null for a backup without one. */
+    public function manifestItem(): ?BackupItem
+    {
+        return $this->items->first(static fn (BackupItem $item): bool => ($item->details['type'] ?? null) === BackupManifest::TYPE);
+    }
+
     /** Whether it was taken before backups held the account config: such a backup holds no manifest either. */
     public function predatesAccountConfig(): bool
     {

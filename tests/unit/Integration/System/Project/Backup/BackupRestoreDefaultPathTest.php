@@ -116,7 +116,9 @@ class BackupRestoreDefaultPathTest extends TestCase
             'composeStop',
             'extractProjectArchive:project.incoming',
             'swapProject:project.incoming:project.pre-restore',
+            'restoreAccountConfigInPlace:panelalpha.tar.gz',
             'discardProjectAside:project.pre-restore',
+            'discardAccountConfigAside',
             'composeStart',
         ], $restore->calls);
         $this->assertSame('completed', $backup->fresh()->restoreStatus());

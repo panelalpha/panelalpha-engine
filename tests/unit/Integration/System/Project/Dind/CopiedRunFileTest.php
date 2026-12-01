@@ -2,6 +2,8 @@
 
 namespace Tests\Integration\System\Project\Dind;
 
+use App\Lib\Backup\Stored\StoredManifest;
+use App\Lib\Backup\Stored\StoredProject;
 use App\Lib\Deploy\Checkout\EngineArtifacts;
 use App\Models\User;
 use App\System\Project as ProjectAggregate;
@@ -13,6 +15,7 @@ use App\System\Project\Dind\Strategy\ManifestDatabase;
 use Illuminate\Support\Facades\Facade;
 use Symfony\Component\Yaml\Yaml;
 use Tests\Support\InMemoryDatabase;
+use Tests\Support\StoredManifestFixture;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
 use Tests\Integration\System\Project\LocalHostSystem;
@@ -229,6 +232,52 @@ class CopiedRunFileTest extends TestCase
 
         $this->assertSame('1002:1002', Yaml::parseFile($incoming.'/'.EngineArtifacts::RUN_CLIENT_OVERRIDE)['services']['app']['user']);
         $this->assertSame('1001:1001', $this->layeredFile(EngineArtifacts::RUN_CLIENT_OVERRIDE)['services']['app']['user']);
+    }
+
+    /** A restore in place: the files name the password the project had when it was backed up, the project holds another now. */
+    public function test_a_run_file_restored_into_its_own_project_gets_the_password_the_project_holds_now(): void
+    {
+        $shop = $this->makeUser('shop', ['template' => 'dind', 'mysql_prefix' => 'shop_', 'UID' => 1201, 'GID' => 1201], 'shop.example.test');
+        $this->makeMainDomain($shop, 'shop.example.test');
+        $shop->setDetails([AppDatabase::PASSWORD_DETAIL => 'changed-since']);
+        $shop->save();
+        $dir = $this->root.'/home/shop/project';
+        mkdir($dir, 0777, true);
+        $path = $dir.'/'.EngineArtifacts::RUN_COMPOSE;
+        $backedUp = new StoredProject(StoredManifest::parse(StoredManifestFixture::json(StoredManifestFixture::backup())));
+        file_put_contents($path, Yaml::dump(['services' => ['app' => [
+            'image' => 'acme/app',
+            'user' => '1201:1201',
+            'environment' => ManifestDatabase::environment((array) $backedUp->appDatabase()) + ['APP_URL' => 'https://shop.example.test'],
+        ]]], 6, 2));
+        file_put_contents($dir.'/.env', "DB_PASSWORD=db-pass\nDB_DATABASE=shop_app\nOTHER=db-pass\n");
+
+        $this->assertTrue($this->runFile($shop->refresh())->repoint($backedUp, $path));
+
+        $app = Yaml::parseFile($path)['services']['app'];
+        $this->assertSame('changed-since', $app['environment']['DB_PASSWORD']);
+        $this->assertSame('shop_app', $app['environment']['DB_DATABASE']);
+        $this->assertSame('https://shop.example.test', $app['environment']['APP_URL']);
+        $this->assertSame('1201:1201', $app['user']);
+        $this->assertSame("DB_PASSWORD=changed-since\nDB_DATABASE=shop_app\nOTHER=db-pass\n", file_get_contents($dir.'/.env'));
+    }
+
+    public function test_a_run_file_restored_into_a_project_that_changed_nothing_is_left_as_it_was(): void
+    {
+        $shop = $this->makeUser('shop', ['template' => 'dind', 'mysql_prefix' => 'shop_', 'UID' => 1201, 'GID' => 1201], 'shop.example.test');
+        $this->makeMainDomain($shop, 'shop.example.test');
+        $shop->setDetails([AppDatabase::PASSWORD_DETAIL => 'db-pass']);
+        $shop->save();
+        $dir = $this->root.'/home/shop/project';
+        mkdir($dir, 0777, true);
+        $path = $dir.'/'.EngineArtifacts::RUN_COMPOSE;
+        $backedUp = new StoredProject(StoredManifest::parse(StoredManifestFixture::json(StoredManifestFixture::backup())));
+        $written = "# as the deploy wrote it\nservices:\n  app:\n    image: acme/app\n    user: \"1201:1201\"\n    environment:\n      DB_PASSWORD: db-pass\n";
+        file_put_contents($path, $written);
+
+        $this->assertFalse($this->runFile($shop->refresh())->repoint($backedUp, $path));
+
+        $this->assertSame($written, file_get_contents($path));
     }
 
     public function test_the_copy_mounts_its_own_home_not_the_sources(): void

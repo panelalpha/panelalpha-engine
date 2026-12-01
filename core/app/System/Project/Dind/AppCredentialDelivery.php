@@ -189,6 +189,23 @@ class AppCredentialDelivery
     }
 
     /**
+     * The stored login written into the account again, with its marker, after a restore in place brought ~/.panelalpha
+     * back from a backup: the file then names what the project holds now, as after a deploy.
+     */
+    public function deliverStored(): void
+    {
+        $user = $this->dind->userModel();
+        $stored = $user->getAppCredentials();
+        if ($stored === null) {
+            return;
+        }
+        $fs = $this->dind->system()->filesystem();
+        $home = rtrim($this->dind->homeDirPath(), '/');
+        $this->writeEnvFile($user, $fs, $home.'/'.AppCredentials::ENV_FILE, AppCredentials::envFile($stored));
+        $this->keepSeededMarker($user, $fs, $home, AppCredentials::seeded($stored));
+    }
+
+    /**
      * After the app started ({@see DindDeployMechanics::startApplication()}): the
      * login the app wrote into its `written_by_app` file replaces the stored one, so the API and
      * ~/.panelalpha/app-credentials.env name the login that works. Never fails a deploy: a file not written yet is

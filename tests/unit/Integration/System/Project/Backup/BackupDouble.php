@@ -36,6 +36,8 @@ final class BackupDouble extends Backup
     /** @var array<string, array{from: string, account: string}> a copied database => the account it was loaded as */
     public array $copiedDatabases = [];
 
+    public bool $restoreAccountConfigThrows = false;
+
     private ProjectContent $contentDouble;
 
     private AppStack $stackDouble;
@@ -101,6 +103,24 @@ final class BackupDouble extends Backup
     {
         $this->calls[] = 'tarAccountConfig';
         $this->writeStubFile($dest);
+    }
+
+    public function restoreAccountConfigInPlace(string $archivePath): void
+    {
+        $this->calls[] = 'restoreAccountConfigInPlace:'.basename($archivePath);
+        if ($this->restoreAccountConfigThrows) {
+            throw new \RuntimeException('account config restore failed');
+        }
+    }
+
+    public function rollbackAccountConfig(): void
+    {
+        $this->calls[] = 'rollbackAccountConfig';
+    }
+
+    public function discardAccountConfigAside(): void
+    {
+        $this->calls[] = 'discardAccountConfigAside';
     }
 
     public function composeStop(): void
@@ -343,6 +363,21 @@ final class BackupDouble extends Backup
             public function archive(string $dest): void
             {
                 $this->double->tarAccountConfig($dest);
+            }
+
+            public function restoreInPlace(string $archivePath, ProjectFiles $files): void
+            {
+                $this->double->restoreAccountConfigInPlace($archivePath);
+            }
+
+            public function rollBack(): void
+            {
+                $this->double->rollbackAccountConfig();
+            }
+
+            public function discardAside(): void
+            {
+                $this->double->discardAccountConfigAside();
             }
         };
     }

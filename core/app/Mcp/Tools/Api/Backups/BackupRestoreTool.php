@@ -75,12 +75,12 @@ class BackupRestoreTool extends ApiTool
             'id' => $schema->integer()->required(),
             'confirm' => $schema->boolean()->required(),
             'only' => $schema->object(fn ($schema): array => [
-                'files' => $schema->boolean()->description('The project files.'),
+                'files' => $schema->boolean()->description('The project files; on a container project `~/project` and the account\'s `~/.panelalpha` together.'),
                 'databases' => $schema->array()->description('Database names, each the `details.name` of a database item. Example: ["shop"].'),
                 'volumes' => $schema->array()->description('Volume names, each the `details.name` of a volume item. A container project only; on PHP hosting 422 `volumes_not_applicable`. Example: ["app_data"].'),
             ])->description('Restore only these parts. Not with `exclude`.'),
             'exclude' => $schema->object(fn ($schema): array => [
-                'files' => $schema->boolean()->description('The project files.'),
+                'files' => $schema->boolean()->description('The project files; on a container project `~/project` and the account\'s `~/.panelalpha` together.'),
                 'databases' => $schema->array()->description('Database names, each the `details.name` of a database item. Example: ["shop"].'),
                 'volumes' => $schema->array()->description('Volume names, each the `details.name` of a volume item. A container project only; on PHP hosting 422 `volumes_not_applicable`. Example: ["app_data"].'),
             ])->description('Restore all but these parts. Not with `only`.'),
