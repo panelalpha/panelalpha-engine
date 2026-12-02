@@ -1,10 +1,39 @@
+# Layered over the repository's docker-compose.yml (the published image on
+# 3000, Postgres on a named volume):
+#   - the secrets from ~/.panelalpha/umami (via .env) replace the published ones
+#   - the image is pinned to the current release instead of :latest
+#   - a one-shot `seed` runs the image privately (no published port) and gives
+#     the built-in admin the password the engine generates instead of the
+#     public admin / umami; the app starts only after it
 services:
+  seed:
+    image: ghcr.io/umami-software/umami:3.5.0
+    restart: "no"
+    init: true
+    command: ["node", "/app/docker/panelalpha-seed.mjs"]
+    # UMAMI_ADMIN_USERNAME / UMAMI_ADMIN_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      APP_SECRET: ${APP_SECRET}
+      DATABASE_URL: ${DATABASE_URL}
+    volumes:
+      - ./docker:/app/docker:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 768m
+
   umami:
+    image: ghcr.io/umami-software/umami:3.5.0
     environment:
       APP_SECRET: ${APP_SECRET}
       DATABASE_URL: ${DATABASE_URL}
     volumes:
       - ./docker:/app/docker
+    depends_on:
+      seed:
+        condition: service_completed_successfully
   db:
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}

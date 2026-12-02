@@ -4,4 +4,21 @@ description: >-
   injects the secrets and mounts the app-management helper, so the upstream
   file is never modified. The prepare hook generates the secrets once into
   ~/.panelalpha/umami and copies them to .env on every deploy, because
-  ~/project is emptied while the Postgres volume keeps its password.
+  ~/project is emptied while the Postgres volume keeps its password. The image
+  is pinned to the current release, 3.5.0.
+
+  Umami's first migration creates one admin, admin with the public password
+  umami. A one-shot `seed` service (overrides/docker-compose.override.yml)
+  runs the image privately (no published port): files/docker/panelalpha-seed.mjs
+  starts the image's own start-up (migrations, then the server), signs in as
+  admin / umami through the app's API and changes the password the way the
+  app's own form does (POST /api/me/password) to the one the engine generates
+  (`credentials:` below: username admin and a password, written to
+  ~/.panelalpha/app-credentials.env). The app service starts only after that,
+  so the public default never signs in. An admin whose password is no longer
+  the default is left alone.
+credentials:
+  login_path: /login
+  fields:
+    UMAMI_ADMIN_USERNAME: {kind: username, value: admin}
+    UMAMI_ADMIN_PASSWORD: {kind: password}
