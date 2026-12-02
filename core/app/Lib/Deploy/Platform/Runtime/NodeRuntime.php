@@ -43,7 +43,8 @@ final class NodeRuntime implements Runtime
     /**
      * The variant a project compiling a dependency gets: the same Debian release and major, without `-slim`,
      * carrying the python3, make and g++ `node-gyp rebuild` needs, the git a build script stamps a revision
-     * with, and the bzip2 `tar jxf` unpacks phantomjs-prebuilt's archive with.
+     * with, the bzip2 `tar jxf` unpacks phantomjs-prebuilt's archive with, and the curl a declared start script
+     * waits for its database with ({@see DeclaredStartCommand::needsFullImage()}).
      */
     public const TOOLCHAIN_VARIANT = 'bookworm';
 
@@ -272,6 +273,7 @@ final class NodeRuntime implements Runtime
             || self::needsGitBinary($context, $package)
             || self::needsUnzip($context, $package)
             || self::needsBzip2($context, $package)
+            || DeclaredStartCommand::needsFullImage($context)
             ? self::toolchainImage($tag)
             : $tag;
     }
@@ -1096,7 +1098,7 @@ final class NodeRuntime implements Runtime
         $install = JsPackageManager::installCommand($pm, $files, $package, $context->projectDir);
 
         $resolved = self::withEntryPointDefault(
-            self::finalizeWith($partial, $pm, $install, $context->scripts()),
+            self::withDeclaredStart(self::finalizeWith($partial, $pm, $install, $context->scripts()), $partial, $context),
             $package,
             $context
         );
@@ -1107,6 +1109,27 @@ final class NodeRuntime implements Runtime
         }
 
         return $pm === 'bun' ? self::withBunStart($resolved) : $resolved;
+    }
+
+    /**
+     * A Node server started as the project tells a hosting platform to start it ({@see DeclaredStartCommand}), over its
+     * `start` script and the recipe's default; a workspace package keeps its own, the files sit at the repository's root.
+     *
+     * @param  array<string, mixed>  $resolved  the decision `finalizeWith` produced
+     * @param  array<string, mixed>  $partial
+     * @return array<string, mixed>
+     */
+    private static function withDeclaredStart(array $resolved, array $partial, ProjectContext $context): array
+    {
+        if (($resolved['runtime'] ?? null) !== 'node' || trim((string) ($partial['workspace_relative'] ?? ''), '/') !== '') {
+            return $resolved;
+        }
+        $declared = DeclaredStartCommand::of($context);
+        if ($declared !== null) {
+            $resolved['start_command'] = $declared->command;
+        }
+
+        return $resolved;
     }
 
     /**
