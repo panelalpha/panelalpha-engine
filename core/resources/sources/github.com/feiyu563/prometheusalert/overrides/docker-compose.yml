@@ -1,0 +1,41 @@
+# Compose-replace: the repository ships no compose file, and its Dockerfile
+# cannot build here (GOPROXY=https://goproxy.cn, unreachable from our hosts), so
+# this runs the published image of the current release instead. The login comes
+# from the engine's `credentials:` block as env, which the image's entrypoint
+# applies to ~/project's conf/app.conf before the server starts.
+services:
+  prometheusalert:
+    image: docker.io/feiyu563/prometheus-alert:v5.0.0
+    restart: unless-stopped
+    env_file:
+      # PA_LOGIN_USER=prometheusalert, PA_LOGIN_PASSWORD=<generated>: kept by
+      # the engine, re-applied to conf/app.conf on every container start.
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      # /app/db/PrometheusAlertDB.db: the SQLite database with the templates and
+      # routes. The entrypoint copies the image's copy in only when it is
+      # missing, so a redeploy keeps what the operator changed.
+      - prometheusalert-db:/app/db
+    ports:
+      - "8080:8080"
+    # Answers "Hello!" without a session.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    mem_limit: 256m
+
+  # No-op gate: `compose up -d` returns only once PrometheusAlert answers.
+  ready:
+    image: docker.io/feiyu563/prometheus-alert:v5.0.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      prometheusalert:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  prometheusalert-db: {}

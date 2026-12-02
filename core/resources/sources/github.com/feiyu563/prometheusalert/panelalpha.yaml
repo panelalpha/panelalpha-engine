@@ -1,0 +1,62 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  PrometheusAlert is an alert-forwarding server (Go, beego) for Prometheus,
+  Grafana, Zabbix, Graylog and friends: a dashboard on :8080 that stores
+  message templates and forwarding routes in SQLite, plus webhook endpoints
+  that need no session. The repository ships no compose file, so detection
+  picks `dockerfile` -- and that build does not work here. Its Dockerfile runs
+  the module download through `GOPROXY=https://goproxy.cn,direct`, a mirror
+  that is unreachable from our hosts: `go build` fails for every module with
+  `Get "https://goproxy.cn/.../@v/...zip": net/http: TLS handshake timeout`
+  (measured 2026-12-02 on the dev engine, `docker build` of master). This
+  recipe therefore runs the published image at its current release tag,
+  `feiyu563/prometheus-alert:v5.0.0` -- the deployment shape the README's own
+  `docker run` example uses -- and publishes it on 8080.
+
+  The login is one username and one password in `conf/app.conf` -- there is no
+  user table, no registration, no setup screen. The image ships the published
+  default (`login_user=prometheusalert`, `login_password=prometheusalert`), so
+  a bare deploy puts a login form in front of a visitor who has no credentials
+  (and anyone who knows the default gets in). The image's entrypoint applies
+  any `PA_<config key>` environment variable to `app.conf` before it starts
+  the server, so this recipe declares the engine's generated login as
+  `PA_LOGIN_USER` (fixed, `prometheusalert`) and `PA_LOGIN_PASSWORD`
+  (generated per project) in `credentials:`; the engine keeps them, writes
+  them to `~/.panelalpha/app-credentials.env`, which the service reads with
+  `env_file`, and returns them from GET /projects/{name}/app-credentials. The
+  entrypoint re-applies them on every container start, so a restart or a
+  redeploy keeps the same login. Sign in at /login with those two values.
+
+  `conf/app.conf` stays authoritative for the login: the database can override
+  a config key (`sys_config`), but the System config page offers neither
+  `login_user` nor `login_password`, so nothing in the app writes them back.
+  There is no password change in the application; setting `PA_LOGIN_USER` /
+  `PA_LOGIN_PASSWORD` in the project's env and redeploying replaces the login.
+
+  The SQLite database is `./db/PrometheusAlertDB.db` inside the image, shipped
+  with the 34 templates the template page lists. It is kept on the named
+  volume `prometheusalert-db` (/app/db), which Docker fills from the image on
+  first start (the entrypoint's own copy from `/opt` runs only when the file is
+  missing), so a redeploy -- which wipes ~/project otherwise -- keeps the
+  templates and routes an operator changed. `/health` answers `Hello!` without
+  a session; the service healthchecks it and `ready` gates on it, so
+  `compose up -d` returns only once the application answers.
+
+  Two things to know about the release image's own behaviour. The generated
+  password is echoed once into the container's stdout by that entrypoint
+  ("Config overridden from Environment variable, login_password=..."), where
+  `docker logs` shows it; the engine masks it in the deploy log. And 5.0.0 is
+  the release that still authenticates by comparing the plaintext `username`
+  and `password` cookies it sets at sign-in (over the engine's HTTPS); the
+  logintoken that replaced the password cookie is in master, after this tag, so
+  pinning the release keeps the older design.
+id: prometheusalert
+label: PrometheusAlert
+extends: compose
+# Stated rather than read from the compose file, which publishes the same one.
+port: 8080
+credentials:
+  login_path: /login
+  fields:
+    PA_LOGIN_USER: {kind: username, value: prometheusalert}
+    PA_LOGIN_PASSWORD: {kind: password}
