@@ -17,11 +17,12 @@ description: >-
   gets the admin added the way the route adds one, unless a user of that name
   exists. The image is pinned to the current release, v0.8.0.
 
-  Sign in at /login with the username and password. Sessions are kept in the
+  Sign in on the start page (/: the Vue app shows its login form there; the
+  server answers /login itself only to POSTs) with the username and password. Sessions are kept in the
   container and signed with a secret drawn on every start, so a restart
   signs everyone out.
 credentials:
-  login_path: /login
+  login_path: /
   fields:
     NOISEDASH_ADMIN_USERNAME: {kind: username}
     NOISEDASH_ADMIN_PASSWORD: {kind: password}
