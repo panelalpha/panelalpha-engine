@@ -1,0 +1,55 @@
+# Compose-replace: the repository's compose.yaml runs dradis/dradis-ce:latest
+# on host ports 80 and 443. This runs the published image of the current
+# release on 8080, keeps the SQLite database (storage) and the generated Rails
+# credentials (secret_key_base, Active Record encryption keys) on named
+# volumes, and closes the first-run setup with `seed` BEFORE the app publishes
+# its port, so the setup screens are never open to a visitor.
+services:
+  # The image's own entrypoint (db:prepare) then `rails runner` with the seed
+  # script; exits with its status. No published port.
+  seed:
+    image: dradis/dradis-ce:5.5.0
+    restart: "no"
+    command: ["./bin/rails", "runner", "/panelalpha-seed.rb"]
+    # DRADIS_USERNAME / DRADIS_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - dradis-storage:/dradis/storage
+      - dradis-credentials:/dradis/config/credentials
+      - ./panelalpha-seed.rb:/panelalpha-seed.rb:ro
+    mem_limit: 768m
+
+  # Thruster on :80 in front of Puma, plus Redis and a Resque worker (Procfile).
+  web:
+    image: dradis/dradis-ce:5.5.0
+    restart: unless-stopped
+    volumes:
+      - dradis-storage:/dradis/storage
+      - dradis-credentials:/dradis/config/credentials
+    ports:
+      - "8080:80"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1/up"]
+      interval: 5s
+      timeout: 10s
+      retries: 60
+      start_period: 20s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 1g
+
+  # No-op gate: `compose up -d` returns only once Dradis answers.
+  ready:
+    image: dradis/dradis-ce:5.5.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      web:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  dradis-storage: {}
+  dradis-credentials: {}
