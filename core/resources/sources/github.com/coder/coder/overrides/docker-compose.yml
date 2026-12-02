@@ -1,0 +1,93 @@
+# Compose-replace: the repository's compose.yaml runs coder:latest with the
+# database password "password", an access URL nobody sets and the host's
+# Docker socket, and leaves the first-user /setup open to whoever comes first.
+# This runs the published image of the current release on PostgreSQL 17 with
+# a generated password and the account's public URL, and closes that setup:
+#   - the database password is generated once by hooks/prepare.sh into
+#     ~/.panelalpha/coder/db.env
+#   - the first user (the Owner) is created by `seed` BEFORE the app
+#     publishes its port, so /setup is never open to a visitor
+#   - no Docker socket: the UI, users and templates work; workspaces need a
+#     template whose provisioner reaches infrastructure of its own
+services:
+  database:
+    image: postgres:17
+    restart: unless-stopped
+    env_file:
+      - ../.panelalpha/coder/db.env
+    environment:
+      POSTGRES_USER: coder
+      POSTGRES_DB: coder
+    volumes:
+      - coder_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U coder -d coder -q"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    mem_limit: 384m
+
+  # `coder server` run privately by the seed script, which creates the first
+  # user and exits; no published port.
+  seed:
+    image: ghcr.io/coder/coder:v2.40.0
+    restart: "no"
+    entrypoint: ["/bin/bash", "/panelalpha-seed.sh"]
+    depends_on:
+      database:
+        condition: service_healthy
+    env_file:
+      - ../.panelalpha/coder/db.env
+      # CODER_ADMIN_USERNAME / CODER_ADMIN_EMAIL / CODER_ADMIN_PASSWORD, generated and kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      CODER_HTTP_ADDRESS: 127.0.0.1:7080
+      CODER_ACCESS_URL: ${PA_PUBLIC_URL}
+      CODER_TELEMETRY_ENABLE: "false"
+      CODER_UPDATE_CHECK: "false"
+    volumes:
+      - coder_home:/home/coder
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 1g
+
+  coder:
+    image: ghcr.io/coder/coder:v2.40.0
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+    env_file:
+      - ../.panelalpha/coder/db.env
+    environment:
+      CODER_HTTP_ADDRESS: 0.0.0.0:7080
+      CODER_ACCESS_URL: ${PA_PUBLIC_URL}
+      CODER_TELEMETRY_ENABLE: "false"
+      CODER_UPDATE_CHECK: "false"
+    volumes:
+      - coder_home:/home/coder
+    ports:
+      - "7080:7080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:7080/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    mem_limit: 1g
+
+  # No-op gate: `compose up -d` returns only once Coder answers.
+  ready:
+    image: ghcr.io/coder/coder:v2.40.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      coder:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  coder_data: {}
+  coder_home: {}

@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Coder provisions remote development environments with Terraform: one Go
+  binary (`coder server`, web UI and API on :7080, built-in provisioners) on
+  PostgreSQL 17. The repository's compose.yaml runs coder:latest with the
+  database password "password", an access URL nobody sets and the host's
+  Docker socket; this recipe replaces it with the published image of the
+  current release, ghcr.io/coder/coder:v2.40.0, the account's public URL as
+  CODER_ACCESS_URL, telemetry and update checks off, and a database password
+  generated once by the prepare hook into ~/.panelalpha/coder/db.env. The
+  database and /home/coder are on named volumes.
+
+  With no user Coder sends every visitor to /setup, whose
+  POST /api/v2/users/first creates the first user, the Owner; whoever comes
+  first owns the deployment. A one-shot `seed` service runs the image
+  privately (no published port, listening on 127.0.0.1 only) against the same
+  database, starts `coder server` in the background and makes that call with
+  the login the engine generates (`credentials:` below: username admin,
+  e-mail admin@coder.local and a password, written to
+  ~/.panelalpha/app-credentials.env). GET /api/v2/users/first answers 200 for
+  good once that user exists, so the seed leaves an installed deployment
+  alone, and the app service publishes its port only after it. The login is
+  returned by GET /projects/{name}/app-credentials and signs in at /login with
+  the e-mail and password.
+
+  No Docker socket is mounted: the UI, users, organizations and templates
+  work, but a workspace needs a template whose provisioner reaches
+  infrastructure of its own (a cloud, Kubernetes or a remote Docker host).
+
+  Measured on 10.10.10.25 (2026-12-02): first deploy 7m31s (the repository
+  clone and image pulls dominate), redeploy 2m10s with the seed reporting the
+  first user exists; GET /api/v2/users/first -> 200 and a POST to it is refused,
+  "The initial user has already been created."; the generated Owner signs in
+  at /login and lands on /workspaces.
+credentials:
+  login_path: /login
+  fields:
+    CODER_ADMIN_USERNAME: {kind: username, value: admin}
+    CODER_ADMIN_EMAIL: {kind: email, value: admin@coder.local}
+    CODER_ADMIN_PASSWORD: {kind: password}
