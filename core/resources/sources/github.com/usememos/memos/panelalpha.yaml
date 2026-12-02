@@ -8,9 +8,26 @@ description: >-
   a separate web build, the server refuses to start without build metadata
   ("missing build version") that upstream's Dockerfile injects with -ldflags,
   and the Go compile itself peaked at ~4.1 GB, more than the build container is
-  given on hosts below ~12.5 GB RAM. The image is pinned to 0.31.0 and serves
-  on 5230; notes, attachments and the SQLite database live in a named volume on
-  /var/opt/memos, which survives a redeploy. ComposePlaceholders rewrites
-  MEMOS_INSTANCE_URL from http://localhost to the account's public https URL.
-  The first account registered in the web UI becomes the instance's host
-  (admin).
+  given on hosts below ~12.5 GB RAM. The image is pinned to the current
+  release, 26.11.3, and serves on 5230; notes, attachments and the SQLite
+  database live in a named volume on /var/opt/memos, which survives a
+  redeploy. ComposePlaceholders rewrites MEMOS_INSTANCE_URL from
+  http://localhost to the account's public https URL.
+
+  A fresh Memos sends every visitor to its first-run screen, where the first
+  account registered becomes the instance's admin, so the first visitor owns
+  the instance. A one-shot `seed` service runs the image privately (no
+  published port, the server bound to 127.0.0.1) against the same volume and
+  creates that account through the app's own POST /api/users with the login
+  the engine generates (`credentials:` below: username admin and a password,
+  written to ~/.panelalpha/app-credentials.env), then proves it signs in
+  through POST /api/auth/signin and that GET /api/instance/profile no longer
+  reports needsSetup. The app service publishes its port only after that. An
+  instance that already has a user is left alone, so a password the owner
+  changed later is not overwritten. Others may still sign up as regular users
+  (Memos's default); the admin turns that off under Settings > System.
+credentials:
+  login_path: /auth
+  fields:
+    MEMOS_ADMIN_USERNAME: {kind: username, value: admin}
+    MEMOS_ADMIN_PASSWORD: {kind: password}

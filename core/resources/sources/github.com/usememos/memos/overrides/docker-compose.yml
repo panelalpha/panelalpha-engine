@@ -1,28 +1,62 @@
 # REPLACE compose: this becomes the project's docker-compose.yml. The published
 # image runs instead of the repository's source; see panelalpha.yaml for why a
-# build of the checkout does not work.
+# build of the checkout does not work. The first account is created by `seed`
+# with the engine's login BEFORE the app publishes its port, so the first-run
+# "sign up as admin" screen is never open to a visitor.
+x-memos: &memos
+  image: neosmemo/memos:26.11.3
+  environment:
+    MEMOS_PORT: "5230"
+    MEMOS_DATA: /var/opt/memos
+    # Rewritten to the account's public https URL by ComposePlaceholders.
+    MEMOS_INSTANCE_URL: http://localhost
+  volumes:
+    # SQLite database and local attachments. A named volume survives
+    # project_rebuild; ~/project does not.
+    - memos-data:/var/opt/memos
+
 services:
+  # The image's entrypoint (fixes the volume's ownership, drops to its non-root
+  # user) runs the seed script, which starts the server on 127.0.0.1, creates
+  # the first account through the app's API and exits. No published port.
+  seed:
+    <<: *memos
+    restart: "no"
+    entrypoint: ["/usr/local/memos/entrypoint.sh", "/bin/sh", "/panelalpha-seed.sh"]
+    # MEMOS_ADMIN_USERNAME / MEMOS_ADMIN_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - memos-data:/var/opt/memos
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 256m
+
   app:
-    image: neosmemo/memos:0.31.0
+    <<: *memos
     restart: unless-stopped
     ports:
       # Published so ComposePortScan routes the public domain to 5230.
       - "5230:5230"
-    environment:
-      MEMOS_PORT: "5230"
-      MEMOS_DATA: /var/opt/memos
-      # Rewritten to the account's public https URL by ComposePlaceholders.
-      MEMOS_INSTANCE_URL: http://localhost
-    volumes:
-      # SQLite database and local attachments. A named volume survives
-      # project_rebuild; ~/project does not.
-      - memos-data:/var/opt/memos
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:5230/healthz || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 12
       start_period: 20s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
     mem_limit: 256m
+
+  # No-op gate: `compose up -d` returns only once Memos answers.
+  ready:
+    image: neosmemo/memos:26.11.3
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      app:
+        condition: service_healthy
+    mem_limit: 32m
+
 volumes:
   memos-data:
