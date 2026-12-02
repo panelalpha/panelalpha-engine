@@ -1,0 +1,8 @@
+# The compiled client is included by index.php, never served directly. On its
+# own adminer.php is Adminer without the recipe's plugin: an empty Server field
+# and no pinning in credentials(), which lets any visitor probe whatever host
+# the account can route to from a public page. index.php is unaffected -- the
+# include happens on disk, after Apache has decided the request.
+<Files "adminer.php">
+    Require all denied
+</Files>

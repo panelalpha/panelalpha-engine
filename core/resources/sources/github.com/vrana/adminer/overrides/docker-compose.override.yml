@@ -1,0 +1,25 @@
+# Layers over the compose file the php strategy generates (extends: adminer).
+# That file is right about the app -- the shared PHP base image, ~/project
+# bind-mounted at /app, the account's uid, Apache on 8000, the staged
+# entrypoint -- and knows nothing about where to keep the login it hands the
+# engine after the start stage.
+#
+# An override rather than a replacement compose file: a replacing compose file
+# in the project root would make the checkout look like a compose project and
+# take the php strategy (the bind mount, the staged entrypoint, the build
+# stage's compile step) off the table.
+services:
+  app:
+    volumes:
+      # The one file the app writes for the engine: the database login
+      # (files/panelalpha/adminer-login.sh) that `credentials.written_by_app`
+      # reads back after the start stage. hooks/prepare.sh creates it as the
+      # account first -- a bind source docker had to create would be root's.
+      - '../.panelalpha/adminer:/pa-adminer'
+
+    # Adminer answers the login form as soon as Apache is up, and a database it
+    # cannot reach is not a crash: the form is there, the login fails. The
+    # engine's own probe (a GET on /, about 105 s) is enough, so no healthcheck
+    # of its own. The compiled client with every driver and language inlined is
+    # a few hundred KB; the memory goes to PHP reading a table.
+    mem_limit: 512m

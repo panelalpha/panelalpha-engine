@@ -1,0 +1,72 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Adminer is a whole database client in one PHP file: a login form asking for a
+  server, a user and a password, then the tables of the database that login can
+  reach. The repository is not servable as it sits -- there is no index.php, and
+  compile.php concatenates adminer/ into adminer.php -- which is what the
+  shipped `adminer` platform manifest already handles. `extends: adminer` keeps
+  all of it: the shared PHP base image with pdo_mysql/mysqli, the document root
+  at the repository root, and the compile step at build time.
+
+  On its own that login is a dead end on a preview: the Server field is empty,
+  and the project has no database and no account to put in it. So this recipe
+  declares `database: mysql`, which gives every project the account's own MySQL
+  database (named `<prefix>app`, user, generated password) and hands the app
+  DB_HOST / DB_PORT / DB_DATABASE / DB_USERNAME / DB_PASSWORD with the host
+  pinned in extra_hosts -- the same provisioning Laravel-style recipes get.
+
+  files/panelalpha/index.php is then a documented Adminer plugin
+  (`adminer_object()`), loaded before the compiled adminer.php, that does two
+  things:
+
+    - it opens the login form on the project's database: the Server and
+      Database fields are filled from DB_HOST and DB_DATABASE and are
+      read-only, so the visitor only has to type the username and the password;
+    - credentials() pins the connection to DB_HOST, so the host posted back by
+      a form cannot point Adminer at some other machine the account can reach
+      (an Adminer with a free Server field is an SSRF gadget, and a preview is
+      a public page).
+
+  What the visitor types are the project's app credentials:
+  files/panelalpha/adminer-login.sh (start stage, before Apache) writes
+  DB_USERNAME / DB_PASSWORD into ~/.panelalpha/adminer/login.env, and
+  `credentials.written_by_app` has the engine take them from there once the app
+  has started, so GET /projects/{name}/app-credentials (MCP
+  app_credentials_get) and ~/.panelalpha/app-credentials.env name the login
+  that works. Before the first start they hold generated values.
+
+  There is no install step and no state of its own: Adminer keeps only a
+  session, and the database the login opens is the account's, which outlives a
+  redeploy. A fresh database holds no tables -- the first thing the app offers
+  is Adminer's own "Create table" form, and the user has ALL PRIVILEGES on that
+  one database, so a visitor can create, fill and query tables there.
+
+  The compiled adminer.php is included by index.php and denied over HTTP
+  (files/.htaccess): served directly it would be the same client without the
+  pinned server.
+extends: adminer
+database: mysql
+commands:
+  # The shipped adminer manifest's build step, with two additions: the
+  # compiled file is kept as adminer.php for index.php to include, and the
+  # plugin is copied in as the entry point. compile.php names its output after
+  # the version: adminer.php while VERSION ends in -dev (what main is), and
+  # adminer-<version>.php for a release tag.
+  - id: compile
+    stage: build
+    description: 'compile.php inlines every driver, language and asset into one adminer.php -- the form Adminer is actually distributed and run in. It is kept under its upstream name and the recipe''s plugin (index.php) becomes the document root''s entry point. Runs after the source is copied, which is the only point at which compile.php and adminer/ both exist.'
+    run: 'php compile.php && if [ ! -f adminer.php ]; then mv adminer-*.php adminer.php; fi && cp panelalpha/index.php index.php'
+  - id: adminer-login
+    stage: start
+    before: true
+    timeout: 60
+    description: 'Writes the database login the engine provisioned (DB_USERNAME / DB_PASSWORD) into ~/.panelalpha/adminer/login.env, which the deploy reads back after the app started (credentials.written_by_app). Before Apache binds, so the credential is in place by the time the first visitor can log in.'
+    run: 'sh panelalpha/adminer-login.sh'
+credentials:
+  login_path: /
+  # The app-credentials API and ~/.panelalpha/app-credentials.env name the
+  # database login the engine provisioned, once the app has written it there.
+  written_by_app: .panelalpha/adminer/login.env
+  fields:
+    ADMINER_USERNAME: {kind: username}
+    ADMINER_PASSWORD: {kind: password}
