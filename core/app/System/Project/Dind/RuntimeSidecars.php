@@ -462,6 +462,11 @@ class RuntimeSidecars
                     if ($base === Paths::CLIENT_OVERRIDE_FILENAME) {
                         continue;
                     }
+                    // The same file by another name (`docker-compose-override.yml`), layered onto the app's own
+                    // file: widening the glob must not turn an override into a stack template.
+                    if (self::suffixWords($base, ['override']) !== []) {
+                        continue;
+                    }
                     $found[] = $base;
                 }
             }

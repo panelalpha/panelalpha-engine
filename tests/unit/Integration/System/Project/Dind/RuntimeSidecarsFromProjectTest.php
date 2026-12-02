@@ -165,6 +165,19 @@ class RuntimeSidecarsFromProjectTest extends TestCase
         $this->assertSame(['db', 'redis'], array_keys($result['services']));
     }
 
+    /** Widening the glob to hyphenated names must not read an override as a stack template. */
+    public function test_a_hyphenated_override_is_not_a_template(): void
+    {
+        // The workstation file keeps nothing, so the template ladder runs and would adopt the override.
+        $result = $this->sidecarsFromFiles([
+            'docker-compose.yml' => "services:\n  web:\n    build: .\n    volumes:\n      - .:/app\n"
+                ."  mailpit:\n    image: axllent/mailpit:latest\n",
+            'docker-compose-override.yml' => "services:\n  redis:\n    image: docker.io/library/redis:8.2\n",
+        ]);
+
+        $this->assertArrayNotHasKey('redis', $result['services']);
+    }
+
     public function test_without_a_production_compose_the_development_one_still_supplies_the_database(): void
     {
         $result = $this->sidecarsFromFiles(['docker-compose.yml' => self::LINKACE_DEV]);
