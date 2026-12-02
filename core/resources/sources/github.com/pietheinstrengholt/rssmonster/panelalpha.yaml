@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  RSSMonster is a multi-user RSS reader with AI features: a Node/Express API
+  serving a Vue client on :3000, plus a crawl worker and a webhook worker. The
+  repository's docker-compose.yml (upstream's SQLite profile) needs JWT_SECRET
+  and FEVER_CREDENTIAL_SECRET from a .env nobody writes and binds 127.0.0.1
+  only; this recipe runs the same three services from the published
+  rssmonster/rssmonster image of the current release (2.4.0, tag
+  sha-457a531; upstream publishes no version tags) with SQLite on the
+  rssmonster-data volume.
+
+  RSSMonster has no default account: the sign-in page offers "Create an
+  account", and the first account registered becomes the admin, so the first
+  visitor owns the instance. A one-shot `seed` service runs the image
+  privately (no published port) against the same volume, runs its migrations,
+  starts the server in the background and registers through the app's own
+  POST /api/auth/register with the login the engine generates (`credentials:`
+  below: username admin and a password, written to
+  ~/.panelalpha/app-credentials.env), then proves it signs in through POST
+  /api/auth/login and, for the new account, dismisses the "Getting started"
+  feed picker the way its "Skip for now" button does (PATCH
+  /api/setting/onboarding), so the admin lands on the reader; on a redeploy
+  the username already exists (409) and only the sign-in is checked. The app service publishes its port only after that,
+  with ALLOW_REGISTRATION=false (upstream's advice once the accounts exist):
+  the admin re-opens sign-up, if wanted, under Settings > Server settings.
+
+  JWT_SECRET, FEVER_CREDENTIAL_SECRET and ENCRYPTION_KEY (saved SMTP, OIDC
+  and inference secrets) are generated once by the prepare hook into
+  ~/.panelalpha/rssmonster/secrets.env and kept across deploys. The optional
+  AI worker and inference service of upstream's MySQL profile are not run.
+credentials:
+  login_path: /
+  fields:
+    RSSMONSTER_ADMIN_USERNAME: {kind: username, value: admin}
+    RSSMONSTER_ADMIN_PASSWORD: {kind: password}
