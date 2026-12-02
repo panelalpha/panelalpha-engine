@@ -9,7 +9,27 @@ description: >-
   ghcr.io/bluewave-labs/checkmate image pinned to the current release
   (3.12.0), CLIENT_HOST set to the site's address, JWT_SECRET a required
   compose variable the engine generates once per account, and mongo:7.0 in
-  place of 8.0 (MongoDB 8 does not start on kernel 6.19+).
-  MongoDB data is on a named volume. A gate service waits for Checkmate's own
-  /livez. First run is as upstream ships it: the site opens Checkmate's
-  registration page, where the first account becomes the super admin.
+  place of 8.0 (MongoDB 8 does not start on kernel 6.19+). MongoDB data is on a
+  named volume. A gate service waits for Checkmate's own /livez.
+
+  With no account, Checkmate sends every visitor from /login to /register,
+  where the first registration becomes the super admin; once a super admin
+  exists, registration needs an invite token, so the setup screen closes by
+  itself. A one-shot `seed` service starts the image's own server privately (no
+  published port) against the same MongoDB and registers that first account
+  through POST /api/v1/auth/register with the login the engine generates
+  (`credentials:` below: e-mail admin@checkmate.local and a password, written
+  to ~/.panelalpha/app-credentials.env), then proves it signs in at
+  POST /api/v1/auth/login; the app service publishes its port only after the
+  seed exits. On a database that already has a super admin the seed leaves the
+  account and its password alone. The login is returned by
+  GET /projects/{name}/app-credentials and signs in at /login.
+
+  Behind the engine every visitor reaches Checkmate from the proxy's address
+  and Checkmate has no trust-proxy setting, so its login rate limit (15
+  requests/minute per IP) is shared by all visitors.
+credentials:
+  login_path: /login
+  fields:
+    CHECKMATE_ADMIN_EMAIL: {kind: email, value: admin@checkmate.local}
+    CHECKMATE_ADMIN_PASSWORD: {kind: password, symbol: true}

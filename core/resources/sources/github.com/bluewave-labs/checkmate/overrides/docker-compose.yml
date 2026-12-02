@@ -1,6 +1,29 @@
 # Upstream docker/docker-compose.yaml pinned to the current release. JWT_SECRET is
 # a required variable the engine generates per account; mongo:7.0.
 services:
+  # Starts the image's own server privately (no published port) against the same
+  # MongoDB and registers the first account, which becomes the super admin, with
+  # the login from ~/.panelalpha/app-credentials.env; then exits. No-op on a
+  # database that already has one.
+  seed:
+    image: ghcr.io/bluewave-labs/checkmate:3.12.0
+    restart: "no"
+    command: ["/bin/sh", "-c", "node dist/index.js & exec node /panelalpha-seed.mjs"]
+    env_file:
+      # CHECKMATE_ADMIN_EMAIL / CHECKMATE_ADMIN_PASSWORD, generated and kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      DB_CONNECTION_STRING: mongodb://mongodb:27017/uptime_db
+      CLIENT_HOST: ${PA_PUBLIC_URL}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+    volumes:
+      - ./panelalpha-seed.mjs:/panelalpha-seed.mjs:ro
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    mem_limit: 768m
+
   checkmate:
     image: ghcr.io/bluewave-labs/checkmate:3.12.0
     restart: unless-stopped
@@ -21,6 +44,8 @@ services:
     depends_on:
       mongodb:
         condition: service_healthy
+      seed:
+        condition: service_completed_successfully
     mem_limit: 768m
 
   mongodb:
