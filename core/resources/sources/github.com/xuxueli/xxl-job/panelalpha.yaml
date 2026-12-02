@@ -21,9 +21,14 @@ description: >-
   /projects/{name}/app-credentials) and files/panelalpha-xxl-job-login.sh, run
   by the MySQL image right after the schema on a new database only, sets it on
   that admin while it still has the default password: a password changed in
-  XXL-JOB is never touched.
+  XXL-JOB is never touched. XXL-JOB takes passwords of 4-20 characters (the
+  login form cuts a longer one), so hooks/prepare.sh generates the admin's
+  password, 20 letters and digits, into ~/.panelalpha/xxl-job/login.env once;
+  the init script sets that one and `written_by_app` has the engine store and
+  show it in place of its own 24-character one.
 credentials:
   login_path: /auth/login
+  written_by_app: .panelalpha/xxl-job/login.env
   fields:
     XXL_JOB_ADMIN_USERNAME: {kind: username}
     XXL_JOB_ADMIN_PASSWORD: {kind: password}
