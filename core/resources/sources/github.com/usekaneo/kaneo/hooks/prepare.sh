@@ -16,3 +16,6 @@ ENVEOF
     echo "[panelalpha] kaneo: generated secrets in ${ENV_FILE}"
 fi
 chmod 600 "${ENV_FILE}"
+
+# Both seed files are mounted read-only into the seed container.
+chmod 644 panelalpha-seed.sh panelalpha-seed.mjs

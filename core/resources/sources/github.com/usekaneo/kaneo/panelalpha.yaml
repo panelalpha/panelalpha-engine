@@ -9,4 +9,26 @@ description: >-
   services on the current release (ghcr.io/usekaneo/kaneo:2.29.2,
   postgres:16-alpine) with KANEO_CLIENT_URL set to the account's address and
   the database password and AUTH_SECRET generated once into ~/.panelalpha/kaneo.
-  Registration is left open as upstream ships it.
+
+  Kaneo has no accounts until somebody signs up, and the first account becomes
+  the instance admin, so with nobody registered every visitor is sent to the
+  "create the instance admin" sign-up form instead of a login page. A one-shot
+  `seed` service runs the image's own entrypoint privately (no published port)
+  and completes that first run through the app's HTTP API with the login the
+  engine generates (`credentials:` below: the project's e-mail address and a
+  password, written to ~/.panelalpha/app-credentials.env): POST
+  /api/auth/sign-up/email, which Kaneo promotes to instance admin, then a
+  workspace (POST /api/auth/organization/create, or the dashboard sends the
+  admin to /onboarding) and one starter project, then it proves the login signs
+  in through POST /api/auth/sign-in/email. The app service publishes its port
+  only after that, with DISABLE_REGISTRATION=true (upstream's registration
+  switch, which also turns off guest access), so a visitor sees the login form
+  and the admin adds people from Settings > Admin or by invitation. A redeploy
+  over an existing database signs in and leaves the accounts, the workspace and
+  the projects alone; a password the owner changed is not overwritten. GET
+  /projects/{name}/app-credentials returns the login.
+credentials:
+  login_path: /auth/sign-in
+  fields:
+    KANEO_ADMIN_EMAIL: {kind: email, value: "{email}"}
+    KANEO_ADMIN_PASSWORD: {kind: password}
