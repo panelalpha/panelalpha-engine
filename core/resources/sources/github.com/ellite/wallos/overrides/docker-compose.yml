@@ -1,0 +1,59 @@
+# Compose-replace: the repository's docker-compose.yaml bind-mounts ./db and
+# ./logos into ~/project (emptied every deploy) and runs bellamy/wallos:latest.
+# This runs the published image of the current release with both directories on
+# named volumes, and closes the first-run registration form:
+#   - db (wallos.db plus the setup token) and the uploaded logos on volumes
+#   - the admin — the first account the registration form creates, user id 1 —
+#     is made by `seed` BEFORE the app publishes its port
+services:
+  # The image's own CMD replaced by the seed script: createdatabase.php and
+  # migrate.php as the image's startup runs them, then the app on 127.0.0.1 with
+  # the first account posted to its registration form. No published port.
+  seed:
+    image: bellamy/wallos:5.13.0
+    restart: "no"
+    command: ["/bin/sh", "/panelalpha-seed.sh"]
+    # WALLOS_ADMIN_USERNAME / WALLOS_ADMIN_EMAIL / WALLOS_ADMIN_PASSWORD,
+    # generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - wallos_db:/var/www/html/db
+      - wallos_logos:/var/www/html/images/uploads/logos
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 768m
+
+  wallos:
+    image: bellamy/wallos:5.13.0
+    restart: unless-stopped
+    environment:
+      TZ: Etc/UTC
+    volumes:
+      - wallos_db:/var/www/html/db
+      - wallos_logos:/var/www/html/images/uploads/logos
+    ports:
+      - "8080:80"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1/health.php"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 1g
+
+  # No-op gate: `compose up -d` returns only once Wallos answers.
+  ready:
+    image: bellamy/wallos:5.13.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      wallos:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  wallos_db: {}
+  wallos_logos: {}

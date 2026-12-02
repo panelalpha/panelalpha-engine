@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Wallos is a self-hosted subscription tracker: PHP 8.3 behind nginx on :80,
+  SQLite in db/wallos.db (created from the schema in db/wallos.empty.db on
+  first start, then migrated), uploaded logos in images/uploads/logos, and a
+  crontab for renewal reminders. The repository's docker-compose.yaml
+  bind-mounts ./db and ./logos into ~/project, which every deploy empties, and
+  runs bellamy/wallos:latest; this recipe replaces it with the published image
+  of the current release, bellamy/wallos:5.13.0, and both directories on named
+  volumes.
+
+  With an empty user table Wallos sends every page to its registration form
+  (includes/header.php), and the first account created there is the instance
+  admin: it is user id 1, the only id every endpoint under /endpoints/admin
+  accepts, and the account that adopts the categories, payment methods and
+  currencies the database seeds before a language is known. A one-shot `seed`
+  service runs the image privately (no published port) against the same
+  volumes: it creates the database and runs the migrations the image's own
+  startup does, serves the app on 127.0.0.1, posts that first-run form with the
+  login the engine generates (`credentials:` below: username admin, e-mail
+  admin@wallos.local and a password, written to
+  ~/.panelalpha/app-credentials.env), and then signs in through login.php to
+  prove the generated login works; the app service publishes its port only
+  after that, so no visitor ever sees the registration form. On a volume that
+  already holds an account the seed registers nothing — a password the owner
+  changed later is not overwritten — and only tries the sign-in, logging a
+  failure instead of failing the deploy.
+
+  Sign in at /login.php with the username and the password; the app lands on
+  subscriptions.php. Registration stays as upstream ships it (closed once an
+  account exists; an admin can open it under Admin > Registrations).
+credentials:
+  login_path: /login.php
+  fields:
+    WALLOS_ADMIN_USERNAME: {kind: username, value: admin}
+    WALLOS_ADMIN_EMAIL: {kind: email, value: admin@wallos.local}
+    WALLOS_ADMIN_PASSWORD: {kind: password}
