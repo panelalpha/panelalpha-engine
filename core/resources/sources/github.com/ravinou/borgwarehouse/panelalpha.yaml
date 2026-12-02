@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  BorgWarehouse is a web UI for running a central BorgBackup server: a Next.js
+  app on :3000 (better-auth, a SQLite file plus JSON files in
+  /home/borgwarehouse/app/config) and an SSH server on :22 the Borg clients
+  push to, under supervisord as PUID 1000. The repository's docker-compose.yml
+  takes host paths, ports and secrets from a .env nobody writes; this recipe
+  runs the published borgwarehouse/borgwarehouse image of the current release,
+  v3.8.1, on named volumes (config, .ssh, /etc/ssh, repos).
+
+  With no user BorgWarehouse sends every visitor to /setup, whose form posts
+  the first admin to /api/v1/setup; whoever comes first owns the instance. A
+  one-shot `seed` service runs the image privately (no published port) against
+  the same volumes, starts the image's own entrypoint in the background and
+  posts that endpoint with the login the engine generates (`credentials:`
+  below: username admin and a password, written to
+  ~/.panelalpha/app-credentials.env); the endpoint writes users.json, the
+  better-auth user and config/.setup_complete, after which /setup redirects to
+  /login and the endpoint answers 403 for good. The app service publishes its
+  port only after that. Further users are added by the admin under Users.
+
+  BETTER_AUTH_SECRET and CRONJOB_KEY are generated once by the prepare hook
+  into ~/.panelalpha/borgwarehouse/secrets.env (the image would otherwise make
+  new ones on every start and sign everybody out). BETTER_AUTH_URL and FQDN are
+  the project's public URL and host. Only the web UI is published: the SSH
+  port Borg clients back up to is not reachable from outside the account, so
+  the UI manages repositories and keys but no client can push a backup.
+credentials:
+  login_path: /login
+  fields:
+    BW_ADMIN_USERNAME: {kind: username, value: admin}
+    BW_ADMIN_PASSWORD: {kind: password}

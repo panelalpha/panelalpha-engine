@@ -1,0 +1,73 @@
+# Compose-replace: the repository's docker-compose.yml needs host paths, ports
+# and secrets from a .env nobody writes, and leaves /setup open to whoever
+# comes first. This runs the published image of the current release on named
+# volumes and closes the first-run setup:
+#   - config (users, repositories, the better-auth SQLite and the setup lock),
+#     SSH keys, SSH host keys and the Borg repositories on named volumes
+#   - the admin is created by `seed` BEFORE the app publishes its port
+services:
+  # The image's entrypoint run in the background by the seed script, which
+  # posts the first-run form and exits; no published port.
+  seed:
+    image: borgwarehouse/borgwarehouse:v3.8.1
+    restart: "no"
+    entrypoint: ["/home/borgwarehouse/app/panelalpha-seed.sh"]
+    env_file:
+      # BW_ADMIN_USERNAME / BW_ADMIN_PASSWORD, generated and kept by the engine.
+      - ../.panelalpha/app-credentials.env
+      # BETTER_AUTH_SECRET / CRONJOB_KEY, generated once by hooks/prepare.sh.
+      - ../.panelalpha/borgwarehouse/secrets.env
+    environment:
+      FQDN: ${PA_PUBLIC_HOST}
+      BETTER_AUTH_URL: ${PA_PUBLIC_URL}
+      NEXT_TELEMETRY_DISABLED: "1"
+    volumes:
+      - bw_config:/home/borgwarehouse/app/config
+      - bw_ssh:/home/borgwarehouse/.ssh
+      - bw_ssh_host:/etc/ssh
+      - bw_repos:/home/borgwarehouse/repos
+      - ./panelalpha-seed.sh:/home/borgwarehouse/app/panelalpha-seed.sh:ro
+    mem_limit: 512m
+
+  borgwarehouse:
+    image: borgwarehouse/borgwarehouse:v3.8.1
+    restart: unless-stopped
+    env_file:
+      - ../.panelalpha/borgwarehouse/secrets.env
+    environment:
+      FQDN: ${PA_PUBLIC_HOST}
+      BETTER_AUTH_URL: ${PA_PUBLIC_URL}
+      NEXT_TELEMETRY_DISABLED: "1"
+    volumes:
+      - bw_config:/home/borgwarehouse/app/config
+      - bw_ssh:/home/borgwarehouse/.ssh
+      - bw_ssh_host:/etc/ssh
+      - bw_repos:/home/borgwarehouse/repos
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/api/v1/version"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 512m
+
+  # No-op gate: `compose up -d` returns only once BorgWarehouse answers.
+  ready:
+    image: borgwarehouse/borgwarehouse:v3.8.1
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      borgwarehouse:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  bw_config: {}
+  bw_ssh: {}
+  bw_ssh_host: {}
+  bw_repos: {}
