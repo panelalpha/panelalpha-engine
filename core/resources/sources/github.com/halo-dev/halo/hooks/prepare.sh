@@ -1,6 +1,8 @@
 #!/bin/bash
-# Generate the database password once, outside ~/project (wiped every deploy);
-# it is baked into the pgdata volume on the first start.
+# The login is the engine's (`credentials:` in panelalpha.yaml), written to
+# ~/.panelalpha/app-credentials.env before this hook runs. This hook keeps
+# the database password: generated once, outside ~/project (wiped every
+# deploy); it is baked into the pgdata volume on the first start.
 set -e
 STORE_DIR="${HOME}/.panelalpha/halo"
 mkdir -p "${STORE_DIR}"
@@ -13,3 +15,5 @@ if [ ! -f "${STORE_DIR}/db.env" ]; then
     )
     echo "[halo] database password written to ${STORE_DIR}/db.env" >&2
 fi
+
+chmod 755 ~/project/panelalpha-seed.sh
