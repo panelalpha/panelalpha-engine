@@ -2471,6 +2471,18 @@ class DeployFailureExplainer
                     ."only a change to the project's Dockerfile fixes it.";
         }
 
+        // A source that climbs out of the build context (`COPY ../vendor /vendor`) can never be satisfied from the checkout: the
+        // context is the repository root, so the file is neither in the repository nor something a step before the build can put
+        // there, which is exactly what the CI sentence would ask for.
+        $escaping = self::escapingContextSource($output, $path);
+
+        if ($escaping !== null) {
+            return "The repository's Dockerfile copies `{$path}` from `{$escaping}`, which is outside the build context: the "
+                .'build runs on the checked-out repository, so that path is not in it, and no step before the build can put '
+                .'it there. The Dockerfile has to copy the file from a path inside the repository, or the build has to use '
+                .'the directory above the repository as its context.';
+        }
+
         // A key or a certificate is generated, never committed: "produce it in CI" would tell the reader to put a secret in the
         // repository, when what the build needs is the file in place before it starts.
         return "The repository's Dockerfile copies `{$path}`, which is not in the repository. "
@@ -2499,16 +2511,7 @@ class DeployFailureExplainer
      */
     private static function copyFromStage(string $output, string $path): ?array
     {
-        foreach (self::failedStepInstructions($output, $path) as $instruction) {
-            $stageCopy = self::stageCopyOf($instruction, $path);
-            if ($stageCopy !== null) {
-                return $stageCopy;
-            }
-        }
-
-        preg_match_all('/^[^\n]*\|\s*>>>\s*(.+)$/m', $output, $instructions);
-
-        foreach ($instructions[1] as $instruction) {
+        foreach (self::failingInstructions($output, $path) as $instruction) {
             $stageCopy = self::stageCopyOf($instruction, $path);
             if ($stageCopy !== null) {
                 return $stageCopy;
@@ -2516,6 +2519,48 @@ class DeployFailureExplainer
         }
 
         return null;
+    }
+
+    /**
+     * The source of the failing `COPY` when it climbs out of the build context (`COPY ../vendor /vendor`), else null. Such a
+     * path cannot be in the checkout at all, so a build output the reader has to produce first is the wrong advice.
+     */
+    private static function escapingContextSource(string $output, string $path): ?string
+    {
+        foreach (self::failingInstructions($output, $path) as $instruction) {
+            // A `--from=` source is relative to another stage, where `..` is a path inside that stage, not the context.
+            if (preg_match('/^COPY\b(\s.*)$/i', trim($instruction), $copy) !== 1
+                || preg_match('/--from=\S+/', $copy[1]) === 1) {
+                continue;
+            }
+
+            foreach (self::copySources($copy[1]) as $source) {
+                if (preg_match('#^(?:\.\./)+#', $source) !== 1) {
+                    continue;
+                }
+
+                // BuildKit resolves the source against the context root and prints what survives, so `../nerfstream` is
+                // reported as `/nerfstream`: the leading `../` segments are what the comparison has to drop.
+                if (self::namesThePath((string) preg_replace('#^(?:\.\./)+#', '', $source), $path)) {
+                    return $source;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The instructions of the build steps that failed on the missing path: their own step lines first, then the instructions
+     * BuildKit marks with `>>>` as the fallback for logs that carry no step lines.
+     *
+     * @return list<string>
+     */
+    private static function failingInstructions(string $output, string $path): array
+    {
+        preg_match_all('/^[^\n]*\|\s*>>>\s*(.+)$/m', $output, $marked);
+
+        return array_merge(self::failedStepInstructions($output, $path), $marked[1]);
     }
 
     /**

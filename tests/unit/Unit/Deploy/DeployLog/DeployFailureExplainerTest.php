@@ -2690,6 +2690,57 @@ OUT;
         $this->assertStringNotContainsString('usually CI', $match['message']);
     }
 
+    /**
+     * LiveTalking: `Copy ../nerfstream /nerfstream` climbs out of the build context, which BuildKit reports as the context-root
+     * path `/nerfstream`. No commit and no step before the build can put a file outside the context, so the CI wording is the
+     * one advice that cannot work here.
+     */
+    public function test_a_copy_from_outside_the_build_context_is_not_a_ci_step(): void
+    {
+        $output = <<<'OUT'
+#17 ERROR: failed to calculate checksum of ref ixmyuqqw19950rg7sch2xsyww::j269cb2uxhzqqb7j45n0j4tve: "/nerfstream": not found
+WARNING: current commit information was not captured by the build: git was not found in the system: exec: "git": executable file not found in $PATH
+Dockerfile:53
+--------------------
+51 |     # RUN pip install .
+52 |
+53 | >>> Copy ../nerfstream /nerfstream
+54 |     WORKDIR /nerfstream
+55 |     CMD ["python3", "app.py"]
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('outside the build context', $match['message']);
+        $this->assertStringContainsString('`../nerfstream`', $match['message']);
+        $this->assertStringNotContainsString('usually CI', $match['message']);
+    }
+
+    /** A `..` inside the context is not an escape: the source still names a path the checkout can carry. */
+    public function test_a_dotdot_inside_the_context_keeps_the_repository_wording(): void
+    {
+        $output = <<<'OUT'
+#9 ERROR: failed to calculate checksum of ref 0o51052zxphsee0qs0ltub3k2::hsc2vutbti8fbdic83dmn289f: "/dist": not found
+Dockerfile:13
+--------------------
+11 |     RUN npm run build
+12 |
+13 | >>> COPY web/../dist /usr/share/nginx/html/
+14 |
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('which is not in the repository', $match['message']);
+        $this->assertStringNotContainsString('outside the build context', $match['message']);
+    }
+
     /** An ordinary build output keeps the CI wording, which is what fits it. */
     public function test_a_missing_build_output_keeps_the_ci_wording(): void
     {
