@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Casdoor is an identity and access management server (OAuth 2.0, OIDC, SAML,
+  CAS, LDAP, SCIM) with its own web UI: one Go binary serving the React
+  frontend on :8000. The repository's docker-compose.yml builds the image from
+  source (a Node frontend build plus a Go build) and runs MySQL with the
+  public root password 123456 on a host path; this recipe runs the published
+  casbin/casdoor image of the current release, v4.33.0, on SQLite (the
+  driver upstream's all-in-one image uses) in a named volume.
+
+  A new Casdoor creates its only administrator, built-in/admin, without a
+  password and sends every visitor to a welcome page that sets it: whoever
+  comes first owns the instance. Casdoor takes that first password from
+  initAdminPassword when it creates the database, and from POST
+  /api/init-admin-password while the admin is still waiting for one. A one-shot
+  `seed` service runs the image privately (no published port) against the
+  same volume with initAdminPassword set to the password the engine generates
+  (`credentials:` below: username admin and a password, written to
+  ~/.panelalpha/app-credentials.env), sets it through the endpoint if the
+  database already existed without one, and proves the admin signs in through
+  POST /api/login; a password the owner changed later is left alone. The app
+  service publishes its port only after that and never sees the password.
+
+  Sign in at /login (organization built-in) with admin and the password.
+  Sign-up on the built-in application stays as Casdoor ships it (open, and an
+  account in the built-in organization is an administrator); the admin closes
+  it under Applications > app-built-in.
+credentials:
+  login_path: /login
+  fields:
+    CASDOOR_ADMIN_USERNAME: {kind: username, value: admin}
+    CASDOOR_ADMIN_PASSWORD: {kind: password}

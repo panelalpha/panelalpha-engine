@@ -1,0 +1,59 @@
+# Compose-replace: the repository's docker-compose.yml builds the image from
+# source and runs MySQL with a public root password on a host path. This runs
+# the published image of the current release on SQLite in a named volume and
+# closes the welcome page that sets the first admin password:
+#   - the database in /home/casdoor (owned by the image's casdoor user, 1000)
+#   - built-in/admin gets the engine's password from `seed` BEFORE the app
+#     publishes its port, so the first visitor never meets the welcome page
+x-casdoor: &casdoor
+  image: casbin/casdoor:v4.33.0
+  environment: &casdoor-env
+    RUNNING_IN_DOCKER: "true"
+    driverName: sqlite
+    dataSourceName: "file:/home/casdoor/casdoor.db?cache=shared&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+  volumes:
+    - casdoor-data:/home/casdoor
+
+services:
+  # The image's server, started by the seed script with initAdminPassword;
+  # it sets and checks the admin's first password and exits. No published port.
+  seed:
+    <<: *casdoor
+    restart: "no"
+    entrypoint: ["/bin/sh", "/panelalpha-seed.sh"]
+    # CASDOOR_ADMIN_USERNAME / CASDOOR_ADMIN_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - casdoor-data:/home/casdoor
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 512m
+
+  casdoor:
+    <<: *casdoor
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8000/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 512m
+
+  # No-op gate: `compose up -d` returns only once Casdoor answers.
+  ready:
+    image: casbin/casdoor:v4.33.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      casdoor:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  casdoor-data: {}
