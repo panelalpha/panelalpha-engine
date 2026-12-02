@@ -44,58 +44,61 @@ $rootAdmin = Admin::rootAccount()->id;
 $encode = fn ($value) => is_array($value) || is_object($value) ? json_encode($value) : $value;
 
 try {
-DB::transaction(function () use ($dir, $tables, $settingsKept, $tokensSkipped, $rootAdmin, $encode): void {
-    foreach ($tables as $table) {
-        $file = "{$dir}/{$table}.json";
-        if (! is_file($file)) {
-            continue;
-        }
-        // Objects stay objects, so an empty {} in a JSON column is not written back as [].
-        $rows = array_map(fn ($row) => (array) $row, json_decode(file_get_contents($file), false, 512, JSON_THROW_ON_ERROR));
-        if (! Schema::hasTable($table)) {
-            printf("  %-24s SKIPPED: no such table in 2.x (%d rows)\n", $table, count($rows));
-            continue;
-        }
-        $columns = array_flip(Schema::getColumnListing($table));
-        $dropped = [];
-        $count = 0;
-        foreach ($rows as $row) {
-            if ($table === 'personal_access_tokens') {
-                if (in_array($row['name'], $tokensSkipped, true)) {
-                    continue;
-                }
-                // 2.x makes tokens of its own at install; nothing in v1 refers to a token by id.
-                unset($row['id']);
-                $row['tokenable_id'] = $rootAdmin;
-            }
-            if ($table === 'settings') {
-                if (! in_array($row['name'], $settingsKept, true)) {
-                    continue;
-                }
-                DB::table('settings')->updateOrInsert(['name' => $row['name']], [
-                    'value' => $encode($row['value']),
-                    'created_at' => $row['created_at'],
-                    'updated_at' => $row['updated_at'],
-                ]);
-                $count++;
+    DB::transaction(function () use ($dir, $tables, $settingsKept, $tokensSkipped, $rootAdmin, $encode): void {
+        foreach ($tables as $table) {
+            $file = "{$dir}/{$table}.json";
+            if (! is_file($file)) {
                 continue;
             }
-            $insert = [];
-            foreach ($row as $column => $value) {
-                if (! isset($columns[$column])) {
-                    $dropped[$column] = true;
+            // Objects stay objects, so an empty {} in a JSON column is not written back as [].
+            $rows = array_map(fn ($row) => (array) $row, json_decode(file_get_contents($file), false, 512, JSON_THROW_ON_ERROR));
+            if (! Schema::hasTable($table)) {
+                printf("  %-24s SKIPPED: no such table in 2.x (%d rows)\n", $table, count($rows));
+
+                continue;
+            }
+            $columns = array_flip(Schema::getColumnListing($table));
+            $dropped = [];
+            $count = 0;
+            foreach ($rows as $row) {
+                if ($table === 'personal_access_tokens') {
+                    if (in_array($row['name'], $tokensSkipped, true)) {
+                        continue;
+                    }
+                    // 2.x makes tokens of its own at install; nothing in v1 refers to a token by id.
+                    unset($row['id']);
+                    $row['tokenable_id'] = $rootAdmin;
+                }
+                if ($table === 'settings') {
+                    if (! in_array($row['name'], $settingsKept, true)) {
+                        continue;
+                    }
+                    DB::table('settings')->updateOrInsert(['name' => $row['name']], [
+                        'value' => $encode($row['value']),
+                        'created_at' => $row['created_at'],
+                        'updated_at' => $row['updated_at'],
+                    ]);
+                    $count++;
+
                     continue;
                 }
-                $insert[$column] = $encode($value);
+                $insert = [];
+                foreach ($row as $column => $value) {
+                    if (! isset($columns[$column])) {
+                        $dropped[$column] = true;
+
+                        continue;
+                    }
+                    $insert[$column] = $encode($value);
+                }
+                DB::table($table)->insert($insert);
+                $count++;
             }
-            DB::table($table)->insert($insert);
-            $count++;
+            printf("  %-24s %d of %d rows%s\n", $table, $count, count($rows),
+                $dropped === [] ? '' : '  (dropped v1 columns: '.implode(', ', array_keys($dropped)).')');
         }
-        printf("  %-24s %d of %d rows%s\n", $table, $count, count($rows),
-            $dropped === [] ? '' : '  (dropped v1 columns: '.implode(', ', array_keys($dropped)).')');
-    }
-});
-} catch (\Throwable $e) {
+    });
+} catch (Throwable $e) {
     fwrite(STDERR, 'Import failed, nothing was written: '.$e->getMessage()."\n");
     exit(1);
 }

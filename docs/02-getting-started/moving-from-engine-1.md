@@ -47,7 +47,7 @@ It runs on its own. In order, it:
 It finishes with:
 
 ```text
->>> Compared with Engine 1.0: 40 areas the same, 8 different (/opt/panelalpha/migration/compare.txt; ...)
+>>> Compared with Engine 1.0: 34 areas the same, 4 different (/opt/panelalpha/migration/compare.txt; ...)
 >>> Engine 1.0 is kept in /opt/panelalpha/shared-hosting-v1 and the volumes v1backup_*
 >>> To go back to it: bash /opt/panelalpha/migration/bin/rollback-v1.sh
 >>> PanelAlpha engine has been successfully installed!
