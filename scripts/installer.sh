@@ -19,6 +19,7 @@ die() {
     ! declare -F resume_core_background >/dev/null || resume_core_background
     ! declare -F start_core_tenant_network >/dev/null || start_core_tenant_network
     ! declare -F resume_broker_rotation >/dev/null || resume_broker_rotation
+    ! declare -F rollback_migration >/dev/null || rollback_migration "$exit_code" || true
     ! declare -F record_run_outcome >/dev/null || record_run_outcome "$exit_code" || true
     ! declare -F send_update_status >/dev/null || send_update_status "$exit_code" || true
 }
@@ -203,6 +204,13 @@ REINSTALL="${PANELALPHA_REINSTALL:-0}"
 ENGINE_SNAPSHOT_ARMED=0
 # What a rollback after a failure achieved, for the run's record.
 ENGINE_ROLLBACK=''
+# 1 when a host still on Engine 1.0 may be moved to this release (--migrate-v1, or PANELALPHA_MIGRATE_V1=1):
+# its data is exported, Engine 1.0 is set aside for a rollback, and this release is installed fresh.
+MIGRATE_V1="${PANELALPHA_MIGRATE_V1:-0}"
+# The move's tools, its export of Engine 1.0, and the before/after reports.
+MIGRATION_DIR='/opt/panelalpha/migration'
+# 1 from the export until the import has finished: a failure in between puts Engine 1.0 back.
+MIGRATION_ARMED=0
 ENGINE_ROLLBACK_RESULT=''
 # Set when an update stays on the running version but moves to another commit of it, for the run's record.
 UPDATE_NOTE=''
@@ -257,6 +265,14 @@ Usage: bash installer.sh [options]
                            PANELALPHA_ALLOW_DOWNGRADE=1). Without either an
                            update of an engine already at the target changes
                            nothing, and an older target is refused.
+      --migrate-v1         on a host still on Engine 1.0, move it to this
+                           release: its accounts, domains, databases,
+                           certificates, crontabs and webserver are carried
+                           into a fresh install, and Engine 1.0 is kept to go
+                           back to (/opt/panelalpha/migration/bin/rollback-v1.sh,
+                           also run on its own if the move fails). Sites are
+                           down for the move, about 5-10 minutes
+                           (or PANELALPHA_MIGRATE_V1=1)
   -host, --hostname HOST   hostname to install under
       --domain FQDN        serve the engine on your own name. Point an A
                            record at this host first; the certificate is
@@ -699,6 +715,10 @@ while true; do
         ;;
     --allow-downgrade)
         ALLOW_DOWNGRADE=1
+        shift
+        ;;
+    --migrate-v1)
+        MIGRATE_V1=1
         shift
         ;;
     -h | --help)
@@ -1196,19 +1216,23 @@ detect_installed_engine_commit() {
     printf '%.8s' "$raw"
 }
 
-# Temporary: get.* / this installer must not in-place upgrade Engine 1.0.x → 2.x.
-refuse_engine_v1_to_v2_upgrade() {
-    if [[ ! -f "${PANELALPHA_DIR}/shared-hosting/docker-compose.yml" ]]; then
-        return 0
-    fi
+# An engine here that is not 2.x: Engine 1.0, or one whose version cannot be read.
+engine_v1_installed() {
+    [[ -f "${PANELALPHA_DIR}/shared-hosting/docker-compose.yml" ]] || return 1
 
     local ver major
     ver=$(detect_installed_engine_version)
     major="${ver%%.*}"
+    ! [[ -n "$ver" && "$major" =~ ^[0-9]+$ && "$major" -ge 2 ]]
+}
 
-    if [[ -n "$ver" && "$major" =~ ^[0-9]+$ && "$major" -ge 2 ]]; then
-        return 0
-    fi
+# Engine 1.0 is not updated in place: it is moved with --migrate-v1, or left alone.
+refuse_engine_v1_to_v2_upgrade() {
+    engine_v1_installed || return 0
+    [ "$MIGRATE_V1" != 1 ] || return 0
+
+    local ver
+    ver=$(detect_installed_engine_version)
 
     echo -e ">>> ${red_color}In-place upgrade from PanelAlpha Engine 1.0 to 2.0 is not supported.${default_color}"
     if [[ -n "$ver" ]]; then
@@ -1220,9 +1244,68 @@ refuse_engine_v1_to_v2_upgrade() {
     echo -e ">>> ${red_color}Keep Engine 1.0 on the legacy updater from license.panelalpha.com:${default_color}"
     echo -e ">>> ${yellow_color}  wget --https-only --max-redirect=0 -N -P /opt/panelalpha https://license.panelalpha.com/engine-updater.sh${default_color}"
     echo -e ">>> ${yellow_color}  bash /opt/panelalpha/engine-updater.sh --key 'YOUR_LICENSE_KEY'${default_color}"
-    echo -e ">>> ${red_color}The get.panelalpha.com/engine command is for fresh installs and hosts already on Engine 2.x.${default_color}"
+    echo -e ">>> ${red_color}Or move it to this release, its sites, databases and settings carried over and Engine 1.0 kept to go back to:${default_color}"
+    echo -e ">>> ${yellow_color}  curl -fsSL https://get.panelalpha.com/engine | sh -s -- --migrate-v1${default_color}"
     echo -e ">>> ${red_color}See product documentation for Engine 1.0 and 2.0 install paths.${default_color}"
     echo_error "Refusing Engine 1.0 → 2.0 in-place upgrade"
+}
+
+# Engine 1.0 -> this release, step 1 (--migrate-v1): record what it holds, export it and set it aside,
+# so the rest of this run is a fresh install. The tools come from the release being installed.
+migrate_v1_export() {
+    [ -z "$DEPLOY_REPO" ] || echo_error "--migrate-v1 moves Engine 1.0 and deploys nothing; run --repo once the move is done"
+    echo_info "Moving Engine ${1:-1.0} to this release"
+    if [ "$NO_DISK_SPACE_CHECK" = 0 ]; then
+        check_disk_space
+    fi
+    download_panelalpha_engine
+    mkdir -p "$MIGRATION_DIR"
+    chmod 700 "$MIGRATION_DIR"
+    rm -rf "$MIGRATION_DIR/bin" "$MIGRATION_DIR/before" "$MIGRATION_DIR/after"
+    cp -R "$INSTALL_DIR/src/scripts/migrate-v1" "$MIGRATION_DIR/bin"
+    if [ -e "$MIGRATION_DIR/v1" ]; then
+        mv "$MIGRATION_DIR/v1" "$MIGRATION_DIR/v1-$(date +%Y%m%d%H%M%S)"
+    fi
+
+    echo_info "Recording what Engine 1.0 holds"
+    bash "$MIGRATION_DIR/bin/inventory.sh" "$MIGRATION_DIR/before" --no-files >/dev/null 2>&1 ||
+        echo_warning "Could not record Engine 1.0's state; the move goes on without a before/after report"
+
+    echo_info "Exporting Engine 1.0 and setting it aside (sites are down from here until the import)"
+    MIGRATION_ARMED=1
+    bash "$MIGRATION_DIR/bin/export-v1.sh" "$MIGRATION_DIR/v1"
+    ENGINE_OP=install
+}
+
+# Step 2, once this release is installed: load Engine 1.0's data, put its webserver back, and compare.
+migrate_v1_import() {
+    echo_info "Moving Engine 1.0's accounts into this release"
+    bash "$MIGRATION_DIR/bin/import-v2.sh" "$MIGRATION_DIR/v1"
+    MIGRATION_ARMED=0
+
+    if [ -d "$MIGRATION_DIR/before" ] &&
+        bash "$MIGRATION_DIR/bin/inventory.sh" "$MIGRATION_DIR/after" --no-files --columns-from "$MIGRATION_DIR/before" >/dev/null 2>&1; then
+        bash "$MIGRATION_DIR/bin/compare.sh" "$MIGRATION_DIR/before" "$MIGRATION_DIR/after" >"$MIGRATION_DIR/compare.txt" 2>&1 || true
+        echo_info "Compared with Engine 1.0: $(grep -c ' SAME' "$MIGRATION_DIR/compare.txt") areas the same, $(grep -c ' DIFFERENT' "$MIGRATION_DIR/compare.txt") different ($MIGRATION_DIR/compare.txt; scripts/migrate-v1/README.md lists the expected differences)"
+    else
+        echo_warning "Could not compare with Engine 1.0's state; the move itself finished"
+    fi
+    echo_info "Engine 1.0 is kept in ${PANELALPHA_DIR}/shared-hosting-v1 and the volumes v1backup_*"
+    echo_info "To go back to it: bash $MIGRATION_DIR/bin/rollback-v1.sh"
+}
+
+# The exit trap's part of a failed move: Engine 1.0 back, as it was at the export.
+rollback_migration() { # <exit code>
+    [ "$1" != 0 ] && [ "$MIGRATION_ARMED" = 1 ] || return 0
+    MIGRATION_ARMED=0
+    echo_warning "The move to this release failed; putting Engine 1.0 back"
+    if bash "$MIGRATION_DIR/bin/rollback-v1.sh" "$MIGRATION_DIR/v1"; then
+        ENGINE_ROLLBACK='Engine 1.0 was put back'
+        ENGINE_ROLLBACK_RESULT=rolled_back
+    else
+        ENGINE_ROLLBACK="putting Engine 1.0 back failed as well; run: bash $MIGRATION_DIR/bin/rollback-v1.sh"
+    fi
+    echo_warning "$ENGINE_ROLLBACK"
 }
 
 ensure_packages() {
@@ -1239,7 +1322,9 @@ ensure_packages() {
 
 check_disk_space() {
     local required_gb=15
-    if [ "$ENGINE_OP" != update ]; then
+    if [ "$MIGRATE_V1" = 1 ]; then
+        required_gb=10
+    elif [ "$ENGINE_OP" != update ]; then
         required_gb=20
     fi
     local required_bytes=$((required_gb * 1024 * 1024 * 1024))
@@ -4702,6 +4787,11 @@ if [ "$ENGINE_OP" = update ]; then
 fi
 
 refuse_engine_v1_to_v2_upgrade
+if [ "$MIGRATE_V1" = 1 ] && engine_v1_installed; then
+    migrate_v1_export "$(detect_installed_engine_version)"
+else
+    MIGRATE_V1=0
+fi
 
 if [ -n "$DEPLOY_REPO" ]; then
     DEPLOY_REPO_LABEL=$(repo_label "$DEPLOY_REPO")
@@ -4849,6 +4939,11 @@ clean_installer
 update_progress 90 "Applying additional configuration"
 echo_info "Applying additional configuration"
 post_install_config
+
+if [ "$MIGRATE_V1" = 1 ]; then
+    update_progress 91 "Moving Engine 1.0's accounts"
+    migrate_v1_import
+fi
 
 # After post_install_config, so the Hub pins the final certificate; before the
 # deploy, because the code expires ten minutes after it was created.

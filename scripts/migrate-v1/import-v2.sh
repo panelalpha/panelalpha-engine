@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Engine 1.0 -> 2.x, step 3 of 3: load what export-v1.sh saved into a freshly installed Engine 2.x.
+#
+#   bash import-v2.sh [<export dir>]     default /opt/panelalpha/migration/v1
+#
+# Order matters: tenant databases and their users first (the sites connect to them on start), then
+# core's records, then each account's certificates, crontab and PHP settings, and only then the
+# rebuild that writes the 2.x account stacks and vhosts and starts every account.
+set -euo pipefail
+
+IN=${1:-/opt/panelalpha/migration/v1}
+ENGINE=/opt/panelalpha/shared-hosting
+HERE=$(cd "$(dirname "$0")" && pwd)
+
+say() { printf '>>> %s\n' "$*"; }
+die() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" = 0 ] || die "run as root"
+[ -f "$IN/sites-databases.sql.gz" ] && [ -d "$IN/core" ] || die "no export in $IN (run export-v1.sh first)"
+version=$(sed -nE "s/.*'version'[[:space:]]*=>[[:space:]]*'([^']+)'.*/\1/p" "$ENGINE/core/config/system.php" | head -n1)
+case "$version" in 2.*) ;; *) die "this host runs engine '$version', not 2.x: install Engine 2.x first" ;; esac
+
+container() { docker ps --format '{{.Names}}' | grep -xE "$1" | head -n1; }
+CORE=$(container 'shared-hosting-core-1')
+SITES_DB=$(container 'shared-hosting-(sites-db|database-users)-1')
+[ -n "$CORE" ] && [ -n "$SITES_DB" ] || die "core or sites-db is not running"
+SITES_PASS=$(grep '^USERS_MYSQL_ROOT_PASSWORD=' "$ENGINE/.env" | cut -d= -f2-)
+sites_sql() { docker exec -i -e MYSQL_PWD="$SITES_PASS" "$SITES_DB" mariadb -uroot -N -B -r "$@"; }
+# Row count and CHECKSUM TABLE of every table in the given databases, one line each.
+table_checksums() { # <database list file>
+    while read -r db; do
+        sites_sql -e "SELECT table_name FROM information_schema.tables WHERE table_schema='$db' AND table_type='BASE TABLE' ORDER BY 1" </dev/null |
+            while read -r t; do
+                printf '%s\t%s\t%s\t%s\n' "$db" "$t" \
+                    "$(sites_sql -e "SELECT COUNT(*) FROM \`$db\`.\`$t\`" </dev/null)" \
+                    "$(sites_sql -e "CHECKSUM TABLE \`$db\`.\`$t\` EXTENDED" </dev/null | cut -f2)"
+            done
+    done <"$1"
+}
+
+artisan() { docker exec "$CORE" php /var/www/html/artisan "$@"; }
+ACCOUNTS=$(cat "$IN/accounts.txt")
+say "Engine $version; importing accounts: $(echo $ACCOUNTS)"
+
+say "Tenant databases"
+existing=$(sites_sql -N -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name IN ($(sed "s/.*/'&'/" "$IN/sites-databases.txt" | paste -sd,))")
+total=$(wc -l <"$IN/sites-databases.txt")
+if [ "$existing" = "$total" ] && [ "${REUSE_IMPORTED_DATABASES:-0}" = 1 ]; then
+    say "    all $total databases are already here (REUSE_IMPORTED_DATABASES=1): not imported again"
+else
+    [ "$existing" = 0 ] || die "sites-db already holds $existing of the $total databases to import"
+    gunzip -c "$IN/sites-databases.sql.gz" | sites_sql
+    sites_sql <"$IN/sites-users.sql"
+fi
+table_checksums "$IN/sites-databases.txt" >"$IN/sites-checksums.imported.tsv"
+if ! cmp -s "$IN/sites-checksums.tsv" "$IN/sites-checksums.imported.tsv"; then
+    diff "$IN/sites-checksums.tsv" "$IN/sites-checksums.imported.tsv" | head -20 >&2
+    die "the imported tenant databases differ from Engine 1.0's (above); no site was started"
+fi
+say "    every table matches Engine 1.0's row count and checksum ($(wc -l <"$IN/sites-checksums.tsv") tables)"
+printf '    %s databases, %s users\n' "$(wc -l <"$IN/sites-databases.txt")" "$(grep -c '^CREATE USER' "$IN/sites-users.sql")"
+
+say "Core records"
+docker exec "$CORE" rm -rf /tmp/v1core
+docker cp "$IN/core" "$CORE:/tmp/v1core"
+docker cp "$HERE/import-core.php" "$CORE:/tmp/import-core.php"
+docker exec "$CORE" php /tmp/import-core.php /tmp/v1core
+docker exec "$CORE" rm -rf /tmp/v1core /tmp/import-core.php
+artisan domains:list | tail -n 2 | sed 's/^/    /'
+
+say "Account certificates, crontabs and PHP settings; custom ModSecurity rules"
+tar xzpf "$IN/account-config.tgz" -C "$ENGINE" --numeric-owner --wildcards \
+    'users/*/ssl-certs' 'users/*/crontabs/www-data' 'users/*/php/*/custom.ini'
+tar xzpf "$IN/account-config.tgz" -C "$ENGINE" --numeric-owner \
+    config/modsecurity/rulesets/custom/rules/custom.conf 2>/dev/null || true
+
+say "Rebuilding every account on 2.x (account stacks, vhosts, containers)"
+# project:rebuild first asks compose whether the account runs, and the root broker refuses a compose file
+# that does not exist, so the rebuild would stop before writing one. It overwrites this placeholder.
+for u in $ACCOUNTS; do
+    f="$ENGINE/users/$u/docker-compose.yml"
+    [ -e "$f" ] && continue
+    printf 'services: {}\n' >"$f"
+    chown www-data:www-data "$f"
+done
+# Back behind the webserver Engine 1.0 used. The switch rebuilds every account itself, onto that
+# webserver's PHP stack; nginx-proxy is 2.x's own, so only a rebuild is needed there.
+WEBSERVER=$(cat "$IN/webserver" 2>/dev/null || echo nginx-proxy)
+if [ "$WEBSERVER" = nginx-proxy ]; then
+    artisan project:rebuild --all -v
+else
+    say "Engine 1.0 served the sites with $WEBSERVER: switching to it (PHP hosting only, see webserver.sh)"
+    serial=()
+    [ -f "$IN/litespeed-serial.no" ] && serial=(--serial-no "$(cat "$IN/litespeed-serial.no")")
+    bash "$ENGINE/scripts/webserver.sh" --set "$WEBSERVER" --classic-only "${serial[@]}"
+fi
+# What the installer runs over existing accounts on every update; there were none when it ran.
+artisan project:network:move --all || true
+artisan projects:php-config:refresh --all || true
+artisan project:cpu-limit:apply --all || true
+artisan projects:domain-config:refresh --all
+artisan projects:wp-config:restrict --all
+artisan projects:config-mounts:restrict --all || true
+artisan project:quota:rebuild --all || true
+artisan system:modsec:rebuild || true
+artisan system:exim:rebuild --networks || true
+
+say "Account containers"
+for u in $ACCOUNTS; do
+    printf '    %-20s %s\n' "$u" "$(docker inspect "$u" --format '{{.Config.Image}} {{.State.Status}}' 2>&1)"
+done
+say "Done. Compare with: bash inventory.sh <dir> --columns-from <before dir>, then compare.sh <before> <after>"
