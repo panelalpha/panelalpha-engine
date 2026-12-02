@@ -15,5 +15,23 @@ description: >-
   BETTER_AUTH_SECRET and the PostgreSQL/ClickHouse/Redis passwords are
   generated once into ~/.panelalpha/rybbit by hooks/prepare.sh. The ClickHouse
   config.d/users.d files are upstream's inline configs, as files. The backend
-  runs one cluster worker (upstream: 4) to fit the account's memory. First run
-  is upstream's: the site opens the sign-up page for the first account.
+  runs one cluster worker (upstream: 4) to fit the account's memory.
+
+  Rybbit has no default account: the site opens its sign-up page and the first
+  account registered becomes the admin, so the first visitor would own the
+  instance. A one-shot `seed` service runs the backend image privately (no
+  published port; the entrypoint's migrations, then the server in the
+  background) and, while no account exists, signs up through the app's own
+  POST /api/auth/sign-up/email with the login the engine generates
+  (`credentials:` below: e-mail admin@example.com and a password, written to
+  ~/.panelalpha/app-credentials.env), creates the admin's organization the way
+  the sign-up page's next step does, and proves the login signs in. Once any
+  account exists it creates nothing. The backend and the site start only after
+  it, so the admin signs in at /login and lands on the site list ("Add
+  website"). Sign-up stays open as upstream ships it (later accounts are not
+  admins); DISABLE_SIGNUP=true in the project's env vars closes it.
+credentials:
+  login_path: /login
+  fields:
+    RYBBIT_ADMIN_EMAIL: {kind: email, value: admin@example.com}
+    RYBBIT_ADMIN_PASSWORD: {kind: password}

@@ -1,6 +1,9 @@
 # Upstream docker-compose.yml (v2.9.0) on the published release images instead of
 # source builds, with the secrets from ~/.panelalpha/rybbit (hooks/prepare.sh) and
 # an nginx front doing the Caddyfile's routing (Caddy runs only under a profile).
+# A one-shot `seed` registers the first account (the admin) with the login the
+# engine generates BEFORE the backend and the site start, so the first visitor
+# never owns the instance.
 services:
   clickhouse:
     image: clickhouse/clickhouse-server:26.3.17.4
@@ -63,12 +66,19 @@ services:
       start_period: 5s
     mem_limit: 128m
 
-  backend:
+  # The backend image (its entrypoint runs the migrations), started privately by
+  # files/panelalpha-seed.sh: registers the first account, which Rybbit makes the
+  # admin, with the engine's login and exits. No published port; the backend and
+  # the site start only after it.
+  seed:
     image: ghcr.io/rybbit-io/rybbit-backend:v2.9.0
-    restart: unless-stopped
+    restart: "no"
+    command: ["/bin/sh", "/app/panelalpha-seed.sh"]
     env_file:
       - ../.panelalpha/rybbit/rybbit.env
-    environment:
+      # RYBBIT_ADMIN_EMAIL / RYBBIT_ADMIN_PASSWORD, generated and kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    environment: &backend-env
       - NODE_ENV=production
       - BASE_URL=${PA_PUBLIC_URL}
       - CLICKHOUSE_HOST=http://clickhouse:8123
@@ -90,6 +100,9 @@ services:
       - LITE_DASHBOARD
       - OPENROUTER_API_KEY
       - OPENROUTER_MODEL
+    volumes:
+      - ./panelalpha-seed.sh:/app/panelalpha-seed.sh:ro
+      - ./panelalpha-seed.mjs:/app/panelalpha-seed.mjs:ro
     depends_on:
       clickhouse:
         condition: service_healthy
@@ -97,6 +110,17 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    mem_limit: 640m
+
+  backend:
+    image: ghcr.io/rybbit-io/rybbit-backend:v2.9.0
+    restart: unless-stopped
+    env_file:
+      - ../.panelalpha/rybbit/rybbit.env
+    environment: *backend-env
+    depends_on:
+      seed:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3001/api/health"]
       interval: 3s
