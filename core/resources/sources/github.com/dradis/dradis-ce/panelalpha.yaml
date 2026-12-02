@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Dradis Community Edition, a collaboration and reporting tool for security
+  assessments (Rails, SQLite, Redis + Resque in the same container, Thruster on
+  :80). The repository's compose.yaml runs dradis/dradis-ce:latest on host
+  ports 80 and 443; this recipe runs the published image of the current
+  release, 5.5.0, on 8080, with the SQLite database (/dradis/storage) and the
+  Rails credentials the app generates on first start (secret_key_base and the
+  Active Record encryption keys, /dradis/config/credentials) on named volumes.
+
+  Dradis CE has no user accounts: everyone signs in with any user name and one
+  shared password, and until that password is set every page sends the visitor
+  into a setup wizard (shared password, usage sharing, starter kit). A one-shot
+  `seed` service runs the image privately (no published port) and does the
+  wizard's three steps with the same model calls as its controllers: the
+  shared password from the login the engine generates (`credentials:` below,
+  written to ~/.panelalpha/app-credentials.env), usage sharing off and no kit.
+  The app publishes its port only after that, so a visitor gets the sign-in
+  page; DRADIS_USERNAME is the user name to type there (any name works with
+  the shared password). GET /projects/{name}/app-credentials returns the login.
+credentials:
+  login_path: /login
+  fields:
+    DRADIS_USERNAME: {kind: username, value: admin}
+    DRADIS_PASSWORD: {kind: password}
