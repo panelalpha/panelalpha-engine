@@ -244,8 +244,10 @@ class UserController extends Controller
             .'"container": "<store>", "name": "<template>"} to restore a template from a backup store (a WordPress one '
             .'also takes "wordpress": {"admin_user", "admin_email", "admin_password"}), {"type": "backup", "container": '
             .'"<store>", "project": "<name>", "backup": "<id>"} to restore a project\'s backup from a backup store, '
-            .'whichever engine wrote it (stored_backup_list shows them), or omit it for an '
-            .'empty container project. Leave `domain` out unless the user has a domain of their own: then {"name": "...", '
+            .'whichever engine wrote it (stored_backup_list shows them), {"type": "image", "image": "n8nio/n8n:latest"} to '
+            .'run a published image from any registry, nothing built ("port" when the image exposes none or several, '
+            .'"volumes": {"data": "/path"} for what must outlive a redeploy, private: "auth": {"type": "token", "username": '
+            .'"...", "token": "vault:<key>"}), or omit it for an empty container project. Leave `domain` out unless the user has a domain of their own: then {"name": "...", '
             .'"tunnel": "none"}. For a public github.com repository `data.inspection` says before the clone whether it may deploy. '
             .'When the user wants one answer with the finished project and can wait, project_create_sync deploys inside the call and returns the project.'],
         security: [['bearerAuth' => []]],

@@ -119,6 +119,38 @@ final class RegistryAuth
         return $secrets;
     }
 
+    /** @return ?array{username: string, token: string} the login for $host, when there is one */
+    public function loginFor(string $host): ?array
+    {
+        $host = self::normalizeHost($host);
+        foreach ($this->entries as $entry) {
+            if ($entry['host'] === $host) {
+                return ['username' => $entry['username'], 'token' => $entry['token']];
+            }
+        }
+
+        return null;
+    }
+
+    /** These logins with $host's replaced by this one, or added. */
+    public function withLogin(string $host, string $username, #[\SensitiveParameter] string $token): self
+    {
+        $host = self::normalizeHost($host) ?? throw new \InvalidArgumentException("'{$host}' is not a registry host.");
+        $entries = array_values(array_filter($this->entries, static fn (array $entry): bool => $entry['host'] !== $host));
+        $entries[] = ['host' => $host, 'username' => $username, 'token' => $token];
+
+        return new self($entries);
+    }
+
+    /** The `registry-auth` value these logins are stored as, one `host username token` line each. */
+    public function stored(): string
+    {
+        return implode("\n", array_map(
+            static fn (array $entry): string => "{$entry['host']} {$entry['username']} {$entry['token']}",
+            $this->entries,
+        ));
+    }
+
     /** `{"auths": {...}}` for these logins, as `docker login` would have written it. */
     public function dockerConfigJson(): string
     {

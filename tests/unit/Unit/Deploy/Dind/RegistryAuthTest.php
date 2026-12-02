@@ -52,7 +52,7 @@ class RegistryAuthTest extends TestCase
             'official image' => ['nginx:1.27', 'docker.io'],
             'hub namespace' => ['acme/app:1', 'docker.io'],
             'ghcr' => ['ghcr.io/acme/app:1', 'ghcr.io'],
-            'port' => ['registry.example.com:5000/app@sha256:' . str_repeat('a', 64), 'registry.example.com:5000'],
+            'port' => ['registry.example.com:5000/app@sha256:'.str_repeat('a', 64), 'registry.example.com:5000'],
             'localhost' => ['localhost/app', 'localhost'],
             'hub spelled out' => ['registry-1.docker.io/acme/app', 'docker.io'],
         ];
@@ -89,5 +89,22 @@ class RegistryAuthTest extends TestCase
             ['tok1', base64_encode('acme:tok1')],
             RegistryAuth::parse('ghcr.io acme tok1')->secrets()
         );
+    }
+
+    public function test_a_login_for_a_registry_replaces_the_one_it_had_and_keeps_the_others(): void
+    {
+        $auth = RegistryAuth::parse("ghcr.io old t1\nquay.io q t2")->withLogin('GHCR.io', 'new', 't3');
+
+        $this->assertSame("quay.io q t2\nghcr.io new t3", $auth->stored());
+        $this->assertSame(['username' => 'new', 'token' => 't3'], $auth->loginFor('ghcr.io'));
+        $this->assertNull($auth->loginFor('docker.io'));
+    }
+
+    public function test_a_docker_hub_login_is_stored_under_docker_io(): void
+    {
+        $auth = RegistryAuth::fromStored(null)->withLogin('index.docker.io', 'me', 'tok');
+
+        $this->assertSame('docker.io me tok', $auth->stored());
+        $this->assertSame('me', $auth->loginFor('registry-1.docker.io')['username'] ?? null);
     }
 }

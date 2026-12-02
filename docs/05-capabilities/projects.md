@@ -12,6 +12,7 @@ The code can come from any of these:
 
 - **A git repository.** Over HTTPS the assistant asks for a token on a paste page, if the repository is private. An SSH address (`git@git.example.com:team/app.git`) needs a **deploy key**, and the engine refuses it without one. The assistant has the engine make the key and shows you its public half, and you add it to the repository as a read-only deploy key. Then the project is created. The private half is kept by the engine and is never shown. For a git server other than GitHub, GitLab.com or Bitbucket, the engine reads and remembers that server's SSH host key when it makes the deploy key.
 - **An archive.** A `.zip`, `.tar.gz` or `.tgz`. The assistant either uploads it first, or gives the engine a web address to download it from. An upload nobody uses expires after 24 hours and is deleted.
+- **A published image.** An image from Docker Hub, ghcr.io, quay.io, GitLab or a registry of your own runs as it is published; nothing is built. The engine asks the registry first and refuses an image it does not have, one it will not hand over, and one not published for the server's platform. The port is the one the image exposes; name it when the image exposes none or several. Every path the image keeps data in (its `VOLUME`s), and any you name, is a volume that survives a redeploy. For a private image the assistant asks for the registry's user name and a token that may pull it; the project keeps them as its registry login, which you can also change later as the `registry-auth` setting.
 - **A copy of another project.** It is made in the background, with its databases if you ask for them. It is the same copy as [Cloning](#cloning).
 - **A new WordPress site.** On traditional PHP hosting. The request needs a title (up to 255 characters) and the administrator's login, email and password. The login is 1 to 60 letters, digits, spaces or `_ . @ -`, and the password has at least 8 characters. You can also name a language (`de_DE`) and a WordPress version (`6.6.2`); the default is the latest release in `en_US`. The engine keeps the password out of its task records. If the install fails, the project is removed.
 
@@ -28,9 +29,16 @@ deploy key for it first and show me the public half.
 Create a WordPress site called tblog titled "My blog", with admin you@example.com.
 ```
 
+```text
+Create a project called tn8n that runs the n8n image, n8nio/n8n:latest, and keeps
+/home/node/.n8n between deploys.
+```
+
 A project created with nothing to deploy is an empty container project, unless you ask for traditional PHP hosting: "Create it on traditional PHP hosting." That is how the assistant creates one. Over the REST API, `POST /projects` with neither a `template` nor a repository creates a traditional PHP hosting project. A request with a field the engine does not know, or one that does not fit the source (a build recipe for an empty project, say), is refused with the field named, and nothing is created.
 
-An empty container project can be given its code later. Ask for a git repository or an archive as its source, and the engine deploys it. An archive replaces the files in `~/project`. It is refused on a traditional PHP project, and on a project that deploys from a git repository: push the change to the repository and rebuild instead.
+An empty container project can be given its code later. Ask for a git repository, an archive or an image as its source, and the engine deploys it. An archive or an image replaces the files in `~/project`. It is refused on a traditional PHP project, and on a project that deploys from a git repository: push the change to the repository and rebuild instead.
+
+A project that runs an image moves to another version the same way: ask for the new tag as its source. The volumes stay. A rebuild pulls the tag again, so a project on a moving tag such as `latest` gets the newest image; the one already running keeps serving if the pull fails.
 
 ```text
 Use this repository as the source of tshop.
@@ -547,6 +555,14 @@ Create a project called tarch from the archive at https://github.com/FreshRSS/Fr
 ```
 
 Mode: modify. Tools: `project_create` with an archive source and `url`, `task_get`. Check: the project is created as a container project, the deploy completes and the site answers.
+
+**Create from a published image**
+
+```text
+Create a project called timg that runs ghcr.io/nginxinc/nginx-unprivileged:stable-alpine. Follow the deploy and open the site.
+```
+
+Mode: modify. Tools: `project_create` with an image source, `task_get`. Check: the deploy completes without a build, the site answers with the nginx welcome page, and the project's source shows the image and port 8080. An image that does not exist is refused before anything is created.
 
 **Create from git over SSH with a deploy key**
 

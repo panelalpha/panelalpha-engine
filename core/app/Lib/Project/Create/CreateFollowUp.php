@@ -4,6 +4,9 @@ namespace App\Lib\Project\Create;
 
 use App\Exceptions\ProblemException;
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Registry\RegistryCredential;
+use App\Lib\Project\Image\ImageSource;
+use App\Lib\Project\Image\ImageSourcePreparation;
 use App\Lib\Project\ProjectRebuild;
 use App\Lib\Upload\ArchiveSource;
 use App\Lib\Upload\ArchiveSources;
@@ -15,16 +18,23 @@ use Illuminate\Support\Str;
 use Throwable;
 
 /**
- * What a typed create does once the account exists, in the same task: an archive source deploys it, a WordPress
- * source installs WordPress. The admin password is encrypted, since the queue keeps job payloads in the database.
+ * What a typed create does once the account exists, in the same task: an archive or an image source deploys it, a
+ * WordPress source installs WordPress. The admin password is encrypted, since the queue keeps job payloads in the
+ * database; an image's registry token never enters them, the project keeps it as its `registry-auth`.
  */
 final class CreateFollowUp
 {
     /** Claims an upload between the checks before provisioning and the account that will own it. */
     private ?string $claimToken = null;
 
+    /** An image source as sent, until {@see assertUsable()} asked its registry. */
+    private ?SourceSpec $imageSpec = null;
+
+    /** An image's registry login, held from the checks until the account that keeps it exists. */
+    private ?RegistryCredential $registryLogin = null;
+
     /** @param array<string, mixed> $data */
-    private function __construct(public readonly string $sourceType, private readonly array $data) {}
+    private function __construct(public readonly string $sourceType, private array $data) {}
 
     public static function for(SourceSpec $source): self
     {
@@ -34,8 +44,17 @@ final class CreateFollowUp
                 'url' => $source->archiveUrl(),
             ])),
             CreateShape::SOURCE_WORDPRESS => new self($source->type, self::sealedWordpress($source->wordpress())),
+            CreateShape::SOURCE_IMAGE => self::forImage($source),
             default => new self($source->type, []),
         };
+    }
+
+    private static function forImage(SourceSpec $source): self
+    {
+        $followUp = new self($source->type, ImageSource::fromSpec($source)->toArray());
+        $followUp->imageSpec = $source;
+
+        return $followUp;
     }
 
     /** @param ?array<string, mixed> $data */
@@ -57,13 +76,16 @@ final class CreateFollowUp
     }
 
     /**
-     * Checked before anything is provisioned, so an unusable upload or URL
-     * leaves no account behind. An upload is claimed here, for this create.
+     * Checked before anything is provisioned, so an unusable upload, URL or image leaves no account behind. An upload
+     * is claimed here, for this create; an image's registry is asked, and its port and volumes filled in.
      *
      * @throws ProblemException
      */
-    public function assertUsable(): void
+    public function assertUsable(string $project = '', bool $worker = false): void
     {
+        if ($this->imageSpec !== null) {
+            $this->prepareImage($project, $worker);
+        }
         if (isset($this->data['url'])) {
             ArchiveSources::assertReachable((string) $this->data['url']);
         }
@@ -72,9 +94,26 @@ final class CreateFollowUp
         }
     }
 
-    /** The account exists: the upload this create claimed becomes that project's. */
+    /** @return list<?string> the secrets this source was sent with, vault references unread */
+    public function sentSecrets(): array
+    {
+        return [$this->imageSpec?->token()];
+    }
+
+    private function prepareImage(string $project, bool $worker): void
+    {
+        [$source, $login] = app(ImageSourcePreparation::class)->prepare($this->imageSpec, $project, $worker);
+        $this->data = $source->toArray();
+        $this->registryLogin = $login;
+    }
+
+    /** The account exists: the upload this create claimed becomes that project's, and an image's login its own. */
     public function claimFor(User $user): void
     {
+        if ($this->sourceType === CreateShape::SOURCE_IMAGE) {
+            app(ImageSourcePreparation::class)->storeLogin($user, $this->image(), $this->registryLogin);
+            $this->registryLogin = null;
+        }
         $upload = $this->upload();
         if ($upload !== null && $this->claimToken !== null) {
             app(Uploads::class)->handOver($upload, $this->claimToken, $user->username);
@@ -103,6 +142,7 @@ final class CreateFollowUp
         return match ($this->sourceType) {
             CreateShape::SOURCE_ARCHIVE => $this->archive()->recorded(),
             CreateShape::SOURCE_WORDPRESS => ['type' => CreateShape::SOURCE_WORDPRESS],
+            CreateShape::SOURCE_IMAGE => $this->image()->recorded(),
             default => null,
         };
     }
@@ -110,7 +150,11 @@ final class CreateFollowUp
     /** @return array<string, mixed> what the create task shows of its source */
     public function taskDetails(): array
     {
-        $archive = $this->sourceType === CreateShape::SOURCE_ARCHIVE ? $this->archive()->taskDetails() : [];
+        $archive = match ($this->sourceType) {
+            CreateShape::SOURCE_ARCHIVE => $this->archive()->taskDetails(),
+            CreateShape::SOURCE_IMAGE => ['image' => $this->image()->image],
+            default => [],
+        };
 
         return ['source_type' => $this->sourceType, ...$archive];
     }
@@ -125,6 +169,7 @@ final class CreateFollowUp
     {
         match ($this->sourceType) {
             CreateShape::SOURCE_ARCHIVE => $this->deployArchive($user, $logger),
+            CreateShape::SOURCE_IMAGE => $this->deployImage($user, $logger),
             CreateShape::SOURCE_WORDPRESS => $this->installWordpress($user, $log),
             default => null,
         };
@@ -135,6 +180,18 @@ final class CreateFollowUp
     {
         $logger?->filesArrived();
         app(ProjectRebuild::class)->run($user, ProjectRebuild::DEPLOY_ARCHIVE, $logger, null, [], $this->archive());
+    }
+
+    /** The account's own deploy stopped waiting for files; the image's compose file is them. */
+    private function deployImage(User $user, ?DeployLogger $logger): void
+    {
+        $logger?->filesArrived();
+        app(ProjectRebuild::class)->run($user, ProjectRebuild::DEPLOY_ARCHIVE, $logger, null, [], ArchiveSource::image($this->image()));
+    }
+
+    private function image(): ImageSource
+    {
+        return ImageSource::fromArray($this->data);
     }
 
     private function archive(): ArchiveSource

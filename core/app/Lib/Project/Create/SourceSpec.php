@@ -129,6 +129,40 @@ final class SourceSpec
         return is_array($wordpress) ? $wordpress : null;
     }
 
+    public function image(): ?string
+    {
+        return $this->type === CreateShape::SOURCE_IMAGE ? $this->string('image') : null;
+    }
+
+    public function port(): ?int
+    {
+        $port = $this->fields['port'] ?? null;
+
+        return is_int($port) ? $port : null;
+    }
+
+    /** @return array<string, string> volume name => path in the container */
+    public function volumes(): array
+    {
+        $volumes = $this->fields['volumes'] ?? null;
+
+        return is_array($volumes) ? array_map('strval', array_filter($volumes, 'is_string')) : [];
+    }
+
+    /** @return string|list<string>|null */
+    public function command(): string|array|null
+    {
+        $command = $this->fields['command'] ?? null;
+
+        return is_array($command) ? array_values(array_map('strval', $command)) : $this->string('command');
+    }
+
+    /** An image's registry login name; its token is {@see token()}. */
+    public function registryUsername(): ?string
+    {
+        return $this->type === CreateShape::SOURCE_IMAGE && $this->authType() === CreateShape::AUTH_TOKEN ? $this->authString('username') : null;
+    }
+
     private function string(string $key): ?string
     {
         return self::trimmed($this->fields[$key] ?? null);

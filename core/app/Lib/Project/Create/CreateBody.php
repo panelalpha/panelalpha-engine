@@ -7,6 +7,7 @@ use App\Http\Requests\Wp\WpCoreDownloadRequest;
 use App\Lib\Backup\Stored\ProjectBackupLocation;
 use App\Lib\Backup\Template\TemplateName;
 use App\Lib\Deploy\Source\GitRepoInput;
+use App\Lib\Project\Image\ImageSourceCheck;
 use App\Lib\Vault\RequestVault;
 
 /**
@@ -222,6 +223,7 @@ final class CreateBody
             CreateShape::SOURCE_WORDPRESS => $this->checkWordpressSource($source),
             CreateShape::SOURCE_TEMPLATE => $this->checkTemplateSource($source),
             CreateShape::SOURCE_BACKUP => $this->checkBackupSource($source),
+            CreateShape::SOURCE_IMAGE => $this->checkImageSource($source),
             default => null,
         };
     }
@@ -339,6 +341,12 @@ final class CreateBody
     }
 
     /** @param array<string, mixed> $source */
+    private function checkImageSource(array $source): void
+    {
+        array_push($this->problems, ...ImageSourceCheck::problems($source));
+    }
+
+    /** @param array<string, mixed> $source */
     private function checkProjectSource(array $source): void
     {
         $this->requireString('source.from', $source['from'] ?? null);
@@ -446,6 +454,9 @@ final class CreateBody
     {
         if ($this->attach) {
             $this->refuseBuildOnAttachedCopy();
+            if ($this->sourceType() === CreateShape::SOURCE_IMAGE) {
+                $this->checkBuildFor(CreateShape::SOURCE_IMAGE);
+            }
 
             return;
         }
@@ -512,7 +523,7 @@ final class CreateBody
         }
     }
 
-    /** Only a container project builds, and an empty one has nothing to build yet. */
+    /** Only a container project builds, an empty one has nothing to build yet, and an image is run as it is. */
     private function checkBuildFor(string $type): void
     {
         $build = $this->body['build'] ?? null;
@@ -524,13 +535,17 @@ final class CreateBody
 
             return;
         }
-        if ($type !== CreateShape::SOURCE_NONE) {
+        $refused = match ($type) {
+            CreateShape::SOURCE_NONE => 'An empty project deploys nothing yet; send build.%s with the source that brings its files.',
+            CreateShape::SOURCE_IMAGE => 'An image source runs the image as it is published, so nothing builds; build.%s is not sent.',
+            default => null,
+        };
+        if ($refused === null) {
             return;
         }
         foreach (['recipe', 'stages'] as $key) {
             if (($build[$key] ?? null) !== null) {
-                $this->problem("build.{$key}", 'field_not_allowed',
-                    "An empty project deploys nothing yet; send build.{$key} with the source that brings its files.");
+                $this->problem("build.{$key}", 'field_not_allowed', sprintf($refused, $key));
             }
         }
     }

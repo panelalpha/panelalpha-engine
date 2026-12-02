@@ -28,6 +28,7 @@ use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Deploy\Port\ComposePortScan;
 use App\Lib\Deploy\Telemetry\Telemetry;
 use App\Lib\Deploy\Workload\Workload;
+use App\Lib\Project\Image\ImageSource;
 use App\System\Privileged\RootAccountCompose;
 use App\System\Project\Dind as DindProject;
 use App\System\Project\Dind\Generation\CheckoutAside;
@@ -833,13 +834,17 @@ final class AppLauncher
 
     /**
      * On a redeploy, the registry images the run file names and the account lacks, pulled while the running
-     * version serves: a missing tag fails here, with that version untouched. Null when nothing was missing or it all arrived.
+     * version serves: a missing tag fails here, with that version untouched. A project that runs a published image
+     * pulls every tag again, so a redeploy of `latest` starts the newest; with nothing running, a failed pull is left
+     * to `compose up`, which may still start the copy the account holds. Null when nothing was missing or it all arrived.
      *
      * @return ?array{stdout: string, stderr: string, exit_code: int, previous_kept: true, not_started: true}
      */
     private function pullImages(): ?array
     {
-        if (ZeroDowntimeRedeploy::canonicalId($this->project, null) === null) {
+        $refresh = ImageSource::isSourceOf($this->project->userModel());
+        $running = ZeroDowntimeRedeploy::canonicalId($this->project, null) !== null;
+        if (! $running && ! $refresh) {
             return null;
         }
         $config = ZeroDowntimeRedeploy::composeConfig($this->project);
@@ -848,10 +853,12 @@ final class AppLauncher
             return null;
         }
         $process = $this->run(
-            $this->composeWithLogins()->pull($services, missingOnly: true),
-            'Pulling the images the new version needs while the running one serves (docker compose pull)'
+            $this->composeWithLogins()->pull($services, missingOnly: ! $refresh),
+            $refresh
+                ? 'Pulling the newest image of each tag (docker compose pull)'
+                : 'Pulling the images the new version needs while the running one serves (docker compose pull)'
         );
-        if ($process->getExitCode() === 0) {
+        if ($process->getExitCode() === 0 || ! $running) {
             return null;
         }
 
