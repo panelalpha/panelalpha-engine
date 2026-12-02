@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Arcane is a Docker management UI: one Go binary serving the embedded
+  SvelteKit frontend on :3552, with its SQLite database, generated secrets and
+  git storage under /app/data. The repository ships no root compose file and
+  builds its image in docker/Dockerfile (a vite build of frontend/ and a Go
+  build of backend/), which is what the engine picks without this recipe; this
+  recipe runs the published ghcr.io/getarcaneapp/manager image of the current
+  release, 3.2.1, on the repository's own port and data volume.
+
+  With no user in its database Arcane creates the only admin from
+  ARCANE_DEFAULT_ADMIN_USERNAME / ARCANE_DEFAULT_ADMIN_PASSWORD before it
+  starts listening, and falls back to a random password written to
+  /app/data/initial_admin_password.txt when they are unset — which is what a
+  bare deploy got, so the login form had no password behind it anyone knew.
+  The engine generates that login (`credentials:` below, written to
+  ~/.panelalpha/app-credentials.env) and the app service reads it, so the
+  visitor signs in with it. A database that already holds users is left alone:
+  Arcane keeps them and their password. The login is returned by
+  GET /projects/{name}/app-credentials and signs in at /login.
+
+  The account's Docker socket is not mounted — the engine refuses that mount
+  into an account (MountSourcePolicy) — so the containers, images and projects
+  screens have no daemon to talk to; authentication and the rest of the UI
+  work.
+credentials:
+  login_path: /login
+  fields:
+    ARCANE_DEFAULT_ADMIN_USERNAME: {kind: username, value: admin}
+    ARCANE_DEFAULT_ADMIN_PASSWORD: {kind: password, symbol: true}

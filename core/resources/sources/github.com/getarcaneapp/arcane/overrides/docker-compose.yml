@@ -1,0 +1,39 @@
+# Compose-replace: the repository ships no root compose file, and the image the
+# engine would otherwise build from docker/Dockerfile takes a vite frontend
+# build plus a Go build (minutes and several GB on a preview account). This runs
+# the published image of the current release on the repository's own port and
+# data volume, the way docker/examples/compose.basic.yaml does, minus the host's
+# docker socket: the engine refuses to mount a daemon socket into an account.
+services:
+  arcane:
+    image: ghcr.io/getarcaneapp/manager:v3.2.1
+    restart: unless-stopped
+    stop_grace_period: 15s
+    environment:
+      TZ: Etc/UTC
+      # The engine's proxy terminates TLS for the public domain.
+      ARCANE_APP_URL: ${PA_PUBLIC_URL}
+      # Trust the account's private networks, so X-Forwarded-For/-Proto give the
+      # visitor's own address (per-IP login throttling) and a Secure cookie.
+      ARCANE_TRUSTED_PROXIES: 127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+    env_file:
+      # ARCANE_DEFAULT_ADMIN_USERNAME / ARCANE_DEFAULT_ADMIN_PASSWORD, generated
+      # and kept by the engine; the default admin is created from them at start.
+      - ../.panelalpha/app-credentials.env
+      # ARCANE_ENCRYPTION_KEY, generated once per account by hooks/prepare.sh.
+      - ../.panelalpha/arcane/arcane.env
+    volumes:
+      - arcane_data:/app/data
+    ports:
+      - "3552:3552"
+    healthcheck:
+      # The image is distroless: its own binary asks /api/health.
+      test: ["CMD", "./arcane", "health", "--timeout", "2s"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+    mem_limit: 1g
+
+volumes:
+  arcane_data: {}
