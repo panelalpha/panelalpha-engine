@@ -1,0 +1,68 @@
+# REPLACE compose: the repository's docker-compose.yml runs xhofe/alist:latest
+# with its data bind-mounted from the host's /etc/alist and a random admin
+# password printed once in the log, which nobody deploying through the engine
+# sees. This runs the published image of the current release with:
+#   - data/ (config.json with the generated JWT secret, the SQLite database,
+#     temp files) and the files of the seeded Local storage on named volumes
+#   - the admin's first password taken from ALIST_ADMIN_PASSWORD, which Alist
+#     reads only while it creates the admin user on first start; `seed` does
+#     that first start privately and adds a Local storage on /
+x-alist: &alist
+  image: xhofe/alist:v3.66.0
+  # ALIST_ADMIN_USERNAME / ALIST_ADMIN_PASSWORD, generated and kept by the
+  # engine. Alist names its admin `admin` itself and uses the password only
+  # when the admin does not exist yet, so a password changed later in the app
+  # is never overwritten.
+  env_file:
+    - ../.panelalpha/app-credentials.env
+  environment:
+    PUID: "0"
+    PGID: "0"
+    UMASK: "022"
+    TZ: UTC
+  volumes:
+    - alist-data:/opt/alist/data
+    - alist-files:/opt/alist/files
+
+services:
+  # First start + one Local storage through the app's API; exits. No published port.
+  seed:
+    <<: *alist
+    restart: "no"
+    entrypoint: ["/bin/sh", "/panelalpha-seed.sh"]
+    volumes:
+      - alist-data:/opt/alist/data
+      - alist-files:/opt/alist/files
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 512m
+
+  alist:
+    <<: *alist
+    restart: unless-stopped
+    ports:
+      # The web UI and API. 5245 (upstream's second port) is not published.
+      - "5244:5244"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:5244/ping || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 512m
+
+  # No-op gate: `compose up -d` returns only once Alist answers.
+  ready:
+    image: xhofe/alist:v3.66.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      alist:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  alist-data: {}
+  alist-files: {}

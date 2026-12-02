@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Alist is a file list program over many storages (local, S3, WebDAV, cloud
+  drives): a Go server with an embedded web UI on :5244, SQLite and its
+  config.json in /opt/alist/data. The repository's docker-compose.yml runs
+  xhofe/alist:latest with data bind-mounted from the host's /etc/alist; this
+  recipe runs the published image of the current release, v3.66.0, with data
+  on the alist-data named volume, which survives a redeploy.
+
+  Alist creates one admin user, `admin`, on first start and prints its random
+  password once in the container log, so a visitor sees a sign-in form nobody
+  can pass. Alist takes that first password from ALIST_ADMIN_PASSWORD
+  instead (internal/bootstrap/data/user.go), read from the login the engine
+  generates (`credentials:` below: username admin, which Alist fixes, and a
+  password, written to ~/.panelalpha/app-credentials.env). The variable is
+  read only while the admin is created: an instance that already has its
+  admin keeps its password, including one the owner changed in the app.
+
+  A fresh Alist has no storage, and its home page answers "storage not found;
+  please add a storage first". A one-shot `seed` service does the first start
+  privately (no published port) against the same volumes, signs in through
+  POST /api/auth/login and adds one Local storage on / backed by the
+  alist-files volume (/opt/alist/files) through POST
+  /api/admin/storage/create, so the admin lands on a file list; more storages
+  are added under Manage > Storages. It runs once (a marker on the data
+  volume) and leaves alone an instance that already has a storage or whose
+  admin password was changed. The app service publishes its port only after
+  that. Guest access and sign-up stay as Alist ships them (off).
+credentials:
+  login_path: /@login
+  fields:
+    ALIST_ADMIN_USERNAME: {kind: username, value: admin}
+    ALIST_ADMIN_PASSWORD: {kind: password}
