@@ -1,0 +1,69 @@
+# REPLACE compose: the repository's compose.yaml is upstream's development file
+# (`pull_policy: build`, a ~1.5 GB image with LibreOffice, Calibre, Inkscape and
+# friends compiled from the checkout, ./data bind-mounted, a fixed sample
+# JWT_SECRET). This runs the published image of the current release with:
+#   - /app/data (SQLite with the accounts, uploads and outputs) on a named volume
+#   - JWT_SECRET generated once by hooks/prepare.sh
+#   - the first account created by `seed` with the engine's login BEFORE the
+#     app publishes its port, so /setup is never open to a visitor
+x-convertx: &convertx
+  image: ghcr.io/c4illin/convertx:v0.20.0
+  env_file:
+    # JWT_SECRET
+    - ../.panelalpha/convertx/secrets.env
+  volumes:
+    - convertx-data:/app/data
+
+services:
+  # The image's server, started by the seed script, which creates the first
+  # account through /register and exits. No published port.
+  seed:
+    <<: *convertx
+    restart: "no"
+    entrypoint: ["/bin/bash", "/panelalpha-seed.sh"]
+    env_file:
+      - ../.panelalpha/convertx/secrets.env
+      # CONVERTX_ADMIN_EMAIL / CONVERTX_ADMIN_PASSWORD, kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - convertx-data:/app/data
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 512m
+
+  convertx:
+    <<: *convertx
+    restart: unless-stopped
+    environment:
+      # Upstream's defaults, spelled out: nobody signs up after the first
+      # account (ACCOUNT_REGISTRATION in the project's env opens it), cookies
+      # are https-only, uploads and results older than 24 hours are deleted.
+      ACCOUNT_REGISTRATION: ${ACCOUNT_REGISTRATION:-false}
+      HTTP_ALLOWED: "false"
+      ALLOW_UNAUTHENTICATED: "false"
+      AUTO_DELETE_EVERY_N_HOURS: ${AUTO_DELETE_EVERY_N_HOURS:-24}
+      TZ: UTC
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/healthcheck"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 2g
+
+  # No-op gate: `compose up -d` returns only once ConvertX answers.
+  ready:
+    image: ghcr.io/c4illin/convertx:v0.20.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      convertx:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  convertx-data: {}

@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  ConvertX is a self-hosted file converter (Bun/Elysia server on :3000 over
+  ffmpeg, ImageMagick, LibreOffice, Calibre, Inkscape, Pandoc and more),
+  SQLite plus uploads and results in /app/data. The repository's compose.yaml
+  is upstream's development file: it builds the ~1.5 GB image from the
+  checkout and ships a fixed sample JWT_SECRET. This recipe runs the
+  published image of the current release, ghcr.io/c4illin/convertx:v0.20.0,
+  with /app/data on the convertx-data named volume, and a JWT_SECRET the
+  prepare hook generates once into ~/.panelalpha/convertx/secrets.env
+  (without one the app signs sessions with a random value per start).
+
+  With no user ConvertX sends every visitor to /setup, whose form creates the
+  first account, so the first visitor owns the instance. A one-shot `seed`
+  service runs the image privately (no published port) against the same
+  volume and creates that account through the app's own POST /register with
+  the login the engine generates (`credentials:` below: e-mail
+  admin@convertx.local and a password, written to
+  ~/.panelalpha/app-credentials.env), then proves it signs in through POST
+  /login. The app service publishes its port only after that; /setup then
+  redirects to /login. A database that already has a user is left alone, so
+  a password changed later under Account is kept. Further sign-ups stay off
+  (upstream's ACCOUNT_REGISTRATION=false; the project's env can open them),
+  and uploads and results are deleted after 24 hours
+  (AUTO_DELETE_EVERY_N_HOURS).
+credentials:
+  login_path: /login
+  fields:
+    CONVERTX_ADMIN_EMAIL: {kind: email, value: admin@convertx.local}
+    CONVERTX_ADMIN_PASSWORD: {kind: password}
