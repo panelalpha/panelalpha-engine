@@ -1,0 +1,112 @@
+# Compose-replace: the repository's docker-compose.yml needs JWT_SECRET and
+# FEVER_CREDENTIAL_SECRET from a .env nobody writes, binds 127.0.0.1 only, and
+# makes whoever registers first the administrator. This runs the published
+# image of the current release (2.4.0, sha-457a531) with upstream's SQLite
+# profile (app, crawl worker, webhook worker) and closes the first account:
+#   - SQLite in /app/data on a named volume, secrets generated once by
+#     hooks/prepare.sh into ~/.panelalpha/rssmonster/secrets.env
+#   - the admin is registered by `seed` BEFORE the app publishes its port
+x-rssmonster: &rssmonster
+  image: rssmonster/rssmonster:sha-457a531
+  init: true
+  security_opt:
+    - no-new-privileges:true
+  env_file:
+    # JWT_SECRET / FEVER_CREDENTIAL_SECRET / ENCRYPTION_KEY
+    - ../.panelalpha/rssmonster/secrets.env
+
+services:
+  # The image's migrations and server, started by the seed script, which
+  # registers the first account and exits; no published port.
+  seed:
+    <<: *rssmonster
+    restart: "no"
+    command: ["/bin/sh", "/app/panelalpha-seed.sh"]
+    env_file:
+      - ../.panelalpha/rssmonster/secrets.env
+      # RSSMONSTER_ADMIN_USERNAME / RSSMONSTER_ADMIN_PASSWORD, kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DB_DIALECT: sqlite
+      DB_STORAGE: /app/data/rssmonster.sqlite
+    volumes:
+      - rssmonster-data:/app/data
+      - ./panelalpha-seed.sh:/app/panelalpha-seed.sh:ro
+    mem_limit: 768m
+
+  rssmonster:
+    <<: *rssmonster
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DB_DIALECT: sqlite
+      DB_STORAGE: /app/data/rssmonster.sqlite
+      # The admin exists; nobody else signs up unless the admin re-opens
+      # registration under Settings > Server settings (upstream's advice for
+      # an install reachable from outside).
+      ALLOW_REGISTRATION: "false"
+      CRAWL_WORKER_HEALTH_FILE: /app/worker-health/crawl-worker-health.json
+    volumes:
+      - rssmonster-data:/app/data
+      - rssmonster-worker-health:/app/worker-health:ro
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 15s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 768m
+
+  rssmonster-worker:
+    <<: *rssmonster
+    restart: unless-stopped
+    command: ["npm", "run", "start:worker"]
+    environment:
+      NODE_ENV: production
+      DB_DIALECT: sqlite
+      DB_STORAGE: /app/data/rssmonster.sqlite
+      CRAWL_WORKER_HEALTH_FILE: /app/worker-health/crawl-worker-health.json
+    volumes:
+      - rssmonster-data:/app/data
+      - rssmonster-worker-health:/app/worker-health
+    depends_on:
+      rssmonster:
+        condition: service_healthy
+    mem_limit: 512m
+
+  rssmonster-webhook-worker:
+    <<: *rssmonster
+    restart: unless-stopped
+    command: ["npm", "run", "start:webhook-worker"]
+    environment:
+      NODE_ENV: production
+      DB_DIALECT: sqlite
+      DB_STORAGE: /app/data/rssmonster.sqlite
+    volumes:
+      - rssmonster-data:/app/data
+    depends_on:
+      rssmonster:
+        condition: service_healthy
+    mem_limit: 256m
+
+  # No-op gate: `compose up -d` returns only once RSSMonster answers.
+  ready:
+    image: rssmonster/rssmonster:sha-457a531
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      rssmonster:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  rssmonster-data: {}
+  rssmonster-worker-health: {}
