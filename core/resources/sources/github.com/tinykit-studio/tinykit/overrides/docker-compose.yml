@@ -1,0 +1,74 @@
+# The repository has no root compose file; without this the engine host-builds
+# it as a SvelteKit Node app, whose `node build/index.js` finds no PocketBase on
+# :8091. This builds the repository's own deploy/docker/Dockerfile (node:22 +
+# the PocketBase binary its postinstall downloads) and runs it the way
+# deploy/railway/start.sh does, with:
+#   - pocketbase/pb_data and workspace on named volumes, as upstream's
+#     deploy/docker/docker-compose.yml keeps them
+#   - first-run setup completed by `seed` with the engine's login BEFORE the
+#     app publishes its port, so /setup is never open to the first visitor
+services:
+  # Builds the image and completes POST /api/setup in it; exits. No published port.
+  seed:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+    image: tinykit:local
+    restart: "no"
+    command: ["/bin/bash", "/panelalpha-seed.sh"]
+    # TINYKIT_ADMIN_EMAIL / TINYKIT_ADMIN_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - pocketbase_data:/app/pocketbase/pb_data
+      - workspace_data:/app/workspace
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 1g
+
+  tinykit:
+    image: tinykit:local
+    pull_policy: never
+    restart: unless-stopped
+    # The image's ./start.sh (deploy/railway/start.sh): PocketBase on
+    # 127.0.0.1:8091, then node build/index.js on :3000.
+    command: ["./start.sh"]
+    environment:
+      HOST: 0.0.0.0
+      PORT: "3000"
+      ORIGIN: ${PA_PUBLIC_URL}
+      BODY_SIZE_LIMIT: 10M
+      WORKSPACE_DIR: /app/workspace
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+    volumes:
+      - pocketbase_data:/app/pocketbase/pb_data
+      - workspace_data:/app/workspace
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/api/setup"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 15s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 1g
+
+  # No-op gate: `compose up -d` returns only once tinykit answers.
+  ready:
+    image: tinykit:local
+    pull_policy: never
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      tinykit:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  pocketbase_data: {}
+  workspace_data: {}

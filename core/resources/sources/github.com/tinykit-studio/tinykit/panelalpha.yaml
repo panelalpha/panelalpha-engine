@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  tinykit is a self-hosted AI app builder: a SvelteKit (adapter-node) server on
+  :3000 beside a PocketBase on 127.0.0.1:8091 that it proxies under /_pb/.
+  The repository has no root compose file, so the engine would host-build it
+  as a plain Node app with no PocketBase. This recipe builds the repository's
+  own deploy/docker/Dockerfile and runs its start.sh (PocketBase, then
+  node build/index.js), with pocketbase/pb_data and workspace on named
+  volumes as upstream's deploy/docker/docker-compose.yml keeps them. The
+  start does not depend on railway.toml's startCommand.
+
+  On first run tinykit sends every visitor to /setup, whose POST /api/setup
+  creates the PocketBase superuser and the first user with one e-mail and
+  password, closes public registration and writes
+  pocketbase/pb_data/.setup_complete. A one-shot `seed` service runs the built
+  image privately (no published port) against the same volume and completes
+  that setup with the login the engine generates (`credentials:` below:
+  e-mail admin@tinykit.local and a password, written to
+  ~/.panelalpha/app-credentials.env); the app service publishes its port only
+  after that, so /setup is never open to a visitor. On a volume already set up
+  the seed only says so; a changed password is not applied to an existing
+  install. The login is returned by GET /projects/{name}/app-credentials and
+  signs in at /login, which leads to the builder at /tinykit.
+
+  AI features need an LLM key: LLM_PROVIDER, LLM_API_KEY, LLM_MODEL and
+  LLM_BASE_URL from the project's environment, or Settings in the builder.
+credentials:
+  login_path: /login
+  fields:
+    TINYKIT_ADMIN_EMAIL: {kind: email, value: admin@tinykit.local}
+    TINYKIT_ADMIN_PASSWORD: {kind: password}
