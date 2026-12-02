@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  LibreChat, a multi-provider AI chat UI (Node API that also serves the built
+  React client on :3080) with MongoDB. The repository's root compose runs
+  unpinned dev images as `user: "${UID}:${GID}"`, which the plain deploy
+  cannot interpolate, and deploy-compose.yml adds an nginx on host ports
+  80/443. (The repository moved here from danny-avila/LibreChat, whose recipe
+  is a copy of this one.)
+
+  This recipe runs the release image ghcr.io/librechat-ai/librechat:v0.8.9
+  (upstream's current release) with mongo:7.0 (MongoDB 8 does not start on
+  kernel 6.19+). CREDS_KEY/CREDS_IV (encryption of user-provided API keys)
+  and the JWT secrets are generated once into ~/.panelalpha/librechat/app.env.
+  DOMAIN_CLIENT/DOMAIN_SERVER are the site address; the rest of upstream's
+  .env.example (registration open, search off, TRUST_PROXY=1) and the
+  project's env vars (provider API keys) come through .env. Uploads, images,
+  app data and MongoDB are on named volumes. Meilisearch, the RAG API and the
+  admin panel are optional upstream services and are not started.
+  SCHEDULES_SINGLE_PROCESS lets the scheduler arm without Redis (one replica
+  per account). A `ready` gate waits for /health.
+
+  LibreChat ships no account: the first one registered becomes ADMIN, so the
+  first visitor would own the instance. A one-shot `seed` service runs the
+  image privately (no published port) once MongoDB is up and creates that
+  account the way upstream's config/create-user.js does (the app's own
+  registerUser, e-mail marked verified) with the login the engine generates
+  (`credentials:` below: e-mail admin@librechat.local, username admin and a
+  password, written to ~/.panelalpha/app-credentials.env); the app service
+  starts only after that. A database that already has a user is left alone,
+  so a password changed later is kept. The admin signs in at /login with the
+  e-mail; chatting needs a provider API key (project env, or per user in the
+  UI where the endpoint allows it).
+credentials:
+  login_path: /login
+  fields:
+    LIBRECHAT_ADMIN_EMAIL: {kind: email, value: admin@librechat.local}
+    LIBRECHAT_ADMIN_USERNAME: {kind: username, value: admin}
+    LIBRECHAT_ADMIN_PASSWORD: {kind: password}

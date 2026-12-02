@@ -11,3 +11,8 @@ if [ ! -f "${STORE_DIR}/app.env" ]; then
         > "${STORE_DIR}/app.env" )
     echo "[librechat] secrets written to ${STORE_DIR}" >&2
 fi
+
+# The login is the engine's (`credentials:` in panelalpha.yaml), written to
+# ~/.panelalpha/app-credentials.env before this hook runs; the seed service
+# reads it from there.
+chmod +r "${HOME}/project/panelalpha-seed.js"
