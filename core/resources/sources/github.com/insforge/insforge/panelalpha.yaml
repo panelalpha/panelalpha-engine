@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  InsForge is a self-hosted backend-as-a-service (database, auth, storage,
+  edge functions, AI) with an admin dashboard: a Node backend serving the
+  dashboard and the API on :7130 over PostgreSQL (InsForge's own image with
+  pg_cron and its extensions) and PostgREST, plus a Deno runtime for edge
+  functions. The repository's docker-compose.yml is a development compose
+  (source mounts, a dev build); this recipe is upstream's self-hosting compose
+  (deploy/docker-compose/docker-compose.yml) on the published
+  ghcr.io/insforge/insforge-oss image of the current release, v2.3.5, with
+  only :7130 published and the Deno runtime reading the checkout's functions/.
+
+  The dashboard has one administrator, defined by ROOT_ADMIN_USERNAME and
+  ROOT_ADMIN_PASSWORD in the backend's environment (it compares every sign-in
+  against them; nothing is stored), and upstream falls back to the public
+  admin / change-this-password, which is what a bare deploy got. The engine
+  now generates that login (`credentials:` below: username admin and a
+  password, written to ~/.panelalpha/app-credentials.env) and the backend
+  reads it from there; changing it means changing the project's env var of
+  the same name and redeploying. Sign in at /dashboard/login.
+
+  JWT_SECRET, ENCRYPTION_KEY and the PostgreSQL password (upstream: public
+  defaults) are generated once by the prepare hook into
+  ~/.panelalpha/insforge/insforge.env and kept across deploys; the API keys
+  the backend generates on first start are kept in the database.
+credentials:
+  login_path: /dashboard/login
+  fields:
+    ROOT_ADMIN_USERNAME: {kind: username, value: admin}
+    ROOT_ADMIN_PASSWORD: {kind: password}

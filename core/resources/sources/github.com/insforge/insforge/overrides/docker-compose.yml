@@ -1,0 +1,145 @@
+# Compose-replace: upstream's self-hosting compose (deploy/docker-compose/
+# docker-compose.yml, the same in v2.3.5 and on main) on the published image of
+# the current release instead of the repository's development compose and its
+# source build, with:
+#   - JWT_SECRET, ENCRYPTION_KEY and the PostgreSQL password generated once by
+#     hooks/prepare.sh into ~/.panelalpha/insforge (upstream: public defaults)
+#   - the dashboard's admin login (ROOT_ADMIN_USERNAME / ROOT_ADMIN_PASSWORD)
+#     from the engine's ~/.panelalpha/app-credentials.env instead of
+#     admin / change-this-password
+#   - only the API and dashboard port (7130) published
+services:
+  postgres:
+    image: ghcr.io/insforge/postgres:v15.13.4
+    restart: unless-stopped
+    # Upstream's command; app.encryption_key is read from the env file here.
+    command: ["sh", "-c", "exec docker-entrypoint.sh postgres -c config_file=/etc/postgresql/postgresql.conf -c cron.database_name=insforge -c app.encryption_key=\"$$ENCRYPTION_KEY\""]
+    env_file:
+      - ../.panelalpha/insforge/insforge.env
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_DB=insforge
+      - PGDATA=/var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./deploy/docker-init/db/db-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./deploy/docker-init/db/jwt.sql:/docker-entrypoint-initdb.d/02-jwt.sql:ro
+      - ./deploy/docker-init/db/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    mem_limit: 768m
+
+  postgrest:
+    image: postgrest/postgrest:v12.2.12
+    restart: unless-stopped
+    # PGRST_DB_URI / PGRST_JWT_SECRET
+    env_file:
+      - ../.panelalpha/insforge/insforge.env
+    environment:
+      PGRST_OPENAPI_SERVER_PROXY_URI: http://localhost:3000
+      PGRST_DB_SCHEMA: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_POOL: 50
+      PGRST_DB_CHANNEL_ENABLED: "true"
+      PGRST_DB_CHANNEL: pgrst
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 128m
+
+  insforge:
+    image: ghcr.io/insforge/insforge-oss:v2.3.5
+    restart: unless-stopped
+    working_dir: /app
+    env_file:
+      - ../.panelalpha/insforge/insforge.env
+      # ROOT_ADMIN_USERNAME / ROOT_ADMIN_PASSWORD, generated and kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      - PORT=7130
+      - PROJECT_ROOT=/app
+      - API_BASE_URL=${PA_PUBLIC_URL}
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=insforge
+      - POSTGRES_USER=postgres
+      - POSTGREST_BASE_URL=http://postgrest:3000
+      - DENO_RUNTIME_URL=http://deno:7133
+      - LOGS_DIR=/insforge-logs
+      - STORAGE_DIR=/insforge-storage
+      - COMPUTE_DEFAULT_INGRESS=none
+      - COMPUTE_BIND_ADDRESS=127.0.0.1
+      # Optional upstream settings, passed through from the project's env vars.
+      - OPENROUTER_API_KEY
+      - INSFORGE_TELEMETRY_DISABLED
+      - S3_BUCKET
+      - S3_REGION
+      - S3_ENDPOINT_URL
+      - S3_ACCESS_KEY_ID
+      - S3_SECRET_ACCESS_KEY
+      - GOOGLE_CLIENT_ID
+      - GOOGLE_CLIENT_SECRET
+      - GITHUB_CLIENT_ID
+      - GITHUB_CLIENT_SECRET
+    volumes:
+      - storage-data:/insforge-storage
+      - insforge-logs:/insforge-logs
+    ports:
+      - "7130:7130"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgrest:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7130/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+    mem_limit: 1g
+
+  # Deno serverless runtime for edge functions, as upstream runs it.
+  deno:
+    image: denoland/deno:alpine-2.0.6
+    restart: unless-stopped
+    working_dir: /app
+    env_file:
+      - ../.panelalpha/insforge/insforge.env
+    environment:
+      - PORT=7133
+      - DENO_ENV=production
+      - DENO_DIR=/deno-dir
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=insforge
+      - POSTGRES_USER=postgres
+      - POSTGREST_BASE_URL=http://postgrest:3000
+      - WORKER_TIMEOUT_MS=60000
+    volumes:
+      - ./functions:/app/functions:ro
+      - deno_cache:/deno-dir
+    command: ["sh", "-c", "deno cache --no-lock functions/server.ts && exec deno run --no-lock --unstable-worker-options --allow-net --allow-env --allow-read=./functions/worker-template.js functions/server.ts"]
+    depends_on:
+      - postgres
+      - postgrest
+    mem_limit: 384m
+
+  # No-op gate: `compose up -d` returns only once InsForge answers.
+  ready:
+    image: ghcr.io/insforge/insforge-oss:v2.3.5
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      insforge:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  postgres-data: {}
+  deno_cache: {}
+  storage-data: {}
+  insforge-logs: {}
