@@ -154,6 +154,17 @@ class RuntimeSidecarsFromProjectTest extends TestCase
         $this->assertSame(['db', 'redis'], array_keys($result['services']));
     }
 
+    /** Apache Allura names its production stack `docker-compose-prod.yml`, with a hyphen instead of a dot. */
+    public function test_a_hyphenated_production_compose_beats_the_development_one(): void
+    {
+        $result = $this->sidecarsFromFiles([
+            'docker-compose.yml' => self::LINKACE_DEV,
+            'docker-compose-prod.yml' => self::LINKACE_PRODUCTION,
+        ]);
+
+        $this->assertSame(['db', 'redis'], array_keys($result['services']));
+    }
+
     public function test_without_a_production_compose_the_development_one_still_supplies_the_database(): void
     {
         $result = $this->sidecarsFromFiles(['docker-compose.yml' => self::LINKACE_DEV]);
