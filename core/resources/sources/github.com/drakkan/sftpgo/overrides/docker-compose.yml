@@ -1,0 +1,41 @@
+# The repository has only a Dockerfile. This runs the published image of the
+# current release with its data on named volumes, and closes the first-run
+# setup page: SFTPGo creates the admin from the engine's login
+# (SFTPGO_DEFAULT_ADMIN_USERNAME / _PASSWORD in ~/.panelalpha/app-credentials.env)
+# while it initializes its database, before :8080 answers, whenever no admin exists.
+services:
+  sftpgo:
+    image: drakkan/sftpgo:v2.7.6
+    restart: unless-stopped
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      SFTPGO_DATA_PROVIDER__CREATE_DEFAULT_ADMIN: "true"
+    volumes:
+      # SQLite database and the SSH host keys
+      - sftpgo-home:/var/lib/sftpgo
+      # users' files and backups
+      - sftpgo-data:/srv/sftpgo
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "sftpgo", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    mem_limit: 512m
+
+  # No-op gate: `compose up -d` returns only once SFTPGo answers.
+  ready:
+    image: drakkan/sftpgo:v2.7.6
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      sftpgo:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  sftpgo-home: {}
+  sftpgo-data: {}

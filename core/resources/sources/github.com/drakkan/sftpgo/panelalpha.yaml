@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  SFTPGo is a file transfer server (SFTP, FTP/S, WebDAV, HTTP) with a web
+  admin (/web/admin) and a web client for its users (/web/client, where / goes),
+  one Go binary on :8080 with SQLite and the host keys in /var/lib/sftpgo and
+  the users' files under /srv/sftpgo. The repository has only a Dockerfile (a
+  ~3 minute Go build); this recipe runs the published drakkan/sftpgo image of
+  the current release, v2.7.6, with both directories on named volumes.
+
+  With no administrator SFTPGo sends every visitor to /web/admin/setup, whose
+  form creates the first admin: whoever comes first owns the instance.
+  SFTPGo's own SFTPGO_DATA_PROVIDER__CREATE_DEFAULT_ADMIN makes it create that
+  admin from SFTPGO_DEFAULT_ADMIN_USERNAME / SFTPGO_DEFAULT_ADMIN_PASSWORD
+  while it initializes its database, before the web server listens, whenever
+  no admin exists; the engine generates those (`credentials:` below: username
+  admin and a password, written to ~/.panelalpha/app-credentials.env) and the
+  service reads them from there. An existing admin, and a password changed
+  later in the web admin, are left alone. Sign in at /web/admin/login.
+
+  Only the web port is published: the SFTP (2022), FTP and WebDAV listeners
+  are not reachable from outside the account, so files are moved through the
+  web client and the REST API.
+credentials:
+  login_path: /web/admin/login
+  fields:
+    SFTPGO_DEFAULT_ADMIN_USERNAME: {kind: username, value: admin}
+    SFTPGO_DEFAULT_ADMIN_PASSWORD: {kind: password}
