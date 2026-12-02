@@ -11,6 +11,20 @@ description: >-
   survives redeploys. A `ready` gate makes the deploy finish only once
   /api/health answers.
 
-  First run is upstream's: the first account registered in the web UI
-  becomes the administrator. Only the web port is published; the device
+  Upstream's first run makes the first account registered in the web UI the
+  administrator, so an unseeded instance opens on the registration form and
+  nobody else can sign in. The engine now generates that login
+  (`credentials:` below, written to ~/.panelalpha/app-credentials.env) and a
+  one-shot `seed` service runs the image privately (no published port) against
+  the same volume: it starts the server, creates the account through the app's
+  own POST /api/users (which makes it the administrator while no account
+  exists), proves it signs in through POST /api/session and exits; the app
+  service publishes its port only after that. The seed leaves a volume that
+  already holds accounts alone, so a later password change is not overwritten,
+  and sign-in is at /login. Only the web port is published; the device
   protocol ports (5000-5500) are not reachable from outside the account.
+credentials:
+  login_path: /login
+  fields:
+    TRACCAR_ADMIN_EMAIL: {kind: email, value: admin@traccar.local}
+    TRACCAR_ADMIN_PASSWORD: {kind: password}
