@@ -50,7 +50,7 @@ final class DetectionFiles
         'pnpm-workspace.yaml', '.yarnrc.yml', '.npmrc',
         '.nvmrc', '.node-version', '.python-version', '.ruby-version', '.tool-versions',
         'runtime.txt', '.java-version', 'procfile', '_config.yml', '.eleventy.js', 'mkdocs.yml', 'mkdocs.yaml',
-        'wrangler.toml', 'wrangler.json', 'wrangler.jsonc',
+        'wrangler.toml', 'wrangler.json', 'wrangler.jsonc', 'railway.toml', 'railway.json', 'nixpacks.toml',
     ];
 
     /** fnmatch() patterns that belong with MANIFESTS. */

@@ -32,8 +32,8 @@ PHP and Laravel run Apache **inside the project's container**. The VPS still ser
 | Rust | `Cargo.toml` | `cargo build --release` |
 | Java | `pom.xml`, or `build.gradle` / `build.gradle.kts` | The packaged jar |
 | .NET | A `.csproj` or `.sln` file (it may sit one or two folders down) | The published application |
-| Next.js, Nuxt, Nest, Remix, Express, Fastify | The framework in your dependencies, or its config file | The `start` script from `package.json` when there is one. Without one, an Express server in `server.js`, `server.ts`, `server/index.js` or `server/index.ts` ([A server beside a Vite site](#a-server-beside-a-vite-site)) |
-| A Node app with no framework | `package.json`, plus a `start` script or a file such as `index.js` or `server.js` | The `start` script, or that file |
+| Next.js, Nuxt, Nest, Remix, Express, Fastify | The framework in your dependencies, or its config file | The start command your repository names for a hosting platform ([Node projects: a declared start command](#node-projects-a-declared-start-command)), else the `start` script from `package.json` when there is one. Without one, an Express server in `server.js`, `server.ts`, `server/index.js` or `server/index.ts` ([A server beside a Vite site](#a-server-beside-a-vite-site)) |
+| A Node app with no framework | `package.json`, plus a `start` script or a file such as `index.js` or `server.js` | A declared start command, else the `start` script, or that file |
 | Vite, Angular, CRA, Astro static, Next.js export | The framework's own markers | nginx serving the built files |
 | Static site | An `index.html` or `index.htm`, and **none** of the language files above | nginx |
 | HTML site | Web pages only, no `index.html`, and none of the language files above | nginx |
@@ -67,6 +67,19 @@ release: bundle exec rails db:migrate
 ```
 
 `release:` is different: it runs once on every deploy, before your application starts. If it fails, the deploy fails and the application is not started. Every other line, such as `worker:` or `clock:`, keeps running and is restarted if it stops. This applies to every kind of project above except Docker Compose, where your compose file lists the services, and sites served by nginx.
+
+## Node projects: a declared start command
+
+A Node server is started the way your repository tells a hosting platform to start it, before its `start` script. The engine reads the first of these that names a command, from the top level of the repository:
+
+| File | Where the command is |
+|---|---|
+| `railway.json` | `deploy.startCommand` |
+| `railway.toml` | `startCommand` in the `[deploy]` table |
+| `nixpacks.toml` | `cmd` in the `[start]` table |
+| `Procfile` | the `web:` line |
+
+Use this when your app needs more than its Node server, such as a database process that a start script runs first. The script runs in the Node image, which has `bash`. If the command or a `.sh` script it runs calls `curl` or `wget`, the app gets the full Node image (`node:<major>-bookworm`), which has them, instead of the slim one. A site served by nginx, a package in a workspace, and a server the engine starts from what the build wrote (Nuxt, a Next.js `output: "standalone"` build) keep their usual start.
 
 ## Node projects: the lockfile decides the tool
 
