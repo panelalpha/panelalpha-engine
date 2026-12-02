@@ -6,7 +6,8 @@ description: >-
   /opt/openlist/data. The repository's docker-compose.yml binds the host's
   /etc/openlist, names its container and publishes 5244 and 5245; this recipe
   runs the published openlistteam/openlist image of the current release,
-  v4.2.10, with the data on a named volume and only the web port published.
+  v4.2.10, with the data and the seeded storage's files on named volumes and only the
+  web port published.
 
   With no admin OpenList sends every visitor to its setup wizard
   (/api/public/init/setup), whose form creates the admin; whoever comes first
@@ -17,7 +18,16 @@ description: >-
   to ~/.panelalpha/app-credentials.env), so the wizard is closed before the
   port answers. An existing admin is left as it is (the variable is read only
   when there is none; on that first start OpenList prints the password to its
-  container's console, which only the account sees). Storages are added by the admin under Manage.
+  container's console, which only the account sees).
+
+  A fresh instance with no storage answers its home page with "storage not
+  found; please add a storage first". A one-shot `seed` service (the same
+  image, no published port, files/panelalpha-seed.sh) does that first start
+  privately, signs in through the app's API and adds one Local storage on /
+  backed by the openlist_files volume, so the admin lands on a file list. It
+  runs once: a marker on the data volume, an instance that already has a
+  storage or an admin whose password was changed are left alone. More
+  storages are added by the admin under Manage.
 credentials:
   login_path: /@login
   fields:
