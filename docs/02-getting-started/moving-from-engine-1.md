@@ -32,7 +32,7 @@ panel together with the engine.
 ## Move it
 
 ```bash
-curl -fsSL https://get.panelalpha.com/engine | sh -s -- --migrate-v1
+curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --migrate-v1
 ```
 
 It runs on its own. In order, it:

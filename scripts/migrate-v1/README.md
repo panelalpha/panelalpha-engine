@@ -17,7 +17,7 @@ This page is for whoever changes these scripts or has to run a step by hand.
 ## One command
 
 ```bash
-curl -fsSL https://get.panelalpha.com/engine | sh -s -- --migrate-v1
+curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --migrate-v1
 ```
 
 Without `--migrate-v1` a 1.0 host is refused as before, and the refusal names the flag. With
@@ -56,7 +56,7 @@ By hand, the installer's own sequence is:
 cd /opt/panelalpha/migration/bin     # or this directory, copied to the host
 bash inventory.sh /opt/panelalpha/migration/before --no-files
 bash export-v1.sh
-curl -fsSL https://get.panelalpha.com/engine | sh -s -- --no-tui
+curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --no-tui
 bash import-v2.sh
 bash inventory.sh /opt/panelalpha/migration/after --no-files --columns-from /opt/panelalpha/migration/before
 bash compare.sh /opt/panelalpha/migration/before /opt/panelalpha/migration/after

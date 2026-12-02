@@ -1245,7 +1245,7 @@ refuse_engine_v1_to_v2_upgrade() {
     echo -e ">>> ${yellow_color}  wget --https-only --max-redirect=0 -N -P /opt/panelalpha https://license.panelalpha.com/engine-updater.sh${default_color}"
     echo -e ">>> ${yellow_color}  bash /opt/panelalpha/engine-updater.sh --key 'YOUR_LICENSE_KEY'${default_color}"
     echo -e ">>> ${red_color}Or move it to this release, its sites, databases and settings carried over and Engine 1.0 kept to go back to:${default_color}"
-    echo -e ">>> ${yellow_color}  curl -fsSL https://get.panelalpha.com/engine | sh -s -- --migrate-v1${default_color}"
+    echo -e ">>> ${yellow_color}  curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --migrate-v1${default_color}"
     echo -e ">>> ${red_color}See product documentation for Engine 1.0 and 2.0 install paths.${default_color}"
     echo_error "Refusing Engine 1.0 → 2.0 in-place upgrade"
 }
