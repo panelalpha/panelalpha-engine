@@ -12,7 +12,27 @@ description: >-
   jvmilazz0/kavita:0.9.1, as the Kavita docs do, with /kavita/config and the
   library folder /library on named volumes that survive redeploys.
 
-  First run is left as upstream ships it: the first visitor registers the
-  admin account. Adding books: copy files into the library volume, e.g.
+  With no admin in the database Kavita sends every visitor to
+  /registration/register, which creates the first user as the only admin for
+  anyone who gets there (GET /api/admin/exists is the check the web reader
+  makes, POST /api/account/register the form's own call). A one-shot `seed`
+  service runs the image privately (no published port) against the same
+  config volume and posts that registration with the login the engine
+  generates (`credentials:` below: username admin, e-mail admin@kavita.local
+  and a password, written to ~/.panelalpha/app-credentials.env), then signs in
+  with it; the app service publishes its port only after that succeeded, so the
+  first visitor meets the login form instead of the setup screen. Kavita stops
+  accepting that registration once an admin exists, so on an install that
+  already has one the seed only signs in; an account whose admin password was
+  changed afterwards is left as it is. The login is returned by
+  GET /projects/{name}/app-credentials and signs in at /login.
+
+  Adding books: copy files into the library volume, e.g.
   `docker compose -p project cp <dir> app:/library/`, then add /library/<dir>
   as a library in the web UI.
+credentials:
+  login_path: /login
+  fields:
+    KAVITA_ADMIN_USERNAME: {kind: username}
+    KAVITA_ADMIN_EMAIL: {kind: email, value: admin@kavita.local}
+    KAVITA_ADMIN_PASSWORD: {kind: password}

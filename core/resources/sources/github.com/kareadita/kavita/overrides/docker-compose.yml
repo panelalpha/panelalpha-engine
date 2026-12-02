@@ -1,7 +1,29 @@
 # Compose-replace: the repository's Dockerfile only packages prebuilt release
 # artifacts (_output/*.tar.gz, UI/Web/dist). This runs the official image of
-# the current release on named volumes.
+# the current release on named volumes, and registers the admin:
+#   - config (SQLite with the users and the token key) and library on named
+#     volumes that survive redeploys
+#   - `seed` runs the image's own server privately (no published port) against
+#     the same config volume, posts POST /api/account/register with the login
+#     the engine generates and signs in with it, then exits; the app starts
+#     only after it, so /registration/register is never open to a visitor
 services:
+  # The image's server with the seed script as its entrypoint; the container
+  # exits with the script's status. No published port.
+  seed:
+    image: jvmilazz0/kavita:0.9.1
+    restart: "no"
+    entrypoint: ["/bin/bash", "/panelalpha-seed.sh"]
+    # KAVITA_ADMIN_USERNAME / KAVITA_ADMIN_EMAIL / KAVITA_ADMIN_PASSWORD,
+    # generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - config:/kavita/config
+      - library:/library
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 768m
+
   app:
     image: jvmilazz0/kavita:0.9.1
     restart: unless-stopped
@@ -20,6 +42,9 @@ services:
       timeout: 5s
       retries: 60
       start_period: 15s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
     mem_limit: 1g
 
   # No-op gate: `compose up -d` returns only once Kavita answers.
