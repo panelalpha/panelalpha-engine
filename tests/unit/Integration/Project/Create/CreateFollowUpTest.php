@@ -3,6 +3,11 @@
 namespace Tests\Integration\Project\Create;
 
 use App\Lib\Deploy\DeployLog\DeployLogger;
+use App\Lib\Deploy\Registry\ImageLookup;
+use App\Lib\Deploy\Registry\ImageReference;
+use App\Lib\Deploy\Registry\RegistryClient;
+use App\Lib\Deploy\Registry\RegistryCredential;
+use App\Lib\Deploy\Registry\RegistryHttp;
 use App\Lib\Deploy\Source\ArchiveImportMode;
 use App\Lib\Project\Create\CreateFollowUp;
 use App\Lib\Project\Create\FreshWordpress;
@@ -54,6 +59,41 @@ class CreateFollowUpTest extends TestCase
         $followUp?->run($user, null, static fn (string $line) => null);
 
         $this->assertSame([['run', 'deploy_archive', null, ['kind' => 'upload', 'value' => 'upl_x']]], $this->calls->getArrayCopy());
+    }
+
+    public function test_an_image_is_asked_of_its_registry_with_the_login_and_the_token_never_reaches_the_job(): void
+    {
+        $asked = new \ArrayObject;
+        $this->app->instance(RegistryClient::class, new class($asked) extends RegistryClient
+        {
+            public function __construct(private readonly \ArrayObject $asked)
+            {
+                parent::__construct(new RegistryHttp, 'amd64');
+            }
+
+            public function lookup(ImageReference $image, ?RegistryCredential $login = null): ImageLookup
+            {
+                $this->asked[] = [$image->registry, $image->repository, $login?->username, $login?->token];
+
+                return ImageLookup::found([8080], ['/data']);
+            }
+        });
+        $followUp = CreateFollowUp::for(SourceSpec::of([
+            'type' => 'image', 'image' => 'ghcr.io/acme/app:1.4.0', 'auth' => ['type' => 'token', 'username' => 'bot', 'token' => 'ghp_secret'],
+        ]));
+
+        $followUp->assertUsable('imgapp', false);
+        $user = $this->makeUser('imgapp', ['template' => 'dind']);
+        $followUp->claimFor($user);
+        $queued = $followUp->toArray();
+        CreateFollowUp::fromArray($queued)?->run($user, null, static fn (string $line) => null);
+
+        $this->assertSame([['ghcr.io', 'acme/app', 'bot', 'ghp_secret']], $asked->getArrayCopy());
+        $this->assertStringNotContainsString('ghp_secret', (string) json_encode($queued));
+        $this->assertSame(['type' => 'image', 'image' => 'ghcr.io/acme/app:1.4.0', 'port' => 8080, 'volumes' => ['data' => '/data'], 'auth' => 'token'], $followUp->sourceDetails());
+        $this->assertSame('ghcr.io bot ghp_secret', $user->refresh()->getRegistryAuth());
+        $this->assertSame('deploy_archive', $this->calls[0][1]);
+        $this->assertSame('image', $this->calls[0][3]['kind']);
     }
 
     /** The account's own deploy waited for these files: it runs again while the archive deploys under its log. */

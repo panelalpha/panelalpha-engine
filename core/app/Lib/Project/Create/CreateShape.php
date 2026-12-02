@@ -28,6 +28,8 @@ final class CreateShape
 
     public const SOURCE_BACKUP = 'backup';
 
+    public const SOURCE_IMAGE = 'image';
+
     /** The sources read from a backup store: the restored project is of the kind its manifest says. */
     public const STORED_SOURCE_TYPES = [self::SOURCE_TEMPLATE, self::SOURCE_BACKUP];
 
@@ -39,10 +41,11 @@ final class CreateShape
         self::SOURCE_WORDPRESS,
         self::SOURCE_TEMPLATE,
         self::SOURCE_BACKUP,
+        self::SOURCE_IMAGE,
     ];
 
     /** What an attach to an existing project takes: the source types that deploy into one. */
-    public const ATTACHABLE_SOURCE_TYPES = [self::SOURCE_GIT, self::SOURCE_ARCHIVE, self::SOURCE_PROJECT, self::SOURCE_TEMPLATE, self::SOURCE_BACKUP];
+    public const ATTACHABLE_SOURCE_TYPES = [self::SOURCE_GIT, self::SOURCE_ARCHIVE, self::SOURCE_PROJECT, self::SOURCE_TEMPLATE, self::SOURCE_BACKUP, self::SOURCE_IMAGE];
 
     public const AUTH_NONE = 'none';
 
@@ -113,6 +116,7 @@ final class CreateShape
         self::SOURCE_WORDPRESS => ['title', 'admin', 'locale', 'version'],
         self::SOURCE_TEMPLATE => ['container', 'name', 'wordpress'],
         self::SOURCE_BACKUP => ['container', 'project', 'backup'],
+        self::SOURCE_IMAGE => ['image', 'port', 'volumes', 'command', 'auth'],
     ];
 
     public const AUTH_KEYS = ['type', 'token', 'key'];
@@ -193,7 +197,7 @@ final class CreateShape
     public static function impliedRuntime(string $sourceType): ?string
     {
         return match ($sourceType) {
-            self::SOURCE_GIT, self::SOURCE_ARCHIVE => self::RUNTIME_CONTAINER,
+            self::SOURCE_GIT, self::SOURCE_ARCHIVE, self::SOURCE_IMAGE => self::RUNTIME_CONTAINER,
             self::SOURCE_WORDPRESS => self::RUNTIME_PHP_HOSTING,
             default => null,
         };

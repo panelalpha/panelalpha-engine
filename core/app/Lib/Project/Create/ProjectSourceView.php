@@ -68,7 +68,7 @@ final class ProjectSourceView
             return null;
         }
 
-        $shown = array_intersect_key($source, array_flip(['type', 'upload_id', 'url', 'path', 'from', 'container', 'name', 'project', 'backup']));
+        $shown = array_intersect_key($source, array_flip(['type', 'upload_id', 'url', 'path', 'from', 'container', 'name', 'project', 'backup', 'image', 'port', 'volumes', 'command', 'auth']));
         if ($shown['type'] === CreateShape::SOURCE_ARCHIVE && is_string($shown['url'] ?? null)) {
             $shown['url'] = ArchiveSource::shownUrl($shown['url']);
         }
