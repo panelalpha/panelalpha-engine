@@ -2,8 +2,18 @@
 # This runs upstream's published image of the current stable release.
 services:
   app:
-    image: gtstef/filebrowser:1.5.6-stable
+    image: gtstef/filebrowser:2.1.0-stable
     restart: unless-stopped
+    # The app's own environment knob (backend/pkg/settings/config.go,
+    # loadEnvConfig): FILEBROWSER_ADMIN_PASSWORD fills
+    # auth.methods.password.adminPassword, so the only account is created with
+    # it on first start and the stored one is synced to it on every later
+    # start. FILEBROWSER_ADMIN_USERNAME is not read by the app, which always
+    # names the admin "admin" (its config default); it is delivered so the
+    # engine's app-credentials answer the whole login. Both are generated and
+    # kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
     volumes:
       - data:/home/filebrowser/data
       - files:/srv
@@ -16,7 +26,7 @@ services:
 
   # /srv is root-owned in the image and the app runs as uid 1000.
   volume-init:
-    image: gtstef/filebrowser:1.5.6-stable
+    image: gtstef/filebrowser:2.1.0-stable
     restart: "no"
     user: "0:0"
     entrypoint: ["chown", "1000:1000", "/srv"]
