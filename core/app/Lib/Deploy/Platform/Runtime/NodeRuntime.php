@@ -1111,7 +1111,7 @@ final class NodeRuntime implements Runtime
         $install = JsPackageManager::installCommand($pm, $files, $package, $context->projectDir);
 
         $resolved = self::withEntryPointDefault(
-            self::withDeclaredStart(self::finalizeWith($partial, $pm, $install, $context->scripts()), $partial, $context),
+            self::withDeclaredStart(self::finalizeWith($partial, $pm, $install, $context->scripts(), self::turboWorkspaceBuild($context, $partial, $pm)), $partial, $context),
             $package,
             $context
         );
@@ -1315,10 +1315,11 @@ final class NodeRuntime implements Runtime
         array $partial,
         string $pm,
         string $install,
-        array $scripts
+        array $scripts,
+        ?string $workspaceBuild = null
     ): array {
         $runtime = $partial['runtime'];
-        $build = self::buildCommandFor($runtime, $pm, $scripts, $partial);
+        $build = self::buildCommandFor($runtime, $pm, $scripts, $partial, $workspaceBuild);
 
         $start = '';
         if ($runtime === 'node') {
@@ -1351,13 +1352,216 @@ final class NodeRuntime implements Runtime
      * @param  array<string, mixed>  $scripts
      * @param  array<string, mixed>  $partial
      */
-    private static function buildCommandFor(mixed $runtime, string $pm, array $scripts, array $partial): string
-    {
+    private static function buildCommandFor(
+        mixed $runtime,
+        string $pm,
+        array $scripts,
+        array $partial,
+        ?string $workspaceBuild = null
+    ): string {
         if ($runtime === 'nginx' && trim((string) ($partial['workspace_relative'] ?? ''), '/') === '') {
             return self::nginxAssetBuildCommand($pm, $scripts, $partial);
         }
 
-        return JsPackageManager::resolveLifecycleCommand($pm, $scripts, 'build', $partial);
+        return JsPackageManager::resolveLifecycleCommand($pm, $scripts, 'build', $partial, $workspaceBuild);
+    }
+
+    /**
+     * The app built through the repository's turbo task graph, when that graph is the only thing that
+     * builds the workspace packages it imports.
+     *
+     * GROWI (`github.com/growilabs/growi`, Monitoring group `ac374869ee97cba6`): `apps/app` imports
+     * `@growi/core` and friends, which are `workspace:` dependencies whose package.json points at
+     * `dist/index.cjs` — written by their own `build`. The root package.json has no `build` script, so
+     * the recipe fell back to `next build` inside `apps/app`; Next loads `next.config.ts` before any
+     * build step, that file imports `@growi/core`, and the deploy dies on
+     * `Cannot find module '/app/apps/app/node_modules/@growi/core/dist/index.cjs'`. The repo's own
+     * `apps/app/turbo.json` declares `build` depending on `^build` and on its generated styles, so the
+     * filtered turbo build is what the repository itself runs (`pnpm run app:build`).
+     *
+     * Only engaged when a workspace dependency's declared entry files are all missing — otherwise the
+     * framework default is left alone.
+     *
+     * @param  array<string, mixed>  $partial
+     */
+    private static function turboWorkspaceBuild(ProjectContext $context, array $partial, string $pm): ?string
+    {
+        $relative = trim((string) ($partial['workspace_relative'] ?? ''), '/');
+        if ($relative === '') {
+            return null;
+        }
+
+        $app = $context->json($relative.'/package.json');
+        if (! is_array($app)) {
+            return null;
+        }
+        $scripts = is_array($app['scripts'] ?? null) ? $app['scripts'] : [];
+        if (! JsPackageManager::hasScript($scripts, 'build')) {
+            return null;
+        }
+
+        if (! self::usesTurbo($context, $relative)) {
+            return null;
+        }
+
+        if (self::unbuiltWorkspaceDependencies($context, $app) === []) {
+            return null;
+        }
+
+        $name = is_string($app['name'] ?? null) ? trim($app['name']) : '';
+
+        return JsPackageManager::turboWorkspaceBuild($pm, $name === '' ? './'.$relative : $name);
+    }
+
+    /** Turbo is this repository's task runner: a turbo.json (root or package) and turbo as a dependency. */
+    private static function usesTurbo(ProjectContext $context, string $relative): bool
+    {
+        if (! $context->isFile('turbo.json') && ! $context->isFile($relative.'/turbo.json')) {
+            return false;
+        }
+
+        return $context->hasDep('turbo');
+    }
+
+    /**
+     * Workspace dependencies (`workspace:`) whose declared entry files are all absent from the checkout,
+     * which is what an unbuilt package looks like.
+     *
+     * @param  array<string, mixed>  $app  the app's package.json
+     * @return list<string>
+     */
+    private static function unbuiltWorkspaceDependencies(ProjectContext $context, array $app): array
+    {
+        $index = self::workspacePackageIndex($context);
+        if ($index === []) {
+            return [];
+        }
+
+        $names = [];
+        foreach (['dependencies', 'devDependencies'] as $section) {
+            if (! is_array($app[$section] ?? null)) {
+                continue;
+            }
+            foreach ($app[$section] as $name => $version) {
+                if (is_string($name) && is_string($version) && str_starts_with(trim($version), 'workspace:')) {
+                    $names[$name] = true;
+                }
+            }
+        }
+
+        $unbuilt = [];
+        foreach (array_keys($names) as $name) {
+            if (! isset($index[$name])) {
+                continue;
+            }
+            $dir = $index[$name];
+            $member = $context->json($dir.'/package.json');
+            if (! is_array($member)) {
+                continue;
+            }
+            $scripts = is_array($member['scripts'] ?? null) ? $member['scripts'] : [];
+            if (! JsPackageManager::hasScript($scripts, 'build')) {
+                continue;
+            }
+            $entries = JsPackageManager::builtEntryFiles($member);
+            if ($entries === []) {
+                continue;
+            }
+            foreach ($entries as $entry) {
+                if ($context->isFile($dir.'/'.$entry)) {
+                    continue 2;
+                }
+            }
+
+            $unbuilt[] = $name;
+        }
+
+        return $unbuilt;
+    }
+
+    /**
+     * The repository's declared workspace packages by name, from package.json `workspaces` and
+     * pnpm-workspace.yaml `packages`.
+     *
+     * @return array<string, string> package name => directory relative to the root
+     */
+    private static function workspacePackageIndex(ProjectContext $context): array
+    {
+        $index = [];
+        foreach (self::workspacePatterns($context) as $pattern) {
+            foreach (self::expandWorkspacePattern($context, $pattern) as $dir) {
+                $member = $context->json($dir.'/package.json');
+                $name = is_array($member) ? ($member['name'] ?? null) : null;
+                if (is_string($name) && trim($name) !== '') {
+                    $index[trim($name)] = $dir;
+                }
+            }
+        }
+
+        return $index;
+    }
+
+    /** @return list<string> */
+    private static function workspacePatterns(ProjectContext $context): array
+    {
+        $patterns = JsPackageManager::workspaces($context->package() ?? []);
+
+        if ($context->isFile('pnpm-workspace.yaml')) {
+            $yaml = null;
+            try {
+                $yaml = Yaml::parse((string) $context->contents('pnpm-workspace.yaml'));
+            } catch (\Throwable) {
+                // An unreadable workspace file names no packages.
+            }
+            $declared = is_array($yaml) && is_array($yaml['packages'] ?? null) ? $yaml['packages'] : [];
+            foreach ($declared as $entry) {
+                if (is_string($entry) && trim($entry) !== '') {
+                    $patterns[] = $entry;
+                }
+            }
+        }
+
+        return array_values(array_unique($patterns));
+    }
+
+    /**
+     * A workspace pattern's directories: `apps/*` and a plain path are what these files use. A deeper
+     * glob is left alone rather than guessed at.
+     *
+     * @return list<string>
+     */
+    private static function expandWorkspacePattern(ProjectContext $context, string $pattern): array
+    {
+        $pattern = trim($pattern, " \t\n\r\0\x0B/");
+        if ($pattern === '' || $pattern === '.' || preg_match('#(^|/)\.\.(/|$)#', $pattern) === 1) {
+            return [];
+        }
+
+        $star = strpos($pattern, '*');
+        if ($star === false) {
+            return is_file($context->path($pattern).'/package.json') ? [$pattern] : [];
+        }
+
+        $segments = explode('/', $pattern);
+        if (end($segments) !== '*' || substr_count($pattern, '*') > 1) {
+            return [];
+        }
+        array_pop($segments);
+        $parent = implode('/', $segments);
+        $base = $parent === '' ? $context->projectDir : $context->path($parent);
+
+        $dirs = [];
+        foreach (ProjectContext::entries($base) as $name) {
+            if ($name === '.' || $name === '..' || str_starts_with($name, '.')) {
+                continue;
+            }
+            $dir = $parent === '' ? $name : $parent.'/'.$name;
+            if (is_file($context->path($dir).'/package.json')) {
+                $dirs[] = $dir;
+            }
+        }
+
+        return $dirs;
     }
 
     /**

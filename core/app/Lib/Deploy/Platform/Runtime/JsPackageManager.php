@@ -939,7 +939,8 @@ class JsPackageManager
         string $pm,
         array $scripts,
         string $kind,
-        array $partial
+        array $partial,
+        ?string $workspaceBuild = null
     ): string {
         $slug = trim((string) ($partial['workspace_slug'] ?? ''));
         $pkg = trim((string) ($partial['workspace_package'] ?? ''));
@@ -956,6 +957,13 @@ class JsPackageManager
             }
 
             return self::scriptCommand($pm, $kind);
+        }
+
+        // The repository's task graph, when it is the only thing that builds the workspace packages
+        // the app imports (a package-level turbo.json carrying `^build`): the framework default would
+        // run without them and die on their first missing `dist/` file.
+        if ($kind === 'build' && $workspaceBuild !== null && $workspaceBuild !== '') {
+            return $workspaceBuild;
         }
 
         if (empty($partial[$defaultKey])) {
@@ -1025,14 +1033,84 @@ class JsPackageManager
             $prefix = $m[1].' ';
         }
 
-        $runner = match ($pm) {
+        return $prefix.self::execRunner($pm).$turbo;
+    }
+
+    /**
+     * One workspace package built through the repository's turbo task graph: its own `build` task, plus
+     * whatever that task declares it depends on (`^build`, generators) — turbo orders them, a bare
+     * `next build` cannot. GROWI's `apps/app/turbo.json` is the shape: `build` depends on `^build` and on
+     * the app's own generated styles, while its root package.json has no `build` script at all.
+     */
+    public static function turboWorkspaceBuild(string $pm, string $filter): string
+    {
+        return self::execRunner($pm).'turbo run build --filter='.escapeshellarg($filter);
+    }
+
+    /** The way each manager runs a binary from the project's own node_modules/.bin. */
+    private static function execRunner(string $pm): string
+    {
+        return match ($pm) {
             'bun' => 'bunx ',
             'pnpm' => 'pnpm exec ',
             'yarn' => 'yarn exec ',
             default => 'npx ',
         };
+    }
 
-        return $prefix.$runner.$turbo;
+    /**
+     * The files a package.json says its build writes: `main`, `module`, `browser` and every target in
+     * `exports`. Only paths inside the package, without the leading `./`, and never a glob.
+     *
+     * A workspace dependency whose declared files are all absent has not been built in this checkout.
+     *
+     * @param  array<string, mixed>  $package
+     * @return list<string>
+     */
+    public static function builtEntryFiles(array $package): array
+    {
+        $declared = [];
+        foreach (['main', 'module', 'browser'] as $key) {
+            if (isset($package[$key]) && is_string($package[$key])) {
+                $declared[] = $package[$key];
+            }
+        }
+        if (is_array($package['exports'] ?? null)) {
+            self::collectExportTargets($package['exports'], $declared);
+        }
+
+        $paths = [];
+        foreach ($declared as $entry) {
+            $path = trim($entry);
+            if (str_starts_with($path, './')) {
+                $path = substr($path, 2);
+            }
+            if ($path === '' || str_contains($path, '*')
+                || str_starts_with($path, '/')
+                || preg_match('#^[a-z][a-z0-9+.-]*:#i', $path) === 1
+                || preg_match('#(^|/)\.\.(/|$)#', $path) === 1) {
+                continue;
+            }
+            $paths[$path] = true;
+        }
+
+        return array_keys($paths);
+    }
+
+    /** @param  list<string>  $out */
+    private static function collectExportTargets(mixed $node, array &$out): void
+    {
+        if (is_string($node)) {
+            $out[] = $node;
+
+            return;
+        }
+        if (! is_array($node)) {
+            return;
+        }
+        foreach ($node as $child) {
+            self::collectExportTargets($child, $out);
+        }
     }
 
     /**
