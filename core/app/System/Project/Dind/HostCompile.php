@@ -384,8 +384,9 @@ class HostCompile
     }
 
     /**
-     * Compile, again on another JDK when the build refuses this one, and a failed bun compile on Node when
-     * $mayRetryOnNode, never where node_modules ships: that would leave bun-only packages for Node.
+     * Compile, again on another JDK when the build refuses this one, in the Debian Go image when a Go build needs cgo,
+     * and a failed bun compile on Node when $mayRetryOnNode, never where node_modules ships: that would leave bun-only
+     * packages for Node.
      *
      * @param  array<string, mixed>  $decision
      */
@@ -408,10 +409,13 @@ class HostCompile
             $this->runContainer($projectDir, $image, $installCmd, $buildCmd, $recipeEnv, $isolateNodeModules, $isNode, $appRoot, $this->engineSteps($decision, $projectDir));
         } catch (\Exception $e) {
             $jdkImage = $e instanceof DeployCancelledException ? null : self::retryJdkImage($decision, $e->getMessage());
+            $cgoImage = $e instanceof DeployCancelledException ? null : self::retryCgoImage($decision, $image, $e->getMessage());
             $unfrozen = $isNode ? self::unfrozenInstallAfter($e, $installCmd) : null;
             $toolchainImage = $isNode ? $this->toolchainImageAfter($e, $image) : null;
             if ($jdkImage !== null) {
                 $this->compileOnOtherJdk($decision, $projectDir, $jdkImage, $installCmd, $buildCmd, $recipeEnv, $appRoot);
+            } elseif ($cgoImage !== null) {
+                $this->compileWithCgo($decision, $e, $projectDir, $image, $cgoImage, $installCmd, $buildCmd, $recipeEnv, $appRoot);
             } elseif ($unfrozen !== null) {
                 $this->compileWithoutFrozenLockfile($logger, $projectDir, $image, $installCmd, $buildCmd, $recipeEnv, $isolateNodeModules, $appRoot);
             } elseif ($toolchainImage !== null) {
@@ -1183,6 +1187,52 @@ class HostCompile
             $jdkImage,
             $this->project->userModel()->getChownString()
         );
+    }
+
+    /**
+     * The Debian Go image for a Go compile in the alpine one that failed on packages it needs cgo for
+     * ({@see GoRuntime::cgoDiagnosis()}); null for any other failure, strategy or image, an operator's own included.
+     *
+     * @param  array<string, mixed>  $decision
+     */
+    public static function retryCgoImage(array $decision, string $image, string $failure): ?string
+    {
+        if (($decision['strategy'] ?? null) !== Strategies::GO
+            || trim((string) ($decision['image'] ?? '')) !== $image
+            || GoRuntime::cgoPackages($failure) === []
+        ) {
+            return null;
+        }
+
+        return GoRuntime::cgoImage($image);
+    }
+
+    /**
+     * Compile again where cgo works, then run the app there: the binary links glibc, which alpine lacks.
+     *
+     * @param  array<string, mixed>  $decision
+     * @param  array<string, mixed>  $env
+     */
+    private function compileWithCgo(
+        array $decision,
+        \Exception $failure,
+        string $projectDir,
+        string $image,
+        string $cgoImage,
+        string $install,
+        string $build,
+        array $env,
+        string $appRoot
+    ): void {
+        $logger = $this->project->shell()->logger();
+        $logger?->info(
+            'The Go build needs cgo for '.implode(', ', GoRuntime::cgoPackages($failure->getMessage()))
+            ." and {$image} has no C compiler; compiling again in {$cgoImage}, which the app then runs on"
+        );
+        $this->runContainer($projectDir, $cgoImage, $install, $build, $env, false, false, $appRoot, $this->engineSteps($decision, $projectDir));
+        if (! $this->project->composeWriter()->replaceAppImage($image, $cgoImage, $this->project->userModel()->getChownString())) {
+            $logger?->warn("Could not point the app at {$cgoImage}; it may not start on {$image}");
+        }
     }
 
     /**

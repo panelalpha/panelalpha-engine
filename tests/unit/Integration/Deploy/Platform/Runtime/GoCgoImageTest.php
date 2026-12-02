@@ -149,10 +149,28 @@ class GoCgoImageTest extends TestCase
     public function test_the_build_turns_cgo_on_only_when_the_graph_needs_it(): void
     {
         $this->write('go.mod', "module example.com/app\n\ngo 1.22\n");
-        $this->assertStringNotContainsString('CGO_ENABLED', GoRuntime::buildCommand($this->dir));
+        $this->assertStringNotContainsString('CGO_ENABLED=1 go build', GoRuntime::buildCommand($this->dir));
 
         $this->write('go.sum', "github.com/!data!dog/zstd v1.5.7 h1:abc=\n");
         $this->assertStringContainsString('&& CGO_ENABLED=1 go build -o app .', GoRuntime::buildCommand($this->dir));
+    }
+
+    /**
+     * A cgo-only package the list does not know (wasmtime-go, go-ethereum's secp256k1) still fails with cgo off; that
+     * build names it, so the compile runs again on the Debian image. A build with cgo on has nothing to name.
+     */
+    public function test_a_build_without_cgo_names_the_packages_it_needed_cgo_for_when_it_fails(): void
+    {
+        $this->write('go.mod', "module example.com/app\n\ngo 1.22\n");
+        $command = GoRuntime::buildCommand($this->dir);
+
+        $this->assertStringContainsString('{ go build -o app . || { [ "$(go env CGO_ENABLED)" != 0 ] || CGO_ENABLED=1 go list -e -deps', $command);
+        $this->assertStringContainsString(GoRuntime::CGO_MARKER, $command);
+        // A deploy template reads `{{word}}` as a variable.
+        $this->assertDoesNotMatchRegularExpression('/\{\{\s*[A-Za-z0-9_]+\s*\}\}/', $command);
+
+        $this->write('go.sum', "github.com/!data!dog/zstd v1.5.7 h1:abc=\n");
+        $this->assertStringNotContainsString(GoRuntime::CGO_MARKER, GoRuntime::buildCommand($this->dir));
     }
 
     // ----------------------------------------------------------- the decision

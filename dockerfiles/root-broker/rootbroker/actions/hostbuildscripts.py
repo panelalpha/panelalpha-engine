@@ -54,6 +54,7 @@ ARTISAN_WORD = re.compile(r'[A-Za-z0-9_=:./\\-]+', re.ASCII)
 GO_OUTPUT = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*', re.ASCII)
 GO_DIRECTORY = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.+@-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.+@-]*)*', re.ASCII)
 GO_GIT = '{ command -v git >/dev/null 2>&1 || apk add --no-cache git >/dev/null 2>&1; } || true'
+GO_CGO_MARKER = 'PANELALPHA: Go package needs cgo: '
 VENV = 'python -m venv .venv'
 PIP = '.venv/bin/pip install '
 PYTHON_INSTALLS = {
@@ -250,12 +251,22 @@ def publishes(commands):
 
 def go_build(output, package, cgo, ambiguous):
     """`go build` of `package` into `output`, with git for modules fetched from a VCS, failing when it built no
-    program; naming the packages it picked among."""
+    program; naming the packages it picked among, and, when a build without cgo fails, the packages it needed cgo
+    for, which the engine reads to compile again on its Debian image."""
     note = '' if not ambiguous else 'echo ' + escapeshellarg(
         f'PANELALPHA: several Go main packages ({", ".join(ambiguous)}); building {package}. '
         'Set the build command to choose another.') + ' && '
-    return (f'{note}{GO_GIT} && {"CGO_ENABLED=1 " if cgo else ""}go build -o {output} {package}'
+    build = f'go build -o {output} {package}'
+    build = f'CGO_ENABLED=1 {build}' if cgo else f'{{ {build} || {{ {go_cgo_diagnosis(package)}; exit 1; }}; }}'
+    return (f'{note}{GO_GIT} && {build}'
             f' && {{ [ -x {output} ] || {{ echo "PANELALPHA: no runnable Go program found"; exit 1; }}; }}')
+
+
+def go_cgo_diagnosis(package):
+    """With cgo off, the non-standard packages in the program's graph that have cgo files, at most five."""
+    return ('[ "$(go env CGO_ENABLED)" != 0 ] || CGO_ENABLED=1 go list -e -deps'
+            " -f '{{.ImportPath}} {{.Standard}} {{len .CgoFiles}}' " + package + ' 2>/dev/null'
+            " | awk '$2 == \"false\" && $3 > 0 { print \"" + GO_CGO_MARKER + "\" $1 }' | head -n 5 >&2")
 
 
 def python_install(install, group, all_groups, project):

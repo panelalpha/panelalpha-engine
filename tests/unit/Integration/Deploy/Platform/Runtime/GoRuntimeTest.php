@@ -48,7 +48,7 @@ class GoRuntimeTest extends TestCase
 
         $this->assertSame('./cmd/traefik', GoRuntime::mainPackage($this->dir));
         $command = GoRuntime::buildCommand($this->dir);
-        $this->assertStringContainsString('go build -o app ./cmd/traefik &&', $command);
+        $this->assertStringContainsString('go build -o app ./cmd/traefik || {', $command);
         $this->assertStringNotContainsString('several Go main packages', $command);
     }
 
@@ -92,7 +92,7 @@ class GoRuntimeTest extends TestCase
         $this->write('internal/api/server.go', "package api\n");
 
         $this->assertSame('./cmd/stash', GoRuntime::mainPackage($this->dir));
-        $this->assertStringContainsString('go build -o app ./cmd/stash &&', GoRuntime::buildCommand($this->dir));
+        $this->assertStringContainsString('go build -o app ./cmd/stash || {', GoRuntime::buildCommand($this->dir));
     }
 
     public function test_build_constraints_are_evaluated_for_a_linux_build_without_cgo(): void
@@ -148,7 +148,7 @@ class GoRuntimeTest extends TestCase
         $this->assertSame('./cmd/beta', GoRuntime::mainPackage($this->dir));
         $command = GoRuntime::buildCommand($this->dir);
         $this->assertStringContainsString('several Go main packages (cmd/alpha, cmd/beta); building ./cmd/beta', $command);
-        $this->assertStringContainsString('go build -o app ./cmd/beta &&', $command);
+        $this->assertStringContainsString('go build -o app ./cmd/beta || {', $command);
     }
 
     /**
@@ -163,7 +163,7 @@ class GoRuntimeTest extends TestCase
 
         $command = GoRuntime::buildCommand($this->dir, 'https://github.com/teleclimber/Dropserver');
 
-        $this->assertStringContainsString('go build -o app ./cmd/ds-host &&', $command);
+        $this->assertStringContainsString('go build -o app ./cmd/ds-host || {', $command);
         // Still a guess, so the candidates are still named.
         $this->assertStringContainsString('several Go main packages (cmd/ds-dev, cmd/ds-host)', $command);
     }

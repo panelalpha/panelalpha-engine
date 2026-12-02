@@ -121,6 +121,9 @@ final class GoRuntime implements Runtime
         return self::imageTag($requirement->version);
     }
 
+    /** Printed to stderr before each package a failed cgo-off build needs cgo for; {@see cgoPackages()}. */
+    public const CGO_MARKER = 'PANELALPHA: Go package needs cgo: ';
+
     /**
      * $tag, or its Debian variant when this module graph compiles C; a tag that is not a plain `golang:<minor>`
      * one (a catalogue override, a recipe's own image) is kept. Applied to the whole decision, so the host
@@ -209,6 +212,7 @@ final class GoRuntime implements Runtime
     /**
      * Builds the resolved package and refuses a non-runnable result: a non-main root builds a mode 644 archive.
      * git (for modules fetched from VCS) is best effort and quiet, since `apk add` needs root and its refusal is no cause.
+     * A failed build without cgo names the packages it needed cgo for ({@see cgoDiagnosis()}).
      */
     public static function buildCommand(string $projectDir, ?string $sourceUrl = null): string
     {
@@ -218,7 +222,7 @@ final class GoRuntime implements Runtime
         }
 
         return self::ambiguityNote($package, $ambiguous).'{ command -v git >/dev/null 2>&1 || apk add --no-cache git >/dev/null 2>&1; } || true'
-            .' && '.self::cgoPrefix(ProjectContext::at($projectDir)).'go build -o '.self::OUTPUT.' '.$package
+            .' && '.self::compile($package, self::needsCgo(ProjectContext::at($projectDir)))
             .' && { [ -x '.self::OUTPUT.' ] || { echo "PANELALPHA: no runnable Go program found"; exit 1; }; }';
     }
 
@@ -241,12 +245,53 @@ final class GoRuntime implements Runtime
     }
 
     /**
-     * `CGO_ENABLED=1 ` for a module graph that compiles C, so a build image that carries a compiler uses it;
-     * empty otherwise, where cgo would only stop at a missing gcc.
+     * `go build`, with cgo on for a module graph that compiles C, so a build image that carries a compiler uses it.
+     * Otherwise cgo would only stop at a missing gcc, and a failure names what it needed cgo for instead.
      */
-    private static function cgoPrefix(ProjectContext $context): string
+    private static function compile(string $package, bool $cgo): string
     {
-        return self::needsCgo($context) ? 'CGO_ENABLED=1 ' : '';
+        $build = 'go build -o '.self::OUTPUT.' '.$package;
+
+        return $cgo ? 'CGO_ENABLED=1 '.$build : '{ '.$build.' || { '.self::cgoDiagnosis($package).'; exit 1; }; }';
+    }
+
+    /**
+     * The alpine image has no C compiler, so `go` turns cgo off, and a package that only builds with it but is not on
+     * {@see CGO_MODULES} (wasmtime-go, go-ethereum's secp256k1) fails on `undefined:` or "build constraints exclude
+     * all Go files". Lists, with cgo on, the non-standard packages in the program's graph that have cgo files; nothing
+     * when cgo was on. No `{{word}}` in the template: a deploy template would read it as a variable.
+     */
+    private static function cgoDiagnosis(string $package): string
+    {
+        return '[ "$(go env CGO_ENABLED)" != 0 ] || CGO_ENABLED=1 go list -e -deps'
+            ." -f '{{.ImportPath}} {{.Standard}} {{len .CgoFiles}}' ".$package.' 2>/dev/null'
+            ." | awk '\$2 == \"false\" && \$3 > 0 { print \"".self::CGO_MARKER."\" \$1 }' | head -n 5 >&2";
+    }
+
+    /**
+     * The packages a failed build's output says need cgo ({@see CGO_MARKER}).
+     *
+     * @return list<string>
+     */
+    public static function cgoPackages(string $output): array
+    {
+        preg_match_all('/^'.preg_quote(self::CGO_MARKER, '/').'(\S+)\s*$/m', $output, $m);
+
+        return array_values(array_unique($m[1]));
+    }
+
+    /**
+     * The Debian image of the same Go minor for an official alpine one (`golang:1.27-alpine` → `golang:1.27-bookworm`): it
+     * has gcc and glibc, which cgo packages and their prebuilt static libraries (go-duckdb, wasmtime-go) need, and
+     * the binary is then run on it. Null for any other image, an operator's own included.
+     */
+    public static function cgoImage(string $image): ?string
+    {
+        if (preg_match('#^(?:docker\.io/(?:library/)?)?golang:(\d+\.\d+(?:\.\d+)?)-alpine(?:\d+(?:\.\d+)*)?$#', $image, $m) !== 1) {
+            return null;
+        }
+
+        return 'golang:'.$m[1].'-'.self::CGO_VARIANT;
     }
 
     /**

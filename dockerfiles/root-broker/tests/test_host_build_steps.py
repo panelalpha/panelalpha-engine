@@ -177,8 +177,13 @@ class StepsTest(unittest.TestCase):
 
     def test_a_go_build_fails_without_a_program_and_names_what_it_picked_among(self):
         self.assertEqual(scripts.go_build('app', '.', False, ()), (
-            f'{scripts.GO_GIT} && go build -o app . && {{ [ -x app ] || '
+            f'{scripts.GO_GIT} && {{ go build -o app . || {{ {scripts.go_cgo_diagnosis(".")}; exit 1; }}; }} && {{ [ -x app ] || '
             '{ echo "PANELALPHA: no runnable Go program found"; exit 1; }; }'
+        ))
+        self.assertEqual(scripts.go_cgo_diagnosis('./cmd/api'), (
+            '[ "$(go env CGO_ENABLED)" != 0 ] || CGO_ENABLED=1 go list -e -deps'
+            " -f '{{.ImportPath}} {{.Standard}} {{len .CgoFiles}}' ./cmd/api 2>/dev/null"
+            ' | awk \'$2 == "false" && $3 > 0 { print "PANELALPHA: Go package needs cgo: " $1 }\' | head -n 5 >&2'
         ))
         script = scripts.go_build('server', './cmd/api', True, ('cmd/api', 'cmd/worker'))
         self.assertTrue(script.startswith("echo 'PANELALPHA: several Go main packages (cmd/api, cmd/worker); building "
