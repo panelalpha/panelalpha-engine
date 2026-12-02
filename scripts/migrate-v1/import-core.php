@@ -9,6 +9,7 @@
  * already holds projects.
  */
 
+use App\Models\Admin;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -36,11 +37,8 @@ if (DB::table('users')->exists()) {
     fwrite(STDERR, "This core already has projects; import only into a fresh install.\n");
     exit(1);
 }
-$rootAdmin = DB::table('admins')->where('name', 'root')->value('id');
-if ($rootAdmin === null) {
-    fwrite(STDERR, "No root admin in this core.\n");
-    exit(1);
-}
+// The installer creates it with its first token, which comes after the import.
+$rootAdmin = Admin::rootAccount()->id;
 
 // Encoded as Laravel encodes a JSON column, so the stored text matches what Engine 1.0 wrote.
 $encode = fn ($value) => is_array($value) || is_object($value) ? json_encode($value) : $value;

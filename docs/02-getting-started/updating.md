@@ -131,6 +131,9 @@ The number should be higher than the one you noted in step 1. Then open one of y
 
 ## Troubleshooting
 
+**"In-place upgrade from PanelAlpha Engine 1.0 to 2.0 is not supported."**
+This VPS is still on Engine 1.0, which is moved rather than updated: see [Moving from Engine 1.0](moving-from-engine-1.md).
+
 **Support asked me to install a specific version.**
 Name it after `sh -s --`. Check your spelling before pressing Enter: a typo in the version flag quietly installs something other than the version you meant.
 
