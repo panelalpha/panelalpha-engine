@@ -106,6 +106,7 @@ class ReadOnlyStorageTest extends TestCase
         foreach ([Ftp::class, S3::class] as $driver) {
             $filesystem = $this->createMock(FilesystemOperator::class);
             $filesystem->expects($this->once())->method('listContents')->with('', false)->willReturn(new DirectoryListing([]));
+            $filesystem->method('directoryExists')->willReturn(true);
             $filesystem->expects($this->never())->method('write');
             $filesystem->expects($this->never())->method('writeStream');
             $filesystem->expects($this->never())->method('delete');
