@@ -777,14 +777,59 @@ class HostCompile
     {
         foreach (array_unique([$appRoot, '']) as $candidate) {
             $root = $this->packageJson($projectDir, $candidate);
-            $pnpmWorkspace = $this->project->projectTree()
-                ->readIn($projectDir, self::subtreePrefix($candidate).'pnpm-workspace.yaml') !== null;
-            if ($root !== null && JsPackageManager::isJsWorkspace($root, $pnpmWorkspace ? ['pnpm-workspace.yaml' => true] : [])) {
-                return ['package' => $root, 'root' => $candidate, 'workspace' => true];
+            if ($root === null) {
+                continue;
             }
+            $prefix = self::subtreePrefix($candidate);
+            $pnpmWorkspace = $this->project->projectTree()
+                ->readIn($projectDir, $prefix.'pnpm-workspace.yaml') !== null;
+            if (! JsPackageManager::isJsWorkspace($root, $pnpmWorkspace ? ['pnpm-workspace.yaml' => true] : [])) {
+                continue;
+            }
+            if (! $this->workspaceBuildsSomething($projectDir, $prefix, $root, $pnpmWorkspace)) {
+                continue;
+            }
+
+            return ['package' => $root, 'root' => $candidate, 'workspace' => true];
         }
 
         return null;
+    }
+
+    /**
+     * Whether running `build` across the members can do anything at all.
+     *
+     * `npm run build --workspaces` is a hard failure — `npm error No workspaces found!` — when every declared
+     * glob matches nothing, and `--if-present` then builds nothing for a member that exists but declares no
+     * `build`. afterlogic/aurora-files is both at once: its only entry is `modules/CoreWebclient`, installed by
+     * Composer (so absent from the checkout the pass reads), and that module carries no `build` script — its
+     * assets come from the root's `js:build`. Nothing to run, so the pass is skipped instead of failing the
+     * deploy after a fifteen-minute Composer install.
+     *
+     * A glob cannot be resolved here, and members pnpm lists in its own file are not read here either: both are
+     * assumed to build, as before.
+     *
+     * @param  array<string, mixed>  $root  the workspace root package.json, decoded
+     */
+    private function workspaceBuildsSomething(string $projectDir, string $prefix, array $root, bool $pnpmWorkspace): bool
+    {
+        $declared = JsPackageManager::workspaces($root);
+        if ($declared === []) {
+            return $pnpmWorkspace;
+        }
+
+        foreach ($declared as $workspace) {
+            if (str_contains($workspace, '*')) {
+                return true;
+            }
+            $member = $this->packageJson($projectDir, $prefix.$workspace);
+            $scripts = is_array($member['scripts'] ?? null) ? $member['scripts'] : [];
+            if (is_string($scripts['build'] ?? null) && trim($scripts['build']) !== '') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
