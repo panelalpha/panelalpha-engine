@@ -26,6 +26,8 @@ services:
       # the compose dir and it is ~, so .. is ~.
       - .env
       - ../.panelalpha/app-credentials.env
+      # CHHOTO_API_KEY, generated once by hooks/prepare.sh.
+      - ../.panelalpha/chhoto-url/api.env
     environment:
       # Base for generated short links; unknown at deploy time. ComposePlaceholders
       # rewrites this localhost value to the account's public https origin because

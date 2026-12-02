@@ -13,4 +13,18 @@ say() { echo "[chhoto-url] $*" >&2; }
 # exists even before the platform writes it, so `docker compose up` does not
 # abort on a missing file. The account's env_vars are merged in and win.
 touch .env
+
+# The API key for programmatic access, generated once in ~/.panelalpha (survives
+# redeploys; ~/project does not). Not an engine credential: the login page takes
+# the password alone. A key a project carried in its stored credentials (older
+# recipe) is kept.
+STORE="${HOME}/.panelalpha/chhoto-url"
+mkdir -p "${STORE}"
+chmod 700 "${HOME}/.panelalpha" "${STORE}"
+if [ ! -s "${STORE}/api.env" ]; then
+    KEY=$(grep -s '^CHHOTO_API_KEY=' "${HOME}/.panelalpha/app-credentials.env" | head -1 | cut -d= -f2- | tr -d "'\"")
+    [ -n "${KEY}" ] || KEY=$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 40)
+    (umask 077; printf 'CHHOTO_API_KEY=%s\n' "${KEY}" > "${STORE}/api.env")
+fi
+chmod 600 "${STORE}/api.env"
 say "prepare complete"
