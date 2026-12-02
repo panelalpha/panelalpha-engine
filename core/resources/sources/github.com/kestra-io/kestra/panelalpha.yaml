@@ -19,5 +19,20 @@ description: >-
   only once the management endpoint /health (port 8081, not published)
   answers.
 
-  First run is upstream's: the UI asks the first visitor to create the
-  basic-auth user.
+  Kestra OSS always asks for a basic-auth login, and on a new instance its UI
+  sends every visitor to a setup page whose first step creates that only
+  user. A one-shot `seed` service runs Kestra's webserver privately (no
+  published port) against the same database and creates the user through
+  the setup page's own API (POST /api/v1/main/basicAuth) with the login the
+  engine generates (`credentials:` below: e-mail admin@kestra.local and a
+  password, written to ~/.panelalpha/app-credentials.env); the app service
+  starts only after it succeeded, and the UI then opens on its login page.
+  An instance that already has a user (set up before this) is left alone.
+  The user is not set in the server configuration on purpose: Kestra writes
+  a configured login over the stored one at every start, so a password the
+  owner changes later would not survive a restart.
+credentials:
+  login_path: /ui/login
+  fields:
+    KESTRA_ADMIN_EMAIL: {kind: email, value: admin@kestra.local}
+    KESTRA_ADMIN_PASSWORD: {kind: password}

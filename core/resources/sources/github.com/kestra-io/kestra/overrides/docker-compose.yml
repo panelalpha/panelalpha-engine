@@ -1,7 +1,9 @@
 # Compose-replace: the repository's docker-compose.yml is upstream's quick
 # start, which mounts the host Docker socket and /tmp and runs as root. This is
 # the same stack (standalone server on PostgreSQL) at the current release,
-# without the host mounts.
+# without the host mounts, and closes the first-run setup: the basic-auth user
+# is created by `seed` BEFORE the app publishes its port, so the setup page is
+# never open to the first visitor.
 services:
   postgres:
     # Pinned major: Postgres cannot open a datadir from a newer major.
@@ -21,6 +23,41 @@ services:
       start_period: 20s
     mem_limit: 512m
 
+  # Kestra's webserver alone, on the same database, run by
+  # files/panelalpha-seed.sh, which creates the basic-auth user through the
+  # setup page's API when none exists and exits. No published port.
+  seed:
+    image: docker.io/kestra/kestra:v2.0.3
+    restart: "no"
+    entrypoint: ["/bin/sh", "/panelalpha-seed.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # KESTRA_ADMIN_EMAIL / KESTRA_ADMIN_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      JAVA_OPTS: -XX:MaxRAMPercentage=60
+      KESTRA_CONFIGURATION: |
+        datasources:
+          postgres:
+            url: jdbc:postgresql://postgres:5432/kestra
+            driverClassName: org.postgresql.Driver
+            username: kestra
+            password: ${KESTRA_DB_PASSWORD:?generated per account}
+        kestra:
+          repository:
+            type: postgres
+          storage:
+            type: local
+            local:
+              base-path: /tmp/kestra-storage
+          queue:
+            type: postgres
+    volumes:
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 1536m
+
   kestra:
     image: docker.io/kestra/kestra:v2.0.3
     restart: unless-stopped
@@ -33,6 +70,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      seed:
+        condition: service_completed_successfully
     environment:
       JAVA_OPTS: -XX:MaxRAMPercentage=60
       KESTRA_CONFIGURATION: |
