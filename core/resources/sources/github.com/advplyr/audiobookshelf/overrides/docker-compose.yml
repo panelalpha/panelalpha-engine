@@ -1,0 +1,62 @@
+# Compose-replace: the repository's docker-compose.yml is upstream's example
+# (the :latest image, host-path bind mounts, port 13378), and leaves the
+# first-run page that creates the root user open to whoever comes first. This
+# runs the published image of the current release on named volumes and closes
+# that first run:
+#   - config (the SQLite database with users and settings), metadata (covers,
+#     cache, backups) and the audiobooks and podcasts libraries on named volumes
+#   - the root user is created by `seed` BEFORE the app publishes its port
+services:
+  # The server run privately by files/panelalpha-seed.js, which posts the
+  # first-run form (/init) when no root user exists and exits. No published port.
+  seed:
+    image: ghcr.io/advplyr/audiobookshelf:2.38.0
+    restart: "no"
+    command: ["node", "/panelalpha-seed.js"]
+    # ABS_ROOT_USERNAME / ABS_ROOT_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - abs_config:/config
+      - abs_metadata:/metadata
+      - ./panelalpha-seed.js:/panelalpha-seed.js:ro
+    mem_limit: 512m
+
+  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf:2.38.0
+    restart: unless-stopped
+    environment:
+      TZ: Etc/UTC
+    volumes:
+      - abs_config:/config
+      - abs_metadata:/metadata
+      - abs_audiobooks:/audiobooks
+      - abs_podcasts:/podcasts
+    ports:
+      - "13378:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/healthcheck"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 15s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 1g
+
+  # No-op gate: `compose up -d` returns only once Audiobookshelf answers.
+  ready:
+    image: ghcr.io/advplyr/audiobookshelf:2.38.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      audiobookshelf:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  abs_config: {}
+  abs_metadata: {}
+  abs_audiobooks: {}
+  abs_podcasts: {}

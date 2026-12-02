@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Audiobookshelf, a self-hosted audiobook and podcast server: a Node server
+  with its Nuxt web client on :80, SQLite in /config and covers, cache and
+  backups in /metadata. The repository's docker-compose.yml is upstream's
+  example (the :latest image with host-path bind mounts); this recipe runs
+  the published ghcr.io/advplyr/audiobookshelf image of the current release,
+  2.38.0, with config, metadata and the audiobooks and podcasts library
+  folders on named volumes.
+
+  With no root user the web client sends every visitor to a first-run form
+  that creates it (POST /init), open to whoever comes first. A one-shot
+  `seed` service runs the server privately (no published port) against the
+  same volumes and posts that form with the login the engine generates
+  (`credentials:` below: user name root and a password, written to
+  ~/.panelalpha/app-credentials.env); the app service publishes its port
+  only after that. A server that already has a root user is left alone, so
+  a password changed later in the app stays. The web client is served
+  under /audiobookshelf (upstream's default base path). Libraries are added
+  under Settings > Libraries, pointing at /audiobooks or /podcasts.
+credentials:
+  login_path: /audiobookshelf/login
+  fields:
+    ABS_ROOT_USERNAME: {kind: username, value: root}
+    ABS_ROOT_PASSWORD: {kind: password}
