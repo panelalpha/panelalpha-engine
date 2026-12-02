@@ -1,5 +1,7 @@
 # Compose-replace: the repo compose bind-mounts ./data and ./background into
-# ~/project (wiped every deploy). Release image, data on named volumes.
+# ~/project (wiped every deploy). Release image, data on named volumes, and the
+# first account created by `seed` BEFORE the app publishes its port, so the
+# first-run registration is never open to a visitor.
 services:
   app:
     image: alexscifier/neonlink:v1.4.21
@@ -14,7 +16,7 @@ services:
       # Uploaded background images.
       - neonlink-background:/app/public/static/media/background
     depends_on:
-      volume-init:
+      seed:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3333/').then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))"]
@@ -34,6 +36,27 @@ services:
       - neonlink-data:/app/data
       - neonlink-background:/app/public/static/media/background
     mem_limit: 32m
+
+  # The image's own server on 127.0.0.1 (no published port) with the first
+  # account created through its POST /api/users; exits with the script's status.
+  seed:
+    image: alexscifier/neonlink:v1.4.21
+    restart: "no"
+    command: ["node", "/panelalpha-seed.mjs"]
+    # NEONLINK_USERNAME / NEONLINK_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      FASTIFY_ADDRESS: 127.0.0.1
+      FASTIFY_PLUGIN_TIMEOUT: "120000"
+    volumes:
+      - neonlink-data:/app/data
+      - neonlink-background:/app/public/static/media/background
+      - ./panelalpha-seed.mjs:/panelalpha-seed.mjs:ro
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+    mem_limit: 512m
 
   # No-op: `compose up -d` returns once NeonLink answers.
   ready:
