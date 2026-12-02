@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  4ga Boards is a kanban board (a Sails.js API serving the React client) on
+  :1337, published on 3000 by the repository's docker-compose.yml, with
+  Postgres 18 and Redis beside it and every file (avatars, backgrounds,
+  attachments) and the database on named volumes. The engine already points
+  BASE_URL at the public URL and replaces the published SECRET_KEY.
+
+  On a new database the app's own seed (server/db/seeds/default.js, run by
+  `node db/init.js` before the server starts) creates the only admin from
+  DEFAULT_ADMIN_USERNAME / DEFAULT_ADMIN_EMAIL / DEFAULT_ADMIN_PASSWORD and
+  falls back to the public demo / demo when they are unset, which is what a
+  bare deploy got. The engine now generates that login (`credentials:` below,
+  written to ~/.panelalpha/app-credentials.env), and a one-shot `seed` service
+  (overrides/docker-compose.override.yml) runs the same init with it in a
+  container with no published port; the app service starts only after it
+  succeeded. For a database that already existed it adds the generated admin
+  the way the seed does (files/panelalpha-seed.js) and leaves existing users
+  alone. The image is pinned to the current release, 3.3.16.
+
+  Sign in at /login with the username or the e-mail and the password.
+  Registration stays as the app ships it (open; an admin can close it under
+  Settings > Instance).
+credentials:
+  login_path: /login
+  fields:
+    DEFAULT_ADMIN_USERNAME: {kind: username}
+    DEFAULT_ADMIN_EMAIL: {kind: email, value: admin@example.com}
+    DEFAULT_ADMIN_PASSWORD: {kind: password}

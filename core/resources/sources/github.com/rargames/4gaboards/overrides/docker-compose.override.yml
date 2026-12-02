@@ -1,0 +1,34 @@
+# Layered over the repository's docker-compose.yml (Postgres, Redis and the
+# published image on 3000:1337, all data on named volumes):
+#   - pins the image to the current release instead of :latest
+#   - a one-shot `seed` runs the app's own database init (migrations, then on a
+#     new database its seed with DEFAULT_ADMIN_*) with the login the engine
+#     generates, privately (no published port), and the app starts only after
+#     it, so the first visitor never meets the public demo/demo admin
+services:
+  seed:
+    image: ghcr.io/rargames/4gaboards:3.3.16
+    restart: "no"
+    working_dir: /app
+    command: ["/bin/sh", "-c", "node db/init.js && node panelalpha-seed.js"]
+    # DEFAULT_ADMIN_USERNAME / _EMAIL / _PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      DATABASE_URL: postgresql://postgres:notpassword@db/4gaBoards
+      DEFAULT_ADMIN_NAME: Admin
+      NODE_ENV: production
+    volumes:
+      - ./panelalpha-seed.js:/app/panelalpha-seed.js:ro
+    networks:
+      - boards-network
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 512m
+
+  4gaBoards:
+    image: ghcr.io/rargames/4gaboards:3.3.16
+    depends_on:
+      seed:
+        condition: service_completed_successfully
