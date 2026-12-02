@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  OpenList (a fork of AList) is a file-list server over many storage
+  providers: one Go binary serving its web UI and API on :5244, a SQLite
+  database, config.json (with its generated JWT secret) and temp files in
+  /opt/openlist/data. The repository's docker-compose.yml binds the host's
+  /etc/openlist, names its container and publishes 5244 and 5245; this recipe
+  runs the published openlistteam/openlist image of the current release,
+  v4.2.10, with the data on a named volume and only the web port published.
+
+  With no admin OpenList sends every visitor to its setup wizard
+  (/api/public/init/setup), whose form creates the admin; whoever comes first
+  owns the instance. The app's own start-up creates the admin itself, before
+  it listens, when OPENLIST_ADMIN_PASSWORD is set and no admin exists yet: the
+  service gets the login the engine generates (`credentials:` below: username
+  admin, which OpenList always names its first admin, and a password, written
+  to ~/.panelalpha/app-credentials.env), so the wizard is closed before the
+  port answers. An existing admin is left as it is (the variable is read only
+  when there is none; on that first start OpenList prints the password to its
+  container's console, which only the account sees). Storages are added by the admin under Manage.
+credentials:
+  login_path: /@login
+  fields:
+    OPENLIST_ADMIN_USERNAME: {kind: username, value: admin}
+    OPENLIST_ADMIN_PASSWORD: {kind: password}

@@ -1,0 +1,26 @@
+# Compose-replace: the repository's docker-compose.yml binds the host's
+# /etc/openlist, sets container_name and publishes the unused 5245. This runs
+# the published image of the current release with the data on a named volume.
+# OPENLIST_ADMIN_PASSWORD (from the engine's credentials) makes OpenList create
+# its admin on start-up, before it listens, so its setup wizard never opens.
+services:
+  openlist:
+    image: openlistteam/openlist:v4.2.10
+    restart: unless-stopped
+    # As upstream's compose: the image's data directory belongs to root, the
+    # entrypoint refuses to start when it cannot write there.
+    user: "0:0"
+    # OPENLIST_ADMIN_USERNAME / OPENLIST_ADMIN_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      UMASK: "022"
+      TZ: Etc/UTC
+    volumes:
+      - openlist_data:/opt/openlist/data
+    ports:
+      - "5244:5244"
+    mem_limit: 512m
+
+volumes:
+  openlist_data: {}
