@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  ddns-go keeps DNS records of many providers pointed at the host's current
+  IP: one Go binary with a web UI on :9876 and its settings (DNS provider
+  keys, the login) in one YAML file. The repository ships no compose file and
+  its Dockerfile only packages a binary goreleaser built beforehand; this
+  recipe runs the published jeessy/ddns-go image of the current release,
+  v6.18.0, with the settings file on a named volume (-c
+  /root/.ddns_go_config.yaml, as upstream's docker instructions mount /root).
+
+  With no login in its settings ddns-go makes whatever the first visitor
+  types on /login the username and password, within 30 minutes of its start;
+  whoever comes first owns the instance. A one-shot `seed` service runs the
+  image privately (no published port) against the same volume, starts it and
+  posts that first login (/loginFunc) with the login the engine generates
+  (`credentials:` below: username admin and a password, written to
+  ~/.panelalpha/app-credentials.env), with the public URL as referer, as a
+  visitor's own first sign-in would; the app service publishes its port only
+  after that. A settings file that already has a login is left alone. The
+  DNS providers are then configured on the main page.
+extends: compose
+credentials:
+  login_path: /login
+  fields:
+    DDNS_GO_USERNAME: {kind: username, value: admin}
+    DDNS_GO_PASSWORD: {kind: password}

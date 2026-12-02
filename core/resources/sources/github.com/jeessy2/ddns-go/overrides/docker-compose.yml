@@ -1,0 +1,40 @@
+# The repository has no compose file and its Dockerfile packages a prebuilt
+# binary. This runs the published image of the current release with its
+# settings file (DNS provider keys, the login) on a named volume, and sets the
+# login: `seed` makes ddns-go's first sign-in with the login the engine
+# generates BEFORE the app publishes its port.
+services:
+  # The image's binary started by the seed script on 127.0.0.1 only; no
+  # published port. Exits once the login is saved.
+  seed:
+    image: jeessy/ddns-go:v6.18.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "/panelalpha-seed.sh"]
+    # DDNS_GO_USERNAME / DDNS_GO_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      PA_PUBLIC_URL: ${PA_PUBLIC_URL}
+      TZ: Etc/UTC
+    volumes:
+      - ddns_go_data:/root
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 128m
+
+  ddns-go:
+    image: jeessy/ddns-go:v6.18.0
+    restart: unless-stopped
+    command: ["-l", ":9876", "-f", "300", "-c", "/root/.ddns_go_config.yaml"]
+    environment:
+      TZ: Etc/UTC
+    volumes:
+      - ddns_go_data:/root
+    ports:
+      - "9876:9876"
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 128m
+
+volumes:
+  ddns_go_data: {}
