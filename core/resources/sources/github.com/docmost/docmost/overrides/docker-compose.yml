@@ -1,0 +1,107 @@
+# Compose-replace: the repository's docker-compose.yml runs docmost:latest with
+# placeholder secrets (APP_SECRET, the database password) and APP_URL
+# localhost, and leaves the first-run setup open to whoever comes first. This
+# runs the published image of the current release with generated secrets and
+# the account's public URL, and closes that setup:
+#   - APP_SECRET and the database password are generated once by
+#     hooks/prepare.sh into ~/.panelalpha/docmost/secrets.env
+#   - the workspace and its owner are created by `seed` BEFORE the app
+#     publishes its port, so /setup/register is never open to a visitor
+services:
+  # The app's own server run privately by the seed script (it migrates the
+  # database), which posts the first-run setup and exits; no published port.
+  seed:
+    image: docmost/docmost:0.98.0
+    restart: "no"
+    command: ["node", "/panelalpha-seed.js"]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - ../.panelalpha/docmost/secrets.env
+      # DOCMOST_ADMIN_EMAIL / DOCMOST_ADMIN_PASSWORD, generated and kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      APP_URL: ${PA_PUBLIC_URL}
+      REDIS_URL: redis://redis:6379
+    volumes:
+      - docmost:/app/data/storage
+      - ./panelalpha-seed.js:/panelalpha-seed.js:ro
+    mem_limit: 768m
+
+  docmost:
+    image: docmost/docmost:0.98.0
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+    env_file:
+      - ../.panelalpha/docmost/secrets.env
+    environment:
+      APP_URL: ${PA_PUBLIC_URL}
+      REDIS_URL: redis://redis:6379
+    ports:
+      - "3000:3000"
+    volumes:
+      - docmost:/app/data/storage
+    healthcheck:
+      # The image has no curl.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 15s
+    mem_limit: 768m
+
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    env_file:
+      - ../.panelalpha/docmost/secrets.env
+    environment:
+      POSTGRES_DB: docmost
+      POSTGRES_USER: docmost
+    volumes:
+      - db_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U docmost -d docmost -q"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    mem_limit: 384m
+
+  redis:
+    image: redis:8
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    mem_limit: 256m
+
+  # No-op gate: `compose up -d` returns only once Docmost answers. The image
+  # has no shell.
+  ready:
+    image: docmost/docmost:0.98.0
+    restart: "no"
+    entrypoint: ["node", "-e", "process.exit(0)"]
+    depends_on:
+      docmost:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  docmost: {}
+  db_data: {}
+  redis_data: {}

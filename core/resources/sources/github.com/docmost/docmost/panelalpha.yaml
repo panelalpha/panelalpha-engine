@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Docmost is a collaborative wiki and documentation app (a NestJS server that
+  also serves the React client) on :3000, on PostgreSQL 18 and Redis 8 as the
+  repository's docker-compose.yml runs it. That file uses docmost:latest with
+  placeholder secrets and APP_URL localhost; this recipe replaces it with the
+  published image of the current release, docmost/docmost:0.98.0, APP_URL the
+  account's public URL, and APP_SECRET plus the database password generated
+  once by the prepare hook into ~/.panelalpha/docmost/secrets.env. Uploads,
+  the database and Redis are on named volumes.
+
+  With no workspace Docmost sends every visitor to /setup/register, whose
+  POST /api/auth/setup creates the workspace and its owner; whoever comes
+  first owns the instance. A one-shot `seed` service runs the image privately
+  (no published port) against the same database, starts the server (which
+  migrates the database) and posts that setup with the login the engine
+  generates (`credentials:` below: e-mail admin@docmost.local and a password,
+  written to ~/.panelalpha/app-credentials.env), workspace name Docmost. The
+  endpoint answers 403 for good once a workspace exists, so the seed leaves
+  an installed instance alone, and the app service publishes its port only
+  after it. The login is returned by GET /projects/{name}/app-credentials and
+  signs in at /login. Further members are invited by the owner (e-mail needs
+  SMTP settings; invite links can be copied without it). The image has no
+  shell and no curl, so its healthcheck and the `ready` gate use node.
+
+  Measured on 10.10.10.25 (2026-12-02): first deploy 5m (image pulls
+  included), redeploy 1m51s with the seed reporting the workspace exists;
+  POST /api/auth/setup -> 403 "Workspace setup already completed."; the
+  generated owner signs in at /login and lands on /home.
+credentials:
+  login_path: /login
+  fields:
+    DOCMOST_ADMIN_EMAIL: {kind: email, value: admin@docmost.local}
+    DOCMOST_ADMIN_PASSWORD: {kind: password}
