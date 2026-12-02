@@ -1,0 +1,17 @@
+# Layers over the compose file the php strategy generates (the shared PHP base
+# image, ~/project at /app, Apache on 8000, APP_URL and DB_* from the database
+# `database: mysql` provisions). An override rather than a replacement: a
+# compose file in the checkout would turn Flarum into a compose project.
+services:
+  app:
+    # .env is restated so the list is right whether Compose merges or replaces
+    # it. FLARUM_ADMIN_* is the login the engine generated and keeps.
+    env_file:
+      - .env
+      - ../.panelalpha/app-credentials.env
+    # ~/project is emptied on every deploy; what Flarum writes once lives in
+    # ~/.panelalpha/flarum (created by hooks/prepare.sh).
+    volumes:
+      - ../.panelalpha/flarum:/pa
+      - ../.panelalpha/flarum/storage:/app/storage
+      - ../.panelalpha/flarum/assets:/app/public/assets

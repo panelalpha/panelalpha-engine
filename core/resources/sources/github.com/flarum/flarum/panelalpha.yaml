@@ -1,0 +1,49 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Flarum, the forum skeleton (flarum/core 2.x and its bundled extensions) on
+  the engine's Flarum platform: PHP and Apache with public/ as the document
+  root and a MySQL database the engine provisions (DB_*).
+
+  An uninstalled Flarum answers every request with its web installer, and
+  whoever submits it first becomes the forum's administrator. Here the
+  install stage (panelalpha/flarum-setup.sh, before Apache binds) runs
+  `php flarum install` with the database the engine provisioned and the login
+  the engine generates (`credentials:` below: user name admin, e-mail
+  admin@example.com and a password, written to
+  ~/.panelalpha/app-credentials.env), so the installer is never reachable.
+
+  config.php, which the installer writes once, is kept in
+  ~/.panelalpha/flarum and copied back on every boot, because the checkout
+  is emptied on every deploy; storage/ and public/assets/ (avatars, the logo,
+  compiled assets) are bind-mounted from the same directory
+  (overrides/docker-compose.override.yml). A database that already has
+  Flarum's tables without a config.php is never installed over. The forum is
+  open for sign-ups as Flarum ships it; the administrator signs in from the
+  Log In button on the forum's front page.
+extends: flarum
+commands:
+  - id: flarum-setup
+    stage: [install, upgrade]
+    description: 'Restores config.php from ~/.panelalpha/flarum, or installs Flarum with the engine''s admin login when there is none and the database is empty. Idempotent.'
+    run: 'sh panelalpha/flarum-setup.sh'
+    timeout: 600
+  # Restated from the flarum app manifest: `commands` here replaces its list.
+  - id: database-login
+    stage: [install, upgrade]
+    description: 'Flarum''s installer writes the database login and the forum''s address into config.php once. A staging or clone copies that file while the engine hands the copy a database of its own in DB_* and its own APP_URL, so both are put back on every boot, in the form the installer writes, and nothing is written while they already match. Left alone until the installer has written the file.'
+    run: >-
+      php -r '
+      $f = "/app/config.php";
+      $c = is_file($f) ? include $f : null;
+      if ((string) getenv("DB_DATABASE") === "" || !is_array($c["database"] ?? null)) { exit(0); }
+      $n = array_replace_recursive($c, ["database" => ["host" => getenv("DB_HOST"), "port" => (int) getenv("DB_PORT"), "database" => getenv("DB_DATABASE"), "username" => getenv("DB_USERNAME"), "password" => getenv("DB_PASSWORD")]], array_filter(["url" => rtrim((string) getenv("APP_URL"), "/")]));
+      if ($n === $c) { exit(0); }
+      if (file_put_contents($f, "<?php return " . var_export($n, true) . ";") === false) { fwrite(STDERR, "database-login: cannot rewrite $f\n"); exit(1); }
+      fwrite(STDERR, "database-login: $f now points at database " . getenv("DB_DATABASE") . "\n");
+      '
+credentials:
+  login_path: /
+  fields:
+    FLARUM_ADMIN_USERNAME: {kind: username, value: admin}
+    FLARUM_ADMIN_EMAIL: {kind: email, value: admin@example.com}
+    FLARUM_ADMIN_PASSWORD: {kind: password}
