@@ -12,7 +12,23 @@ description: >-
   generates what upstream's deploy/docker/internal.sh writes into .env
   (LOCKBOX_MASTER_KEY, SECRET_KEY_BASE, PGRST_JWT_SECRET, the database
   password and PGRST_DB_URI) once into ~/.panelalpha/tooljet/tooljet.env.
-  TOOLJET_HOST is the account's public URL. First run is upstream's: the
-  first visitor creates the admin account on the setup page.
+  TOOLJET_HOST is the account's public URL. The tooljet service gets 3072m
+  with a 2048 MB node heap (the image's 4096 MB heap does not fit).
+
+  With no user ToolJet sends every visitor to /setup, whose form creates the
+  super admin and the first workspace; whoever comes first owns the instance.
+  A one-shot `seed` service runs the image privately (no published port): its
+  entrypoint migrates the database, then files/panelalpha-seed.js starts the
+  server and posts the setup page's own endpoint
+  (/api/onboarding/setup-super-admin) with the login the engine generates
+  (`credentials:` below: e-mail admin@example.com and a password, written to
+  ~/.panelalpha/app-credentials.env); the endpoint answers 403 once a user
+  exists. The app service publishes its port only after that. A database that
+  already has a user is left alone. Further users are invited by the admin.
+credentials:
+  login_path: /login
+  fields:
+    TOOLJET_ADMIN_EMAIL: {kind: email, value: admin@example.com}
+    TOOLJET_ADMIN_PASSWORD: {kind: password}
 git:
   submodules: []

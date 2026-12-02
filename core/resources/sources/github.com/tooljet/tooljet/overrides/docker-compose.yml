@@ -1,7 +1,9 @@
 # The repository's compose is a development stack building the checkout. This
 # is upstream's deploy/docker/docker-compose-db.yaml of v3.20.235-lts on the
 # release image (Postgres 13, PostgREST for ToolJet Database), with the
-# internal.sh secrets from ~/.panelalpha and a named Postgres volume.
+# internal.sh secrets from ~/.panelalpha and a named Postgres volume, and the
+# first-run setup closed: `seed` creates the super admin with the login the
+# engine generates BEFORE the app publishes its port.
 x-tooljet-env: &tooljet-env
   TOOLJET_HOST: ${PA_PUBLIC_URL}
   SERVE_CLIENT: "true"
@@ -16,8 +18,31 @@ x-tooljet-env: &tooljet-env
   CHECK_FOR_UPDATES: "true"
   USER_SESSION_EXPIRY: "2880"
   DEPLOYMENT_PLATFORM: docker
+  # The image sets --max-old-space-size=4096, more than the container's
+  # limit (which its bundled Redis shares): V8 grew past the limit on first
+  # boot and the kernel killed node. A heap that fits makes it collect.
+  NODE_OPTIONS: --max-old-space-size=2048
 
 services:
+  # The image's entrypoint (bundled Redis, db:setup:prod migrations) with the
+  # seed script as its command: it starts the server privately (no published
+  # port), posts the setup page's own endpoint and exits.
+  seed:
+    image: tooljet/tooljet-ce:v3.20.235-lts
+    restart: "no"
+    env_file:
+      - ../.panelalpha/tooljet/tooljet.env
+      # TOOLJET_ADMIN_EMAIL / TOOLJET_ADMIN_PASSWORD, generated and kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    environment: *tooljet-env
+    command: ["node", "/panelalpha-seed.js"]
+    volumes:
+      - ./panelalpha-seed.js:/panelalpha-seed.js:ro
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    mem_limit: 3072m
+
   tooljet:
     image: tooljet/tooljet-ce:v3.20.235-lts
     restart: always
@@ -30,13 +55,15 @@ services:
     depends_on:
       postgresql:
         condition: service_healthy
+      seed:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/api/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 60
       start_period: 120s
-    mem_limit: 1536m
+    mem_limit: 3072m
 
   postgresql:
     image: postgres:13

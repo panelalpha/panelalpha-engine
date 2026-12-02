@@ -23,11 +23,24 @@ with a warning.
   `~/.panelalpha/tooljet/tooljet.env`.
 - The non-secret settings of `.env.internal.example` are in the compose;
   `TOOLJET_HOST` is the account's public URL.
+- `tooljet` has 3072m and `NODE_OPTIONS=--max-old-space-size=2048`: the
+  image's 4096 MB heap does not fit, and with 1536m node grew past the limit
+  on first boot and was killed by the kernel (Go preview on a.go,
+  2026-11-29). The services together ask for about 3.6 GB.
 - `postgrest` starts after ToolJet is healthy, because ToolJet creates the
   `tooljet_db` database it serves. A no-op `ready` service waits for
   `/api/health`.
 
 ## First run
 
-Upstream's: the first visitor creates the super admin and workspace on the
-setup page.
+Closed by the recipe. Upstream's first run sends every visitor to `/setup`,
+whose form creates the super admin and the first workspace. `credentials:` in
+`panelalpha.yaml` declares the login the engine generates
+(`TOOLJET_ADMIN_EMAIL` admin@example.com, `TOOLJET_ADMIN_PASSWORD`), and a
+one-shot `seed` service runs the release image with no published port: its
+entrypoint migrates the database, then `files/panelalpha-seed.js` starts the
+server, posts `POST /api/onboarding/setup-super-admin` (the setup page's own
+call) and exits. `tooljet` starts only after it, so the setup page never
+answers a visitor. A database that already has a user is left alone, and
+the endpoint itself answers 403 once one exists. The seed boots the server
+once more than a plain deploy on a new account (about a minute).
