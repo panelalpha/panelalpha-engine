@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Noisedash is a self-hosted ambient noise generator (an Express server with a
+  Vue client) on :1432, from the repository's docker-compose.yml: the
+  published image, SQLite on the `db` named volume, uploaded sounds on
+  `samples`, config/default.json from the checkout.
+
+  With no user every visitor is sent to /register, and POST /users creates the
+  first user, an admin, for anyone while the users table is empty; after that
+  only an admin can add users (Admin page). The engine now generates that
+  login (`credentials:` below, written to ~/.panelalpha/app-credentials.env),
+  and a one-shot `seed` service (overrides/docker-compose.override.yml) runs
+  the image privately (no published port) against the same volume, posts that
+  registration with it and signs in to prove it (files/panelalpha-seed.js);
+  the app service starts only after it succeeded, so /setup answers
+  {"setup":false} to the first visitor. A database that already had users
+  gets the admin added the way the route adds one, unless a user of that name
+  exists. The image is pinned to the current release, v0.8.0.
+
+  Sign in at /login with the username and password. Sessions are kept in the
+  container and signed with a secret drawn on every start, so a restart
+  signs everyone out.
+credentials:
+  login_path: /login
+  fields:
+    NOISEDASH_ADMIN_USERNAME: {kind: username}
+    NOISEDASH_ADMIN_PASSWORD: {kind: password}

@@ -1,0 +1,28 @@
+# Layered over the repository's docker-compose.yml (the published image on
+# 1432, SQLite on the `db` volume, uploaded sounds on `samples`, the config
+# file from the checkout):
+#   - pins the image to the current release instead of :latest
+#   - a one-shot `seed` registers the first user (the admin) with the login the
+#     engine generates, privately (no published port), and the app starts only
+#     after it, so the first-user /register screen is never open to a visitor
+services:
+  seed:
+    image: noisedash/noisedash:v0.8.0
+    restart: "no"
+    working_dir: /var/noisedash
+    command: ["node", "panelalpha-seed.js"]
+    # NOISEDASH_ADMIN_USERNAME / NOISEDASH_ADMIN_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - db:/var/noisedash/db
+      - ./config/default.json:/var/noisedash/config/default.json:ro
+      - ./panelalpha-seed.js:/var/noisedash/panelalpha-seed.js:ro
+    mem_limit: 512m
+
+  noisedash:
+    image: noisedash/noisedash:v0.8.0
+    restart: unless-stopped
+    depends_on:
+      seed:
+        condition: service_completed_successfully
