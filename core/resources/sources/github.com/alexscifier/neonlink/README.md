@@ -4,8 +4,9 @@ Self-hosted bookmark service (Node/Fastify, SQLite).
 
 ## Deploying
 
-Nothing to set. Open the site and register: upstream makes the first
-registered user the admin.
+Nothing to set. The engine generates the admin login (`admin` and a password)
+into `~/.panelalpha/app-credentials.env`; sign in at `/login`. The API returns
+it from `GET /projects/{name}/app-credentials`.
 
 ## What the recipe does
 
@@ -18,5 +19,11 @@ registered user the admin.
   which cannot write there, so the app crash-looped with
   `EACCES: permission denied, open '/app/data/secrets.json'`.
 - The image ships neither directory, so Docker creates the volumes root-owned.
-  `volume-init` (same image, one-shot, root) chowns them to uid 1000 before the
-  app starts. `ready` makes `compose up -d` wait for the app to answer.
+  `volume-init` (same image, one-shot, root) chowns them to uid 1000.
+- With no admin, NeonLink's first-run screen asks a visitor to register, and the
+  first registered user becomes the admin. `seed` (same image, one-shot, no
+  published port) starts the server on 127.0.0.1 and registers
+  `NEONLINK_USERNAME`/`NEONLINK_PASSWORD` from `files/panelalpha-seed.mjs`
+  through the app's own `POST /api/users`; it does nothing once an admin exists
+  and never overwrites a password changed in the app. The app starts only after
+  it, and `ready` makes `compose up -d` wait for the app to answer.
