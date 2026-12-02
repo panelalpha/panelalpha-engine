@@ -1,0 +1,50 @@
+# Compose-replace: the repository ships no compose file and its Dockerfile
+# compiles the Go binary from source. This runs the published image of the
+# current release (the one the project's own docker run line names) with the
+# data directory on a named volume:
+#   - /www/allinssl/data: settings.db (the single account, salt, session key),
+#     data.db, monitor.db, accounts.db, private_ca.db, logs, and the
+#     .initialized marker the image's entrypoint leaves after its first-run
+#     init. Kept across redeploys, so that init never runs twice.
+#   - ALLINSSL_USER / ALLINSSL_PWD come from the login the engine generates
+#     and keeps (~/.panelalpha/app-credentials.env); the image's entrypoint
+#     reads them only while .initialized is absent, so the first visitor never
+#     meets the public allinssl / allinssldocker default and a password
+#     changed in the console is not overwritten later.
+#   - ALLINSSL_URL=/ disables the "secure entry" path (upstream initialises a
+#     random one), so the console answers on the project's own domain.
+services:
+  allinssl:
+    image: allinssl/allinssl:v1.1.4
+    restart: unless-stopped
+    env_file:
+      # ALLINSSL_USER / ALLINSSL_PWD, generated and kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      TZ: Etc/UTC
+      ALLINSSL_URL: /
+    volumes:
+      - allinssl_data:/www/allinssl/data
+    ports:
+      - "8888:8888"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8888/login"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 10s
+    mem_limit: 512m
+
+  # No-op gate: `compose up -d` returns only once the login page answers, which
+  # is after the entrypoint's first-run init has created the account.
+  ready:
+    image: allinssl/allinssl:v1.1.4
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      allinssl:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  allinssl_data: {}

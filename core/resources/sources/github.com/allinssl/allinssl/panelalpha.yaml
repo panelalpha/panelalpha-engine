@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  All in SSL is a certificate lifecycle manager -- ACME accounts, DNS and CDN
+  access, deploy targets, expiry monitoring and workflows -- a Go binary
+  serving a Vue console on :8888, with its SQLite databases, the generated
+  session key, logs and any HTTPS material in /www/allinssl/data. The
+  repository's Dockerfile compiles that binary from Go source; this recipe
+  runs the published image of the current release, allinssl/allinssl:v1.1.4,
+  documented by the project's docker run line, with the same data directory on
+  a named volume.
+
+  The app has exactly one account and no registration. The image's own
+  /entrypoint.sh initialises a fresh data directory before the server starts:
+  it sets the username (ALLINSSL_USER), the "secure entry" path
+  (ALLINSSL_URL) and an invalid default password (ALLINSSL_PWD) -- the public
+  allinssl / allinssldocker pair this recipe does not use -- and marks the
+  directory with data/.initialized. The engine now generates that login
+  (`credentials:` below, written to ~/.panelalpha/app-credentials.env) and
+  passes it in, so a fresh deploy's only account is the generated one and the
+  console answers its login page at /login on the project's own domain
+  (ALLINSSL_URL=/ turns the secure-entry path off, where upstream defaults to
+  a random one). data/.initialized keeps init to the first start: a password
+  changed in the console afterwards is not reset by a redeploy, and the stored
+  credentials keep matching it.
+
+  Certificate work is the visitor's to configure. The console's own settings
+  stay empty; nothing external is needed to reach the main screen.
+credentials:
+  login_path: /login
+  fields:
+    ALLINSSL_USER: {kind: username, value: allinssl}
+    ALLINSSL_PWD: {kind: password}
