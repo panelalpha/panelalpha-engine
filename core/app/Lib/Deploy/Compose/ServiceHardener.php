@@ -87,6 +87,9 @@ final class ServiceHardener
      */
     private const MAX_NOFILE = 524288;
 
+    /** The kernel's HOST_NAME_MAX; sethostname(2) refuses a longer name. */
+    private const MAX_HOSTNAME_LENGTH = 64;
+
     private const NODE_COMMAND_PATTERN = '/\b(node|nodejs|npm|npx|pnpm|yarn|bun)\b/';
 
     /** A `--max-old-space-size`, in MB; `null` when the options carry none. */
@@ -569,6 +572,7 @@ final class ServiceHardener
         foreach (self::FORBIDDEN_KEYS as $key) {
             unset($service[$key]);
         }
+        $service = self::withDomainInHostname($service);
         $service = self::withSafeCapabilities($service);
         $service = self::withoutMemlockUlimit($service);
         $service = self::withNofileWithinAccount($service);
@@ -578,6 +582,37 @@ final class ServiceHardener
         }
 
         return self::withoutForbiddenMounts($service, $env, $accountUser, $projectDir);
+    }
+
+    /**
+     * `domainname` folded into `hostname` as one FQDN. Under sysbox the account's seccomp filter refuses
+     * setdomainname(2) but allows sethostname(2), so runc fails the container with "setdomainname: operation
+     * not permitted"; an FQDN hostname gives `hostname -f` the same answer. Without a hostname, or when the
+     * FQDN would pass the kernel's 64-byte limit, the domain is only dropped.
+     *
+     * @param  array<string, mixed>  $service
+     * @return array<string, mixed>
+     */
+    private static function withDomainInHostname(array $service): array
+    {
+        if (! array_key_exists('domainname', $service)) {
+            return $service;
+        }
+
+        $domain = is_scalar($service['domainname']) ? trim((string) $service['domainname'], " \t.") : '';
+        unset($service['domainname']);
+        $hostname = is_scalar($service['hostname'] ?? null) ? trim((string) $service['hostname']) : '';
+        if ($domain === '' || $hostname === '' || str_contains($hostname, '.')) {
+            return $service;
+        }
+
+        $fqdn = $hostname.'.'.$domain;
+        if (! str_contains($fqdn, '$') && strlen($fqdn) > self::MAX_HOSTNAME_LENGTH) {
+            return $service;
+        }
+        $service['hostname'] = $fqdn;
+
+        return $service;
     }
 
     /**
