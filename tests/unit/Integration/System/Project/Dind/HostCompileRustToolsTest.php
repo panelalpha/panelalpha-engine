@@ -89,6 +89,19 @@ class HostCompileRustToolsTest extends TestCase
         );
     }
 
+    public function test_an_augeas_crate_names_its_development_package(): void
+    {
+        // github.com/Normation/rudder:
+        // raugeas_sys 1.1.0's build script probes `augeas >= 1.13.0` with pkg-config and
+        // rust:1-bookworm carries no augeas.pc. It runs bindgen, which its lock names too.
+        $this->lock('raugeas_sys', 'bindgen', 'clang-sys', 'serde');
+
+        $this->assertSame(
+            ['clang', 'libaugeas-dev', 'libclang-dev'],
+            RustBuildTools::packages($this->dir)
+        );
+    }
+
     public function test_desktop_and_go_build_scripts_stay_unmapped(): void
     {
         // remux/fora/socai/honeclaw pull GTK from a desktop workspace member the server

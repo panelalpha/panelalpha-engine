@@ -28,6 +28,7 @@ final class RustBuildTools
         'alsa-sys' => ['libasound2-dev'],
         'libdbus-sys' => ['libdbus-1-dev'],
         'libudev-sys' => ['libudev-dev'],
+        'raugeas_sys' => ['libaugeas-dev'],
 
         // Scripts that shell out to a tool cargo never provides.
         'capnpc' => ['capnproto'],
