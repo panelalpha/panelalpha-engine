@@ -48,8 +48,13 @@ class SidecarCredentials
     ): array {
         $passwords ??= SidecarPasswords::legacy();
         $engine = self::sidecarEngine($name, $service, $observedPorts);
-        if ($engine === null || SidecarEngine::dialect($engine)['driver'] === null) {
+        if ($engine === null) {
             return $service;
+        }
+        if (SidecarEngine::dialect($engine)['driver'] === null) {
+            // No credentials to settle, but what the image needs to be usable still applies: typesense's
+            // healthcheck, since the app waits for it to be healthy.
+            return self::withServiceOverrides($service, $engine, self::environmentMap($service['environment'] ?? null));
         }
 
         $declared = self::environmentMap($service['environment'] ?? null);

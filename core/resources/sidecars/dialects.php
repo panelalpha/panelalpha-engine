@@ -183,6 +183,31 @@ return [
         // Scout stays off unless told otherwise, however complete the
         // connection details are.
         'env' => ['TYPESENSE_PROTOCOL' => 'http', 'TYPESENSE_ENABLED' => 'true'],
+        // The app waits for this sidecar to be `healthy`, so its healthcheck
+        // must be one the image can run. No typesense/typesense image ships
+        // curl or wget (checked 0.25.2, 27.1, 28.0, 29.0, 30.1), yet that is
+        // what projects write: rubyevents' docker-compose.typesense.yml probes
+        // `curl -f .../health`, exits 127 forever, and the app never started.
+        // Every one of those images has bash, so ask /health over bash's
+        // /dev/tcp; it answers `{"ok":true}` once the node can serve.
+        'service' => [
+            'healthcheck' => [
+                'test' => [
+                    'CMD',
+                    'bash',
+                    '-c',
+                    'exec 3<>/dev/tcp/127.0.0.1/8108'
+                    .' && printf "GET /health HTTP/1.0\r\n\r\n" >&3'
+                    .' && grep -q "\"ok\":true" <&3',
+                ],
+                'interval' => '2s',
+                'timeout' => '5s',
+                'retries' => 15,
+                // A node with an existing data dir loads it before /health
+                // says ok; that must not count as failing.
+                'start_period' => '60s',
+            ],
+        ],
     ],
 
     'meilisearch' => [
