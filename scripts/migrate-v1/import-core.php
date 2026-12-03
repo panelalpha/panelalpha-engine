@@ -65,8 +65,8 @@ try {
                     if (in_array($row['name'], $tokensSkipped, true)) {
                         continue;
                     }
-                    // 2.x makes tokens of its own at install; nothing in v1 refers to a token by id.
-                    unset($row['id']);
+                    // Keeps its id: a token is `<id>|<secret>` and Sanctum finds it by that id. 2.x has no
+                    // token yet here; the installer makes its own after the import.
                     $row['tokenable_id'] = $rootAdmin;
                 }
                 if ($table === 'settings') {

@@ -46,7 +46,7 @@ All run as root and work on their own, in this order.
 | `inventory.sh <dir> [--columns-from <dir>] [--no-files]` | read-only snapshot. It covers core records with secrets hashed, from MySQL on 1.0 and SQLite on 2.x; every tenant table's row count and `CHECKSUM TABLE`; database users, grants and password hashes; each account's crontab, PHP `custom.ini` and linux user; every domain over HTTP and HTTPS (status, redirect, `<title>`, certificate fingerprint); and, without `--no-files`, a sha256 of every file in every home. `API_TOKEN=` adds the API's answers |
 | `export-v1.sh [<dir>]` | stops the API, scheduler, FTP/SFTP, the webserver and every account. It exports core's records as JSON, the tenant databases, their users and grants (`SHOW CREATE USER`, so passwords move as hashes), and the per-table checksums. It records the webserver and a LiteSpeed serial, and saves account certificates, crontabs, PHP settings, custom ModSecurity rules and host config (`/etc/csf`, `/etc/letsencrypt`, cron, monit). Then it stops 1.0, copies its volumes to `v1backup_*` (checked file by file before an original is removed) and moves the tree to `shared-hosting-v1` |
 | `import-v2.sh [<dir>]` | loads the tenant databases and users, then **compares every table with the export and stops before any site starts on a difference**. Loads core's records with `import-core.php`, all or nothing. Restores certificates, crontabs, PHP settings and ModSecurity rules. Puts 1.0's webserver back (`webserver.sh --set <it> --classic-only`, which rebuilds every account on that webserver's stack) or runs `project:rebuild --all`. Then runs what the installer runs over existing accounts on an update |
-| `import-core.php <dir>` | runs inside core and inserts the rows with their ids. Columns 2.x dropped are reported, columns it added keep their defaults. Tokens get new ids under `Admin::rootAccount()`. Only the `modsec` and `exim` settings are carried. It refuses a core that already has projects |
+| `import-core.php <dir>` | runs inside core and inserts the rows with their ids. Columns 2.x dropped are reported, columns it added keep their defaults. Tokens keep their ids, which are part of every token (`<id>|<secret>`), and move under `Admin::rootAccount()`. Only the `modsec` and `exim` settings are carried. It refuses a core that already has projects |
 | `compare.sh <before> <after>` | per area, `SAME` or the diff. Cron jobs are compared decoded (2.x wraps each in `cron-run` with base64), page titles trimmed (OpenLiteSpeed pads its redirect page) |
 | `rollback-v1.sh [<dir>]` | puts 1.0 back from any point after the export began: never set aside, set aside with 2.x half installed, or with 2.x running. It keeps 2.x's tree as `shared-hosting-v2-<time>`, restores the volumes, disables 2.x's boot units and turns ufw and fail2ban off. It reinstalls CSF with 1.0's own `scripts/csf.sh` and restores `/etc/csf`. Then **`csf -ra` and only after it `systemctl restart docker`**: a CSF restart flushes Docker's NAT, and the other order leaves every container without outbound traffic while sites on the host network still answer |
 
@@ -74,7 +74,7 @@ bash compare.sh /opt/panelalpha/migration/before /opt/panelalpha/migration/after
 | Crontabs, PHP `custom.ini` | per account |
 | ModSecurity mode and custom rules | `settings.modsec` + `rulesets/custom/rules/custom.conf` |
 | Webserver | Apache, Nginx, LiteSpeed (with its serial) or OpenLiteSpeed come back behind `webserver.sh --classic-only`. 2.x's API still refuses that switch |
-| API tokens | kept (hashed) with new ids, so a panel's token keeps working |
+| API tokens | kept with their ids and hashes, so a panel's token keeps working: Sanctum finds a token by the id it starts with |
 
 | Not carried over | Why |
 |---|---|
@@ -96,7 +96,7 @@ What `compare.sh` reports after a correct move, and nothing else:
 | Area | Difference | Why |
 |---|---|---|
 | `admins` | `root`'s timestamps | 2.x creates its root admin |
-| `personal_access_tokens` | ids, and `last_used_at` of a token used between the snapshot and the freeze | hashes, names and abilities are unchanged |
+| `personal_access_tokens` | `tokenable_id` (2.x's root admin), and `last_used_at` of a token used between the snapshot and the freeze | ids, hashes, names and abilities are unchanged |
 | `settings` | only `modsec`/`exim` carried, plus 2.x's own | see above |
 | `wp_options`, `wp_actionscheduler_*` | row counts and checksums | WordPress writes them on page loads and cron. The import's gate is the exact check: it ran before any site started |
 
