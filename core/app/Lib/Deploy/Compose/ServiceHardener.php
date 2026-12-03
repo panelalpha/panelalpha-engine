@@ -161,6 +161,7 @@ final class ServiceHardener
         $service = self::withNodeHeapCap($name, $service, $accountMemoryMb, $imageEnvironment, $env);
         $service = self::withReachablePublishedPorts($service, $keepLoopbackPorts);
         $service = self::withLegacyPostgresDataDir($service);
+        $service = self::withPostgresReadyOverTcp($service);
         $service = self::withPingGroupRange($service);
         $service = self::withIpv4LoopbackHealthcheck($service);
 
@@ -264,6 +265,78 @@ final class ServiceHardener
         }
 
         return $service;
+    }
+
+    /**
+     * `pg_isready` without a host asks the Unix socket, where the image runs its init scripts on a temporary
+     * server that listens on no TCP port: the check passes, a `service_healthy` dependant starts, and its first
+     * connection over the network is refused while that server stops and the real one starts. Under the
+     * database's CPU cap the init takes seconds (GeoPulse: healthy 2 s before port 5432 opened, the backend
+     * refused on 4 of 6 fresh starts). Asking `localhost` waits for the server the dependants will reach.
+     *
+     * @param  array<string, mixed>  $service
+     * @return array<string, mixed>
+     */
+    private static function withPostgresReadyOverTcp(array $service): array
+    {
+        $family = ComposeService::familyOf((string) ($service['image'] ?? ''));
+        if (SidecarDialects::canonical($family) !== 'postgres'
+            || ! is_array($service['healthcheck'] ?? null)
+            || ServiceEnvironment::hasKey($service['environment'] ?? null, 'PGHOST')
+        ) {
+            return $service;
+        }
+        $test = $service['healthcheck']['test'] ?? null;
+        if (is_string($test)) {
+            $service['healthcheck']['test'] = self::shellPgIsReadyOverTcp($test);
+        } elseif (is_array($test) && is_string($test[0] ?? null) && is_string($test[1] ?? null)) {
+            if (strtoupper($test[0]) === 'CMD-SHELL') {
+                $test[1] = self::shellPgIsReadyOverTcp($test[1]);
+            } elseif (strtoupper($test[0]) === 'CMD') {
+                $test = self::argvPgIsReadyOverTcp($test);
+            }
+            $service['healthcheck']['test'] = $test;
+        }
+
+        return $service;
+    }
+
+    /** Every `pg_isready` in a shell command that names no host gets `-h localhost`. */
+    private static function shellPgIsReadyOverTcp(string $command): string
+    {
+        if (str_contains($command, 'PGHOST')) {
+            return $command;
+        }
+
+        return (string) preg_replace_callback(
+            '#(?<![\w./-])((?:/[\w.-]+)*/?pg_isready)(?![\w.-])([^;&|\n)]*)#',
+            static fn (array $m): string => self::namesPostgresHost($m[2]) ? $m[0] : $m[1].' -h localhost'.$m[2],
+            $command
+        );
+    }
+
+    /**
+     * @param  list<mixed>  $argv  a `CMD` healthcheck
+     * @return list<mixed>
+     */
+    private static function argvPgIsReadyOverTcp(array $argv): array
+    {
+        $program = $argv[1];
+        if (basename($program) !== 'pg_isready') {
+            return $argv;
+        }
+        $arguments = array_slice($argv, 2);
+        if (self::namesPostgresHost(implode(' ', array_filter($arguments, 'is_string')))) {
+            return $argv;
+        }
+
+        return [$argv[0], $program, '-h', 'localhost', ...$arguments];
+    }
+
+    /** `-h`/`--host`, a conninfo's `host=` or a URI: the author chose where to ask. */
+    private static function namesPostgresHost(string $arguments): bool
+    {
+        return preg_match('#(?:^|\s)(?:-h|--host\b)|\bhost=|postgres(?:ql)?://#', $arguments) === 1;
     }
 
     /** The container side of a short mount: its second field, or the only one of an anonymous volume. */

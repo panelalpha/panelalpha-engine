@@ -1278,6 +1278,73 @@ class ServiceHardenerTest extends TestCase
         $this->assertArrayNotHasKey('environment', $other);
     }
 
+    /**
+     * GeoPulse: `pg_isready` on the socket passed against the init's temporary server, which listens on no TCP
+     * port, and the backend that waited for it healthy was refused on geopulse-postgres:5432 and failed the deploy.
+     */
+    #[DataProvider('postgresReadinessChecks')]
+    public function test_a_postgres_readiness_check_asks_over_tcp(string $image, mixed $test, mixed $expected): void
+    {
+        $service = ServiceHardener::harden('db', ['image' => $image, 'healthcheck' => ['test' => $test, 'interval' => '5s']]);
+
+        $this->assertSame($expected, $service['healthcheck']['test']);
+        $this->assertSame('5s', $service['healthcheck']['interval']);
+    }
+
+    /** @return array<string, array{string, mixed, mixed}> */
+    public static function postgresReadinessChecks(): array
+    {
+        return [
+            'CMD-SHELL' => [
+                'postgis/postgis:18-3.6',
+                ['CMD-SHELL', 'pg_isready -U ${GEOPULSE_POSTGRES_USERNAME} -d ${GEOPULSE_POSTGRES_DB}'],
+                ['CMD-SHELL', 'pg_isready -h localhost -U ${GEOPULSE_POSTGRES_USERNAME} -d ${GEOPULSE_POSTGRES_DB}'],
+            ],
+            'CMD' => ['postgres:17', ['CMD', 'pg_isready', '-U', 'app'], ['CMD', 'pg_isready', '-h', 'localhost', '-U', 'app']],
+            'bare CMD' => ['postgres:17', ['CMD', 'pg_isready'], ['CMD', 'pg_isready', '-h', 'localhost']],
+            'string' => ['postgres:16-alpine', 'pg_isready -U app || exit 1', 'pg_isready -h localhost -U app || exit 1'],
+            'full path, chained' => [
+                'docker.io/library/postgres:18',
+                ['CMD-SHELL', '/usr/bin/pg_isready -U app && psql -U app -c "select 1"'],
+                ['CMD-SHELL', '/usr/bin/pg_isready -h localhost -U app && psql -U app -c "select 1"'],
+            ],
+            'pgvector alias' => ['pgvector/pgvector:pg17', ['CMD-SHELL', 'pg_isready'], ['CMD-SHELL', 'pg_isready -h localhost']],
+        ];
+    }
+
+    #[DataProvider('readinessChecksLeftAlone')]
+    public function test_a_readiness_check_that_already_names_a_host_or_is_not_postgres_is_left_alone(array $service): void
+    {
+        $hardened = ServiceHardener::harden('db', $service);
+
+        $this->assertSame($service['healthcheck']['test'], $hardened['healthcheck']['test']);
+    }
+
+    /** @return array<string, array{array<string, mixed>}> */
+    public static function readinessChecksLeftAlone(): array
+    {
+        $pg = static fn (mixed $test, array $more = []): array => [['image' => 'postgres:17', 'healthcheck' => ['test' => $test], ...$more]];
+
+        return [
+            '-h' => $pg(['CMD-SHELL', 'pg_isready -h db -U app']),
+            '-h glued' => $pg(['CMD', 'pg_isready', '-hdb']),
+            '--host' => $pg(['CMD', 'pg_isready', '--host=localhost']),
+            'conninfo' => $pg(['CMD-SHELL', 'pg_isready -d "host=db dbname=app"']),
+            'uri' => $pg(['CMD-SHELL', 'pg_isready -d postgres://app@db/app']),
+            'PGHOST in the command' => $pg(['CMD-SHELL', 'PGHOST=db pg_isready']),
+            'PGHOST in the environment' => $pg(['CMD', 'pg_isready'], ['environment' => ['PGHOST' => '/tmp']]),
+            'another check' => $pg(['CMD-SHELL', 'psql -U app -c "select 1"']),
+            'NONE' => $pg(['NONE']),
+            'not postgres' => [['image' => 'mysql:8', 'healthcheck' => ['test' => ['CMD-SHELL', 'pg_isready']]]],
+            'a word containing it' => $pg(['CMD-SHELL', 'my_pg_isready.sh']),
+        ];
+    }
+
+    public function test_a_postgres_service_without_a_healthcheck_gets_none(): void
+    {
+        $this->assertArrayNotHasKey('healthcheck', ServiceHardener::harden('db', ['image' => 'postgres:17']));
+    }
+
     /** An app logging every request filled the account's quota through an uncapped json-file log. */
     public function test_a_service_without_logging_gets_a_rotated_log(): void
     {
