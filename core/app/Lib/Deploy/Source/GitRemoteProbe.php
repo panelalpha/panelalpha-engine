@@ -36,7 +36,8 @@ class GitRemoteProbe
         ],
         // The connection opened and was then cut, before the remote said anything about the repository.
         'interrupted' => [
-            'connection reset by peer', 'recv failure', 'send failure', 'rpc failed',
+            // Not a bare 'rpc failed': "RPC failed; HTTP 500" is the forge's answer.
+            'connection reset by peer', 'recv failure', 'send failure',
             'was not closed cleanly', 'unexpected disconnect while reading sideband packet',
         ],
         'auth' => [

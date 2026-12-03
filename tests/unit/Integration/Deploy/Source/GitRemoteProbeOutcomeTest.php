@@ -97,6 +97,11 @@ class GitRemoteProbeOutcomeTest extends TestCase
                 'message' => 'The connection to example.test was cut before it answered: error: RPC failed; curl 92 HTTP/2 stream 0 was not closed cleanly: CANCEL (err 8). This says nothing about whether the repository exists or is public: it was not checked, so nothing was created. Retry; if it keeps happening, the network between this engine and example.test is dropping connections.',
                 'retryable' => true,
             ]],
+            'an HTTP error is an answer, not a cut' => [$refused('error: RPC failed; HTTP 500 curl 22 The requested URL returned error: 500'), null, 2, 'refused', 1, [
+                'field' => 'git_repo',
+                'code' => 'git_repo_unreadable',
+                'message' => 'The repository could not be read: error: RPC failed; HTTP 500 curl 22 The requested URL returned error: 500',
+            ]],
             'anything else' => [$refused("fatal: something odd\nsecond line"), null, 2, 'refused', 1, [
                 'field' => 'git_repo',
                 'code' => 'git_repo_unreadable',
