@@ -61,6 +61,35 @@ class ComposeEnvironmentTest extends TestCase
         $this->assertSame('production', $decision['env']['APP_ENV']);
     }
 
+    /**
+     * github.com/themarshallproject/klaxon with `DATABASE_URL=postgres://…@localhost/klaxon` set on the account: the
+     * engine started a Postgres as `db` for that value and pointed the generated env at it, and the account's literal
+     * localhost, laid over it, made the release connect to its own container and be refused.
+     */
+    public function test_an_account_url_the_engine_moved_to_its_companion_keeps_the_companion(): void
+    {
+        $account = ['DATABASE_URL' => 'postgres://klaxon:secret@localhost/klaxon', 'SECRET_KEY_BASE' => 'kept'];
+        $decision = ['env' => ['DATABASE_URL' => 'postgres://klaxon:secret@db:5432/klaxon', 'DB_HOST' => 'db']];
+
+        $this->assertSame(['DATABASE_URL'], ComposeEnvironment::movedToSidecars($decision, $account));
+        $layered = ComposeEnvironment::layer($decision, [], $account);
+
+        $this->assertSame('postgres://klaxon:secret@db:5432/klaxon', $layered['env']['DATABASE_URL']);
+        $this->assertSame('kept', $layered['env']['SECRET_KEY_BASE'], 'the rest of the account still outranks');
+    }
+
+    /** With no companion for it, a localhost address is the account's to set, as before. */
+    public function test_an_account_url_with_no_companion_still_outranks(): void
+    {
+        $account = ['DATABASE_URL' => 'postgres://klaxon:secret@localhost/klaxon'];
+
+        $this->assertSame([], ComposeEnvironment::movedToSidecars(['env' => []], $account));
+        $this->assertSame(
+            'postgres://klaxon:secret@localhost/klaxon',
+            ComposeEnvironment::layer(['env' => ['DATABASE_URL' => 'postgres://other:x@db:5432/other']], [], $account)['env']['DATABASE_URL']
+        );
+    }
+
     public function test_an_empty_app_config_value_is_a_value(): void
     {
         $decision = ComposeEnvironment::layer(

@@ -110,6 +110,13 @@ class DeployStrategy
      */
     public function composeDecision(array $decision): array
     {
+        $moved = ComposeEnvironment::movedToSidecars($decision, $this->secrets()->userEnvVars());
+        if ($moved !== []) {
+            $this->dind->shell()->logger()?->info(
+                'Your '.implode(', ', $moved).' names a datastore on the app\'s own host, where nothing answers inside its '
+                .'container: the app is given the address of the one the engine started for that value instead'
+            );
+        }
         $decision = ComposeEnvironment::layer(
             ComposeEnvironment::withApiAccess(
                 ComposeEnvironment::withInstanceSecret($decision, $this->secrets()->instanceSecret()),

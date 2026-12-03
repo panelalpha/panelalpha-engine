@@ -10,6 +10,7 @@ use App\Lib\Deploy\Compose\GeneratedCompose;
 use App\Lib\Deploy\Detect\PlaceholderPage;
 use App\Lib\Deploy\Platform\Dockerfile\NginxConfig;
 use App\Lib\Deploy\Platform\Probes\ProcfileWebProbe;
+use App\Lib\Deploy\Sidecar\EnvSidecars;
 use App\Lib\Deploy\Workload\WorkerCompose;
 use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Project\ApiAccess;
@@ -169,7 +170,8 @@ class ComposeWriter
 
     /**
      * The engine's own variables and the ones that name where the app is
-     * published are never the account's to replace.
+     * published are never the account's to replace, and a local datastore URL
+     * the run file already points at its companion keeps the companion's address.
      *
      * @param  array<mixed>  $environment
      * @param  array<string, string>  $vars
@@ -185,9 +187,12 @@ class ComposeWriter
             }
         }
         foreach ($vars as $key => $value) {
-            if (! ComposeEnvironment::isReserved($key)) {
-                $environment[$key] = self::escapedForCompose((string) $value);
+            if (ComposeEnvironment::isReserved($key)) {
+                continue;
             }
+            $environment[$key] = is_string($before[$key] ?? null) && EnvSidecars::pointsAtItsSidecar((string) $value, str_replace('$$', '$', $before[$key]))
+                ? $before[$key]
+                : self::escapedForCompose((string) $value);
         }
 
         return $environment === $before ? null : $environment;
