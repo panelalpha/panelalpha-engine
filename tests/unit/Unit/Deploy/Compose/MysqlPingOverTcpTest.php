@@ -6,6 +6,7 @@ use App\Lib\Deploy\Compose\MysqlPingOverTcp;
 use App\Lib\Deploy\Compose\ServiceHardener;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\TestNetwork;
 
 /**
  * afaneca/myfin on GO!: `db` (mysql:8.4) checks `mysqladmin ping --silent`, over the socket. Hardened,
@@ -20,39 +21,39 @@ class MysqlPingOverTcpTest extends TestCase
     {
         yield 'myfin: exec form, no host' => [
             ['CMD', 'mysqladmin', 'ping', '--silent'],
-            ['CMD', 'mysqladmin', '-h127.0.0.1', 'ping', '--silent'],
+            ['CMD', 'mysqladmin', '-h'.TestNetwork::LOOPBACK, 'ping', '--silent'],
         ];
         yield 'exec form, -h localhost' => [
             ['CMD', 'mysqladmin', 'ping', '-h', 'localhost'],
-            ['CMD', 'mysqladmin', 'ping', '-h', '127.0.0.1'],
+            ['CMD', 'mysqladmin', 'ping', '-h', TestNetwork::LOOPBACK],
         ];
         yield 'exec form, -hlocalhost' => [
             ['CMD', 'mariadb-admin', 'ping', '-hlocalhost', '-uroot'],
-            ['CMD', 'mariadb-admin', 'ping', '-h127.0.0.1', '-uroot'],
+            ['CMD', 'mariadb-admin', 'ping', '-h'.TestNetwork::LOOPBACK, '-uroot'],
         ];
         yield 'exec form, --host=localhost' => [
             ['CMD', '/usr/bin/mysqladmin', 'ping', '--host=localhost'],
-            ['CMD', '/usr/bin/mysqladmin', 'ping', '--host=127.0.0.1'],
+            ['CMD', '/usr/bin/mysqladmin', 'ping', '--host='.TestNetwork::LOOPBACK],
         ];
         yield 'shell form, no host' => [
             ['CMD-SHELL', 'mysqladmin ping -u root -p$$MYSQL_ROOT_PASSWORD'],
-            ['CMD-SHELL', 'mysqladmin -h127.0.0.1 ping -u root -p$$MYSQL_ROOT_PASSWORD'],
+            ['CMD-SHELL', 'mysqladmin -h'.TestNetwork::LOOPBACK.' ping -u root -p$$MYSQL_ROOT_PASSWORD'],
         ];
         yield 'shell form, -h localhost' => [
             ['CMD-SHELL', 'mysqladmin ping -h localhost -u root --silent'],
-            ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 -u root --silent'],
+            ['CMD-SHELL', 'mysqladmin ping -h '.TestNetwork::LOOPBACK.' -u root --silent'],
         ];
         yield 'shell form, quoted --host localhost' => [
             ['CMD-SHELL', 'mariadb-admin ping --host "localhost"'],
-            ['CMD-SHELL', 'mariadb-admin ping --host "127.0.0.1"'],
+            ['CMD-SHELL', 'mariadb-admin ping --host "'.TestNetwork::LOOPBACK.'"'],
         ];
         yield 'shell form, only the ping in a chain' => [
             ['CMD-SHELL', 'mysqladmin ping --silent && echo ok || exit 1'],
-            ['CMD-SHELL', 'mysqladmin -h127.0.0.1 ping --silent && echo ok || exit 1'],
+            ['CMD-SHELL', 'mysqladmin -h'.TestNetwork::LOOPBACK.' ping --silent && echo ok || exit 1'],
         ];
         yield 'string form' => [
             'mysqladmin ping',
-            'mysqladmin -h127.0.0.1 ping',
+            'mysqladmin -h'.TestNetwork::LOOPBACK.' ping',
         ];
     }
 
@@ -66,7 +67,7 @@ class MysqlPingOverTcpTest extends TestCase
     /** @return iterable<string, array{mixed}> */
     public static function leftAlone(): iterable
     {
-        yield 'already TCP' => [['CMD', 'mysqladmin', 'ping', '-h', '127.0.0.1']];
+        yield 'already TCP' => [['CMD', 'mysqladmin', 'ping', '-h', TestNetwork::LOOPBACK]];
         yield 'another host' => [['CMD-SHELL', 'mysqladmin ping -h db']];
         yield 'host in the same word' => [['CMD', 'mysqladmin', 'ping', '-hdb']];
         yield 'a chosen protocol' => [['CMD', 'mysqladmin', 'ping', '--protocol=socket']];
@@ -76,7 +77,7 @@ class MysqlPingOverTcpTest extends TestCase
         yield 'postgres' => [['CMD-SHELL', 'pg_isready -U app']];
         yield 'mysql client' => [['CMD-SHELL', 'mysql -e "SELECT 1"']];
         yield 'NONE' => [['NONE']];
-        yield 'engine sidecar' => [['CMD-SHELL', 'mariadb-admin ping -h127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" 2>/dev/null || mysqladmin ping -h127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD"']];
+        yield 'engine sidecar' => [['CMD-SHELL', 'mariadb-admin ping -h'.TestNetwork::LOOPBACK.' -uroot -p"$$MYSQL_ROOT_PASSWORD" 2>/dev/null || mysqladmin ping -h'.TestNetwork::LOOPBACK.' -uroot -p"$$MYSQL_ROOT_PASSWORD"']];
     }
 
     #[DataProvider('leftAlone')]
@@ -100,7 +101,7 @@ class MysqlPingOverTcpTest extends TestCase
             'healthcheck' => ['test' => ['CMD', 'mysqladmin', 'ping', '--silent']],
         ]);
 
-        $this->assertSame(['CMD', 'mysqladmin', '-h127.0.0.1', 'ping', '--silent'], $db['healthcheck']['test']);
+        $this->assertSame(['CMD', 'mysqladmin', '-h'.TestNetwork::LOOPBACK, 'ping', '--silent'], $db['healthcheck']['test']);
         $this->assertSame('60s', $db['healthcheck']['start_period']);
     }
 }
