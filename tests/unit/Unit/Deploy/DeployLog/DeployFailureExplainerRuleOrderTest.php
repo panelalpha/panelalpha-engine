@@ -114,6 +114,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'release-missing-rails-master-key',
             'release-database-host-unresolved',
             'release-database-url-invalid',
+            'release-database-not-configured',
             'release-bundler-missing-gems',
             'release-command-failed',
             'build-context-missing',

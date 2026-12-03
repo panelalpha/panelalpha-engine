@@ -2093,7 +2093,7 @@ class DeployFailureExplainer
      * A Procfile `release:` line that exited non-zero. The engine's own sentence for it (AppLauncher::runReleaseProcess())
      * only says the release failed; the cause is whatever the app printed under it, so it is quoted, and the app-side
      * causes worth a way out get their own rule (a missing master key, a database host that resolves to nothing, a database
-     * address that does not parse, an image that carries the lockfile but not the gems). Last, because a release also starts
+     * address that does not parse, no database address at all, an image that carries the lockfile but not the gems). Last, because a release also starts
      * its dependencies and fails for the same reasons a build does: those rules name those better.
      *
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
@@ -2133,6 +2133,22 @@ class DeployFailureExplainer
                         ."`DATABASE_URL` under the application's environment variables to a full address — a Postgres "
                         .'one written as `postgres://user:password@localhost/dbname` makes the engine start a Postgres '
                         .'beside the app — and deploy again.',
+            ],
+
+            'release-database-not-configured' => [
+                // libpq (Rails' pg, psycopg, node-postgres via libpq) and the MySQL client, given no host, try the
+                // server's Unix socket inside the app's own container, where no database runs.
+                '/connection to server on socket "[^"\n]*\.s\.PGSQL\.\d+" failed: No such file or directory'
+                    ."|Can't connect to local (?:MySQL|MariaDB) server through socket/i",
+                static fn (array $m): string => 'The app was given no database address: with no `DATABASE_URL` (or no host in '
+                        .'its database settings), its database client looked for a '
+                        .(stripos($m[0], 'PGSQL') !== false ? 'Postgres' : 'MySQL')
+                        ." server on a socket inside the app's own container, where none runs. Set `DATABASE_URL` under the "
+                        ."application's environment variables — to a database you already run, or to "
+                        .(stripos($m[0], 'PGSQL') !== false
+                            ? '`postgres://user:password@localhost/dbname`, which makes the engine start a Postgres'
+                            : '`mysql://user:password@localhost/dbname`, which makes the engine start a MySQL')
+                        .' beside the app — and deploy again.',
             ],
 
             'release-bundler-missing-gems' => [

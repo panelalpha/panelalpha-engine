@@ -99,6 +99,46 @@ class DeployFailureExplainerReleaseTest extends TestCase
     }
 
     /**
+     * github.com/themarshallproject/klaxon: a Rails app whose production `database.yml` reads only `DATABASE_URL`,
+     * deployed with none, so libpq falls back to the local Unix sockets. Monitoring fingerprint b37408ff…, Engine 2.3.0;
+     * reproduced on Engine 2.4.0, which said nothing past the bare exit code.
+     */
+    public function test_a_release_with_no_database_address_says_to_set_one(): void
+    {
+        $output = "The Procfile release process exited with code 1; the new version was not started.\n"
+            ."Container project-release-run-6cb4a07ebcd7 Created\n"
+            ."bin/rails aborted!\n"
+            .'ActiveRecord::ConnectionNotEstablished: connection to server on socket "/var/run/postgresql/.s.PGSQL.5432" '
+            ."failed: No such file or directory (ActiveRecord::ConnectionNotEstablished)\n"
+            ."\tIs the server running locally and accepting connections on that socket?\n"
+            ."connection to server on socket \"/run/postgresql/.s.PGSQL.5432\" failed: No such file or directory\n"
+            ."connection to server on socket \"/tmp/.s.PGSQL.5432\" failed: No such file or directory\n"
+            ."/rails/app/models/app_setting.rb:7:in 'AppSetting.default_host_exists?'\n"
+            ."Tasks: TOP => db:migrate => db:load_config => environment\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('release-database-not-configured', $match['rule'] ?? null);
+        $this->assertStringContainsString('given no database address', $match['message'] ?? '');
+        $this->assertStringContainsString('Postgres server on a socket', $match['message'] ?? '');
+        $this->assertStringContainsString('`postgres://user:password@localhost/dbname`', $match['message'] ?? '');
+    }
+
+    public function test_a_mysql_release_with_no_database_address_names_mysql(): void
+    {
+        $output = "The Procfile release process exited with code 1; the new version was not started.\n"
+            ."bin/rails aborted!\n"
+            ."ActiveRecord::ConnectionNotEstablished: Can't connect to local MySQL server through socket "
+            ."'/run/mysqld/mysqld.sock' (2) (ActiveRecord::ConnectionNotEstablished)\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('release-database-not-configured', $match['rule'] ?? null);
+        $this->assertStringContainsString('MySQL server on a socket', $match['message'] ?? '');
+        $this->assertStringContainsString('`mysql://user:password@localhost/dbname`', $match['message'] ?? '');
+    }
+
+    /**
      * github.com/rust-lang/crates.io: a Rust app whose `migrate` release needs a Postgres it does not have. Its
      * `DATABASE_URL` comes from the repository's `.env.sample` blank (the engine copies the template to `.env`), so
      * `url::Url::parse` panics and the app prints `RelativeUrlWithoutBase`. Reconstructed from Monitoring's log tail
