@@ -45,6 +45,12 @@ class ProjectEnvironment
      */
     private const NEW_NESTED_COPY = 0644;
 
+    /**
+     * Variables the image or Docker sets for the process itself. A template lists them to document what the app reads
+     * (`PATH=` in cookout's); empty through `env_file:`, `PATH` leaves runc no `docker-entrypoint.sh` to find.
+     */
+    private const PROCESS_VARIABLES = ['PATH', 'HOME', 'HOSTNAME', 'USER', 'SHELL', 'PWD', 'TMPDIR', 'LD_LIBRARY_PATH'];
+
     private DindProject $dind;
 
     public function __construct(DindProject $dind)
@@ -1120,7 +1126,8 @@ class ProjectEnvironment
 
     /**
      * A template's fill-in-the-blank values, commented out: through `env_file:` they would
-     * beat the image's own `ENV` default. Keys the account set are a person's answer and kept.
+     * beat the image's own `ENV` default. So is an empty process variable ({@see PROCESS_VARIABLES}),
+     * which would empty the image's `PATH` or `HOME`. Keys the account set are a person's answer and kept.
      *
      * @param  array<string, string>  $overrides
      * @return array{0: string, 1: list<string>} contents, the keys left out
@@ -1131,9 +1138,7 @@ class ProjectEnvironment
         $rows = [];
         foreach (EnvFile::parse($contents) as $row) {
             $key = self::variableKey($row);
-            if ($key !== '' && ! isset($overrides[$key])
-                && ComposePlaceholders::isTemplatePlaceholder((string) ($row['value'] ?? ''))
-            ) {
+            if ($key !== '' && ! isset($overrides[$key]) && self::isTemplateBlank($key, (string) ($row['value'] ?? ''))) {
                 $blanks[] = $key;
                 $rows[] = [
                     'type' => 'comment',
@@ -1147,6 +1152,12 @@ class ProjectEnvironment
         }
 
         return $blanks === [] ? [$contents, []] : [EnvFile::serialise($rows), $blanks];
+    }
+
+    private static function isTemplateBlank(string $key, string $value): bool
+    {
+        return ComposePlaceholders::isTemplatePlaceholder($value)
+            || (in_array($key, self::PROCESS_VARIABLES, true) && trim(trim($value), '"\'') === '');
     }
 
     /**
