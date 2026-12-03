@@ -20,6 +20,7 @@ die() {
     ! declare -F start_core_tenant_network >/dev/null || start_core_tenant_network
     ! declare -F resume_broker_rotation >/dev/null || resume_broker_rotation
     ! declare -F rollback_migration >/dev/null || rollback_migration "$exit_code" || true
+    ! declare -F rollback_import_1x >/dev/null || rollback_import_1x "$exit_code" || true
     ! declare -F record_run_outcome >/dev/null || record_run_outcome "$exit_code" || true
     ! declare -F send_update_status >/dev/null || send_update_status "$exit_code" || true
 }
@@ -211,6 +212,13 @@ MIGRATE_V1="${PANELALPHA_MIGRATE_V1:-0}"
 MIGRATION_DIR='/opt/panelalpha/migration'
 # 1 from the export until the import has finished: a failure in between puts Engine 1.0 back.
 MIGRATION_ARMED=0
+# --import-1x SOURCE: load a PanelAlpha panel 1.x into the --repo panel once it is deployed. SOURCE is
+# `local` (the old panel is on this host), [user@]host (its host, over SSH), or an export-panel-1x.sh archive.
+IMPORT_1X="${PANELALPHA_IMPORT_1X:-}"
+# 1 from stopping the old panel until its data is in the new one: a failure in between starts it again.
+IMPORT_1X_ARMED=0
+# The import's own summary, or why it did not happen, for the closing lines.
+IMPORT_1X_RESULT=''
 ENGINE_ROLLBACK_RESULT=''
 # Set when an update stays on the running version but moves to another commit of it, for the run's record.
 UPDATE_NOTE=''
@@ -273,6 +281,16 @@ Usage: bash installer.sh [options]
                            also run on its own if the move fails). Sites are
                            down for the move, about 5-10 minutes
                            (or PANELALPHA_MIGRATE_V1=1)
+      --import-1x SOURCE   with --repo and --full-privileges (the panel), load
+                           a PanelAlpha panel 1.x into it once it is deployed:
+                           its admins, users, plans, services, projects and
+                           settings. SOURCE is `local` when the old panel is on
+                           this host (it is set aside before the install),
+                           [user@]host to export it there over SSH (this host's
+                           root needs key access), or an export made by
+                           scripts/migrate-v1/export-panel-1x.sh. The old panel
+                           is stopped, not removed, and is started again if
+                           anything fails (or PANELALPHA_IMPORT_1X=SOURCE)
   -host, --hostname HOST   hostname to install under
       --domain FQDN        serve the engine on your own name. Point an A
                            record at this host first; the certificate is
@@ -721,6 +739,15 @@ while true; do
         MIGRATE_V1=1
         shift
         ;;
+    --import-1x)
+        IMPORT_1X="${2:-}"
+        shift
+        shift
+        ;;
+    --import-1x=*)
+        IMPORT_1X="${1#*=}"
+        shift
+        ;;
     -h | --help)
         usage
         ;;
@@ -835,6 +862,19 @@ if [ "$DEPLOY_FULL_PRIVILEGES" = 1 ] && [ -z "$DEPLOY_REPO" ] && [ -z "$DEPLOY_I
     echo "--full-privileges is for the --repo project; give --repo too." >&2
     trap - EXIT
     exit 1
+fi
+
+if [ -n "$IMPORT_1X" ]; then
+    if [ "$DEPLOY_FULL_PRIVILEGES" != 1 ]; then
+        echo "--import-1x loads a panel 1.x into the new panel: install the panel with it (get.panelalpha.com/single-server, or --repo with --full-privileges)." >&2
+        trap - EXIT
+        exit 1
+    fi
+    if [ -n "$HUB_CODE" ]; then
+        echo "--import-1x brings the old panel's admins and users, and --hub-code would make an account of its own first. Leave --hub-code out." >&2
+        trap - EXIT
+        exit 1
+    fi
 fi
 
 # Checked before anything is installed: a typo found after a ten-minute install
@@ -1292,6 +1332,142 @@ migrate_v1_import() {
     fi
     echo_info "Engine 1.0 is kept in ${PANELALPHA_DIR}/shared-hosting-v1 and the volumes v1backup_*"
     echo_info "To go back to it: bash $MIGRATION_DIR/bin/rollback-v1.sh"
+}
+
+# --import-1x, before anything is installed: the export tools of the release being installed, a check that
+# the old panel can be read, and on its own host its export, with the old panel set aside so the install
+# finds its ports free.
+import_1x_prepare() {
+    [ -n "$IMPORT_1X" ] || return 0
+    [ -n "$PANELALPHA_ENGINE_VERSION" ] || PANELALPHA_ENGINE_VERSION=main
+    download_panelalpha_engine
+    mkdir -p "$MIGRATION_DIR"
+    chmod 700 "$MIGRATION_DIR"
+    rm -rf "$MIGRATION_DIR/bin"
+    cp -R "$INSTALL_DIR/src/scripts/migrate-v1" "$MIGRATION_DIR/bin"
+    [ "$DEPLOY_ONLY" != 1 ] || rm -rf "$INSTALL_DIR"
+
+    case "$IMPORT_1X" in
+    local)
+        [ -f /opt/panelalpha/app/.env-api ] || echo_error "--import-1x local: there is no PanelAlpha panel 1.x in /opt/panelalpha/app on this host"
+        if [ "$NO_DISK_SPACE_CHECK" = 0 ]; then
+            check_disk_space
+        fi
+        if [ -e "$MIGRATION_DIR/panel-1x" ] || [ -e "$MIGRATION_DIR/panel-1x.tar.gz" ]; then
+            local stamp
+            stamp=$(date +%Y%m%d%H%M%S)
+            [ ! -e "$MIGRATION_DIR/panel-1x" ] || mv "$MIGRATION_DIR/panel-1x" "$MIGRATION_DIR/panel-1x-$stamp"
+            [ ! -e "$MIGRATION_DIR/panel-1x.tar.gz" ] || mv "$MIGRATION_DIR/panel-1x.tar.gz" "$MIGRATION_DIR/panel-1x-$stamp.tar.gz"
+        fi
+        echo_info "Exporting the panel 1.x and setting it aside (it is down from here until the import)"
+        IMPORT_1X_ARMED=1
+        bash "$MIGRATION_DIR/bin/export-panel-1x.sh" --set-aside "$MIGRATION_DIR/panel-1x"
+        ;;
+    *.tar.gz | */*)
+        [ -f "$IMPORT_1X" ] || echo_error "--import-1x: there is no export at ${IMPORT_1X}"
+        ;;
+    *)
+        echo_info "Checking the panel 1.x on ${IMPORT_1X}"
+        import_1x_ssh test -f /opt/panelalpha/app/.env-api ||
+            echo_error "--import-1x: could not read a PanelAlpha panel 1.x on ${IMPORT_1X} over SSH. This host's root needs key access to it (ssh-copy-id ${IMPORT_1X}), and the old panel must be in /opt/panelalpha/app there."
+        ;;
+    esac
+}
+
+import_1x_ssh() {
+    ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 "$IMPORT_1X" "$@"
+}
+
+import_1x_remote() {
+    case "$IMPORT_1X" in
+    local | *.tar.gz | */*) return 1 ;;
+    esac
+}
+
+# --import-1x, once the panel is deployed: the export (now, on another host), loaded into the panel, and the
+# copy inside the panel deleted. A failure starts the old panel again and stops the run.
+import_1x_run() {
+    [ -n "$IMPORT_1X" ] || return 0
+    if [ "${DEPLOY_FAILED:-0}" = 1 ] || [ -z "$DEPLOY_PROJECT_NAME" ]; then
+        import_1x_fail "the panel was not deployed"
+    fi
+
+    local archive="$IMPORT_1X"
+    if [ "$IMPORT_1X" = local ]; then
+        archive="$MIGRATION_DIR/panel-1x.tar.gz"
+    elif import_1x_remote; then
+        archive="$MIGRATION_DIR/panel-1x.tar.gz"
+        local out
+        out="/opt/panelalpha/panel-export-$(date +%Y%m%d%H%M%S)"
+        echo_info "Exporting the panel 1.x on ${IMPORT_1X} and stopping it (its database stays up)"
+        IMPORT_1X_ARMED=1
+        import_1x_ssh "bash -s -- $out" <"$MIGRATION_DIR/bin/export-panel-1x.sh" ||
+            import_1x_fail "the export on ${IMPORT_1X} failed"
+        (umask 077 && import_1x_ssh "cat $out.tar.gz" >"$archive") ||
+            import_1x_fail "could not copy the export from ${IMPORT_1X}"
+    fi
+
+    local panel
+    panel=$(import_1x_panel_container) || import_1x_fail "no running panel in project ${DEPLOY_PROJECT_NAME}"
+    echo_info "Loading the panel 1.x into ${DEPLOY_PROJECT_NAME}"
+    local in_panel=/app/data/import-1x.tar.gz output ec=0
+    docker exec -i "$DEPLOY_PROJECT_NAME" docker exec -i "$panel" sh -c "umask 077 && cat > $in_panel && chown www-data:www-data $in_panel" <"$archive" ||
+        import_1x_fail "could not copy the export into the panel"
+    output=$(docker exec "$DEPLOY_PROJECT_NAME" docker exec -u www-data -w /app/backend "$panel" \
+        php artisan panel:import-1x "$in_panel" 2>&1) || ec=$?
+    docker exec "$DEPLOY_PROJECT_NAME" docker exec "$panel" rm -f "$in_panel" >/dev/null 2>&1 || true
+    printf '%s\n' "$output"
+    if [ "$ec" -ne 0 ]; then
+        local reason
+        reason=$(printf '%s\n' "$output" | grep -E 'ERROR|Error|error' | head -n1 | sed -E 's/^[[:space:]]+//; s/^ERROR[[:space:]]+//' | cut -c1-300)
+        [ -n "$reason" ] || reason=$(printf '%s\n' "$output" | sed '/^[[:space:]]*$/d' | tail -n1 | cut -c1-300)
+        import_1x_fail "$reason"
+    fi
+    IMPORT_1X_ARMED=0
+    IMPORT_1X_RESULT=$(printf '%s\n' "$output" | grep -oE 'Imported [0-9]+ rows.*' | tail -n1)
+    : "${IMPORT_1X_RESULT:=imported}"
+    echo_info "The panel 1.x: ${IMPORT_1X_RESULT}"
+}
+
+# The panel's container inside its project: the one holding the panel's backend.
+import_1x_panel_container() {
+    local name
+    for name in panelalpha-single-server $(docker exec "$DEPLOY_PROJECT_NAME" docker ps --format '{{.Names}}' 2>/dev/null); do
+        if docker exec "$DEPLOY_PROJECT_NAME" docker exec "$name" test -f /app/backend/artisan >/dev/null 2>&1; then
+            printf '%s' "$name"
+            return 0
+        fi
+    done
+    return 1
+}
+
+import_1x_fail() { # <reason>
+    IMPORT_1X_RESULT="not imported: ${1:-the import failed}"
+    echo_warning "The panel 1.x was not imported: ${1:-the import failed}"
+    import_1x_put_back
+    echo_error "The panel 1.x was not imported: ${1:-the import failed}"
+}
+
+# The old panel as it was before this run: started again on its host, or on this one moved back, which
+# stops the Engine this run installed (both need ports 80 and 443).
+import_1x_put_back() {
+    [ "$IMPORT_1X_ARMED" = 1 ] || return 0
+    IMPORT_1X_ARMED=0
+    if [ "$IMPORT_1X" = local ]; then
+        echo_warning "Putting the panel 1.x back; this stops the Engine installed on this host"
+        bash "$MIGRATION_DIR/bin/restore-panel-1x.sh" "$MIGRATION_DIR/panel-1x" ||
+            echo_warning "Putting it back failed as well; run: bash $MIGRATION_DIR/bin/restore-panel-1x.sh $MIGRATION_DIR/panel-1x"
+    elif import_1x_ssh 'cd /opt/panelalpha/app && docker compose up -d' >/dev/null 2>&1; then
+        echo_warning "The panel 1.x on ${IMPORT_1X} is running again"
+    else
+        echo_warning "Could not start the panel 1.x on ${IMPORT_1X} again; there: cd /opt/panelalpha/app && docker compose up -d"
+    fi
+}
+
+# The exit trap's part of a failed --import-1x: the old panel back.
+rollback_import_1x() { # <exit code>
+    [ "$1" != 0 ] || return 0
+    import_1x_put_back
 }
 
 # The exit trap's part of a failed move: Engine 1.0 back, as it was at the export.
@@ -4040,6 +4216,8 @@ panel_has_first_admin() {
 # env/Hub at first boot when the caller gave one; with neither, its setup wizard
 # makes it. An update or a failed deploy waits on nothing.
 panel_awaits_setup() {
+    # A panel 1.x import brings its admins: there is no setup wizard to point at.
+    [ -z "${IMPORT_1X:-}" ] || return 1
     [ "${DEPLOY_UPDATED:-0}" != 1 ] && [ "${DEPLOY_FAILED:-0}" != 1 ] || return 1
     if [ -n "$DEPLOY_IMAGE" ]; then
         ! panel_has_first_admin
@@ -4165,6 +4343,9 @@ report_deployed_project() {
         say_secret "Password: ${DEPLOY_SITE_PASSWORD}" \
             "Password: shown once on screen, not kept in this log (a new one: pae project:set-password --project ${DEPLOY_PROJECT_NAME})"
     fi
+    if [ -n "${IMPORT_1X_RESULT:-}" ]; then
+        echo_info "The panel 1.x: ${IMPORT_1X_RESULT}"
+    fi
     if [ -n "${PANEL_HUB_CODE:-}" ]; then
         echo_info "The panel connects to PanelAlpha Hub on its first start; watch the Hub page you copied the command from."
     fi
@@ -4188,6 +4369,9 @@ report_deployed_project() {
         outro_c 247 'Password: '
         outro_c 15 "${DEPLOY_SITE_PASSWORD}"
         outro_nl
+    fi
+    if [ -n "${IMPORT_1X_RESULT:-}" ]; then
+        outro_say 247 "The panel 1.x: ${IMPORT_1X_RESULT}"
     fi
     if [ -n "${PANEL_HUB_CODE:-}" ]; then
         outro_c 247 'Connects to PanelAlpha Hub on its first start; watch the Hub page.'
@@ -4804,6 +4988,7 @@ elif [ -n "$DEPLOY_IMAGE" ]; then
     DEPLOY_REPO_LABEL="$DEPLOY_TARGET_LABEL"
     decide_repo_deploy_mode
 fi
+import_1x_prepare
 
 # --hub-code alone on a host that already has an engine only connects it;
 # --update-engine asks for the update as well. With --repo it follows the
@@ -4845,6 +5030,7 @@ if [ "$DEPLOY_ONLY" = 1 ]; then
     update_progress 50 "Building ${DEPLOY_REPO_LABEL}"
     echo_info "Deploying ${DEPLOY_REPO_LABEL}"
     run_deploy_target
+    import_1x_run
     update_progress 100 "Finishing"
     finish_installation
     # Neither an install nor an update happened, so there is no install status
@@ -4962,6 +5148,7 @@ if have_deploy_target; then
     update_progress 55 "Building ${DEPLOY_REPO_LABEL}"
     echo_info "Deploying ${DEPLOY_REPO_LABEL}"
     run_deploy_target
+    import_1x_run
 fi
 
 # Later steps restart services (sites-http, the certificate's `up -d`); report
