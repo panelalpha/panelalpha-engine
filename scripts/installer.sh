@@ -178,6 +178,29 @@ ENGINE_ROLLBACK_RESULT=''
 # Set when an update stays on the running version but moves to another commit of it, for the run's record.
 UPDATE_NOTE=''
 
+# --- edition image source (the engine-hosted PanelAlpha panel) ---------------
+# An alternative to --repo: instead of cloning and building a git tree, deploy a
+# prebuilt panel edition image as a compose project and make it this engine's own
+# full-privileges system project (the self-project). --edition names a published
+# edition; --image/--image-tag override the image reference it maps to.
+DEPLOY_EDITION=''
+DEPLOY_IMAGE=''
+DEPLOY_IMAGE_TAG=''
+# The self-project's account name. Fixed so a second run updates the one panel
+# rather than adding another.
+PANEL_PROJECT='panel'
+# The panel's own public URL (https://panel.example). Its host becomes the main
+# domain; the value becomes APP_URL in the container (https → redirect + HSTS).
+PANEL_URL=''
+# admin.<panel host> for the paid editions' Admin Area SPA (community ships none);
+# set from --admin-host, else derived for a paid edition.
+PANEL_ADMIN_HOST=''
+# X-Forwarded-For is trusted only from these; the engine reaches the container
+# over a private/loopback hop, so the default trusts those. Overridable.
+PANEL_TRUSTED_PROXIES="${PANELALPHA_TRUSTED_FRONT_PROXIES:-127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
+# The label an operator reads for whatever is being deployed (repo or image).
+DEPLOY_TARGET_LABEL=''
+
 usage() {
     cat <<'USAGE'
 Usage: bash installer.sh [options]
@@ -238,6 +261,27 @@ Usage: bash installer.sh [options]
                            with the code from Connect engine in Connect. Where an
                            engine is already installed it is only connected; add
                            --update-engine to update it first.
+      --edition NAME       deploy a prebuilt PanelAlpha panel edition image as
+                           this engine's own full-privileges self-project (the
+                           engine-hosted panel) instead of a --repo. One of
+                           single-server-community, single-server-pro,
+                           single-server-business, multi-server-business. Maps to
+                           ghcr.io/panelalpha/NAME unless --image overrides it.
+                           Implies --full-privileges. Paid editions also get an
+                           admin.<panel host> domain for the Admin Area.
+      --image REF          image repository to deploy (overrides the edition's
+                           default), e.g. ghcr.io/panelalpha/single-server-pro
+      --image-tag TAG      image tag to deploy (default: the edition's released
+                           tag, or "develop" when none is pinned)
+      --panel-url URL      the panel's own public URL, e.g. https://panel.me.
+                           Its host is the main domain; the value is APP_URL in
+                           the container. Falls back to --domain / --hostname.
+      --admin-host HOST    hostname for the Admin Area (paid editions); default
+                           admin.<panel host>. Give --no-admin-host to skip it.
+      --no-admin-host      do not create an Admin Area hostname
+      --trusted-front-proxies CIDRS  comma-separated CIDRs the panel trusts for
+                           X-Forwarded-For (default: loopback + private ranges)
+      --panel-project NAME self-project account name (default: panel)
   -p, --package-host HOST  accepted for get.* compatibility; ignored
       --monitoring-host H  monitoring host for install status (default: monitoring.panelalpha.com)
   -d, --debug              set -x
@@ -367,6 +411,73 @@ while true; do
         ;;
     --git-token=*)
         DEPLOY_GIT_TOKEN="${1#*=}"
+        shift
+        ;;
+    --edition)
+        DEPLOY_EDITION="$2"
+        shift
+        shift
+        ;;
+    --edition=*)
+        DEPLOY_EDITION="${1#*=}"
+        shift
+        ;;
+    --image)
+        DEPLOY_IMAGE="$2"
+        shift
+        shift
+        ;;
+    --image=*)
+        DEPLOY_IMAGE="${1#*=}"
+        shift
+        ;;
+    --image-tag)
+        DEPLOY_IMAGE_TAG="$2"
+        shift
+        shift
+        ;;
+    --image-tag=*)
+        DEPLOY_IMAGE_TAG="${1#*=}"
+        shift
+        ;;
+    --panel-url)
+        PANEL_URL="$2"
+        shift
+        shift
+        ;;
+    --panel-url=*)
+        PANEL_URL="${1#*=}"
+        shift
+        ;;
+    --admin-host)
+        PANEL_ADMIN_HOST="$2"
+        shift
+        shift
+        ;;
+    --admin-host=*)
+        PANEL_ADMIN_HOST="${1#*=}"
+        shift
+        ;;
+    --no-admin-host)
+        PANEL_ADMIN_HOST='-'
+        shift
+        ;;
+    --trusted-front-proxies)
+        PANEL_TRUSTED_PROXIES="$2"
+        shift
+        shift
+        ;;
+    --trusted-front-proxies=*)
+        PANEL_TRUSTED_PROXIES="${1#*=}"
+        shift
+        ;;
+    --panel-project)
+        PANEL_PROJECT="$2"
+        shift
+        shift
+        ;;
+    --panel-project=*)
+        PANEL_PROJECT="${1#*=}"
         shift
         ;;
     --password)
@@ -517,13 +628,75 @@ while true; do
     esac
 done
 
+# --- resolve the edition image source (the engine-hosted panel) -------------
+# An alternative to --repo. Run before the --full-privileges/--env-var checks
+# below, which it satisfies: the panel is always a full-privileges self-project
+# and carries env vars. Maps --edition to its public image, decides whether the
+# edition ships an Admin Area, and settles the panel URL / main domain / admin
+# hostname. Reads and writes the DEPLOY_*/PANEL_* globals; a bad request exits.
+resolve_edition_source() {
+    [ -n "$DEPLOY_EDITION" ] || [ -n "$DEPLOY_IMAGE" ] || return 0
+    if [ -n "$DEPLOY_REPO" ]; then
+        echo "Use --repo or --edition/--image, not both." >&2
+        return 1
+    fi
+    PANEL_EDITION_PAID=0
+    if [ -n "$DEPLOY_EDITION" ]; then
+        case "$DEPLOY_EDITION" in
+        single-server-community) : ;;
+        single-server-pro | single-server-business | multi-server-business) PANEL_EDITION_PAID=1 ;;
+        *)
+            echo "--edition must be one of: single-server-community, single-server-pro, single-server-business, multi-server-business (got '$DEPLOY_EDITION')." >&2
+            return 1
+            ;;
+        esac
+        [ -n "$DEPLOY_IMAGE" ] || DEPLOY_IMAGE="ghcr.io/panelalpha/${DEPLOY_EDITION}"
+    fi
+    [ -n "$DEPLOY_IMAGE_TAG" ] || DEPLOY_IMAGE_TAG='develop'
+    DEPLOY_TARGET_LABEL="${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}"
+    # The engine-hosted panel manages this engine: always its full-privileges self-project.
+    DEPLOY_FULL_PRIVILEGES=1
+    # The panel's public URL: --panel-url, else --domain, else --hostname when it is a name.
+    if [ -z "$PANEL_URL" ]; then
+        if [ -n "$DOMAIN" ]; then
+            PANEL_URL="$DOMAIN"
+        elif printf '%s' "$PANELALPHA_HOST" | grep -q '\.'; then
+            PANEL_URL="$PANELALPHA_HOST"
+        fi
+    fi
+    if [ -z "$PANEL_URL" ]; then
+        echo "--edition/--image needs the panel's public URL: pass --panel-url https://panel.example (or --domain)." >&2
+        return 1
+    fi
+    # Accept a bare host or a full URL; normalise to scheme + host.
+    case "$PANEL_URL" in
+    http://* | https://*) : ;;
+    *) PANEL_URL="https://${PANEL_URL}" ;;
+    esac
+    PANEL_HOST="${PANEL_URL#*://}"
+    PANEL_HOST="${PANEL_HOST%%/*}"
+    # The main domain the project is created with.
+    [ -n "$DOMAIN" ] || DOMAIN="$PANEL_HOST"
+    # Admin Area hostname: explicit wins; '-' (--no-admin-host) means none; else
+    # derived for a paid edition (community ships no Admin Area SPA).
+    if [ "$PANEL_ADMIN_HOST" = '-' ]; then
+        PANEL_ADMIN_HOST=''
+    elif [ -z "$PANEL_ADMIN_HOST" ] && [ "$PANEL_EDITION_PAID" = 1 ]; then
+        PANEL_ADMIN_HOST="admin.${PANEL_HOST}"
+    fi
+}
+resolve_edition_source || {
+    trap - EXIT
+    exit 1
+}
+
 if [ "$DEPLOY_NO_PASSWORD" = 1 ] && [ -n "$DEPLOY_SITE_PASSWORD" ]; then
     echo "Cannot use --password and --no-password together." >&2
     trap - EXIT
     exit 1
 fi
 
-if [ "$DEPLOY_FULL_PRIVILEGES" = 1 ] && [ -z "$DEPLOY_REPO" ]; then
+if [ "$DEPLOY_FULL_PRIVILEGES" = 1 ] && [ -z "$DEPLOY_REPO" ] && [ -z "$DEPLOY_IMAGE" ]; then
     echo "--full-privileges is for the --repo project; give --repo too." >&2
     trap - EXIT
     exit 1
@@ -538,7 +711,7 @@ if [ -n "$HUB_CODE" ] && ! printf '%s' "$HUB_CODE" | grep -Eq '^[A-Za-z0-9 -]{1,
 fi
 
 if [ "${#DEPLOY_ENV_VARS[@]}" -gt 0 ]; then
-    if [ -z "$DEPLOY_REPO" ]; then
+    if [ -z "$DEPLOY_REPO" ] && [ -z "$DEPLOY_IMAGE" ]; then
         echo "--env-var is for the --repo project; give --repo too." >&2
         trap - EXIT
         exit 1
@@ -2596,6 +2769,161 @@ core_create_updates_existing() {
         php artisan project:create --help 2>/dev/null | grep -q -- '--update-existing'
 }
 
+# ---------------------------------------------------------------------------
+# Edition image source: deploy a prebuilt panel image as this engine's own
+# full-privileges self-project (the engine-hosted PanelAlpha panel).
+#
+# The engine runs the image as an ordinary compose project: a one-service
+# docker-compose.yml that references the published image, exposes 80 (the engine
+# publishes and routes the project's domain to it) and keeps all state on a
+# /app/data volume. --full-privileges mints the Engine API+MCP token and marks
+# it a protected system project; the engine then delivers PANELALPHA_ENGINE_URL/
+# _TOKEN/_CA into the container itself (reserved compose env), so the worker only
+# passes the panel's own env (APP_URL, PANELALPHA_SELF_PROJECT, the trusted
+# proxies, and any first-admin / Hub pairing vars the caller gave).
+# ---------------------------------------------------------------------------
+
+# Run an artisan command inside the running core container.
+core_artisan() {
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
+        php artisan "$@"
+}
+
+have_deploy_target() {
+    [ -n "$DEPLOY_REPO" ] || [ -n "$DEPLOY_IMAGE" ]
+}
+
+run_deploy_target() {
+    if [ -n "$DEPLOY_IMAGE" ]; then
+        deploy_panel_image
+    else
+        deploy_repository
+    fi
+}
+
+# True when the caller already passed KEY among its --env-var pairs.
+panel_has_env() {
+    local key="$1" pair
+    for pair in "${DEPLOY_ENV_VARS[@]+"${DEPLOY_ENV_VARS[@]}"}"; do
+        [ "${pair%%=*}" = "$key" ] && return 0
+    done
+    return 1
+}
+
+# Fill PANEL_ENV_ARGS with the project's --env-var arguments: the caller's own,
+# then the ones the engine-hosted panel always needs unless the caller set them.
+build_panel_env_args() {
+    PANEL_ENV_ARGS=()
+    local pair
+    for pair in "${DEPLOY_ENV_VARS[@]+"${DEPLOY_ENV_VARS[@]}"}"; do
+        PANEL_ENV_ARGS+=("--env-var=${pair}")
+    done
+    panel_has_env APP_URL || PANEL_ENV_ARGS+=("--env-var=APP_URL=${PANEL_URL}")
+    panel_has_env PANELALPHA_SELF_PROJECT || PANEL_ENV_ARGS+=("--env-var=PANELALPHA_SELF_PROJECT=true")
+    if [ -n "$PANEL_TRUSTED_PROXIES" ] && ! panel_has_env TRUSTED_FRONT_PROXIES; then
+        PANEL_ENV_ARGS+=("--env-var=TRUSTED_FRONT_PROXIES=${PANEL_TRUSTED_PROXIES}")
+    fi
+    # The Hub install code and the account it was made for: claimed once, at the
+    # panel's first boot (markers on /app/data keep it to one claim).
+    if [ -n "${PANEL_HUB_CODE:-}" ]; then
+        PANEL_ENV_ARGS+=("--env-var=PANELALPHA_HUB_CODE=${PANEL_HUB_CODE}" "--env-var=PANELALPHA_USER_EMAIL=${PANEL_HUB_EMAIL}")
+    fi
+}
+
+# Write the one-service compose that runs the edition image, into an archive the
+# core container can read (under /opt/panelalpha on the host).
+build_panel_compose_archive() { # <output .tar.gz>
+    local dir
+    dir=$(mktemp -d)
+    cat >"$dir/docker-compose.yml" <<YAML
+services:
+  panel:
+    image: ${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}
+    restart: unless-stopped
+    expose:
+      - "80"
+    volumes:
+      - paneldata:/app/data
+volumes:
+  paneldata:
+YAML
+    tar -czf "$1" -C "$dir" docker-compose.yml
+    rm -rf "$dir"
+}
+
+# A project of this name already exists on the engine (its account home is here).
+panel_project_exists() {
+    [ -d "/opt/panelalpha/shared-hosting/users/${PANEL_PROJECT}" ]
+}
+
+# Paid editions serve the Admin Area SPA on admin.<panel host>; route it to the
+# same container's port 80. Idempotent: skip when the domain already exists.
+ensure_panel_admin_domain() {
+    [ -n "$PANEL_ADMIN_HOST" ] || return 0
+    if core_artisan domain:show "$PANEL_ADMIN_HOST" >/dev/null 2>&1; then
+        return 0
+    fi
+    if core_artisan domain:create "$PANEL_ADMIN_HOST" "--project=${PANEL_PROJECT}" \
+        --type=addon --proxy-to=80 --force >/dev/null 2>&1; then
+        echo_info "Admin Area hostname ${PANEL_ADMIN_HOST} -> ${PANEL_PROJECT}:80"
+    else
+        echo_warning "Could not add Admin Area hostname ${PANEL_ADMIN_HOST} (try: pae domain:create ${PANEL_ADMIN_HOST} --project=${PANEL_PROJECT} --type=addon --proxy-to=80 --force)"
+    fi
+}
+
+# Create the panel self-project if it is not here yet, then deploy (or redeploy)
+# the edition image into it. Idempotent: a second run updates the one panel.
+deploy_panel_image() {
+    build_panel_env_args
+
+    local archive="/opt/panelalpha/tmp/panel-${PANEL_PROJECT}.tar.gz"
+    mkdir -p /opt/panelalpha/tmp
+    build_panel_compose_archive "$archive"
+
+    local creating=0 pair
+    if ! panel_project_exists; then
+        creating=1
+        local create_args=(project:create --no-interaction --template=dind --full-privileges
+            "--project=${PANEL_PROJECT}" "--domain=${DOMAIN}" --quiet-deploy --json)
+        [ -n "$INSTALL_EMAIL" ] && create_args+=("--email=${INSTALL_EMAIL}")
+        for pair in "${PANEL_ENV_ARGS[@]+"${PANEL_ENV_ARGS[@]}"}"; do
+            create_args+=("$pair")
+        done
+        if ! core_artisan "${create_args[@]}" >/dev/null 2>&1; then
+            DEPLOY_FAILED=1
+            DEPLOY_ERROR="could not create the panel self-project ${PANEL_PROJECT}"
+            echo_warning "Could not create the panel self-project ${PANEL_PROJECT} (try: pae project:create --template=dind --full-privileges --project=${PANEL_PROJECT} --domain=${DOMAIN})"
+            rm -f "$archive"
+            return 0
+        fi
+    fi
+
+    local deploy_args=(project:deploy-archive "--project=${PANEL_PROJECT}" "--file=${archive}"
+        --recipe=compose --mode=replace)
+    for pair in "${PANEL_ENV_ARGS[@]+"${PANEL_ENV_ARGS[@]}"}"; do
+        deploy_args+=("$pair")
+    done
+
+    if ! core_artisan "${deploy_args[@]}"; then
+        DEPLOY_FAILED=1
+        DEPLOY_ERROR="deploy of ${DEPLOY_TARGET_LABEL} into ${PANEL_PROJECT} failed"
+        echo_warning "Could not deploy ${DEPLOY_TARGET_LABEL} into ${PANEL_PROJECT}"
+        rm -f "$archive"
+        return 0
+    fi
+    rm -f "$archive"
+
+    DEPLOY_PROJECT_NAME="$PANEL_PROJECT"
+    DEPLOY_PROJECT_URL="$PANEL_URL"
+    if [ "$creating" != 1 ]; then
+        # An update: the admin and the Hub pairing were settled on the first boot.
+        DEPLOY_UPDATED=1
+        PANEL_HUB_CODE=''
+    fi
+
+    ensure_panel_admin_domain
+}
+
 deploy_repository() {
     local args=(project:create "--repo=${DEPLOY_REPO}" --json)
     if [ -n "$DEPLOY_BRANCH" ]; then
@@ -2725,16 +3053,27 @@ apply_deploy_site_password() {
     fi
 }
 
-# The command an operator retries a failed --repo deploy with.
+# The command an operator retries a failed deploy with.
 deploy_retry_command() {
+    if [ -n "$DEPLOY_IMAGE" ]; then
+        # The whole install one-liner, re-run: it finds the engine and only
+        # (re)deploys the panel self-project.
+        local cmd="installer.sh"
+        [ -n "$DEPLOY_EDITION" ] && cmd="${cmd} --edition ${DEPLOY_EDITION}"
+        cmd="${cmd} --image ${DEPLOY_IMAGE} --image-tag ${DEPLOY_IMAGE_TAG} --panel-url ${PANEL_URL}"
+        printf '%s' "$cmd"
+        return 0
+    fi
     local cmd="pae project:create --repo ${DEPLOY_REPO_LABEL}"
     [ "${DEPLOY_FULL_PRIVILEGES:-0}" = 1 ] && cmd="${cmd} --full-privileges"
     printf '%s' "$cmd"
 }
 
-# A panel this run created: its setup wizard makes the first account.
+# A panel this run created whose first account is made in its setup wizard. The
+# engine-hosted image makes its admin from env/Hub at first boot, so it does not
+# wait on the wizard.
 panel_awaits_setup() {
-    [ "${DEPLOY_FULL_PRIVILEGES:-0}" = 1 ] && [ "${DEPLOY_UPDATED:-0}" != 1 ] && [ "${DEPLOY_FAILED:-0}" != 1 ]
+    [ -z "$DEPLOY_IMAGE" ] && [ "${DEPLOY_FULL_PRIVILEGES:-0}" = 1 ] && [ "${DEPLOY_UPDATED:-0}" != 1 ] && [ "${DEPLOY_FAILED:-0}" != 1 ]
 }
 
 # Where a secret is shown: stdout when no wrapper keeps it, the wrapper's ready screen
@@ -3053,7 +3392,7 @@ peek_target_label() {
 # --update-engine / --deploy-only, equal identity, or a no-TTY default.
 decide_repo_deploy_mode() {
     DEPLOY_ONLY=0
-    [ -n "$DEPLOY_REPO" ] || return 0
+    have_deploy_target || return 0
     [ -f "${PANELALPHA_DIR}/shared-hosting/docker-compose.yml" ] || return 0
 
     # Choice already made in --configure (same --run-dir).
@@ -3287,7 +3626,10 @@ if [ "$CONFIGURE_MODE" = 1 ]; then
     esac
     if [ -n "$DEPLOY_REPO" ]; then
         DEPLOY_REPO_LABEL=$(repo_label "$DEPLOY_REPO")
+        DEPLOY_TARGET_LABEL="$DEPLOY_REPO_LABEL"
         ensure_deploy_repo_access
+    elif [ -n "$DEPLOY_IMAGE" ]; then
+        DEPLOY_REPO_LABEL="$DEPLOY_TARGET_LABEL"
     fi
     # Fresh install, or CLI --update-engine: fail before the TUI progress screen.
     if [ "$NO_DISK_SPACE_CHECK" = 0 ]; then
@@ -3322,7 +3664,13 @@ refuse_engine_v1_to_v2_upgrade
 
 if [ -n "$DEPLOY_REPO" ]; then
     DEPLOY_REPO_LABEL=$(repo_label "$DEPLOY_REPO")
+    DEPLOY_TARGET_LABEL="$DEPLOY_REPO_LABEL"
     ensure_deploy_repo_access
+    decide_repo_deploy_mode
+elif [ -n "$DEPLOY_IMAGE" ]; then
+    # The engine-hosted panel image: no git remote to probe, but the same
+    # install-vs-deploy-only decision on a host that already runs an engine.
+    DEPLOY_REPO_LABEL="$DEPLOY_TARGET_LABEL"
     decide_repo_deploy_mode
 fi
 
@@ -3365,7 +3713,7 @@ if [ "$DEPLOY_ONLY" = 1 ]; then
     set_installer_phase deploy
     update_progress 50 "Building ${DEPLOY_REPO_LABEL}"
     echo_info "Deploying ${DEPLOY_REPO_LABEL}"
-    deploy_repository
+    run_deploy_target
     update_progress 100 "Finishing"
     finish_installation
     # Neither an install nor an update happened, so there is no install status
@@ -3464,11 +3812,11 @@ if [ -n "$HUB_CODE" ]; then
     connect_hub
 fi
 
-if [ -n "$DEPLOY_REPO" ]; then
+if have_deploy_target; then
     set_installer_phase deploy
     update_progress 55 "Building ${DEPLOY_REPO_LABEL}"
     echo_info "Deploying ${DEPLOY_REPO_LABEL}"
-    deploy_repository
+    run_deploy_target
 fi
 
 # Later steps restart services (sites-http, the certificate's `up -d`); report
