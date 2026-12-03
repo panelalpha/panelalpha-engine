@@ -296,6 +296,25 @@ class FailureOutputTest extends TestCase
         $this->assertSame('out-of-memory', DeployFailureExplainer::match(FailureOutput::select($output))['rule'] ?? null);
     }
 
+    /**
+     * The whole server ran out while a host build was below its own limit: the broker's report
+     * and HostCompile's sentence lead the region like an OOM at the limit, and name the server, not the build container.
+     */
+    public function test_a_server_oom_report_leads_and_names_the_server(): void
+    {
+        foreach ([
+            "> next build\nCollecting page data using 11 workers ...\nKilled\n".DindHostBuilder::SERVER_OOM_REPORT,
+            'The server ran out of memory during the host build, and the kernel killed the build while its container was '
+                ."below its limit of 8192 MB.\nerror: could not compile `wolfstack` (bin \"wolfstack\")\nCaused by:\n"
+                ."process didn't exit successfully: `rustc --crate-name wolfstack src/main.rs` (signal: 9, SIGKILL: kill)",
+        ] as $output) {
+            $match = DeployFailureExplainer::match(FailureOutput::select($output));
+
+            $this->assertSame('server-out-of-memory', $match['rule'] ?? null, $output);
+            $this->assertStringContainsString('The server ran out of memory', $match['message'] ?? '');
+        }
+    }
+
     /** A compile error with no OOM report is still the project's code. */
     public function test_a_compile_error_without_an_oom_report_stays_a_compile_error(): void
     {

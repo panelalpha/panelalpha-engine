@@ -1639,7 +1639,13 @@ class HostCompile
     private function hostBuildFailure(Process $process, string $fallback): HostBuildFailedException
     {
         $message = FailureOutput::fromStreams($process->getErrorOutput(), $process->getOutput());
-        if ($process->getExitCode() === 137 || str_contains($process->getErrorOutput(), DindHostBuilder::OOM_REPORT)) {
+        if (str_contains($process->getErrorOutput(), DindHostBuilder::SERVER_OOM_REPORT)) {
+            $message = 'The server ran out of memory during the host build, and the kernel killed the build while its '
+                .'container was below its limit of '.$this->hostBuilder()->memoryLimitMb().' MB. The memory went to '
+                .'the server\'s other projects and builds; neither DEPLOY_BUILD_MEMORY nor the project\'s memory limit '
+                .'would have helped.'
+                .($message === '' ? '' : "\n".$message);
+        } elseif ($process->getExitCode() === 137 || str_contains($process->getErrorOutput(), DindHostBuilder::OOM_REPORT)) {
             $message = 'The host build container ran out of memory at its limit of '
                 .$this->hostBuilder()->memoryLimitMb().' MB and the kernel killed the build. That limit is set '
                 .'for the server (DEPLOY_BUILD_MEMORY), not by the project\'s memory limit.'

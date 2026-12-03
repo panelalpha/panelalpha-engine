@@ -46,6 +46,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'owner-id-out-of-range',
             'java-heap-space',
             'node-heap-space',
+            'server-out-of-memory',
             'out-of-memory',
             'java-plugin-goal-failed',
             'java-license-check-failed',

@@ -16,6 +16,8 @@ from .shell import escapeshellarg
 
 TRIMMED = ' \t\n\r\0\x0b'
 OOM_REPORT = 'Out of memory: the kernel killed a process in the host build container'
+SERVER_OOM_REPORT = ('Out of memory: the server ran out of memory and the kernel killed a process in the host build '
+                     'container while it was below its own limit')
 INSTALLED_MARKER = 'node_modules installed, building'
 PROVISIONED_PATH = '/tmp/corepack-bin:/tmp/corepack-npm/bin'
 MANIFEST_BACKUP = '/tmp/pa-package.json'
@@ -217,10 +219,14 @@ def trimmed(text):
 
 
 def reporting_oom(script):
-    """`script`, saying OOM_REPORT on the way out when it failed on an OOM kill, which otherwise leaves no text when
-    the victim is not the shell's own child."""
+    """`script`, saying on the way out that it failed on an OOM kill, which otherwise leaves no text when the victim is
+    not the shell's own child. `oom_kill` counts a kill by any OOM killer, `oom` only the container reaching its own
+    limit: a kill with no `oom` is the whole server running out, which picks the build first (its oom_score_adj is
+    1000), and gets SERVER_OOM_REPORT, since raising the build's memory would not have helped."""
     return ('trap \'rc=$?; if [ "$rc" -ne 0 ] && grep -qs "^oom_kill [1-9]" /sys/fs/cgroup/memory.events; '
-            f'then echo "{OOM_REPORT}" >&2; fi; exit "$rc"\' EXIT; ' + script)
+            'then if grep -qs "^oom [1-9]" /sys/fs/cgroup/memory.events; '
+            f'then echo "{OOM_REPORT}" >&2; else echo "{SERVER_OOM_REPORT}" >&2; fi; fi; exit "$rc"\' EXIT; '
+            + script)
 
 
 def runnable(script):

@@ -439,6 +439,36 @@ OUT;
         }
     }
 
+    /**
+     * A host build killed while its container was below its own limit was the server running
+     * out (memory.events `oom_kill 1`, `oom 0`), and the kernel picks the build first. Neither of the limits the
+     * out-of-memory message names would have helped, so it gets its own rule and says so.
+     */
+    public function test_a_host_build_killed_by_the_server_running_out_names_the_server(): void
+    {
+        foreach ([
+            "▲ Next.js 16.4.2 (Turbopack)\nCreating an optimized production build ...\nKilled\n".DindHostBuilder::SERVER_OOM_REPORT."\n",
+            "Gradle build daemon disappeared unexpectedly (it may have been killed or may have crashed)\n"
+                .DindHostBuilder::SERVER_OOM_REPORT,
+        ] as $output) {
+            $match = DeployFailureExplainer::match($output);
+
+            $this->assertSame('server-out-of-memory', $match['rule'] ?? null, $output);
+            $this->assertStringContainsString('The server ran out of memory', $match['message']);
+            $this->assertStringContainsString('does not help', $match['message']);
+            $this->assertStringNotContainsString('Turbopack', $match['message']);
+        }
+    }
+
+    /** The report of a kill at the build container's own limit is not the server's. */
+    public function test_a_host_build_killed_at_its_own_limit_stays_out_of_memory(): void
+    {
+        $match = DeployFailureExplainer::match("npm run build\nKilled\n".DindHostBuilder::OOM_REPORT."\n");
+
+        $this->assertSame('out-of-memory', $match['rule'] ?? null);
+        $this->assertStringNotContainsString('The server ran out of memory', $match['message']);
+    }
+
     /** A build in the account is held to the lower of the project's limit and the server's build memory. */
     public function test_a_kill_inside_the_account_names_both_limits(): void
     {

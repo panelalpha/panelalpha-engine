@@ -44,6 +44,7 @@ final class RecipeFallback
         'host-namespaces-unavailable',
         'disk-limit-reached',
         'disk-full',
+        'server-out-of-memory',
         'out-of-memory',
         'build-stalled',
         'build-timed-out',

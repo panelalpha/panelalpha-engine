@@ -1150,6 +1150,18 @@ class DeployFailureExplainer
     private static function outOfMemoryRules(): array
     {
         return [
+            // The host build's memory.events showed a kill with its limit never reached (DindHostBuilder::SERVER_OOM_REPORT):
+            // the server ran out, and the build was the first thing the kernel killed. Before out-of-memory, whose
+            // remedies (DEPLOY_BUILD_MEMORY, the project's limit) would not help.
+            'server-out-of-memory' => [
+                '/(?:Out of memory: the server ran out of memory and the kernel killed'
+                    .'|The server ran out of memory during the host build)/',
+                static fn (): string => 'The server ran out of memory while this project was building, and the kernel '
+                    .'stopped the build first, although the build was still within its own memory limit. The memory '
+                    .'was in use by the server\'s other projects and builds at that moment, so raising the project\'s '
+                    .'memory limit or DEPLOY_BUILD_MEMORY does not help. Deploy again when the server is less busy; '
+                    .'if it keeps happening, the server needs more memory or fewer projects.',
+            ],
             'out-of-memory' => [
                 '/(exit code: 137|signal:\s*killed|OOMKilled'
                     .'|(?:ResourceExhausted:|did not complete successfully:)[^\n]*cannot allocate memory'

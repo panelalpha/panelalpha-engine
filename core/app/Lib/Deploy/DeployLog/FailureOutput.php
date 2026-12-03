@@ -29,12 +29,14 @@ final class FailureOutput
     private const MEMORY_EXHAUSTED = '/(?:ResourceExhausted:|did not complete successfully:)[^\n]*cannot allocate memory/';
 
     /**
-     * A host build container the kernel OOM-killed: {@see DindHostBuilder::OOM_REPORT}, printed on the way out, and the sentence
-     * HostCompile puts in front of the output. Both come after the compile errors the kill caused (WolfStack: rustc killed at
+     * A host build container the kernel OOM-killed: {@see DindHostBuilder::OOM_REPORT} (or {@see DindHostBuilder::SERVER_OOM_REPORT}
+     * when the whole server ran out), printed on the way out, and the sentence HostCompile puts in front of the output. Both come after the compile errors the kill caused (WolfStack: rustc killed at
      * `lto = "thin"`, its `could not compile` some twenty lines above), so a cause region started there never reaches them.
      */
     private const HOST_BUILD_OOM = '/^(?:Out of memory: the kernel killed a process in the host build container'
-        .'|The host build container ran out of memory at its limit)/';
+        .'|Out of memory: the server ran out of memory and the kernel killed a process in the host build container'
+        .'|The host build container ran out of memory at its limit'
+        .'|The server ran out of memory during the host build)/';
 
     /** BuildKit's `#<step> <seconds> ` in front of a step's output line, or all of an empty one. */
     private const STEP_PREFIX = '/^#\d+ \d+(?:\.\d+)?(?: |$)/';

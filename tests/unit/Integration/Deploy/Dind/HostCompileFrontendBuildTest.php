@@ -294,6 +294,24 @@ class HostCompileFrontendBuildTest extends TestCase
         }
     }
 
+    /** The script's report of a kill while the container was below its limit names the server, not DEPLOY_BUILD_MEMORY. */
+    public function test_a_server_oom_reported_by_the_build_script_names_the_server(): void
+    {
+        try {
+            $this->runForPhp(
+                ['/home/acme/project/package.json' => '{"scripts":{"build":"encore production"}}'],
+                null,
+                exit: 137,
+                stderr: DindHostBuilder::SERVER_OOM_REPORT."\n"
+            );
+            $this->fail('the build should have failed');
+        } catch (\Exception $e) {
+            $this->assertStringStartsWith('The server ran out of memory during the host build', $e->getMessage());
+            $this->assertStringNotContainsString('The host build container ran out of memory', $e->getMessage());
+            $this->assertSame('server-out-of-memory', DeployFailureExplainer::match($e->getMessage())['rule'] ?? null);
+        }
+    }
+
     public function test_the_host_build_script_reports_an_oom_kill(): void
     {
         [, $commands] = $this->runForPhp(['/home/acme/project/package.json' => '{"scripts":{"build":"vite build"}}'], null);
