@@ -34,6 +34,11 @@ class GitRemoteProbe
             'connection refused', 'connection timed out', 'network is unreachable',
             'ssl certificate problem', 'gnutls_handshake', 'empty reply from server',
         ],
+        // The connection opened and was then cut, before the remote said anything about the repository.
+        'interrupted' => [
+            'connection reset by peer', 'recv failure', 'send failure', 'rpc failed',
+            'was not closed cleanly', 'unexpected disconnect while reading sideband packet',
+        ],
         'auth' => [
             'could not read username', 'authentication failed', 'invalid username or password',
             'terminal prompts disabled', 'http basic: access denied', '403 forbidden',
@@ -273,6 +278,7 @@ class GitRemoteProbe
                 "{$host} presented an SSH host key that does not match the one pinned on the deploy key. "
                 .'If the server really changed its key, create a new deploy key with `host` set to it.'),
             $this->matches($stderr, 'unreachable') => $this->problemOf($repoField, 'unreachable', "Could not reach {$host} over SSH.", true),
+            $this->matches($stderr, 'interrupted') => $this->interruptedProblem($repoField, $host, $run['stderr']),
             str_contains($stderr, 'permission denied'), $this->matches($stderr, 'auth'), $this->matches($stderr, 'missing') => $this->problemOf('git_deploy_key', 'rejected',
                 "{$host} did not accept the deploy key for this repository, or the repository does not exist. "
                 .'Add the public key to the repository as a deploy key (read access is enough), then try again.'),
@@ -293,8 +299,8 @@ class GitRemoteProbe
     private string $lastOutput = '';
 
     /**
-     * Only a timeout is retried: any answer, even a refusal, is final. A cut ref listing is retried over HTTP/1.1, as
-     * the account's clone and fetches do ({@see GitUrl::overHttp11()}).
+     * Only a timeout or a connection cut before any answer is retried: any answer, even a refusal, is final. A cut ref
+     * listing is retried over HTTP/1.1, as the account's clone and fetches do ({@see GitUrl::overHttp11()}).
      *
      * @param  list<string>  $command
      * @return array{timedOut: bool, ok: bool, stderr: string}
@@ -307,9 +313,31 @@ class GitRemoteProbe
             if (! $run['ok'] && GitUrl::refusedOverHttp2($run['stderr'])) {
                 $run = $this->run(GitUrl::overHttp11($command));
             }
-        } while ($run['timedOut'] && ++$attempt < $this->attempts);
+        } while (($run['timedOut'] || $this->interrupted($run)) && ++$attempt < $this->attempts);
 
         return $run;
+    }
+
+    /**
+     * A reset or cut connection is the network between this engine and the forge, not the forge's answer.
+     *
+     * @param  array{timedOut: bool, ok: bool, stderr: string}  $run
+     */
+    private function interrupted(array $run): bool
+    {
+        return ! $run['ok'] && $this->matches(strtolower($run['stderr']), 'interrupted');
+    }
+
+    /** @return array<string, mixed> */
+    private function interruptedProblem(string $repoField, string $host, string $stderr): array
+    {
+        $tries = $this->attempts > 1 ? " ({$this->attempts} attempts)" : '';
+
+        return $this->problemOf($repoField, 'interrupted',
+            "The connection to {$host} was cut before it answered{$tries}: {$this->firstLine($stderr)}. This says "
+            .'nothing about whether the repository exists or is public: it was not checked, so nothing was created. '
+            ."Retry; if it keeps happening, the network between this engine and {$host} is dropping connections.",
+            true);
     }
 
     /**
@@ -399,6 +427,9 @@ class GitRemoteProbe
             return GitProbeResult::unchecked($this->problemOf($repoField, 'unreachable',
                 "Could not reach {$host}. The engine must be able to open an HTTPS connection to it.",
                 true));
+        }
+        if ($this->matches($stderr, 'interrupted')) {
+            return GitProbeResult::unchecked($this->interruptedProblem($repoField, $host, $result['stderr']));
         }
 
         if ($this->matches($stderr, 'auth') || (! $hasToken && $this->matches($stderr, 'missing'))) {

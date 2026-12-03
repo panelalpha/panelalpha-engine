@@ -43,6 +43,7 @@ class GitRemoteProbeOutcomeTest extends TestCase
     {
         $timedOut = ['timedOut' => true, 'ok' => false, 'stderr' => ''];
         $refused = static fn (string $stderr): array => ['timedOut' => false, 'ok' => false, 'stderr' => $stderr];
+        $reset = $refused("fatal: unable to access 'https://example.test/o/r.git/': Recv failure: Connection reset by peer");
 
         return [
             'timed out twice' => [$timedOut, null, 2, 'unchecked', 2, [
@@ -84,6 +85,18 @@ class GitRemoteProbeOutcomeTest extends TestCase
                 'code' => 'git_repo_not_found',
                 'message' => 'No such repository on example.test, or the token cannot see it.',
             ]],
+            'connection reset twice' => [$reset, null, 2, 'unchecked', 2, [
+                'field' => 'git_repo',
+                'code' => 'git_repo_interrupted',
+                'message' => "The connection to example.test was cut before it answered (2 attempts): fatal: unable to access 'https://example.test/o/r.git/': Recv failure: Connection reset by peer. This says nothing about whether the repository exists or is public: it was not checked, so nothing was created. Retry; if it keeps happening, the network between this engine and example.test is dropping connections.",
+                'retryable' => true,
+            ]],
+            'http2 stream cut once' => [$refused('error: RPC failed; curl 92 HTTP/2 stream 0 was not closed cleanly: CANCEL (err 8)'), 'tok', 1, 'unchecked', 1, [
+                'field' => 'git_repo',
+                'code' => 'git_repo_interrupted',
+                'message' => 'The connection to example.test was cut before it answered: error: RPC failed; curl 92 HTTP/2 stream 0 was not closed cleanly: CANCEL (err 8). This says nothing about whether the repository exists or is public: it was not checked, so nothing was created. Retry; if it keeps happening, the network between this engine and example.test is dropping connections.',
+                'retryable' => true,
+            ]],
             'anything else' => [$refused("fatal: something odd\nsecond line"), null, 2, 'refused', 1, [
                 'field' => 'git_repo',
                 'code' => 'git_repo_unreadable',
@@ -95,6 +108,47 @@ class GitRemoteProbeOutcomeTest extends TestCase
                 'message' => 'The repository could not be read: no output from git',
             ]],
         ];
+    }
+
+    /** One cut connection is the network, not the repository: the second attempt's answer is the probe's. */
+    public function test_a_connection_reset_once_is_retried_and_the_retry_answers(): void
+    {
+        $probe = new class(7, 2) extends GitRemoteProbe
+        {
+            public int $runs = 0;
+
+            protected function run(array $command): array
+            {
+                return ++$this->runs === 1
+                    ? ['timedOut' => false, 'ok' => false, 'stderr' => "fatal: unable to access 'https://example.test/o/r.git/': Recv failure: Connection reset by peer"]
+                    : ['timedOut' => false, 'ok' => true, 'stderr' => ''];
+            }
+        };
+
+        $this->assertSame(GitProbeResult::VERIFIED, $probe->check('git_repo', self::URL, null)->outcome);
+        $this->assertSame(2, $probe->runs);
+    }
+
+    /** A refusal after a reset is still a refusal: only the cut is retried. */
+    public function test_a_refusal_is_not_retried_after_a_reset(): void
+    {
+        $probe = new class(7, 3) extends GitRemoteProbe
+        {
+            public int $runs = 0;
+
+            protected function run(array $command): array
+            {
+                return ++$this->runs === 1
+                    ? ['timedOut' => false, 'ok' => false, 'stderr' => 'error: RPC failed; curl 56 Recv failure: Connection reset by peer']
+                    : ['timedOut' => false, 'ok' => false, 'stderr' => 'remote: Repository not found.'];
+            }
+        };
+
+        $result = $probe->check('git_repo', self::URL, null);
+
+        $this->assertSame(GitProbeResult::REFUSED, $result->outcome);
+        $this->assertSame('git_repo_requires_token', $result->problem['code'] ?? null);
+        $this->assertSame(2, $probe->runs);
     }
 
     /**

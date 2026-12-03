@@ -52,6 +52,16 @@ class GitRemoteProbeSshFailuresTest extends TestCase
         $this->assertCount(1, $probe->commands);
     }
 
+    public function test_a_connection_reset_over_ssh_is_retryable_not_a_refused_key(): void
+    {
+        $probe = $this->probe(static fn (): array => ['timedOut' => false, 'ok' => false, 'stderr' => "kex_exchange_identification: read: Connection reset by peer\nfatal: Could not read from remote repository."]);
+
+        $problem = $probe->problem('git_repo', 'ssh://git@git.example.com:2222/acme/shop.git', null, 'git_token', null, 'git_branch', self::KEY);
+
+        $this->assertSame('git_repo_interrupted', $problem['code'] ?? null);
+        $this->assertTrue($problem['retryable'] ?? false);
+    }
+
     /** @param \Closure(list<string>): array{timedOut: bool, ok: bool, stderr: string} $answer */
     private function probe(\Closure $answer): GitRemoteProbe
     {
