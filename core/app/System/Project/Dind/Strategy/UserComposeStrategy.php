@@ -16,6 +16,7 @@ use App\Lib\Deploy\Compose\EmptyPortEntries;
 use App\Lib\Deploy\Compose\LocalImageBuilds;
 use App\Lib\Deploy\Compose\LocalImageEvidence;
 use App\Lib\Deploy\Compose\MovedImages;
+use App\Lib\Deploy\Compose\MysqlPingOverTcp;
 use App\Lib\Deploy\Compose\NamedVolumes;
 use App\Lib\Deploy\Compose\NestedCompose;
 use App\Lib\Deploy\Compose\PrimaryPortBinding;
@@ -480,6 +481,9 @@ class UserComposeStrategy
             }
             if (is_array($service) && ServiceHardener::needsStartPeriodUnderCap($service)) {
                 $logger?->info("Gave {$name}'s healthcheck a 60s start period: its CPU is capped and the check allows no slow start");
+            }
+            if (is_array($service) && MysqlPingOverTcp::test($service['healthcheck']['test'] ?? null) !== null) {
+                $logger?->info("Made {$name}'s healthcheck ping the database over TCP: the socket also answers the temporary server MySQL runs while it initialises");
             }
         }
     }

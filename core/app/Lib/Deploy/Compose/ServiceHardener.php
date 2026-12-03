@@ -164,6 +164,7 @@ final class ServiceHardener
         $service = self::withPostgresReadyOverTcp($service);
         $service = self::withPingGroupRange($service);
         $service = self::withIpv4LoopbackHealthcheck($service);
+        $service = MysqlPingOverTcp::apply($service);
 
         $service = self::withProcessLimits($name, $service, $systemProject);
 
