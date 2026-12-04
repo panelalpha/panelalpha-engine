@@ -192,13 +192,18 @@ PANEL_PROJECT='panel'
 # The panel's own public URL (https://panel.example). Its host becomes the main
 # domain; the value becomes APP_URL in the container (https → redirect + HSTS).
 PANEL_URL=''
-# admin.<panel host> for the paid editions' Admin Area SPA (community ships none);
-# set from --admin-host, else derived for a paid edition.
+# An extra hostname for the paid editions' Admin Area SPA (community ships none),
+# from --admin-host only.
 PANEL_ADMIN_HOST=''
-# --no-admin-host: suppress the auto-derived Admin Area host even for a paid edition.
+# --no-admin-host: no Admin Area hostname and no Admin Area port.
 PANEL_NO_ADMIN=0
-# 1 when PANEL_ADMIN_HOST was derived from the panel domain, not given by --admin-host.
-PANEL_ADMIN_HOST_DERIVED=0
+# The port the paid editions' Admin Area answers on at the panel's own host, as
+# in PanelAlpha 1.X (https://<panel host>:8443). --admin-port changes it; '-'
+# (--no-admin-port) leaves the Admin Area at <panel URL>/admin/ only.
+PANEL_ADMIN_PORT_DEFAULT=8443
+PANEL_ADMIN_PORT=''
+# 1 once the panel domain answers HTTPS on PANEL_ADMIN_PORT.
+PANEL_ADMIN_PORT_OPEN=0
 # The panel host and the project's main domain. Settled from the URL in
 # resolve_edition_source when one is given; otherwise left empty and read back
 # from the engine at deploy time (no URL is required -- the engine allocates the
@@ -277,8 +282,8 @@ Usage: bash installer.sh [options]
                            single-server-community, single-server-pro,
                            single-server-business, multi-server-business. Maps to
                            ghcr.io/panelalpha/NAME unless --image overrides it.
-                           Implies --full-privileges. Paid editions also get an
-                           admin.<panel host> domain for the Admin Area.
+                           Implies --full-privileges. Paid editions also get the
+                           Admin Area on https://<panel host>:8443.
       --image REF          image repository to deploy (overrides the edition's
                            default), e.g. ghcr.io/panelalpha/single-server-pro
       --image-tag TAG      image tag to deploy (default: the edition's released
@@ -288,9 +293,11 @@ Usage: bash installer.sh [options]
                            the container. Falls back to --domain / --hostname.
                            Optional: with none, the engine allocates the panel a
                            domain and that becomes its URL.
-      --admin-host HOST    hostname for the Admin Area (paid editions); default
-                           admin.<panel host>. Give --no-admin-host to skip it.
-      --no-admin-host      do not create an Admin Area hostname
+      --admin-port PORT    port the Admin Area answers on at the panel host
+                           (paid editions); default 8443, as in PanelAlpha 1.X.
+      --no-admin-port      no Admin Area port; it stays at <panel URL>/admin/
+      --admin-host HOST    also serve the Admin Area at its own hostname
+      --no-admin-host      neither an Admin Area hostname nor port
       --trusted-front-proxies CIDRS  comma-separated CIDRs the panel trusts for
                            X-Forwarded-For (default: loopback + private ranges)
       --panel-project NAME self-project account name (default: panel)
@@ -472,6 +479,19 @@ while true; do
         ;;
     --no-admin-host)
         PANEL_ADMIN_HOST='-'
+        shift
+        ;;
+    --admin-port)
+        PANEL_ADMIN_PORT="$2"
+        shift
+        shift
+        ;;
+    --admin-port=*)
+        PANEL_ADMIN_PORT="${1#*=}"
+        shift
+        ;;
+    --no-admin-port)
+        PANEL_ADMIN_PORT='-'
         shift
         ;;
     --trusted-front-proxies)
@@ -690,16 +710,22 @@ resolve_edition_source() {
         # engine's own DOMAIN/cert_domain, which stays whatever --domain set.
         PANEL_DOMAIN="$PANEL_HOST"
     fi
-    # Admin Area hostname: explicit wins; '-' (--no-admin-host) means none; else
-    # derived for a paid edition (community ships no Admin Area SPA). With no URL
-    # the panel host is not known yet, so the derivation is deferred to deploy
-    # time, once the engine has allocated the domain.
+    # Admin Area: on a port of the panel host for a paid edition (community ships
+    # no Admin Area SPA), 8443 unless --admin-port says otherwise; a hostname only
+    # when --admin-host names one. --no-admin-host means neither.
     if [ "$PANEL_ADMIN_HOST" = '-' ]; then
         PANEL_ADMIN_HOST=''
         PANEL_NO_ADMIN=1
-    elif [ -z "$PANEL_ADMIN_HOST" ] && [ "$PANEL_EDITION_PAID" = 1 ] && [ -n "$PANEL_HOST" ]; then
-        PANEL_ADMIN_HOST="admin.${PANEL_HOST}"
-        PANEL_ADMIN_HOST_DERIVED=1
+        PANEL_ADMIN_PORT='-'
+    fi
+    if [ "$PANEL_ADMIN_PORT" = '-' ] || [ "$PANEL_EDITION_PAID" != 1 ]; then
+        PANEL_ADMIN_PORT=''
+    elif [ -z "$PANEL_ADMIN_PORT" ]; then
+        PANEL_ADMIN_PORT="$PANEL_ADMIN_PORT_DEFAULT"
+    elif ! [[ "$PANEL_ADMIN_PORT" =~ ^[0-9]+$ ]] || [ "$PANEL_ADMIN_PORT" -lt 1 ] ||
+        [ "$PANEL_ADMIN_PORT" -gt 65535 ] || [ "$PANEL_ADMIN_PORT" = 443 ]; then
+        echo "--admin-port takes a port number other than 443 (default ${PANEL_ADMIN_PORT_DEFAULT})." >&2
+        return 1
     fi
 }
 resolve_edition_source || {
@@ -2839,26 +2865,19 @@ panel_primary_domain() {
     '
 }
 
-# Adopt <domain> as the panel's host/URL/main domain, and derive the Admin Area
-# host for a paid edition unless --no-admin-host or an explicit --admin-host
-# already settled it. Does not overwrite a URL the caller gave.
+# Adopt <domain> as the panel's host/URL/main domain. Does not overwrite a URL
+# the caller gave.
 panel_adopt_domain() {
     local d="$1"
     [ -n "$d" ] || return 0
     PANEL_HOST="$d"
     PANEL_DOMAIN="$d"
     [ -n "$PANEL_URL" ] || PANEL_URL="https://${d}"
-    if [ -z "$PANEL_ADMIN_HOST" ] && [ "${PANEL_NO_ADMIN:-0}" != 1 ] &&
-        [ "$PANEL_EDITION_PAID" = 1 ] && [ "${d#admin.}" = "$d" ]; then
-        PANEL_ADMIN_HOST="admin.${d}"
-        PANEL_ADMIN_HOST_DERIVED=1
-    fi
 }
 
 # True when the engine serves <domain> of the panel project through a public
 # tunnel (a PanelAlpha Online or Cloudflare hostname) rather than this host's IP:
-# a name under it, such as admin.<domain>, reaches nothing until it gets a tunnel
-# of its own.
+# the tunnel carries 443 only, so another port of it reaches nothing.
 panel_domain_tunneled() { # <domain>
     core_artisan domain:list "--project=${PANEL_PROJECT}" 2>/dev/null | awk -F'|' -v want="$1" '
         /^[[:space:]]*\+/ { next }
@@ -2869,13 +2888,55 @@ panel_domain_tunneled() { # <domain>
     '
 }
 
-# Where the Admin Area answers: its own hostname when there is one, else
-# /admin/ under the panel URL (the panel serves it there on every host).
+# Where the Admin Area answers: its port on the panel host (1.X's :8443) when it
+# is open, else its own hostname when there is one, else /admin/ under the panel
+# URL (the panel serves it there on every host).
 panel_admin_url() {
-    if [ -n "$PANEL_ADMIN_HOST" ]; then
+    if [ "${PANEL_ADMIN_PORT_OPEN:-0}" = 1 ]; then
+        printf 'https://%s:%s/' "$PANEL_DOMAIN" "$PANEL_ADMIN_PORT"
+    elif [ -n "$PANEL_ADMIN_HOST" ]; then
         printf 'https://%s/' "$PANEL_ADMIN_HOST"
     else
         printf '%s/admin/' "${PANEL_URL%/}"
+    fi
+}
+
+# The ports `project:domain:https-ports` reports for a domain ("x answers HTTPS
+# on 443, 8443; its main port is 443."), comma-separated, and its main one.
+https_ports_list() { sed -n 's/.* answers HTTPS on \([0-9, ]*\);.*/\1/p' | tr -d ' ' | head -n 1; }
+https_ports_main() { sed -n 's/.*its main port is \([0-9]*\).*/\1/p' | head -n 1; }
+
+# Paid editions answer the Admin Area on PANEL_ADMIN_PORT of the panel's own
+# host, as PanelAlpha 1.X did on :8443: the panel domain answers HTTPS on that
+# port too (the engine forwards X-Forwarded-Port, and the panel serves the Admin
+# Area at the root of a request that came in on ADMIN_AREA_PORT). Its main port
+# stays as it was. A tunnelled domain carries 443 only, so its Admin Area stays
+# at /admin/. Idempotent; a failure is reported, not fatal.
+ensure_panel_admin_port() {
+    PANEL_ADMIN_PORT_OPEN=0
+    [ -n "$PANEL_ADMIN_PORT" ] && [ -n "$PANEL_DOMAIN" ] || return 0
+    if panel_domain_tunneled "$PANEL_DOMAIN"; then
+        echo_info "${PANEL_DOMAIN} is reached through a tunnel, which carries 443 only: the Admin Area is at $(panel_admin_url)"
+        return 0
+    fi
+    local shown ports main
+    shown=$(core_artisan project:domain:https-ports "$PANEL_DOMAIN" "--project=${PANEL_PROJECT}" 2>/dev/null) || shown=''
+    ports=$(printf '%s\n' "$shown" | https_ports_list)
+    main=$(printf '%s\n' "$shown" | https_ports_main)
+    [ -n "$ports" ] || ports=443
+    [ -n "$main" ] || main=443
+    case ",${ports}," in
+    *",${PANEL_ADMIN_PORT},"*)
+        PANEL_ADMIN_PORT_OPEN=1
+        return 0
+        ;;
+    esac
+    if core_artisan project:domain:https-ports "$PANEL_DOMAIN" "--project=${PANEL_PROJECT}" \
+        "--ports=${ports},${PANEL_ADMIN_PORT}" "--main=${main}" >/dev/null 2>&1; then
+        PANEL_ADMIN_PORT_OPEN=1
+        echo_info "Admin Area port ${PANEL_DOMAIN}:${PANEL_ADMIN_PORT} -> ${PANEL_PROJECT}:80"
+    else
+        echo_warning "Could not open the Admin Area on port ${PANEL_ADMIN_PORT} (try: pae project:domain:https-ports ${PANEL_DOMAIN} --project=${PANEL_PROJECT} --ports=${ports},${PANEL_ADMIN_PORT} --main=${main}); it answers at $(panel_admin_url)"
     fi
 }
 
@@ -2913,6 +2974,12 @@ build_panel_env_args() {
         PANEL_ENV_ARGS+=("--env-var=APP_URL=${PANEL_URL}")
     fi
     panel_has_env PANELALPHA_SELF_PROJECT || PANEL_ENV_ARGS+=("--env-var=PANELALPHA_SELF_PROJECT=true")
+    # The panel serves the Admin Area at the root of requests that came in on
+    # ADMIN_AREA_PORT (8443 by default); tell it about any other port.
+    if [ -n "${PANEL_ADMIN_PORT:-}" ] && [ "$PANEL_ADMIN_PORT" != "${PANEL_ADMIN_PORT_DEFAULT:-8443}" ] &&
+        ! panel_has_env ADMIN_AREA_PORT; then
+        PANEL_ENV_ARGS+=("--env-var=ADMIN_AREA_PORT=${PANEL_ADMIN_PORT}")
+    fi
     if [ -n "$PANEL_TRUSTED_PROXIES" ] && ! panel_has_env TRUSTED_FRONT_PROXIES; then
         PANEL_ENV_ARGS+=("--env-var=TRUSTED_FRONT_PROXIES=${PANEL_TRUSTED_PROXIES}")
     fi
@@ -2949,18 +3016,10 @@ panel_project_exists() {
     [ -d "/opt/panelalpha/shared-hosting/users/${PANEL_PROJECT}" ]
 }
 
-# Paid editions serve the Admin Area SPA on admin.<panel host>; route it to the
+# --admin-host: serve the Admin Area SPA on that hostname too; route it to the
 # same container's port 80. Idempotent: skip when the domain already exists.
 ensure_panel_admin_domain() {
     [ -n "$PANEL_ADMIN_HOST" ] || return 0
-    # A derived admin.<domain> under a tunnelled panel domain would be a name
-    # nothing routes to; the Admin Area stays at /admin/ under the panel URL.
-    if [ "$PANEL_ADMIN_HOST_DERIVED" = 1 ] && [ -n "$PANEL_DOMAIN" ] &&
-        ! core_artisan domain:show "$PANEL_ADMIN_HOST" >/dev/null 2>&1 &&
-        panel_domain_tunneled "$PANEL_DOMAIN"; then
-        PANEL_ADMIN_HOST=''
-        return 0
-    fi
     if core_artisan domain:show "$PANEL_ADMIN_HOST" >/dev/null 2>&1; then
         return 0
     fi
@@ -3036,6 +3095,7 @@ deploy_panel_image() {
     fi
 
     ensure_panel_admin_domain
+    ensure_panel_admin_port
 }
 
 deploy_repository() {

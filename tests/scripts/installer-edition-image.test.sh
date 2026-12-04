@@ -24,7 +24,8 @@ trap 'rm -rf "$W"' EXIT
 for fn in resolve_edition_source panel_has_env panel_has_first_admin \
     build_panel_env_args build_panel_compose_archive deploy_retry_command \
     panel_awaits_setup panel_domain_tunneled panel_admin_url panel_setup_url \
-    ensure_panel_admin_domain; do
+    ensure_panel_admin_domain https_ports_list https_ports_main \
+    ensure_panel_admin_port; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -45,18 +46,20 @@ check() {
 
 # Run resolve_edition_source in a subshell with fresh globals, then print the
 # resolved values (or "exit:<code>" when it refused the request). Args are the
-# globals the parser would have set: edition image tag panelurl domain host admin.
+# globals the parser would have set: edition image tag panelurl domain host
+# admin [adminport].
 resolve() {
     (
         DEPLOY_EDITION="$1" DEPLOY_IMAGE="$2" DEPLOY_IMAGE_TAG="$3"
         PANEL_URL="$4" DOMAIN="$5" PANELALPHA_HOST="$6" PANEL_ADMIN_HOST="$7"
+        PANEL_ADMIN_PORT="${8:-}" PANEL_ADMIN_PORT_DEFAULT=8443
         DEPLOY_REPO='' DEPLOY_FULL_PRIVILEGES=0 PANEL_EDITION_PAID=0 PANEL_HOST=''
         PANEL_DOMAIN='' PANEL_NO_ADMIN=0 DEPLOY_TARGET_LABEL=''
         if resolve_edition_source 2>/dev/null; then
-            printf 'image=%s\ntag=%s\nlabel=%s\nfullpriv=%s\npanelurl=%s\ndomain=%s\npaneldomain=%s\nadmin=%s\nnoadmin=%s\n' \
+            printf 'image=%s\ntag=%s\nlabel=%s\nfullpriv=%s\npanelurl=%s\ndomain=%s\npaneldomain=%s\nadmin=%s\nnoadmin=%s\nadminport=%s\n' \
                 "$DEPLOY_IMAGE" "$DEPLOY_IMAGE_TAG" "$DEPLOY_TARGET_LABEL" \
                 "$DEPLOY_FULL_PRIVILEGES" "$PANEL_URL" "$DOMAIN" "$PANEL_DOMAIN" \
-                "$PANEL_ADMIN_HOST" "$PANEL_NO_ADMIN"
+                "$PANEL_ADMIN_HOST" "$PANEL_NO_ADMIN" "$PANEL_ADMIN_PORT"
         else
             printf 'exit:1\n'
         fi
@@ -70,26 +73,40 @@ check "community maps to its public image" "ghcr.io/panelalpha/single-server-com
 check "default tag is develop" "develop" "$(field tag "$out")"
 check "image mode implies full privileges" "1" "$(field fullpriv "$out")"
 check "community gets no Admin Area host" "" "$(field admin "$out")"
+check "community gets no Admin Area port" "" "$(field adminport "$out")"
 check "a bare panel-url becomes https" "https://p.test" "$(field panelurl "$out")"
 check "the panel host becomes the project's main domain" "p.test" "$(field paneldomain "$out")"
 check "a bare panel-url leaves the engine DOMAIN untouched" "" "$(field domain "$out")"
 
 out=$(resolve single-server-pro '' '' https://panel.example '' '' '')
-check "pro derives admin.<panel host>" "admin.panel.example" "$(field admin "$out")"
+check "pro gets the 1.X Admin Area port" "8443" "$(field adminport "$out")"
+check "pro derives no admin.<panel host>" "" "$(field admin "$out")"
 check "a full https panel-url is kept" "https://panel.example" "$(field panelurl "$out")"
 check "the engine DOMAIN is still untouched by --panel-url" "" "$(field domain "$out")"
 
 out=$(resolve multi-server-business '' v2.0.0 panel.me '' '' '')
 check "an explicit tag is kept" "v2.0.0" "$(field tag "$out")"
 check "the label is image:tag" "ghcr.io/panelalpha/multi-server-business:v2.0.0" "$(field label "$out")"
-check "multi-server-business is paid (gets admin)" "admin.panel.me" "$(field admin "$out")"
+check "multi-server-business is paid (gets the admin port)" "8443" "$(field adminport "$out")"
 
 out=$(resolve single-server-pro '' '' https://panel.example '' '' '-')
 check "--no-admin-host wins over a paid edition" "" "$(field admin "$out")"
 check "--no-admin-host records the suppression" "1" "$(field noadmin "$out")"
+check "--no-admin-host closes the admin port too" "" "$(field adminport "$out")"
+
+out=$(resolve single-server-pro '' '' https://panel.example '' '' '' 9443)
+check "--admin-port changes the port" "9443" "$(field adminport "$out")"
+out=$(resolve single-server-pro '' '' https://panel.example '' '' '' '-')
+check "--no-admin-port leaves no port" "" "$(field adminport "$out")"
+check "--no-admin-port keeps the edition accepted" "https://panel.example" "$(field panelurl "$out")"
+out=$(resolve single-server-pro '' '' https://panel.example '' '' '' 443)
+check "--admin-port 443 is refused" "exit:1" "$out"
+out=$(resolve single-server-pro '' '' https://panel.example '' '' '' abc)
+check "a non-numeric --admin-port is refused" "exit:1" "$out"
 
 out=$(resolve single-server-business '' '' https://panel.example '' '' admin.custom.example)
 check "an explicit --admin-host is kept" "admin.custom.example" "$(field admin "$out")"
+check "an explicit --admin-host keeps the admin port" "8443" "$(field adminport "$out")"
 
 out=$(resolve '' ghcr.io/acme/panel '' https://panel.example '' '' '')
 check "--image without --edition uses the given image" "ghcr.io/acme/panel" "$(field image "$out")"
@@ -100,7 +117,8 @@ check "--image without --edition gets no admin host" "" "$(field admin "$out")"
 out=$(resolve single-server-pro '' '' '' '' '' '')
 check "no panel url is accepted (not refused)" "" "$(field panelurl "$out")"
 check "no panel url defers the main domain" "" "$(field paneldomain "$out")"
-check "no panel url defers a paid edition's admin host" "" "$(field admin "$out")"
+check "no panel url derives no admin host" "" "$(field admin "$out")"
+check "no panel url still sets the admin port" "8443" "$(field adminport "$out")"
 check "no panel url leaves the engine DOMAIN empty" "" "$(field domain "$out")"
 check "no panel url does not suppress the admin host" "0" "$(field noadmin "$out")"
 
@@ -226,11 +244,14 @@ check "a --repo full-privileges panel still awaits its wizard" "0" \
 
 echo
 echo "Admin Area and setup-wizard addresses:"
-out=$(PANEL_ADMIN_HOST='admin.panel.example' PANEL_URL='https://panel.example' panel_admin_url)
-check "the Admin Area is its own host when there is one" "https://admin.panel.example/" "$out"
-out=$(PANEL_ADMIN_HOST='' PANEL_URL='https://panel-3bff.panelalpha.online/' panel_admin_url)
+out=$(PANEL_ADMIN_PORT_OPEN=1 PANEL_ADMIN_PORT=8443 PANEL_DOMAIN='panel.example' \
+    PANEL_ADMIN_HOST='admin.panel.example' PANEL_URL='https://panel.example' panel_admin_url)
+check "the Admin Area is on its open port of the panel host" "https://panel.example:8443/" "$out"
+out=$(PANEL_ADMIN_PORT_OPEN=0 PANEL_ADMIN_HOST='admin.panel.example' PANEL_URL='https://panel.example' panel_admin_url)
+check "else on its own host when there is one" "https://admin.panel.example/" "$out"
+out=$(PANEL_ADMIN_PORT_OPEN=0 PANEL_ADMIN_HOST='' PANEL_URL='https://panel-3bff.panelalpha.online/' panel_admin_url)
 check "without one it is /admin/ under the panel URL" "https://panel-3bff.panelalpha.online/admin/" "$out"
-out=$(DEPLOY_IMAGE=x PANEL_EDITION_PAID=1 PANEL_ADMIN_HOST='' PANEL_URL='https://p.test' \
+out=$(DEPLOY_IMAGE=x PANEL_EDITION_PAID=1 PANEL_ADMIN_PORT_OPEN=0 PANEL_ADMIN_HOST='' PANEL_URL='https://p.test' \
     DEPLOY_PROJECT_URL='https://p.test' panel_setup_url)
 check "a paid edition's wizard is in the Admin Area" "https://p.test/admin/" "$out"
 out=$(DEPLOY_IMAGE=x PANEL_EDITION_PAID=0 PANEL_ADMIN_HOST='' PANEL_URL='https://p.test' \
@@ -238,39 +259,43 @@ out=$(DEPLOY_IMAGE=x PANEL_EDITION_PAID=0 PANEL_ADMIN_HOST='' PANEL_URL='https:/
 check "Community's first-run setup is on the panel itself" "https://p.test" "$out"
 
 echo
-echo "ensure_panel_admin_domain:"
-# A fake engine CLI: domain:list prints the panel's domains (TUNNEL is the
-# Tunnels cell of the panel row), domain:show knows none, domain:create logs.
-admin_domain() { # admin_domain <derived> <tunnel cell>; prints admin host + creates
+echo "ensure_panel_admin_port:"
+# A fake engine CLI: domain:list prints the panel row (TUNNEL is its Tunnels
+# cell); project:domain:https-ports prints PORTS, and logs a change.
+admin_port() { # admin_port <tunnel cell> <current ports> [admin port]; prints open flag + url + change
     (
-        TUNNEL="$2"
+        TUNNEL="$1" PORTS="$2"
         core_artisan() {
             case "$1" in
             domain:list)
                 printf '+---+\n| Project | Domain | Aliases | Tunnels | Created |\n+---+\n'
-                printf '| panel | panel-3bff.panelalpha.online | | %s | 2026-12-04 |\n+---+\n' "$TUNNEL"
+                printf '| panel | panel.example | | %s | 2026-12-04 |\n+---+\n' "$TUNNEL"
                 ;;
-            domain:show) return 1 ;;
-            domain:create) echo "create:$2" >>"$W/created" ;;
+            project:domain:https-ports)
+                case "$*" in
+                *--ports=*) echo "set:${4#--ports=} ${5}" >>"$W/changed" ;;
+                *) echo "panel.example answers HTTPS on ${PORTS}; its main port is 443." ;;
+                esac
+                ;;
             esac
         }
         echo_info() { :; }
         echo_warning() { :; }
-        : >"$W/created"
-        PANEL_PROJECT=panel PANEL_DOMAIN='panel-3bff.panelalpha.online'
-        PANEL_ADMIN_HOST='admin.panel-3bff.panelalpha.online' PANEL_ADMIN_HOST_DERIVED="$1"
-        ensure_panel_admin_domain
-        printf 'admin=%s %s' "$PANEL_ADMIN_HOST" "$(cat "$W/created")"
+        : >"$W/changed"
+        PANEL_PROJECT=panel PANEL_DOMAIN='panel.example' PANEL_URL='https://panel.example'
+        PANEL_ADMIN_HOST='' PANEL_ADMIN_PORT="${3-8443}"
+        ensure_panel_admin_port
+        printf 'open=%s %s %s' "$PANEL_ADMIN_PORT_OPEN" "$(panel_admin_url)" "$(cat "$W/changed")"
     )
 }
-check "a derived admin host under a tunnelled panel domain is skipped" "admin= " \
-    "$(admin_domain 1 'panel-3bff.panelalpha.online (panelalpha)')"
-check "a derived admin host on a direct panel domain is created" \
-    "admin=admin.panel-3bff.panelalpha.online create:admin.panel-3bff.panelalpha.online" \
-    "$(admin_domain 1 '')"
-check "an explicit --admin-host is created even behind a tunnel" \
-    "admin=admin.panel-3bff.panelalpha.online create:admin.panel-3bff.panelalpha.online" \
-    "$(admin_domain 0 'panel-3bff.panelalpha.online (panelalpha)')"
+check "a direct panel domain gets 8443 next to 443" \
+    "open=1 https://panel.example:8443/ set:443,8443 --main=443" "$(admin_port '' '443')"
+check "a domain already on 8443 is left alone" \
+    "open=1 https://panel.example:8443/ " "$(admin_port '' '443, 8443')"
+check "a tunnelled panel domain keeps the Admin Area at /admin/" \
+    "open=0 https://panel.example/admin/ " "$(admin_port 'panel.example (panelalpha)' '443')"
+check "no admin port changes nothing" \
+    "open=0 https://panel.example/admin/ " "$(admin_port '' '443' '')"
 
 echo
 echo "$PASS passed, $FAIL failed"
