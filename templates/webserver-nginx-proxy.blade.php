@@ -95,12 +95,29 @@ http {
         listen [{{ $ip }}]:80 default_server;
 @endforeach
         server_name _;
+@if ($fallback_proxy)
+        set $pa_connection_upgrade "";
+        if ($http_upgrade) {
+            set $pa_connection_upgrade upgrade;
+        }
+@endif
         error_page 404 /404.html;
         location / {
 @if ($fallback_proxy)
             resolver 127.0.0.54 valid=30s;
+            # The panel behind this catch-all builds its links, picks the SPA
+            # (the Admin Area on its port) and upgrades /ws from these.
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header X-Forwarded-Host $host;
+            proxy_set_header X-Forwarded-Port $server_port;
             proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $pa_connection_upgrade;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
             proxy_ssl_server_name on;
             proxy_ssl_name $host;
             set $fallbackproxyhost {{ $fallback_proxy_host }};
@@ -126,12 +143,29 @@ http {
         server_name _;
         ssl_certificate {{ $ssl_cert_file }};
         ssl_certificate_key {{ $ssl_cert_key_file }};
+@if ($fallback_proxy)
+        set $pa_connection_upgrade "";
+        if ($http_upgrade) {
+            set $pa_connection_upgrade upgrade;
+        }
+@endif
         error_page 404 /404.html;
         location / {
 @if ($fallback_proxy)
             resolver 127.0.0.54 valid=30s;
+            # The panel behind this catch-all builds its links, picks the SPA
+            # (the Admin Area on its port) and upgrades /ws from these.
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header X-Forwarded-Host $host;
+            proxy_set_header X-Forwarded-Port $server_port;
             proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $pa_connection_upgrade;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
             proxy_ssl_server_name on;
             proxy_ssl_name $host;
             set $fallbackproxyhost {{ $fallback_proxy_host }};

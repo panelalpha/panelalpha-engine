@@ -198,11 +198,11 @@ PANEL_ADMIN_HOST=''
 # --no-admin-host: no Admin Area hostname and no Admin Area port.
 PANEL_NO_ADMIN=0
 # The port the paid editions' Admin Area answers on at the panel's own host, as
-# in PanelAlpha 1.X (https://<panel host>:8443). --admin-port changes it; '-'
+# in PanelAlpha 1.X (https://<host>:8443). --admin-port changes it; '-'
 # (--no-admin-port) leaves the Admin Area at <panel URL>/admin/ only.
 PANEL_ADMIN_PORT_DEFAULT=8443
 PANEL_ADMIN_PORT=''
-# 1 once the panel domain answers HTTPS on PANEL_ADMIN_PORT.
+# 1 once this host answers the Admin Area on PANEL_ADMIN_PORT.
 PANEL_ADMIN_PORT_OPEN=0
 # The panel host and the project's main domain. Settled from the URL in
 # resolve_edition_source when one is given; otherwise left empty and read back
@@ -291,8 +291,8 @@ Usage: bash installer.sh [options]
       --panel-url URL      the panel's own public URL, e.g. https://panel.me.
                            Its host is the main domain; the value is APP_URL in
                            the container. Falls back to --domain / --hostname.
-                           Optional: with none, the engine allocates the panel a
-                           domain and that becomes its URL.
+                           Optional: with none the panel answers on this host's
+                           own address, https://<public IP>, as in 1.X.
       --admin-port PORT    port the Admin Area answers on at the panel host
                            (paid editions); default 8443, as in PanelAlpha 1.X.
       --no-admin-port      no Admin Area port; it stays at <panel URL>/admin/
@@ -723,8 +723,8 @@ resolve_edition_source() {
     elif [ -z "$PANEL_ADMIN_PORT" ]; then
         PANEL_ADMIN_PORT="$PANEL_ADMIN_PORT_DEFAULT"
     elif ! [[ "$PANEL_ADMIN_PORT" =~ ^[0-9]+$ ]] || [ "$PANEL_ADMIN_PORT" -lt 1 ] ||
-        [ "$PANEL_ADMIN_PORT" -gt 65535 ] || [ "$PANEL_ADMIN_PORT" = 443 ]; then
-        echo "--admin-port takes a port number other than 443 (default ${PANEL_ADMIN_PORT_DEFAULT})." >&2
+        [ "$PANEL_ADMIN_PORT" -gt 65535 ] || [ "$PANEL_ADMIN_PORT" = 443 ] || [ "$PANEL_ADMIN_PORT" = 80 ]; then
+        echo "--admin-port takes a port number other than 80 and 443 (default ${PANEL_ADMIN_PORT_DEFAULT})." >&2
         return 1
     fi
 }
@@ -2875,25 +2875,31 @@ panel_adopt_domain() {
     [ -n "$PANEL_URL" ] || PANEL_URL="https://${d}"
 }
 
-# True when the engine serves <domain> of the panel project through a public
-# tunnel (a PanelAlpha Online or Cloudflare hostname) rather than this host's IP:
-# the tunnel carries 443 only, so another port of it reaches nothing.
-panel_domain_tunneled() { # <domain>
-    core_artisan domain:list "--project=${PANEL_PROJECT}" 2>/dev/null | awk -F'|' -v want="$1" '
-        /^[[:space:]]*\+/ { next }
-        NF < 7 { next }
-        { d = $3; t = $5; gsub(/^[[:space:]]+|[[:space:]]+$/, "", d); gsub(/^[[:space:]]+|[[:space:]]+$/, "", t) }
-        d == want && t != "" { found = 1; exit }
-        END { exit !found }
-    '
+# This host's public IPv4: the source address of the default route, else -- a
+# private one, behind NAT -- the address the internet sees. Empty when neither
+# can be read.
+panel_host_address() {
+    local ip
+    ip=$(ip route get 8.8.8.8 2>/dev/null | sed -n '/src/{s/.*src *\([^ ]*\).*/\1/p;q}')
+    if [ -z "$ip" ] || ipcalc "$ip" 2>/dev/null | grep -q 'Private Internet'; then
+        ip=$(curl --proto '=https' -s4 --max-time 10 https://icanhazip.com 2>/dev/null | tr -d '[:space:]' || true)
+    fi
+    printf '%s' "$ip"
 }
 
-# Where the Admin Area answers: its port on the panel host (1.X's :8443) when it
-# is open, else its own hostname when there is one, else /admin/ under the panel
-# URL (the panel serves it there on every host).
+# The host of a URL, without scheme, path or port.
+url_host() { # <url>
+    local h="${1#*://}"
+    h="${h%%/*}"
+    printf '%s' "${h%%:*}"
+}
+
+# Where the Admin Area answers: its port on the panel's host (1.X's :8443) when
+# it is open, else its own hostname when there is one, else /admin/ under the
+# panel URL (the panel serves it there on every host).
 panel_admin_url() {
     if [ "${PANEL_ADMIN_PORT_OPEN:-0}" = 1 ]; then
-        printf 'https://%s:%s/' "$PANEL_DOMAIN" "$PANEL_ADMIN_PORT"
+        printf 'https://%s:%s/' "$(url_host "$PANEL_URL")" "$PANEL_ADMIN_PORT"
     elif [ -n "$PANEL_ADMIN_HOST" ]; then
         printf 'https://%s/' "$PANEL_ADMIN_HOST"
     else
@@ -2906,37 +2912,87 @@ panel_admin_url() {
 https_ports_list() { sed -n 's/.* answers HTTPS on \([0-9, ]*\);.*/\1/p' | tr -d ' ' | head -n 1; }
 https_ports_main() { sed -n 's/.*its main port is \([0-9]*\).*/\1/p' | head -n 1; }
 
-# Paid editions answer the Admin Area on PANEL_ADMIN_PORT of the panel's own
-# host, as PanelAlpha 1.X did on :8443: the panel domain answers HTTPS on that
-# port too (the engine forwards X-Forwarded-Port, and the panel serves the Admin
-# Area at the root of a request that came in on ADMIN_AREA_PORT). Its main port
-# stays as it was. A tunnelled domain carries 443 only, so its Admin Area stays
-# at /admin/. Idempotent; a failure is reported, not fatal.
-ensure_panel_admin_port() {
-    PANEL_ADMIN_PORT_OPEN=0
-    [ -n "$PANEL_ADMIN_PORT" ] && [ -n "$PANEL_DOMAIN" ] || return 0
-    if panel_domain_tunneled "$PANEL_DOMAIN"; then
-        echo_info "${PANEL_DOMAIN} is reached through a tunnel, which carries 443 only: the Admin Area is at $(panel_admin_url)"
-        return 0
+# Set KEY=VALUE in core's .env-core, replacing the line or adding one. Written
+# in place: core bind-mounts this file, and a new inode (sed -i) would leave the
+# running container reading the old one.
+env_core_set() { # <key> <value>
+    local file="${ENV_CORE_FILE:-/opt/panelalpha/shared-hosting/.env-core}" tmp
+    tmp=$(mktemp)
+    if grep -q "^$1=" "$file"; then
+        sed "s#^$1=.*#$1=$2#" "$file" >"$tmp"
+    else
+        cat "$file" >"$tmp"
+        [ -z "$(tail -c1 "$tmp")" ] || echo "" >>"$tmp"
+        echo "$1=$2" >>"$tmp"
     fi
-    local shown ports main
-    shown=$(core_artisan project:domain:https-ports "$PANEL_DOMAIN" "--project=${PANEL_PROJECT}" 2>/dev/null) || shown=''
+    cat "$tmp" >"$file"
+    rm -f "$tmp"
+}
+
+# Core reads .env-core through a bind mount of the file; one replaced on disk
+# since core started (an editor, an older installer's sed -i) is not what it
+# sees. Recreate core when it does not see <key>=<value>.
+core_sees_env_or_restart() { # <key> <value>
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
+        grep -qx "$1=$2" /var/www/html/.env 2>/dev/null && return 0
+    echo_info "Restarting core so it reads the updated .env-core"
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml up -d --force-recreate --no-deps core >/dev/null 2>&1 || true
+    local i
+    for i in $(seq 1 30); do
+        core_artisan --version >/dev/null 2>&1 && return 0
+        sleep 2
+    done
+    return 0
+}
+
+# Earlier installers had the panel domain itself answer HTTPS on the Admin Area
+# port; that would now shadow this host's own listener there, so take it off.
+panel_drop_admin_https_port() {
+    local domain shown ports main kept
+    domain="${PANEL_DOMAIN:-$(panel_primary_domain)}"
+    [ -n "$domain" ] || return 0
+    shown=$(core_artisan project:domain:https-ports "$domain" "--project=${PANEL_PROJECT}" 2>/dev/null) || return 0
     ports=$(printf '%s\n' "$shown" | https_ports_list)
     main=$(printf '%s\n' "$shown" | https_ports_main)
-    [ -n "$ports" ] || ports=443
-    [ -n "$main" ] || main=443
     case ",${ports}," in
-    *",${PANEL_ADMIN_PORT},"*)
-        PANEL_ADMIN_PORT_OPEN=1
-        return 0
-        ;;
+    *",${PANEL_ADMIN_PORT_DEFAULT},"* | *",${PANEL_ADMIN_PORT:-none},"*) : ;;
+    *) return 0 ;;
     esac
-    if core_artisan project:domain:https-ports "$PANEL_DOMAIN" "--project=${PANEL_PROJECT}" \
-        "--ports=${ports},${PANEL_ADMIN_PORT}" "--main=${main}" >/dev/null 2>&1; then
-        PANEL_ADMIN_PORT_OPEN=1
-        echo_info "Admin Area port ${PANEL_DOMAIN}:${PANEL_ADMIN_PORT} -> ${PANEL_PROJECT}:80"
+    kept=$(printf '%s' "$ports" | tr ',' '\n' | grep -v -x -e "$PANEL_ADMIN_PORT_DEFAULT" -e "${PANEL_ADMIN_PORT:-none}" | paste -sd, -)
+    [ -n "$kept" ] || kept=443
+    case ",${kept}," in *",${main},"*) : ;; *) main="${kept%%,*}" ;; esac
+    core_artisan project:domain:https-ports "$domain" "--project=${PANEL_PROJECT}" \
+        "--ports=${kept}" "--main=${main}" >/dev/null 2>&1 || true
+}
+
+# The panel answers on this host's own address, as PanelAlpha 1.X did: the
+# engine's catch-all on 80/443 (any name, the bare IP) proxies to the panel, and
+# a paid edition's Admin Area answers on PANEL_ADMIN_PORT (8443) of every name.
+# It is the engine's 1.X front (APP_LITE_PROXY_*, core's .env-core) pointed at
+# the self-project; the engine opens the Admin Area port in the firewall.
+# Idempotent; a failure is reported, not fatal.
+ensure_panel_host_routing() {
+    PANEL_ADMIN_PORT_OPEN=0
+    [ -f "${ENV_CORE_FILE:-/opt/panelalpha/shared-hosting/.env-core}" ] || return 0
+    panel_drop_admin_https_port
+    env_core_set APP_LITE_PROXY_ENABLED 1
+    env_core_set APP_LITE_PROXY_CA_HOST "$PANEL_PROJECT"
+    env_core_set APP_LITE_PROXY_CA_PORT 80
+    env_core_set APP_LITE_PROXY_AA_HOST "$PANEL_PROJECT"
+    env_core_set APP_LITE_PROXY_AA_PORT 80
+    env_core_set APP_LITE_CA_PORT ''
+    env_core_set APP_LITE_CA_DOMAIN ''
+    env_core_set APP_LITE_AA_DOMAIN ''
+    env_core_set APP_LITE_AA_PORT "${PANEL_ADMIN_PORT:-}"
+    core_sees_env_or_restart APP_LITE_PROXY_CA_HOST "$PANEL_PROJECT"
+    # Long-running workers would render the webserver from the old settings.
+    core_artisan optimize:clear --except=cache >/dev/null 2>&1 || true
+    core_artisan queue:restart >/dev/null 2>&1 || true
+    if core_artisan system:domain:rebuild >/dev/null 2>&1; then
+        [ -n "${PANEL_ADMIN_PORT:-}" ] && PANEL_ADMIN_PORT_OPEN=1
+        echo_info "This host's own address serves the panel${PANEL_ADMIN_PORT:+; its Admin Area on port ${PANEL_ADMIN_PORT}}"
     else
-        echo_warning "Could not open the Admin Area on port ${PANEL_ADMIN_PORT} (try: pae project:domain:https-ports ${PANEL_DOMAIN} --project=${PANEL_PROJECT} --ports=${ports},${PANEL_ADMIN_PORT} --main=${main}); it answers at $(panel_admin_url)"
+        echo_warning "Could not point this host's address at the panel (try: pae system:domain:rebuild); it answers at ${PANEL_URL}"
     fi
 }
 
@@ -3034,7 +3090,14 @@ ensure_panel_admin_domain() {
 # Create the panel self-project if it is not here yet, then deploy (or redeploy)
 # the edition image into it. Idempotent: a second run updates the one panel.
 deploy_panel_image() {
-    # A re-run with no --panel-url reuses the existing project's domain.
+    # No --panel-url: the panel answers on this host's own address, as in 1.X.
+    # The project still gets an engine-allocated domain of its own below.
+    if [ -z "$PANEL_URL" ]; then
+        local host_address
+        host_address=$(panel_host_address)
+        [ -n "$host_address" ] && PANEL_URL="https://${host_address}"
+    fi
+    # A host whose address could not be read reuses the existing project's domain.
     panel_resolve_existing_url
 
     local archive="/opt/panelalpha/tmp/panel-${PANEL_PROJECT}.tar.gz"
@@ -3095,7 +3158,7 @@ deploy_panel_image() {
     fi
 
     ensure_panel_admin_domain
-    ensure_panel_admin_port
+    ensure_panel_host_routing
 }
 
 deploy_repository() {

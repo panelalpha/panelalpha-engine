@@ -23,9 +23,9 @@ trap 'rm -rf "$W"' EXIT
 # install), the same way the other installer-*.test.sh files do.
 for fn in resolve_edition_source panel_has_env panel_has_first_admin \
     build_panel_env_args build_panel_compose_archive deploy_retry_command \
-    panel_awaits_setup panel_domain_tunneled panel_admin_url panel_setup_url \
-    ensure_panel_admin_domain https_ports_list https_ports_main \
-    ensure_panel_admin_port; do
+    panel_awaits_setup url_host panel_admin_url panel_setup_url \
+    ensure_panel_admin_domain https_ports_list https_ports_main env_core_set \
+    panel_drop_admin_https_port ensure_panel_host_routing; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -101,6 +101,8 @@ check "--no-admin-port leaves no port" "" "$(field adminport "$out")"
 check "--no-admin-port keeps the edition accepted" "https://panel.example" "$(field panelurl "$out")"
 out=$(resolve single-server-pro '' '' https://panel.example '' '' '' 443)
 check "--admin-port 443 is refused" "exit:1" "$out"
+out=$(resolve single-server-pro '' '' https://panel.example '' '' '' 80)
+check "--admin-port 80 is refused" "exit:1" "$out"
 out=$(resolve single-server-pro '' '' https://panel.example '' '' '' abc)
 check "a non-numeric --admin-port is refused" "exit:1" "$out"
 
@@ -244,9 +246,9 @@ check "a --repo full-privileges panel still awaits its wizard" "0" \
 
 echo
 echo "Admin Area and setup-wizard addresses:"
-out=$(PANEL_ADMIN_PORT_OPEN=1 PANEL_ADMIN_PORT=8443 PANEL_DOMAIN='panel.example' \
-    PANEL_ADMIN_HOST='admin.panel.example' PANEL_URL='https://panel.example' panel_admin_url)
-check "the Admin Area is on its open port of the panel host" "https://panel.example:8443/" "$out"
+out=$(PANEL_ADMIN_PORT_OPEN=1 PANEL_ADMIN_PORT=8443 PANEL_DOMAIN='panel-1.panelalpha.direct' \
+    PANEL_ADMIN_HOST='admin.panel.example' PANEL_URL='https://203.0.113.7' panel_admin_url)
+check "the Admin Area is on :8443 of the panel URL's host" "https://203.0.113.7:8443/" "$out"
 out=$(PANEL_ADMIN_PORT_OPEN=0 PANEL_ADMIN_HOST='admin.panel.example' PANEL_URL='https://panel.example' panel_admin_url)
 check "else on its own host when there is one" "https://admin.panel.example/" "$out"
 out=$(PANEL_ADMIN_PORT_OPEN=0 PANEL_ADMIN_HOST='' PANEL_URL='https://panel-3bff.panelalpha.online/' panel_admin_url)
@@ -259,43 +261,61 @@ out=$(DEPLOY_IMAGE=x PANEL_EDITION_PAID=0 PANEL_ADMIN_HOST='' PANEL_URL='https:/
 check "Community's first-run setup is on the panel itself" "https://p.test" "$out"
 
 echo
-echo "ensure_panel_admin_port:"
-# A fake engine CLI: domain:list prints the panel row (TUNNEL is its Tunnels
-# cell); project:domain:https-ports prints PORTS, and logs a change.
-admin_port() { # admin_port <tunnel cell> <current ports> [admin port]; prints open flag + url + change
+echo "ensure_panel_host_routing:"
+# A fake engine CLI: https-ports prints PORTS for the panel domain and logs a
+# change; every other command is logged. .env-core is a temp file.
+host_routing() { # host_routing <admin port> <current https ports> [rebuild rc]; prints env + calls + url
     (
-        TUNNEL="$1" PORTS="$2"
+        PORTS="$2" RC="${3:-0}"
         core_artisan() {
             case "$1" in
-            domain:list)
-                printf '+---+\n| Project | Domain | Aliases | Tunnels | Created |\n+---+\n'
-                printf '| panel | panel.example | | %s | 2026-12-04 |\n+---+\n' "$TUNNEL"
-                ;;
             project:domain:https-ports)
                 case "$*" in
-                *--ports=*) echo "set:${4#--ports=} ${5}" >>"$W/changed" ;;
+                *--ports=*) echo "https-ports ${4#--ports=} ${5}" >>"$W/calls" ;;
                 *) echo "panel.example answers HTTPS on ${PORTS}; its main port is 443." ;;
                 esac
                 ;;
+            system:domain:rebuild) echo "rebuild" >>"$W/calls"; return "$RC" ;;
+            *) echo "$1" >>"$W/calls" ;;
             esac
         }
         echo_info() { :; }
         echo_warning() { :; }
-        : >"$W/changed"
-        PANEL_PROJECT=panel PANEL_DOMAIN='panel.example' PANEL_URL='https://panel.example'
-        PANEL_ADMIN_HOST='' PANEL_ADMIN_PORT="${3-8443}"
-        ensure_panel_admin_port
-        printf 'open=%s %s %s' "$PANEL_ADMIN_PORT_OPEN" "$(panel_admin_url)" "$(cat "$W/changed")"
+        core_sees_env_or_restart() { :; }
+        : >"$W/calls"
+        printf 'APP_URL=https://203.0.113.7:2011\nAPP_LITE_AA_PORT=9999' >"$W/env-core"
+        ENV_CORE_FILE="$W/env-core" PANEL_PROJECT=panel PANEL_DOMAIN='panel.example'
+        PANEL_URL='https://203.0.113.7' PANEL_ADMIN_HOST='' PANEL_ADMIN_PORT="$1" PANEL_ADMIN_PORT_DEFAULT=8443
+        ensure_panel_host_routing
+        printf 'env:%s\ncalls:%s\nopen=%s url=%s\n' \
+            "$(grep '^APP_LITE' "$W/env-core" | tr '\n' ' ')" "$(tr '\n' ' ' <"$W/calls")" \
+            "$PANEL_ADMIN_PORT_OPEN" "$(panel_admin_url)"
     )
 }
-check "a direct panel domain gets 8443 next to 443" \
-    "open=1 https://panel.example:8443/ set:443,8443 --main=443" "$(admin_port '' '443')"
-check "a domain already on 8443 is left alone" \
-    "open=1 https://panel.example:8443/ " "$(admin_port '' '443, 8443')"
-check "a tunnelled panel domain keeps the Admin Area at /admin/" \
-    "open=0 https://panel.example/admin/ " "$(admin_port 'panel.example (panelalpha)' '443')"
-check "no admin port changes nothing" \
-    "open=0 https://panel.example/admin/ " "$(admin_port '' '443' '')"
+out=$(host_routing 8443 '443')
+check "a paid panel turns on the engine's 1.X front" \
+    "env:APP_LITE_AA_PORT=8443 APP_LITE_PROXY_ENABLED=1 APP_LITE_PROXY_CA_HOST=panel APP_LITE_PROXY_CA_PORT=80 APP_LITE_PROXY_AA_HOST=panel APP_LITE_PROXY_AA_PORT=80 APP_LITE_CA_PORT= APP_LITE_CA_DOMAIN= APP_LITE_AA_DOMAIN= " \
+    "$(sed -n 's/^\(env:.*\)$/\1/p' <<<"$out")"
+check "it clears config, restarts the workers, rebuilds the webserver" \
+    "calls:optimize:clear queue:restart rebuild " "$(sed -n 's/^\(calls:.*\)$/\1/p' <<<"$out")"
+check "the Admin Area is on :8443 of the host address" "open=1 url=https://203.0.113.7:8443/" "$(tail -n1 <<<"$out")"
+out=$(host_routing '' '443')
+check "community has no Admin Area port" "APP_LITE_AA_PORT=" "$(grep -o 'APP_LITE_AA_PORT=[0-9]*' <<<"$out")"
+check "community's panel is the catch-all too" "APP_LITE_PROXY_ENABLED=1" "$(grep -o 'APP_LITE_PROXY_ENABLED=1' <<<"$out")"
+check "community points nowhere for the Admin Area" "open=0 url=https://203.0.113.7/admin/" "$(tail -n1 <<<"$out")"
+out=$(host_routing 8443 '443, 8443')
+check "a leftover :8443 on the panel domain is taken off" \
+    "calls:https-ports 443 --main=443 optimize:clear queue:restart rebuild " "$(sed -n 's/^\(calls:.*\)$/\1/p' <<<"$out")"
+out=$(host_routing 8443 '443' 1)
+check "a failed rebuild leaves the Admin Area at /admin/" "open=0 url=https://203.0.113.7/admin/" "$(tail -n1 <<<"$out")"
+
+f="$W/inode-env"
+printf 'A=1\nB=2\n' >"$f"
+before=$(stat -c %i "$f")
+ENV_CORE_FILE="$f" env_core_set B 3
+ENV_CORE_FILE="$f" env_core_set C 4
+check "env_core_set edits .env-core in place (core bind-mounts it)" "$before A=1 B=3 C=4" \
+    "$(stat -c %i "$f") $(tr '\n' ' ' <"$f" | sed 's/ $//')"
 
 echo
 echo "$PASS passed, $FAIL failed"
