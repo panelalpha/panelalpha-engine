@@ -54,7 +54,7 @@ resolve() {
         PANEL_URL="$4" DOMAIN="$5" PANELALPHA_HOST="$6" PANEL_ADMIN_HOST="$7"
         PANEL_ADMIN_PORT="${8:-}" PANEL_ADMIN_PORT_DEFAULT=8443
         DEPLOY_REPO='' DEPLOY_FULL_PRIVILEGES=0 PANEL_EDITION_PAID=0 PANEL_HOST=''
-        PANEL_DOMAIN='' PANEL_NO_ADMIN=0 DEPLOY_TARGET_LABEL=''
+        PANEL_DOMAIN='' PANEL_NO_ADMIN=0 DEPLOY_TARGET_LABEL='' PANEL_LICENSE_KEY="${PANEL_LICENSE_KEY:-}"
         if resolve_edition_source 2>/dev/null; then
             printf 'image=%s\ntag=%s\nlabel=%s\nfullpriv=%s\npanelurl=%s\ndomain=%s\npaneldomain=%s\nadmin=%s\nnoadmin=%s\nadminport=%s\n' \
                 "$DEPLOY_IMAGE" "$DEPLOY_IMAGE_TAG" "$DEPLOY_TARGET_LABEL" \
@@ -335,6 +335,27 @@ check "another port is passed with its URL" "--env-var=ADMIN_AREA_PORT=9443 --en
 check "no Admin Area port, no URL" "" "$(aaurl '' https://panel.example)"
 check "a caller's ADMIN_AREA_URL wins" "--env-var=ADMIN_AREA_URL=https://admin.example" \
     "$(aaurl 8443 https://panel.example ADMIN_AREA_URL=https://admin.example)"
+
+echo
+echo "--key:"
+out=$(resolve single-server-pro '' '' https://panel.example '' '' '')
+check "no key is fine" "https://panel.example" "$(field panelurl "$out")"
+out=$(PANEL_LICENSE_KEY='bad key!' resolve single-server-pro '' '' https://panel.example '' '' '')
+check "a malformed key is refused" "exit:1" "$out"
+out=$(PANEL_LICENSE_KEY='7035796c-8895-45c0-bd4b-86edeef7ba7f' resolve single-server-pro '' '' https://panel.example '' '' '')
+check "a well-formed key is accepted" "https://panel.example" "$(field panelurl "$out")"
+keyenv() { # keyenv <key> [caller env...]
+    (
+        PANEL_LICENSE_KEY="$1" PANEL_URL='' PANEL_ADMIN_PORT='' PANEL_TRUSTED_PROXIES='' PANEL_HUB_CODE=''
+        shift
+        DEPLOY_ENV_VARS=("$@")
+        build_panel_env_args
+        printf '%s\n' "${PANEL_ENV_ARGS[@]}" | grep '^--env-var=PANELALPHA_LICENSE_KEY' || true
+    )
+}
+check "the key reaches the panel" "--env-var=PANELALPHA_LICENSE_KEY=7035796c-8895-45c0-bd4b-86edeef7ba7f" \
+    "$(keyenv 7035796c-8895-45c0-bd4b-86edeef7ba7f)"
+check "no key, no env" "" "$(keyenv '')"
 
 echo
 echo "$PASS passed, $FAIL failed"
