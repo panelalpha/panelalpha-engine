@@ -179,13 +179,14 @@ class EnsureTokenMayUseApi
 
     /**
      * Every project named in a body or query field this operation is known to
-     * carry, refused as a whole when one is outside the scope.
+     * carry, the project a copy is made from included, refused as a whole when
+     * one is outside the scope.
      *
      * @param  array<int, string>  $scope
      */
     private function namedProjectRefusal(Request $request, array $scope, ?string $operation): ?string
     {
-        foreach (ProjectFields::namedIn($request, $operation) as $username) {
+        foreach (ProjectFields::referencedIn($request, $operation) as $username) {
             if (! in_array($username, $scope, true)) {
                 return $this->outsideScope($scope, $operation);
             }

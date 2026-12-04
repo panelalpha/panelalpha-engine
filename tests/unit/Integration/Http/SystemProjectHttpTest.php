@@ -191,6 +191,25 @@ class SystemProjectHttpTest extends TestCase
         Queue::assertNothingPushed();
     }
 
+    /** Copying a system project into an empty one would hand its files and databases to any token. */
+    public function test_a_copy_from_a_system_project_finds_it_missing(): void
+    {
+        $system = $this->systemProject();
+        $target = $this->project();
+        $this->actingAsToken(self::OTHER_TOKEN_ID);
+
+        $copy = fn (string $from): array => ['source' => ['type' => 'project', 'from' => $from, 'copy_databases' => true]];
+
+        $this->putJson("/api/projects/{$target->username}/source", $copy($system->username))
+            ->assertStatus(404)
+            ->assertExactJson(['message' => 'Project not found']);
+        $this->postJson('/api/projects', ['name' => 'sp' . bin2hex(random_bytes(4))] + $copy($system->username))
+            ->assertStatus(404)
+            ->assertExactJson(['message' => 'Project not found']);
+
+        Queue::assertNothingPushed();
+    }
+
     public function test_a_domain_of_a_system_project_is_missing_to_another_token(): void
     {
         $system = $this->systemProject();

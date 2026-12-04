@@ -3,6 +3,7 @@
 namespace App\Auth;
 
 use App\Lib\Deploy\Inspect\SourceResolver;
+use App\Lib\Project\Create\CreateShape;
 use App\Rules\InspectableSource;
 use Illuminate\Http\Request;
 
@@ -16,6 +17,14 @@ use Illuminate\Http\Request;
 class ProjectFields
 {
     private const SOURCE_INSPECT = 'POST /source/inspect';
+
+    /**
+     * Operations that fill a project from another one when `source.type` is
+     * `project`: `source.from` is read, its files and databases copied in.
+     * It is kept apart from MAP because the project it names is read, not
+     * acted on, so the protected-project check must not look at it.
+     */
+    private const COPY_SOURCES = ['POST /projects', 'PUT /projects/{username}/source'];
 
     /** @var array<string, list<string>> */
     private const MAP = [
@@ -69,6 +78,40 @@ class ProjectFields
         }
 
         return $names;
+    }
+
+    /**
+     * The projects one request copies from: `source.from` of a `project`
+     * source on an operation that takes one, read before the body is checked
+     * so a misspelt type names nothing and is refused later by validation.
+     *
+     * @return list<string>
+     */
+    public static function copiedFrom(Request $request, ?string $operation): array
+    {
+        if (! in_array($operation, self::COPY_SOURCES, true)) {
+            return [];
+        }
+
+        $source = $request->input('source');
+        if (! is_array($source) || ($source['type'] ?? null) !== CreateShape::SOURCE_PROJECT) {
+            return [];
+        }
+
+        $from = $source['from'] ?? null;
+
+        return is_string($from) && $from !== '' ? [$from] : [];
+    }
+
+    /**
+     * Every project a request names outside its path: the ones it acts on
+     * and the ones it reads from.
+     *
+     * @return list<string>
+     */
+    public static function referencedIn(Request $request, ?string $operation): array
+    {
+        return [...self::namedIn($request, $operation), ...self::copiedFrom($request, $operation)];
     }
 
     /**

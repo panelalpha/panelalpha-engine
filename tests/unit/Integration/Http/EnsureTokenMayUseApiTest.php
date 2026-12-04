@@ -724,6 +724,36 @@ class EnsureTokenMayUseApiTest extends TestCase
         ));
     }
 
+    /**
+     * A copy reads `source.from` whole, files and databases, so a scoped token may copy only from a project
+     * in its scope, whichever door the call came through. `POST /projects` is refused to a scoped token anyway; it is
+     * here so the copy source is refused first, should that route ever open to one.
+     */
+    public function test_a_scoped_token_may_copy_only_from_a_project_in_its_scope(): void
+    {
+        $scoped = TokenAbilities::build(api: true, mcp: true, projects: ['alice', 'carol']);
+        $calls = [
+            [['PUT', 'api/projects/{username}/source'], ['username' => 'alice'], []],
+            [['POST', 'api/projects'], [], ['name' => 'alice']],
+        ];
+        foreach ($calls as [$route, $params, $body]) {
+            $from = fn (string $project): array => $body + ['source' => ['type' => 'project', 'from' => $project, 'copy_databases' => true]];
+
+            $response = $this->dispatched($scoped, route: $route, params: $params, body: $from('bob'));
+            $this->assertSame(403, $response->getStatusCode(), implode(' ', $route));
+            $this->assertSame(
+                sprintf('This token is limited to projects alice, carol; %s %s is outside it.', $route[0], str_replace('api/', '/', $route[1])),
+                $response->getData(true)['message'],
+            );
+            $this->assertSame(403, $this->through($scoped, internal: true, route: $route, params: $params, body: $from('bob')), implode(' ', $route));
+
+            if ($route[0] === 'PUT') {
+                $this->assertSame(200, $this->through($scoped, route: $route, params: $params, body: $from('carol')), implode(' ', $route));
+            }
+            $this->assertSame(200, $this->through(TokenAbilities::build(api: true, mcp: false), route: $route, params: $params, body: $from('bob')), implode(' ', $route));
+        }
+    }
+
     /** The backup key belongs to the host: a token scoped to some projects neither sees its fingerprints nor changes it. */
     public function test_a_scoped_token_is_refused_the_backup_key(): void
     {

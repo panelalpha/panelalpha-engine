@@ -56,6 +56,48 @@ class ProjectFieldsTest extends TestCase
         $this->assertNull(ProjectFields::missingCreationName(Request::create('/api/projects/alice/push', 'POST'), 'POST /projects/{username}/push'));
     }
 
+    public function test_a_project_source_names_the_project_it_copies_from(): void
+    {
+        $source = ['source' => ['type' => 'project', 'from' => 'bob', 'copy_databases' => true]];
+
+        foreach ([['/api/projects/alice/source', 'PUT', 'PUT /projects/{username}/source'], ['/api/projects', 'POST', 'POST /projects']] as [$uri, $verb, $operation]) {
+            $request = Request::create($uri, $verb, $source);
+
+            $this->assertSame(['bob'], ProjectFields::copiedFrom($request, $operation), $operation);
+            $this->assertSame(['bob'], ProjectFields::referencedIn($request, $operation), $operation);
+        }
+    }
+
+    /** The project read from is not one the request acts on, so the protected-project check never sees it. */
+    public function test_the_project_copied_from_is_not_a_named_project(): void
+    {
+        $operation = 'PUT /projects/{username}/source';
+        $request = Request::create('/api/projects/alice/source', 'PUT', ['source' => ['type' => 'project', 'from' => 'bob']]);
+
+        $this->assertSame([], ProjectFields::named($operation));
+        $this->assertSame([], ProjectFields::namedIn($request, $operation));
+    }
+
+    public function test_another_source_type_names_no_project_it_copies_from(): void
+    {
+        $operation = 'PUT /projects/{username}/source';
+        $bodies = [
+            ['source' => ['type' => 'git', 'url' => 'https://github.com/bob/app', 'from' => 'bob']],
+            ['source' => ['type' => 'project']],
+            ['source' => ['type' => 'project', 'from' => '']],
+            ['source' => 'bob'],
+            [],
+        ];
+
+        foreach ($bodies as $body) {
+            $this->assertSame([], ProjectFields::copiedFrom(Request::create('/api/projects/alice/source', 'PUT', $body), $operation), json_encode($body));
+        }
+        $this->assertSame([], ProjectFields::copiedFrom(
+            Request::create('/api/projects/alice/push', 'POST', ['source' => ['type' => 'project', 'from' => 'bob']]),
+            'POST /projects/{username}/push',
+        ));
+    }
+
     public function test_an_operation_with_no_such_field_names_nothing(): void
     {
         $request = Request::create('/api/projects/alice', 'PUT', ['target' => 'bob']);
