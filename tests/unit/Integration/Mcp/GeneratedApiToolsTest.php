@@ -204,10 +204,10 @@ class GeneratedApiToolsTest extends TestCase
         $this->assertSame('object', $properties['source']['type']);
         $this->assertSame(['type'], $properties['source']['required'] ?? null);
         $this->assertSame(
-            ['type', 'url', 'branch', 'auth', 'upload_id', 'path', 'from', 'copy_databases', 'title', 'admin', 'locale', 'version', 'container', 'name', 'project', 'backup', 'wordpress'],
+            ['type', 'url', 'branch', 'auth', 'image', 'port', 'volumes', 'command', 'upload_id', 'path', 'from', 'copy_databases', 'title', 'admin', 'locale', 'version', 'container', 'name', 'project', 'backup', 'wordpress'],
             array_keys($properties['source']['properties']),
         );
-        $this->assertSame(['type', 'token', 'key'], array_keys($properties['source']['properties']['auth']['properties']));
+        $this->assertSame(['type', 'username', 'token', 'key'], array_keys($properties['source']['properties']['auth']['properties']));
         $this->assertSame(['name', 'tunnel', 'redirect_url'], array_keys($properties['domain']['properties']));
         $this->assertSame([], $this->invoke($tool, 'apiInput', ['name' => 'shop'])['runtime'] ?? []);
         $this->assertSame(
