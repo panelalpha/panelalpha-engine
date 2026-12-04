@@ -73,6 +73,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'dependency-download-failed',
             'undeclared-package-import',
             'webpack4-openssl-unsupported',
+            'vite-plus-core-mismatch',
             'bun-native-addon-failed',
             'native-build-toolchain-missing',
             'vite-unresolved-import',

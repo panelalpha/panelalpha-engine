@@ -2430,6 +2430,29 @@ OUT;
         $this->assertStringContainsString('a bug inside npm', $match['message'] ?? '');
     }
 
+    /** koel: vite-plus bumped to 1.5.1, its vite alias left at vite-plus-core 1.3.0. */
+    public function test_a_vite_plus_core_behind_vite_plus_names_both_versions_and_the_alias(): void
+    {
+        $output = <<<'OUT'
+Compiling frontend assets on host
+Host build network: panelalpha-build (internet only)
+Preparing pnpm@10.32.1 for immediate activation...
+node_modules cache hit
+node_modules installed, building
+> koel@ build /app
+> vp build && pnpm run build:sw
+error: Failed to resolve vite command: GenericFailure, Expected @voidzero-dev/vite-plus-core@1.5.1, but found @voidzero-dev/vite-plus-core@1.3.0 at /app/node_modules/.pnpm/@voidzero-dev+vite-plus-core@1.3.0_@types+node@24.0.7_@volar+typescript@2.4.28_@vue+lan_6a649344e36bcd7df0445ca374f326df/node_modules/@voidzero-dev/vite-plus-core/package.json. Run `vp migrate` to align the Vite alias, then run `vp install`.
+ ELIFECYCLE  Command failed with exit code 1.
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('vite-plus-core-mismatch', $match['rule'] ?? null);
+        $this->assertStringContainsString('needs @voidzero-dev/vite-plus-core 1.5.1', $match['message'] ?? '');
+        $this->assertStringContainsString('aliases vite to @voidzero-dev/vite-plus-core 1.3.0', $match['message'] ?? '');
+        $this->assertStringContainsString('`vite: npm:@voidzero-dev/vite-plus-core@1.5.1`', $match['message'] ?? '');
+    }
+
     /** minthcm: the account daemon's libnetwork socket was missing. */
     public function test_a_missing_libnetwork_socket_is_a_server_fault(): void
     {
