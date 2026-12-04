@@ -72,6 +72,19 @@ class DeployFailureExplainer
      */
     private const COMPOSE_REQUIRED_VARIABLE = '/required variable ([A-Za-z_][A-Za-z0-9_]*) is missing a value(?:: ([^\n]*))?/';
 
+    /**
+     * A `-sys` crate's build script that probed pkg-config for a system library and failed. pkg-config-rs names both:
+     * `The system library `dbus-1` required by crate `libdbus-sys` was not found.`, or the older `could not find system
+     * library 'alsa' required by the 'alsa-sys' crate`. That sentence comes after pkg-config's own output, below the
+     * region {@see FailureOutput} keeps, so the third form reads the same two facts from Cargo's line and the probe's
+     * echoed command (`> … pkg-config --libs --cflags dbus-1 'dbus-1 >= 1.6'`), which sit at its top.
+     */
+    private const RUST_PKG_CONFIG_PROBE = '/(?:The system library `([^`]+)` required by crate `([^`]+)` was not found'
+        ."|could not find system library '([^']+)' required by the '([^']+)' crate"
+        .'|failed to run custom build command for `([^`]+)`(?:(?!failed to run custom build command)[\s\S])*?'
+        // A build script that unwraps the probe's error prints it Debug-formatted, its newlines as `\n` (libudev-sys).
+        ."(?:\n|\\\\n)[ \t]*>[^\n]*?\bpkg-config --libs --cflags ([^\s'\\\\]+))/i";
+
     /** A hint sending the reader to the project's own tool: `use occ dev up`, `Run ./setup.sh`, `use \`make env\``. */
     private const SETUP_COMMAND_HINT = '/\b(?:use|run)\s+(?:`|\.\/|[a-z0-9_.-]+\s+(?:dev|up|setup|init|install|bootstrap|env)\b)/i';
 
@@ -973,7 +986,11 @@ class DeployFailureExplainer
                     // setup.py includes the header directly (PyAudio: `portaudio.h`).
                     .'|fatal error: [^:\\n]+\\.h: No such file or directory'
                     .'|make sure the \\S+ (?:and \\S+ )?development packages are installed)/i',
-                static fn (): string => 'A dependency has to be compiled and needs development headers that the build '
+                // pkg-config-rs echoes pkg-config's own `Package dbus-1 was not found` and then names the crate and the
+                // library: that is the Rust rule's sentence, which says which of the two, not this one's "see the log".
+                static fn (array $m, string $output = ''): ?string => preg_match(self::RUST_PKG_CONFIG_PROBE, $output) === 1
+                    ? null
+                    : 'A dependency has to be compiled and needs development headers that the build '
                         .'image does not carry (pkg-config, or a library it queries). The full '
                         .'output is in the deploy log, naming the dependency.',
             ],
@@ -1273,12 +1290,14 @@ class DeployFailureExplainer
             // (older wording) the crate cannot find it. A host build runs as the account, so it cannot apt-get the library,
             // and the probe's own command line carries the version floor the crate asks for (`libheif >= 1.23`).
             'rust-build-script-system-library' => [
-                '/(?:The system library `([^`]+)` required by crate `([^`]+)` was not found'
-                    ."|could not find system library '([^']+)' required by the '([^']+)' crate)/i",
+                self::RUST_PKG_CONFIG_PROBE,
                 static function (array $m, string $output = ''): string {
-                    $library = ($m[1] ?? '') !== '' ? $m[1] : ($m[3] ?? '');
-                    $name = ($m[2] ?? '') !== '' ? $m[2] : ($m[4] ?? '');
-                    $crate = preg_match('/\(\/[^)]*\)\s*$/', $name) === 1
+                    $library = ($m[1] ?? '') !== '' ? $m[1] : (($m[3] ?? '') !== '' ? $m[3] : ($m[6] ?? ''));
+                    $name = ($m[2] ?? '') !== '' ? $m[2] : (($m[4] ?? '') !== '' ? $m[4] : ($m[5] ?? ''));
+                    $isProjectCrate = preg_match('/\(\/[^)]*\)\s*$/', $name) === 1;
+                    // Cargo's line carries the version (`libdbus-sys v0.2.5`); pkg-config-rs's sentence names the crate alone.
+                    $name = $isProjectCrate ? $name : (string) preg_replace('/\s.*$/s', '', $name);
+                    $crate = $isProjectCrate
                         ? "The project's Rust crate `{$name}`"
                         : "The Rust dependency `{$name}`";
                     $floor = self::pkgConfigVersionFloor($output, $library);

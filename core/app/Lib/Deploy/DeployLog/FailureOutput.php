@@ -191,6 +191,12 @@ final class FailureOutput
         '/^Packages: \+\d+$/',
         '/^\++$/',
         '/^Done in \d+(?:\.\d+)?m?s(?: using \S+ v\S+)?\.?$/',
+        // A Cargo build script's directives to Cargo, which Cargo echoes under `--- stdout` when the script fails. A `-sys`
+        // crate that probes pkg-config prints twenty and more `cargo:rerun-if-env-changed=` lines, so the region after
+        // `failed to run custom build command` held nothing else and the reason under `--- stderr` never reached the
+        // explainer (libdbus-sys, libspa-sys, raugeas_sys, gdk-sys: "its build script failed"). `cargo:warning=` and
+        // `cargo::error=` carry the script's own words and stay.
+        '/^(?:#\d+ \d+(?:\.\d+)? )?\s*cargo::?(?!warning=|error=)[a-z][\w-]*=/',
         '/^\s*$/',
     ];
 

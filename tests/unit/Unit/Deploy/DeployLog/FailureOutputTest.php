@@ -1193,4 +1193,49 @@ NPMUSAGE;
 
         $this->assertStringContainsString("it runs {$tool}", (string) DeployFailureExplainer::explain($region));
     }
+
+    /**
+     * parsec-cloud (Monitoring 6e5e2a12), as Cargo prints it: `libdbus-sys`'s build script echoes twenty-odd
+     * `cargo:rerun-if-env-changed=` directives before pkg-config's answer. The region kept only those, so the stored
+     * sentence was "its build script failed"; without them it reaches the probe, and the explainer names crate and library.
+     */
+    public function test_a_rust_build_script_region_reaches_past_cargos_directives_to_its_stderr(): void
+    {
+        $directives = implode("\n", array_map(
+            static fn (string $v): string => "  cargo:rerun-if-env-changed={$v}",
+            ['DBUS_1_NO_PKG_CONFIG', 'PKG_CONFIG_x86_64-unknown-linux-gnu', 'PKG_CONFIG_x86_64_unknown_linux_gnu', 'HOST_PKG_CONFIG',
+                'PKG_CONFIG', 'DBUS_1_STATIC', 'DBUS_1_DYNAMIC', 'PKG_CONFIG_ALL_STATIC', 'PKG_CONFIG_ALL_DYNAMIC',
+                'PKG_CONFIG_PATH_x86_64-unknown-linux-gnu', 'PKG_CONFIG_PATH', 'PKG_CONFIG_LIBDIR', 'PKG_CONFIG_SYSROOT_DIR']
+        ));
+        $output = "   Compiling libdbus-sys v0.2.5\n"
+            . "error: failed to run custom build command for `libdbus-sys v0.2.5`\n\n"
+            . "Caused by:\n"
+            . "  process didn't exit successfully: `/app/target/release/build/libdbus-sys/3925e988368c8d61/out/build_script_build` (exit status: 101)\n"
+            . "  --- stdout\n"
+            . "  cargo:rerun-if-changed=build.rs\n"
+            . "  cargo:rerun-if-changed=build_vendored.rs\n"
+            . $directives . "\n"
+            . "  cargo:warning=dbus-1 was not found\n"
+            . "  --- stderr\n"
+            . "  pkg_config failed:\n"
+            . "  pkg-config exited with status code 1\n"
+            . "  > PKG_CONFIG_ALLOW_SYSTEM_LIBS=1 PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags dbus-1 'dbus-1 >= 1.6'\n"
+            . "  pkg-config output:\n"
+            . "  Package dbus-1 was not found in the pkg-config search path.\n"
+            . "  Perhaps you should add the directory containing `dbus-1.pc'\n"
+            . "  to the PKG_CONFIG_PATH environment variable\n"
+            . "  Package 'dbus-1', required by 'virtual:world', not found\n"
+            . "  The system library `dbus-1` required by crate `libdbus-sys` was not found.\n"
+            . "  thread 'main' (5459) panicked at libdbus-sys-0.2.5/build.rs:25:9:\n"
+            . "  explicit panic\n";
+
+        $region = FailureOutput::select($output);
+        $match = DeployFailureExplainer::match($region);
+
+        $this->assertStringNotContainsString('cargo:rerun-if', $region);
+        $this->assertStringContainsString('cargo:warning=dbus-1 was not found', $region, "a script's own warning is kept");
+        $this->assertStringContainsString("pkg-config --libs --cflags dbus-1 'dbus-1 >= 1.6'", $region);
+        $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
+        $this->assertStringContainsString('The Rust dependency `libdbus-sys` needs the system library `dbus-1` 1.6 or newer', $match['message']);
+    }
 }

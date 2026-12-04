@@ -661,6 +661,79 @@ OUT;
     }
 
     /**
+     * pkg-config-rs prints pkg-config's own `Package augeas was not found in the pkg-config search path` above the line
+     * that names the crate: the generic "needs development headers … see the log" must not take the failure first
+     * (rudder, Monitoring d3daf152).
+     */
+    public function test_a_pkg_config_probe_from_a_rust_build_script_is_not_left_to_the_generic_headers_rule(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `raugeas_sys v1.1.0`
+          --- stderr
+          pkg-config exited with status code 1
+          > PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags augeas 'augeas >= 1.13.0'
+          Package augeas was not found in the pkg-config search path.
+          The system library `augeas` required by crate `raugeas_sys` was not found.
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
+        $this->assertStringContainsString('The Rust dependency `raugeas_sys` needs the system library `augeas` 1.13.0 or newer', $match['message']);
+    }
+
+    /**
+     * The region a failure is explained from stops at pkg-config's output, before pkg-config-rs names the crate
+     * (iroh-live, Monitoring 9a5a3d64): Cargo's line and the probe's echoed command say the same.
+     */
+    public function test_a_cut_off_pkg_config_probe_is_named_from_cargos_line_and_the_echoed_command(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `libspa-sys v0.10.1`
+        Caused by:
+          process didn't exit successfully: `/app/target/release/build/libspa-sys/e3f33a8add3176e7/out/build_script_build` (exit status: 101)
+          --- stdout
+          --- stderr
+          thread 'main' (6082) panicked at libspa-sys-0.10.1/build.rs:10:10:
+          Cannot find libraries: PkgConfig(
+          pkg-config exited with status code 1
+          > PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags libpipewire-0.3 'libpipewire-0.3 >= 0.3'
+          Package libpipewire-0.3 was not found in the pkg-config search path.
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
+        $this->assertStringContainsString('The Rust dependency `libspa-sys` needs the system library `libpipewire-0.3`', $match['message']);
+        $this->assertStringNotContainsString('v0.10.1', $match['message']);
+    }
+
+    /** `libudev-sys` unwraps the probe's error, so Rust prints it Debug-formatted: one line, its newlines as `\n`. */
+    public function test_an_unwrapped_pkg_config_probe_is_named_from_its_escaped_command(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `libudev-sys v0.1.4`
+          --- stderr
+          thread 'main' (7279) panicked at libudev-sys-0.1.4/build.rs:38:41:
+          called `Result::unwrap()` on an `Err` value: "\npkg-config exited with status code 1\n> PKG_CONFIG_ALLOW_SYSTEM_LIBS=1 PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags libudev\n\npkg-config output:\n  Package libudev was not found in the pkg-config search path.\n"
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
+        $this->assertStringContainsString('The Rust dependency `libudev-sys` needs the system library `libudev` with', $match['message']);
+    }
+
+    /** A pkg-config failure outside a Rust build script keeps the generic headers sentence. */
+    public function test_a_pkg_config_failure_outside_cargo_stays_with_the_headers_rule(): void
+    {
+        $output = "Package libffi was not found in the pkg-config search path.\n"
+            . "error: command '/usr/bin/gcc' failed with exit code 1\n";
+
+        $this->assertSame('native-library-headers-missing', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
+    /**
      * The real beszel failure: BuildKit echoes the failing RUN instruction,
      * which contains our own marker text. Matching that would report "no
      * runnable program" when the truth is that embedded assets are missing.
