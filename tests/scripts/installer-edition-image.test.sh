@@ -23,7 +23,8 @@ trap 'rm -rf "$W"' EXIT
 # install), the same way the other installer-*.test.sh files do.
 for fn in resolve_edition_source panel_has_env panel_has_first_admin \
     build_panel_env_args build_panel_compose_archive deploy_retry_command \
-    panel_awaits_setup; do
+    panel_awaits_setup panel_domain_tunneled panel_admin_url panel_setup_url \
+    ensure_panel_admin_domain; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -222,6 +223,54 @@ check "a failed deploy waits on nothing" "1" \
     "$(awaits x 0 1)"
 check "a --repo full-privileges panel still awaits its wizard" "0" \
     "$(awaits '' 0 0)"
+
+echo
+echo "Admin Area and setup-wizard addresses:"
+out=$(PANEL_ADMIN_HOST='admin.panel.example' PANEL_URL='https://panel.example' panel_admin_url)
+check "the Admin Area is its own host when there is one" "https://admin.panel.example/" "$out"
+out=$(PANEL_ADMIN_HOST='' PANEL_URL='https://panel-3bff.panelalpha.online/' panel_admin_url)
+check "without one it is /admin/ under the panel URL" "https://panel-3bff.panelalpha.online/admin/" "$out"
+out=$(DEPLOY_IMAGE=x PANEL_EDITION_PAID=1 PANEL_ADMIN_HOST='' PANEL_URL='https://p.test' \
+    DEPLOY_PROJECT_URL='https://p.test' panel_setup_url)
+check "a paid edition's wizard is in the Admin Area" "https://p.test/admin/" "$out"
+out=$(DEPLOY_IMAGE=x PANEL_EDITION_PAID=0 PANEL_ADMIN_HOST='' PANEL_URL='https://p.test' \
+    DEPLOY_PROJECT_URL='https://p.test' panel_setup_url)
+check "Community's first-run setup is on the panel itself" "https://p.test" "$out"
+
+echo
+echo "ensure_panel_admin_domain:"
+# A fake engine CLI: domain:list prints the panel's domains (TUNNEL is the
+# Tunnels cell of the panel row), domain:show knows none, domain:create logs.
+admin_domain() { # admin_domain <derived> <tunnel cell>; prints admin host + creates
+    (
+        TUNNEL="$2"
+        core_artisan() {
+            case "$1" in
+            domain:list)
+                printf '+---+\n| Project | Domain | Aliases | Tunnels | Created |\n+---+\n'
+                printf '| panel | panel-3bff.panelalpha.online | | %s | 2026-12-04 |\n+---+\n' "$TUNNEL"
+                ;;
+            domain:show) return 1 ;;
+            domain:create) echo "create:$2" >>"$W/created" ;;
+            esac
+        }
+        echo_info() { :; }
+        echo_warning() { :; }
+        : >"$W/created"
+        PANEL_PROJECT=panel PANEL_DOMAIN='panel-3bff.panelalpha.online'
+        PANEL_ADMIN_HOST='admin.panel-3bff.panelalpha.online' PANEL_ADMIN_HOST_DERIVED="$1"
+        ensure_panel_admin_domain
+        printf 'admin=%s %s' "$PANEL_ADMIN_HOST" "$(cat "$W/created")"
+    )
+}
+check "a derived admin host under a tunnelled panel domain is skipped" "admin= " \
+    "$(admin_domain 1 'panel-3bff.panelalpha.online (panelalpha)')"
+check "a derived admin host on a direct panel domain is created" \
+    "admin=admin.panel-3bff.panelalpha.online create:admin.panel-3bff.panelalpha.online" \
+    "$(admin_domain 1 '')"
+check "an explicit --admin-host is created even behind a tunnel" \
+    "admin=admin.panel-3bff.panelalpha.online create:admin.panel-3bff.panelalpha.online" \
+    "$(admin_domain 0 'panel-3bff.panelalpha.online (panelalpha)')"
 
 echo
 echo "$PASS passed, $FAIL failed"

@@ -197,6 +197,8 @@ PANEL_URL=''
 PANEL_ADMIN_HOST=''
 # --no-admin-host: suppress the auto-derived Admin Area host even for a paid edition.
 PANEL_NO_ADMIN=0
+# 1 when PANEL_ADMIN_HOST was derived from the panel domain, not given by --admin-host.
+PANEL_ADMIN_HOST_DERIVED=0
 # The panel host and the project's main domain. Settled from the URL in
 # resolve_edition_source when one is given; otherwise left empty and read back
 # from the engine at deploy time (no URL is required -- the engine allocates the
@@ -697,6 +699,7 @@ resolve_edition_source() {
         PANEL_NO_ADMIN=1
     elif [ -z "$PANEL_ADMIN_HOST" ] && [ "$PANEL_EDITION_PAID" = 1 ] && [ -n "$PANEL_HOST" ]; then
         PANEL_ADMIN_HOST="admin.${PANEL_HOST}"
+        PANEL_ADMIN_HOST_DERIVED=1
     fi
 }
 resolve_edition_source || {
@@ -2848,6 +2851,41 @@ panel_adopt_domain() {
     if [ -z "$PANEL_ADMIN_HOST" ] && [ "${PANEL_NO_ADMIN:-0}" != 1 ] &&
         [ "$PANEL_EDITION_PAID" = 1 ] && [ "${d#admin.}" = "$d" ]; then
         PANEL_ADMIN_HOST="admin.${d}"
+        PANEL_ADMIN_HOST_DERIVED=1
+    fi
+}
+
+# True when the engine serves <domain> of the panel project through a public
+# tunnel (a PanelAlpha Online or Cloudflare hostname) rather than this host's IP:
+# a name under it, such as admin.<domain>, reaches nothing until it gets a tunnel
+# of its own.
+panel_domain_tunneled() { # <domain>
+    core_artisan domain:list "--project=${PANEL_PROJECT}" 2>/dev/null | awk -F'|' -v want="$1" '
+        /^[[:space:]]*\+/ { next }
+        NF < 7 { next }
+        { d = $3; t = $5; gsub(/^[[:space:]]+|[[:space:]]+$/, "", d); gsub(/^[[:space:]]+|[[:space:]]+$/, "", t) }
+        d == want && t != "" { found = 1; exit }
+        END { exit !found }
+    '
+}
+
+# Where the Admin Area answers: its own hostname when there is one, else
+# /admin/ under the panel URL (the panel serves it there on every host).
+panel_admin_url() {
+    if [ -n "$PANEL_ADMIN_HOST" ]; then
+        printf 'https://%s/' "$PANEL_ADMIN_HOST"
+    else
+        printf '%s/admin/' "${PANEL_URL%/}"
+    fi
+}
+
+# Where the first admin is made when no one was given: a paid edition's
+# Admin Area setup wizard, or Community's first-run setup on the panel itself.
+panel_setup_url() {
+    if [ -n "$DEPLOY_IMAGE" ] && [ "${PANEL_EDITION_PAID:-0}" = 1 ]; then
+        panel_admin_url
+    else
+        printf '%s' "$DEPLOY_PROJECT_URL"
     fi
 }
 
@@ -2915,6 +2953,14 @@ panel_project_exists() {
 # same container's port 80. Idempotent: skip when the domain already exists.
 ensure_panel_admin_domain() {
     [ -n "$PANEL_ADMIN_HOST" ] || return 0
+    # A derived admin.<domain> under a tunnelled panel domain would be a name
+    # nothing routes to; the Admin Area stays at /admin/ under the panel URL.
+    if [ "$PANEL_ADMIN_HOST_DERIVED" = 1 ] && [ -n "$PANEL_DOMAIN" ] &&
+        ! core_artisan domain:show "$PANEL_ADMIN_HOST" >/dev/null 2>&1 &&
+        panel_domain_tunneled "$PANEL_DOMAIN"; then
+        PANEL_ADMIN_HOST=''
+        return 0
+    fi
     if core_artisan domain:show "$PANEL_ADMIN_HOST" >/dev/null 2>&1; then
         return 0
     fi
@@ -3217,13 +3263,11 @@ forget_secrets_of_earlier_runs() {
     return 0
 }
 
-# Where the repository ended up — stdout for logs, and the same lines in the
-# TUI's ready screen. The outro writers live inside finish_installation, so
-# this is called from there and nowhere else.
+# Where the repository or the edition image ended up — stdout for logs, and the
+# same lines in the TUI's ready screen. The outro writers live inside
+# finish_installation, so this is called from there and nowhere else.
 report_deployed_project() {
-    if [ -z "$DEPLOY_REPO" ]; then
-        return 0
-    fi
+    have_deploy_target || return 0
 
     if [ "$DEPLOY_FAILED" = 1 ]; then
         echo_warning "${DEPLOY_REPO_LABEL} was not deployed."
@@ -3258,8 +3302,12 @@ report_deployed_project() {
     fi
     if [ -n "${PANEL_HUB_CODE:-}" ]; then
         echo_info "The panel connects to PanelAlpha Hub on its first start; watch the Hub page you copied the command from."
-    elif panel_awaits_setup; then
-        echo_info "Open ${DEPLOY_PROJECT_URL} to create your admin account in the panel's setup wizard."
+    fi
+    if [ -n "$DEPLOY_IMAGE" ] && [ "${PANEL_EDITION_PAID:-0}" = 1 ] && [ "${PANEL_NO_ADMIN:-0}" != 1 ]; then
+        echo_info "Admin Area: $(panel_admin_url)"
+    fi
+    if [ -z "${PANEL_HUB_CODE:-}" ] && panel_awaits_setup; then
+        echo_info "Open $(panel_setup_url) to create your admin account in the panel's setup wizard."
     fi
     echo_info ""
     if [ "${DEPLOY_UPDATED:-0}" = 1 ]; then
@@ -3277,8 +3325,16 @@ report_deployed_project() {
     if [ -n "${PANEL_HUB_CODE:-}" ]; then
         outro_c 247 'Connects to PanelAlpha Hub on its first start; watch the Hub page.'
         outro_nl
-    elif panel_awaits_setup; then
-        outro_say 247 'Open it to create your admin account in the setup wizard.'
+    fi
+    if [ -n "$DEPLOY_IMAGE" ] && [ "${PANEL_EDITION_PAID:-0}" = 1 ] && [ "${PANEL_NO_ADMIN:-0}" != 1 ]; then
+        outro_c 247 'Admin Area: '
+        outro_c 39 "$(panel_admin_url)"
+        outro_nl
+    fi
+    if [ -z "${PANEL_HUB_CODE:-}" ] && panel_awaits_setup; then
+        outro_c 247 'Create your admin account in the setup wizard: '
+        outro_c 39 "$(panel_setup_url)"
+        outro_nl
     fi
     outro_nl
 }
