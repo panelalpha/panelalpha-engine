@@ -179,6 +179,41 @@ class ProjectDiskTest extends TestCase
         $this->assertSame(['shop'], DB::table('project_usage')->pluck('username')->all());
     }
 
+    public function test_each_walk_is_the_last_measurement_of_its_hour(): void
+    {
+        $this->project('shop');
+        $files = 1000;
+        $disk = new ProjectDisk(function (array $argv) use (&$files): string {
+            return "D\tshop\t{$files}\t5000\n";
+        });
+
+        $disk->sample(Carbon::parse('2026-10-07 09:00:00', 'UTC'));
+        $files = 3000;
+        $disk->sample(Carbon::parse('2026-10-07 09:45:00', 'UTC'));
+        $disk->sample(Carbon::parse('2026-10-07 10:00:00', 'UTC'));
+
+        $this->assertSame(
+            [['2026-10-07 09:00:00', 3000, 5000, 0], ['2026-10-07 10:00:00', 3000, 5000, 0]],
+            DB::table('project_metrics_hourly')->where('username', 'shop')->where('container_id', '')->orderBy('timestamp')->get()
+                ->map(fn (object $r): array => [$r->timestamp, (int) $r->files_bytes, (int) $r->docker_bytes, (int) $r->samples])->all(),
+        );
+    }
+
+    public function test_the_history_of_a_project_deleted_during_its_walk_is_dropped(): void
+    {
+        $this->project('shop');
+        $disk = new ProjectDisk(function (array $argv): string {
+            DB::table('users')->where('username', 'shop')->delete();
+
+            return "D\tshop\t1000\t5000\n";
+        });
+
+        $disk->sample(Carbon::parse('2026-10-07 09:15:00', 'UTC'));
+
+        $this->assertSame(0, DB::table('project_metrics_hourly')->where('username', 'shop')->count());
+        $this->assertSame(0, DB::table('project_usage')->where('username', 'shop')->count());
+    }
+
     public function test_a_disk_sample_keeps_the_transfer_on_the_same_row(): void
     {
         $this->project('shop');

@@ -2,10 +2,14 @@
 
 namespace Tests\Integration\Hub;
 
+use App\Lib\Host\ApiFeatures;
 use App\Lib\Host\MetricBuckets;
 use App\Lib\Host\ProjectStats;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 
 /** CPU and memory per project (its DinD container) and per container inside it. */
 class ProjectMetricsTest extends HubTestCase
@@ -286,6 +290,128 @@ class ProjectMetricsTest extends HubTestCase
     }
 
     /** @param array<string, mixed> $values */
+    public function test_a_disk_walk_and_the_rollup_each_keep_the_others_values_on_the_hour(): void
+    {
+        $now = Carbon::parse('2026-10-01 12:30:00', 'UTC');
+        $this->row('project_metrics', Carbon::parse('2026-10-01 11:10:00', 'UTC'), ['cpu_percent' => 40, 'memory_bytes' => 400, 'memory_limit_bytes' => 4000]);
+
+        ProjectStats::recordDisk('shop', Carbon::parse('2026-10-01 11:20:00', 'UTC'), 1000, 5000);
+        ProjectStats::recordDisk('shop', Carbon::parse('2026-10-01 12:05:00', 'UTC'), 1100, 5100);
+        $this->assertSame(1, ProjectStats::rollup($now), 'a disk row of the running hour does not stop the rollup');
+        ProjectStats::recordDisk('shop', Carbon::parse('2026-10-01 11:50:00', 'UTC'), 1200, 5200);
+        ProjectStats::rollup($now);
+
+        $hours = DB::table('project_metrics_hourly')->where('container_id', '')->orderBy('timestamp')->get();
+        $this->assertSame(['2026-10-01 11:00:00', '2026-10-01 12:00:00'], $hours->pluck('timestamp')->all());
+        $this->assertEqualsWithDelta(40.0, (float) $hours[0]->cpu_percent, 0.001);
+        $this->assertSame([1, 1200, 5200], [(int) $hours[0]->samples, (int) $hours[0]->files_bytes, (int) $hours[0]->docker_bytes], 'the last walk of the hour wins, and the rollup keeps it');
+        $this->assertSame([0, null, 1100], [(int) $hours[1]->samples, $hours[1]->cpu_percent, (int) $hours[1]->files_bytes], 'an hour with only a walk');
+    }
+
+    public function test_history_carries_the_last_disk_measurement_of_each_bucket(): void
+    {
+        $this->project('shop');
+        $now = Carbon::now('UTC');
+        $hour = $now->copy()->subHours(3)->startOfHour();
+        $this->row('project_metrics_hourly', $hour, ['container_id' => '', 'cpu_percent' => 20, 'memory_bytes' => 1000, 'memory_limit_bytes' => 4000, 'samples' => 60]);
+        ProjectStats::recordDisk('shop', $hour->copy()->addMinutes(10), 1000, 5000);
+        ProjectStats::recordDisk('shop', $hour->copy()->addMinutes(50), 2000, 6000);
+        ProjectStats::recordDisk('shop', $hour->copy()->addHour()->addMinutes(5), 3000, null);
+        $token = $this->adminToken();
+
+        $week = collect($this->withToken($token)->getJson('/api/projects/shop/metrics/history?range=7d')->assertOk()->json('data'))->keyBy('period');
+        $this->assertEquals(
+            ['period' => $hour->format('Y-m-d H:i:s'), 'cpu_percent' => 20.0, 'memory_bytes' => 1000, 'memory_limit_bytes' => 4000,
+                'files_bytes' => 2000, 'docker_bytes' => 6000, 'total_bytes' => 8000],
+            $week[$hour->format('Y-m-d H:i:s')],
+        );
+        $next = $hour->copy()->addHour()->format('Y-m-d H:i:s');
+        $this->assertSame(['period' => $next, 'files_bytes' => 3000, 'docker_bytes' => null, 'total_bytes' => 3000], $week[$next], 'an hour with only a walk adds no CPU or memory');
+
+        $day = collect($this->withToken($token)->getJson('/api/projects/shop/metrics/history?range=24h')->assertOk()->json('data'))->keyBy('period');
+        $this->assertSame(2000, $day[$hour->format('Y-m-d H:i:s')]['files_bytes'], 'under an hour, the bucket the hour starts in');
+        $this->assertArrayNotHasKey('files_bytes', $day[$hour->copy()->addMinutes(10)->format('Y-m-d H:i:s')]);
+
+        $this->assertContains('project_disk_history', ApiFeatures::ALL);
+    }
+
+    public function test_cpu_and_memory_readers_skip_an_hour_that_holds_only_a_disk_measurement(): void
+    {
+        $this->project('shop');
+        $hour = Carbon::now('UTC')->subHours(2)->startOfHour();
+        ProjectStats::recordDisk('shop', $hour, 1000, 5000);
+
+        $this->assertSame([], ProjectStats::totalsBetween(['shop'], $hour->copy()->subDay(), $hour->copy()->addDay(), 3600));
+    }
+
+    public function test_the_cli_prints_the_same_history(): void
+    {
+        $this->project('shop');
+        ProjectStats::recordDisk('shop', Carbon::now('UTC')->subHours(2), 1000, 5000);
+
+        $api = $this->withToken($this->adminToken())->getJson('/api/projects/shop/metrics/history?range=7d')->assertOk()->json();
+        Artisan::call('project:metrics:history', ['project' => 'shop', '--range' => '7d']);
+        $this->assertSame($api, json_decode(Artisan::output(), true));
+
+        $this->assertThrows(fn () => Artisan::call('project:metrics:history', ['project' => 'shop', '--range' => '12h']), ValidationException::class);
+    }
+
+    public function test_rolling_the_migration_back_drops_the_hours_that_hold_only_disk(): void
+    {
+        $hour = Carbon::parse('2026-10-01 11:00:00', 'UTC');
+        $this->row('project_metrics_hourly', $hour, ['container_id' => '', 'cpu_percent' => 20, 'samples' => 60]);
+        ProjectStats::recordDisk('shop', $hour, 1000, 5000);
+        ProjectStats::recordDisk('shop', $hour->copy()->addHour(), 1100, 5100);
+
+        (require base_path('database/migrations/2026_11_29_000000_add_disk_to_project_metrics_hourly.php'))->down();
+
+        $this->assertSame([60], DB::table('project_metrics_hourly')->pluck('samples')->map(fn ($n) => (int) $n)->all());
+        (require base_path('database/migrations/2026_11_29_000000_add_disk_to_project_metrics_hourly.php'))->up();
+    }
+
+    public function test_an_engine_coming_from_2_4_0_keeps_its_disk_history_hour_by_hour(): void
+    {
+        $this->project('shop');
+        $this->project('blog');
+        $this->rollBackTo240();
+        $this->assertTrue(Schema::hasTable('project_disk_usage') && Schema::hasTable('project_container_metrics_hourly'), 'the 2.4.0 tables are back');
+
+        foreach (['09:00' => 1000, '09:15' => 1100, '09:45' => 1200, '10:15' => 1300] as $at => $files) {
+            DB::table('project_disk_usage')->insert(['timestamp' => "2026-10-01 {$at}:00", 'username' => 'shop', 'files_bytes' => $files, 'docker_bytes' => 5000]);
+        }
+        DB::table('project_disk_usage')->insert(['timestamp' => '2026-10-01 09:30:00', 'username' => 'deleted', 'files_bytes' => 1, 'docker_bytes' => 1]);
+        DB::table('project_metrics_hourly')->insert(['timestamp' => '2026-10-01 09:00:00', 'username' => 'shop', 'cpu_percent' => 20, 'memory_bytes' => 400, 'memory_limit_bytes' => 4000, 'samples' => 60]);
+        DB::table('project_container_metrics_hourly')->insert(['timestamp' => '2026-10-01 09:00:00', 'username' => 'shop', 'container_id' => self::INNER, 'name' => 'project-app-1', 'service' => 'app', 'cpu_percent' => 5, 'memory_bytes' => 100, 'samples' => 60]);
+
+        Artisan::call('migrate', ['--database' => 'sqlite', '--force' => true]);
+
+        $this->assertFalse(Schema::hasTable('project_disk_usage'));
+        $rows = DB::table('project_metrics_hourly')->where('username', 'shop')->orderBy('timestamp')->orderBy('container_id')->get()
+            ->map(fn (object $r): array => [$r->timestamp, $r->container_id, (int) $r->samples, $r->cpu_percent === null ? null : (float) $r->cpu_percent, $r->files_bytes === null ? null : (int) $r->files_bytes])->all();
+        $this->assertSame([
+            ['2026-10-01 09:00:00', '', 60, 20.0, 1200],
+            ['2026-10-01 09:00:00', self::INNER, 60, 5.0, null],
+            ['2026-10-01 10:00:00', '', 0, null, 1300],
+        ], $rows, 'the last measurement of each hour, on the project row beside its CPU');
+        $this->assertSame(0, DB::table('project_metrics_hourly')->where('username', 'deleted')->count(), 'a deleted project brings nothing');
+        $this->assertSame(1300, (int) DB::table('project_usage')->where('username', 'shop')->value('files_bytes'));
+
+        $this->rollBackTo240();
+        $this->assertSame(
+            ['2026-10-01 09:00:00' => 1200, '2026-10-01 10:00:00' => 1300, '2026-10-01 10:15:00' => 1300],
+            DB::table('project_disk_usage')->where('username', 'shop')->orderBy('timestamp')->pluck('files_bytes', 'timestamp')->map(fn ($v) => (int) $v)->all(),
+            'a rollback gives the hourly history back to 2.4.0\'s table',
+        );
+        $this->assertSame(1, DB::table('project_metrics_hourly')->count(), 'and keeps only the hours that hold CPU');
+        Artisan::call('migrate', ['--database' => 'sqlite', '--force' => true]);
+    }
+
+    private function rollBackTo240(): void
+    {
+        $since = DB::table('migrations')->where('migration', '>=', '2026_11_29_000000')->count();
+        Artisan::call('migrate:rollback', ['--database' => 'sqlite', '--force' => true, '--step' => $since]);
+    }
+
     private function row(string $table, Carbon $at, array $values): void
     {
         DB::table($table)->insert(['timestamp' => $at->format('Y-m-d H:i:s'), 'username' => 'shop'] + $values);

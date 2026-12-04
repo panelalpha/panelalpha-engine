@@ -41,6 +41,9 @@ final class ApiFeatures
      */
     public const BACKUP_KEEP_ON_DELETE = 'backup_keep_on_delete';
 
+    /** GET /projects/{username}/metrics/history carries the project's disk use per hour beside its CPU and memory. */
+    public const PROJECT_DISK_HISTORY = 'project_disk_history';
+
     /** @var list<string> */
     public const ALL = [
         self::PROJECT_SOURCE,
@@ -50,5 +53,6 @@ final class ApiFeatures
         self::BACKUP_RESTORE_INTO,
         self::BACKUP_RESTORE_INTO_CLASSIC,
         self::BACKUP_KEEP_ON_DELETE,
+        self::PROJECT_DISK_HISTORY,
     ];
 }

@@ -15,9 +15,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('project_metrics_history')]
 #[Description(<<<'MARKDOWN'
-    Get a project's CPU and memory over 1 hour, 24 hours, 7 days or 30 days
+    Get a project's CPU, memory and disk use over 1 hour, 24 hours, 7 days or 30 days
 
-    The project's DinD container as a whole: its applications and its own Docker daemon. Sampled every minute; the buckets are those of GET /metrics/history (1h = 1 minute, 24h = 10 minutes, 7d = 1 hour, 30d = 6 hours). 7d and 30d read hourly averages, which appear a few minutes after each hour. cpu_percent counts one core as 100. memory_bytes leaves out page cache the kernel can drop at once, as `docker stats` does. A bucket with no samples carries only its period.
+    The project's DinD container as a whole: its applications and its own Docker daemon. Sampled every minute; the buckets are those of GET /metrics/history (1h = 1 minute, 24h = 10 minutes, 7d = 1 hour, 30d = 6 hours). 7d and 30d read hourly averages, which appear a few minutes after each hour. cpu_percent counts one core as 100. memory_bytes leaves out page cache the kernel can drop at once, as `docker stats` does. Disk use is measured every 15 minutes and kept per hour: a bucket carries the last measurement in it (files_bytes, docker_bytes and their total_bytes), so in 1h and 24h only the bucket an hour starts in has one. A bucket with neither samples nor a disk measurement carries only its period.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]
