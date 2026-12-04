@@ -2741,6 +2741,102 @@ OUT;
         $this->assertStringNotContainsString('outside the build context', $match['message']);
     }
 
+    /**
+     * carbon: `COPY apps/${APP}/server` with no `--build-arg APP=…` expands to `apps//server`, and BuildKit reports the path
+     * without the empty segment (`"/apps/server": not found`). Every app's `server/` is in the repository, so "a step has to
+     * produce it first (usually CI)" sends the reader somewhere that cannot help: the deployment has to pass the argument.
+     */
+    public function test_a_copy_of_a_path_an_unset_build_argument_emptied_names_the_argument(): void
+    {
+        $output = <<<'OUT'
+#24 [runner 7/9] COPY apps//server ./apps//server
+#24 ERROR: failed to calculate checksum of ref 32jguv9i1f2kk9tw0lluld9xk::whhokyi09wem5pbgexpj85x2o: "/apps/server": not found
+WARNING: current commit information was not captured by the build: git was not found in the system: exec: "git": executable file not found in $PATH
+Dockerfile:202
+--------------------
+200 |     COPY packages/serve ./packages/serve
+201 |     COPY packages/database/supabase/migrations ./packages/database/supabase/migrations
+202 | >>> COPY apps/${APP}/server ./apps/${APP}/server
+203 |     COPY --from=build /repo/apps/${APP}/build ./apps/${APP}/build
+204 |     EXPOSE 3000
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('the build argument APP', $match['message']);
+        $this->assertStringContainsString('`apps/${APP}/server`', $match['message']);
+        $this->assertStringContainsString('build_args', $match['message']);
+        $this->assertStringNotContainsString('usually CI', $match['message']);
+    }
+
+    /** The argument's name survives only in the instruction block: the step line already prints the expansion. */
+    public function test_an_emptied_build_argument_is_named_from_the_instruction_block_alone(): void
+    {
+        $output = <<<'OUT'
+#24 ERROR: failed to calculate checksum of ref 32jguv9i1f2kk9tw0lluld9xk::whhokyi09wem5pbgexpj85x2o: "/apps/server": not found
+Dockerfile:202
+--------------------
+202 | >>> COPY apps/${APP}/server ./apps/${APP}/server
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('the build argument APP', $match['message']);
+        $this->assertStringContainsString('--build-arg APP=...', $match['message']);
+    }
+
+    /**
+     * streampipes: `ARG JAR_FILE=target/streampipes-core.jar` then `COPY ${JAR_FILE} application.jar`. The argument had its
+     * value, so the path is a build output the project has to produce first — the checkout wording, not the argument one.
+     */
+    public function test_a_build_argument_that_had_its_value_keeps_the_ci_wording(): void
+    {
+        $output = <<<'OUT'
+#11 ERROR: failed to calculate checksum of ref u9adtwdkwj5ymwa8k0u8d2q31::kxuqhlripojrz88qn0rn8prsg: "/target/streampipes-core.jar": not found
+Dockerfile:18
+--------------------
+16 |     FROM eclipse-temurin:25-jre-alpine as builder
+17 |     ARG JAR_FILE=target/streampipes-core.jar
+18 | >>> COPY ${JAR_FILE} application.jar
+19 |     RUN java -Djarmode=tools -jar application.jar extract --layers --launcher --destination extracted
+20 |
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('usually CI', $match['message']);
+        $this->assertStringNotContainsString('the build argument JAR_FILE', $match['message']);
+    }
+
+    /** `${APP:-erp}` decides its own value, so an unset argument does not explain an empty segment. */
+    public function test_a_build_argument_with_a_default_keeps_the_ci_wording(): void
+    {
+        $output = <<<'OUT'
+#7 ERROR: failed to calculate checksum of ref d4a6p8wvk3g32ie2lehmshoxm::1qy0qsezx0u2kayjnwdvmhshq: "/apps/server": not found
+Dockerfile:12
+--------------------
+11 |     ARG APP
+12 | >>> COPY apps/${APP:-erp}/server ./apps/${APP:-erp}/server
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('which is not in the repository', $match['message']);
+        $this->assertStringNotContainsString('the build argument', $match['message']);
+    }
+
     /** An ordinary build output keeps the CI wording, which is what fits it. */
     public function test_a_missing_build_output_keeps_the_ci_wording(): void
     {

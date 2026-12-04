@@ -2446,8 +2446,9 @@ class DeployFailureExplainer
     }
 
     /**
-     * A path the build could not find: either the checkout lacks it (CI or the operator produces it) or the failing `COPY
-     * --from=` looked for it in another build stage, which resolves sources from that stage's root.
+     * A path the build could not find: the checkout lacks it (CI or the operator produces it), the failing `COPY --from=`
+     * looked for it in another build stage, which resolves sources from that stage's root, or a build variable in the source
+     * expanded to nothing.
      */
     private static function missingBuildPath(string $path, string $output): string
     {
@@ -2481,6 +2482,25 @@ class DeployFailureExplainer
                 .'build runs on the checked-out repository, so that path is not in it, and no step before the build can put '
                 .'it there. The Dockerfile has to copy the file from a path inside the repository, or the build has to use '
                 .'the directory above the repository as its context.';
+        }
+
+        // A path a build variable emptied: an unset argument expands to nothing, so `COPY apps/${APP}/server` asks for
+        // `apps/server`. "Produce it before the build" is the one advice that cannot help — the file is in the repository as
+        // soon as the argument has its value — and the deployment can pass that value, so name the argument instead.
+        $emptyArgument = self::emptyBuildArgSource($output, $path);
+
+        if ($emptyArgument !== null) {
+            [$source, $names] = $emptyArgument;
+            $arguments = count($names) === 1
+                ? "the build argument {$names[0]}"
+                : 'the build arguments '.implode(' and ', $names);
+            $passed = implode(' ', array_map(static fn (string $name): string => "--build-arg {$name}=...", $names));
+
+            return "The repository's Dockerfile copies `{$path}` from `{$source}`, so the path depends on {$arguments}, "
+                .'which the build did not set: an unset argument expands to nothing, and the copy then asks for a path '
+                .'the repository does not have. The project only builds with it passed — its own tooling runs '
+                ."`docker build {$passed}`, and this deployment passes the `build_args` a panelalpha.yaml declares — "
+                .'or the Dockerfile has to give it a default.';
         }
 
         // A key or a certificate is generated, never committed: "produce it in CI" would tell the reader to put a secret in the
@@ -2598,6 +2618,73 @@ class DeployFailureExplainer
         }
 
         return $instructions;
+    }
+
+    /**
+     * The source of the failing `COPY` when the path comes from a build variable the build left empty, with the variable names,
+     * else null. BuildKit prints the expansion in its step line (`COPY apps//server ./apps//server`) and collapses the seam in
+     * the path it reports (`"/apps/server": not found`), so the source as the Dockerfile writes it — which the `>>>` marker
+     * keeps verbatim — is the only place the argument's name survives in the log.
+     *
+     * @return ?array{0: string, 1: list<string>} source as written, argument names
+     */
+    private static function emptyBuildArgSource(string $output, string $path): ?array
+    {
+        foreach (self::failingInstructions($output, $path) as $instruction) {
+            // A `--from=` source is read inside another stage, where an empty argument is that stage's own business.
+            if (preg_match('/^COPY\b(\s.*)$/i', trim($instruction), $copy) !== 1
+                || preg_match('/--from=\S+/', $copy[1]) === 1) {
+                continue;
+            }
+
+            foreach (self::copySources($copy[1]) as $source) {
+                if (str_contains($source, '$') === false) {
+                    continue;
+                }
+
+                [$expanded, $names] = self::expandedToNothing($source);
+
+                if ($names !== [] && self::namesThePath($expanded, $path)) {
+                    return [$source, $names];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The source with every build variable replaced by nothing (`apps/${APP}/server` → `apps/server`, the way BuildKit reports
+     * the path it lacks) and those variables' names. Nothing when a variable carries a default or an alternative (`${APP:-erp}`,
+     * `${APP:+x}`), which an empty argument cannot explain.
+     *
+     * @return array{0: string, 1: list<string>}
+     */
+    private static function expandedToNothing(string $source): array
+    {
+        $expanded = '';
+        $names = [];
+
+        for ($at = 0, $length = strlen($source); $at < $length; $at++) {
+            if ($source[$at] !== '$') {
+                $expanded .= $source[$at];
+
+                continue;
+            }
+
+            $end = self::endOfVariable($source, $at);
+            $reference = substr($source, $at, $end - $at);
+
+            if (preg_match('/^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$/', $reference, $variable) !== 1) {
+                return ['', []];
+            }
+
+            $names[] = $variable[1] !== '' ? $variable[1] : $variable[2];
+            $at = $end - 1;
+        }
+
+        // An empty argument leaves the separators it sat between, and BuildKit collapses them: `apps//server` → `apps/server`.
+        return [(string) preg_replace('#/{2,}#', '/', $expanded), $names];
     }
 
     /**
