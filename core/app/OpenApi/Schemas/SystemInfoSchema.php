@@ -19,7 +19,9 @@ use OpenApi\Attributes as OA;
                 .'POST /uploads and POST /vault/deploy-keys exist, and GET /projects/{username} returns `source`. '
                 .'`backup_restore_into`: POST /projects/{username}/backups/{id}/restore-into takes the new project\'s '
                 .'`limits` and `settings`. `backup_restore_into_classic`: it also restores a PHP hosting backup, '
-                .'WordPress included, and a container backup holding databases beside its application database.',
+                .'WordPress included, and a container backup holding databases beside its application database. '
+                .'`project_disk_history`: GET /projects/{username}/metrics/history carries the project\'s disk use '
+                .'per hour.',
         ),
         new OA\Property(property: 'url', type: 'string', example: 'https://203-0-113-7.panelalpha.direct:2011', nullable: true, description: "The engine's base URL (APP_URL), on the name its TLS certificate is issued for"),
         new OA\Property(property: 'api_url', type: 'string', example: 'https://203-0-113-7.panelalpha.direct:2011/api', nullable: true),

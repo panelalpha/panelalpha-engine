@@ -367,6 +367,12 @@ parameters:
 			path: app/Console/Commands/Usage/UsageCommand.php
 
 		-
+			message: '#^Command "project\:metrics\:history" does not have argument "domain"\.$#'
+			identifier: larastan.console.undefinedArgument
+			count: 1
+			path: app/Console/Commands/Usage/UsageCommand.php
+
+		-
 			message: '#^Command "project\:usage" does not have argument "domain"\.$#'
 			identifier: larastan.console.undefinedArgument
 			count: 1

@@ -70,6 +70,9 @@ final class ApiFeatures
     /** /projects/{username}/pgsql/ manages PostgreSQL databases; while the server is off every call there is 409 `pgsql_not_enabled`. */
     public const PGSQL_DATABASES = 'pgsql_databases';
 
+    /** GET /projects/{username}/metrics/history carries the project's disk use per hour beside its CPU and memory. */
+    public const PROJECT_DISK_HISTORY = 'project_disk_history';
+
     /** @var list<string> */
     public const ALL = [
         self::PROJECT_SOURCE,
@@ -86,5 +89,6 @@ final class ApiFeatures
         self::BACKUP_MANIFEST_KEY,
         self::BACKUP_KEY_READING_ONLY,
         self::PGSQL_DATABASES,
+        self::PROJECT_DISK_HISTORY,
     ];
 }

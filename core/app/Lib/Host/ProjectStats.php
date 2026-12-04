@@ -14,7 +14,8 @@ use Illuminate\Support\Facades\Log;
 /**
  * CPU and memory of every project's DinD container and of each container inside it, read from the host's
  * cgroup files in one shell run (nothing executed inside an account), and read back for the API. Both are stored in
- * one table per resolution; a project's own row has container_id ''.
+ * one table per resolution; a project's own row has container_id ''. A project's own hourly row also holds the last
+ * disk walk of that hour ({@see ProjectDisk}); the rollup and the walk each write only their own columns.
  */
 class ProjectStats
 {
@@ -27,6 +28,10 @@ class ProjectStats
 
     /** A project sample older than this is not "now". */
     public const STALE_SECONDS = 300;
+
+    private const DISK_COLUMNS = ['files_bytes', 'docker_bytes'];
+
+    private const ROLLUP_COLUMNS = ['name', 'service', 'cpu_percent', 'memory_bytes', 'memory_limit_bytes', 'samples'];
 
     /** A host run is cut off well before the next minute's sample starts. */
     public const HOST_TIMEOUT_SECONDS = 45;
@@ -169,7 +174,7 @@ class ProjectStats
         $to = $now->copy()->startOfHour();
         $oldest = $to->copy()->subHours(self::rawHours());
 
-        $last = DB::table(self::HOURS)->max('timestamp');
+        $last = DB::table(self::HOURS)->where('samples', '>', 0)->max('timestamp');
         $first = $last !== null ? $last : DB::table(self::MINUTES)->min('timestamp');
         if ($first === null) {
             return 0;
@@ -179,10 +184,12 @@ class ProjectStats
             return 0;
         }
 
-        $insert = self::hourlyRows($from, $to);
-        self::replaceHourly($from, $to, $insert);
+        $rows = self::hourlyRows($from, $to);
+        foreach (array_chunk($rows, 200) as $chunk) {
+            DB::table(self::HOURS)->upsert($chunk, ['username', 'container_id', 'timestamp'], self::ROLLUP_COLUMNS);
+        }
 
-        return count($insert);
+        return count($rows);
     }
 
     /** @return list<array<string, mixed>> */
@@ -217,18 +224,20 @@ class ProjectStats
         ];
     }
 
-    /** @param  list<array<string, mixed>>  $insert */
-    private static function replaceHourly(Carbon $from, Carbon $to, array $insert): void
+    /**
+     * The disk walk's measurement as the one for its hour, on the project's own hourly row; an hour with no CPU
+     * sample yet gets a row with samples 0, which the rollup fills in later.
+     */
+    public static function recordDisk(string $username, Carbon $at, ?int $files, ?int $docker): void
     {
-        DB::transaction(function () use ($from, $to, $insert): void {
-            DB::table(self::HOURS)
-                ->where('timestamp', '>=', $from->format('Y-m-d H:i:s'))
-                ->where('timestamp', '<', $to->format('Y-m-d H:i:s'))
-                ->delete();
-            foreach (array_chunk($insert, 200) as $chunk) {
-                DB::table(self::HOURS)->insert($chunk);
-            }
-        });
+        DB::table(self::HOURS)->upsert([[
+            'timestamp' => $at->copy()->setTimezone('UTC')->startOfHour()->format('Y-m-d H:i:s'),
+            'username' => $username,
+            'container_id' => self::WHOLE_PROJECT,
+            'samples' => 0,
+            'files_bytes' => $files,
+            'docker_bytes' => $docker,
+        ]], ['username', 'container_id', 'timestamp'], self::DISK_COLUMNS);
     }
 
     /** How long the per-minute rows are kept. */
@@ -298,7 +307,7 @@ class ProjectStats
     {
         $window = MetricBuckets::window($range);
 
-        $rows = DB::table(self::table($window['bucket']))
+        $rows = self::sampled($window['bucket'])
             ->selectRaw(MetricBuckets::sql($window['bucket']).' AS bucket, AVG(cpu_percent) AS cpu_percent, '
                 .'AVG(memory_bytes) AS memory_bytes, MAX(memory_limit_bytes) AS memory_limit_bytes')
             ->where('username', $username)
@@ -311,6 +320,9 @@ class ProjectStats
         $byBucket = [];
         foreach ($rows as $row) {
             $byBucket[(int) $row->bucket] = self::bucketValues($row);
+        }
+        foreach (self::diskBuckets($username, $window) as $bucket => $disk) {
+            $byBucket[$bucket] = ($byBucket[$bucket] ?? []) + $disk;
         }
 
         return [
@@ -327,7 +339,7 @@ class ProjectStats
     public static function containerHistory(string $username, string $range): array
     {
         $window = MetricBuckets::window($range);
-        $rows = DB::table(self::table($window['bucket']))
+        $rows = self::sampled($window['bucket'])
             ->selectRaw('container_id, '.MetricBuckets::sql($window['bucket']).' AS bucket, AVG(cpu_percent) AS cpu_percent, '
                 .'AVG(memory_bytes) AS memory_bytes, MAX(memory_limit_bytes) AS memory_limit_bytes, MAX(name) AS name, MAX(service) AS service')
             ->where('username', $username)
@@ -409,7 +421,7 @@ class ProjectStats
     /** @param  list<string>  $usernames */
     private static function windowQuery(array $usernames, Carbon $from, Carbon $to, int $step): Builder
     {
-        return DB::table(self::table($step))
+        return self::sampled($step)
             ->selectRaw(MetricBuckets::sql($step).' AS bucket, AVG(cpu_percent) AS cpu_percent, '
                 .'AVG(memory_bytes) AS memory_bytes, MAX(memory_limit_bytes) AS memory_limit_bytes')
             ->whereIn('username', $usernames)
@@ -559,6 +571,55 @@ class ProjectStats
     private static function table(int $bucket): string
     {
         return $bucket >= 3600 ? self::HOURS : self::MINUTES;
+    }
+
+    /** The rows that hold CPU and memory at a bucket size: an hour with only a disk measurement holds none. */
+    private static function sampled(int $bucket): Builder
+    {
+        $table = self::table($bucket);
+        $query = DB::table($table);
+
+        return $table === self::HOURS ? $query->where('samples', '>', 0) : $query;
+    }
+
+    /**
+     * The last disk measurement in each bucket of the window. Disk is kept per hour, so a bucket under an hour has
+     * one only at the start of an hour.
+     *
+     * @param  array{start: Carbon, end: Carbon, bucket: int}  $window
+     * @return array<int, array{files_bytes: ?int, docker_bytes: ?int, total_bytes: ?int}>
+     */
+    private static function diskBuckets(string $username, array $window): array
+    {
+        $rows = DB::table(self::HOURS)
+            ->where('username', $username)
+            ->where('container_id', self::WHOLE_PROJECT)
+            ->where(fn (Builder $q) => $q->whereNotNull('files_bytes')->orWhereNotNull('docker_bytes'))
+            ->where('timestamp', '>=', $window['start']->format('Y-m-d H:i:s'))
+            ->where('timestamp', '<', $window['end']->copy()->addSeconds($window['bucket'])->format('Y-m-d H:i:s'))
+            ->orderBy('timestamp')
+            ->get(['timestamp', ...self::DISK_COLUMNS]);
+
+        $buckets = [];
+        foreach ($rows as $row) {
+            $at = Carbon::parse((string) $row->timestamp, 'UTC')->timestamp;
+            $buckets[$at - ($at % $window['bucket'])] = self::diskValues($row);
+        }
+
+        return $buckets;
+    }
+
+    /** @return array{files_bytes: ?int, docker_bytes: ?int, total_bytes: ?int} */
+    private static function diskValues(object $row): array
+    {
+        $files = $row->files_bytes === null ? null : (int) $row->files_bytes;
+        $docker = $row->docker_bytes === null ? null : (int) $row->docker_bytes;
+
+        return [
+            'files_bytes' => $files,
+            'docker_bytes' => $docker,
+            'total_bytes' => $files === null && $docker === null ? null : (int) $files + (int) $docker,
+        ];
     }
 
     /** @return array{cpu_percent: ?float, memory_bytes: ?int, memory_limit_bytes: ?int} */
