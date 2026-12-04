@@ -175,6 +175,8 @@ DEPLOY_FULL_PRIVILEGES=0
 DEPLOY_ENV_VARS=()
 # With --full-privileges the project is the panel: --hub-code is its Hub code, made for --email.
 PANEL_HUB_EMAIL=''
+# --key: the licence key an edition panel uses (PANELALPHA_LICENSE_KEY).
+PANEL_LICENSE_KEY=''
 PANEL_HUB_CODE=''
 # 1 when --update-engine: with --repo on an existing host, update the engine
 # and deploy without asking.
@@ -316,6 +318,8 @@ Usage: bash installer.sh [options]
                            the container. Falls back to --domain / --hostname.
                            Optional: with none the panel answers on this host's
                            own address, https://<public IP>, as in 1.X.
+      --key KEY            licence key for a paid edition (from PanelAlpha); the
+                           panel uses that licence from its first start
       --admin-port PORT    port the Admin Area answers on at the panel host
                            (paid editions); default 8443, as in PanelAlpha 1.X.
       --no-admin-port      no Admin Area port; it stays at <panel URL>/admin/
@@ -580,6 +584,15 @@ while true; do
         shift
         shift
         ;;
+    --key)
+        PANEL_LICENSE_KEY="$2"
+        shift
+        shift
+        ;;
+    --key=*)
+        PANEL_LICENSE_KEY="${1#*=}"
+        shift
+        ;;
     --hub-code=*)
         HUB_CODE="${1#*=}"
         shift
@@ -773,6 +786,10 @@ resolve_edition_source() {
     elif ! [[ "$PANEL_ADMIN_PORT" =~ ^[0-9]+$ ]] || [ "$PANEL_ADMIN_PORT" -lt 1 ] ||
         [ "$PANEL_ADMIN_PORT" -gt 65535 ] || [ "$PANEL_ADMIN_PORT" = 443 ] || [ "$PANEL_ADMIN_PORT" = 80 ]; then
         echo "--admin-port takes a port number other than 80 and 443 (default ${PANEL_ADMIN_PORT_DEFAULT})." >&2
+        return 1
+    fi
+    if [ -n "$PANEL_LICENSE_KEY" ] && ! [[ "$PANEL_LICENSE_KEY" =~ ^[A-Za-z0-9-]{16,64}$ ]]; then
+        echo "--key is not a licence key: copy it as PanelAlpha gave it (16-64 letters, digits or dashes)." >&2
         return 1
     fi
 }
@@ -3462,6 +3479,10 @@ build_panel_env_args() {
         PANEL_ENV_ARGS+=("--env-var=APP_URL=${PANEL_URL}")
     fi
     panel_has_env PANELALPHA_SELF_PROJECT || PANEL_ENV_ARGS+=("--env-var=PANELALPHA_SELF_PROJECT=true")
+    # The licence key (--key): the panel uses it from its first start.
+    if [ -n "${PANEL_LICENSE_KEY:-}" ] && ! panel_has_env PANELALPHA_LICENSE_KEY; then
+        PANEL_ENV_ARGS+=("--env-var=PANELALPHA_LICENSE_KEY=${PANEL_LICENSE_KEY}")
+    fi
     # The panel serves the Admin Area at the root of requests that came in on
     # ADMIN_AREA_PORT (8443 by default); tell it about any other port.
     if [ -n "${PANEL_ADMIN_PORT:-}" ] && [ "$PANEL_ADMIN_PORT" != "${PANEL_ADMIN_PORT_DEFAULT:-8443}" ] &&
