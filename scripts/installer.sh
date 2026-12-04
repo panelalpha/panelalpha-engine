@@ -2931,12 +2931,13 @@ env_core_set() { # <key> <value>
 
 # Core reads .env-core through a bind mount of the file; one replaced on disk
 # since core started (an editor, an older installer's sed -i) is not what it
-# sees. Recreate core when it does not see <key>=<value>.
+# sees. Restart core when it does not see <key>=<value>.
 core_sees_env_or_restart() { # <key> <value>
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
         grep -qx "$1=$2" /var/www/html/.env 2>/dev/null && return 0
     echo_info "Restarting core so it reads the updated .env-core"
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml up -d --force-recreate --no-deps core >/dev/null 2>&1 || true
+    # A restart mounts the file again; containers are started only in start_engine_stack.
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml restart core >/dev/null 2>&1 || true
     local i
     for i in $(seq 1 30); do
         core_artisan --version >/dev/null 2>&1 && return 0
@@ -3035,6 +3036,13 @@ build_panel_env_args() {
     if [ -n "${PANEL_ADMIN_PORT:-}" ] && [ "$PANEL_ADMIN_PORT" != "${PANEL_ADMIN_PORT_DEFAULT:-8443}" ] &&
         ! panel_has_env ADMIN_AREA_PORT; then
         PANEL_ENV_ARGS+=("--env-var=ADMIN_AREA_PORT=${PANEL_ADMIN_PORT}")
+    fi
+    # And its Admin Area's own URL, https://<panel host>:<port>: the panel
+    # trusts that host:port for the Admin Area's session and writes (Sanctum's
+    # stateful domains, its origin check) and links to it. Without it a browser
+    # on :8443 gets "session expired" and "Origin mismatch".
+    if [ -n "${PANEL_ADMIN_PORT:-}" ] && [ -n "$PANEL_URL" ] && ! panel_has_env ADMIN_AREA_URL; then
+        PANEL_ENV_ARGS+=("--env-var=ADMIN_AREA_URL=https://$(url_host "$PANEL_URL"):${PANEL_ADMIN_PORT}")
     fi
     if [ -n "$PANEL_TRUSTED_PROXIES" ] && ! panel_has_env TRUSTED_FRONT_PROXIES; then
         PANEL_ENV_ARGS+=("--env-var=TRUSTED_FRONT_PROXIES=${PANEL_TRUSTED_PROXIES}")

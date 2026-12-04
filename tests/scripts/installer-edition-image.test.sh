@@ -22,8 +22,8 @@ trap 'rm -rf "$W"' EXIT
 # Pull just the functions under test out of installer.sh (its top level runs an
 # install), the same way the other installer-*.test.sh files do.
 for fn in resolve_edition_source panel_has_env panel_has_first_admin \
-    build_panel_env_args build_panel_compose_archive deploy_retry_command \
-    panel_awaits_setup url_host panel_admin_url panel_setup_url \
+    build_panel_env_args build_panel_compose_archive deploy_retry_command url_host \
+    panel_awaits_setup panel_admin_url panel_setup_url \
     ensure_panel_admin_domain https_ports_list https_ports_main env_core_set \
     panel_drop_admin_https_port ensure_panel_host_routing; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
@@ -316,6 +316,25 @@ ENV_CORE_FILE="$f" env_core_set B 3
 ENV_CORE_FILE="$f" env_core_set C 4
 check "env_core_set edits .env-core in place (core bind-mounts it)" "$before A=1 B=3 C=4" \
     "$(stat -c %i "$f") $(tr '\n' ' ' <"$f" | sed 's/ $//')"
+
+echo
+echo "Admin Area URL env:"
+aaurl() { # aaurl <admin port> <panel url> [caller env...]
+    (
+        PANEL_ADMIN_PORT="$1" PANEL_URL="$2" PANEL_ADMIN_PORT_DEFAULT=8443 PANEL_TRUSTED_PROXIES='' PANEL_HUB_CODE=''
+        shift 2
+        DEPLOY_ENV_VARS=("$@")
+        build_panel_env_args
+        printf '%s\n' "${PANEL_ENV_ARGS[@]}" | grep '^--env-var=ADMIN_AREA_' || true
+    )
+}
+check "a paid panel is told its Admin Area URL on :8443" "--env-var=ADMIN_AREA_URL=https://203.0.113.7:8443" \
+    "$(aaurl 8443 https://203.0.113.7)"
+check "another port is passed with its URL" "--env-var=ADMIN_AREA_PORT=9443 --env-var=ADMIN_AREA_URL=https://panel.example:9443" \
+    "$(aaurl 9443 https://panel.example/ | tr '\n' ' ' | sed 's/ $//')"
+check "no Admin Area port, no URL" "" "$(aaurl '' https://panel.example)"
+check "a caller's ADMIN_AREA_URL wins" "--env-var=ADMIN_AREA_URL=https://admin.example" \
+    "$(aaurl 8443 https://panel.example ADMIN_AREA_URL=https://admin.example)"
 
 echo
 echo "$PASS passed, $FAIL failed"

@@ -108,7 +108,8 @@ http {
             # The panel behind this catch-all builds its links, picks the SPA
             # (the Admin Area on its port) and upgrades /ws from these.
             proxy_http_version 1.1;
-            proxy_set_header Host $host;
+            # With its port (:8443): the panel refuses a write whose Origin is not its own host[:port].
+            proxy_set_header Host $http_host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $remote_addr;
             proxy_set_header X-Forwarded-Proto $scheme;
@@ -156,7 +157,8 @@ http {
             # The panel behind this catch-all builds its links, picks the SPA
             # (the Admin Area on its port) and upgrades /ws from these.
             proxy_http_version 1.1;
-            proxy_set_header Host $host;
+            # With its port (:8443): the panel refuses a write whose Origin is not its own host[:port].
+            proxy_set_header Host $http_host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $remote_addr;
             proxy_set_header X-Forwarded-Proto $scheme;
