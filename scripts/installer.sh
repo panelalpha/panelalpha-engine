@@ -195,6 +195,14 @@ PANEL_URL=''
 # admin.<panel host> for the paid editions' Admin Area SPA (community ships none);
 # set from --admin-host, else derived for a paid edition.
 PANEL_ADMIN_HOST=''
+# --no-admin-host: suppress the auto-derived Admin Area host even for a paid edition.
+PANEL_NO_ADMIN=0
+# The panel host and the project's main domain. Settled from the URL in
+# resolve_edition_source when one is given; otherwise left empty and read back
+# from the engine at deploy time (no URL is required -- the engine allocates the
+# project <panel>.<ip>.panelalpha.direct). Never the engine's own DOMAIN.
+PANEL_HOST=''
+PANEL_DOMAIN=''
 # X-Forwarded-For is trusted only from these; the engine reaches the container
 # over a private/loopback hop, so the default trusts those. Overridable.
 PANEL_TRUSTED_PROXIES="${PANELALPHA_TRUSTED_FRONT_PROXIES:-127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
@@ -276,6 +284,8 @@ Usage: bash installer.sh [options]
       --panel-url URL      the panel's own public URL, e.g. https://panel.me.
                            Its host is the main domain; the value is APP_URL in
                            the container. Falls back to --domain / --hostname.
+                           Optional: with none, the engine allocates the panel a
+                           domain and that becomes its URL.
       --admin-host HOST    hostname for the Admin Area (paid editions); default
                            admin.<panel host>. Give --no-admin-host to skip it.
       --no-admin-host      do not create an Admin Area hostname
@@ -656,7 +666,9 @@ resolve_edition_source() {
     DEPLOY_TARGET_LABEL="${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}"
     # The engine-hosted panel manages this engine: always its full-privileges self-project.
     DEPLOY_FULL_PRIVILEGES=1
-    # The panel's public URL: --panel-url, else --domain, else --hostname when it is a name.
+    # The panel's public URL: --panel-url, else --domain, else --hostname when it
+    # is a name. None is required: with no URL the engine allocates the project a
+    # default domain, read back at deploy time (deploy_panel_image).
     if [ -z "$PANEL_URL" ]; then
         if [ -n "$DOMAIN" ]; then
             PANEL_URL="$DOMAIN"
@@ -664,24 +676,26 @@ resolve_edition_source() {
             PANEL_URL="$PANELALPHA_HOST"
         fi
     fi
-    if [ -z "$PANEL_URL" ]; then
-        echo "--edition/--image needs the panel's public URL: pass --panel-url https://panel.example (or --domain)." >&2
-        return 1
+    if [ -n "$PANEL_URL" ]; then
+        # Accept a bare host or a full URL; normalise to scheme + host.
+        case "$PANEL_URL" in
+        http://* | https://*) : ;;
+        *) PANEL_URL="https://${PANEL_URL}" ;;
+        esac
+        PANEL_HOST="${PANEL_URL#*://}"
+        PANEL_HOST="${PANEL_HOST%%/*}"
+        # The panel URL settles the project's own main domain only -- never the
+        # engine's own DOMAIN/cert_domain, which stays whatever --domain set.
+        PANEL_DOMAIN="$PANEL_HOST"
     fi
-    # Accept a bare host or a full URL; normalise to scheme + host.
-    case "$PANEL_URL" in
-    http://* | https://*) : ;;
-    *) PANEL_URL="https://${PANEL_URL}" ;;
-    esac
-    PANEL_HOST="${PANEL_URL#*://}"
-    PANEL_HOST="${PANEL_HOST%%/*}"
-    # The main domain the project is created with.
-    [ -n "$DOMAIN" ] || DOMAIN="$PANEL_HOST"
     # Admin Area hostname: explicit wins; '-' (--no-admin-host) means none; else
-    # derived for a paid edition (community ships no Admin Area SPA).
+    # derived for a paid edition (community ships no Admin Area SPA). With no URL
+    # the panel host is not known yet, so the derivation is deferred to deploy
+    # time, once the engine has allocated the domain.
     if [ "$PANEL_ADMIN_HOST" = '-' ]; then
         PANEL_ADMIN_HOST=''
-    elif [ -z "$PANEL_ADMIN_HOST" ] && [ "$PANEL_EDITION_PAID" = 1 ]; then
+        PANEL_NO_ADMIN=1
+    elif [ -z "$PANEL_ADMIN_HOST" ] && [ "$PANEL_EDITION_PAID" = 1 ] && [ -n "$PANEL_HOST" ]; then
         PANEL_ADMIN_HOST="admin.${PANEL_HOST}"
     fi
 }
@@ -2810,6 +2824,43 @@ panel_has_env() {
     return 1
 }
 
+# The main domain of the panel project, read from the engine's domain list (its
+# earliest-created, i.e. first, row for the project). Empty when it cannot be read.
+panel_primary_domain() {
+    core_artisan domain:list "--project=${PANEL_PROJECT}" 2>/dev/null | awk -F'|' '
+        /^[[:space:]]*\+/ { next }
+        NF < 7 { next }
+        { d = $3; gsub(/^[[:space:]]+|[[:space:]]+$/, "", d) }
+        d == "" || d == "Domain" { next }
+        { print d; exit }
+    '
+}
+
+# Adopt <domain> as the panel's host/URL/main domain, and derive the Admin Area
+# host for a paid edition unless --no-admin-host or an explicit --admin-host
+# already settled it. Does not overwrite a URL the caller gave.
+panel_adopt_domain() {
+    local d="$1"
+    [ -n "$d" ] || return 0
+    PANEL_HOST="$d"
+    PANEL_DOMAIN="$d"
+    [ -n "$PANEL_URL" ] || PANEL_URL="https://${d}"
+    if [ -z "$PANEL_ADMIN_HOST" ] && [ "${PANEL_NO_ADMIN:-0}" != 1 ] &&
+        [ "$PANEL_EDITION_PAID" = 1 ] && [ "${d#admin.}" = "$d" ]; then
+        PANEL_ADMIN_HOST="admin.${d}"
+    fi
+}
+
+# A re-run with no --panel-url reuses the existing panel project's domain (so its
+# APP_URL is kept and, for a community->pro upgrade, the Admin Area host is added)
+# instead of demanding the flag again. Best-effort: an unreadable domain leaves
+# PANEL_URL empty and the deploy preserves the panel's stored APP_URL.
+panel_resolve_existing_url() {
+    [ -z "$PANEL_URL" ] || return 0
+    panel_project_exists || return 0
+    panel_adopt_domain "$(panel_primary_domain)"
+}
+
 # Fill PANEL_ENV_ARGS with the project's --env-var arguments: the caller's own,
 # then the ones the engine-hosted panel always needs unless the caller set them.
 build_panel_env_args() {
@@ -2818,7 +2869,11 @@ build_panel_env_args() {
     for pair in "${DEPLOY_ENV_VARS[@]+"${DEPLOY_ENV_VARS[@]}"}"; do
         PANEL_ENV_ARGS+=("--env-var=${pair}")
     done
-    panel_has_env APP_URL || PANEL_ENV_ARGS+=("--env-var=APP_URL=${PANEL_URL}")
+    # Only when known: an empty APP_URL would clobber the panel's stored one on a
+    # re-run whose domain could not be read back.
+    if [ -n "$PANEL_URL" ] && ! panel_has_env APP_URL; then
+        PANEL_ENV_ARGS+=("--env-var=APP_URL=${PANEL_URL}")
+    fi
     panel_has_env PANELALPHA_SELF_PROJECT || PANEL_ENV_ARGS+=("--env-var=PANELALPHA_SELF_PROJECT=true")
     if [ -n "$PANEL_TRUSTED_PROXIES" ] && ! panel_has_env TRUSTED_FRONT_PROXIES; then
         PANEL_ENV_ARGS+=("--env-var=TRUSTED_FRONT_PROXIES=${PANEL_TRUSTED_PROXIES}")
@@ -2874,7 +2929,8 @@ ensure_panel_admin_domain() {
 # Create the panel self-project if it is not here yet, then deploy (or redeploy)
 # the edition image into it. Idempotent: a second run updates the one panel.
 deploy_panel_image() {
-    build_panel_env_args
+    # A re-run with no --panel-url reuses the existing project's domain.
+    panel_resolve_existing_url
 
     local archive="/opt/panelalpha/tmp/panel-${PANEL_PROJECT}.tar.gz"
     mkdir -p /opt/panelalpha/tmp
@@ -2883,20 +2939,32 @@ deploy_panel_image() {
     local creating=0 pair
     if ! panel_project_exists; then
         creating=1
+        # The empty self-project shell. --domain only when the panel URL settled
+        # one; with none the engine allocates the default and prints it in the
+        # JSON read back below. No env here: the image (and so its env) lands in
+        # the deploy-archive step, not this empty dind template.
         local create_args=(project:create --no-interaction --template=dind --full-privileges
-            "--project=${PANEL_PROJECT}" "--domain=${DOMAIN}" --quiet-deploy --json)
+            "--project=${PANEL_PROJECT}" --quiet-deploy --json)
+        [ -n "$PANEL_DOMAIN" ] && create_args+=("--domain=${PANEL_DOMAIN}")
         [ -n "$INSTALL_EMAIL" ] && create_args+=("--email=${INSTALL_EMAIL}")
-        for pair in "${PANEL_ENV_ARGS[@]+"${PANEL_ENV_ARGS[@]}"}"; do
-            create_args+=("$pair")
-        done
-        if ! core_artisan "${create_args[@]}" >/dev/null 2>&1; then
+        local create_out
+        if ! create_out=$(core_artisan "${create_args[@]}" 2>/dev/null); then
             DEPLOY_FAILED=1
             DEPLOY_ERROR="could not create the panel self-project ${PANEL_PROJECT}"
-            echo_warning "Could not create the panel self-project ${PANEL_PROJECT} (try: pae project:create --template=dind --full-privileges --project=${PANEL_PROJECT} --domain=${DOMAIN})"
+            echo_warning "Could not create the panel self-project ${PANEL_PROJECT} (try: pae project:create --template=dind --full-privileges --project=${PANEL_PROJECT}${PANEL_DOMAIN:+ --domain=${PANEL_DOMAIN}})"
             rm -f "$archive"
             return 0
         fi
+        # No --panel-url: adopt the domain the engine just allocated.
+        if [ -z "$PANEL_URL" ]; then
+            local create_json
+            create_json=$(printf '%s\n' "$create_out" | grep -E '^\{"data":' | tail -n1 || true)
+            panel_adopt_domain "$(json_field domain "$create_json")"
+        fi
     fi
+
+    # Built here, once the domain (and so APP_URL) is settled for both paths.
+    build_panel_env_args
 
     local deploy_args=(project:deploy-archive "--project=${PANEL_PROJECT}" "--file=${archive}"
         --recipe=compose --mode=replace)
@@ -3060,7 +3128,8 @@ deploy_retry_command() {
         # (re)deploys the panel self-project.
         local cmd="installer.sh"
         [ -n "$DEPLOY_EDITION" ] && cmd="${cmd} --edition ${DEPLOY_EDITION}"
-        cmd="${cmd} --image ${DEPLOY_IMAGE} --image-tag ${DEPLOY_IMAGE_TAG} --panel-url ${PANEL_URL}"
+        cmd="${cmd} --image ${DEPLOY_IMAGE} --image-tag ${DEPLOY_IMAGE_TAG}"
+        [ -n "$PANEL_URL" ] && cmd="${cmd} --panel-url ${PANEL_URL}"
         printf '%s' "$cmd"
         return 0
     fi
@@ -3069,11 +3138,25 @@ deploy_retry_command() {
     printf '%s' "$cmd"
 }
 
-# A panel this run created whose first account is made in its setup wizard. The
-# engine-hosted image makes its admin from env/Hub at first boot, so it does not
-# wait on the wizard.
+# True when the caller gave the panel a first admin to create at first boot: a
+# first-admin password (PANELALPHA_USER_PASSWORD) or a Hub code to claim.
+panel_has_first_admin() {
+    [ -n "${PANEL_HUB_CODE:-}" ] && return 0
+    panel_has_env PANELALPHA_USER_PASSWORD
+}
+
+# A panel this run deployed whose first admin is made in its own setup wizard, so
+# the outro points the operator at the panel URL to make it. The --repo full-
+# privileges panel always does. The engine-hosted image makes its admin from
+# env/Hub at first boot when the caller gave one; with neither, its setup wizard
+# makes it. An update or a failed deploy waits on nothing.
 panel_awaits_setup() {
-    [ -z "$DEPLOY_IMAGE" ] && [ "${DEPLOY_FULL_PRIVILEGES:-0}" = 1 ] && [ "${DEPLOY_UPDATED:-0}" != 1 ] && [ "${DEPLOY_FAILED:-0}" != 1 ]
+    [ "${DEPLOY_UPDATED:-0}" != 1 ] && [ "${DEPLOY_FAILED:-0}" != 1 ] || return 1
+    if [ -n "$DEPLOY_IMAGE" ]; then
+        ! panel_has_first_admin
+        return
+    fi
+    [ "${DEPLOY_FULL_PRIVILEGES:-0}" = 1 ]
 }
 
 # Where a secret is shown: stdout when no wrapper keeps it, the wrapper's ready screen
@@ -3176,7 +3259,7 @@ report_deployed_project() {
     if [ -n "${PANEL_HUB_CODE:-}" ]; then
         echo_info "The panel connects to PanelAlpha Hub on its first start; watch the Hub page you copied the command from."
     elif panel_awaits_setup; then
-        echo_info "Open ${DEPLOY_PROJECT_URL} to create your account in the panel's setup wizard."
+        echo_info "Open ${DEPLOY_PROJECT_URL} to create your admin account in the panel's setup wizard."
     fi
     echo_info ""
     if [ "${DEPLOY_UPDATED:-0}" = 1 ]; then
@@ -3195,7 +3278,7 @@ report_deployed_project() {
         outro_c 247 'Connects to PanelAlpha Hub on its first start; watch the Hub page.'
         outro_nl
     elif panel_awaits_setup; then
-        outro_say 247 'Open it to create your account in the setup wizard.'
+        outro_say 247 'Open it to create your admin account in the setup wizard.'
     fi
     outro_nl
 }

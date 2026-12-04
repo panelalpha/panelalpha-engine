@@ -2,9 +2,12 @@
 #
 # installer.sh's edition image source (the engine-hosted PanelAlpha panel):
 # resolve_edition_source maps --edition to its image and settles the panel URL,
-# main domain and Admin Area hostname; build_panel_env_args assembles the
-# project's env without clobbering what the caller passed; build_panel_compose_
-# archive writes the one-service compose that runs the published image.
+# main domain and Admin Area hostname -- none of which is required, so with no
+# --panel-url it leaves them for deploy time (the engine allocates the domain)
+# and never touches the engine's own DOMAIN; build_panel_env_args assembles the
+# project's env without clobbering what the caller passed, and omits APP_URL
+# when the panel URL is not known so a re-run keeps the stored one;
+# build_panel_compose_archive writes the one-service compose that runs the image.
 #
 #   bash tests/scripts/installer-edition-image.test.sh
 
@@ -18,8 +21,9 @@ trap 'rm -rf "$W"' EXIT
 
 # Pull just the functions under test out of installer.sh (its top level runs an
 # install), the same way the other installer-*.test.sh files do.
-for fn in resolve_edition_source panel_has_env build_panel_env_args \
-    build_panel_compose_archive deploy_retry_command panel_awaits_setup; do
+for fn in resolve_edition_source panel_has_env panel_has_first_admin \
+    build_panel_env_args build_panel_compose_archive deploy_retry_command \
+    panel_awaits_setup; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -46,51 +50,66 @@ resolve() {
         DEPLOY_EDITION="$1" DEPLOY_IMAGE="$2" DEPLOY_IMAGE_TAG="$3"
         PANEL_URL="$4" DOMAIN="$5" PANELALPHA_HOST="$6" PANEL_ADMIN_HOST="$7"
         DEPLOY_REPO='' DEPLOY_FULL_PRIVILEGES=0 PANEL_EDITION_PAID=0 PANEL_HOST=''
-        DEPLOY_TARGET_LABEL=''
+        PANEL_DOMAIN='' PANEL_NO_ADMIN=0 DEPLOY_TARGET_LABEL=''
         if resolve_edition_source 2>/dev/null; then
-            printf 'image=%s\ntag=%s\nlabel=%s\nfullpriv=%s\npanelurl=%s\ndomain=%s\nadmin=%s\n' \
+            printf 'image=%s\ntag=%s\nlabel=%s\nfullpriv=%s\npanelurl=%s\ndomain=%s\npaneldomain=%s\nadmin=%s\nnoadmin=%s\n' \
                 "$DEPLOY_IMAGE" "$DEPLOY_IMAGE_TAG" "$DEPLOY_TARGET_LABEL" \
-                "$DEPLOY_FULL_PRIVILEGES" "$PANEL_URL" "$DOMAIN" "$PANEL_ADMIN_HOST"
+                "$DEPLOY_FULL_PRIVILEGES" "$PANEL_URL" "$DOMAIN" "$PANEL_DOMAIN" \
+                "$PANEL_ADMIN_HOST" "$PANEL_NO_ADMIN"
         else
             printf 'exit:1\n'
         fi
     )
 }
+field() { sed -n "s/^$1=//p" <<<"$2"; }
 
 echo "resolve_edition_source:"
 out=$(resolve single-server-community '' '' p.test '' '' '')
-check "community maps to its public image" "ghcr.io/panelalpha/single-server-community" "$(sed -n 's/^image=//p' <<<"$out")"
-check "default tag is develop" "develop" "$(sed -n 's/^tag=//p' <<<"$out")"
-check "image mode implies full privileges" "1" "$(sed -n 's/^fullpriv=//p' <<<"$out")"
-check "community gets no Admin Area host" "" "$(sed -n 's/^admin=//p' <<<"$out")"
-check "a bare panel-url becomes https" "https://p.test" "$(sed -n 's/^panelurl=//p' <<<"$out")"
-check "the panel host becomes the main domain" "p.test" "$(sed -n 's/^domain=//p' <<<"$out")"
+check "community maps to its public image" "ghcr.io/panelalpha/single-server-community" "$(field image "$out")"
+check "default tag is develop" "develop" "$(field tag "$out")"
+check "image mode implies full privileges" "1" "$(field fullpriv "$out")"
+check "community gets no Admin Area host" "" "$(field admin "$out")"
+check "a bare panel-url becomes https" "https://p.test" "$(field panelurl "$out")"
+check "the panel host becomes the project's main domain" "p.test" "$(field paneldomain "$out")"
+check "a bare panel-url leaves the engine DOMAIN untouched" "" "$(field domain "$out")"
 
 out=$(resolve single-server-pro '' '' https://panel.example '' '' '')
-check "pro derives admin.<panel host>" "admin.panel.example" "$(sed -n 's/^admin=//p' <<<"$out")"
-check "a full https panel-url is kept" "https://panel.example" "$(sed -n 's/^panelurl=//p' <<<"$out")"
+check "pro derives admin.<panel host>" "admin.panel.example" "$(field admin "$out")"
+check "a full https panel-url is kept" "https://panel.example" "$(field panelurl "$out")"
+check "the engine DOMAIN is still untouched by --panel-url" "" "$(field domain "$out")"
 
 out=$(resolve multi-server-business '' v2.0.0 panel.me '' '' '')
-check "an explicit tag is kept" "v2.0.0" "$(sed -n 's/^tag=//p' <<<"$out")"
-check "the label is image:tag" "ghcr.io/panelalpha/multi-server-business:v2.0.0" "$(sed -n 's/^label=//p' <<<"$out")"
-check "multi-server-business is paid (gets admin)" "admin.panel.me" "$(sed -n 's/^admin=//p' <<<"$out")"
+check "an explicit tag is kept" "v2.0.0" "$(field tag "$out")"
+check "the label is image:tag" "ghcr.io/panelalpha/multi-server-business:v2.0.0" "$(field label "$out")"
+check "multi-server-business is paid (gets admin)" "admin.panel.me" "$(field admin "$out")"
 
 out=$(resolve single-server-pro '' '' https://panel.example '' '' '-')
-check "--no-admin-host wins over a paid edition" "" "$(sed -n 's/^admin=//p' <<<"$out")"
+check "--no-admin-host wins over a paid edition" "" "$(field admin "$out")"
+check "--no-admin-host records the suppression" "1" "$(field noadmin "$out")"
 
 out=$(resolve single-server-business '' '' https://panel.example '' '' admin.custom.example)
-check "an explicit --admin-host is kept" "admin.custom.example" "$(sed -n 's/^admin=//p' <<<"$out")"
+check "an explicit --admin-host is kept" "admin.custom.example" "$(field admin "$out")"
 
 out=$(resolve '' ghcr.io/acme/panel '' https://panel.example '' '' '')
-check "--image without --edition uses the given image" "ghcr.io/acme/panel" "$(sed -n 's/^image=//p' <<<"$out")"
-check "--image without --edition gets no admin host" "" "$(sed -n 's/^admin=//p' <<<"$out")"
+check "--image without --edition uses the given image" "ghcr.io/acme/panel" "$(field image "$out")"
+check "--image without --edition gets no admin host" "" "$(field admin "$out")"
 
+# No --panel-url / --domain is now accepted: the URL, main domain and Admin Area
+# host are deferred to deploy time, where the engine allocates the domain.
 out=$(resolve single-server-pro '' '' '' '' '' '')
-check "no panel url is refused" "exit:1" "$out"
+check "no panel url is accepted (not refused)" "" "$(field panelurl "$out")"
+check "no panel url defers the main domain" "" "$(field paneldomain "$out")"
+check "no panel url defers a paid edition's admin host" "" "$(field admin "$out")"
+check "no panel url leaves the engine DOMAIN empty" "" "$(field domain "$out")"
+check "no panel url does not suppress the admin host" "0" "$(field noadmin "$out")"
+
+out=$(resolve single-server-community '' '' '' '' '' '')
+check "community with no panel url is accepted too" "ghcr.io/panelalpha/single-server-community" "$(field image "$out")"
+
 out=$(resolve not-an-edition '' '' http://p.test '' '' '')
 check "an unknown edition is refused" "exit:1" "$out"
 out=$(resolve single-server-pro '' '' '' engine-domain.example '' '')
-check "panel-url falls back to --domain" "https://engine-domain.example" "$(sed -n 's/^panelurl=//p' <<<"$out")"
+check "panel-url falls back to --domain" "https://engine-domain.example" "$(field panelurl "$out")"
 
 echo
 echo "build_panel_env_args:"
@@ -125,6 +144,22 @@ check "adds the Hub account email when given" "1" "$(grep -c '^--env-var=PANELAL
 out=$(env_args)
 check "no Hub pair without a code" "0" "$(grep -c '^--env-var=PANELALPHA_HUB_CODE=' <<<"$out")"
 
+# No panel URL known (a re-run whose domain could not be read back): APP_URL is
+# omitted so the deploy keeps the panel's stored one rather than blanking it.
+env_args_nourl() {
+    (
+        DEPLOY_ENV_VARS=("$@")
+        PANEL_URL=''
+        PANEL_TRUSTED_PROXIES="$TN_PRIVATE_10_CIDR"
+        PANEL_HUB_CODE='' PANEL_HUB_EMAIL=''
+        build_panel_env_args
+        printf '%s\n' "${PANEL_ENV_ARGS[@]+"${PANEL_ENV_ARGS[@]}"}"
+    )
+}
+out=$(env_args_nourl)
+check "omits APP_URL when the panel url is unknown" "0" "$(grep -c '^--env-var=APP_URL=' <<<"$out")"
+check "still adds PANELALPHA_SELF_PROJECT without a url" "1" "$(grep -c '^--env-var=PANELALPHA_SELF_PROJECT=true$' <<<"$out")"
+
 echo
 echo "build_panel_compose_archive:"
 DEPLOY_IMAGE='ghcr.io/panelalpha/single-server-pro' DEPLOY_IMAGE_TAG='develop' \
@@ -143,7 +178,7 @@ else
 fi
 
 echo
-echo "deploy_retry_command / panel_awaits_setup:"
+echo "deploy_retry_command:"
 out=$(
     DEPLOY_IMAGE='ghcr.io/panelalpha/single-server-pro' DEPLOY_IMAGE_TAG='develop' \
         DEPLOY_EDITION='single-server-pro' PANEL_URL='https://panel.example' \
@@ -152,12 +187,41 @@ out=$(
 check "retry command re-runs the edition installer" \
     "installer.sh --edition single-server-pro --image ghcr.io/panelalpha/single-server-pro --image-tag develop --panel-url https://panel.example" \
     "$out"
-rc=0
-(DEPLOY_IMAGE='x' DEPLOY_FULL_PRIVILEGES=1 DEPLOY_UPDATED=0 DEPLOY_FAILED=0 panel_awaits_setup) || rc=$?
-check "the engine-hosted panel does not wait on the setup wizard" "1" "$rc"
-rc=0
-(DEPLOY_IMAGE='' DEPLOY_FULL_PRIVILEGES=1 DEPLOY_UPDATED=0 DEPLOY_FAILED=0 panel_awaits_setup) || rc=$?
-check "a --repo full-privileges panel still awaits its wizard" "0" "$rc"
+out=$(
+    DEPLOY_IMAGE='ghcr.io/panelalpha/single-server-pro' DEPLOY_IMAGE_TAG='develop' \
+        DEPLOY_EDITION='single-server-pro' PANEL_URL='' \
+        DEPLOY_REPO='' DEPLOY_FULL_PRIVILEGES=1 deploy_retry_command
+)
+check "retry omits --panel-url when none was given" \
+    "installer.sh --edition single-server-pro --image ghcr.io/panelalpha/single-server-pro --image-tag develop" \
+    "$out"
+
+echo
+echo "panel_awaits_setup:"
+awaits() { # awaits <image> <updated> <failed> [env-var...]; prints the exit code
+    local image="$1" updated="$2" failed="$3"
+    shift 3
+    local rc=0
+    (
+        DEPLOY_IMAGE="$image" DEPLOY_FULL_PRIVILEGES=1
+        DEPLOY_UPDATED="$updated" DEPLOY_FAILED="$failed"
+        PANEL_HUB_CODE="${HUBCODE:-}" DEPLOY_ENV_VARS=("$@")
+        panel_awaits_setup
+    ) || rc=$?
+    printf '%s' "$rc"
+}
+check "an engine-hosted panel with no first admin waits on the wizard" "0" \
+    "$(awaits x 0 0)"
+check "a first-admin password means it does not wait" "1" \
+    "$(awaits x 0 0 'PANELALPHA_USER_EMAIL=a@b.c' 'PANELALPHA_USER_PASSWORD=p#1')"
+check "a Hub-paired panel does not wait" "1" \
+    "$(HUBCODE='ABC-123' awaits x 0 0)"
+check "an updated engine-hosted panel waits on nothing" "1" \
+    "$(awaits x 1 0)"
+check "a failed deploy waits on nothing" "1" \
+    "$(awaits x 0 1)"
+check "a --repo full-privileges panel still awaits its wizard" "0" \
+    "$(awaits '' 0 0)"
 
 echo
 echo "$PASS passed, $FAIL failed"
