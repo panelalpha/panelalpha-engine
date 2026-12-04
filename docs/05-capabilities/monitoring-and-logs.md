@@ -154,7 +154,9 @@ How much CPU and memory has tshop used over the last 24 hours? Which of its
 containers uses the most?
 ```
 
-Every minute the engine measures each project, its own Docker included, and every container inside it. CPU is a percentage where one core is 100; memory leaves out cache the system can free. The project list carries each project's latest reading as `usage`, so one list shows them all. `project_metrics_history` gives the project over 1 hour, 24 hours, 7 days or 30 days, and `container_metrics` gives each container now, or over one of those ranges.
+Every minute the engine measures each project, its own Docker included, and every container inside it. CPU is a percentage where one core is 100; memory leaves out cache the system can free. The project list carries each project's latest reading as `usage`, so one list shows them all. `project_metrics_history` (`pae project:metrics:history {project} --range=`) gives the project over 1 hour, 24 hours, 7 days or 30 days, and `container_metrics` gives each container now, or over one of those ranges.
+
+Disk use is measured every 15 minutes: the project's files, and its own Docker (images, build cache and volumes) apart. The project carries the latest measurement, and `project_metrics_history` the last one of each hour, kept as long as the hourly CPU and memory (`PROJECT_METRICS_LIMIT_DAYS`, 30 days by default). In the 1-hour and 24-hour ranges only the point an hour starts at has one. An engine updated from 2.4.0 keeps the disk history it had kept, one point per hour; one updated from 2.4.1 starts its history at the first measurement after the update.
 
 Minute readings are kept 48 hours and hourly averages 30 days. The server operator can change that in `/opt/panelalpha/shared-hosting/.env-core` with `PROJECT_METRICS_RAW_HOURS` (at least 2) and `PROJECT_METRICS_LIMIT_DAYS` (at least 1).
 

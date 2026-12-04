@@ -11,8 +11,8 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * Disk use of every project, read on the host one project at a time and stored so reading never waits on `du`:
- * its files (home without ~/docker), and ~/docker with the root-owned images, build cache and volumes. Only the
- * latest measurement is kept.
+ * its files (home without ~/docker), and ~/docker with the root-owned images, build cache and volumes. The latest
+ * measurement is the project's usage; the last one of each hour is its history, beside its CPU and memory.
  */
 class ProjectDisk
 {
@@ -26,21 +26,32 @@ class ProjectDisk
     }
 
     /**
-     * A project deleted while its walk ran gets a row after its cleanup, so rows of projects that no longer exist are
+     * A project deleted while its walk ran gets rows after its cleanup, so those of projects that no longer exist are
      * dropped at the end.
      *
      * @return int projects measured
      */
     public function sample(?Carbon $now = null): int
     {
-        $at = ($now ?? Carbon::now('UTC'))->copy()->setTimezone('UTC')->format('Y-m-d H:i:s');
+        $at = ($now ?? Carbon::now('UTC'))->copy()->setTimezone('UTC');
+        $homes = self::homes();
         $written = 0;
-        foreach (self::homes() as $username => $home) {
+        foreach ($homes as $username => $home) {
             $written += $this->sampleOne($username, $home, $at);
         }
         StoredProjectUsage::forgetDeletedProjects();
+        self::forgetDeleted(array_keys($homes));
 
         return $written;
+    }
+
+    /** @param  list<string>  $walked */
+    private static function forgetDeleted(array $walked): void
+    {
+        $existing = User::query()->whereIn('username', $walked)->pluck('username')->all();
+        foreach (array_diff($walked, $existing) as $username) {
+            ProjectStats::forget($username);
+        }
     }
 
     /** @return array<string, string> username => home directory */
@@ -58,7 +69,7 @@ class ProjectDisk
     }
 
     /** One host run and one row per project, so a slow or failed walk loses only that project. */
-    private function sampleOne(string $username, string $home, string $at): int
+    private function sampleOne(string $username, string $home, Carbon $at): int
     {
         try {
             $bytes = self::parse(($this->runOnHost)(Privileged::host()->projectDisk([$username => $home])))[$username] ?? null;
@@ -71,9 +82,10 @@ class ProjectDisk
             return 0;
         }
         StoredProjectUsage::write(
-            [['username' => $username, 'disk_measured_at' => $at] + $bytes],
+            [['username' => $username, 'disk_measured_at' => $at->format('Y-m-d H:i:s')] + $bytes],
             ['files_bytes', 'docker_bytes', 'disk_measured_at'],
         );
+        ProjectStats::recordDisk($username, $at, $bytes['files_bytes'], $bytes['docker_bytes']);
 
         return 1;
     }
