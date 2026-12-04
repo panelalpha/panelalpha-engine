@@ -10,6 +10,8 @@
 
 set -euo pipefail
 
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/test-network.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts" && pwd)"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
@@ -98,7 +100,7 @@ env_args() {
     (
         DEPLOY_ENV_VARS=("$@")
         PANEL_URL='https://panel.example'
-        PANEL_TRUSTED_PROXIES='10.0.0.0/8'
+        PANEL_TRUSTED_PROXIES="$TN_PRIVATE_10_CIDR"
         PANEL_HUB_CODE="${HUBCODE:-}" PANEL_HUB_EMAIL="${HUBEMAIL:-}"
         build_panel_env_args
         printf '%s\n' "${PANEL_ENV_ARGS[@]}"
@@ -110,7 +112,7 @@ check "keeps the caller's first-admin email" "1" "$(grep -c '^--env-var=PANELALP
 check "keeps the caller's first-admin password" "1" "$(grep -c '^--env-var=PANELALPHA_USER_PASSWORD=p#1$' <<<"$out")"
 check "adds APP_URL from the panel url" "1" "$(grep -c '^--env-var=APP_URL=https://panel.example$' <<<"$out")"
 check "adds PANELALPHA_SELF_PROJECT=true" "1" "$(grep -c '^--env-var=PANELALPHA_SELF_PROJECT=true$' <<<"$out")"
-check "adds the trusted front proxies" "1" "$(grep -c '^--env-var=TRUSTED_FRONT_PROXIES=10.0.0.0/8$' <<<"$out")"
+check "adds the trusted front proxies" "1" "$(grep -c "^--env-var=TRUSTED_FRONT_PROXIES=${TN_PRIVATE_10_CIDR}\$" <<<"$out")"
 
 out=$(env_args 'APP_URL=https://caller.example' 'PANELALPHA_SELF_PROJECT=false')
 check "does not override a caller-set APP_URL" "0" "$(grep -c '^--env-var=APP_URL=https://panel.example$' <<<"$out")"

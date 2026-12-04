@@ -64,6 +64,7 @@ class ProjectUsageSummaryTest extends TestCase
             'ftp_accounts' => ['usage' => 3, 'maximum' => 3],
             'sftp_accounts' => ['usage' => 1, 'maximum' => null],
             'mysql_databases' => ['usage' => 2, 'maximum' => 2],
+            'pgsql_databases' => ['usage' => 0, 'maximum' => null],
         ], $summary);
     }
 
@@ -85,6 +86,7 @@ class ProjectUsageSummaryTest extends TestCase
             'ftp_accounts' => ['usage' => 0, 'maximum' => null],
             'sftp_accounts' => ['usage' => 0, 'maximum' => null],
             'mysql_databases' => ['usage' => 0, 'maximum' => null],
+            'pgsql_databases' => ['usage' => 0, 'maximum' => null],
         ], $summary);
     }
 
