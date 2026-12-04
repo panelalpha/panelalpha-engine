@@ -22,6 +22,9 @@ sed -n '/^repo_label() {/,/^finish_installation() {/p' "${SCRIPT_DIR}/installer.
     | head -n -1 >>"${WORK_DIR}/funcs.sh"
 # shellcheck source=/dev/null
 source "${WORK_DIR}/funcs.sh"
+# The edition-image half of the same functions reads these; a --repo run has none.
+DEPLOY_IMAGE=''
+PANEL_EDITION_PAID=0
 
 failures=0
 pass() { echo "PASS: $1"; }
@@ -274,7 +277,7 @@ case "$args" in
 esac
 reported=$(report_deployed_project 2>&1)
 case "$reported" in
-*'to create your account in the panel'"'"'s setup wizard'*) pass 'the outro sends the owner to the setup wizard' ;;
+*'to create your admin account in the panel'"'"'s setup wizard'*) pass 'the outro sends the owner to the setup wizard' ;;
 *) fail 'the outro sends the owner to the setup wizard' 'setup wizard' "$reported" ;;
 esac
 DEPLOY_ENV_VARS=()

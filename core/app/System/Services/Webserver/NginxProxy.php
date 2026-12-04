@@ -4,6 +4,7 @@ namespace App\System\Services\Webserver;
 
 use App\Integrations\Tunnels\PanelAlphaConnect;
 use App\Lib\Domains\HttpsPorts;
+use App\Lib\Helpers\Config;
 use App\Lib\Overlay\OverlayDirectives;
 use App\Lib\Overlay\OverlayStore;
 use App\Models\Domain;
@@ -87,7 +88,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         $listenIpv6 = $ips['ips_v6'] !== [];
         $this->renderProxyRuleVhosts($compiledRules['http'], $listenIpv6, [...$ips['ips_v4'], ...$ips['ips_v6']]);
         $this->renderStreamRules($compiledRules['stream'], $listenIpv6);
-        $this->syncProxyRulePorts([...$compiledRules['http'], ...$compiledRules['stream'], ...self::httpsPortRules()]);
+        $this->syncProxyRulePorts([...$compiledRules['http'], ...$compiledRules['stream'], ...self::httpsPortRules(), ...self::appLitePortRules()]);
     }
 
     private function rebuildMainConfig(): void
@@ -99,7 +100,8 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         $modseConfig = Setting::getModsecConfig();
         $templateVars = [
             'modsecurity_enabled' => self::modsecurityLoaded(),
-            'extra_https_ports' => array_keys(HttpsPorts::held()),
+            // The Admin Area port's default server is the app-lite vhost's own while that front is on.
+            'extra_https_ports' => array_values(array_diff(array_keys(HttpsPorts::held()), self::appLiteAaPorts())),
             ...$this->getAllIpsVars(),
             ...$this->getFallbackVars(),
             ...$this->getSslCertVars(),
@@ -1020,7 +1022,7 @@ NGINX;
     {
         $this->rebuildMainConfig();
         $compiled = (new RoutingCompiler($this->system))->compile([]);
-        $this->syncProxyRulePorts([...$compiled['http'], ...$compiled['stream'], ...self::httpsPortRules()]);
+        $this->syncProxyRulePorts([...$compiled['http'], ...$compiled['stream'], ...self::httpsPortRules(), ...self::appLitePortRules()]);
     }
 
     /**
@@ -1034,6 +1036,35 @@ NGINX;
             static fn (int $port): array => ['id' => 'https-'.$port, 'transport' => 'tcp', 'listen_ip' => '*', 'listen_port' => $port, 'is_generated' => false],
             array_keys(HttpsPorts::held())
         );
+    }
+
+    /**
+     * The firewall allow for the panel's Admin Area port (APP_LITE_AA_PORT, 8443 as in PanelAlpha 1.X) while the
+     * engine fronts a panel; its 80/443 are the webserver's own and always open.
+     *
+     * @return list<array{id: string, transport: string, listen_ip: string, listen_port: int, is_generated: bool}>
+     */
+    private static function appLitePortRules(): array
+    {
+        return array_map(
+            static fn (int $port): array => ['id' => 'app-lite-aa', 'transport' => 'tcp', 'listen_ip' => '*', 'listen_port' => $port, 'is_generated' => false],
+            self::appLiteAaPorts()
+        );
+    }
+
+    /**
+     * The Admin Area port the 1.X front listens on (APP_LITE_AA_PORT), when that front is on and the port is its own.
+     *
+     * @return list<int>
+     */
+    private static function appLiteAaPorts(): array
+    {
+        if (! config('env.APP_LITE_PROXY_ENABLED')) {
+            return [];
+        }
+        $port = Config::getIntValue('env.APP_LITE_AA_PORT');
+
+        return $port < 1 || $port > 65535 || in_array($port, [80, 443], true) ? [] : [$port];
     }
 
     protected function proxyRulePorts(): ProxyRulePorts

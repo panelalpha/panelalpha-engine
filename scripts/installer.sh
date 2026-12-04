@@ -192,9 +192,24 @@ PANEL_PROJECT='panel'
 # The panel's own public URL (https://panel.example). Its host becomes the main
 # domain; the value becomes APP_URL in the container (https → redirect + HSTS).
 PANEL_URL=''
-# admin.<panel host> for the paid editions' Admin Area SPA (community ships none);
-# set from --admin-host, else derived for a paid edition.
+# An extra hostname for the paid editions' Admin Area SPA (community ships none),
+# from --admin-host only.
 PANEL_ADMIN_HOST=''
+# --no-admin-host: no Admin Area hostname and no Admin Area port.
+PANEL_NO_ADMIN=0
+# The port the paid editions' Admin Area answers on at the panel's own host, as
+# in PanelAlpha 1.X (https://<host>:8443). --admin-port changes it; '-'
+# (--no-admin-port) leaves the Admin Area at <panel URL>/admin/ only.
+PANEL_ADMIN_PORT_DEFAULT=8443
+PANEL_ADMIN_PORT=''
+# 1 once this host answers the Admin Area on PANEL_ADMIN_PORT.
+PANEL_ADMIN_PORT_OPEN=0
+# The panel host and the project's main domain. Settled from the URL in
+# resolve_edition_source when one is given; otherwise left empty and read back
+# from the engine at deploy time (no URL is required -- the engine allocates the
+# project <panel>.<ip>.panelalpha.direct). Never the engine's own DOMAIN.
+PANEL_HOST=''
+PANEL_DOMAIN=''
 # X-Forwarded-For is trusted only from these; the engine reaches the container
 # over a private/loopback hop, so the default trusts those. Overridable.
 PANEL_TRUSTED_PROXIES="${PANELALPHA_TRUSTED_FRONT_PROXIES:-127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
@@ -267,8 +282,8 @@ Usage: bash installer.sh [options]
                            single-server-community, single-server-pro,
                            single-server-business, multi-server-business. Maps to
                            ghcr.io/panelalpha/NAME unless --image overrides it.
-                           Implies --full-privileges. Paid editions also get an
-                           admin.<panel host> domain for the Admin Area.
+                           Implies --full-privileges. Paid editions also get the
+                           Admin Area on https://<panel host>:8443.
       --image REF          image repository to deploy (overrides the edition's
                            default), e.g. ghcr.io/panelalpha/single-server-pro
       --image-tag TAG      image tag to deploy (default: the edition's released
@@ -276,9 +291,13 @@ Usage: bash installer.sh [options]
       --panel-url URL      the panel's own public URL, e.g. https://panel.me.
                            Its host is the main domain; the value is APP_URL in
                            the container. Falls back to --domain / --hostname.
-      --admin-host HOST    hostname for the Admin Area (paid editions); default
-                           admin.<panel host>. Give --no-admin-host to skip it.
-      --no-admin-host      do not create an Admin Area hostname
+                           Optional: with none the panel answers on this host's
+                           own address, https://<public IP>, as in 1.X.
+      --admin-port PORT    port the Admin Area answers on at the panel host
+                           (paid editions); default 8443, as in PanelAlpha 1.X.
+      --no-admin-port      no Admin Area port; it stays at <panel URL>/admin/
+      --admin-host HOST    also serve the Admin Area at its own hostname
+      --no-admin-host      neither an Admin Area hostname nor port
       --trusted-front-proxies CIDRS  comma-separated CIDRs the panel trusts for
                            X-Forwarded-For (default: loopback + private ranges)
       --panel-project NAME self-project account name (default: panel)
@@ -460,6 +479,19 @@ while true; do
         ;;
     --no-admin-host)
         PANEL_ADMIN_HOST='-'
+        shift
+        ;;
+    --admin-port)
+        PANEL_ADMIN_PORT="$2"
+        shift
+        shift
+        ;;
+    --admin-port=*)
+        PANEL_ADMIN_PORT="${1#*=}"
+        shift
+        ;;
+    --no-admin-port)
+        PANEL_ADMIN_PORT='-'
         shift
         ;;
     --trusted-front-proxies)
@@ -656,7 +688,9 @@ resolve_edition_source() {
     DEPLOY_TARGET_LABEL="${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}"
     # The engine-hosted panel manages this engine: always its full-privileges self-project.
     DEPLOY_FULL_PRIVILEGES=1
-    # The panel's public URL: --panel-url, else --domain, else --hostname when it is a name.
+    # The panel's public URL: --panel-url, else --domain, else --hostname when it
+    # is a name. None is required: with no URL the engine allocates the project a
+    # default domain, read back at deploy time (deploy_panel_image).
     if [ -z "$PANEL_URL" ]; then
         if [ -n "$DOMAIN" ]; then
             PANEL_URL="$DOMAIN"
@@ -664,25 +698,34 @@ resolve_edition_source() {
             PANEL_URL="$PANELALPHA_HOST"
         fi
     fi
-    if [ -z "$PANEL_URL" ]; then
-        echo "--edition/--image needs the panel's public URL: pass --panel-url https://panel.example (or --domain)." >&2
-        return 1
+    if [ -n "$PANEL_URL" ]; then
+        # Accept a bare host or a full URL; normalise to scheme + host.
+        case "$PANEL_URL" in
+        http://* | https://*) : ;;
+        *) PANEL_URL="https://${PANEL_URL}" ;;
+        esac
+        PANEL_HOST="${PANEL_URL#*://}"
+        PANEL_HOST="${PANEL_HOST%%/*}"
+        # The panel URL settles the project's own main domain only -- never the
+        # engine's own DOMAIN/cert_domain, which stays whatever --domain set.
+        PANEL_DOMAIN="$PANEL_HOST"
     fi
-    # Accept a bare host or a full URL; normalise to scheme + host.
-    case "$PANEL_URL" in
-    http://* | https://*) : ;;
-    *) PANEL_URL="https://${PANEL_URL}" ;;
-    esac
-    PANEL_HOST="${PANEL_URL#*://}"
-    PANEL_HOST="${PANEL_HOST%%/*}"
-    # The main domain the project is created with.
-    [ -n "$DOMAIN" ] || DOMAIN="$PANEL_HOST"
-    # Admin Area hostname: explicit wins; '-' (--no-admin-host) means none; else
-    # derived for a paid edition (community ships no Admin Area SPA).
+    # Admin Area: on a port of the panel host for a paid edition (community ships
+    # no Admin Area SPA), 8443 unless --admin-port says otherwise; a hostname only
+    # when --admin-host names one. --no-admin-host means neither.
     if [ "$PANEL_ADMIN_HOST" = '-' ]; then
         PANEL_ADMIN_HOST=''
-    elif [ -z "$PANEL_ADMIN_HOST" ] && [ "$PANEL_EDITION_PAID" = 1 ]; then
-        PANEL_ADMIN_HOST="admin.${PANEL_HOST}"
+        PANEL_NO_ADMIN=1
+        PANEL_ADMIN_PORT='-'
+    fi
+    if [ "$PANEL_ADMIN_PORT" = '-' ] || [ "$PANEL_EDITION_PAID" != 1 ]; then
+        PANEL_ADMIN_PORT=''
+    elif [ -z "$PANEL_ADMIN_PORT" ]; then
+        PANEL_ADMIN_PORT="$PANEL_ADMIN_PORT_DEFAULT"
+    elif ! [[ "$PANEL_ADMIN_PORT" =~ ^[0-9]+$ ]] || [ "$PANEL_ADMIN_PORT" -lt 1 ] ||
+        [ "$PANEL_ADMIN_PORT" -gt 65535 ] || [ "$PANEL_ADMIN_PORT" = 443 ] || [ "$PANEL_ADMIN_PORT" = 80 ]; then
+        echo "--admin-port takes a port number other than 80 and 443 (default ${PANEL_ADMIN_PORT_DEFAULT})." >&2
+        return 1
     fi
 }
 resolve_edition_source || {
@@ -2810,6 +2853,170 @@ panel_has_env() {
     return 1
 }
 
+# The main domain of the panel project, read from the engine's domain list (its
+# earliest-created, i.e. first, row for the project). Empty when it cannot be read.
+panel_primary_domain() {
+    core_artisan domain:list "--project=${PANEL_PROJECT}" 2>/dev/null | awk -F'|' '
+        /^[[:space:]]*\+/ { next }
+        NF < 7 { next }
+        { d = $3; gsub(/^[[:space:]]+|[[:space:]]+$/, "", d) }
+        d == "" || d == "Domain" { next }
+        { print d; exit }
+    '
+}
+
+# Adopt <domain> as the panel's host/URL/main domain. Does not overwrite a URL
+# the caller gave.
+panel_adopt_domain() {
+    local d="$1"
+    [ -n "$d" ] || return 0
+    PANEL_HOST="$d"
+    PANEL_DOMAIN="$d"
+    [ -n "$PANEL_URL" ] || PANEL_URL="https://${d}"
+}
+
+# This host's public IPv4: the source address of the default route, else -- a
+# private one, behind NAT -- the address the internet sees. Empty when neither
+# can be read.
+panel_host_address() {
+    local ip
+    ip=$(ip route get 8.8.8.8 2>/dev/null | sed -n '/src/{s/.*src *\([^ ]*\).*/\1/p;q}')
+    if [ -z "$ip" ] || ipcalc "$ip" 2>/dev/null | grep -q 'Private Internet'; then
+        ip=$(curl --proto '=https' -s4 --max-time 10 https://icanhazip.com 2>/dev/null | tr -d '[:space:]' || true)
+    fi
+    printf '%s' "$ip"
+}
+
+# The host of a URL, without scheme, path or port.
+url_host() { # <url>
+    local h="${1#*://}"
+    h="${h%%/*}"
+    printf '%s' "${h%%:*}"
+}
+
+# Where the Admin Area answers: its port on the panel's host (1.X's :8443) when
+# it is open, else its own hostname when there is one, else /admin/ under the
+# panel URL (the panel serves it there on every host).
+panel_admin_url() {
+    if [ "${PANEL_ADMIN_PORT_OPEN:-0}" = 1 ]; then
+        printf 'https://%s:%s/' "$(url_host "$PANEL_URL")" "$PANEL_ADMIN_PORT"
+    elif [ -n "$PANEL_ADMIN_HOST" ]; then
+        printf 'https://%s/' "$PANEL_ADMIN_HOST"
+    else
+        printf '%s/admin/' "${PANEL_URL%/}"
+    fi
+}
+
+# The ports `project:domain:https-ports` reports for a domain ("x answers HTTPS
+# on 443, 8443; its main port is 443."), comma-separated, and its main one.
+https_ports_list() { sed -n 's/.* answers HTTPS on \([0-9, ]*\);.*/\1/p' | tr -d ' ' | head -n 1; }
+https_ports_main() { sed -n 's/.*its main port is \([0-9]*\).*/\1/p' | head -n 1; }
+
+# Set KEY=VALUE in core's .env-core, replacing the line or adding one. Written
+# in place: core bind-mounts this file, and a new inode (sed -i) would leave the
+# running container reading the old one.
+env_core_set() { # <key> <value>
+    local file="${ENV_CORE_FILE:-/opt/panelalpha/shared-hosting/.env-core}" tmp
+    tmp=$(mktemp)
+    if grep -q "^$1=" "$file"; then
+        sed "s#^$1=.*#$1=$2#" "$file" >"$tmp"
+    else
+        cat "$file" >"$tmp"
+        [ -z "$(tail -c1 "$tmp")" ] || echo "" >>"$tmp"
+        echo "$1=$2" >>"$tmp"
+    fi
+    cat "$tmp" >"$file"
+    rm -f "$tmp"
+}
+
+# Core reads .env-core through a bind mount of the file; one replaced on disk
+# since core started (an editor, an older installer's sed -i) is not what it
+# sees. Restart core when it does not see <key>=<value>.
+core_sees_env_or_restart() { # <key> <value>
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
+        grep -qx "$1=$2" /var/www/html/.env 2>/dev/null && return 0
+    echo_info "Restarting core so it reads the updated .env-core"
+    # A restart mounts the file again; containers are started only in start_engine_stack.
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml restart core >/dev/null 2>&1 || true
+    local i
+    for i in $(seq 1 30); do
+        core_artisan --version >/dev/null 2>&1 && return 0
+        sleep 2
+    done
+    return 0
+}
+
+# Earlier installers had the panel domain itself answer HTTPS on the Admin Area
+# port; that would now shadow this host's own listener there, so take it off.
+panel_drop_admin_https_port() {
+    local domain shown ports main kept
+    domain="${PANEL_DOMAIN:-$(panel_primary_domain)}"
+    [ -n "$domain" ] || return 0
+    shown=$(core_artisan project:domain:https-ports "$domain" "--project=${PANEL_PROJECT}" 2>/dev/null) || return 0
+    ports=$(printf '%s\n' "$shown" | https_ports_list)
+    main=$(printf '%s\n' "$shown" | https_ports_main)
+    case ",${ports}," in
+    *",${PANEL_ADMIN_PORT_DEFAULT},"* | *",${PANEL_ADMIN_PORT:-none},"*) : ;;
+    *) return 0 ;;
+    esac
+    kept=$(printf '%s' "$ports" | tr ',' '\n' | grep -v -x -e "$PANEL_ADMIN_PORT_DEFAULT" -e "${PANEL_ADMIN_PORT:-none}" | paste -sd, -)
+    [ -n "$kept" ] || kept=443
+    case ",${kept}," in *",${main},"*) : ;; *) main="${kept%%,*}" ;; esac
+    core_artisan project:domain:https-ports "$domain" "--project=${PANEL_PROJECT}" \
+        "--ports=${kept}" "--main=${main}" >/dev/null 2>&1 || true
+}
+
+# The panel answers on this host's own address, as PanelAlpha 1.X did: the
+# engine's catch-all on 80/443 (any name, the bare IP) proxies to the panel, and
+# a paid edition's Admin Area answers on PANEL_ADMIN_PORT (8443) of every name.
+# It is the engine's 1.X front (APP_LITE_PROXY_*, core's .env-core) pointed at
+# the self-project; the engine opens the Admin Area port in the firewall.
+# Idempotent; a failure is reported, not fatal.
+ensure_panel_host_routing() {
+    PANEL_ADMIN_PORT_OPEN=0
+    [ -f "${ENV_CORE_FILE:-/opt/panelalpha/shared-hosting/.env-core}" ] || return 0
+    panel_drop_admin_https_port
+    env_core_set APP_LITE_PROXY_ENABLED 1
+    env_core_set APP_LITE_PROXY_CA_HOST "$PANEL_PROJECT"
+    env_core_set APP_LITE_PROXY_CA_PORT 80
+    env_core_set APP_LITE_PROXY_AA_HOST "$PANEL_PROJECT"
+    env_core_set APP_LITE_PROXY_AA_PORT 80
+    env_core_set APP_LITE_CA_PORT ''
+    env_core_set APP_LITE_CA_DOMAIN ''
+    env_core_set APP_LITE_AA_DOMAIN ''
+    env_core_set APP_LITE_AA_PORT "${PANEL_ADMIN_PORT:-}"
+    core_sees_env_or_restart APP_LITE_PROXY_CA_HOST "$PANEL_PROJECT"
+    # Long-running workers would render the webserver from the old settings.
+    core_artisan optimize:clear --except=cache >/dev/null 2>&1 || true
+    core_artisan queue:restart >/dev/null 2>&1 || true
+    if core_artisan system:domain:rebuild >/dev/null 2>&1; then
+        [ -n "${PANEL_ADMIN_PORT:-}" ] && PANEL_ADMIN_PORT_OPEN=1
+        echo_info "This host's own address serves the panel${PANEL_ADMIN_PORT:+; its Admin Area on port ${PANEL_ADMIN_PORT}}"
+    else
+        echo_warning "Could not point this host's address at the panel (try: pae system:domain:rebuild); it answers at ${PANEL_URL}"
+    fi
+}
+
+# Where the first admin is made when no one was given: a paid edition's
+# Admin Area setup wizard, or Community's first-run setup on the panel itself.
+panel_setup_url() {
+    if [ -n "$DEPLOY_IMAGE" ] && [ "${PANEL_EDITION_PAID:-0}" = 1 ]; then
+        panel_admin_url
+    else
+        printf '%s' "$DEPLOY_PROJECT_URL"
+    fi
+}
+
+# A re-run with no --panel-url reuses the existing panel project's domain (so its
+# APP_URL is kept and, for a community->pro upgrade, the Admin Area host is added)
+# instead of demanding the flag again. Best-effort: an unreadable domain leaves
+# PANEL_URL empty and the deploy preserves the panel's stored APP_URL.
+panel_resolve_existing_url() {
+    [ -z "$PANEL_URL" ] || return 0
+    panel_project_exists || return 0
+    panel_adopt_domain "$(panel_primary_domain)"
+}
+
 # Fill PANEL_ENV_ARGS with the project's --env-var arguments: the caller's own,
 # then the ones the engine-hosted panel always needs unless the caller set them.
 build_panel_env_args() {
@@ -2818,8 +3025,25 @@ build_panel_env_args() {
     for pair in "${DEPLOY_ENV_VARS[@]+"${DEPLOY_ENV_VARS[@]}"}"; do
         PANEL_ENV_ARGS+=("--env-var=${pair}")
     done
-    panel_has_env APP_URL || PANEL_ENV_ARGS+=("--env-var=APP_URL=${PANEL_URL}")
+    # Only when known: an empty APP_URL would clobber the panel's stored one on a
+    # re-run whose domain could not be read back.
+    if [ -n "$PANEL_URL" ] && ! panel_has_env APP_URL; then
+        PANEL_ENV_ARGS+=("--env-var=APP_URL=${PANEL_URL}")
+    fi
     panel_has_env PANELALPHA_SELF_PROJECT || PANEL_ENV_ARGS+=("--env-var=PANELALPHA_SELF_PROJECT=true")
+    # The panel serves the Admin Area at the root of requests that came in on
+    # ADMIN_AREA_PORT (8443 by default); tell it about any other port.
+    if [ -n "${PANEL_ADMIN_PORT:-}" ] && [ "$PANEL_ADMIN_PORT" != "${PANEL_ADMIN_PORT_DEFAULT:-8443}" ] &&
+        ! panel_has_env ADMIN_AREA_PORT; then
+        PANEL_ENV_ARGS+=("--env-var=ADMIN_AREA_PORT=${PANEL_ADMIN_PORT}")
+    fi
+    # And its Admin Area's own URL, https://<panel host>:<port>: the panel
+    # trusts that host:port for the Admin Area's session and writes (Sanctum's
+    # stateful domains, its origin check) and links to it. Without it a browser
+    # on :8443 gets "session expired" and "Origin mismatch".
+    if [ -n "${PANEL_ADMIN_PORT:-}" ] && [ -n "$PANEL_URL" ] && ! panel_has_env ADMIN_AREA_URL; then
+        PANEL_ENV_ARGS+=("--env-var=ADMIN_AREA_URL=https://$(url_host "$PANEL_URL"):${PANEL_ADMIN_PORT}")
+    fi
     if [ -n "$PANEL_TRUSTED_PROXIES" ] && ! panel_has_env TRUSTED_FRONT_PROXIES; then
         PANEL_ENV_ARGS+=("--env-var=TRUSTED_FRONT_PROXIES=${PANEL_TRUSTED_PROXIES}")
     fi
@@ -2856,7 +3080,7 @@ panel_project_exists() {
     [ -d "/opt/panelalpha/shared-hosting/users/${PANEL_PROJECT}" ]
 }
 
-# Paid editions serve the Admin Area SPA on admin.<panel host>; route it to the
+# --admin-host: serve the Admin Area SPA on that hostname too; route it to the
 # same container's port 80. Idempotent: skip when the domain already exists.
 ensure_panel_admin_domain() {
     [ -n "$PANEL_ADMIN_HOST" ] || return 0
@@ -2874,7 +3098,15 @@ ensure_panel_admin_domain() {
 # Create the panel self-project if it is not here yet, then deploy (or redeploy)
 # the edition image into it. Idempotent: a second run updates the one panel.
 deploy_panel_image() {
-    build_panel_env_args
+    # No --panel-url: the panel answers on this host's own address, as in 1.X.
+    # The project still gets an engine-allocated domain of its own below.
+    if [ -z "$PANEL_URL" ]; then
+        local host_address
+        host_address=$(panel_host_address)
+        [ -n "$host_address" ] && PANEL_URL="https://${host_address}"
+    fi
+    # A host whose address could not be read reuses the existing project's domain.
+    panel_resolve_existing_url
 
     local archive="/opt/panelalpha/tmp/panel-${PANEL_PROJECT}.tar.gz"
     mkdir -p /opt/panelalpha/tmp
@@ -2883,20 +3115,32 @@ deploy_panel_image() {
     local creating=0 pair
     if ! panel_project_exists; then
         creating=1
+        # The empty self-project shell. --domain only when the panel URL settled
+        # one; with none the engine allocates the default and prints it in the
+        # JSON read back below. No env here: the image (and so its env) lands in
+        # the deploy-archive step, not this empty dind template.
         local create_args=(project:create --no-interaction --template=dind --full-privileges
-            "--project=${PANEL_PROJECT}" "--domain=${DOMAIN}" --quiet-deploy --json)
+            "--project=${PANEL_PROJECT}" --quiet-deploy --json)
+        [ -n "$PANEL_DOMAIN" ] && create_args+=("--domain=${PANEL_DOMAIN}")
         [ -n "$INSTALL_EMAIL" ] && create_args+=("--email=${INSTALL_EMAIL}")
-        for pair in "${PANEL_ENV_ARGS[@]+"${PANEL_ENV_ARGS[@]}"}"; do
-            create_args+=("$pair")
-        done
-        if ! core_artisan "${create_args[@]}" >/dev/null 2>&1; then
+        local create_out
+        if ! create_out=$(core_artisan "${create_args[@]}" 2>/dev/null); then
             DEPLOY_FAILED=1
             DEPLOY_ERROR="could not create the panel self-project ${PANEL_PROJECT}"
-            echo_warning "Could not create the panel self-project ${PANEL_PROJECT} (try: pae project:create --template=dind --full-privileges --project=${PANEL_PROJECT} --domain=${DOMAIN})"
+            echo_warning "Could not create the panel self-project ${PANEL_PROJECT} (try: pae project:create --template=dind --full-privileges --project=${PANEL_PROJECT}${PANEL_DOMAIN:+ --domain=${PANEL_DOMAIN}})"
             rm -f "$archive"
             return 0
         fi
+        # No --panel-url: adopt the domain the engine just allocated.
+        if [ -z "$PANEL_URL" ]; then
+            local create_json
+            create_json=$(printf '%s\n' "$create_out" | grep -E '^\{"data":' | tail -n1 || true)
+            panel_adopt_domain "$(json_field domain "$create_json")"
+        fi
     fi
+
+    # Built here, once the domain (and so APP_URL) is settled for both paths.
+    build_panel_env_args
 
     local deploy_args=(project:deploy-archive "--project=${PANEL_PROJECT}" "--file=${archive}"
         --recipe=compose --mode=replace)
@@ -2922,6 +3166,7 @@ deploy_panel_image() {
     fi
 
     ensure_panel_admin_domain
+    ensure_panel_host_routing
 }
 
 deploy_repository() {
@@ -3060,7 +3305,8 @@ deploy_retry_command() {
         # (re)deploys the panel self-project.
         local cmd="installer.sh"
         [ -n "$DEPLOY_EDITION" ] && cmd="${cmd} --edition ${DEPLOY_EDITION}"
-        cmd="${cmd} --image ${DEPLOY_IMAGE} --image-tag ${DEPLOY_IMAGE_TAG} --panel-url ${PANEL_URL}"
+        cmd="${cmd} --image ${DEPLOY_IMAGE} --image-tag ${DEPLOY_IMAGE_TAG}"
+        [ -n "$PANEL_URL" ] && cmd="${cmd} --panel-url ${PANEL_URL}"
         printf '%s' "$cmd"
         return 0
     fi
@@ -3069,11 +3315,25 @@ deploy_retry_command() {
     printf '%s' "$cmd"
 }
 
-# A panel this run created whose first account is made in its setup wizard. The
-# engine-hosted image makes its admin from env/Hub at first boot, so it does not
-# wait on the wizard.
+# True when the caller gave the panel a first admin to create at first boot: a
+# first-admin password (PANELALPHA_USER_PASSWORD) or a Hub code to claim.
+panel_has_first_admin() {
+    [ -n "${PANEL_HUB_CODE:-}" ] && return 0
+    panel_has_env PANELALPHA_USER_PASSWORD
+}
+
+# A panel this run deployed whose first admin is made in its own setup wizard, so
+# the outro points the operator at the panel URL to make it. The --repo full-
+# privileges panel always does. The engine-hosted image makes its admin from
+# env/Hub at first boot when the caller gave one; with neither, its setup wizard
+# makes it. An update or a failed deploy waits on nothing.
 panel_awaits_setup() {
-    [ -z "$DEPLOY_IMAGE" ] && [ "${DEPLOY_FULL_PRIVILEGES:-0}" = 1 ] && [ "${DEPLOY_UPDATED:-0}" != 1 ] && [ "${DEPLOY_FAILED:-0}" != 1 ]
+    [ "${DEPLOY_UPDATED:-0}" != 1 ] && [ "${DEPLOY_FAILED:-0}" != 1 ] || return 1
+    if [ -n "$DEPLOY_IMAGE" ]; then
+        ! panel_has_first_admin
+        return
+    fi
+    [ "${DEPLOY_FULL_PRIVILEGES:-0}" = 1 ]
 }
 
 # Where a secret is shown: stdout when no wrapper keeps it, the wrapper's ready screen
@@ -3134,13 +3394,11 @@ forget_secrets_of_earlier_runs() {
     return 0
 }
 
-# Where the repository ended up — stdout for logs, and the same lines in the
-# TUI's ready screen. The outro writers live inside finish_installation, so
-# this is called from there and nowhere else.
+# Where the repository or the edition image ended up — stdout for logs, and the
+# same lines in the TUI's ready screen. The outro writers live inside
+# finish_installation, so this is called from there and nowhere else.
 report_deployed_project() {
-    if [ -z "$DEPLOY_REPO" ]; then
-        return 0
-    fi
+    have_deploy_target || return 0
 
     if [ "$DEPLOY_FAILED" = 1 ]; then
         echo_warning "${DEPLOY_REPO_LABEL} was not deployed."
@@ -3175,8 +3433,12 @@ report_deployed_project() {
     fi
     if [ -n "${PANEL_HUB_CODE:-}" ]; then
         echo_info "The panel connects to PanelAlpha Hub on its first start; watch the Hub page you copied the command from."
-    elif panel_awaits_setup; then
-        echo_info "Open ${DEPLOY_PROJECT_URL} to create your account in the panel's setup wizard."
+    fi
+    if [ -n "$DEPLOY_IMAGE" ] && [ "${PANEL_EDITION_PAID:-0}" = 1 ] && [ "${PANEL_NO_ADMIN:-0}" != 1 ]; then
+        echo_info "Admin Area: $(panel_admin_url)"
+    fi
+    if [ -z "${PANEL_HUB_CODE:-}" ] && panel_awaits_setup; then
+        echo_info "Open $(panel_setup_url) to create your admin account in the panel's setup wizard."
     fi
     echo_info ""
     if [ "${DEPLOY_UPDATED:-0}" = 1 ]; then
@@ -3194,8 +3456,16 @@ report_deployed_project() {
     if [ -n "${PANEL_HUB_CODE:-}" ]; then
         outro_c 247 'Connects to PanelAlpha Hub on its first start; watch the Hub page.'
         outro_nl
-    elif panel_awaits_setup; then
-        outro_say 247 'Open it to create your account in the setup wizard.'
+    fi
+    if [ -n "$DEPLOY_IMAGE" ] && [ "${PANEL_EDITION_PAID:-0}" = 1 ] && [ "${PANEL_NO_ADMIN:-0}" != 1 ]; then
+        outro_c 247 'Admin Area: '
+        outro_c 39 "$(panel_admin_url)"
+        outro_nl
+    fi
+    if [ -z "${PANEL_HUB_CODE:-}" ] && panel_awaits_setup; then
+        outro_c 247 'Create your admin account in the setup wizard: '
+        outro_c 39 "$(panel_setup_url)"
+        outro_nl
     fi
     outro_nl
 }
