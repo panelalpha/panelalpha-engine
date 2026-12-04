@@ -1620,11 +1620,12 @@ class DeployFailureExplainer
     }
 
     /**
-     * Webpack 4 hashes with MD4, which OpenSSL 3 refuses. A native addon needs toolchain evidence, not a bare `gyp ERR!` or the
-     * `node-gyp rebuild` pnpm (running install scripts by default since 10) echoes for installs that succeed. A package the
-     * project never declared is the file's own import, which Node names exactly. A dependency that builds a whole program in
-     * its `postinstall` names its own tools: `redis-memory-server`'s make harness stops with `Cannot find python3 interpreter`
-     * and calls `cmake`, so a shell saying the tool is not there is the same missing toolchain.
+     * Webpack 4 hashes with MD4, which OpenSSL 3 refuses. Vite+ runs only with the vite-plus-core its own release names. A
+     * native addon needs toolchain evidence, not a bare `gyp ERR!` or the `node-gyp rebuild` pnpm (running install scripts by
+     * default since 10) echoes for installs that succeed. A package the project never declared is the file's own import, which
+     * Node names exactly. A dependency that builds a whole program in its `postinstall` names its own tools:
+     * `redis-memory-server`'s make harness stops with `Cannot find python3 interpreter` and calls `cmake`, so a shell saying the
+     * tool is not there is the same missing toolchain.
      *
      * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
      */
@@ -1645,6 +1646,15 @@ class DeployFailureExplainer
                 static fn (): string => 'The build uses webpack 4 (react-scripts 4 or older, Vue CLI 4, laravel-mix 5), which Node 17 '
                         .'and newer refuse to run without the OpenSSL legacy provider. Upgrade the build toolchain '
                         .'to webpack 5, or set NODE_OPTIONS=--openssl-legacy-provider for the build.',
+            ],
+            'vite-plus-core-mismatch' => [
+                '/Expected @voidzero-dev\/vite-plus-core@([^\s,]+), but found @voidzero-dev\/vite-plus-core@([^\s,]+) at /',
+                static fn (array $m): string => "Vite+ refuses to build: the project's vite-plus needs @voidzero-dev/vite-plus-core "
+                        ."{$m[1]}, but its lockfile aliases vite to @voidzero-dev/vite-plus-core {$m[2]}. An automated "
+                        .'dependency bump (Dependabot, Renovate) usually updates vite-plus and leaves the vite alias behind. '
+                        ."Set the alias to the same version (`vite: npm:@voidzero-dev/vite-plus-core@{$m[1]}` in "
+                        .'pnpm-workspace.yaml or package.json), run `vp migrate && vp install`, commit the updated '
+                        .'lockfile, and deploy again.',
             ],
             'bun-native-addon-failed' => [
                 '/error: install script from "([^"]+)" exited with \d+/',
