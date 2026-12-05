@@ -228,6 +228,12 @@ class WebserverDelegationTest extends TestCase
                 return 'nginx-proxy';
             }
 
+            /** The webservers that are off are a host's directories, not drivers this test hands in. */
+            protected function idleServers(): array
+            {
+                return [];
+            }
+
             public function phpServer(): string
             {
                 return $this->php;

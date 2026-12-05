@@ -437,6 +437,7 @@ class Webserver implements WebserverInterface
         foreach ($this->domainDrivers() as $driver) {
             $driver->deleteDomainConfig($domainName);
         }
+        $this->deleteFromIdleServers([$domainName]);
     }
 
     /**
@@ -447,6 +448,45 @@ class Webserver implements WebserverInterface
         foreach ($this->domainDrivers() as $driver) {
             $driver->deleteDomainsConfigs($domainNames);
         }
+        $this->deleteFromIdleServers($domainNames);
+    }
+
+    /** The webservers that keep per-domain vhost files; only the running ones read theirs. */
+    private const VHOST_SERVERS = ['apache', 'nginx', 'litespeed', 'openlitespeed'];
+
+    /**
+     * A webserver switched off keeps the vhost files it had, so a name deleted meanwhile is removed from its directory
+     * too, or switching back would bring a deleted site back. Files only: a webserver that is not running is not
+     * reloaded, and one whose directory was never made has nothing to remove.
+     *
+     * @param  array<string>  $domainNames
+     */
+    private function deleteFromIdleServers(array $domainNames): void
+    {
+        foreach ($this->idleServers() as $slug => $driver) {
+            try {
+                $driver->deleteDomainsConfigs($domainNames);
+            } catch (\Throwable $e) {
+                Log::info("The {$slug} vhost files of a deleted domain were not removed: ".$e->getMessage());
+            }
+        }
+    }
+
+    /** @return array<string, WebserverInterface> the vhost-keeping webservers that are not running, by slug */
+    protected function idleServers(): array
+    {
+        $running = [];
+        foreach ($this->domainDrivers() as $driver) {
+            if ($driver instanceof AbstractWebserver) {
+                $running[] = $driver->slug();
+            }
+        }
+        $idle = [];
+        foreach (array_diff(self::VHOST_SERVERS, $running) as $slug) {
+            $idle[$slug] = $this->driver($slug);
+        }
+
+        return $idle;
     }
 
     public function deleteDomainLogsDir(string $domainName): void

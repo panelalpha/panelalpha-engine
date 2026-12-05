@@ -310,6 +310,31 @@ class PhpServerBehindFrontTest extends TestCase
         $this->assertArrayHasKey('/opt/engine/webserver-config/apache/vhosts/alice.test.conf', $this->host->files);
     }
 
+    public function test_a_deleted_domain_leaves_no_vhost_file_with_the_webservers_switched_off(): void
+    {
+        $this->facadeState('nginx-proxy', 'apache');
+        $webserver = new class($this->host, $this->createStub(WebserverInterface::class)) extends Webserver
+        {
+            public function __construct(System $system, private WebserverInterface $front)
+            {
+                parent::__construct($system);
+            }
+
+            public function driver(?string $slug = null): WebserverInterface
+            {
+                return $slug === null || $slug === 'nginx-proxy' ? $this->front : parent::driver($slug);
+            }
+        };
+        $journalFrom = count($this->host->journal);
+
+        $webserver->deleteDomainConfig('gone.test');
+
+        $journal = implode("\n", array_slice($this->host->journal, $journalFrom));
+        foreach (['nginx/vhosts/gone.test.conf', 'litespeed/vhosts/gone.test.xml', 'openlitespeed/vhosts/gone.test.conf'] as $idle) {
+            $this->assertStringContainsString("/opt/engine/webserver-config/{$idle}", $journal, "{$idle} goes even though that webserver is off");
+        }
+        $this->assertDoesNotMatchRegularExpression('/Control|[Rr]eload|[Rr]estart/', $journal, 'nothing that is off is reloaded');
+    }
 
     public function test_the_render_command_writes_the_php_webserver_only_and_reloads_nothing(): void
     {
