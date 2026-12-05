@@ -19,6 +19,7 @@ pureftpd
 nginx-proxy-logs/*
 nginx-proxy-conf.d/*
 docker-compose.yml-webserver
+docker-compose.yml-php-server
 config/logrotate/*
 # Runtime state the stack writes into its own bind mounts (logrotate status,
 # lighthouse reports); root-owned and per-host, never source.

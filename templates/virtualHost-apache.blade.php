@@ -1,4 +1,4 @@
-<VirtualHost @forelse ($ips_v4 as $ip) {{ $ip }}:80 @empty *:80 @endforelse @foreach ($ips_v6 as $ip) [{{ $ip }}]:80 @endforeach>
+<VirtualHost @forelse ($ips_v4 as $ip) {{ $ip }}:{{ $http_port ?? 80 }} @empty *:{{ $http_port ?? 80 }} @endforelse @foreach ($ips_v6 as $ip) [{{ $ip }}]:{{ $http_port ?? 80 }} @endforeach>
     ServerName {{ $domain }}
     @if (!empty($aliases))
         ServerAlias {{ implode(' ', $aliases) }}

@@ -1,0 +1,35 @@
+# The shared PHP server behind nginx-proxy: openlitespeed serves every PHP hosting site from /home, PHP in the account
+# container, on 127.0.0.1:8098 only (the engine renders its config so). docker-compose.yml includes it through the
+# host-state link docker-compose.yml-php-server, which webserver.sh --set points here.
+services:
+  sites-backend:
+    profiles: ["hosting", "full"]
+    build:
+      context: ./dockerfiles
+      dockerfile: Dockerfile-openlitespeed
+    image: ghcr.io/panelalpha/engine-openlitespeed:v2.5.0
+    pull_policy: missing
+    # The entrypoint shell ignores SIGTERM as PID 1.
+    init: true
+    labels:
+      - com.panelalpha.php-server=openlitespeed
+    depends_on:
+      - core
+    restart: always
+    # Log files stay open per site; at the default 1024 a reload past ~170 sites fails.
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 524288
+    hostname: php-server.shared-hosting.palocal
+    network_mode: host
+    dns:
+      - 127.0.0.54
+    volumes:
+      - /home:/home
+      - ./webserver-config/openlitespeed:/usr/local/lsws/conf
+      - ./webserver-config/openlitespeed-admin:/usr/local/lsws/admin/conf
+      - ./config/modsecurity:/opt/modsecurity
+      - /opt/panelalpha:/opt/panelalpha
+    mem_limit: ${MEM_LIMIT_SITES_BACKEND_OPENLITESPEED:-3G}
+    memswap_limit: ${MEMSWAP_LIMIT_SITES_BACKEND_OPENLITESPEED:-0}

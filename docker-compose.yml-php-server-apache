@@ -1,0 +1,37 @@
+# The shared PHP server behind nginx-proxy: apache serves every PHP hosting site from /home, PHP in the account
+# container, on 127.0.0.1:8098 only (the engine renders its config so). docker-compose.yml includes it through the
+# host-state link docker-compose.yml-php-server, which webserver.sh --set points here.
+services:
+  sites-backend:
+    profiles: ["hosting", "full"]
+    build:
+      context: ./dockerfiles
+      dockerfile: Dockerfile-apache
+    image: ghcr.io/panelalpha/engine-apache:v2.5.0
+    pull_policy: missing
+    labels:
+      - com.panelalpha.php-server=apache
+    depends_on:
+      - core
+    restart: always
+    # Log files stay open per site; at the default 1024 a reload past ~170 sites fails.
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 524288
+    hostname: php-server.shared-hosting.palocal
+    network_mode: host
+    dns:
+      - 127.0.0.54
+    volumes:
+      - /home:/home
+      - ./webserver-config/apache/httpd.conf:/usr/local/apache2/conf/httpd.conf
+      - ./webserver-config/apache/vhosts:/usr/local/apache2/conf.d
+      - ./third-party/modsecurity-3.0.15/lib/libmodsecurity.so.3.0.15:/usr/lib/libmodsecurity.so.3
+      - ./third-party/modsecurity-3.0.15/deps/libGeoIP.so.1:/usr/lib/libGeoIP.so.1
+      - ./third-party/modsecurity-3.0.15/deps/libyajl.so.2:/usr/lib/libyajl.so.2
+      - ./third-party/modsecurity-3.0.15/connector-apache-2.4.67/mod_security3.so:/usr/lib/apache2/modules/mod_security3.so
+      - ./config/modsecurity:/opt/modsecurity
+      - /opt/panelalpha:/opt/panelalpha
+    mem_limit: ${MEM_LIMIT_SITES_BACKEND_APACHE:-3G}
+    memswap_limit: ${MEMSWAP_LIMIT_SITES_BACKEND_APACHE:-0}

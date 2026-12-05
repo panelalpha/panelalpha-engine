@@ -150,6 +150,7 @@ final class SystemBrokerCases
         yield 'webserver.queueReload, nginx' => [fn () => $w()->queueReload(self::ENGINE_FILE, 'nginx-proxy', false), true];
         yield 'webserver.queueReload, nginx rebinding' => [fn () => $w()->queueReload(self::ENGINE_FILE, 'nginx', true), true];
         yield 'webserver.queueReload, apache' => [fn () => $w()->queueReload(self::ENGINE_FILE, 'apache', false), true];
+        yield 'webserver.queueReload, php server' => [fn () => $w()->queueReload(self::ENGINE_FILE, 'openlitespeed', true, true), true];
     }
 
     /** @return iterable<string, array{\Closure(): list<string>, bool}> */

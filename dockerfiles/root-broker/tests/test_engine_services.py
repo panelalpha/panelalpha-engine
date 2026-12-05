@@ -29,6 +29,7 @@ CONTAINERS = {
     'sftp': 'b' * 64,
     'ftp': 'f' * 64,
     'lighthouse': '9' * 64,
+    'sites-backend': '5' * 64,
 }
 EMAIL = "o'brien+test@example.com"
 LOGINS = ['alice', 'bob_2']
@@ -137,6 +138,11 @@ EXECS = [
      ['/usr/local/lsws/bin/lswsctrl', 'condrestart'], [], ()),
     ('litespeedVersion', 'file', [], False, 'sites-http', ['cat', '/usr/local/lsws/VERSION'], [], ()),
     ('litespeedConfigTest', 'file', [], False, 'sites-http', ['/usr/local/lsws/bin/lshttpd', '-r'], [], ()),
+    ('phpServerApacheGraceful', 'file', [], False, 'sites-backend', ['apachectl', '-k', 'graceful'], [], ()),
+    ('phpServerApacheRestart', 'file', [], False, 'sites-backend', ['apachectl', '-k', 'restart'], [], ()),
+    ('phpServerNginxReload', 'file', [], False, 'sites-backend', ['sh', '-c', '/etc/init.d/nginx reload'], [], ()),
+    ('phpServerLitespeedControl', 'file', ['condrestart'], False, 'sites-backend',
+     ['/usr/local/lsws/bin/lswsctrl', 'condrestart'], [], ()),
     ('litespeedResetAdminPassword', 'file', [], False, 'sites-http', ['bash', '-c', LITESPEED_PASSWORD],
      ['PA_LITESPEED_ADMIN_PASSWORD=s3cr3t'], ('PA_LITESPEED_ADMIN_PASSWORD',)),
     ('eximUpdateConfig', 'file', [], False, 'mail', ['update-exim4.conf'], [], ()),
@@ -441,6 +447,23 @@ class QueuedReloadTest(EngineTest):
                 self.assertEqual(self.plain(reload, Hijack(b'')).returncode, 0)
                 self.assertTrue(self.wait_for(lambda: self.commands(path)[-1:] == [command]))
                 self.assertEqual(self.restarted(), [])
+
+    def test_a_php_server_reload_runs_in_sites_backend(self):
+        for reload, command in (('php-server-litespeed', ['/usr/local/lsws/bin/lswsctrl', 'condrestart']),
+                                ('php-server-apache', ['apachectl', '-k', 'graceful']),
+                                ('php-server-nginx', ['/etc/init.d/nginx', 'reload'])):
+            with self.subTest(reload=reload):
+                self.asked.clear()
+                path = f'/containers/{CONTAINERS["sites-backend"]}/exec'
+                self.routes[('POST', path)] = (201, {'Id': EXEC_ID})
+                self.routes[('POST', f'/exec/{EXEC_ID}/start')] = (101, Hijack(b''))
+                self.routes[('GET', f'/exec/{EXEC_ID}/json')] = (200, {'ExitCode': 0, 'Running': False})
+                self.assertEqual(self.ask_reload(reload).returncode, 0)
+                self.assertTrue(self.wait_for(lambda: self.commands(path)[-1:] == [command]))
+                self.assertEqual(self.commands(f'/containers/{CONTAINERS["sites-http"]}/exec'), [])
+
+    def test_a_php_server_kind_of_no_reload_is_refused(self):
+        self.assertEqual(self.ask_reload('php-server-nginx-rebind').returncode, 77)
 
     def test_a_rebinding_restart_is_refused_only_on_nginxs_own_verdict(self):
         refused = Hijack(frame(2, b'nginx: [emerg] unknown directive "bogus"\nnginx: configuration file test failed\n'))

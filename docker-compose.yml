@@ -1,5 +1,7 @@
 include:
   - docker-compose.yml-webserver
+  # the shared PHP server behind nginx-proxy, or none (docker-compose.yml-php-server-account)
+  - docker-compose.yml-php-server
 services:
   core:
     # Versioned, not date-tagged, because this image runs core/vendor and so is

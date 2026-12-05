@@ -42,11 +42,13 @@ class Apache extends AbstractWebserver implements WebserverInterface
 
         $modseConfig = Setting::getModsecConfig();
 
+        $ips = $this->getAllIpsVars();
         $templateVars = [
-            'modsecurity_enabled' => $modseConfig['mode'] !== 'off',
-            ...$this->getAllIpsVars(),
             ...$this->getSslCertVars(),
+            ...$this->listenVars(['ipv4' => $ips['ips_v4'], 'ipv6' => $ips['ips_v6']]),
         ];
+        // Behind nginx-proxy the front runs ModSecurity; a second pass here would only double every block.
+        $templateVars['modsecurity_enabled'] = ! $templateVars['behind_front'] && $modseConfig['mode'] !== 'off';
         $conf = Blade::render($confTemplate, $templateVars);
         $this->system->filesystem()->filePutContents($confPath, $conf);
     }
@@ -55,7 +57,7 @@ class Apache extends AbstractWebserver implements WebserverInterface
     {
         $confPath = $this->system->engineDirPath().'/webserver-config/apache/vhosts/app-lite.conf';
         $appLiteProxyEnabled = (bool) config('env.APP_LITE_PROXY_ENABLED');
-        if (! $appLiteProxyEnabled) {
+        if (! $appLiteProxyEnabled || $this->behindFront()) {
             $this->system->runProcess(Privileged::files()->removeIfExists($confPath));
 
             return;
@@ -78,12 +80,14 @@ class Apache extends AbstractWebserver implements WebserverInterface
 
     public function reload(bool $rebindIpListeners = false): void
     {
-        $this->system->exec(Privileged::engineServices($this->system->composeFilePath())->apacheGraceful());
+        $services = Privileged::engineServices($this->system->composeFilePath());
+        $this->system->exec($this->behindFront() ? $services->phpServerApacheGraceful() : $services->apacheGraceful());
     }
 
     public function restart(): void
     {
-        $this->system->exec(Privileged::engineServices($this->system->composeFilePath())->apacheRestart());
+        $services = Privileged::engineServices($this->system->composeFilePath());
+        $this->system->exec($this->behindFront() ? $services->phpServerApacheRestart() : $services->apacheRestart());
     }
 
     public function createDomainConfig(Domain $domain): void
@@ -113,16 +117,17 @@ class Apache extends AbstractWebserver implements WebserverInterface
             'relative_document_root' => $domain->getDocumentRoot(),
             'user' => $user->username,
             'suspended' => $user->status === 'suspended',
-            'ips_v4' => $ips['ipv4'],
-            'ips_v6' => $ips['ipv6'],
+            ...$this->listenVars($ips),
             'php_port' => $this->phpPortForVersion($domain->getPhpVersion()),
         ];
+        $behindFront = $templateVars['behind_front'];
         $templateVars = array_merge(
             $templateVars,
-            $this->httpAcmeChallengeTemplateVars($domain),
+            // The front answers ACME challenges and terminates TLS for a site behind it.
+            $behindFront ? ['http_acme_challenges_enabled' => false, 'http_acme_challenges_dir' => ''] : $this->httpAcmeChallengeTemplateVars($domain),
             ApacheCookieIsolation::templateVars(CookieScope::forDomain($domain, $user, false)),
         );
-        if ($connection->hasSslCertificate()) {
+        if (! $behindFront && $connection->hasSslCertificate()) {
             $templateVars = $this->withSslCertificate($templateVars, $project->projectDirPath().'/ssl-certs', $domain->domain);
         }
 

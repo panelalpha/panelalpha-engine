@@ -146,9 +146,13 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
             'cache_enabled' => $cacheEnabled ? '1' : '0',
             'cache_store_path' => $cacheStorePath,
         ];
-        $templateVars = array_merge($templateVars, $this->httpAcmeChallengeTemplateVars($domain));
+        $behindFront = $this->behindFront();
+        // The front answers ACME challenges and terminates TLS for a site behind it.
+        $templateVars = array_merge($templateVars, $behindFront
+            ? ['http_acme_challenges_enabled' => false, 'http_acme_challenges_dir' => '']
+            : $this->httpAcmeChallengeTemplateVars($domain));
         $templateVars = array_merge($templateVars, LiteSpeedCookieIsolation::templateVars(CookieScope::forDomain($domain, $user, false), false));
-        if ($connection->hasServableCertificate()) {
+        if (! $behindFront && $connection->hasServableCertificate()) {
             $templateVars = $this->withServableCertificate($templateVars, $project->projectDirPath().'/ssl-certs', $domain->domain);
         }
 
@@ -317,12 +321,12 @@ CONFIG;
 
     public function reload(bool $rebindIpListeners = false): void
     {
-        $this->system->runProcess(Privileged::engineServices($this->system->composeFilePath())->litespeedControl('condrestart'));
+        $this->system->runProcess($this->litespeedControl('condrestart'));
     }
 
     public function restart(): void
     {
-        $this->system->runProcess(Privileged::engineServices($this->system->composeFilePath())->litespeedControl('fullrestart'));
+        $this->system->runProcess($this->litespeedControl('fullrestart'));
     }
 
     public function listDomains(): array

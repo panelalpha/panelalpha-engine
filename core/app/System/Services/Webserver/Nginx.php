@@ -43,12 +43,17 @@ class Nginx extends AbstractWebserver implements WebserverInterface
         $confTemplate = $this->system->filesystem()->fileGetContents($confTemplatePath);
 
         $modseConfig = Setting::getModsecConfig();
+        $ips = $this->getAllIpsVars();
         $templateVars = [
-            'modsecurity_enabled' => $modseConfig['mode'] !== 'off',
-            ...$this->getAllIpsVars(),
             ...$this->getFallbackVars(),
             ...$this->getSslCertVars(),
+            ...$this->listenVars(['ipv4' => $ips['ips_v4'], 'ipv6' => $ips['ips_v6']]),
         ];
+        // Behind nginx-proxy the front runs ModSecurity and the panel's catch-all; this server only serves PHP sites.
+        $templateVars['modsecurity_enabled'] = ! $templateVars['behind_front'] && $modseConfig['mode'] !== 'off';
+        if ($templateVars['behind_front']) {
+            $templateVars['fallback_proxy'] = false;
+        }
         $conf = Blade::render($confTemplate, $templateVars);
         $this->writeCookieIsolationScript();
         $this->system->filesystem()->filePutContents($confPath, $conf);
@@ -66,7 +71,7 @@ class Nginx extends AbstractWebserver implements WebserverInterface
     {
         $confPath = $this->system->engineDirPath().'/webserver-config/nginx/vhosts/app-lite.conf';
         $appLiteProxyEnabled = (bool) config('env.APP_LITE_PROXY_ENABLED');
-        if (! $appLiteProxyEnabled) {
+        if (! $appLiteProxyEnabled || $this->behindFront()) {
             $this->system->runProcess(Privileged::files()->removeIfExists($confPath));
 
             return;
@@ -106,6 +111,12 @@ class Nginx extends AbstractWebserver implements WebserverInterface
     /** A rebind restarts the container from the host: `/etc/init.d/nginx restart` inside it exits PID 1 and loops. */
     public function reload(bool $rebindIpListeners = false): void
     {
+        if ($this->behindFront()) {
+            // Behind the front it listens on 127.0.0.1:8098 only, so there is never an address to rebind.
+            $this->system->exec(Privileged::engineServices($this->system->composeFilePath())->phpServerNginxReload());
+
+            return;
+        }
         if ($rebindIpListeners) {
             $this->system->webserver()->restartWebserverContainerFromHost();
 
@@ -116,6 +127,11 @@ class Nginx extends AbstractWebserver implements WebserverInterface
 
     public function restart(): void
     {
+        if ($this->behindFront()) {
+            $this->reload();
+
+            return;
+        }
         $this->system->webserver()->restartWebserverContainerFromHost();
     }
 
@@ -184,10 +200,13 @@ class Nginx extends AbstractWebserver implements WebserverInterface
             'relative_document_root' => $domain->getDocumentRoot(),
             'user' => $user->username,
             'suspended' => $user->status === 'suspended',
-            'ips_v4' => $ips['ipv4'],
-            'ips_v6' => $ips['ipv6'],
+            ...$this->listenVars($ips),
             'php_port' => $this->phpPortForVersion($domain->getPhpVersion()),
         ];
+        if ($templateVars['behind_front']) {
+            // The front answers ACME challenges and terminates TLS for a site behind it.
+            return [...$templateVars, 'http_acme_challenges_enabled' => false, 'http_acme_challenges_dir' => ''];
+        }
         $templateVars = array_merge($templateVars, $this->httpAcmeChallengeTemplateVars($domain));
         if ($connection->hasServableCertificate()) {
             $templateVars = $this->withServableCertificate($templateVars, $project->projectDirPath().'/ssl-certs', $domain->domain);

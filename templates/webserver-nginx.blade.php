@@ -57,17 +57,27 @@ http {
     # Narrows a Set-Cookie's Domain to the host on the vhosts that ask for it.
     js_import pa_cookie_isolation from /opt/panelalpha/shared-hosting/webserver-config/nginx/njs/cookie-isolation.js;
 
+@if (!empty($behind_front))
+    # The shared PHP server behind nginx-proxy: the visitor's address and scheme come from the front, its only client.
+    set_real_ip_from 127.0.0.1;
+    real_ip_header X-Forwarded-For;
+    map $http_x_forwarded_proto $pa_forwarded_https {
+        default "";
+        https on;
+    }
+@else
     include /opt/panelalpha/shared-hosting/webserver-config/nginx/cloudflare-realip[.]conf;
+@endif
     include /etc/nginx/conf.d/*.conf;
 
     server {
 @forelse ($ips_v4 as $ip)
-        listen {{ $ip }}:80 default_server;
+        listen {{ $ip }}:{{ $http_port ?? 80 }} default_server;
 @empty
-        listen 80 default_server;
+        listen {{ $http_port ?? 80 }} default_server;
 @endforelse
 @foreach ($ips_v6 as $ip)
-        listen [{{ $ip }}]:80 default_server;
+        listen [{{ $ip }}]:{{ $http_port ?? 80 }} default_server;
 @endforeach
         server_name _;
         error_page 404 /404.html;
@@ -88,6 +98,7 @@ http {
             root  /opt/panelalpha/shared-hosting/webserver-config/document-root;
         }
     }
+@if (empty($behind_front))
     server {
 @forelse ($ips_v4 as $ip)
         listen {{ $ip }}:443 ssl default_server;
@@ -119,4 +130,5 @@ http {
           root /opt/panelalpha/shared-hosting/webserver-config/document-root;
         }
     }
+@endif
 }

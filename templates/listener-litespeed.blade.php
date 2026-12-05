@@ -1,6 +1,6 @@
 <listener>
   <name>{{ $ip  }}</name>
-  <address>{{ $listen_address }}:80</address>
+  <address>{{ $listen_address }}:{{ $http_port ?? 80 }}</address>
   <secure>0</secure>
   <vhostMapList>
 @foreach($domains as $domain => $aliases)
@@ -22,6 +22,7 @@
   </vhostMapList>
 </listener>
 
+@if (empty($behind_front))
 <listener>
   <name>{{ $ip  }}-SSL</name>
   <address>{{ $listen_address }}:443</address>
@@ -48,3 +49,4 @@
     </vhostMap>
   </vhostMapList>
 </listener>
+@endif

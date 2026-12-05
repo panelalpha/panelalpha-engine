@@ -10,15 +10,19 @@ final class RootWebserver
     private const COMPOSE_FILE = '~\A/[A-Za-z0-9_/.-]+/docker-compose\.yml\z~';
 
     /**
-     * With $rebindIpListeners nginx restarts to bind new listen addresses. Null for a webserver with no reload.
+     * With $rebindIpListeners nginx restarts to bind new listen addresses. With $phpServer the reload runs in the
+     * shared PHP server behind the front (`sites-backend`), which never rebinds. Null for a webserver with no reload.
      *
      * @return ?list<string>
      */
-    public function queueReload(string $composeFile, string $webserver, bool $rebindIpListeners): ?array
+    public function queueReload(string $composeFile, string $webserver, bool $rebindIpListeners, bool $phpServer = false): ?array
     {
-        $kind = self::kind($webserver, $rebindIpListeners);
+        $kind = self::kind($webserver, $rebindIpListeners && ! $phpServer);
         if ($kind === null) {
             return null;
+        }
+        if ($phpServer) {
+            $kind = 'php-server-'.$kind;
         }
 
         return Root::action(self::AREA, __FUNCTION__, [self::composeFile($composeFile), $kind], true);

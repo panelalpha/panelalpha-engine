@@ -226,6 +226,10 @@ final class DockerBrokerCases
         yield 'litespeedControl' => [fn () => $s()->litespeedControl('condrestart'), false];
         yield 'litespeedVersion' => [fn () => $s()->litespeedVersion(), false];
         yield 'litespeedConfigTest' => [fn () => $s()->litespeedConfigTest(), false];
+        yield 'phpServerApacheGraceful' => [fn () => $s()->phpServerApacheGraceful(), false];
+        yield 'phpServerApacheRestart' => [fn () => $s()->phpServerApacheRestart(), false];
+        yield 'phpServerNginxReload' => [fn () => $s()->phpServerNginxReload(), false];
+        yield 'phpServerLitespeedControl' => [fn () => $s()->phpServerLitespeedControl('condrestart'), false];
         yield 'litespeedResetAdminPassword' => [fn () => $s()->litespeedResetAdminPassword(), false];
         yield 'eximUpdateConfig' => [fn () => $s()->eximUpdateConfig(), false];
         yield 'eximRestart' => [fn () => $s()->eximRestart(), false];

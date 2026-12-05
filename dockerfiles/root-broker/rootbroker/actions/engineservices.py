@@ -19,6 +19,8 @@ from .shell import escapeshellarg
 
 SITES_HTTP, MAIL, FTP, SFTP, LIGHTHOUSE, SITES_DB = 'sites-http', 'mail', 'ftp', 'sftp', 'lighthouse', 'sites-db'
 SITES_PGSQL = 'sites-pgsql'
+# the shared PHP server behind nginx-proxy, present only while one is chosen
+SITES_BACKEND = 'sites-backend'
 # the services core names by the engine's project directory rather than its compose file
 BY_DIRECTORY = (SITES_DB, SITES_PGSQL)
 
@@ -463,6 +465,12 @@ ACTIONS = {
     'apacheGraceful': fixed(SITES_HTTP, 'apachectl', '-k', 'graceful'),
     'apacheRestart': fixed(SITES_HTTP, 'apachectl', '-k', 'restart'),
     'apacheVersion': fixed(SITES_HTTP, 'httpd', '-v'),
+    'phpServerApacheGraceful': fixed(SITES_BACKEND, 'apachectl', '-k', 'graceful'),
+    'phpServerApacheRestart': fixed(SITES_BACKEND, 'apachectl', '-k', 'restart'),
+    'phpServerNginxReload': fixed(SITES_BACKEND, 'sh', '-c', '/etc/init.d/nginx reload'),
+    'phpServerLitespeedControl': in_service(
+        SITES_BACKEND, litespeed_verb, lambda context, verb: ['/usr/local/lsws/bin/lswsctrl', verb],
+    ),
     'litespeedControl': in_service(SITES_HTTP, litespeed_verb, lambda context, verb: ['/usr/local/lsws/bin/lswsctrl', verb]),
     'litespeedVersion': fixed(SITES_HTTP, 'cat', '/usr/local/lsws/VERSION'),
     'litespeedConfigTest': fixed(SITES_HTTP, '/usr/local/lsws/bin/lshttpd', '-r'),

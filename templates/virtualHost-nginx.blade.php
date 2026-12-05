@@ -1,11 +1,11 @@
 server {
 @forelse ($ips_v4 as $ip)
-    listen {{ $ip }}:80;
+    listen {{ $ip }}:{{ $http_port ?? 80 }};
 @empty
-    listen 80;
+    listen {{ $http_port ?? 80 }};
 @endforelse
 @foreach ($ips_v6 as $ip)
-    listen [{{ $ip }}]:80;
+    listen [{{ $ip }}]:{{ $http_port ?? 80 }};
 @endforeach
     server_name  {{ $domain }}@if (!empty($aliases)) {{ implode(' ', $aliases) }}@endif;
     access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx/{{ $domain }}/access.log combined;
@@ -81,6 +81,9 @@ server {
             set $userhost {{ $user }};
             include fastcgi_params;
             fastcgi_param  SCRIPT_FILENAME /home/{{ $user }}{{ $relative_document_root }}$fastcgi_script_name;
+@if (!empty($behind_front))
+            fastcgi_param  HTTPS $pa_forwarded_https if_not_empty;
+@endif
 @if (!empty($cookie_isolation_server))
             fastcgi_param  HTTP_COOKIE $pa_cookie;
 @endif

@@ -91,7 +91,22 @@ class ReopenTest(RotationTest):
         self.assertEqual(self.commands(), [['nginx', '-s', 'reopen']])
         self.assertEqual(self.filters(), [{
             'label': [f'{dockerapi.PROJECT}={PROJECT}', f'{dockerapi.SERVICE}=sites-http'], 'status': ['running'],
+        }, {
+            'label': [f'{dockerapi.PROJECT}={PROJECT}', 'com.docker.compose.oneoff=False',
+                      f'{dockerapi.SERVICE}=sites-backend'],
         }])
+
+    def test_the_shared_php_server_behind_the_front_reopens_its_own_logs_too(self):
+        self.containers([{'Id': SITES_HTTP, 'Labels': {logrotation.WEBSERVER_LABEL: 'nginx-proxy',
+                                                       logrotation.PHP_SERVER_LABEL: 'nginx'}}])
+        self.assertEqual(self.run_work(logrotation.reopen, 'nginx')[0], 0)
+        self.assertEqual(self.commands(), [['nginx', '-s', 'reopen'], ['nginx', '-s', 'reopen']])
+
+    def test_another_php_server_is_left_alone(self):
+        self.containers([{'Id': SITES_HTTP, 'Labels': {logrotation.WEBSERVER_LABEL: 'nginx-proxy',
+                                                       logrotation.PHP_SERVER_LABEL: 'apache'}}])
+        self.assertEqual(self.run_work(logrotation.reopen, 'nginx')[0], 0)
+        self.assertEqual(self.commands(), [['nginx', '-s', 'reopen']])
 
     def test_apache_is_restarted_gracefully(self):
         self.exec_answers(b'', 1)

@@ -15,6 +15,14 @@ use Illuminate\Validation\ValidationException;
 
 trait LiteSpeedTrait
 {
+    /** lswsctrl in sites-http, or in the shared PHP server behind the front. */
+    private function litespeedControl(string $verb): array
+    {
+        $services = Privileged::engineServices($this->system->composeFilePath());
+
+        return $this->behindFront() ? $services->phpServerLitespeedControl($verb) : $services->litespeedControl($verb);
+    }
+
     public function createDomainConfig(Domain $domain): void
     {
         $this->rebuildConfig();
@@ -160,7 +168,11 @@ trait LiteSpeedTrait
                 $aliasesByDomain[$domain->domain] = $domain->getVhostAltNames();
                 $allDomains[] = $domain;
             }
-            $listeners = $this->withListenerDomains($listeners, $user->getBindIpAddresses(), $aliasesByDomain);
+            // Behind nginx-proxy one loopback listener serves every site; the front owns the account addresses.
+            $ips = $this->behindFront()
+                ? ['ipv4' => [PhpServer::LISTEN_HOST], 'ipv6' => []]
+                : $user->getBindIpAddresses();
+            $listeners = $this->withListenerDomains($listeners, $ips, $aliasesByDomain);
         }
 
         return [$listeners, $allDomains];
@@ -208,7 +220,7 @@ trait LiteSpeedTrait
      */
     private function appLiteListeners(): array
     {
-        if (! config('env.APP_LITE_PROXY_ENABLED')) {
+        if (! config('env.APP_LITE_PROXY_ENABLED') || $this->behindFront()) {
             return [[], [], []];
         }
 
@@ -262,6 +274,7 @@ trait LiteSpeedTrait
     private function listenersString(string $listenerTemplate, array $listeners, array $otherListenerMaps, array $otherListeners): string
     {
         $listenersStrings = [];
+        $behindFront = $this->behindFront();
         foreach ($listeners as $ip => $listenerDomains) {
             $isv6 = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) ? true : false;
             $templateVars = [
@@ -269,6 +282,8 @@ trait LiteSpeedTrait
                 'listen_address' => $isv6 ? "[{$ip}]" : $ip,
                 'domains' => $listenerDomains,
                 'other_listener_maps' => $otherListenerMaps,
+                'http_port' => $behindFront ? PhpServer::LISTEN_PORT : 80,
+                'behind_front' => $behindFront,
             ];
             $listenersStrings[] = Blade::render($listenerTemplate, $templateVars);
         }
@@ -359,6 +374,11 @@ trait LiteSpeedTrait
 
     public function applyCloudflareRealIpConfig(): void
     {
+        if ($this->behindFront()) {
+            $this->applyFrontRealIpConfig();
+
+            return;
+        }
         if ($this instanceof Openlitespeed) {
             $this->applyOpenlitespeedCloudflareRealIpConfig();
 
@@ -425,6 +445,35 @@ trait LiteSpeedTrait
             throw new \Exception('Could not inject Cloudflare real IP config into LiteSpeed httpd_config.xml');
         }
 
+        $this->system->filesystem()->filePutContents($configPath, $newConfig);
+    }
+
+    /**
+     * Behind nginx-proxy the visitor's address comes in the front's X-Forwarded-For, trusted from 127.0.0.1 only, in
+     * the place the Cloudflare snippet takes at the front, so switching back drops it the same way.
+     */
+    private function applyFrontRealIpConfig(): void
+    {
+        if ($this instanceof Openlitespeed) {
+            $configPath = $this->system->engineDirPath().'/webserver-config/openlitespeed/httpd_config.conf';
+            $config = $this->system->filesystem()->fileGetContents($configPath);
+            $config = preg_replace('/# panelalpha-cloudflare-realip-begin.*?# panelalpha-cloudflare-realip-end\s*/s', '', $config) ?? $config;
+            $snippet = "# panelalpha-cloudflare-realip-begin\nserver {\n  useIpInProxy 2\n}\naccessControl {\n  allow ALL, "
+                .PhpServer::LISTEN_HOST."T\n}\n# panelalpha-cloudflare-realip-end";
+            $this->system->filesystem()->filePutContents($configPath, trim($config)."\n\n".$snippet."\n");
+
+            return;
+        }
+
+        $configPath = $this->system->engineDirPath().'/webserver-config/litespeed/httpd_config.xml';
+        $config = $this->system->filesystem()->fileGetContents($configPath);
+        $config = preg_replace('/<!-- panelalpha-cloudflare-realip-begin -->.*?<!-- panelalpha-cloudflare-realip-end -->\s*/s', '', $config) ?? $config;
+        $replacement = "<!-- panelalpha-cloudflare-realip-begin -->\n<useIpInProxy>2</useIpInProxy>\n<accessControl>\n  <allow>ALL</allow>\n  <allow>"
+            .PhpServer::LISTEN_HOST."T</allow>\n</accessControl>\n<!-- panelalpha-cloudflare-realip-end -->\n";
+        $newConfig = preg_replace('/(<httpServerConfig>\s*)/', '$1'.$replacement, $config, 1);
+        if ($newConfig === null) {
+            throw new \Exception('Could not set the front as LiteSpeed\'s trusted proxy in httpd_config.xml');
+        }
         $this->system->filesystem()->filePutContents($configPath, $newConfig);
     }
 }

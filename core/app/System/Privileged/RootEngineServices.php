@@ -79,6 +79,47 @@ final class RootEngineServices
         return $this->root(__FUNCTION__, []);
     }
 
+    /**
+     * The graceful restart of Apache as the shared PHP server behind nginx-proxy (`sites-backend`).
+     *
+     * @return list<string>
+     */
+    public function phpServerApacheGraceful(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /** @return list<string> */
+    public function phpServerApacheRestart(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /**
+     * nginx as the shared PHP server behind nginx-proxy (`sites-backend`): it listens on loopback only, so a
+     * reload is all a change needs.
+     *
+     * @return list<string>
+     */
+    public function phpServerNginxReload(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /**
+     * `lswsctrl` in (Open)LiteSpeed as the shared PHP server behind nginx-proxy (`sites-backend`).
+     *
+     * @return list<string>
+     */
+    public function phpServerLitespeedControl(string $verb): array
+    {
+        if (! in_array($verb, self::LITESPEED_VERBS, true)) {
+            throw InvalidArgument::of('lswsctrl command', $verb);
+        }
+
+        return $this->root(__FUNCTION__, [$verb]);
+    }
+
     /** @return list<string> */
     public function apacheVersion(): array
     {

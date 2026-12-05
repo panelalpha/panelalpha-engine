@@ -1,0 +1,190 @@
+<?php
+
+namespace Tests\Integration\System\Webserver;
+
+use App\Models\Domain;
+use App\Models\Setting;
+use App\System\Services\Webserver\Apache;
+use App\System\Services\Webserver\Litespeed;
+use App\System\Services\Webserver\Nginx;
+use App\System\Services\Webserver\Openlitespeed;
+use Tests\Support\InMemoryDatabase;
+use Tests\Support\TestNetwork;
+use Tests\TestCase;
+
+/**
+ * Each webserver as the shared PHP server behind nginx-proxy renders for loopback only, port 8098, no TLS, no
+ * app-lite, no ACME and no ModSecurity, which the front does; the visitor's address and scheme come from the front.
+ */
+class PhpServerBehindFrontTest extends TestCase
+{
+    use InMemoryDatabase;
+
+    private const LS_CONFIG = '/opt/engine/webserver-config/litespeed/httpd_config.xml';
+
+    private const OLS_CONFIG = '/opt/engine/webserver-config/openlitespeed/httpd_config.conf';
+
+    private WebserverHostDouble $host;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->bootInMemoryDatabase();
+        Setting::setRuntimeSettings([
+            'default_ipv4' => TestNetwork::DOCUMENTATION_2,
+            'default_ipv6' => '2001:db8::7',
+            'modsec' => json_encode(['mode' => 'on']),
+        ]);
+        config([
+            'env.APP_LITE_PROXY_ENABLED' => true,
+            'env.APP_LITE_CA_PORT' => null,
+            'env.APP_LITE_AA_PORT' => 8443,
+            'env.APP_LITE_CA_DOMAIN' => null,
+            'env.APP_LITE_AA_DOMAIN' => null,
+            'env.APP_LITE_PROXY_CA_HOST' => 'panel',
+            'env.APP_LITE_PROXY_CA_PORT' => 80,
+            'env.APP_LITE_PROXY_AA_HOST' => 'panel',
+            'env.APP_LITE_PROXY_AA_PORT' => 80,
+        ]);
+        $templates = dirname(base_path()).'/templates';
+        $this->host = new WebserverHostDouble($templates);
+        // The main configs are read from the engine's own copy of the templates.
+        foreach (['webserver-apache', 'webserver-nginx', 'virtualHost-apache-app-lite', 'virtualHost-nginx-app-lite'] as $name) {
+            $this->host->files["/opt/engine/templates/{$name}.blade.php"] = (string) file_get_contents("{$templates}/{$name}.blade.php");
+        }
+        $this->host->files[self::LS_CONFIG] = "<?xml version=\"1.0\"?>\n<httpServerConfig>\n  <listenerList>\n    <listener><name>old</name></listener>\n  </listenerList>\n  <virtualHostList>\n  </virtualHostList>\n</httpServerConfig>\n";
+        $this->host->files[self::OLS_CONFIG] = "serverName engine\n\nlistener Default {\n  address *:80\n  secure 0\n}\n";
+    }
+
+    protected function tearDown(): void
+    {
+        Setting::clearRuntimeSettings();
+        parent::tearDown();
+    }
+
+    public function test_apache_listens_on_loopback_without_tls_and_trusts_the_front(): void
+    {
+        $domain = $this->domainWithCertificate('alice', 'alice.test', 'crt');
+
+        (new Apache($this->host))->placeBehindFront()->rebuildConfig([$domain]);
+
+        $main = $this->host->files['/opt/engine/webserver-config/apache/httpd.conf'];
+        $this->assertStringContainsString('Listen '.TestNetwork::LOOPBACK.":8098\n", $main);
+        $this->assertStringNotContainsString('Listen 443', $main);
+        $this->assertStringNotContainsString(':443', $main);
+        $this->assertStringContainsString("RemoteIPHeader X-Forwarded-For\nRemoteIPInternalProxy ".TestNetwork::LOOPBACK."\n", $main);
+        $this->assertStringContainsString('SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on', $main);
+        $this->assertStringNotContainsString('cloudflare-realip', $main);
+        $this->assertStringNotContainsString('modsecurity on', $main);
+
+        $vhost = $this->host->files['/opt/engine/webserver-config/apache/vhosts/alice.test.conf'];
+        $this->assertStringContainsString('<VirtualHost  '.TestNetwork::LOOPBACK.':8098', $vhost);
+        $this->assertStringNotContainsString('SSLEngine', $vhost);
+        $this->assertStringNotContainsString(TestNetwork::DOCUMENTATION_2, $vhost);
+        $this->assertStringContainsString('SetHandler "proxy:fcgi://alice:9082"', $vhost);
+        $this->assertArrayNotHasKey('/opt/engine/webserver-config/apache/vhosts/app-lite.conf', $this->host->files);
+    }
+
+    public function test_apache_as_the_front_is_unchanged(): void
+    {
+        $this->domainWithCertificate('alice', 'alice.test', 'crt');
+
+        (new Apache($this->host))->rebuildConfig();
+
+        $main = $this->host->files['/opt/engine/webserver-config/apache/httpd.conf'];
+        $this->assertStringContainsString("Listen 80\nListen 443\n", $main);
+        $this->assertStringContainsString('modsecurity on', $main);
+        $this->assertStringContainsString('SSLEngine on', $this->host->files['/opt/engine/webserver-config/apache/vhosts/alice.test.conf']);
+    }
+
+    public function test_apache_behind_the_front_reloads_in_sites_backend(): void
+    {
+        (new Apache($this->host))->placeBehindFront()->reload();
+        (new Apache($this->host))->reload();
+
+        $this->assertSame([
+            'exec ["/usr/local/lib/panelalpha/pa-root","compose.phpServerApacheGraceful","--","/opt/engine/docker-compose.yml"]',
+            'exec ["/usr/local/lib/panelalpha/pa-root","compose.apacheGraceful","--","/opt/engine/docker-compose.yml"]',
+        ], $this->host->journal);
+    }
+
+    public function test_nginx_listens_on_loopback_and_passes_the_visitors_scheme_to_php(): void
+    {
+        $domain = $this->domainWithCertificate('alice', 'alice.test', 'pem');
+
+        (new Nginx($this->host))->placeBehindFront()->rebuildConfig([$domain]);
+
+        $main = $this->host->files['/opt/engine/webserver-config/nginx/nginx.conf'];
+        $this->assertStringContainsString('listen '.TestNetwork::LOOPBACK.':8098 default_server;', $main);
+        $this->assertStringNotContainsString('443', $main);
+        $this->assertStringContainsString('set_real_ip_from '.TestNetwork::LOOPBACK.";\n    real_ip_header X-Forwarded-For;", $main);
+        $this->assertStringContainsString('map $http_x_forwarded_proto $pa_forwarded_https', $main);
+        $this->assertStringNotContainsString('modsecurity on', $main);
+        $this->assertStringNotContainsString('fallbackproxyhost', $main);
+
+        $vhost = $this->host->files['/opt/engine/webserver-config/nginx/vhosts/alice.test.conf'];
+        $this->assertStringContainsString('listen '.TestNetwork::LOOPBACK.':8098;', $vhost);
+        $this->assertStringNotContainsString('ssl', $vhost);
+        $this->assertStringContainsString('fastcgi_param  HTTPS $pa_forwarded_https if_not_empty;', $vhost);
+        $this->assertStringContainsString('fastcgi_pass $userhost:9082;', $vhost);
+        $this->assertArrayNotHasKey('/opt/engine/webserver-config/nginx/vhosts/app-lite.conf', $this->host->files);
+    }
+
+    public function test_nginx_behind_the_front_only_reloads_in_sites_backend(): void
+    {
+        $nginx = (new Nginx($this->host))->placeBehindFront();
+        $nginx->reload(true);
+        $nginx->restart();
+
+        $this->assertSame(array_fill(0, 2, 'exec ["/usr/local/lib/panelalpha/pa-root","compose.phpServerNginxReload","--","/opt/engine/docker-compose.yml"]'), $this->host->journal);
+    }
+
+    public function test_openlitespeed_has_one_loopback_listener_and_trusts_the_front(): void
+    {
+        $this->domainWithCertificate('alice', 'alice.test', 'pem');
+
+        (new Openlitespeed($this->host))->placeBehindFront()->rebuildConfig();
+
+        $config = $this->host->files[self::OLS_CONFIG];
+        $loopback = TestNetwork::LOOPBACK;
+        $this->assertStringContainsString("listener {$loopback} {\n  address                 {$loopback}:8098\n  secure                  0\n", $config);
+        $this->assertStringNotContainsString('-SSL', $config);
+        $this->assertStringNotContainsString('webadmin', $config);
+        $this->assertStringNotContainsString('app-lite', $config);
+        $this->assertStringNotContainsString(TestNetwork::DOCUMENTATION_2, $config);
+        $this->assertStringContainsString("useIpInProxy 2\n}\naccessControl {\n  allow ALL, {$loopback}T\n}", $config);
+        $this->assertStringNotContainsString('vhssl', $this->host->files['/opt/engine/webserver-config/openlitespeed/vhosts/alice.test.conf']);
+    }
+
+    public function test_litespeed_has_one_loopback_listener_and_reloads_in_sites_backend(): void
+    {
+        $this->domainWithCertificate('alice', 'alice.test', 'pem');
+
+        $litespeed = (new Litespeed($this->host))->placeBehindFront();
+        $litespeed->rebuildConfig();
+        $litespeed->reload();
+
+        $config = $this->host->files[self::LS_CONFIG];
+        $loopback = TestNetwork::LOOPBACK;
+        $this->assertStringContainsString("<address>{$loopback}:8098</address>", $config);
+        $this->assertStringNotContainsString(':443', $config);
+        $this->assertStringContainsString("<useIpInProxy>2</useIpInProxy>\n<accessControl>\n  <allow>ALL</allow>\n  <allow>{$loopback}T</allow>", $config);
+        $this->assertContains(
+            'run ["/usr/local/lib/panelalpha/pa-root","compose.phpServerLitespeedControl","--","/opt/engine/docker-compose.yml","restart"]',
+            $this->host->journal,
+        );
+    }
+
+    private function domainWithCertificate(string $username, string $name, string $kind): Domain
+    {
+        $user = $this->makeUser($username, [], $name);
+        $domain = $this->makeMainDomain($user, $name);
+        $domain->setDetails(['php_version' => '8.2']);
+        $domain->save();
+        $certs = $this->host->projectDirPath($username).'/ssl-certs';
+        $this->host->files["{$certs}/{$name}.{$kind}"] = $kind;
+        $this->host->files["{$certs}/{$name}.key"] = 'key';
+
+        return $domain;
+    }
+}

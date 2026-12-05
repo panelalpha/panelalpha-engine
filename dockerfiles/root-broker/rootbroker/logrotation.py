@@ -9,10 +9,11 @@ import sys
 
 from . import hostdaemon
 from .actions import hostapi
-from .actions.webserver import WEB_SERVER
+from .actions.webserver import PHP_SERVER_SERVICE, WEB_SERVER
 from .output import Printed
 
 WEBSERVER_LABEL = 'com.panelalpha.webserver'
+PHP_SERVER_LABEL = 'com.panelalpha.php-server'
 REOPENS = {
     'nginx': ['nginx', '-s', 'reopen'],
     'apache': ['apachectl', '-k', 'graceful'],
@@ -26,8 +27,21 @@ USAGE = 'usage: python3 -m rootbroker.logrotation reopen nginx|apache | modsecur
 
 
 def reopen(daemon, output, server):
-    """The logs reopened by the web server in `sites-http`: nginx's reopen, Apache's graceful restart."""
-    return WEB_SERVER.exec(daemon, output, REOPENS[server])
+    """The logs reopened by the web server in `sites-http`: nginx's reopen, Apache's graceful restart; and by the
+    shared PHP server behind it in `sites-backend` when that is the same server, which writes its own logs."""
+    code = WEB_SERVER.exec(daemon, output, REOPENS[server])
+    if php_server(daemon) == server:
+        code = PHP_SERVER_SERVICE.exec(daemon, output, REOPENS[server]) or code
+    return code
+
+
+def php_server(daemon):
+    """The shared PHP server's label on its one `sites-backend` container; '' with none or several, and when the
+    daemon does not answer."""
+    containers = []
+    with contextlib.suppress(*hostdaemon.UNANSWERED):
+        containers = PHP_SERVER_SERVICE.containers(daemon)
+    return (containers[0].get('Labels') or {}).get(PHP_SERVER_LABEL, '') if len(containers) == 1 else ''
 
 
 def restart_after_audit_rotation(daemon, output):

@@ -1,8 +1,13 @@
 ServerRoot "/usr/local/apache2"
 ServerName localhost
 
+@if (!empty($behind_front))
+{{-- The shared PHP server behind nginx-proxy: plain HTTP on loopback only; the front does TLS. --}}
+Listen {{ $ips_v4[0] }}:{{ $http_port }}
+@else
 Listen 80
 Listen 443
+@endif
 
 LoadModule mpm_event_module modules/mod_mpm_event.so
 LoadModule authn_file_module modules/mod_authn_file.so
@@ -98,13 +103,20 @@ LogLevel warn
     Include conf/extra/proxy-html.conf
 </IfModule>
 
+@if (!empty($behind_front))
+# The visitor's address and scheme come from nginx-proxy in front, the only client this server has.
+RemoteIPHeader X-Forwarded-For
+RemoteIPInternalProxy 127.0.0.1
+SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on
+@else
 IncludeOptional /opt/panelalpha/shared-hosting/webserver-config/apache/cloudflare-realip.conf
+@endif
 IncludeOptional conf.d/*.conf
 
 @if(empty($ips_v4))
-<VirtualHost *:80>
+<VirtualHost *:{{ $http_port ?? 80 }}>
 @else
-<VirtualHost @foreach($ips_v4 as $ip){{ $ip }}:80 @endforeach @foreach($ips_v6 as $ip)[{{ $ip }}]:80 @endforeach>
+<VirtualHost @foreach($ips_v4 as $ip){{ $ip }}:{{ $http_port ?? 80 }} @endforeach @foreach($ips_v6 as $ip)[{{ $ip }}]:{{ $http_port ?? 80 }} @endforeach>
 @endif
     ServerName default.invalid
     ServerAlias *
@@ -119,6 +131,7 @@ IncludeOptional conf.d/*.conf
     RewriteRule ^ /404.html [L]
 </VirtualHost>
 
+@if (empty($behind_front))
 @if(empty($ips_v4))
 <VirtualHost *:443>
 @else
@@ -139,6 +152,7 @@ IncludeOptional conf.d/*.conf
     RewriteCond %{REQUEST_URI} !^/404\.html$
     RewriteRule ^ /404.html [L]
 </VirtualHost>
+@endif
 
 <IfModule ssl_module>
     SSLRandomSeed startup builtin
