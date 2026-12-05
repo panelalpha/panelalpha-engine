@@ -7,6 +7,8 @@ put /opt/engine/webserver-config/apache/vhosts/bob.test.conf -
     ErrorLog /opt/panelalpha/shared-hosting/webserver-logs/apache/bob.test/error.log
     CustomLog /opt/panelalpha/shared-hosting/webserver-logs/apache/bob.test/access.log combined
     RewriteEngine On
+    # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+    RedirectMatch 404 "(?i)(?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$"
     SetEnvIfExpr "%{QUERY_STRING} =~ /pmassotoken=/" pmapass=1
     SetEnvIfExpr "%{HTTP_COOKIE} =~ /PMASignonSession/" pmapass=1
     RewriteCond %{REQUEST_URI} ^/phpmyadmin$
@@ -55,6 +57,8 @@ put /opt/engine/webserver-config/apache/vhosts/bob.test.conf -
     SSLCertificateKeyFile /opt/engine/users/bob/ssl-certs/bob.test.key
     SSLCertificateChainFile /opt/engine/users/bob/ssl-certs/bob.test.ca
     RewriteEngine On
+    # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+    RedirectMatch 404 "(?i)(?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$"
     SetEnvIfExpr "%{QUERY_STRING} =~ /pmassotoken=/" pmapass=1
     SetEnvIfExpr "%{HTTP_COOKIE} =~ /PMASignonSession/" pmapass=1
     RewriteCond %{REQUEST_URI} ^/phpmyadmin$

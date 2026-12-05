@@ -5,7 +5,10 @@ namespace Tests\Integration\System;
 use Illuminate\Support\Facades\Blade;
 use Tests\TestCase;
 
-/** The .user.ini a domain's PHP settings are written to sits in its document root; no server block of the site serves it. */
+/**
+ * The .user.ini a domain's PHP settings are written to sits in its document root, and so do the logs, database dumps
+ * and backups a site or a plugin leaves there (WordPress's wp-content/debug.log); no server block of the site serves them.
+ */
 class UserIniVhostTest extends TestCase
 {
     /** @return array<string, mixed> */
@@ -41,9 +44,9 @@ class UserIniVhostTest extends TestCase
         $this->assertCount(2, $servers);
         foreach ($servers as $i => $server) {
             $this->assertStringContainsString(
-                'location ~ /\\.user\\.ini$ { return 404; }',
+                'location ~* (?:\\.(?:log|sql|bak)|\\.sql\\.gz|/\\.user\\.ini)$ { return 404; }',
                 (string) preg_replace('/\s+/', ' ', $server),
-                "server block {$i} serves .user.ini",
+                "server block {$i} serves .user.ini or a log",
             );
         }
     }

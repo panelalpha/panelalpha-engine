@@ -25,6 +25,10 @@ server {
         default_type text/plain;
     }
 @endif
+    # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+    location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ {
+        return 404;
+    }
     location ^~ /phpmyadmin {
         proxy_set_header X-Real-IP $remote_addr;
 @if (!empty($cookie_isolation_location))
@@ -121,6 +125,9 @@ server {
 @if (!empty($cookie_isolation_server))
         {!! $cookie_isolation_server !!}
 @endif
+        location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ {
+            return 404;
+        }
         location ^~ /phpmyadmin {
             proxy_set_header X-Real-IP $remote_addr;
 @if (!empty($cookie_isolation_location))

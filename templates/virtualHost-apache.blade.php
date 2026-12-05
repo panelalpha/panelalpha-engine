@@ -29,6 +29,8 @@
     RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
     RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
 @endif
+    # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+    RedirectMatch 404 "(?i)(?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$"
     SetEnvIfExpr "%{QUERY_STRING} =~ /pmassotoken=/" pmapass=1
     SetEnvIfExpr "%{HTTP_COOKIE} =~ /PMASignonSession/" pmapass=1
     RewriteCond %{REQUEST_URI} ^/phpmyadmin$
@@ -95,6 +97,8 @@
     {!! $cookie_isolation_response !!}
 @endif
     RewriteEngine On
+    # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+    RedirectMatch 404 "(?i)(?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$"
     SetEnvIfExpr "%{QUERY_STRING} =~ /pmassotoken=/" pmapass=1
     SetEnvIfExpr "%{HTTP_COOKIE} =~ /PMASignonSession/" pmapass=1
     RewriteCond %{REQUEST_URI} ^/phpmyadmin$

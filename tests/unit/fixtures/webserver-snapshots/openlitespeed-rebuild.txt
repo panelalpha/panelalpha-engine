@@ -103,6 +103,8 @@ rewrite  {
   autoLoadHtaccess        1
   logLevel                0
   RewriteEngine On
+  # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+  RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]
   RewriteCond %{QUERY_STRING} pmassotoken=
   RewriteRule .* - [E=pmapass:1]
   RewriteCond %{HTTP_COOKIE} PMASignonSession
@@ -248,6 +250,8 @@ rewrite  {
   autoLoadHtaccess        1
   logLevel                0
   RewriteEngine On
+  # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+  RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]
   RewriteCond %{QUERY_STRING} pmassotoken=
   RewriteRule .* - [E=pmapass:1]
   RewriteCond %{HTTP_COOKIE} PMASignonSession

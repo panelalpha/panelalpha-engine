@@ -124,6 +124,8 @@ rewrite  {
   autoLoadHtaccess        1
   logLevel                0
   RewriteEngine On
+  # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+  RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]
 @if (!empty($behind_front))
   # PHP sees the port the visitor used (the front's X-Forwarded-Port), not this server's own 8098.
   RewriteCond %{HTTP:X-Forwarded-Port} ^[0-9]+$

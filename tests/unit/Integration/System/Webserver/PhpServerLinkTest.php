@@ -92,6 +92,25 @@ class PhpServerLinkTest extends TestCase
         $this->assertSame('litespeed', PhpServer::fromEngineDir($this->engineDir));
     }
 
+    /**
+     * Whichever serves PHP behind it, nginx-proxy never hands out a site's logs, database dumps, backups or PHP settings:
+     * WordPress's wp-content/debug.log, with stack traces and absolute paths, was a 200 to anyone. Checked on nginx 1.29:
+     * those answer 404, and uploads, the site and the ACME challenge are served as before.
+     */
+    public function test_a_php_site_never_serves_its_logs_dumps_backups_or_php_settings(): void
+    {
+        $domain = $this->domain('alice', 'alice.test');
+        $deny = "location ~* (?:\\.(?:log|sql|bak)|\\.sql\\.gz|/\\.user\\.ini)$ {\n        return 404;\n    }";
+
+        foreach (['account', 'nginx'] as $server) {
+            $this->linkTo($server);
+            $vhost = $this->render($domain);
+            $this->assertSame(2, substr_count($vhost, 'location ~* (?:\\.(?:log|sql|bak)|\\.sql\\.gz|/\\.user\\.ini)$ {'), "{$server}: both listeners");
+            $this->assertStringContainsString($deny, $vhost, $server);
+            $this->assertLessThan(strpos($vhost, 'location / {'), strpos($vhost, $deny), "{$server}: before anything is proxied");
+        }
+    }
+
     private function linkTo(string $server): string
     {
         $link = "{$this->engineDir}/".PhpServer::COMPOSE_FILE;
