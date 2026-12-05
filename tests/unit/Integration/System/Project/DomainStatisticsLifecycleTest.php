@@ -136,6 +136,12 @@ class DomainStatisticsLifecycleTest extends TestCase
                     {
                     }
 
+                    /** No shared PHP webserver behind the front. */
+                    public function phpServerDriver(): ?WebserverInterface
+                    {
+                        return null;
+                    }
+
                     public function driver(?string $slug = null): WebserverInterface
                     {
                         return $this->driver;

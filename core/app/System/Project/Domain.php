@@ -23,8 +23,8 @@ use App\System\Privileged\AccountFiles;
 use App\System\Privileged\Exchange;
 use App\System\Project as UserProject;
 use App\System\Project\Dind\WelcomeBootstrap;
+use App\System\Services\Webserver;
 use App\System\Services\Webserver\NginxProxy;
-use App\System\Services\Webserver\WebserverInterface;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -833,9 +833,13 @@ class Domain implements IssuableDomain
         return $this->system()->engineDirPath()."/webserver-logs/{$webserver}/{$this->model->domain}";
     }
 
-    private function hostWebserver(): WebserverInterface
+    /**
+     * The webserver facade, not the front's driver alone: a domain's render, delete and reload reach the proxy server
+     * and, while one runs, the shared PHP webserver that serves its PHP site.
+     */
+    private function hostWebserver(): Webserver
     {
-        return $this->system()->webserver()->driver();
+        return $this->system()->webserver();
     }
 
     private function system(): System

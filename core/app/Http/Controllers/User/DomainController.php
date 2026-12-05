@@ -398,7 +398,7 @@ class DomainController extends Controller
 
         $domain->save();
         $domain->projectDomain()->rebuild();
-        $reloaded = (new System)->reloadWebserver();
+        $reloaded = app(System::class)->reloadWebserver();
 
         return (new DomainResource($domain))->additional([
             'reload_pending' => ! $reloaded,
@@ -599,7 +599,7 @@ class DomainController extends Controller
         $hosted->installCertificate($params['cert'], $params['key'], $params['ca'] ?? '');
 
         $user->project()->reloadWebserver();
-        (new System)->webserver()->reload();
+        app(System::class)->webserver()->reload();
 
         return new DomainResource($domain);
     }

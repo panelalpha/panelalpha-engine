@@ -5,6 +5,7 @@ namespace Tests\Integration\System\Webserver;
 use App\Lib\Deploy\DeployLog\StepWatchdog;
 use App\System;
 use App\System\Filesystem;
+use App\System\Services\Webserver;
 use Symfony\Component\Process\Process;
 use Tests\Support\FakeProcess;
 use Tests\Support\LocalRoot;
@@ -23,7 +24,15 @@ final class WebserverHostDouble extends System
     /** @var list<string> */
     public array $journal = [];
 
+    /** The webserver facade this host answers with, when a test needs its own; else the real one. */
+    public ?Webserver $webserver = null;
+
     public function __construct(private string $templatesDir, private string $engineDir = '/opt/engine') {}
+
+    public function webserver(): Webserver
+    {
+        return $this->webserver ?? parent::webserver();
+    }
 
     public function engineDirPath(): string
     {
@@ -94,7 +103,8 @@ final class WebserverHostDouble extends System
 
     public function filesystem(): Filesystem
     {
-        return new class ($this) extends Filesystem {
+        return new class($this) extends Filesystem
+        {
             public function __construct(private WebserverHostDouble $host)
             {
                 parent::__construct($host);
@@ -164,7 +174,7 @@ final class WebserverHostDouble extends System
     /**
      * The broker's plan with its engine root moved to this host's.
      *
-     * @param list<string> $cmd
+     * @param  list<string>  $cmd
      * @return list<string>
      */
     private function plain(array $cmd): array

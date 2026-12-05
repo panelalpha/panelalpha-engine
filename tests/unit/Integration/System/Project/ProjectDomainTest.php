@@ -110,6 +110,12 @@ class ProjectDomainTest extends TestCase
                     {
                     }
 
+                    /** No shared PHP webserver behind the front. */
+                    public function phpServerDriver(): ?WebserverInterface
+                    {
+                        return null;
+                    }
+
                     public function driver(?string $slug = null): WebserverInterface
                     {
                         return $this->driver;
@@ -239,6 +245,12 @@ class ProjectDomainTest extends TestCase
                 return new class ($driver) extends Webserver {
                     public function __construct(private WebserverInterface $driver)
                     {
+                    }
+
+                    /** No shared PHP webserver behind the front. */
+                    public function phpServerDriver(): ?WebserverInterface
+                    {
+                        return null;
                     }
 
                     public function driver(?string $slug = null): WebserverInterface
@@ -775,6 +787,12 @@ class ProjectDomainTest extends TestCase
                 return new class ($driver) extends Webserver {
                     public function __construct(private WebserverInterface $driver)
                     {
+                    }
+
+                    /** No shared PHP webserver behind the front. */
+                    public function phpServerDriver(): ?WebserverInterface
+                    {
+                        return null;
                     }
 
                     public function driver(?string $slug = null): WebserverInterface

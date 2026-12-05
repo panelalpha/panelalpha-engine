@@ -218,6 +218,12 @@ class DomainAcmeChallengeLeftoversTest extends TestCase
                 {
                     public function __construct(private readonly WebserverInterface $driver) {}
 
+                    /** No shared PHP webserver behind the front. */
+                    public function phpServerDriver(): ?WebserverInterface
+                    {
+                        return null;
+                    }
+
                     public function driver(?string $slug = null): WebserverInterface
                     {
                         return $this->driver;
