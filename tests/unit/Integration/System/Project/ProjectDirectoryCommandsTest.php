@@ -6,6 +6,8 @@ use App\Models\User;
 use App\System;
 use App\System\Project;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Process\Process;
+use Tests\Support\FakeProcess;
 use Tests\Support\LocalRoot;
 
 /**
@@ -203,5 +205,12 @@ final class DirectoryRecordingSystem extends System
         $this->commands[] = $cmd;
 
         return '';
+    }
+
+    public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
+    {
+        $this->commands[] = $cmd;
+
+        return FakeProcess::ok();
     }
 }

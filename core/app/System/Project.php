@@ -1457,7 +1457,11 @@ class Project
         if ($info !== false && $info['uid'] === $uid && $info['gid'] === $gid) {
             return;
         }
-        $this->system->exec(Privileged::files()->changeOwner("{$uid}:{$gid}", $dir));
+        // Best effort: WP-CLI still runs with a directory it cannot write, only without its cache.
+        $process = $this->system->runProcess(Privileged::files()->changeOwner("{$uid}:{$gid}", $dir));
+        if (! $process->isSuccessful()) {
+            Log::warning("Could not hand {$dir} to the account: ".trim($process->getErrorOutput()));
+        }
     }
 
     private function createEngineDirectory(): void
