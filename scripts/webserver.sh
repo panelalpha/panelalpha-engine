@@ -163,13 +163,14 @@ litespeed_config_file() {
 # (Open)LiteSpeed's image copies its default configuration only into an empty conf directory, and the engine has
 # already written files there (update-cloudflare-ips.sh, serial.no), so a first start would find no httpd_config and
 # crash-loop. The defaults are copied from the image while the real config file is missing, keeping those files.
-seed_litespeed_config() {
-    local config
+# $2 is the service that runs it: sites-backend behind nginx-proxy, sites-http at the edge.
+seed_litespeed_config() { # <server> [service]
+    local config service=${2:-sites-backend}
     config=$(litespeed_config_file "$1")
     [ -n "$config" ] || return 0
     [ -f "$config" ] && return 0
     mkdir -p "$(dirname "$config")"
-    compose run --rm --no-deps --entrypoint sh sites-backend -c 'cp -Rn /usr/local/lsws/.conf/. /usr/local/lsws/conf/' >/dev/null
+    compose run --rm --no-deps --entrypoint sh "$service" -c 'cp -Rn /usr/local/lsws/.conf/. /usr/local/lsws/conf/' >/dev/null
     if [ ! -f "$config" ]; then
         echo "The default $1 configuration could not be copied from its image ($(basename "$config") is missing)" >&2
         return 1
@@ -493,12 +494,23 @@ switch_proxy_server() {
         if [ "$internal_previous" = nginx-proxy ]; then
             docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-proxy >/dev/null 2>&1 || true
         fi
+        # The shared PHP webserver the switch removed, or started, is put back as it was.
+        if [ "$php_previous" = account ]; then
+            remove_service_container sites-backend
+        else
+            docker compose -f $ENGINE_DIR/docker-compose.yml up -d --force-recreate sites-backend >/dev/null 2>&1 || true
+        fi
         # The projects were rebuilt on the new PHP stack before the failure; put them back on the previous one.
         rebuild_projects_for_stack ||
             echo "The projects keep the PHP stack of the failed switch; run users:rebuild --all to put them back."
 
         echo ""
-        echo "The switch to '$server' failed; the '$previous' proxy server is serving 80/443 again."
+        if wait_for front_answers 60; then
+            echo "The switch to '$server' failed; the '$previous' proxy server is serving 80/443 again."
+        else
+            echo "The switch to '$server' failed, and the '$previous' proxy server does not answer on 80/443 either."
+            echo "See 'docker compose ps' and the sites-http logs in $ENGINE_DIR."
+        fi
         echo ""
         exit 1
     }
@@ -520,6 +532,11 @@ switch_proxy_server() {
         ln -sfn "$ENGINE_DIR/docker-compose.yml-php-server-account" "$ENGINE_DIR/docker-compose.yml-php-server"
         link_internal_proxy nginx-proxy
     fi
+
+    # A first (Open)LiteSpeed has no httpd_config yet; the render below edits it, and the server would crash-loop.
+    case $server in
+    litespeed | openlitespeed) seed_litespeed_config "$server" sites-http || rollback ;;
+    esac
 
     render_vhosts || rollback
 
@@ -559,8 +576,10 @@ switch_proxy_server() {
         local backend
         backend=$(php_server_link)
         if [ "$backend" != account ]; then
+            seed_litespeed_config "$backend" || rollback
             docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-backend || rollback
             docker compose -f $ENGINE_DIR/docker-compose.yml restart sites-backend >/dev/null 2>&1 || rollback
+            wait_php_webserver_listening "$backend" || rollback
         fi
     fi
 
@@ -572,10 +591,18 @@ switch_proxy_server() {
         echo "sites-http is not running '$server'"
         rollback
     fi
+    # Behind nginx-proxy a PHP site is asked through it, as --php-webserver does: a shared PHP webserver that listens
+    # but cannot serve (502/503/504) is a failed switch too.
+    if [ "$server" = nginx-proxy ] && ! check_php_site "$(php_server_link)"; then
+        rollback
+    fi
 
     if [ "$server" = nginx-proxy ]; then
+        local serving
+        serving="'$(php_server_link)'"
+        [ "$serving" = "'account'" ] && serving="Apache in each account container"
         echo ""
-        echo "The proxy server is now 'nginx-proxy' on 80/443; '$previous' serves PHP sites behind it."
+        echo "The proxy server is now 'nginx-proxy' on 80/443; $serving serves PHP sites behind it."
     else
         echo ""
         echo "The proxy server is now '$server' on 80/443, serving the PHP sites itself."

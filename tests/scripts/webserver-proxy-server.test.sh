@@ -56,12 +56,22 @@ docker() {
     *" up -d sites-backend"*) echo "up-backend" >>"$TMP/calls" ;;
     *" restart sites-backend"*) echo "restart-backend" >>"$TMP/calls" ;;
     *" rm -sf sites-backend"*) echo "rm-backend" >>"$TMP/calls" ;;
+    *" run --rm --no-deps --entrypoint sh "*)
+        # The image's defaults, copied into the config directory the way the real image would.
+        local service=${args#* --entrypoint sh }
+        service=${service%% *}
+        echo "seed:$service" >>"$TMP/calls"
+        mkdir -p "$ENGINE_DIR/webserver-config/litespeed" "$ENGINE_DIR/webserver-config/openlitespeed"
+        touch "$ENGINE_DIR/webserver-config/litespeed/httpd_config.xml" "$ENGINE_DIR/webserver-config/openlitespeed/httpd_config.conf"
+        ;;
     *) echo "${args#compose -f "$ENGINE_DIR"/docker-compose.yml }" >>"$TMP/calls" ;;
     esac
 }
 sleep() { :; }
 wait_for() { "$1"; }
-front_answers() { [ ! -f "$TMP/fail-answer" ]; }
+# Per front, so a rollback's own check of the previous front is told apart from the new one's.
+front_answers() { [ ! -f "$TMP/fail-answer-$(current_proxy_server)" ]; }
+php_webserver_listening() { [ ! -f "$TMP/fail-backend" ]; }
 internal_proxy_answers() { [ ! -f "$TMP/fail-internal-answer" ]; }
 
 engine() { # <front webserver> <php server> [internal proxy]
@@ -78,7 +88,7 @@ engine() { # <front webserver> <php server> [internal proxy]
     ln -sfn "$ENGINE_DIR/docker-compose.yml-$1" "$ENGINE_DIR/docker-compose.yml-webserver"
     ln -sfn "$ENGINE_DIR/docker-compose.yml-php-server-$2" "$ENGINE_DIR/docker-compose.yml-php-server"
     ln -sfn "$ENGINE_DIR/docker-compose.yml-proxy-internal-${3:-none}" "$ENGINE_DIR/docker-compose.yml-proxy-internal"
-    rm -f "$TMP/calls" "$TMP/fail-front" "$TMP/fail-internal" "$TMP/fail-answer" "$TMP/fail-internal-answer"
+    rm -f "$TMP/calls" "$TMP/fail-front" "$TMP/fail-internal" "$TMP/fail-answer"-* "$TMP/fail-internal-answer" "$TMP/fail-backend"
     touch "$TMP/calls"
     SERIAL_NO=""
 }
@@ -126,7 +136,7 @@ check "and the message says how to get one back" "1" "$(grep -c "in edge mode th
 check "nothing was switched" "0" "$(grep -c . "$TMP/calls")"
 
 engine nginx-proxy account
-touch "$TMP/fail-answer"
+touch "$TMP/fail-answer-nginx"
 out=$( (switch_proxy_server nginx) 2>&1)
 code=$?
 check "a front that does not answer fails the switch" "1" "$code"
@@ -152,6 +162,45 @@ check "main --proxy-server takes a name" "openlitespeed nginx-proxy" "$(front_li
 engine nginx-proxy account
 (main --proxy-server=nginx-proxy) >/dev/null 2>&1
 check "main --proxy-server=<name> too" "nginx-proxy none" "$(front_link) $(internal_link)"
+
+# A first (Open)LiteSpeed at the edge has no httpd_config: its image's defaults are copied in, through the front's own
+# service, before anything is rendered into it.
+engine nginx-proxy account
+(switch_proxy_server openlitespeed) >/dev/null 2>&1
+check "a first OpenLiteSpeed edge is seeded from its image before the render" "seed:sites-http,render" \
+    "$(grep -E '^(seed:|render)' "$TMP/calls" | head -n2 | paste -sd,)"
+(switch_proxy_server openlitespeed) >/dev/null 2>&1
+check "and only while its config is missing" "1" "$(grep -c '^seed:' "$TMP/calls")"
+
+# A failed edge switch from nginx-proxy with a shared PHP webserver puts that webserver back: the switch removed it.
+engine nginx-proxy apache
+touch "$TMP/fail-answer-nginx"
+out=$( (switch_proxy_server nginx) 2>&1)
+check "the rollback restores the shared PHP webserver it removed" "apache 1" \
+    "$(php_server_link) $(grep -c -- 'up -d --force-recreate sites-backend' "$TMP/calls")"
+
+# Back to nginx-proxy with a shared PHP webserver that never listens on 8098: not a success.
+engine apache account nginx-proxy
+touch "$TMP/fail-backend"
+out=$( (switch_proxy_server nginx-proxy) 2>&1)
+code=$?
+check "a shared PHP webserver that never listens fails the switch" "1 0" \
+    "$code $(grep -c "The proxy server is now" <<<"$out")"
+check "  and apache is the edge again" "apache nginx-proxy account" "$(front_link) $(internal_link) $(php_server_link)"
+check "  with the shared PHP webserver's container gone" "1" "$(grep -c '^rm-backend$' "$TMP/calls")"
+
+# A rollback whose own front does not answer does not claim it serves.
+engine nginx-proxy account
+touch "$TMP/fail-answer-nginx" "$TMP/fail-answer-nginx-proxy"
+out=$( (switch_proxy_server nginx) 2>&1)
+check "a rollback that does not bring the front back says so" "0 1" \
+    "$(grep -c "serving 80/443 again" <<<"$out") $(grep -c "does not answer on 80/443 either" <<<"$out")"
+
+# Coming back from an edge to nginx-proxy with no shared PHP webserver, the message names what serves PHP sites.
+engine nginx-proxy account nginx-proxy
+out=$( (switch_proxy_server nginx-proxy) 2>&1)
+check "nginx-proxy in front again with account PHP says so" "1" \
+    "$(grep -c "The proxy server is now 'nginx-proxy' on 80/443; Apache in each account container serves PHP sites behind it" <<<"$out")"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
