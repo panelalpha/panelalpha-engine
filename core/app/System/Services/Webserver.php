@@ -36,9 +36,14 @@ class Webserver implements WebserverInterface
 
     protected static ?bool $edge = null;
 
+    /** Set by the constructor, so a double that replaces the reload path without a host is not an error. */
+    private bool $hosted = false;
+
     public function __construct(
         private EngineSystem $system,
-    ) {}
+    ) {
+        $this->hosted = true;
+    }
 
     public function isRunning(): bool
     {
@@ -57,7 +62,7 @@ class Webserver implements WebserverInterface
      */
     public function isEdge(): bool
     {
-        if (! isset($this->system)) {
+        if (! $this->hosted) {
             return false;
         }
         if (self::$edge !== null) {
@@ -101,7 +106,7 @@ class Webserver implements WebserverInterface
      */
     private function edgeMode(): bool
     {
-        return isset($this->system) && $this->isEdge();
+        return $this->hosted && $this->isEdge();
     }
 
     /** The internal nginx-proxy's driver, or null while nginx-proxy is itself the front. */
@@ -298,9 +303,7 @@ class Webserver implements WebserverInterface
         // An edge server is the front: it also renders one generic vhost per Docker project and one for the panel,
         // each forwarding to the internal nginx-proxy. Any other use of the driver (the shared PHP server behind
         // nginx-proxy, a 1.x front before its update) is not the edge.
-        if ($driver instanceof AbstractWebserver) {
-            $driver->edge($front && $this->edgeMode());
-        }
+        $driver->edge($front && $this->edgeMode());
 
         return $driver;
     }

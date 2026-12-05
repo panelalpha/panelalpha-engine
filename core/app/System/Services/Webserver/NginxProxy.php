@@ -1016,7 +1016,8 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
      *   ssl_enabled: bool,
      *   ssl_cert_pem_file?: ?string,
      *   ssl_cert_key_file?: ?string,
-     *   ssl_cert_sha256?: ?string
+     *   ssl_cert_sha256?: ?string,
+     *   edge_internal?: bool
      * } $vars
      */
     public static function renderHttpProxyRule(array $vars, bool $listenIpv6 = false, array $hostIps = []): string

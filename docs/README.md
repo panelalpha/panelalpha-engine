@@ -118,4 +118,4 @@ The main way to run PanelAlpha Engine is to connect an AI assistant and describe
 - **[Getting Started](02-getting-started/install.md)**: Install, configure the engine, update, uninstall, how a deploy works, looking after a project, connecting to PanelAlpha Connect, telemetry and failed deploys.
 - **[Supported projects](07-supported-projects/project-types.md)**: Stacks the engine can run, workers that serve no website, what your repository needs, how detection works and the `panelalpha.yaml` a repository can add.
 - **[Capabilities](05-capabilities/connecting-with-git.md)**: Git, projects, backups, domains, databases, files, WordPress, monitoring, visitor statistics, security, Cloudflare and your own base images.
-- **[Request flow](05-capabilities/request-flow.md)**: proxy server → PHP webserver → PHP, and how to choose the webserver that serves your PHP sites.
+- **[Request flow](05-capabilities/request-flow.md)**: proxy server → PHP webserver → PHP, how to choose the webserver that serves your PHP sites, and how to keep your own webserver at the edge.

@@ -19,7 +19,7 @@ use Tests\TestCase;
 
 /**
  * Design C against an in-memory host: a customer's webserver at the edge on 80/443, one generic vhost per Docker
- * project and one for the panel forwarding to nginx-proxy on 127.0.0.1:8099, and nginx-proxy itself in internal mode
+ * project and one for the panel forwarding to nginx-proxy on loopback, and nginx-proxy itself in internal mode
  * for those Docker projects only.
  */
 class EdgeProxyServerTest extends TestCase
@@ -44,7 +44,7 @@ class EdgeProxyServerTest extends TestCase
         $this->bootInMemoryDatabase();
         Setting::setRuntimeSettings([
             'default_ipv4' => TestNetwork::DOCUMENTATION_2,
-            'default_ipv6' => '2001:db8::7',
+            'default_ipv6' => TestNetwork::public2(9),
             'modsec' => json_encode(['mode' => 'on', 'enabled_rulesets' => []]),
         ]);
         config(['env.APP_LITE_PROXY_ENABLED' => false]);

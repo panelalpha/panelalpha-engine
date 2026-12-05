@@ -30,6 +30,7 @@ CONTAINERS = {
     'ftp': 'f' * 64,
     'lighthouse': '9' * 64,
     'sites-backend': '5' * 64,
+    'sites-proxy': '4' * 64,
 }
 EMAIL = "o'brien+test@example.com"
 LOGINS = ['alice', 'bob_2']
@@ -143,6 +144,13 @@ EXECS = [
     ('phpServerNginxReload', 'file', [], False, 'sites-backend', ['sh', '-c', '/etc/init.d/nginx reload'], [], ()),
     ('phpServerLitespeedControl', 'file', ['condrestart'], False, 'sites-backend',
      ['/usr/local/lsws/bin/lswsctrl', 'condrestart'], [], ()),
+    ('proxyNginxConfigTest', 'file', [], True, 'sites-proxy', ['nginx', '-t'], [], ()),
+    ('proxyOpenTcpSockets', 'file', [], False, 'sites-proxy', ['cat', '/proc/net/tcp'], [], ()),
+    ('proxyNginxReload', 'file', [], False, 'sites-proxy', ['sh', '-c', '/etc/init.d/nginx reload'], [], ()),
+    ('proxyNginxVersion', 'file', [], False, 'sites-proxy', ['sh', '-c', 'nginx -v 2>&1'], [], ()),
+    ('proxyModsecurityNginxCheck', 'file', ['{engine}/{modsecurity}'], True, 'sites-proxy',
+     ['sh', '-c', MODSECURITY_CHECK, 'sh', '{engine}/{modsecurity}', '/panelalpha-modsecurity-check/',
+      'panelalpha_check'], [], ()),
     ('litespeedResetAdminPassword', 'file', [], False, 'sites-http', ['bash', '-c', LITESPEED_PASSWORD],
      ['PA_LITESPEED_ADMIN_PASSWORD=s3cr3t'], ('PA_LITESPEED_ADMIN_PASSWORD',)),
     ('eximUpdateConfig', 'file', [], False, 'mail', ['update-exim4.conf'], [], ()),

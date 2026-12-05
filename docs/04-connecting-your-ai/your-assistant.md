@@ -773,6 +773,7 @@ Moves a WordPress site from another host onto this engine: [Move a WordPress sit
 | `system_test_email_send` | Send a test email via Exim |
 | `system_update` | Starts a background updater on the VPS. Not how you update day to day: [Updating](../02-getting-started/updating.md) |
 | `system_update_check` | Says whether a newer engine release is available, and changes nothing |
+| `system_proxy_server_set` | Choose the proxy server on ports 80 and 443: `nginx-proxy` (the default), or apache, nginx, litespeed or openlitespeed kept at the edge, which then serves the PHP sites itself and leaves Docker projects and the panel to nginx-proxy on loopback. See [Request flow](../05-capabilities/request-flow.md) |
 | `system_webserver_change` | Deprecated: the earlier name of `system_php_webserver_set` |
 | `system_webserver_config_set` | Update webserver configuration |
 | `system_webserver_get` | Read the request flow: proxy server, PHP webserver and PHP |

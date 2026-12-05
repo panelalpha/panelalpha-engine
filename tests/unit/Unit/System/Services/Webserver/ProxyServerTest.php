@@ -58,7 +58,8 @@ class ProxyServerTest extends TestCase
 
             file_put_contents($dir.'/'.ProxyServer::COMPOSE_FILE, "      - com.panelalpha.webserver=apache\n");
             $this->assertSame('apache', ProxyServer::fromEngineDir($dir.'/'));
-            $this->assertSame('nginx-proxy', ProxyServer::internalFromEngineDir($dir.'/'));
+            // The internal link is what says edge mode; a front alone does not.
+            $this->assertSame('none', ProxyServer::internalFromEngineDir($dir.'/'));
         } finally {
             @unlink($dir.'/'.ProxyServer::COMPOSE_FILE);
             rmdir($dir);

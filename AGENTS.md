@@ -21,6 +21,7 @@ apt-get 11.9s, build 2.2s, inside a 53.1s critical path" is.
 | Operator base images | [`docs/05-capabilities/base-images.md`](docs/05-capabilities/base-images.md) | §10a: what keeps them, how a deploy finds them |
 | REST + MCP behaviour | [`tests/api/README.md`](tests/api/README.md) | §1a: what it covers, what a green run does and does not prove |
 | Root broker | [`docs/05-capabilities/security.md`](docs/05-capabilities/security.md) | [`dockerfiles/root-broker/README.md`](dockerfiles/root-broker/README.md), every action in the generated [`ACTIONS.md`](dockerfiles/root-broker/ACTIONS.md) |
+| Request flow, edge mode | [`docs/05-capabilities/request-flow.md`](docs/05-capabilities/request-flow.md) | §13: two containers instead of one, and what a webserver change must be checked against |
 
 > **Adding support for a third-party application?** §11 in this file is the
 > playbook: detect without paying for a deploy, when an app needs a manifest,
@@ -1057,3 +1058,33 @@ Before building, another tag of the same repository built from the same sources,
 dated tag, is re-tagged instead. The images are published from PanelAlpha's release tooling when the engine is
 tagged; until a version is published, hosts build its images.
 
+## 13. Edge mode: the customer's webserver on 80/443
+
+`proxy_server` is settable (`ProxyServer`): nginx-proxy, or apache/nginx/litespeed/openlitespeed
+at the edge. **The two modes use different containers**, and a change to either is not verified
+until it is checked in both.
+
+| | front on 80/443 | inner server | who serves PHP sites |
+|---|---|---|---|
+| `nginx-proxy` (default) | `sites-http` = app-nginx | `sites-backend` on 127.0.0.1:8098 when `php_webserver` is shared | the PHP webserver |
+| edge server | `sites-http` = that server's image | `sites-proxy` = app-nginx on 127.0.0.1:8099 (internal) | the edge server itself |
+
+- **Host state, three links** in the engine dir: `docker-compose.yml-webserver` (the front),
+  `docker-compose.yml-php-server` (the shared PHP server, `-account` for none) and
+  `docker-compose.yml-proxy-internal` (`-none`, or `-nginx-proxy` in edge mode). **That third
+  link is the statement of edge mode**: `Webserver::isEdge()` reads it, never the front's name, so
+  a 1.x engine fronted by apache is not mistaken for it.
+- **The internal nginx-proxy renders into the same `webserver-config/nginx-proxy` directory** as
+  the front does, one mode at a time: `NginxProxy::internal()` moves its 80/443 listeners to one
+  plain loopback listener and leaves `:8443`, projects' extra HTTPS ports and `stream {}` on the
+  host. It renders **no vhost for a PHP site**: that site is the edge's own.
+- **An edge vhost for a Docker project is one generic location** (`templates/edge/`), never a
+  per-path list. What makes the upgrade generic is easy to lose: Apache needs
+  `upgrade=websocket` (2.4.47+), nginx `proxy_http_version 1.1` plus the `Upgrade`/`Connection`
+  pair, and (Open)LiteSpeed both `context /` **and** `websocket /`. Dropped, the failure is a
+  silent 404 from the app, not an error.
+- **The switch** is `webserver.sh --proxy-server`, which renders both sides first, starts and
+  checks the inner server, moves the front last and rolls back non-zero. A test of the ordering
+  or the rollback belongs in `tests/scripts/webserver-proxy-server.test.sh`; the renderings in
+  `tests/unit/Integration/System/Webserver/EdgeProxyServerTest.php`. Changing vhost rendering
+  means running both modes; changing the broker's service table means the broker tests too.

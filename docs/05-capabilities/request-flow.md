@@ -2,8 +2,8 @@
 
 Every visit to a site on the engine passes through up to three layers. Each has its own name, and the API, the MCP tools and `webserver.sh` all use these names:
 
-- **`proxy_server`**: the webserver on ports 80 and 443. It is always nginx-proxy and cannot be changed.
-- **`php_webserver`**: the webserver behind it that serves PHP sites. It is `account`, `apache`, `nginx`, `litespeed` or `openlitespeed`, and you choose it.
+- **`proxy_server`**: the webserver on ports 80 and 443. It is nginx-proxy by default; you can keep your own webserver there instead (`apache`, `nginx`, `litespeed` or `openlitespeed`), which is what engines before Docker projects had. See [Keep your webserver at the edge](#keep-your-webserver-at-the-edge).
+- **`php_webserver`**: the webserver that serves PHP sites. It is `account`, `apache`, `nginx`, `litespeed` or `openlitespeed`, and you choose it — except at the edge, where the edge server serves them itself.
 - **`php`**: what runs the PHP code inside the project's container. That is php-fpm, or lsphp behind LiteSpeed and OpenLiteSpeed.
 
 ```text
@@ -76,6 +76,35 @@ bash /opt/panelalpha/shared-hosting/webserver.sh
 
 It prints the proxy server, the PHP webserver and PHP. Over the API, `GET /api/system/webserver` answers the same with `proxy_server`, `php_webserver` and `php` (`runtime`, and the PHP `versions` a project can choose). `GET /api/system/info` carries the same values under `webserver`. Your assistant uses the tool `system_webserver_get`.
 
+## Keep your webserver at the edge
+
+`nginx-proxy` is the default proxy server, and it is the one configuration the engine builds and tests end to end. You can instead keep your own webserver on ports 80 and 443, the way engines before Docker projects did:
+
+```bash
+bash /opt/panelalpha/shared-hosting/webserver.sh --proxy-server <nginx-proxy|apache|nginx|litespeed|openlitespeed>
+```
+
+Over the API, the call is `PUT /api/system/proxy-server` with `{"proxy_server": "apache"}`, and `serial_number` for LiteSpeed. Your assistant uses the tool `system_proxy_server_set`.
+
+What changes:
+
+- **Your webserver holds 80 and 443** and serves each PHP site itself: the files in `/home/<project>`, PHP in the project's container, as the `php_webserver` of the same name would behind nginx-proxy. That is why choosing an edge server sets `php_webserver` to it, and why `webserver.sh --php-webserver` refuses while it is set: there is no separate PHP webserver to choose.
+- **Docker projects and the panel** are routed by nginx-proxy, which now runs as the `sites-proxy` container on `127.0.0.1:8099`, plain HTTP. For each Docker project, and for the bare server address, your webserver writes one generic vhost: it ends TLS with that site's certificate and forwards everything — WebSocket upgrades on any path included — to `127.0.0.1:8099`, keeping the `Host` and adding `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port`. nginx-proxy trusts those headers from loopback only.
+- **Everything else nginx-proxy listens on stays its own:** the Admin Area on `:8443`, the extra HTTPS ports projects use, and raw TCP/UDP proxy rules. Your webserver does not take those.
+- **Site passwords, suspension pages and ModSecurity** for Docker projects stay at nginx-proxy, where they already are. PHP sites get them from your webserver, as before.
+- **Certificates** are the same files either way: an edge server reads the certificates the engine already holds for each site, and answers the Let's Encrypt HTTP-01 challenge on port 80 from the engine's challenge store.
+
+The choice that nginx-proxy's routing is the tested one still holds for anything your webserver cannot do. Choose `nginx-proxy` again to go back, and your webserver becomes the shared `php_webserver` behind it — so a switch changes no site's files or PHP.
+
+A switch runs in the background and moves the two servers in a fixed order:
+
+1. Both sides' configuration is written before either is started.
+2. The inner server starts and is checked: the internal nginx-proxy on `127.0.0.1:8099`, or the shared PHP webserver on `127.0.0.1:8098`.
+3. Your webserver stops and the new front starts, and the switch checks that ports 80 and 443 answer before it reports success.
+4. If any step fails, the host state is put back, the previous front is started again and the switch exits non-zero with the reason. It never reports success after a failed step.
+
+Ports 80 and 443 are unbound for the moment between the two containers: that is the switch's only downtime.
+
 ## Switch the PHP webserver
 
 ```bash
@@ -108,3 +137,5 @@ An engine that was already on nginx-proxy keeps `account`.
 ## What changes for LiteSpeed
 
 Behind nginx-proxy, LiteSpeed and OpenLiteSpeed no longer talk to visitors directly. Their own TLS and their HTTP/3 (QUIC) at the edge are gone: visitors get HTTP/1.1 and HTTP/2 from nginx-proxy. LSCache, `.htaccess` and lsphp work as before.
+
+At the edge, LiteSpeed and OpenLiteSpeed do talk to visitors — but only for PHP sites. A Docker project's requests reach them as one proxy vhost, so LiteSpeed's HTTP/3 and LSCache do not apply to Docker projects, and a request for one takes one more local hop.
