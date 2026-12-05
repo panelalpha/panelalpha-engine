@@ -348,14 +348,20 @@ CONFIG;
         return $config;
     }
 
+    /**
+     * The restart is what writes OpenLiteSpeed's config backups (all of them, every time), and they are on disk when
+     * lswsctrl returns, so they are removed after it, not only after a render.
+     */
     public function reload(bool $rebindIpListeners = false): void
     {
         $this->system->runProcess($this->litespeedControl('condrestart'));
+        $this->removeConfigBackups();
     }
 
     public function restart(): void
     {
         $this->system->runProcess($this->litespeedControl('fullrestart'));
+        $this->removeConfigBackups();
     }
 
     public function listDomains(): array

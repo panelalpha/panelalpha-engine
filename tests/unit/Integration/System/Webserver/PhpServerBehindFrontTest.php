@@ -326,6 +326,31 @@ class PhpServerBehindFrontTest extends TestCase
         (new ReflectionProperty(Webserver::class, 'currentPhpServer'))->setValue(null, $phpServer);
     }
 
+    public function test_an_openlitespeed_reload_removes_the_backups_its_restart_writes(): void
+    {
+        $engine = sys_get_temp_dir().'/ols-reload-'.bin2hex(random_bytes(4));
+        $ols = "{$engine}/webserver-config/openlitespeed";
+        mkdir("{$ols}/vhosts", 0777, true);
+        // What `lswsctrl condrestart` leaves, already on disk when it returns (OLS 1.9.5): a copy of every config file.
+        foreach (["{$ols}/httpd_config.conf0", "{$ols}/httpd_config.conf.txt", "{$ols}/vhosts/alice.test.conf0"] as $file) {
+            file_put_contents($file, 'x');
+        }
+        $this->host = new WebserverHostDouble(dirname(base_path()).'/templates', $engine);
+        try {
+            (new Openlitespeed($this->host))->placeBehindFront()->reload();
+            (new Openlitespeed($this->host))->restart();
+
+            $journal = implode("\n", $this->host->journal);
+            $this->assertMatchesRegularExpression('/condrestart.*\n.*removeIfExists.*httpd_config\.conf0/', $journal, 'removed after the restart that wrote them');
+            $this->assertMatchesRegularExpression('/fullrestart.*\n.*removeIfExists.*vhosts\/alice\.test\.conf0/', $journal);
+        } finally {
+            exec('rm -rf '.escapeshellarg($engine));
+        }
+    }
+
+
+
+
     /** @param array<string, string> $userDetails */
     private function domainWithCertificate(string $username, string $name, string $kind, array $userDetails = []): Domain
     {
