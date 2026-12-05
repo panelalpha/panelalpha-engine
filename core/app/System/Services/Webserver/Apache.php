@@ -49,6 +49,7 @@ class Apache extends AbstractWebserver implements WebserverInterface
         ];
         // Behind nginx-proxy the front runs ModSecurity; a second pass here would only double every block.
         $templateVars['modsecurity_enabled'] = ! $templateVars['behind_front'] && $modseConfig['mode'] !== 'off';
+        $templateVars['edge_catch_all'] = $this->isEdge() ? $this->edgeCatchAll() : '';
         $conf = Blade::render($confTemplate, $templateVars);
         $this->system->filesystem()->filePutContents($confPath, $conf);
     }
@@ -58,15 +59,9 @@ class Apache extends AbstractWebserver implements WebserverInterface
         $confPath = $this->system->engineDirPath().'/webserver-config/apache/vhosts/app-lite.conf';
         $appLiteProxyEnabled = (bool) config('env.APP_LITE_PROXY_ENABLED');
         if ($this->isEdge()) {
-            // The edge server's catch-all: the bare host IP and the panel, forwarded to the internal nginx-proxy. It
-            // is written to app-lite.conf, which Apache reads first, so an unmatched name never lands on a site.
-            $template = $this->system->filesystem()->fileGetContents(
-                $this->system->templatesDirPath().'/edge/virtualHost-apache-panel.blade.php'
-            );
-            $this->system->filesystem()->filePutContents(
-                $confPath,
-                Blade::render($template, ['slug' => 'apache', ...$this->edgePanelTemplateVars()])
-            );
+            // The edge server's catch-all is in httpd.conf itself (edgeCatchAll()); an app proxy file left from
+            // before would be read after it and only duplicate a vhost.
+            $this->system->runProcess(Privileged::files()->removeIfExists($confPath));
             $this->system->exec(Privileged::files()->makeDirectories($this->system->engineDirPath().'/webserver-logs/apache/app-lite'));
 
             return;
@@ -90,6 +85,21 @@ class Apache extends AbstractWebserver implements WebserverInterface
         $this->system->filesystem()->filePutContents($confPath, $virtualHost);
 
         $this->system->exec(Privileged::files()->makeDirectories($this->system->engineDirPath().'/webserver-logs/apache/app-lite'));
+    }
+
+    /**
+     * The edge server's catch-all: the bare host IP, the panel and every name no site claims, forwarded to the internal
+     * nginx-proxy as on the other edges. Apache gives an unmatched name to the first vhost of its address, so this is
+     * rendered into httpd.conf ahead of the vhosts directory, whose file order a domain name can win (`abc.test.conf`
+     * sorts before `app-lite.conf`), and no vhost may claim every name with `ServerAlias *`.
+     */
+    private function edgeCatchAll(): string
+    {
+        $template = $this->system->filesystem()->fileGetContents(
+            $this->system->templatesDirPath().'/edge/virtualHost-apache-panel.blade.php'
+        );
+
+        return Blade::render($template, ['slug' => 'apache', ...$this->edgePanelTemplateVars()]);
     }
 
     public function reload(bool $rebindIpListeners = false): void

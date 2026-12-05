@@ -115,8 +115,13 @@ ProxyFCGISetEnvIf "%{HTTP:X-Forwarded-Port} =~ /^[0-9]+$/" SERVER_PORT "%{HTTP:X
 @else
 IncludeOptional /opt/panelalpha/shared-hosting/webserver-config/apache/cloudflare-realip.conf
 @endif
+@if (!empty($edge_catch_all))
+{{-- The edge server: its catch-all comes before every site's vhost and is the default for each address. --}}
+{!! $edge_catch_all !!}
+@endif
 IncludeOptional conf.d/*.conf
 
+@if (empty($edge_catch_all))
 @if(empty($ips_v4))
 <VirtualHost *:{{ $http_port ?? 80 }}>
 @else
@@ -135,8 +140,9 @@ IncludeOptional conf.d/*.conf
     RewriteCond %{REQUEST_URI} !^/404\.html$
     RewriteRule ^ /.panelalpha-no-site [L]
 </VirtualHost>
+@endif
 
-@if (empty($behind_front))
+@if (empty($behind_front) && empty($edge_catch_all))
 @if(empty($ips_v4))
 <VirtualHost *:443>
 @else

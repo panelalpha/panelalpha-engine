@@ -231,17 +231,39 @@ class EdgeProxyServerTest extends TestCase
         $this->assertStringContainsString('RequestHeader set X-Forwarded-Port  "443"', $vhost);
     }
 
-    public function test_an_edge_rebuild_writes_the_panel_catch_all_to_the_vhost_read_first(): void
+    public function test_an_apache_edge_has_the_panel_catch_all_first_and_no_wildcard_fallback(): void
     {
         $this->currentWebserver('apache');
+        $this->host->files[self::APACHE.'/vhosts/app-lite.conf'] = 'left from the app proxy';
+        $shop = $this->dockerDomain('shop', 'abc.test', ['crt', 'key']);
 
-        (new Apache($this->host))->edge()->rebuildConfig([]);
+        (new Apache($this->host))->edge()->rebuildConfig([$shop]);
 
-        $panel = $this->host->files[self::APACHE.'/vhosts/app-lite.conf'];
-        $this->assertStringContainsString($this->address().':80', $panel);
-        $this->assertStringContainsString($this->address().':443', $panel);
-        $this->assertStringContainsString('ProxyPass        / http://'.TestNetwork::LOOPBACK.':8099/ upgrade=websocket', $panel);
-        $this->assertStringContainsString('SSLCertificateFile', $panel);
+        $main = $this->host->files[self::APACHE.'/httpd.conf'];
+        $catchAll = strpos($main, 'ProxyPass        / http://'.TestNetwork::LOOPBACK.':8099/ upgrade=websocket');
+        $sites = strpos($main, 'IncludeOptional conf.d/*.conf');
+        // Apache gives an unmatched name (the bare IP, the panel) to the first vhost of the address, and a vhost file
+        // named after a domain can sort before any other file: the catch-all is in httpd.conf, ahead of them all.
+        $this->assertNotFalse($catchAll);
+        $this->assertNotFalse($sites);
+        $this->assertLessThan($sites, $catchAll);
+        $this->assertStringContainsString($this->address().':80', $main);
+        $this->assertStringContainsString($this->address().':443', $main);
+        $this->assertStringContainsString('SSLCertificateFile', $main);
+        // A vhost that claims every name would win over the catch-all whatever the order.
+        $this->assertStringNotContainsString('ServerAlias *', $main);
+        $this->assertStringNotContainsString('.panelalpha-no-site', $main);
+        $this->assertArrayNotHasKey(self::APACHE.'/vhosts/app-lite.conf', $this->host->files);
+        $this->assertArrayHasKey(self::APACHE.'/vhosts/abc.test.conf', $this->host->files);
+    }
+
+    public function test_apache_as_nginx_proxys_php_server_keeps_its_fallback(): void
+    {
+        (new Apache($this->host))->placeBehindFront()->rebuildConfig([]);
+
+        $main = $this->host->files[self::APACHE.'/httpd.conf'];
+        $this->assertStringContainsString('ServerAlias *', $main);
+        $this->assertStringNotContainsString(':8099/', $main);
     }
 
     public function test_an_openlitespeed_edge_vhost_has_the_two_generic_entries_and_the_access_control(): void

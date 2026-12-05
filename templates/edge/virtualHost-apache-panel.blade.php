@@ -1,7 +1,7 @@
 {{-- The edge server's catch-all vhost: the bare host IP, the 2.x panel behind it, and every name no site claims. --}}
 {{-- It terminates TLS with the engine's own certificate and forwards everything, WebSocket upgrades included, to the --}}
 {{-- internal nginx-proxy, so the panel is routed exactly as it was when nginx-proxy held 80/443 itself. --}}
-{{-- Written to app-lite.conf, which Apache reads first: an unmatched name must not land on the first site's vhost. --}}
+{{-- Rendered into httpd.conf ahead of the vhosts directory: an unmatched name must not land on the first site's vhost. --}}
 <VirtualHost @forelse ($ips_v4 as $ip) {{ $ip }}:80 @empty *:80 @endforelse @foreach ($ips_v6 as $ip) [{{ $ip }}]:80 @endforeach>
     DocumentRoot /opt/panelalpha/shared-hosting/webserver-config/document-root
     ProxyRequests Off
