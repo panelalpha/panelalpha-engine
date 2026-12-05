@@ -202,7 +202,7 @@ class NginxProxyReloadAppliedTest extends TestCase
                         parent::__construct($host);
                     }
 
-                    public function restartWebserverContainerFromHost(): void
+                    public function restartWebserverContainerFromHost(string $service = 'sites-http'): void
                     {
                         if ($this->host->refuse()) {
                             throw new \Exception('Refusing to restart sites-http');

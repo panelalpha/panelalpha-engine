@@ -149,11 +149,13 @@ ensure_nginx_proxy_front() {
     ln -sfn $ENGINE_DIR/docker-compose.yml-nginx-proxy "$link"
 }
 
-# In edge mode the edge server is the PHP webserver: there is no separate one to choose.
+# In edge mode the edge server is the PHP webserver: there is no separate one to choose. Edge mode is the internal
+# nginx-proxy's link, not the front's name: a 1.x engine fronted by apache has no internal proxy yet, and its switch
+# moves the front to nginx-proxy.
 refuse_php_webserver_in_edge_mode() {
     local proxy_server
     proxy_server=$(current_proxy_server)
-    [ "$proxy_server" = nginx-proxy ] && return 1
+    [ "$(current_internal_proxy)" = nginx-proxy ] || return 1
     echo ""
     echo "The proxy server is '$proxy_server': in edge mode the PHP webserver is the edge server itself."
     echo "Switch the proxy server back to nginx-proxy first (webserver.sh --proxy-server nginx-proxy), which makes"

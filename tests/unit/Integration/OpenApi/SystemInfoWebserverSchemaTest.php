@@ -36,7 +36,15 @@ class SystemInfoWebserverSchemaTest extends TestCase
         $schemas = $spec['components']['schemas'];
         $webserver = $schemas['WebserverDetails']['properties'];
 
-        $this->assertSame(['proxy_server', 'php_webserver', 'php', 'name', 'version', 'slug', 'metadata'], array_keys($webserver));
+        $this->assertSame(
+            ['proxy_server', 'proxy_server_choices', 'edge_mode', 'php_webserver', 'php', 'name', 'version', 'slug', 'metadata'],
+            array_keys($webserver)
+        );
+        $this->assertSame(
+            ['nginx-proxy', 'apache', 'nginx', 'litespeed', 'openlitespeed'],
+            $webserver['proxy_server']['enum']
+        );
+        $this->assertSame('boolean', $webserver['edge_mode']['type']);
         $this->assertSame(['account', 'apache', 'nginx', 'litespeed', 'openlitespeed'], $webserver['php_webserver']['enum']);
         $this->assertSame(['php-fpm', 'lsphp'], $webserver['php']['properties']['runtime']['enum']);
         $this->assertSame('string', $webserver['version']['type']);

@@ -52,6 +52,20 @@ final class WebserverHostDouble extends System
         if (array_slice($argv, 0, 3) === ['ls', '-1', '--']) {
             return isset($this->files[$argv[3]]) ? FakeProcess::ok() : FakeProcess::failed();
         }
+        if (array_slice($argv, 0, 3) === ['ls', '-1A', '--']) {
+            $names = [];
+            foreach (array_keys($this->files) as $file) {
+                if (dirname((string) $file) === $argv[3]) {
+                    $names[] = basename((string) $file);
+                }
+            }
+            if ($names === []) {
+                return FakeProcess::failed();
+            }
+            sort($names);
+
+            return FakeProcess::ok(implode("\n", $names));
+        }
         if (array_slice($argv, 0, 2) === ['mv', '--']) {
             $this->move($argv[2], $argv[3]);
         }
@@ -111,6 +125,12 @@ final class WebserverHostDouble extends System
 
             public function directoryExists(string $path): bool
             {
+                foreach (array_keys($this->host->files) as $file) {
+                    if (str_starts_with((string) $file, rtrim($path, '/').'/')) {
+                        return true;
+                    }
+                }
+
                 return false;
             }
 

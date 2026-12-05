@@ -1,0 +1,384 @@
+<?php
+
+namespace Tests\Integration\System\Webserver;
+
+use App\Models\Domain;
+use App\Models\ProxyRule;
+use App\Models\Setting;
+use App\Models\User;
+use App\System\Services\Webserver;
+use App\System\Services\Webserver\Apache;
+use App\System\Services\Webserver\Litespeed;
+use App\System\Services\Webserver\Nginx;
+use App\System\Services\Webserver\NginxProxy;
+use App\System\Services\Webserver\Openlitespeed;
+use App\System\Services\Webserver\ProxyServer;
+use Tests\Support\InMemoryDatabase;
+use Tests\Support\TestNetwork;
+use Tests\TestCase;
+
+/**
+ * Design C against an in-memory host: a customer's webserver at the edge on 80/443, one generic vhost per Docker
+ * project and one for the panel forwarding to nginx-proxy on 127.0.0.1:8099, and nginx-proxy itself in internal mode
+ * for those Docker projects only.
+ */
+class EdgeProxyServerTest extends TestCase
+{
+    use InMemoryDatabase;
+
+    private const NGINX = '/opt/engine/webserver-config/nginx';
+
+    private const APACHE = '/opt/engine/webserver-config/apache';
+
+    private const OLS = '/opt/engine/webserver-config/openlitespeed';
+
+    private const LS = '/opt/engine/webserver-config/litespeed';
+
+    private const PROXY = '/opt/engine/webserver-config/nginx-proxy';
+
+    private WebserverHostDouble $host;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->bootInMemoryDatabase();
+        Setting::setRuntimeSettings([
+            'default_ipv4' => TestNetwork::DOCUMENTATION_2,
+            'default_ipv6' => '2001:db8::7',
+            'modsec' => json_encode(['mode' => 'on', 'enabled_rulesets' => []]),
+        ]);
+        config(['env.APP_LITE_PROXY_ENABLED' => false]);
+        $templates = dirname(base_path()).'/templates';
+        $this->host = new WebserverHostDouble($templates);
+        foreach (['webserver-nginx', 'webserver-apache', 'webserver-nginx-proxy', 'virtualHost-nginx-app-lite', 'virtualHost-apache-app-lite'] as $name) {
+            $this->host->files["/opt/engine/templates/{$name}.blade.php"] = (string) file_get_contents("{$templates}/{$name}.blade.php");
+        }
+        $this->host->files[self::OLS.'/httpd_config.conf'] = "serverName engine\n\nextProcessorListPlaceholder\n";
+        $this->host->files[self::LS.'/httpd_config.xml'] = "<?xml version=\"1.0\"?>\n<httpServerConfig>\n  <listenerList>\n  </listenerList>\n  <extProcessorList>\n  </extProcessorList>\n  <virtualHostList>\n  </virtualHostList>\n</httpServerConfig>\n";
+        putenv('PA_ROOT_LOCAL_ROOTS={"engine":"/opt/engine"}');
+    }
+
+    protected function tearDown(): void
+    {
+        putenv('PA_ROOT_LOCAL_ROOTS');
+        (new \ReflectionProperty(Webserver::class, 'currentWebserver'))->setValue(null, null);
+        Setting::clearRuntimeSettings();
+        parent::tearDown();
+    }
+
+    // ---------------------------------------------------------------- edge vhosts per server
+
+    public function test_an_nginx_edge_vhost_forwards_any_path_to_the_internal_proxy_with_tls_and_the_visitor(): void
+    {
+        $this->currentWebserver('nginx');
+        $domain = $this->dockerDomain('shop', 'shop.test', ['pem', 'key']);
+
+        (new Nginx($this->host))->edge()->createDomainConfig($domain);
+
+        $vhost = $this->host->files[self::NGINX.'/vhosts/shop.test.conf'];
+        // TLS with the project's own certificate, the same files nginx-proxy holds.
+        $this->assertStringContainsString("listen {$this->address()}:443 ssl;", $vhost);
+        $this->assertStringContainsString('http2 on;', $vhost);
+        $this->assertStringContainsString('ssl_certificate '.$this->projectDir('shop').'/ssl-certs/shop.test.pem;', $vhost);
+        $this->assertStringContainsString('ssl_certificate_key '.$this->projectDir('shop').'/ssl-certs/shop.test.key;', $vhost);
+        // Everything, and only one location: no per-path WebSocket section to get wrong.
+        $this->assertStringContainsString('proxy_pass http://'.TestNetwork::LOOPBACK.':8099;', $vhost);
+        // One proxying location for every path; nothing per path, so no WebSocket section can name the wrong host.
+        $this->assertSame(1, substr_count($vhost, 'proxy_pass http://'.TestNetwork::LOOPBACK.':8099;'));
+        $this->assertStringNotContainsString('location /ws', $vhost);
+        $this->assertStringNotContainsString('socket.io', $vhost);
+        $this->assertStringContainsString('proxy_http_version 1.1;', $vhost);
+        $this->assertStringContainsString('proxy_set_header Upgrade $http_upgrade;', $vhost);
+        $this->assertStringContainsString('proxy_set_header Connection $pa_connection_upgrade;', $vhost);
+        $this->assertStringContainsString('set $pa_connection_upgrade upgrade;', $vhost);
+        // What the internal nginx-proxy routes and reports with.
+        $this->assertStringContainsString('proxy_set_header Host $host;', $vhost);
+        $this->assertStringContainsString('proxy_set_header X-Forwarded-Proto $scheme;', $vhost);
+        $this->assertStringContainsString('proxy_set_header X-Forwarded-Host $host;', $vhost);
+        $this->assertStringContainsString('proxy_set_header X-Forwarded-Port $server_port;', $vhost);
+        $this->assertStringContainsString('proxy_set_header X-Forwarded-For ', $vhost);
+        $this->assertStringContainsString('proxy_buffering off;', $vhost);
+        $this->assertStringContainsString('proxy_read_timeout 3600s;', $vhost);
+        // :80 redirects, except the challenge the certificate needed before this vhost could exist.
+        $this->assertStringContainsString('return 301 https://$host$request_uri;', $vhost);
+    }
+
+    public function test_an_edge_vhost_answers_the_acme_challenge_from_the_engine_store(): void
+    {
+        $this->currentWebserver('nginx');
+        $domain = $this->dockerDomain('shop', 'shop.test', ['pem', 'key']);
+        $this->host->files['/opt/engine/data/webserver/acme-challenges/shop.test/token'] = 'token.content';
+
+        (new Nginx($this->host))->edge()->createDomainConfig($domain);
+
+        $vhost = $this->host->files[self::NGINX.'/vhosts/shop.test.conf'];
+        $this->assertStringContainsString('location ^~ /.well-known/acme-challenge/ {', $vhost);
+        $this->assertStringContainsString('alias /opt/engine/data/webserver/acme-challenges/shop.test/;', $vhost);
+        $this->assertStringContainsString('default_type text/plain;', $vhost);
+    }
+
+    public function test_an_edge_php_site_vhost_is_the_front_one(): void
+    {
+        $this->currentWebserver('nginx');
+        $domain = $this->phpDomain('alice', 'alice.test', ['pem', 'key']);
+
+        (new Nginx($this->host))->edge()->createDomainConfig($domain);
+
+        $vhost = $this->host->files[self::NGINX.'/vhosts/alice.test.conf'];
+        $this->assertStringContainsString('fastcgi_pass $userhost:9082;', $vhost);
+        $this->assertStringNotContainsString(TestNetwork::LOOPBACK.':8099', $vhost);
+    }
+
+    public function test_an_apache_edge_vhost_relays_the_upgrade_on_any_path_and_keeps_the_host(): void
+    {
+        $this->currentWebserver('apache');
+        $domain = $this->dockerDomain('shop', 'shop.test', ['crt', 'key', 'ca']);
+
+        (new Apache($this->host))->edge()->createDomainConfig($domain);
+
+        $vhost = $this->host->files[self::APACHE.'/vhosts/shop.test.conf'];
+        $this->assertStringContainsString('<VirtualHost *:443>', $vhost);
+        $this->assertStringContainsString('SSLCertificateFile '.$this->projectDir('shop').'/ssl-certs/shop.test.crt', $vhost);
+        $this->assertStringContainsString('SSLCertificateKeyFile '.$this->projectDir('shop').'/ssl-certs/shop.test.key', $vhost);
+        // upgrade=websocket is what makes one generic ProxyPass carry the upgrade on any path (Apache 2.4.47+).
+        $this->assertStringContainsString('ProxyPass        / http://'.TestNetwork::LOOPBACK.':8099/ upgrade=websocket flushpackets=on', $vhost);
+        $this->assertStringContainsString('ProxyPassReverse / http://'.TestNetwork::LOOPBACK.':8099/', $vhost);
+        $this->assertStringContainsString('ProxyPreserveHost On', $vhost);
+        $this->assertStringContainsString('RequestHeader set X-Forwarded-Proto "https"', $vhost);
+        $this->assertStringContainsString('RequestHeader set X-Forwarded-Host  "shop.test"', $vhost);
+        $this->assertStringContainsString('RequestHeader set X-Forwarded-Port  "443"', $vhost);
+        $this->assertStringContainsString('RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]', $vhost);
+    }
+
+    public function test_an_edge_rebuild_writes_the_panel_catch_all_to_the_vhost_read_first(): void
+    {
+        $this->currentWebserver('apache');
+
+        (new Apache($this->host))->edge()->rebuildConfig([]);
+
+        $panel = $this->host->files[self::APACHE.'/vhosts/app-lite.conf'];
+        $this->assertStringContainsString('<VirtualHost *:80>', $panel);
+        $this->assertStringContainsString('<VirtualHost *:443>', $panel);
+        $this->assertStringContainsString('ProxyPass        / http://'.TestNetwork::LOOPBACK.':8099/ upgrade=websocket', $panel);
+        $this->assertStringContainsString('SSLCertificateFile', $panel);
+    }
+
+    public function test_an_openlitespeed_edge_vhost_has_the_two_generic_entries_and_the_access_control(): void
+    {
+        $this->currentWebserver('openlitespeed');
+        $domain = $this->dockerDomain('shop', 'shop.test', ['pem', 'key']);
+        $this->host->files['/opt/engine/data/webserver/acme-challenges/shop.test/token'] = 'token.content';
+
+        (new Openlitespeed($this->host))->edge()->rebuildConfig([$domain]);
+
+        $vhost = $this->host->files[self::OLS.'/vhosts/shop.test.conf'];
+        $this->assertStringContainsString("accessControl  {\n  allow                   *\n}", $vhost);
+        $this->assertStringContainsString("context / {\n  type                    proxy\n  handler                 proxy-nginx-proxy", $vhost);
+        $this->assertStringContainsString("websocket / {\n  address                 ".TestNetwork::LOOPBACK.':8099', $vhost);
+        $this->assertStringContainsString('context /.well-known/acme-challenge/ {', $vhost);
+        $this->assertStringContainsString('allowBrowse             1', $vhost);
+        $this->assertStringContainsString('vhssl  {', $vhost);
+        $this->assertStringContainsString($this->projectDir('shop').'/ssl-certs/shop.test.pem', $vhost);
+
+        // The proxy external app the vhost names, and the panel the listeners send everything else to.
+        $main = $this->host->files[self::OLS.'/httpd_config.conf'];
+        $this->assertStringContainsString('extprocessor proxy-nginx-proxy {', $main);
+        $this->assertStringContainsString('address                 http://'.TestNetwork::LOOPBACK.':8099', $main);
+        $panel = $this->host->files[self::OLS.'/vhosts/fallback.conf'];
+        $this->assertStringContainsString('handler                 proxy-nginx-proxy', $panel);
+        $this->assertStringContainsString('websocket / {', $panel);
+        // The listener maps the project's name to its vhost.
+        $this->assertStringContainsString('map shop.test shop.test', $main);
+    }
+
+    public function test_a_litespeed_edge_vhost_is_the_same_pair_in_xml(): void
+    {
+        $this->currentWebserver('litespeed');
+        $domain = $this->dockerDomain('shop', 'shop.test', ['pem', 'key']);
+
+        (new Litespeed($this->host))->edge()->rebuildConfig([$domain]);
+
+        $vhost = $this->host->files[self::LS.'/vhosts/shop.test.xml'];
+        $this->assertStringContainsString('<uri>/</uri>', $vhost);
+        $this->assertStringContainsString('<type>proxy</type>', $vhost);
+        $this->assertStringContainsString('<handler>proxy-nginx-proxy</handler>', $vhost);
+        $this->assertStringContainsString('<websocketList>', $vhost);
+        $this->assertStringContainsString('<address>'.TestNetwork::LOOPBACK.':8099</address>', $vhost);
+        $this->assertStringContainsString('<allow>*</allow>', $vhost);
+        $this->assertStringContainsString('<vhssl>', $vhost);
+
+        $main = $this->host->files[self::LS.'/httpd_config.xml'];
+        $this->assertStringContainsString('<name>proxy-nginx-proxy</name>', $main);
+        $this->assertStringContainsString('<address>'.TestNetwork::LOOPBACK.':8099</address>', $main);
+    }
+
+    // ---------------------------------------------------------------- the internal nginx-proxy
+
+    public function test_the_internal_nginx_proxy_listens_on_loopback_only_and_keeps_every_other_port(): void
+    {
+        $this->currentWebserver('nginx-proxy');
+        Setting::setRuntimeSettings([
+            'default_ipv4' => TestNetwork::DOCUMENTATION_2,
+            'https_ports' => json_encode([8443]),
+        ]);
+        $domain = $this->dockerDomain('shop', 'shop.test', ['pem', 'key'], ['https_ports' => [8443]]);
+
+        (new NginxProxy($this->host))->internal()->rebuildConfig([$domain]);
+
+        $main = $this->host->files[self::PROXY.'/nginx.conf'];
+        $this->assertStringContainsString('listen '.TestNetwork::LOOPBACK.':8099 default_server;', $main);
+        $this->assertStringNotContainsString(':80 default_server', $main);
+        $this->assertStringNotContainsString(':443 ssl default_server', $main);
+        $this->assertStringContainsString('real_ip_header X-Forwarded-For;', $main);
+        // :8443 and its siblings stay bound here, with TLS, because the edge server does not take them.
+        $this->assertStringContainsString('listen '.TestNetwork::DOCUMENTATION_2.':8443 ssl default_server;', $main);
+        $this->assertStringContainsString('ssl_certificate', $main);
+        // Raw TCP/UDP is still nginx-proxy's.
+        $this->assertStringContainsString('stream {', $main);
+        $this->assertStringContainsString('include /opt/panelalpha/shared-hosting/webserver-config/nginx-proxy/stream[.]conf;', $main);
+    }
+
+    public function test_an_internal_docker_vhost_is_plain_loopback_and_passes_the_visitors_scheme_on(): void
+    {
+        $this->currentWebserver('nginx-proxy');
+        $domain = $this->dockerDomain('shop', 'shop.test', ['pem', 'key']);
+
+        (new NginxProxy($this->host))->internal()->rebuildConfig([$domain]);
+
+        $vhost = $this->host->files[self::PROXY.'/vhosts/shop.test.conf'];
+        $this->assertStringContainsString('listen '.TestNetwork::LOOPBACK.':8099;', $vhost);
+        $this->assertStringNotContainsString('listen 80;', $vhost);
+        $this->assertStringNotContainsString('ssl_certificate', $vhost);
+        $this->assertStringNotContainsString('http2 on;', $vhost);
+        $this->assertStringContainsString('set_real_ip_from '.TestNetwork::LOOPBACK.';', $vhost);
+        $this->assertStringContainsString('real_ip_recursive on;', $vhost);
+        // The app sees https because the edge said so, not because this hop is.
+        $this->assertStringContainsString('proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;', $vhost);
+        $this->assertStringContainsString('proxy_set_header Host $host;', $vhost);
+        // Suspension, site passwords and ModSecurity stay here, where they already were.
+        $this->assertStringContainsString('location /shop-error-pages/', $vhost);
+    }
+
+    public function test_an_internal_rebuild_keeps_no_php_site_vhost(): void
+    {
+        $this->currentWebserver('nginx-proxy');
+        $php = $this->phpDomain('alice', 'alice.test', ['pem', 'key']);
+
+        (new NginxProxy($this->host))->internal()->rebuildConfig([$php]);
+
+        $this->assertArrayNotHasKey(self::PROXY.'/vhosts/alice.test.conf', $this->host->files);
+    }
+
+    public function test_the_internal_proxy_reloads_and_restarts_as_sites_proxy(): void
+    {
+        $this->currentWebserver('nginx-proxy');
+        $proxy = (new NginxProxy($this->host))->internal();
+
+        $proxy->reload();
+        $proxy->restart();
+
+        $this->assertSame('sites-proxy', $proxy->serviceName());
+        $actions = array_column($this->requests(), 0);
+        $this->assertContains('compose.proxyNginxReload', $actions);
+        $this->assertNotContains('compose.nginxReload', $actions);
+    }
+
+    public function test_the_front_nginx_proxy_still_listens_on_every_address(): void
+    {
+        $this->currentWebserver('nginx-proxy');
+
+        (new NginxProxy($this->host))->rebuildConfig([]);
+
+        $main = $this->host->files[self::PROXY.'/nginx.conf'];
+        $this->assertStringContainsString('listen '.TestNetwork::DOCUMENTATION_2.':80 default_server;', $main);
+        $this->assertStringContainsString('listen '.TestNetwork::DOCUMENTATION_2.':443 ssl default_server;', $main);
+        $this->assertStringNotContainsString(':8099', $main);
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private function projectDir(string $username): string
+    {
+        return $this->host->projectDirPath($username);
+    }
+
+    private function address(): string
+    {
+        return TestNetwork::DOCUMENTATION_2;
+    }
+
+    private function currentWebserver(?string $slug): void
+    {
+        (new \ReflectionProperty(Webserver::class, 'currentWebserver'))->setValue(null, $slug);
+    }
+
+    /**
+     * @param  list<string>  $certs
+     * @param  array<string, mixed>  $details
+     */
+    private function dockerDomain(string $username, string $name, array $certs, array $details = []): Domain
+    {
+        $user = $this->makeUser($username, ['template' => 'dind'], $name);
+        $domain = $this->makeMainDomain($user, $name);
+        $domain->setDetails(['document_root' => '', ...$details]);
+        $domain->save();
+        $this->writeCertificates($username, $name, $certs);
+        $this->dockerRule($user, $name);
+
+        return $domain;
+    }
+
+    /** @param  list<string>  $certs */
+    private function phpDomain(string $username, string $name, array $certs): Domain
+    {
+        $user = $this->makeUser($username, [], $name);
+        $domain = $this->makeMainDomain($user, $name);
+        $domain->setDetails(['document_root' => "/{$name}/public_html", 'php_version' => '8.2']);
+        $domain->save();
+        $this->writeCertificates($username, $name, $certs);
+
+        return $domain;
+    }
+
+    /** @param  list<string>  $certs */
+    private function writeCertificates(string $username, string $name, array $certs): void
+    {
+        $dir = $this->host->projectDirPath($username).'/ssl-certs';
+        foreach ($certs as $extension) {
+            $this->host->files["{$dir}/{$name}.{$extension}"] = $extension;
+        }
+    }
+
+    private function dockerRule(User $user, string $name): void
+    {
+        $rule = new ProxyRule;
+        $rule->fill([
+            'user_id' => $user->id,
+            'transport' => 'http',
+            'server_name' => $name,
+            'listen_port' => 443,
+            'listen_ip' => '*',
+            'upstream_host' => $user->username,
+            'upstream_port' => 8090,
+            'upstream_protocol' => 'http',
+            'enabled' => true,
+            'is_generated' => true,
+        ]);
+        $rule->save();
+    }
+
+    /** @return list<array{?string, list<string>}> */
+    private function requests(): array
+    {
+        $requests = [];
+        foreach ($this->host->journal as $entry) {
+            if (preg_match('/^(?:exec|run) (\[.*\])$/', $entry, $m) !== 1) {
+                continue;
+            }
+            $argv = json_decode($m[1], true);
+            $requests[] = [\Tests\Support\LocalRoot::action($argv), \Tests\Support\LocalRoot::values($argv)];
+        }
+
+        return $requests;
+    }
+}

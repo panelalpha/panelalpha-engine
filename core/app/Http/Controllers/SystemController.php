@@ -769,10 +769,11 @@ class SystemController extends Controller
      */
     private static function refusePhpWebserverInEdgeMode(System $system, string $field): void
     {
-        $proxyServer = $system->webserver()->proxyServer();
-        if (! ProxyServer::isEdge($proxyServer)) {
+        $webserver = $system->webserver();
+        if (! $webserver->isEdge()) {
             return;
         }
+        $proxyServer = $webserver->proxyServer();
 
         throw ValidationException::withMessages([$field => [
             "The proxy server is '{$proxyServer}': in edge mode the PHP webserver is the edge server itself. "

@@ -3,6 +3,7 @@
 namespace App\OpenApi\Schemas;
 
 use App\System\Services\Webserver\PhpServer;
+use App\System\Services\Webserver\ProxyServer;
 use OpenApi\Attributes as OA;
 
 /**
@@ -16,18 +17,36 @@ use OpenApi\Attributes as OA;
         new OA\Property(
             property: 'proxy_server',
             type: 'string',
+            enum: ProxyServer::CHOICES,
             example: 'nginx-proxy',
             description: 'The webserver on 80/443: TLS and certificates, ModSecurity, site passwords, logs and statistics, '
-                .'and the routing of Docker projects and the panel. Always nginx-proxy; it cannot be changed.',
+                .'and the routing of Docker projects and the panel. `nginx-proxy` (the default) does all of it; an edge '
+                .'server does it exactly as before Docker projects existed and forwards Docker projects and the panel to '
+                .'nginx-proxy on 127.0.0.1:8099. Change it with PUT /system/proxy-server.',
+        ),
+        new OA\Property(
+            property: 'proxy_server_choices',
+            type: 'array',
+            items: new OA\Items(type: 'string', enum: ProxyServer::CHOICES),
+            example: ['nginx-proxy', 'apache', 'nginx', 'litespeed', 'openlitespeed'],
+            description: 'The proxy server values PUT /system/proxy-server accepts.',
+        ),
+        new OA\Property(
+            property: 'edge_mode',
+            type: 'boolean',
+            example: false,
+            description: 'True while an edge server holds 80/443: it serves the PHP sites itself, so `php_webserver` is '
+                .'the edge server and PUT /system/php-webserver is refused.',
         ),
         new OA\Property(
             property: 'php_webserver',
             type: 'string',
             enum: PhpServer::CHOICES,
             example: 'account',
-            description: 'What serves PHP hosting sites behind the proxy server: `account` is Apache inside each '
-                .'account container (the default); apache, nginx, litespeed and openlitespeed are one shared webserver '
-                .'on 127.0.0.1:8098 serving every PHP site. Change it with PUT /system/php-webserver.',
+            description: 'What serves PHP hosting sites: `account` is Apache inside each account container (the '
+                .'default); apache, nginx, litespeed and openlitespeed are one shared webserver behind nginx-proxy on '
+                .'127.0.0.1:8098, serving every PHP site. In edge mode this is the edge server itself. Change it with '
+                .'PUT /system/php-webserver.',
         ),
         new OA\Property(
             property: 'php',
