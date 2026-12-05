@@ -126,25 +126,23 @@ core_artisan() {
     fi
 }
 
-# Every project's configuration written again. Choosing a PHP webserver rebuilds the projects, because their container
-# stack changes with it; choosing the proxy server does not touch a project's files or its PHP, so only the vhosts are
-# written (--no-reload: the front is recreated on the new configuration a moment later).
+# Every project rebuilt for its PHP webserver: its container gets the PHP that webserver talks to, and its sites'
+# configuration is written for the proxy server and the PHP webserver, each reloaded as soon as that project is ready.
 rebuild_vhosts() {
     core_artisan users:rebuild --all --wipe-vhosts-dir -v
 }
 
-# The account containers' PHP stack follows the PHP webserver: php-fpm for apache and nginx, lsphp for the LiteSpeed
-# pair, Apache plus php-fpm for `account`. A switch that changes the PHP webserver changes it, so every project is
-# rebuilt; a switch between the two nginx-proxy-only states (a serial number, say) does not.
-rebuild_projects_for_stack() {
-    rebuild_vhosts
+# The PHP webserver's own configuration and every PHP site's, rendered without reloading anything, so it can start
+# before the projects are rebuilt.
+render_php_webserver() {
+    core_artisan system:php-webserver:render
 }
 
-render_vhosts() {
-    core_artisan system:webserver:render -v
+compose() {
+    docker compose -f $ENGINE_DIR/docker-compose.yml "$@"
 }
 
-# The (Open)LiteSpeed config file the engine edits, which the image seeds into an empty config directory at start.
+# The (Open)LiteSpeed config file the engine edits.
 litespeed_config_file() {
     case $1 in
     litespeed) echo "$ENGINE_DIR/webserver-config/litespeed/httpd_config.xml" ;;
@@ -152,7 +150,24 @@ litespeed_config_file() {
     esac
 }
 
-# Every Docker project and the panel need nginx-proxy in front; an engine still fronted by another webserver (1.x) is
+# (Open)LiteSpeed's image copies its default configuration only into an empty conf directory, and the engine has
+# already written files there (update-cloudflare-ips.sh, serial.no), so a first start would find no httpd_config and
+# crash-loop. The defaults are copied from the image while the real config file is missing, keeping those files.
+seed_litespeed_config() {
+    local config
+    config=$(litespeed_config_file "$1")
+    [ -n "$config" ] || return 0
+    [ -f "$config" ] && return 0
+    mkdir -p "$(dirname "$config")"
+    compose run --rm --no-deps --entrypoint sh sites-backend -c 'cp -Rn /usr/local/lsws/.conf/. /usr/local/lsws/conf/' >/dev/null
+    if [ ! -f "$config" ]; then
+        echo "The default $1 configuration could not be copied from its image ($(basename "$config") is missing)" >&2
+        return 1
+    fi
+    echo "Default $1 configuration copied from its image"
+}
+
+# Every Docker project and the panel need nginx-proxy in front; an engine still fronted by another webserver is
 # moved, and that webserver's compose copy is kept beside it.
 ensure_nginx_proxy_front() {
     local link="$ENGINE_DIR/docker-compose.yml-webserver"
@@ -160,11 +175,125 @@ ensure_nginx_proxy_front() {
         return 0
     fi
     echo "Moving the front on 80/443 to nginx-proxy"
-    docker compose -f $ENGINE_DIR/docker-compose.yml down sites-http
+    compose down sites-http
     if [ -f "$link" ] && [ ! -L "$link" ]; then
         cp -p "$link" "$link.pre-php-server"
     fi
     ln -sfn $ENGINE_DIR/docker-compose.yml-nginx-proxy "$link"
+    compose up -d sites-http
+}
+
+# How long the PHP webserver and a PHP site get to answer before the switch counts as failed.
+WAIT_SECONDS=${WEBSERVER_WAIT_SECONDS:-60}
+
+# sites-backend listening on 127.0.0.1:8098, as the proxy server reaches it.
+php_webserver_listening() {
+    ss -Hltn 'sport = :8098' 2>/dev/null | grep -q '127\.0\.0\.1:8098'
+}
+
+wait_php_webserver_listening() {
+    local waited=0
+    until php_webserver_listening; do
+        if [ "$waited" -ge "$WAIT_SECONDS" ]; then
+            echo "The $1 PHP webserver did not start listening on 127.0.0.1:8098 within ${WAIT_SECONDS}s" >&2
+            compose logs --tail 20 sites-backend >&2 2>&1 || true
+            return 1
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+}
+
+# One PHP site, as the proxy server routes it to the chosen PHP webserver: the name of its vhost and the address the
+# proxy server listens on for it. Nothing when there is no PHP site.
+php_site_probe() {
+    local server=$1 vhost upstream
+    [ "$server" = account ] && upstream='proxy_pass http://$userhost:80;' || upstream='proxy_pass http://127.0.0.1:8098;'
+    for vhost in "$ENGINE_DIR"/webserver-config/nginx-proxy/vhosts/*.conf; do
+        [ -f "$vhost" ] || continue
+        grep -qF "$upstream" "$vhost" || continue
+        # A suspended account's page answers 503 on purpose.
+        grep -q 'account-suspended' "$vhost" && continue
+        printf '%s %s\n' "$(basename "$vhost" .conf)" \
+            "$(sed -n 's/^[[:space:]]*listen[[:space:]]\{1,\}\([0-9.]\{7,\}\):80[;[:space:]].*/\1/p' "$vhost" | head -n1)"
+        return 0
+    done
+}
+
+# A request through the proxy server to one PHP site, retried while PHP warms up: anything but a gateway error means
+# the PHP webserver and PHP answered. With no PHP site there is nothing to ask.
+check_php_site() {
+    local probe domain address code waited=0
+    probe=$(php_site_probe "$1")
+    [ -n "$probe" ] || return 0
+    read -r domain address <<<"$probe"
+    while :; do
+        code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Host: $domain" "http://${address:-127.0.0.1}/" 2>/dev/null)
+        case "$code" in
+        '' | 000 | 502 | 503 | 504) ;;
+        *) return 0 ;;
+        esac
+        if [ "$waited" -ge "$WAIT_SECONDS" ]; then
+            echo "$domain still answers ${code:-nothing} through nginx-proxy after ${WAIT_SECONDS}s" >&2
+            return 1
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+}
+
+# Points PHP sites at $1 and waits until they answer through it. The new PHP webserver is rendered and started before
+# the projects are rebuilt, so each site is down only while its own project is rebuilt; the one it replaces stops
+# just before (a shared one holds 127.0.0.1:8098), or once every project is back in its container (account).
+switch_php_webserver() {
+    local server=$1
+
+    if [ "$server" = litespeed ] && [ -n "$SERIAL_NO" ]; then
+        prepare_litespeed_serial
+    fi
+
+    ln -sfn $ENGINE_DIR/docker-compose.yml-php-server-$server $ENGINE_DIR/docker-compose.yml-php-server
+    ensure_nginx_proxy_front || return 1
+
+    if [ "$server" != account ]; then
+        seed_litespeed_config "$server" || return 1
+        render_php_webserver || { echo "The $server configuration could not be rendered" >&2; return 1; }
+        compose rm -sf sites-backend >/dev/null 2>&1 || true
+        compose up -d sites-backend || return 1
+        wait_php_webserver_listening "$server" || return 1
+    fi
+
+    PROJECTS_REBUILT=1
+    rebuild_vhosts || { echo "Rebuilding the projects for the $server PHP webserver failed" >&2; return 1; }
+
+    if [ "$server" = account ]; then
+        compose rm -sf sites-backend >/dev/null 2>&1 || true
+    fi
+    check_php_site "$server"
+}
+
+# A switch that failed before any project was rebuilt re-pointed no site: the link and the PHP webserver it stopped
+# come back, without rebuilding every project again.
+restore_php_webserver() { # <previous>
+    ln -sfn $ENGINE_DIR/docker-compose.yml-php-server-$1 $ENGINE_DIR/docker-compose.yml-php-server
+    if [ "$1" = account ]; then
+        compose rm -sf sites-backend >/dev/null 2>&1 || true
+        return 0
+    fi
+    compose up -d --force-recreate sites-backend || return 1
+    wait_php_webserver_listening "$1"
+}
+
+# The vhosts a PHP webserver no longer in use keeps, and the copies OpenLiteSpeed's console leaves beside its own.
+clean_php_webserver_vhosts() { # <previous> <current>
+    local dir
+    case $1 in
+    apache | nginx | litespeed | openlitespeed)
+        [ "$1" = "$2" ] || rm -rf "$ENGINE_DIR/webserver-config/$1/vhosts/"*
+        ;;
+    esac
+    dir="$ENGINE_DIR/webserver-config/openlitespeed/vhosts"
+    rm -f "$dir"/*.conf.txt "$dir"/*.conf0 2>/dev/null || true
 }
 
 # In edge mode the edge server is the PHP webserver: there is no separate one to choose. Edge mode is the internal
@@ -183,8 +312,7 @@ refuse_php_webserver_in_edge_mode() {
 }
 
 set_webserver() {
-    local server=$1 config
-    refuse_php_webserver_in_edge_mode
+    local server=$1 previous
     case $server in
     nginx-proxy | account)
         server=account
@@ -205,33 +333,25 @@ set_webserver() {
         exit 0
     fi
 
-    if [ "$server" == "litespeed" ] && [ -n "$SERIAL_NO" ]; then
-        prepare_litespeed_serial
+    previous=$(current_php_server)
+    PROJECTS_REBUILT=0
+    if ! switch_php_webserver "$server"; then
+        echo ""
+        echo "Switching the PHP webserver to '$server' failed; PHP sites did not answer through it."
+        if [ "$previous" != "$server" ]; then
+            echo "Putting the '$previous' PHP webserver back"
+            SERIAL_NO=""
+            if { [ "$PROJECTS_REBUILT" = 0 ] && restore_php_webserver "$previous"; } || switch_php_webserver "$previous"; then
+                clean_php_webserver_vhosts "$server" "$previous"
+                echo "The PHP webserver is '$previous' again."
+            else
+                echo "Putting '$previous' back failed too; run webserver.sh --php-webserver $previous again." >&2
+            fi
+        fi
+        echo ""
+        exit 1
     fi
-
-    # The PHP server being replaced stops first: its configuration is rewritten for the next one.
-    docker compose -f $ENGINE_DIR/docker-compose.yml rm -sf sites-backend >/dev/null 2>&1 || true
-    ensure_nginx_proxy_front
-    ln -sfn $ENGINE_DIR/docker-compose.yml-php-server-$server $ENGINE_DIR/docker-compose.yml-php-server
-    docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-http
-
-    # (Open)LiteSpeed seeds an empty config directory from its image when it starts, and the engine edits that file,
-    # so a first (Open)LiteSpeed starts before the render; every other PHP server starts after it, on loopback only,
-    # so a config left from a front on 80/443 never competes with nginx-proxy.
-    config=$(litespeed_config_file "$server")
-    if [ -n "$config" ] && [ ! -f "$config" ]; then
-        mkdir -p "$(dirname "$config")"
-        docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-backend
-        for _ in $(seq 1 60); do
-            [ -f "$config" ] && break
-            sleep 1
-        done
-    fi
-    rebuild_vhosts
-    if [ "$server" != account ]; then
-        docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-backend
-        docker compose -f $ENGINE_DIR/docker-compose.yml restart sites-backend
-    fi
+    clean_php_webserver_vhosts "$previous" "$server"
     echo ""
     echo "The PHP webserver is now '$server', behind the nginx-proxy proxy server"
     echo ""
