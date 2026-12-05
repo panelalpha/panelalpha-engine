@@ -634,21 +634,33 @@ class Webserver implements WebserverInterface
 
     public function rebuildDomains(): void
     {
-        $front = $this->driver();
-        $front->rebuildConfig();
-        $front->reload();
+        $this->renderConfiguration(true);
+    }
 
-        $backend = $this->phpServerDriver();
-        if ($backend !== null) {
-            $backend->rebuildConfig();
-            $this->reloadPhpServer($backend);
+    /**
+     * Every webserver's main configuration and every domain's vhost, for the mode the host state names. With $reload
+     * each is reloaded; without it the configuration is only written, which is what a switch between the proxy servers
+     * wants: the front is started on it a moment later, and the container it replaces cannot read it.
+     */
+    public function renderConfiguration(bool $reload = false): void
+    {
+        foreach ($this->domainDrivers() as $driver) {
+            $driver->rebuildConfig();
+            if (! $reload) {
+                continue;
+            }
+            if ($driver === $this->frontDriver()) {
+                $driver->reload();
+            } else {
+                $this->reloadPhpServer($driver);
+            }
         }
+    }
 
-        $internal = $this->internalProxyDriver();
-        if ($internal !== null) {
-            $internal->rebuildConfig();
-            $this->reloadPhpServer($internal);
-        }
+    /** The proxy server's driver, the one thing on 80/443. */
+    private function frontDriver(): WebserverInterface
+    {
+        return $this->driver();
     }
 
     /**

@@ -37,7 +37,7 @@ docker() {
     case "$args" in
     *" ps sites-http --format"*) printf 'com.panelalpha.webserver=%s\n' "$(current_proxy_server)" ;;
     *" ps -a sites-http"*) return 0 ;;
-    *" exec core php artisan users:rebuild-domains --all --no-reload"*) echo "render" >>"$TMP/calls" ;;
+    *" exec core php artisan system:webserver:render"*) echo "render" >>"$TMP/calls" ;;
     *" exec core php artisan users:rebuild"*) echo "rebuild" >>"$TMP/calls" ;;
     *" up -d sites-http"*)
         echo "up-front" >>"$TMP/calls"

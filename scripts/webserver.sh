@@ -134,7 +134,7 @@ rebuild_vhosts() {
 }
 
 render_vhosts() {
-    core_artisan users:rebuild-domains --all --no-reload -v
+    core_artisan system:webserver:render -v
 }
 
 # The (Open)LiteSpeed config file the engine edits, which the image seeds into an empty config directory at start.
