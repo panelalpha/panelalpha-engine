@@ -478,6 +478,79 @@ internal_proxy_answers() {
     timeout 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/8099' >/dev/null 2>&1
 }
 
+# The address the front answers HTTPS on, the first of front_probe_addresses that does; nothing when none does.
+front_address() {
+    local address status
+    command -v curl >/dev/null 2>&1 || return 0
+    for address in $(front_probe_addresses); do
+        status=$(curl -sk --noproxy '*' -o /dev/null -m 10 -w '%{http_code}' "https://$address/" 2>/dev/null)
+        if [ -n "$status" ] && [ "$status" != 000 ]; then
+            echo "$address"
+            return 0
+        fi
+    done
+}
+
+# The PHP sites the proxy server serves itself, by the vhosts it was given (a PHP handler, no suspension page): their
+# names, one per line, at most $1 of them.
+edge_php_sites() { # <proxy server> <limit>
+    local file
+    for file in "$ENGINE_DIR"/webserver-config/"$1"/vhosts/*.conf "$ENGINE_DIR"/webserver-config/"$1"/vhosts/*.xml; do
+        [ -f "$file" ] || continue
+        grep -qE 'fastcgi_pass|proxy:fcgi|lsapi' "$file" || continue
+        grep -q 'account-suspended' "$file" && continue
+        basename "$file" | sed -E 's/\.(conf|xml)$//'
+    done | head -n "$2"
+}
+
+# After the projects are rebuilt, the PHP sites the edge serves are asked over HTTPS through it until each answers
+# with anything but a gateway error, within $WAIT_SECONDS in all. One that still does not is named; the switch itself
+# stands, as the front and every other site serve.
+report_php_sites() { # <proxy server>
+    local address sites site code waited=0 pending=()
+    address=$(front_address)
+    [ -n "$address" ] || return 0
+    sites=$(edge_php_sites "$1" "${PHP_SITES_PROBED:-20}")
+    [ -n "$sites" ] || return 0
+    mapfile -t pending <<<"$sites"
+    while [ "${#pending[@]}" -gt 0 ]; do
+        local still=()
+        for site in "${pending[@]}"; do
+            code=$(curl -sk --noproxy '*' -o /dev/null -m 10 -w '%{http_code}' --resolve "$site:443:$address" "https://$site/" 2>/dev/null)
+            case "$code" in
+            '' | 000 | 502 | 503 | 504) still+=("$site") ;;
+            esac
+        done
+        pending=("${still[@]+"${still[@]}"}")
+        [ "${#pending[@]}" -gt 0 ] || break
+        if [ "$waited" -ge "$WAIT_SECONDS" ]; then
+            echo "Still not answering after ${WAIT_SECONDS}s: ${pending[*]} (see each project's logs; 'project:rebuild --project=<name>' redoes one)"
+            return 0
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+    echo "The PHP sites answer through '$1'."
+}
+
+# The loopback port the internal nginx-proxy will hold, tried before anything moves: a port something else holds, or a
+# firewall that rejects loopback connections to it, fails the switch while the current front still serves, where the
+# check after the swap had already taken 80/443 down. Our own internal nginx-proxy holding it already is fine.
+internal_port_usable() {
+    internal_proxy_answers && return 0
+    command -v python3 >/dev/null 2>&1 || return 0
+    python3 - "${INTERNAL_PROXY_PORT:-8099}" <<'PY' >/dev/null 2>&1
+import socket, sys
+port = int(sys.argv[1])
+server = socket.socket()
+server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+server.bind(("127.0.0.1", port))
+server.listen(1)
+socket.create_connection(("127.0.0.1", port), timeout=5).close()
+server.close()
+PY
+}
+
 wait_for() { # <function> <seconds>
     local check=$1 seconds=$2 i
     for ((i = 0; i < seconds; i++)); do
@@ -519,6 +592,14 @@ switch_proxy_server() {
             echo ""
             exit 0
         fi
+    fi
+
+    if [ "$server" != nginx-proxy ] && ! internal_port_usable; then
+        echo ""
+        echo "The internal nginx-proxy could not listen on and be reached at 127.0.0.1:8099 (another listener, or a firewall"
+        echo "rule on loopback); nothing was changed, and '$previous' still serves 80/443."
+        echo ""
+        exit 1
     fi
 
     if [ "$server" = litespeed ] && [ -n "$SERIAL_NO" ]; then
@@ -663,6 +744,7 @@ switch_proxy_server() {
         echo ""
         echo "The proxy server is now '$server' on 80/443, serving the PHP sites itself."
         echo "Docker projects and the panel are routed by nginx-proxy on 127.0.0.1:8099."
+        report_php_sites "$server"
     fi
     echo ""
     exit 0

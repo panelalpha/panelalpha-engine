@@ -77,6 +77,8 @@ wait_for() { "$1"; }
 front_answers() { [ ! -f "$TMP/fail-answer-$(current_proxy_server)" ]; }
 php_webserver_listening() { [ ! -f "$TMP/fail-backend" ]; }
 internal_proxy_answers() { [ ! -f "$TMP/fail-internal-answer" ]; }
+internal_port_usable() { [ ! -f "$TMP/fail-internal-port" ]; }
+report_php_sites() { echo "report-php-sites:$1" >>"$TMP/calls"; }
 
 engine() { # <front webserver> <php server> [internal proxy]
     ENGINE_DIR="$TMP/engine-$RANDOM"
@@ -92,7 +94,8 @@ engine() { # <front webserver> <php server> [internal proxy]
     ln -sfn "$ENGINE_DIR/docker-compose.yml-$1" "$ENGINE_DIR/docker-compose.yml-webserver"
     ln -sfn "$ENGINE_DIR/docker-compose.yml-php-server-$2" "$ENGINE_DIR/docker-compose.yml-php-server"
     ln -sfn "$ENGINE_DIR/docker-compose.yml-proxy-internal-${3:-none}" "$ENGINE_DIR/docker-compose.yml-proxy-internal"
-    rm -f "$TMP/calls" "$TMP/fail-front" "$TMP/fail-internal" "$TMP/fail-answer"-* "$TMP/fail-internal-answer" "$TMP/fail-backend"
+    rm -f "$TMP/calls" "$TMP/fail-front" "$TMP/fail-internal" "$TMP/fail-answer"-* "$TMP/fail-internal-answer" "$TMP/fail-backend" \
+        "$TMP/fail-internal-port"
     touch "$TMP/calls"
     SERIAL_NO=""
 }
@@ -106,8 +109,8 @@ out=$( (switch_proxy_server apache) 2>&1)
 check "nginx-proxy to apache: apache takes the front" "apache" "$(front_link)"
 check "nginx-proxy works internally for Docker projects" "nginx-proxy" "$(internal_link)"
 check "the edge serves the PHP sites itself: no shared PHP server" "account" "$(php_server_link)"
-check "render, then the internal proxy, then the front, and the backend goes" \
-    "render,rm-backend,down-front,up-internal,up-front,rebuild" "$(calls)"
+check "render, then the internal proxy, then the front, the backend goes, and the PHP sites are asked" \
+    "render,rm-backend,down-front,up-internal,up-front,rebuild,report-php-sites:apache" "$(calls)"
 check "and it says what serves what" "1" "$(grep -c "The proxy server is now 'apache' on 80/443, serving the PHP sites itself" <<<"$out")"
 
 engine apache account
@@ -158,6 +161,16 @@ engine nginx-proxy account
 touch "$TMP/fail-internal-answer"
 code=$( (switch_proxy_server nginx) >/dev/null 2>&1; echo $?)
 check "an internal proxy that does not answer on loopback fails the switch" "1" "$code"
+
+# Its port is tried before anything moves: one that cannot be used fails the switch with the front where it was.
+engine nginx-proxy account
+touch "$TMP/fail-internal-port"
+out=$( (switch_proxy_server apache) 2>&1)
+code=$( (switch_proxy_server apache) >/dev/null 2>&1; echo $?)
+check "a loopback port the internal proxy cannot use fails the switch" "1" "$code"
+check "  before anything moves: no render, no container touched, the links as they were" "|nginx-proxy none account" \
+    "$(calls)|$(front_link) $(internal_link) $(php_server_link)"
+check "  and it says the front still serves" "1" "$(grep -c "nothing was changed, and 'nginx-proxy' still serves 80/443" <<<"$out")"
 
 engine nginx-proxy account
 (main --proxy-server openlitespeed) >/dev/null 2>&1
@@ -211,7 +224,7 @@ engine nginx-proxy account
 touch "$TMP/no-image"
 out=$( (switch_proxy_server openlitespeed) 2>&1)
 check "the images the swap starts are fetched while the old front still serves" \
-    "seed:sites-http,render,pull:sites-http,pull:sites-proxy,rm-backend,down-front,up-internal,up-front,rebuild" "$(calls)"
+    "seed:sites-http,render,pull:sites-http,pull:sites-proxy,rm-backend,down-front,up-internal,up-front,rebuild,report-php-sites:openlitespeed" "$(calls)"
 rm -f "$TMP/no-image"
 
 echo "$PASS passed, $FAIL failed"

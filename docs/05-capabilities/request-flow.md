@@ -98,10 +98,13 @@ The choice that nginx-proxy's routing is the tested one still holds for anything
 
 A switch runs in the background and moves the two servers in a fixed order:
 
-1. Both sides' configuration is written before either is started, and every image the switch starts is pulled (or built) while the current front still serves.
-2. The inner server starts and is checked: the internal nginx-proxy on `127.0.0.1:8099`, or the shared PHP webserver on `127.0.0.1:8098`.
-3. Your webserver stops and the new front starts, and the switch checks that ports 80 and 443 answer before it reports success.
-4. If any step fails, the host state is put back, the previous front is started again and the switch exits non-zero with the reason. It never reports success after a failed step.
+1. Before anything moves, a switch to an edge server checks that `127.0.0.1:8099` can be listened on and reached. If another program holds that port, or a firewall rule rejects loopback connections to it, the switch stops there and the current front keeps serving.
+2. Both sides' configuration is written before either is started, and every image the switch starts is pulled (or built) while the current front still serves.
+3. The inner server starts and is checked: the internal nginx-proxy on `127.0.0.1:8099`, or the shared PHP webserver on `127.0.0.1:8098`.
+4. Your webserver stops and the new front starts, and the switch checks that ports 80 and 443 answer.
+5. The PHP hosting projects are rebuilt on the PHP their new webserver talks to, one after another. Container projects (the panel, Docker and git projects) keep running as they are, since nothing about them changes.
+6. At the edge, the PHP sites are asked over HTTPS through your webserver until they answer, for up to a minute. Any that still answer 502, 503 or 504 are named in the switch's output; the switch itself stands.
+7. If any step fails, the host state is put back, the previous front is started again and the switch exits non-zero with the reason. It never reports success after a failed step.
 
 Ports 80 and 443 are unbound for the moment between the two containers: that is the switch's only downtime.
 
