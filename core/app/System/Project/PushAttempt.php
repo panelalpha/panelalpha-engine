@@ -55,6 +55,14 @@ final class PushAttempt
     /** Rollback dumps a failed push left behind, which this push refuses to overwrite. */
     public bool $keptRollbacks = false;
 
+    /**
+     * The database and table restores a rollback could not finish: only these leave the target's data in question, so
+     * only these keep the rollback dumps. A target that could not be started again has its own data back already.
+     *
+     * @var list<string>
+     */
+    public array $unrestoredData = [];
+
     public DatabaseCopyResult $result;
 
     public ?KeptSite $keptSite = null;

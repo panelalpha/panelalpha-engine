@@ -75,6 +75,7 @@ The settings themselves are ordinary lines in `.env-core` and you can still edit
 | `pae project:health:report` | Checks every deployed application and reports the ones that have stopped serving themselves. |
 | `pae project:staging {project}` | Creates a linked staging copy. |
 | `pae project:push {project} {target}` | Pushes state between a staging pair. |
+| `pae project:push-rollbacks:discard {target}` | Removes the database dumps a failed push kept because it could not restore the target's databases from them. Until they are gone, every push to that target is refused. Run it once the target's databases are as they should be, restored from the dumps by hand or from a backup. Asks you to confirm; without a terminal it refuses unless you add `--force`. A push whose rollback restored the databases keeps no dumps, even if the target could not be started again. |
 | `pae project:limit:get --project={project}` | Shows disk, memory and CPU limits. |
 | `pae project:limit:set --project={project} --memory-limit=512` | Changes a limit. Memory is in megabytes, at least 6 (256 for a container project), and may not exceed what projects may have on this server. Every project has a memory limit, so it can be changed but not removed. Any other limit takes `-1` for unlimited. Asks you to confirm; `--force` skips that. |
 | `pae project:cpu-limit:apply --project={project}` | Puts the stored CPU limit of a container project on its running account. Use it when a limit was changed after the project was created and the project still runs with the old one. |

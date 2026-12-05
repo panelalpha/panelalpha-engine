@@ -313,7 +313,7 @@ class Projects
         ];
         $this->cleanupIncomingDir($fill->incomingDir);
         $this->resumeBoth($fill->fromProject, $fill->toProject);
-        if ($unrestored === [] && ! $fill->keptRollbacks) {
+        if ($fill->unrestoredData === [] && ! $fill->keptRollbacks) {
             $this->removeRollbackDir($fill->rollbackDir);
         }
 
@@ -487,8 +487,9 @@ class Projects
 
         if ($push->keptRollbacks) {
             throw new \RuntimeException(
-                "A previous push left the target's database rollback dumps in the core container at {$push->rollbackDir}; "
-                .'restore or remove them before pushing again.'
+                "A previous push left the target's database rollback dumps in the core container at {$push->rollbackDir}, "
+                ."as it could not restore the target's databases from them. Once those databases are as they should be, "
+                ."discard the dumps with `pae project:push-rollbacks:discard {$push->to->username}`, then push again."
             );
         }
 
@@ -655,7 +656,7 @@ class Projects
         $unrestored = $this->undoPush($push, $e);
         $this->cleanupIncomingDir($push->incomingDir);
         $this->resumeBoth($push->fromProject, $push->toProject);
-        if ($unrestored === [] && ! $push->keptRollbacks) {
+        if ($push->unrestoredData === [] && ! $push->keptRollbacks) {
             $this->removeRollbackDir($push->rollbackDir);
         }
 
@@ -668,14 +669,16 @@ class Projects
     private function undoPush(PushAttempt $push, \Throwable $e): array
     {
         $restoreFiles = $push->homeSwap->hasStarted() || $push->volumesSwapStarted;
-
-        return [
-            ...($restoreFiles
-                ? $this->restorePushedFiles($push)
-                : $this->restorePushedVolumes($push)),
+        $files = $restoreFiles ? $this->restorePushedFiles($push) : $this->restorePushedVolumes($push);
+        $push->unrestoredData = [
             ...$this->restorePushTables($e, $push->tableReplacement),
             ...$this->restorePushDatabases($push->rollbacks, $push->createdDatabases, $push->from, $push->to),
             ...$this->pgsqlCopier()->restorePush($push->pgsqlRollbacks, $push->pgsqlCreated, $push->to),
+        ];
+
+        return [
+            ...$files,
+            ...$push->unrestoredData,
             ...$this->removeProvisionedAppDatabase($push->provisioned, $push->to),
             ...$this->restoreTargetSnapshot($push->to, $push->targetSnapshot),
             ...$this->putBackHeldImage($push->heldImage),

@@ -88,6 +88,44 @@ class ProjectsPushUndoFailuresTest extends TestCase
         $this->assertTrue(User::findByUsernameOrFail('live')->mysqlDatabases()->where('database', 'live_extra')->exists());
     }
 
+    /**
+     * The databases came back from the dumps and only the deploy settings did not: nothing is left for the dumps to
+     * restore, so they go, and the next push is not refused over them.
+     */
+    public function test_an_undo_that_fails_outside_the_databases_keeps_no_dumps(): void
+    {
+        $this->record->failStart = true;
+        $this->stagingPair();
+        $refusals = 0;
+        User::saving(function (User $user) use (&$refusals): void {
+            if ($user->username === 'live' && $this->record->restores !== [] && $refusals++ === 0) {
+                throw new \RuntimeException('sites-db went away');
+            }
+        });
+
+        $e = $this->pushFails();
+
+        $this->assertStringContainsString('restoring the deploy settings', $e->getMessage());
+        $this->assertStringNotContainsString('rollback dumps are kept', $e->getMessage());
+        $this->assertDirectoryDoesNotExist($this->root.'/rollbacks/live');
+    }
+
+    /** A database the undo could not put right keeps the dumps, and the next push names the command that clears them. */
+    public function test_an_undo_that_fails_on_a_database_keeps_the_dumps_and_the_next_push_says_how_to_clear_them(): void
+    {
+        $this->record->failStart = true;
+        $this->record->failDropOf = 'live_extra';
+        [$stg] = $this->stagingPair();
+        $stg->mysqlDatabases()->create(['database' => 'stg_extra']);
+
+        $this->pushFails();
+        $this->assertDirectoryExists($this->root.'/rollbacks/live');
+
+        $this->record->failStart = false;
+        $e = $this->pushFails();
+        $this->assertStringContainsString('pae project:push-rollbacks:discard live', $e->getMessage());
+    }
+
     /** @return array{0: User, 1: User} */
     private function stagingPair(): array
     {
