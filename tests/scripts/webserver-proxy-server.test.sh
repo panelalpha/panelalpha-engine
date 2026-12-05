@@ -37,7 +37,8 @@ docker() {
     case "$args" in
     *" ps sites-http --format"*) printf 'com.panelalpha.webserver=%s\n' "$(current_proxy_server)" ;;
     *" ps -a sites-http"*) return 0 ;;
-    *" exec core php artisan users:rebuild"*) echo "render" >>"$TMP/calls" ;;
+    *" exec core php artisan users:rebuild-domains --all --no-reload"*) echo "render" >>"$TMP/calls" ;;
+    *" exec core php artisan users:rebuild"*) echo "rebuild" >>"$TMP/calls" ;;
     *" up -d sites-http"*)
         echo "up-front" >>"$TMP/calls"
         [ -f "$TMP/fail-front" ] && return 1
@@ -159,7 +160,7 @@ check "main --proxy-server=<name> too" "nginx-proxy none" "$(front_link) $(inter
 engine nginx-proxy account
 SERIAL_NO=ABC
 (set_webserver apache) >/dev/null 2>&1
-check "a serial number is a change of its own" "1" "$(grep -c render "$TMP/calls")"
+check "a serial number is a change of its own" "1" "$(grep -c rebuild "$TMP/calls")"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

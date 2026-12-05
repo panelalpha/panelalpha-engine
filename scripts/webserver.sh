@@ -116,14 +116,25 @@ prepare_litespeed_serial() {
     echo "LiteSpeed serial number configured before webserver start"
 }
 
-# project:rebuild in core: through the host's Engine API from the root broker's code where the broker runs this script
-# on its own files, else with the docker CLI.
-rebuild_vhosts() {
+# An artisan command in core: through the host's Engine API from the root broker's code where the broker runs this
+# script on its own files, else with the docker CLI.
+core_artisan() {
     if [ -d "$BROKER_LIB/rootbroker" ]; then
-        PYTHONPATH=$BROKER_LIB python3 -m rootbroker.enginecommand core php artisan users:rebuild --all --wipe-vhosts-dir -v
+        PYTHONPATH=$BROKER_LIB python3 -m rootbroker.enginecommand core php artisan "$@"
     else
-        docker compose -f $ENGINE_DIR/docker-compose.yml exec core php artisan users:rebuild --all --wipe-vhosts-dir -v
+        docker compose -f $ENGINE_DIR/docker-compose.yml exec core php artisan "$@"
     fi
+}
+
+# Every project's configuration written again. Choosing a PHP webserver rebuilds the projects, because their container
+# stack changes with it; choosing the proxy server does not touch a project's files or its PHP, so only the vhosts are
+# written (--no-reload: the front is recreated on the new configuration a moment later).
+rebuild_vhosts() {
+    core_artisan users:rebuild --all --wipe-vhosts-dir -v
+}
+
+render_vhosts() {
+    core_artisan users:rebuild-domains --all --no-reload -v
 }
 
 # The (Open)LiteSpeed config file the engine edits, which the image seeds into an empty config directory at start.
@@ -302,7 +313,7 @@ switch_proxy_server() {
         ln -sfn "$ENGINE_DIR/docker-compose.yml-$previous" "$ENGINE_DIR/docker-compose.yml-webserver"
         ln -sfn "$ENGINE_DIR/docker-compose.yml-php-server-$php_previous" "$ENGINE_DIR/docker-compose.yml-php-server"
         link_internal_proxy "$internal_previous"
-        rebuild_vhosts || echo "The vhosts could not be rendered for the previous proxy server; its running configuration is unchanged."
+        render_vhosts || echo "The vhosts could not be rendered for the previous proxy server; its running configuration is unchanged."
         docker compose -f $ENGINE_DIR/docker-compose.yml down sites-http >/dev/null 2>&1 || true
         docker compose -f $ENGINE_DIR/docker-compose.yml rm -sf sites-proxy >/dev/null 2>&1 || true
         docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-http >/dev/null 2>&1 || true
@@ -333,7 +344,7 @@ switch_proxy_server() {
         link_internal_proxy nginx-proxy
     fi
 
-    rebuild_vhosts || rollback
+    render_vhosts || rollback
 
     # The PHP server behind nginx-proxy (or the internal one behind the edge) starts and is checked before the front
     # moves: the front's own render happens above, so nothing is discovered after 80/443 has been taken over.
