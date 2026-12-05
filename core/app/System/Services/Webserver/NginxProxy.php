@@ -418,6 +418,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         if ($isDind) {
             $templateVars = array_merge($templateVars, $this->dindProxyTemplateVars($user, $domainName));
         }
+        $templateVars['php_server_upstream'] = $this->phpServerUpstream($user, $isDind);
 
         $domainLogsDir = "{$this->logsDirPath()}/{$domainName}";
         $this->system->exec(Privileged::files()->makeDirectories($domainLogsDir));
@@ -449,6 +450,33 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
             'https_redirect_port' => HttpsPorts::main($domain),
             'trusted_fronts' => PanelAlphaConnect::trustedFrontsFor($domain),
         ];
+    }
+
+    /**
+     * Where a PHP hosting site goes while a shared PHP server runs behind this front (127.0.0.1:8098, plain HTTP,
+     * TLS ended here); null sends it to Apache in its account container as before. Docker and git projects always go
+     * to their own container.
+     */
+    private function phpServerUpstream(User $user, bool $isDind): ?string
+    {
+        if ($isDind || $user->hasGitProject()) {
+            return null;
+        }
+
+        return PhpServer::isShared($this->phpServer()) ? PhpServer::upstream() : null;
+    }
+
+    /** The PHP server behind this front, from the host-state compose file it is rendering beside. */
+    private function phpServer(): string
+    {
+        $file = $this->system->engineDirPath().'/'.PhpServer::COMPOSE_FILE;
+        try {
+            $fs = $this->system->filesystem();
+
+            return $fs->fileExists($file) ? PhpServer::fromComposeContents($fs->fileGetContents($file)) : PhpServer::ACCOUNT;
+        } catch (\Throwable) {
+            return PhpServer::ACCOUNT;
+        }
     }
 
     private function domainTemplatePath(bool $isDind): string

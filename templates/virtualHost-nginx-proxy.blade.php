@@ -73,8 +73,13 @@ server {
             proxy_set_header Connection $pa_connection_upgrade;
             proxy_read_timeout 3600s;
             proxy_send_timeout 3600s;
+@if (!empty($php_server_upstream))
+            # The shared PHP server behind this front serves the site from /home.
+            proxy_pass http://{{ $php_server_upstream }};
+@else
             set $userhost {{ $user }};
             proxy_pass http://$userhost:{{ $app_port }};
+@endif
         @endif
     }
 @if (!empty($site_password_enabled))
@@ -209,12 +214,17 @@ server {
                 proxy_send_timeout 3600s;
                 proxy_ssl_server_name on;
                 proxy_ssl_name $host;
+@if (!empty($php_server_upstream))
+                # The shared PHP server behind this front: plain HTTP, X-Forwarded-Proto tells it the visitor used TLS.
+                proxy_pass http://{{ $php_server_upstream }};
+@else
                 set $userhost {{ $user }};
                 @if($app_ssl_port == 443)
                 proxy_pass https://$userhost:{{ $app_ssl_port }};
                 @else
                 proxy_pass http://$userhost:{{ $app_ssl_port }};
                 @endif
+@endif
             @endif
         }
 @if (!empty($site_password_enabled))
