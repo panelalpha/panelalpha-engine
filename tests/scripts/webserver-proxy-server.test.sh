@@ -56,6 +56,10 @@ docker() {
     *" up -d sites-backend"*) echo "up-backend" >>"$TMP/calls" ;;
     *" restart sites-backend"*) echo "restart-backend" >>"$TMP/calls" ;;
     *" rm -sf sites-backend"*) echo "rm-backend" >>"$TMP/calls" ;;
+    *" config --images "*) echo "img-${args##* }" ;;
+    "image inspect img-"*) [ ! -f "$TMP/no-image" ] ;;
+    "image inspect "*) return 0 ;;
+    *" pull --quiet "*) echo "pull:${args##* }" >>"$TMP/calls" ;;
     *" run --rm --no-deps --entrypoint sh "*)
         # The image's defaults, copied into the config directory the way the real image would.
         local service=${args#* --entrypoint sh }
@@ -201,6 +205,14 @@ engine nginx-proxy account nginx-proxy
 out=$( (switch_proxy_server nginx-proxy) 2>&1)
 check "nginx-proxy in front again with account PHP says so" "1" \
     "$(grep -c "The proxy server is now 'nginx-proxy' on 80/443; Apache in each account container serves PHP sites behind it" <<<"$out")"
+
+# A host that never ran the edge server: its image, and the internal nginx-proxy's, arrive before the front comes down.
+engine nginx-proxy account
+touch "$TMP/no-image"
+out=$( (switch_proxy_server openlitespeed) 2>&1)
+check "the images the swap starts are fetched while the old front still serves" \
+    "seed:sites-http,render,pull:sites-http,pull:sites-proxy,rm-backend,down-front,up-internal,up-front,rebuild" "$(calls)"
+rm -f "$TMP/no-image"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

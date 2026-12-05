@@ -295,12 +295,17 @@ switch_php_webserver() {
 # serves: `compose up` after the stop would otherwise fetch it with every PHP site down, which is minutes on a host that
 # never ran that webserver.
 prepare_php_webserver_image() {
+    prepare_service_image sites-backend
+}
+
+# A service's image, pulled, or built where the registry has no such tag; nothing when the host already has it.
+prepare_service_image() { # <service>
     local image
-    image=$(compose config --images sites-backend 2>/dev/null | head -n1)
+    image=$(compose config --images "$1" 2>/dev/null | head -n1)
     if [ -n "$image" ] && docker image inspect "$image" >/dev/null 2>&1; then
         return 0
     fi
-    compose pull --quiet sites-backend >/dev/null 2>&1 || compose build sites-backend
+    compose pull --quiet "$1" >/dev/null 2>&1 || compose build "$1"
 }
 
 # The account image the projects are rebuilt onto (php-fpm, lsphp, or php-fpm with Apache for account), pulled before
@@ -569,6 +574,19 @@ switch_proxy_server() {
     esac
 
     render_vhosts || rollback
+
+    # Every image the swap starts, and the account image the projects move to, while the current front still serves:
+    # `up` after the front came down would fetch them with every site, Docker projects and the panel included, down.
+    prepare_service_image sites-http || rollback
+    if [ "$server" = nginx-proxy ]; then
+        if [ "$(php_server_link)" != account ]; then
+            prepare_service_image sites-backend || rollback
+        fi
+        pull_account_image "$(php_server_link)"
+    else
+        prepare_service_image sites-proxy || rollback
+        pull_account_image "$server"
+    fi
 
     # The two servers never share a host port, so exactly one of them is up while they swap. Nothing is discovered in
     # that window that the render above did not already produce: the configuration is written, and the only steps left

@@ -98,7 +98,7 @@ The choice that nginx-proxy's routing is the tested one still holds for anything
 
 A switch runs in the background and moves the two servers in a fixed order:
 
-1. Both sides' configuration is written before either is started.
+1. Both sides' configuration is written before either is started, and every image the switch starts is pulled (or built) while the current front still serves.
 2. The inner server starts and is checked: the internal nginx-proxy on `127.0.0.1:8099`, or the shared PHP webserver on `127.0.0.1:8098`.
 3. Your webserver stops and the new front starts, and the switch checks that ports 80 and 443 answer before it reports success.
 4. If any step fails, the host state is put back, the previous front is started again and the switch exits non-zero with the reason. It never reports success after a failed step.
