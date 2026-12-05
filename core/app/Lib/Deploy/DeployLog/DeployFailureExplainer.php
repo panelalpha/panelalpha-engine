@@ -2447,8 +2447,8 @@ class DeployFailureExplainer
 
     /**
      * A path the build could not find: the checkout lacks it (CI or the operator produces it), the failing `COPY --from=`
-     * looked for it in another build stage, which resolves sources from that stage's root, or a build variable in the source
-     * expanded to nothing.
+     * looked for it in another build stage, which resolves sources from that stage's root, or in an image the Dockerfile only
+     * pulls, or a build variable in the source expanded to nothing.
      */
     private static function missingBuildPath(string $path, string $output): string
     {
@@ -2456,6 +2456,19 @@ class DeployFailureExplainer
 
         if ($stageCopy !== null) {
             [$stage, $source] = $stageCopy;
+
+            // `--from=` names either a stage the Dockerfile builds or an image it pulls. A stage nothing but its `FROM` makes
+            // up (BuildKit prints it as `[engine 1/1] FROM …`) has no step that could produce the file, so "that stage has to
+            // produce it" sends the reader to a Dockerfile that cannot: only another tag of the image has the file.
+            $image = self::imageBehindStage($output, $stage);
+
+            if ($image !== null) {
+                return "The project's Dockerfile copies `{$path}` from the stage `{$stage}`, which is only `FROM {$image}`: "
+                    .'no step of the Dockerfile builds that stage, so the file has to come from that image itself, and '
+                    .'the image the build pulled does not have it. Another tag of that image that carries the file, or a '
+                    .'Dockerfile that builds the file itself, is what fixes it.';
+            }
+
             $resolved = "The project's Dockerfile copies `{$path}` from its own build stage `{$stage}`, which does not "
                 .'have that path: a source in `COPY --from=` is resolved from the root of that stage, not from '
                 ."the repository or the stage's working directory. ";
@@ -2519,6 +2532,31 @@ class DeployFailureExplainer
     private static function isKeyOrCertificate(string $path): bool
     {
         return preg_match('/\.(?:pem|key|pfx|p12|jks|keystore)$|(?:^|\/)(?:id_rsa|id_ed25519|id_ecdsa)$/i', $path) === 1;
+    }
+
+    /**
+     * The image a failing `COPY --from=` asked for the path from, when that name is not a stage the Dockerfile builds:
+     * `--from=nginx:1.27-alpine` names an image outright (a stage name cannot carry `/`, `:` or `@`), and a stage whose `FROM`
+     * is its only step (`#6 [engine 1/1] FROM docker.io/nexterm/engine:latest@<digest>`) produces nothing itself. Null when the
+     * stage is one the Dockerfile builds, where the stage sentence is the right one.
+     */
+    private static function imageBehindStage(string $output, string $stage): ?string
+    {
+        if (strpbrk($stage, '/:@') !== false) {
+            return self::imageWithoutDigest($stage);
+        }
+
+        if (preg_match('/^#\d+ \['.preg_quote($stage, '/').'\s+1\/1\] FROM (\S+)/m', $output, $m) === 1) {
+            return self::imageWithoutDigest($m[1]);
+        }
+
+        return null;
+    }
+
+    /** An image reference as the Dockerfile writes it: the digest BuildKit appends (`@sha256:…`, masked in telemetry) dropped. */
+    private static function imageWithoutDigest(string $ref): string
+    {
+        return (string) preg_replace('/@.*$/', '', $ref);
     }
 
     /**

@@ -2649,6 +2649,78 @@ OUT;
         $this->assertStringNotContainsString('not in the repository', $match['message']);
     }
 
+    /**
+     * Nexterm: `COPY --from=engine /usr/local/bin/nexterm-moonlight …`, where the `engine` stage is nothing but
+     * `FROM nexterm/engine:latest` — a published image, not a stage this Dockerfile builds. Nothing in the Dockerfile can
+     * produce the binary, so "that stage has to produce it" would send the reader to a line that has no such step; only
+     * another tag of the image has it.
+     */
+    public function test_a_missing_path_copied_from_a_stage_that_is_only_an_image_names_the_image(): void
+    {
+        $output = <<<'OUT'
+#6 [engine 1/1] FROM docker.io/nexterm/engine:latest@<digest>
+#6 DONE 11.6s
+#17 [stage-1 11/13] COPY --from=engine /usr/local/bin/nexterm-moonlight /usr/local/bin/nexterm-moonlight
+#17 ERROR: failed to calculate checksum of ref dcbob99komww5fr65esk75o7a::x7uz8uqh16scrw7f875mnyndg: "/usr/local/bin/nexterm-moonlight": not found
+#18 [stage-1 12/13] COPY --from=engine /usr/share/licenses/nexterm-moonlight/ /usr/share/licenses/nexterm-moonlight/
+#18 ERROR: failed to calculate checksum of ref dcbob99komww5fr65esk75o7a::x7uz8uqh16scrw7f875mnyndg: "/usr/share/licenses/nexterm-moonlight": not found
+Dockerfile:30
+--------------------
+28 |     COPY --from=engine /usr/share/licenses/nexterm-moonlight/ /usr/share/licenses/nexterm-moonlight/
+29 |
+30 | >>> COPY --from=engine /usr/share/licenses/openh264/ /usr/share/licenses/openh264/
+31 |
+32 |     EXPOSE 6989
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString(
+            'copies `usr/local/bin/nexterm-moonlight` from the stage `engine`, which is only `FROM docker.io/nexterm/engine:latest`',
+            $match['message']
+        );
+        $this->assertStringContainsString('the image the build pulled does not have it', $match['message']);
+        $this->assertStringNotContainsString('build stage', $match['message']);
+        $this->assertStringNotContainsString('not in the repository', $match['message']);
+    }
+
+    /** `COPY --from=nginx:1.27-alpine` names an image outright: a stage name cannot carry a `/` or a `:` in it. */
+    public function test_a_missing_path_copied_from_an_image_reference_names_the_image(): void
+    {
+        $output = <<<'OUT'
+#9 [4/7] COPY --from=nginx:1.27-alpine /etc/nginx/mime.types /etc/nginx/
+#9 ERROR: failed to calculate checksum of ref 0o51052zxphsee0qs0ltub3k2::hsc2vutbti8fbdic83dmn289f: "/etc/nginx/mime.types": not found
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('which is only `FROM nginx:1.27-alpine`', $match['message']);
+        $this->assertStringNotContainsString('not in the repository', $match['message']);
+    }
+
+    /** A stage the Dockerfile does build keeps the stage sentence, even when it failed to write the file. */
+    public function test_a_missing_path_copied_from_a_built_stage_is_not_an_image(): void
+    {
+        $output = <<<'OUT'
+#12 [builder 4/9] RUN cargo build --release
+#12 DONE 22.4s
+#18 [builder 6/9] COPY --from=builder /src/target/release/libcore.so /app/libcore.so
+#18 ERROR: failed to calculate checksum of ref 1mabyo7704bk9bjanoew4e59n::ul2qmkjd9vit8jsuav1hclz21: "/src/target/release/libcore.so": not found
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('from its own build stage `builder`', $match['message']);
+        $this->assertStringNotContainsString('is only `FROM', $match['message']);
+    }
+
     /** A step line that reads the checkout says nothing about a stage, so the repository wording stays. */
     public function test_a_failing_step_that_reads_the_checkout_keeps_the_repository_wording(): void
     {
