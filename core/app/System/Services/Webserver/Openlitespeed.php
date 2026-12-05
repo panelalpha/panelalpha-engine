@@ -49,7 +49,9 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
             $filteredDomains[] = $domain;
         }
 
-        if (count($domains) != count($filteredDomains)) {
+        // The rebuild leaves the name out and prunes its vhost file. A name already gone from the database is rebuilt
+        // too while its file is still there, or the file (and the backups beside it) stays on disk for good.
+        if (count($domains) != count($filteredDomains) || is_file($this->domainsConfigsDirPath().'/'.$domainName.'.conf')) {
             $this->rebuildConfig($filteredDomains);
         }
     }
@@ -91,7 +93,32 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
 
         $this->system->filesystem()->filePutContents($currentConfigPath, $newConfig);
         $this->applyCloudflareRealIpConfig();
+        $this->pruneVirtualHostConfigs($allDomains);
         $this->removeConfigBackups();
+    }
+
+    /**
+     * The vhost file of a name the config no longer registers (a deleted domain, a project moved away) is removed with
+     * the copies OpenLiteSpeed keeps beside it; the fallback and the app proxy's own vhosts stay.
+     *
+     * @param  array<Domain>  $renderedDomains
+     */
+    private function pruneVirtualHostConfigs(array $renderedDomains): void
+    {
+        $keep = ['fallback' => true, 'app-lite-ca' => true, 'app-lite-aa' => true];
+        foreach ($renderedDomains as $domain) {
+            $keep[(string) $domain->domain] = true;
+        }
+        $stale = [];
+        foreach (glob($this->domainsConfigsDirPath().'/*.conf') ?: [] as $file) {
+            $name = basename($file, '.conf');
+            if (! isset($keep[$name])) {
+                $stale[] = $name;
+            }
+        }
+        if ($stale !== []) {
+            $this->deleteDomainsConfigs($stale);
+        }
     }
 
     /**

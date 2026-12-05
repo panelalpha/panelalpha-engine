@@ -348,7 +348,51 @@ class PhpServerBehindFrontTest extends TestCase
         }
     }
 
+    public function test_an_openlitespeed_domain_delete_removes_its_vhost_file_and_a_render_prunes_stale_ones(): void
+    {
+        $engine = sys_get_temp_dir().'/ols-prune-'.bin2hex(random_bytes(4));
+        $vhosts = "{$engine}/webserver-config/openlitespeed/vhosts";
+        mkdir($vhosts, 0777, true);
+        // Files on disk: the domain about to be deleted, one deleted before this fix, and the engine's own vhosts.
+        foreach (['alice.test.conf', 'bob.test.conf', 'bob.test.conf0', 'gone.test.conf', 'gone.test.conf.txt', 'fallback.conf', 'app-lite-ca.conf'] as $file) {
+            file_put_contents("{$vhosts}/{$file}", 'x');
+        }
+        $this->host = new WebserverHostDouble(dirname(base_path()).'/templates', $engine);
+        $this->host->files["{$engine}/webserver-config/openlitespeed/httpd_config.conf"] = "serverName engine\n";
+        try {
+            $this->domainWithCertificate('alice', 'alice.test', 'pem');
+            $this->domainWithCertificate('bob', 'bob.test', 'pem');
 
+            (new Openlitespeed($this->host))->placeBehindFront()->deleteDomainConfig('bob.test');
+
+            $removals = implode("\n", array_filter($this->host->journal, static fn (string $line): bool => str_contains($line, 'removeStartingWith')));
+            $this->assertStringContainsString("{$vhosts}/bob.test.conf", $removals);
+            $this->assertStringContainsString("{$vhosts}/gone.test.conf", $removals);
+            foreach (['alice.test.conf', 'fallback.conf', 'app-lite-ca.conf'] as $kept) {
+                $this->assertStringNotContainsString("{$vhosts}/{$kept}", $removals);
+            }
+            $this->assertStringNotContainsString('virtualhost bob.test', $this->host->files["{$engine}/webserver-config/openlitespeed/httpd_config.conf"]);
+        } finally {
+            exec('rm -rf '.escapeshellarg($engine));
+        }
+    }
+
+    public function test_a_name_already_gone_from_the_database_still_loses_its_openlitespeed_vhost_file(): void
+    {
+        $engine = sys_get_temp_dir().'/ols-gone-'.bin2hex(random_bytes(4));
+        $vhosts = "{$engine}/webserver-config/openlitespeed/vhosts";
+        mkdir($vhosts, 0777, true);
+        file_put_contents("{$vhosts}/gone.test.conf", 'x');
+        $this->host = new WebserverHostDouble(dirname(base_path()).'/templates', $engine);
+        $this->host->files["{$engine}/webserver-config/openlitespeed/httpd_config.conf"] = "serverName engine\n";
+        try {
+            (new Openlitespeed($this->host))->placeBehindFront()->deleteDomainConfig('gone.test');
+
+            $this->assertNotSame([], array_filter($this->host->journal, static fn (string $line): bool => str_contains($line, 'removeStartingWith') && str_contains($line, "{$vhosts}/gone.test.conf")));
+        } finally {
+            exec('rm -rf '.escapeshellarg($engine));
+        }
+    }
 
 
     /** @param array<string, string> $userDetails */
