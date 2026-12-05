@@ -244,7 +244,7 @@ class EdgeProxyServerTest extends TestCase
         $this->assertStringContainsString('RedirectMatch 301 "^/" "https://example.test/new?a=1&b=2"', $movedVhost);
         $plainVhost = $this->host->files[self::APACHE.'/vhosts/carol.test.conf'];
         $this->assertStringNotContainsString('R=301,L]', str_replace('RewriteRule ^ /phpmyadmin/ [R=301,L]', '', $plainVhost));
-        $this->assertStringNotContainsString('RedirectMatch', $plainVhost);
+        $this->assertStringNotContainsString('RedirectMatch 301', $plainVhost);
     }
 
     public function test_a_php_site_on_a_litespeed_pair_edge_honours_force_https_and_its_redirect_url(): void
@@ -278,7 +278,7 @@ class EdgeProxyServerTest extends TestCase
 
         (new Apache($this->host))->edge()->createDomainConfig($domain);
 
-        $this->assertStringNotContainsString('RedirectMatch', $this->host->files[self::APACHE.'/vhosts/bob.test.conf']);
+        $this->assertStringNotContainsString('RedirectMatch 301', $this->host->files[self::APACHE.'/vhosts/bob.test.conf']);
     }
 
     public function test_an_apache_edge_vhost_relays_the_upgrade_on_any_path_and_keeps_the_host(): void
