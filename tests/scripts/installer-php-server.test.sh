@@ -14,7 +14,8 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-for fn in front_webserver move_front_to_nginx_proxy ensure_php_server_link shared_php_server start_engine_stack; do
+for fn in front_webserver move_front_to_nginx_proxy record_front_move restore_moved_front ensure_php_server_link \
+    shared_php_server start_engine_stack check_engine_stack seed_litespeed_config; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -35,6 +36,8 @@ check() {
 
 echo_info() { printf 'info:%s\n' "$1"; }
 echo_warning() { printf 'warning:%s\n' "$1"; }
+echo_error() { printf 'error:%s\n' "$1"; return 1; }
+sleep() { :; }
 
 engine() { # <front>
     DIR="$TMP/engine-$RANDOM"
@@ -93,6 +96,85 @@ restart_kept_broker() { :; }
 start_engine_stack
 check "the stack starts without the PHP server" "up -d --remove-orphans core root-broker|up -d sites-http" \
     "$(tr '\n' '|' <"$TMP/stack" | sed 's/|$//')"
+
+# An update that fails after moving the front puts it back with the release: the old front's compose file, the PHP
+# webserver link it had, and no PHP webserver the update started.
+docker() { :; }
+for front in apache litespeed; do
+    engine "$front"
+    ln -s "$DIR/docker-compose.yml-php-server-account" "$DIR/docker-compose.yml-php-server"
+    ENGINE_SNAPSHOT_ARMED=1 ENGINE_SNAPSHOT_DIR="$TMP/snapshot-$front"
+    mkdir -p "$ENGINE_SNAPSHOT_DIR"
+    FRONT_MOVED=0
+    move_front_to_nginx_proxy "$DIR" >/dev/null
+    check "a $front front moved in this run is marked for the early render" "1" "$FRONT_MOVED"
+    restore_moved_front "$DIR" "$ENGINE_SNAPSHOT_DIR" >/dev/null
+    check "  a rollback puts the $front front back on 80/443" "$front" "$(front_webserver "$DIR")"
+    check "  with its edit" "1" "$(grep -c '# edited' "$DIR/docker-compose.yml-webserver")"
+    check "  and the PHP webserver link it had" "account" "$(readlink "$DIR/docker-compose.yml-php-server" | sed 's#.*-php-server-##')"
+    check "  and no .pre-php-server copy" "no" "$([ -e "$DIR/docker-compose.yml-webserver.pre-php-server" ] && echo yes || echo no)"
+done
+
+engine apache
+ENGINE_SNAPSHOT_ARMED=1 ENGINE_SNAPSHOT_DIR="$TMP/snapshot-nolink"
+mkdir -p "$ENGINE_SNAPSHOT_DIR"
+move_front_to_nginx_proxy "$DIR" >/dev/null
+restore_moved_front "$DIR" "$ENGINE_SNAPSHOT_DIR" >/dev/null
+check "a front moved on an engine with no PHP webserver link leaves none after the rollback" "no" \
+    "$({ [ -e "$DIR/docker-compose.yml-php-server" ] || [ -L "$DIR/docker-compose.yml-php-server" ]; } && echo yes || echo no)"
+
+engine nginx-proxy
+ENGINE_SNAPSHOT_ARMED=1 ENGINE_SNAPSHOT_DIR="$TMP/snapshot-none"
+mkdir -p "$ENGINE_SNAPSHOT_DIR"
+move_front_to_nginx_proxy "$DIR" >/dev/null
+restore_moved_front "$DIR" "$ENGINE_SNAPSHOT_DIR" >/dev/null
+check "an update that moved nothing restores nothing" "nginx-proxy" "$(front_webserver "$DIR")"
+ENGINE_SNAPSHOT_ARMED=0
+
+# The first check of the stack leaves out sites-backend, which starts only once its configuration is rendered; the
+# last one, after start_php_server, requires it.
+stack_services='core
+sites-http
+sites-backend'
+docker() {
+    case "$*" in
+    *" config --services") echo "$stack_services" ;;
+    *"com.docker.compose.service=sites-backend"*) ;;
+    "ps -aq "*) echo id-of-a-running-service ;;
+    "inspect "*) [ -z "${!#}" ] || echo 'running 1' ;;
+    esac
+}
+check "the first check of the stack leaves sites-backend out" "0" "$( (check_engine_stack sites-backend) >/dev/null 2>&1; echo $?)"
+check "the last one does not" "error:These engine services are not running: sites-backend(missing)" \
+    "$( (check_engine_stack) 2>&1)"
+
+# A first (Open)LiteSpeed is seeded from its image although its directory holds files, as start_php_server does.
+engine nginx-proxy
+mkdir -p "$DIR/webserver-config/litespeed"
+echo x >"$DIR/webserver-config/litespeed/cloudflare-realip.xml"
+docker() {
+    case "$*" in
+    *" run --rm --no-deps --entrypoint sh sites-backend"*) echo '<httpServerConfig/>' >"$DIR/webserver-config/litespeed/httpd_config.xml" ;;
+    esac
+}
+seed_litespeed_config "$DIR" litespeed
+check "a first LiteSpeed's config is seeded although its directory holds files" "yes" \
+    "$([ -f "$DIR/webserver-config/litespeed/httpd_config.xml" ] && echo yes || echo no)"
+docker() { echo called >>"$TMP/seeded-twice"; }
+seed_litespeed_config "$DIR" litespeed
+check "and not seeded again once it has it" "no" "$([ -f "$TMP/seeded-twice" ] && echo yes || echo no)"
+check "apache needs no seed" "0" "$(seed_litespeed_config "$DIR" apache; echo $?)"
+docker() { :; }
+check "a seed that copies nothing fails" "1" "$(seed_litespeed_config "$DIR" openlitespeed; echo $?)"
+
+# The order in the update: the first check before the PHP webserver starts, a moved front rendered right after the
+# database migration, and the rollback putting the front back before the release.
+main_flow=$(sed -n '/^install_panelalpha_engine() {/,/^}$/p' "$SCRIPT_DIR/installer.sh")
+check "the update's first stack check leaves sites-backend out" "1" "$(grep -c '^    check_engine_stack sites-backend$' <<<"$main_flow")"
+check "a moved front is rendered right after the migration" "1" \
+    "$(grep -A4 'artisan migrate --force' <<<"$main_flow" | grep -c 'render_webserver_config')"
+check "the rollback restores a moved front before the release" "1" \
+    "$(sed -n '/^restore_previous_release() {/,/^}$/p' "$SCRIPT_DIR/installer.sh" | grep -B1 'restore_engine_tree' | grep -c restore_moved_front)"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

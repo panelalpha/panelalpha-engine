@@ -1055,6 +1055,8 @@ define_variables() {
     chmod go+rx "$PANELALPHA_DIR"
     INSTALL_DIR='/opt/panelalpha/tmp/engine'
     ENGINE_SNAPSHOT_DIR='/opt/panelalpha/tmp/engine-previous'
+    # Set by move_front_to_nginx_proxy when this run moved a front behind nginx-proxy.
+    FRONT_MOVED=0
 }
 
 detect_distro() {
@@ -1715,6 +1717,7 @@ mark_engine_stack_touched() {
 restore_previous_release() {
     local touched=0
     [ ! -f "$ENGINE_SNAPSHOT_DIR/stack-touched" ] || touched=1
+    restore_moved_front "$PANELALPHA_DIR/shared-hosting" "$ENGINE_SNAPSHOT_DIR"
     restore_engine_tree "$PANELALPHA_DIR/shared-hosting" "$ENGINE_SNAPSHOT_DIR" || return 1
     [ "$touched" = 0 ] || start_engine_stack
 }
@@ -1826,11 +1829,11 @@ front_webserver() { # <engine dir>
     sed -n 's/.*com\.panelalpha\.webserver=\([a-z-]*\).*/\1/p' "$1/docker-compose.yml-webserver" 2>/dev/null | head -n1
 }
 
-# Since 2.5 nginx-proxy is the front of every engine: Docker projects and the panel are routed only by it. An engine a
-# 1.x install fronted with apache, nginx, litespeed or openlitespeed keeps that webserver for its PHP sites, now as
-# the shared PHP server behind nginx-proxy; its compose copy is kept as docker-compose.yml-webserver.pre-php-server.
-# The account containers keep their PHP stack, so only the front is swapped. Runs once: afterwards the front is
-# nginx-proxy.
+# Since 2.5 nginx-proxy is the front of every engine: Docker projects and the panel are routed only by it. A 2.x engine
+# fronted by apache, nginx, litespeed or openlitespeed keeps that webserver for its PHP sites, now as the shared PHP
+# webserver behind nginx-proxy; its compose copy is kept as docker-compose.yml-webserver.pre-php-server. The account
+# containers keep their PHP stack, so only the front is swapped. Runs once: afterwards the front is nginx-proxy. An
+# Engine 1.0 never gets here: refuse_engine_v1_to_v2_upgrade stops its in-place update first.
 move_front_to_nginx_proxy() { # <engine dir>
     local dir=$1 front
     front=$(front_webserver "$dir")
@@ -1840,10 +1843,43 @@ move_front_to_nginx_proxy() { # <engine dir>
     esac
     [ -f "$dir/docker-compose.yml-php-server-$front" ] || return 0
     echo_info "The ${front} webserver keeps serving PHP sites, now behind nginx-proxy, which takes 80/443 for every site, Docker project and the panel"
+    record_front_move "$dir"
     cp -p "$dir/docker-compose.yml-webserver" "$dir/docker-compose.yml-webserver.pre-php-server"
     rm -f "$dir/docker-compose.yml-webserver"
     cp "$dir/docker-compose.yml-nginx-proxy" "$dir/docker-compose.yml-webserver"
     ln -sfn "$dir/docker-compose.yml-php-server-$front" "$dir/docker-compose.yml-php-server"
+    FRONT_MOVED=1
+}
+
+# A failed update puts the front it moved back with the release: a snapshot taken before the copy holds what the
+# PHP webserver link was, and docker-compose.yml-webserver.pre-php-server the front itself.
+record_front_move() { # <engine dir>
+    [ "${ENGINE_SNAPSHOT_ARMED:-0}" = 1 ] && [ -d "${ENGINE_SNAPSHOT_DIR:-}" ] || return 0
+    if [ -L "$1/docker-compose.yml-php-server" ]; then
+        readlink "$1/docker-compose.yml-php-server" >"$ENGINE_SNAPSHOT_DIR/front-moved"
+    else
+        : >"$ENGINE_SNAPSHOT_DIR/front-moved"
+    fi
+}
+
+# Undoes move_front_to_nginx_proxy for a rollback: the old front's compose file and the PHP webserver link come back,
+# and the PHP webserver it started goes, so the restored release starts the front it had on 80/443.
+restore_moved_front() { # <engine dir> <snapshot dir>
+    local dir=$1 link id
+    [ -f "$2/front-moved" ] && [ -f "$dir/docker-compose.yml-webserver.pre-php-server" ] || return 0
+    link=$(cat "$2/front-moved")
+    echo_warning "Putting the front the update moved behind nginx-proxy back on 80/443"
+    for id in $(docker ps -aq --filter "label=com.docker.compose.project=shared-hosting"         --filter "label=com.docker.compose.service=sites-backend" 2>/dev/null || true); do
+        docker rm -f "$id" >/dev/null 2>&1 || true
+    done
+    mv -f "$dir/docker-compose.yml-webserver.pre-php-server" "$dir/docker-compose.yml-webserver"
+    if [ -n "$link" ]; then
+        ln -sfn "$link" "$dir/docker-compose.yml-php-server"
+    else
+        rm -f "$dir/docker-compose.yml-php-server"
+    fi
+    # A stack the update started is started again on the restored release, and compose recreates sites-http for the
+    # changed front; one it had not touched still runs the old front.
 }
 
 # docker-compose.yml includes docker-compose.yml-php-server: none (Apache in each account container) unless one was
@@ -2132,11 +2168,16 @@ remove_unstarted_containers() {
 }
 
 # Every enabled service must run attached to a network; `up -d` exiting 0 does
-# not say so (see above). Waits a minute for a restarting one.
-check_engine_stack() {
+# not say so (see above). Waits a minute for a restarting one. Services named as
+# arguments are left out: sites-backend, the shared PHP webserver, starts only
+# once its configuration is rendered (start_php_server), after the first check.
+check_engine_stack() { # [service to leave out]...
     local compose=/opt/panelalpha/shared-hosting/docker-compose.yml
-    local waited=0 services svc id state down
+    local waited=0 services svc id state down skip
     services=$(docker compose -f "$compose" config --services)
+    for skip in "$@"; do
+        services=$(grep -vx -- "$skip" <<<"$services" || true)
+    done
     while :; do
         down=''
         for svc in $services; do
@@ -2466,7 +2507,7 @@ EOF
 
     remove_unstarted_containers
     start_engine_stack
-    check_engine_stack
+    check_engine_stack sites-backend
     resume_broker_rotation
 
     # run database migrations
@@ -2474,6 +2515,11 @@ EOF
     # A re-run keeps core/bootstrap/cache; the app cache stays, it holds scheduler locks.
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan optimize:clear --except=cache
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan migrate --force
+    # A front moved behind nginx-proxy in this run serves nothing until the sites are rendered for nginx-proxy and the
+    # PHP webserver runs on 127.0.0.1:8098: do it as soon as core can, not at the end of the update.
+    if [ "${FRONT_MOVED:-0}" = 1 ]; then
+        render_webserver_config
+    fi
     resume_core_background
     ensure_default_backup_store
     # Accounts from before it leave core's network for pash-tenants,
@@ -2639,12 +2685,47 @@ render_webserver_config() {
 }
 
 # The shared PHP server behind nginx-proxy, started once its configuration is rendered (127.0.0.1:8098 only), so a
-# configuration left from a 1.x front on 80/443 never competes with nginx-proxy. A running one already took the
+# configuration left from a front on 80/443 never competes with nginx-proxy. A running one already took the
 # render's reload. Nothing to start when Apache runs in each account container.
 start_php_server() {
-    [ -n "$(shared_php_server /opt/panelalpha/shared-hosting)" ] || return 0
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml up -d sites-backend \
-        || echo_warning "Could not start the PHP server behind nginx-proxy (sites-backend)"
+    local dir=/opt/panelalpha/shared-hosting server waited=0
+    server=$(shared_php_server "$dir")
+    [ -n "$server" ] || return 0
+    seed_litespeed_config "$dir" "$server" ||
+        echo_warning "Could not copy the default ${server} configuration from its image"
+    if ! docker compose -f "$dir/docker-compose.yml" up -d sites-backend; then
+        echo_warning "Could not start the PHP webserver behind nginx-proxy (sites-backend)"
+        return 0
+    fi
+    until php_server_listening; do
+        if [ "$waited" -ge 60 ]; then
+            echo_warning "The ${server} PHP webserver is not listening on 127.0.0.1:8098; PHP sites answer 502 until it does"
+            return 0
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+}
+
+php_server_listening() {
+    ss -Hltn 'sport = :8098' 2>/dev/null | grep -q '127\.0\.0\.1:8098'
+}
+
+# (Open)LiteSpeed's image copies its default configuration only into an empty conf directory, and the engine writes
+# files there first (update-cloudflare-ips.sh, serial.no): copied from the image while the real config file is
+# missing, keeping those files.
+seed_litespeed_config() { # <engine dir> <server>
+    local config
+    case $2 in
+    litespeed) config="$1/webserver-config/litespeed/httpd_config.xml" ;;
+    openlitespeed) config="$1/webserver-config/openlitespeed/httpd_config.conf" ;;
+    *) return 0 ;;
+    esac
+    [ -f "$config" ] && return 0
+    mkdir -p "$(dirname "$config")"
+    docker compose -f "$1/docker-compose.yml" run --rm --no-deps --entrypoint sh sites-backend \
+        -c 'cp -Rn /usr/local/lsws/.conf/. /usr/local/lsws/conf/' >/dev/null || return 1
+    [ -f "$config" ]
 }
 
 post_install_config() {

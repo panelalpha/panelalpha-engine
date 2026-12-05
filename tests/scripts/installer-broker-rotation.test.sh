@@ -91,8 +91,8 @@ check "and nothing is started later" "0" "$BROKER_ROTATION_PAUSED"
 
 grep -q 'declare -F resume_broker_rotation >/dev/null || resume_broker_rotation' "$SCRIPT_DIR/installer.sh"
 check "an update that stops early starts it again" "0" "$?"
-check "the new stack starts it again" "start_engine_stack check_engine_stack resume_broker_rotation" \
-    "$(grep -A2 -x ' *start_engine_stack' "$SCRIPT_DIR/installer.sh" | tr -d ' ' | tr '\n' ' ' | sed 's/ $//')"
+check "the new stack starts it again" "start_engine_stack|check_engine_stack sites-backend|resume_broker_rotation" \
+    "$(grep -A2 -x ' *start_engine_stack' "$SCRIPT_DIR/installer.sh" | sed 's/^ *//' | paste -sd'|')"
 check "before the copy" "pause_broker_rotation unzip_panelalpha_engine" \
     "$(grep -oE '^ *(pause_broker_rotation|unzip_panelalpha_engine)$' "$SCRIPT_DIR/installer.sh" | tr -d ' ' | tr '\n' ' ' | sed 's/ $//')"
 
