@@ -56,10 +56,42 @@ class Webserver implements WebserverInterface
         return $this->getCurrentWebserver();
     }
 
-    /** The webserver on 80/443, what sites-http runs. */
-    public function front(): string
+    /**
+     * The proxy server: the webserver on 80/443, what sites-http runs. A request goes proxy server -> PHP webserver
+     * -> PHP; it is always nginx-proxy, except on a 1.x engine its update has not moved yet.
+     */
+    public function proxyServer(): string
     {
         return $this->getCurrentWebserver();
+    }
+
+    /**
+     * The PHP webserver, as the API and webserver.sh --php-webserver name it: `account` (Apache in each account
+     * container) or the shared apache, nginx, litespeed or openlitespeed behind the proxy server. A 1.x engine whose
+     * front still serves PHP itself names that front.
+     */
+    public function phpWebserver(): string
+    {
+        $serving = $this->phpServingWebserver();
+
+        return $serving === 'nginx-proxy' ? PhpServer::ACCOUNT : $serving;
+    }
+
+    /**
+     * PHP, what runs it in the account container behind the PHP webserver: php-fpm, or lsphp for the LiteSpeed
+     * family, and the versions an account can choose. Each site's own version is in its domain's `php_version`.
+     *
+     * @return array{runtime: string, versions: list<string>}
+     */
+    public function phpRuntime(): array
+    {
+        try {
+            $versions = array_values($this->system->php()->listAvailablePhpVersions());
+        } catch (\Throwable) {
+            $versions = [];
+        }
+
+        return ['runtime' => $this->isLiteSpeed() ? 'lsphp' : 'php-fpm', 'versions' => $versions];
     }
 
     /**
@@ -210,16 +242,24 @@ class Webserver implements WebserverInterface
         };
     }
 
-    /** The front's details; `metadata.php_server` names what serves PHP sites behind it. */
+    /**
+     * The proxy server's driver details (`name`, `version`, `slug`) and the request flow's three names: `proxy_server`,
+     * `php_webserver` and `php`. `metadata` holds the (Open)LiteSpeed panel facts of whichever serves PHP.
+     */
     public function getDetails(): array
     {
         $details = $this->driver()->getDetails();
         $backend = $this->phpServerDriver();
-        $details['metadata']['php_server'] = $backend === null
-            ? ['slug' => PhpServer::ACCOUNT]
-            : array_intersect_key($backend->getDetails(), array_flip(['name', 'version', 'slug']));
+        if ($backend !== null) {
+            $details['metadata'] = $backend->getDetails()['metadata'] ?? [];
+        }
 
-        return $details;
+        return [
+            ...$details,
+            'proxy_server' => $this->proxyServer(),
+            'php_webserver' => $this->phpWebserver(),
+            'php' => $this->phpRuntime(),
+        ];
     }
 
     public function resetWebPanelPassword(): string

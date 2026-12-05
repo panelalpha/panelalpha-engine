@@ -417,7 +417,7 @@ Work in the host's own namespaces: the engine's host scripts, caches, the stuck-
 |---|---|---|---|---|
 | `host.applyBuildNetworkFirewall` | `RootHost::applyBuildNetworkFirewall` | Engine API, the host's daemon | host | The script run on the network's id, bridge and subnet, read through the host's Engine API, and on no lines when the daemon does not answer, as its own read was: its output and exit code are the action's. |
 | `host.applyTenantNetworkFirewall` | `RootHost::applyTenantNetworkFirewall` | Engine API, the host's daemon | host | The script run on the network's subnet and its members' ports as the host's netlink names them, the network made through the host's Engine API first when it is missing. |
-| `host.changeWebserver` | `RootHost::changeWebserver` | command | host | `bash /opt/panelalpha/shared-hosting/webserver.sh --set nginx-proxy --background` |
+| `host.changeWebserver` | `RootHost::changeWebserver` | command | host | `bash /opt/panelalpha/shared-hosting/webserver.sh --php-webserver account --background` |
 | `host.classicAppTypes` | `RootHost::classicAppTypes` | command | host | `bash -c 'set -u\ncore='"'"'wp-includes/version.php'"'"'\nset -- '"'"'shop'"'"' '"'"'/home/shop'"'"' '"'"'/home/shop/shop.example.com/public_html'"'"' '"'"''"'"' ' …` |
 | `host.detectStuckDind` | `RootHost::detectStuckDind` | Engine API, the host's daemon | host | One `STUCK` or `OK` line per account container, exit 1 when one of them looks stuck. |
 | `host.edgeProbe` | `RootHost::edgeProbe` | command | host | `bash -c 'set -u\nhost='"'"'shop.example.com'"'"'\naddr='"'"'203.0.113.7'"'"'\nf=$(mktemp)\nscheme=http\nout=000\nif [ 1 = 1 ]; then\n  out=$(curl -sS -k -m 4 -o "$f" - …` |

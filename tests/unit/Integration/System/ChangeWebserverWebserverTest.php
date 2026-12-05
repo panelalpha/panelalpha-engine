@@ -108,7 +108,7 @@ class ChangeWebserverWebserverTest extends TestCase
         $system->webserver()->runChangeWebserverScript('litespeed');
 
         $this->assertNotNull($system->lastCommand);
-        $this->assertContains('--set', $system->lastCommand);
+        $this->assertContains('--php-webserver', $system->lastCommand);
         $this->assertContains('litespeed', $system->lastCommand);
         $this->assertContains('--background', $system->lastCommand);
         $this->assertContains(

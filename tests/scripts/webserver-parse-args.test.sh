@@ -62,6 +62,9 @@ expect "flags first"           "main:--set litespeed" --serial-no=ABC --backgrou
 expect "flags interleaved"     "main:--set litespeed" --set --serial-no=ABC litespeed --background
 expect "no flags at all"       "main:--set nginx"     --set nginx
 expect "no arguments"          "main:"
+# --php-webserver, the name the API and the docs use; --set stays its alias.
+expect "--php-webserver"       "main:--php-webserver litespeed" --php-webserver litespeed --serial-no=ABC --background
+expect "--php-webserver=VALUE" "main:--php-webserver=nginx"     --background --php-webserver=nginx
 
 # Both spellings of the serial, wherever they sit.
 expect_serial "--serial-no=VALUE"  "ABC" --set litespeed --serial-no=ABC

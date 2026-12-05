@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# webserver.sh --set changes only what serves PHP sites behind the nginx-proxy front: it points the host-state link
+# webserver.sh --php-webserver (or --set) changes only the PHP webserver behind the nginx-proxy proxy server: it points the host-state link
 # docker-compose.yml-php-server at a variant, renders before it starts the PHP server (after it for a first
 # (Open)LiteSpeed, which seeds its config), and moves a 1.x front that is not nginx-proxy.
 #
@@ -76,7 +76,7 @@ check "apache behind the front: the link names it" "apache" "$(php_server_link)"
 check "the old PHP server goes, the render runs before apache starts" \
     "rm -sf sites-backend,up -d sites-http,render,start-php-server,restart sites-backend" "$(calls)"
 check "the front is left alone" "nginx-proxy" "$(sed -n 's/.*webserver=//p' "$ENGINE_DIR/docker-compose.yml-webserver")"
-check "and says what serves PHP now" "1" "$(grep -c "PHP sites are now served by 'apache' behind nginx-proxy" <<<"$out")"
+check "and says what serves PHP now" "1" "$(grep -c "The PHP webserver is now 'apache', behind the nginx-proxy proxy server" <<<"$out")"
 
 engine nginx-proxy apache
 (set_webserver nginx-proxy) >/dev/null 2>&1
@@ -90,7 +90,7 @@ check "account is the same as nginx-proxy" "account" "$(php_server_link)"
 engine nginx-proxy apache
 out=$( (set_webserver apache) 2>&1)
 check "the PHP server already running is not switched again" "" "$(calls)"
-check "and says so" "1" "$(grep -c "already served by 'apache'" <<<"$out")"
+check "and says so" "1" "$(grep -c "The PHP webserver is already 'apache'" <<<"$out")"
 
 engine nginx-proxy apache
 SERIAL_NO=ABC
@@ -118,6 +118,18 @@ check "a 1.x apache front moves behind nginx-proxy" "nginx-proxy apache" \
 check "its compose copy is kept" "apache" "$(sed -n 's/.*webserver=//p' "$ENGINE_DIR/docker-compose.yml-webserver.pre-php-server")"
 check "the front is taken down before nginx-proxy comes up" \
     "rm -sf sites-backend,down sites-http,up -d sites-http,render,start-php-server,restart sites-backend" "$(calls)"
+
+engine nginx-proxy account
+(main --php-webserver nginx) >/dev/null 2>&1
+check "main --php-webserver switches the PHP webserver" "nginx" "$(php_server_link)"
+
+engine nginx-proxy account
+(main --php-webserver=litespeed) >/dev/null 2>&1
+check "main --php-webserver=<name> too" "litespeed" "$(php_server_link)"
+
+engine nginx-proxy account
+(main --set apache) >/dev/null 2>&1
+check "main --set stays an alias" "apache" "$(php_server_link)"
 
 engine nginx-proxy account
 out=$( (set_webserver caddy) 2>&1)

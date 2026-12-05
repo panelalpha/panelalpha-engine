@@ -335,13 +335,13 @@ def enqueue_engine_update(context, engine, license_key):
 
 
 def change_webserver(context, engine, webserver, serial):
-    """The web server switch, run on the broker's own files in the host's network namespace only, so its rebuild in
-    core goes through the host's Engine API."""
+    """The PHP webserver switch, run on the broker's own files in the host's network namespace only, so its rebuild
+    in core goes through the host's Engine API."""
     engine_directory(context.policy, engine)
     for script in WEBSERVER:
         engine_script(context.policy, script)
     return [
-        'bash', engine + '/' + WEBSERVER[0], '--set', webserver,
+        'bash', engine + '/' + WEBSERVER[0], '--php-webserver', webserver,
         *([f'--serial-no={serial}'] if serial else []),
         '--background',
     ]

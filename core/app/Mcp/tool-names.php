@@ -377,6 +377,9 @@ return [
     'DELETE /system/build-caches' => 'system_build_cache_remove',
     'GET /system/update' => 'system_update_check',
     'PUT /system/update' => 'system_update',
+    'GET /system/webserver' => 'system_webserver_get',
+    'PUT /system/php-webserver' => 'system_php_webserver_set',
+    // Deprecated: PUT /system/php-webserver. Its name stays, as saved prompts and allow-lists use it.
     'PUT /system/change-webserver' => 'system_webserver_change',
     'PUT /system/webserver-config' => 'system_webserver_config_set',
     'PUT /system/reset-webserver-panel-password' => 'system_webserver_password_reset',

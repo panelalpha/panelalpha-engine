@@ -6,7 +6,10 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 use Tests\TestCase;
 
-/** GET /system/info describes the webserver's fields, its version a string or null, read back from a generation. */
+/**
+ * GET /system/info and GET /system/webserver describe the request flow (proxy server, PHP webserver, PHP) and the
+ * proxy server's fields, its version a string or null, read back from a generation.
+ */
 class SystemInfoWebserverSchemaTest extends TestCase
 {
     private string $dir;
@@ -24,16 +27,27 @@ class SystemInfoWebserverSchemaTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_the_webserver_version_is_a_string_or_null(): void
+    public function test_the_request_flow_and_the_proxy_server_version(): void
     {
         config(['l5-swagger.defaults.paths.docs' => base_path($this->dir.'/spec')]);
         $this->assertSame(0, Artisan::call('l5-swagger:generate'));
 
-        $schemas = json_decode(File::get(base_path($this->dir.'/spec/api-docs.json')), true)['components']['schemas'];
-        $webserver = $schemas['SystemInfo']['properties']['webserver']['properties'];
+        $spec = json_decode(File::get(base_path($this->dir.'/spec/api-docs.json')), true);
+        $schemas = $spec['components']['schemas'];
+        $webserver = $schemas['WebserverDetails']['properties'];
 
-        $this->assertSame(['name', 'version', 'slug', 'metadata'], array_keys($webserver));
+        $this->assertSame(['proxy_server', 'php_webserver', 'php', 'name', 'version', 'slug', 'metadata'], array_keys($webserver));
+        $this->assertSame(['account', 'apache', 'nginx', 'litespeed', 'openlitespeed'], $webserver['php_webserver']['enum']);
+        $this->assertSame(['php-fpm', 'lsphp'], $webserver['php']['properties']['runtime']['enum']);
         $this->assertSame('string', $webserver['version']['type']);
         $this->assertTrue($webserver['version']['nullable']);
+
+        $this->assertSame('#/components/schemas/WebserverDetails', $schemas['SystemInfo']['properties']['webserver']['allOf'][0]['$ref']);
+        $this->assertSame(
+            '#/components/schemas/WebserverDetails',
+            $spec['paths']['/system/webserver']['get']['responses']['200']['content']['application/json']['schema']['properties']['data']['$ref'],
+        );
+        $this->assertTrue($spec['paths']['/system/change-webserver']['put']['deprecated']);
+        $this->assertArrayNotHasKey('deprecated', $spec['paths']['/system/php-webserver']['put']);
     }
 }

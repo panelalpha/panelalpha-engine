@@ -200,18 +200,19 @@ class WebserverDelegationTest extends TestCase
         }
     }
 
-    public function test_the_details_name_what_serves_php_sites(): void
+    public function test_the_details_name_the_request_flow(): void
     {
         $front = $this->createStub(WebserverInterface::class);
         $front->method('getDetails')->willReturn(['name' => 'Nginx Proxy', 'version' => '1', 'slug' => 'nginx-proxy', 'metadata' => []]);
         $backend = $this->createStub(WebserverInterface::class);
-        $backend->method('getDetails')->willReturn(['name' => 'Apache', 'version' => '2.4', 'slug' => 'apache', 'metadata' => ['x' => 1]]);
+        $backend->method('getDetails')->willReturn(['name' => 'LiteSpeed', 'version' => '6', 'slug' => 'litespeed', 'metadata' => ['web_panel_port' => 7080]]);
 
-        $this->assertSame(
-            ['name' => 'Apache', 'version' => '2.4', 'slug' => 'apache'],
-            $this->webserver($front, 'apache', $backend)->getDetails()['metadata']['php_server'],
-        );
-        $this->assertSame(['slug' => 'account'], $this->webserver($front)->getDetails()['metadata']['php_server']);
+        $flow = fn (array $d): array => [$d['slug'], $d['proxy_server'], $d['php_webserver'], $d['php']['runtime'], $d['metadata']];
+
+        $this->assertSame(['nginx-proxy', 'nginx-proxy', 'litespeed', 'lsphp', ['web_panel_port' => 7080]], $flow($this->webserver($front, 'litespeed', $backend)->getDetails()));
+        $this->assertSame(['nginx-proxy', 'nginx-proxy', 'apache', 'php-fpm', ['web_panel_port' => 7080]], $flow($this->webserver($front, 'apache', $backend)->getDetails()));
+        $this->assertSame(['nginx-proxy', 'nginx-proxy', 'account', 'php-fpm', []], $flow($this->webserver($front)->getDetails()));
+        $this->assertArrayNotHasKey('php_server', $this->webserver($front)->getDetails()['metadata']);
     }
 
     private function webserver(WebserverInterface $driver, string $phpServer = 'account', ?WebserverInterface $backend = null): Webserver

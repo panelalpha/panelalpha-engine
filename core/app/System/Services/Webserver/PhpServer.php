@@ -28,10 +28,13 @@ final class PhpServer
 
     public const LISTEN_PORT = 8098;
 
-    /** The values `change-webserver` and `webserver.sh --set` accept for the PHP server. */
+    /** The PHP webserver values PUT /system/php-webserver and `webserver.sh --php-webserver` accept. */
+    public const CHOICES = [self::ACCOUNT, ...self::SHARED];
+
+    /** @return list<string> */
     public static function choices(): array
     {
-        return [self::ACCOUNT, ...self::SHARED];
+        return self::CHOICES;
     }
 
     public static function isShared(string $phpServer): bool

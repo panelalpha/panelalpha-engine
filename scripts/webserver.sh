@@ -1,5 +1,9 @@
 #!/bin/bash
-# Change what serves PHP sites behind the nginx-proxy front (the front itself never changes).
+# Choose the PHP webserver: what serves PHP sites behind the proxy server (nginx-proxy on 80/443, which never
+# changes). A request goes proxy server -> PHP webserver -> PHP (php-fpm or lsphp in the account container).
+#
+#   webserver.sh --php-webserver <account|apache|nginx|litespeed|openlitespeed> [--serial-no=<LiteSpeed serial>]
+#   webserver.sh --set <...>    the earlier spelling, kept as an alias; nginx-proxy is accepted as account
 #
 # Used interactively and by the engine API (System::runChangeWebserverScript)
 # with --background so the API process does not wait on compose down/up.
@@ -37,15 +41,28 @@ already_active() {
     [ -z "$SERIAL_NO" ] && [ "$(running_webserver)" = nginx-proxy ] && [ "$(current_php_server)" = "$1" ]
 }
 
+# php-fpm, or lsphp for the LiteSpeed family: what runs PHP in the account container behind a PHP webserver.
+php_runtime() {
+    case $1 in
+    litespeed | openlitespeed) echo "lsphp" ;;
+    *) echo "php-fpm" ;;
+    esac
+}
+
 print_info() {
+    local php_webserver
+    php_webserver=$(current_php_server)
     echo ""
-    echo "Front on 80/443: $(current_webserver) (always nginx-proxy: TLS, Docker projects and the panel go through it)"
-    echo "PHP sites served by: $(current_php_server)"
+    echo "Request flow: proxy server -> PHP webserver -> PHP"
+    echo "  proxy server:  $(current_webserver) on 80/443 (always nginx-proxy: TLS, Docker projects and the panel)"
+    echo "  PHP webserver: $php_webserver"
+    echo "  PHP:           $(php_runtime "$php_webserver") in each account container"
     echo ""
-    echo "Usage: webserver.sh --set <php server> [--serial-no=<LiteSpeed serial>]"
-    echo "  nginx-proxy | account                  Apache inside each account container (the default)"
+    echo "Usage: webserver.sh --php-webserver <PHP webserver> [--serial-no=<LiteSpeed serial>]"
+    echo "  account                                Apache inside each account container (the default)"
     echo "  apache | nginx | litespeed | openlitespeed"
     echo "                                         one shared webserver behind nginx-proxy, serving every PHP site"
+    echo "  --set <...> is the earlier spelling of --php-webserver; it takes nginx-proxy for account"
     echo ""
 }
 
@@ -101,7 +118,7 @@ set_webserver() {
     apache | nginx | litespeed | openlitespeed) ;;
     *)
         echo ""
-        echo "Invalid webserver '$1'"
+        echo "Invalid PHP webserver '$1'"
         print_info
         exit 1
         ;;
@@ -109,7 +126,7 @@ set_webserver() {
 
     if already_active "$server"; then
         echo ""
-        echo "PHP sites are already served by '$server'; nothing was changed."
+        echo "The PHP webserver is already '$server'; nothing was changed."
         echo ""
         exit 0
     fi
@@ -142,7 +159,7 @@ set_webserver() {
         docker compose -f $ENGINE_DIR/docker-compose.yml restart sites-backend
     fi
     echo ""
-    echo "PHP sites are now served by '$server' behind nginx-proxy"
+    echo "The PHP webserver is now '$server', behind the nginx-proxy proxy server"
     echo ""
     exit 0
 }
@@ -179,8 +196,12 @@ main() {
         print_info
         exit 0
         ;;
-    --set)
-        set_webserver $2
+    --php-webserver | --set)
+        set_webserver "${2:-}"
+        exit 0
+        ;;
+    --php-webserver=*)
+        set_webserver "${1#*=}"
         exit 0
         ;;
     *)

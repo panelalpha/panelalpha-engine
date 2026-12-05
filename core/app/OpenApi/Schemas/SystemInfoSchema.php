@@ -102,27 +102,8 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'ipv4_nat_maps', type: 'array', items: new OA\Items(type: 'object')),
         new OA\Property(
             property: 'webserver',
-            description: 'The active webserver.',
-            properties: [
-                new OA\Property(property: 'name', type: 'string', example: 'Nginx + Apache'),
-                new OA\Property(
-                    property: 'version',
-                    type: 'string',
-                    example: 'nginx 1.31.9',
-                    nullable: true,
-                    description: 'The version the running webserver reports, read at most every few minutes: the bare '
-                        .'version for nginx, apache, litespeed and openlitespeed (`1.31.9`), and `nginx <version>` for '
-                        .'nginx-proxy, whose Apache runs inside each project\'s own container. Null when it cannot be read.',
-                ),
-                new OA\Property(property: 'slug', type: 'string', enum: ['nginx-proxy', 'nginx', 'apache', 'litespeed', 'openlitespeed'], example: 'nginx-proxy'),
-                new OA\Property(
-                    property: 'metadata',
-                    type: 'object',
-                    description: 'LiteSpeed and OpenLiteSpeed only: `web_panel_port` and `web_panel_username`, and LiteSpeed\'s '
-                        .'`serial_number`. Empty for every other webserver.',
-                ),
-            ],
-            type: 'object',
+            description: 'The request flow, as GET /system/webserver answers it.',
+            allOf: [new OA\Schema(ref: '#/components/schemas/WebserverDetails')],
         ),
         new OA\Property(property: 'latest_webserver_change', type: 'object', nullable: true),
         new OA\Property(

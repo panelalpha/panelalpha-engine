@@ -604,6 +604,9 @@ Route::put('/system/engine-certificate', [SystemController::class, 'requestEngin
 Route::put('/system/network-config', [SystemController::class, 'updateNetworkConfig']);
 Route::get('/system/update', [SystemController::class, 'updateCheck']);
 Route::put('/system/update', [SystemController::class, 'update']);
+Route::get('/system/webserver', [SystemController::class, 'webserverDetails']);
+Route::put('/system/php-webserver', [SystemController::class, 'setPhpWebserver']);
+// Deprecated: the earlier spelling of PUT /system/php-webserver.
 Route::put('/system/change-webserver', [SystemController::class, 'changeWebserver']);
 Route::put('/system/reset-webserver-panel-password', [SystemController::class, 'resetWebserverPanelPassword']);
 Route::put('/system/webserver-config', [SystemController::class, 'updateWebserverConfig']);

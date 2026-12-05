@@ -529,24 +529,103 @@ class SystemController extends Controller
         ]);
     }
 
+    #[OA\Get(
+        path: '/system/webserver',
+        summary: 'Read the request flow: proxy server, PHP webserver and PHP',
+        description: 'A request goes proxy server -> PHP webserver -> PHP. The proxy server (nginx-proxy, on 80/443) does '
+            .'TLS, ModSecurity, site passwords, logs and statistics, and routes Docker projects and the panel directly. '
+            .'The PHP webserver serves PHP hosting sites behind it: Apache in each account container (`account`, the '
+            .'default) or one shared apache, nginx, litespeed or openlitespeed. PHP runs in the account container: '
+            .'php-fpm, or lsphp behind the LiteSpeed family.',
+        security: [['bearerAuth' => []]],
+        tags: ['System'],
+        responses: [
+            new OA\Response(response: 200, description: 'The request flow', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'data', ref: '#/components/schemas/WebserverDetails')],
+            )),
+        ],
+    )]
+    public function webserverDetails(): JsonResponse
+    {
+        return new JsonResponse(['data' => app(System::class)->webserver()->getDetails()]);
+    }
+
+    #[OA\Put(
+        path: '/system/php-webserver',
+        summary: 'Choose the PHP webserver',
+        description: 'Chooses what serves PHP hosting sites behind the proxy server (nginx-proxy, which never changes, so '
+            .'Docker projects and the panel keep their routing): `account` keeps Apache inside each account container; '
+            .'apache, nginx, litespeed or openlitespeed run one shared webserver on 127.0.0.1:8098 that serves every PHP '
+            .'site from the account files, with PHP (php-fpm, or lsphp for the LiteSpeed family) in the account '
+            .'container. The switch rebuilds every project and runs in the background; read how it ended from '
+            .'`latest_webserver_change` in GET /system/info.',
+        security: [['bearerAuth' => []]],
+        tags: ['System'],
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
+            required: ['php_webserver'],
+            properties: [
+                new OA\Property(
+                    property: 'php_webserver',
+                    type: 'string',
+                    enum: PhpServer::CHOICES,
+                    description: '`account` (Apache in each account container, the default), apache, nginx, litespeed or openlitespeed.',
+                ),
+                new OA\Property(property: 'serial_number', type: 'string', nullable: true, description: 'LiteSpeed only: its serial number; without one LiteSpeed starts on its trial.'),
+            ],
+        )),
+        responses: [
+            new OA\Response(response: 200, description: 'The switch has started; or, when that PHP webserver already serves PHP sites, nothing is run and `data` is the latest change run', content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'message', type: 'string', description: 'Only when that PHP webserver is already active'),
+                    new OA\Property(property: 'data', type: 'object', nullable: true),
+                ],
+            )),
+            new OA\Response(response: 422, description: 'An unknown PHP webserver, or a serial number for anything but LiteSpeed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'A webserver change is already running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ],
+    )]
+    public function setPhpWebserver(Request $request): JsonResponse
+    {
+        /** @var array{php_webserver: string, serial_number?: ?string} $params */
+        $params = $request->validate([
+            'php_webserver' => 'required|string',
+            'serial_number' => 'nullable|string',
+        ]);
+        if (! in_array($params['php_webserver'], PhpServer::CHOICES, true)) {
+            throw ValidationException::withMessages(['php_webserver' => 'Invalid value']);
+        }
+
+        return $this->switchPhpWebserver(
+            $params['php_webserver'],
+            $params['serial_number'] ?? null,
+            "PHP webserver '{$params['php_webserver']}' is already active; nothing was changed",
+        );
+    }
+
     #[OA\Put(
         path: '/system/change-webserver',
-        summary: 'Change the webserver that serves PHP sites',
-        description: 'nginx-proxy is always the front on 80/443 (TLS, Docker projects, the panel). This chooses what serves PHP hosting sites behind it: `nginx-proxy` (or `account`) keeps Apache inside each account container; apache, nginx, litespeed or openlitespeed run one shared webserver that serves every PHP site from the account files, with PHP in the account container.',
+        summary: 'Change the webserver that serves PHP sites (deprecated: PUT /system/php-webserver)',
+        description: 'The earlier spelling of PUT /system/php-webserver, kept for existing clients: `new_webserver` is '
+            .'the PHP webserver, and `nginx-proxy` is accepted for `account`. The proxy server stays nginx-proxy '
+            .'whatever is chosen.',
+        deprecated: true,
         security: [['bearerAuth' => []]],
         tags: ['System'],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['new_webserver'],
-            properties: [new OA\Property(
-                property: 'new_webserver',
-                type: 'string',
-                enum: ['nginx-proxy', 'account', 'apache', 'nginx', 'litespeed', 'openlitespeed'],
-                description: 'The webserver for PHP sites behind the nginx-proxy front. `nginx-proxy` and `account` both mean Apache in each account container (the default).',
-                x: ['mcp-description' => 'PHP sites behind the nginx-proxy front: nginx-proxy/account (Apache per account, default), apache, nginx, litespeed or openlitespeed.'],
-            )],
+            properties: [
+                new OA\Property(
+                    property: 'new_webserver',
+                    type: 'string',
+                    enum: ['nginx-proxy', ...PhpServer::CHOICES],
+                    description: 'The PHP webserver; `nginx-proxy` and `account` both mean Apache in each account container (the default).',
+                    x: ['mcp-description' => 'The PHP webserver: nginx-proxy/account (Apache per account, default), apache, nginx, litespeed or openlitespeed.'],
+                ),
+                new OA\Property(property: 'serial_number', type: 'string', nullable: true, description: 'LiteSpeed only: its serial number.'),
+            ],
         )),
         responses: [
-            new OA\Response(response: 200, description: 'Webserver change initiated; or, when the requested webserver is already active, nothing is run and `data` is the latest change run', content: new OA\JsonContent(
+            new OA\Response(response: 200, description: 'As PUT /system/php-webserver', content: new OA\JsonContent(
                 properties: [
                     new OA\Property(property: 'message', type: 'string', description: 'Only when the requested webserver is already active'),
                     new OA\Property(property: 'data', type: 'object', nullable: true),
@@ -558,29 +637,42 @@ class SystemController extends Controller
     )]
     public function changeWebserver(Request $request): JsonResponse
     {
-        /**
-         * @var array{
-         *   new_webserver: string,
-         *   serial_number?: ?string,
-         * }
-         */
+        /** @var array{new_webserver: string, serial_number?: ?string} $params */
         $params = $request->validate([
             'new_webserver' => 'required|string',
             'serial_number' => 'nullable|string',
         ]);
+        $phpWebserver = $params['new_webserver'] === 'nginx-proxy' ? PhpServer::ACCOUNT : $params['new_webserver'];
+        if (! in_array($phpWebserver, PhpServer::CHOICES, true)) {
+            throw ValidationException::withMessages(['new_webserver' => 'Invalid value']);
+        }
+        $named = $phpWebserver === PhpServer::ACCOUNT ? 'nginx-proxy' : $phpWebserver;
 
-        $params['new_webserver'] = self::webserverChoice($params['new_webserver']);
-        $serialNumber = self::serialNumberFor($params['new_webserver'], $params['serial_number'] ?? null);
+        return $this->switchPhpWebserver(
+            $phpWebserver,
+            $params['serial_number'] ?? null,
+            "Webserver '{$named}' is already active; nothing was changed",
+        );
+    }
 
+    /**
+     * Runs `webserver.sh --php-webserver` in the background, unless a change is running (409) or that PHP webserver
+     * already serves PHP sites behind nginx-proxy (nothing to rebuild). The proxy server never changes.
+     *
+     * @throws ValidationException
+     */
+    private function switchPhpWebserver(string $phpWebserver, ?string $serialNumber, string $alreadyActive): JsonResponse
+    {
+        $serialNumber = self::serialNumberFor($phpWebserver, $serialNumber);
         $system = app(System::class);
 
         if ($system->isChangeWebserverScriptRunning()) {
             return new JsonResponse(['message' => 'Change webserver script is already running'], 409);
         }
 
-        if ($serialNumber === null && $system->isWebserverActive($params['new_webserver'])) {
+        if ($serialNumber === null && $system->isWebserverActive($phpWebserver)) {
             return new JsonResponse([
-                'message' => "Webserver '{$params['new_webserver']}' is already active; nothing was changed",
+                'message' => $alreadyActive,
                 'data' => $system->getLatestChangeWebserverInfo(),
             ]);
         }
@@ -589,33 +681,9 @@ class SystemController extends Controller
             (new Litespeed($system))->validateSerialNumberForConfig($serialNumber);
         }
 
-        $system->runChangeWebserverScript($params['new_webserver'], $serialNumber);
+        $system->runChangeWebserverScript($phpWebserver, $serialNumber);
 
-        $currentUpdate = $system->getLatestChangeWebserverInfo();
-
-        return new JsonResponse([
-            'data' => $currentUpdate,
-        ]);
-    }
-
-    /**
-     * The PHP server to switch to, `account` named `nginx-proxy` as webserver.sh and earlier clients name it. The
-     * front stays nginx-proxy whatever is chosen, so Docker projects keep their routing.
-     *
-     * @throws ValidationException
-     */
-    private static function webserverChoice(string $webserver): string
-    {
-        if ($webserver === PhpServer::ACCOUNT) {
-            return 'nginx-proxy';
-        }
-        if ($webserver !== 'nginx-proxy' && ! PhpServer::isShared($webserver)) {
-            throw ValidationException::withMessages([
-                'new_webserver' => 'Invalid value',
-            ]);
-        }
-
-        return $webserver;
+        return new JsonResponse(['data' => $system->getLatestChangeWebserverInfo()]);
     }
 
     /** @throws ValidationException when a serial number is sent for anything but LiteSpeed */
