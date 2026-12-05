@@ -104,6 +104,9 @@ http {
         "|https" 443;
         default  80;
     }
+    # A redirect stays relative, as the app or proxy_redirect wrote it: made absolute here it would name this hop's
+    # http and 8099 (http://<domain>:8099/...), and the browser resolves a relative one against what the visitor used.
+    absolute_redirect off;
 @endif
     include /etc/nginx/conf.d/*.conf;
 

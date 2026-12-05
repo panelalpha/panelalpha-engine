@@ -417,6 +417,8 @@ class EdgeProxyServerTest extends TestCase
         $this->assertStringContainsString('real_ip_header X-Forwarded-For;', $main);
         $this->assertStringContainsString('map "$http_x_forwarded_port|$pa_visitor_scheme" $pa_visitor_port {', $main);
         $this->assertStringContainsString('"|https" 443;', $main);
+        // A redirect to a relative path is not made absolute with this hop's own port (8099).
+        $this->assertStringContainsString('absolute_redirect off;', $main);
         // :8443 and its siblings stay bound here, with TLS, because the edge server does not take them.
         $this->assertStringContainsString('listen '.TestNetwork::DOCUMENTATION_2.':8443 ssl default_server;', $main);
         $this->assertStringContainsString('ssl_certificate', $main);
@@ -448,6 +450,37 @@ class EdgeProxyServerTest extends TestCase
         $this->assertStringContainsString('proxy_set_header Host $host;', $vhost);
         // Suspension, site passwords and ModSecurity stay here, where they already were.
         $this->assertStringContainsString('location /shop-error-pages/', $vhost);
+    }
+
+    public function test_a_redirecting_app_over_plain_http_gets_no_internal_port_in_its_location(): void
+    {
+        // An app behind the internal proxy answers a plain-HTTP visitor with Location: http://chat.test/onboarding.
+        // proxy_redirect makes that /onboarding, and nginx, left to itself, would send it back absolute with its own
+        // listener: http://chat.test:8099/onboarding, which the visitor cannot reach.
+        $this->currentWebserver('nginx-proxy');
+        $domain = $this->dockerDomain('chat', 'chat.test', []);
+
+        (new NginxProxy($this->host))->internal()->rebuildConfig([$domain]);
+
+        $vhost = $this->host->files[self::PROXY.'/vhosts/chat.test.conf'];
+        $this->assertStringContainsString('listen '.TestNetwork::LOOPBACK.':8099;', $vhost);
+        $this->assertStringContainsString('proxy_redirect http://$host/ /;', $vhost);
+        $this->assertStringContainsString('proxy_redirect http://$host:8090/ /;', $vhost);
+        $main = $this->host->files[self::PROXY.'/nginx.conf'];
+        $this->assertMatchesRegularExpression('/^\s*absolute_redirect off;$/m', $main);
+        $this->assertStringNotContainsString('port_in_redirect on', $main.$vhost);
+        $this->assertStringNotContainsString('absolute_redirect on', $main.$vhost);
+    }
+
+    public function test_a_standalone_nginx_proxy_keeps_absolute_redirects(): void
+    {
+        // On :80/:443 itself nginx names no port in a redirect, so nothing there changes.
+        $this->currentWebserver('nginx-proxy');
+        $domain = $this->dockerDomain('chat', 'chat.test', []);
+
+        (new NginxProxy($this->host))->rebuildConfig([$domain]);
+
+        $this->assertStringNotContainsString('absolute_redirect', $this->host->files[self::PROXY.'/nginx.conf']);
     }
 
     public function test_an_internal_rebuild_keeps_no_php_site_vhost(): void
