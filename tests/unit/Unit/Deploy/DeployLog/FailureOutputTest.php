@@ -1195,7 +1195,7 @@ NPMUSAGE;
     }
 
     /**
-     * parsec-cloud (Monitoring 6e5e2a12), as Cargo prints it: `libdbus-sys`'s build script echoes twenty-odd
+     * parsec-cloud, as Cargo prints it: `libdbus-sys`'s build script echoes twenty-odd
      * `cargo:rerun-if-env-changed=` directives before pkg-config's answer. The region kept only those, so the stored
      * sentence was "its build script failed"; without them it reaches the probe, and the explainer names crate and library.
      */
@@ -1237,5 +1237,45 @@ NPMUSAGE;
         $this->assertStringContainsString("pkg-config --libs --cflags dbus-1 'dbus-1 >= 1.6'", $region);
         $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
         $this->assertStringContainsString('The Rust dependency `libdbus-sys` needs the system library `dbus-1` 1.6 or newer', $match['message']);
+    }
+
+    /**
+     * kwant, a compose build of the project's own crate: its build script lists seven
+     * `cargo:rerun-if-changed=` paths, then panics because the Dockerfile's build stage never copied a file it reads. The region
+     * kept only the directives, so the stored sentence said nothing; without them it reaches the panic, which the rule quotes.
+     */
+    public function test_a_project_build_script_panic_below_cargos_directives_is_quoted(): void
+    {
+        $output = <<<'OUT'
+        #46 332.1    Compiling argon2 v0.5.3
+        #46 338.7 error: failed to run custom build command for `kwnt v0.10.10 (/app)`
+        #46 338.7
+        #46 338.7 Caused by:
+        #46 338.7   process didn't exit successfully: `/app/target/release/build/kwnt-0d1/build-script-build` (exit status: 101)
+        #46 338.7   --- stdout
+        #46 338.7   cargo:rerun-if-changed=packs
+        #46 338.7   cargo:rerun-if-changed=build.rs
+        #46 338.7   cargo:rerun-if-changed=build_manual.rs
+        #46 338.7   cargo:rerun-if-changed=docs/manual
+        #46 338.7   cargo:rerun-if-changed=site-src
+        #46 338.7   cargo:rerun-if-changed=frontend/src/whatsnew
+        #46 338.7   cargo:rerun-if-changed=CHANGELOG.md
+        #46 338.7
+        #46 338.7   --- stderr
+        #46 338.7
+        #46 338.7   thread 'main' (5980) panicked at build_manual.rs:537:40:
+        #46 338.7   CHANGELOG.md is in the kwant manual: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+        #46 338.7   note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+        #46 338.7 warning: build failed, waiting for other jobs to finish...
+        #46 ERROR: process "/bin/sh -c cargo build --release --locked --bin kwnt" did not complete successfully: exit code: 101
+        OUT;
+
+        $region = FailureOutput::select($output);
+        $match = DeployFailureExplainer::match($region);
+
+        $this->assertStringNotContainsString('cargo:rerun-if', $region);
+        $this->assertSame('rust-build-script-failed', $match['rule'] ?? null);
+        $this->assertStringContainsString("The project's Rust crate `kwnt v0.10.10 (/app)`", $match['message']);
+        $this->assertStringContainsString('It said: CHANGELOG.md is in the kwant manual: Os { code: 2, kind: NotFound', $match['message']);
     }
 }

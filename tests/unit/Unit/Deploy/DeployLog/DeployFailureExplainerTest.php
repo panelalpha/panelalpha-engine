@@ -618,7 +618,7 @@ OUT;
     }
 
     /**
-     * estrella (Monitoring 2d195f69): `libheif-sys`'s build script probes pkg-config for `libheif >= 1.23` and, with no
+     * estrella: `libheif-sys`'s build script probes pkg-config for `libheif >= 1.23` and, with no
      * `.pc` file, fails without panicking. The generic sentence sent the user to read the log; the probe names both the
      * library and the floor it wants, so the message has to.
      */
@@ -663,7 +663,7 @@ OUT;
     /**
      * pkg-config-rs prints pkg-config's own `Package augeas was not found in the pkg-config search path` above the line
      * that names the crate: the generic "needs development headers … see the log" must not take the failure first
-     * (rudder, Monitoring d3daf152).
+     * (rudder).
      */
     public function test_a_pkg_config_probe_from_a_rust_build_script_is_not_left_to_the_generic_headers_rule(): void
     {
@@ -684,7 +684,7 @@ OUT;
 
     /**
      * The region a failure is explained from stops at pkg-config's output, before pkg-config-rs names the crate
-     * (iroh-live, Monitoring 9a5a3d64): Cargo's line and the probe's echoed command say the same.
+     * (iroh-live): Cargo's line and the probe's echoed command say the same.
      */
     public function test_a_cut_off_pkg_config_probe_is_named_from_cargos_line_and_the_echoed_command(): void
     {
