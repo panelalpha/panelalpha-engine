@@ -14,7 +14,7 @@ use Tests\TestCase;
 /**
  * A queue worker outlives a `webserver.sh --php-webserver` switch run in another process. A PHP hosting project it
  * creates afterwards (POST /projects with no source, as the panel's empty project is) must reach the PHP webserver that
- * runs now: nginx-proxy reads the link afresh and already routes the site to 127.0.0.1:8098.
+ * runs now: nginx-proxy reads the link afresh and already routes the site to loopback port 8098.
  */
 class PhpServerSwitchInWorkerTest extends TestCase
 {

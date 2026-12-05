@@ -88,7 +88,7 @@ docker() {
     *) log "${args#compose -f "$ENGINE_DIR"/docker-compose.yml }" ;;
     esac
 }
-# The real check connects to 127.0.0.1:8098; it is tested on its own below.
+# The real check connects to the loopback port 8098; it is tested on its own below.
 php_webserver_listening() { [ -f "$TMP/listening" ]; }
 curl() {
     log "probe"
@@ -272,7 +272,7 @@ check "an unknown webserver is refused" "1 0" "$code $(grep -c . "$TMP/calls")"
 # N2: the listen check is bash's /dev/tcp, so it works where the root broker runs the script: no ss on PATH there.
 unset -f php_webserver_listening
 eval "$(sed -n '/^php_webserver_listening() {/,/^}$/p' "$ROOT/scripts/webserver.sh")"
-port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+port=$(python3 -c 'import socket,sys; s=socket.socket(); s.bind((sys.argv[1], 0)); print(s.getsockname()[1]); s.close()' "$TN_LOOPBACK")
 PHP_WEBSERVER_HOST=$TN_LOOPBACK PHP_WEBSERVER_PORT=$port
 check "nothing on the port: not listening, with no ss on PATH" "1" "$( (PATH=/nonexistent; php_webserver_listening); echo $?)"
 python3 -c 'import socket,sys,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((sys.argv[1], int(sys.argv[2]))); s.listen(4); time.sleep(5)' "$TN_LOOPBACK" "$port" &
