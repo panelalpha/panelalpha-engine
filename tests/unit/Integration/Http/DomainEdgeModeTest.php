@@ -22,7 +22,7 @@ use Tests\TestCase;
 /**
  * In edge mode a domain change reaches both servers: the edge server on 80/443, which serves PHP sites itself and
  * renders the generic vhost a Docker project's domain is forwarded through, and the internal nginx-proxy on
- * 127.0.0.1:8099, which routes that Docker project. No shared PHP webserver runs, so nothing else is asked.
+ * loopback port 8099, which routes that Docker project. No shared PHP webserver runs, so nothing else is asked.
  */
 class DomainEdgeModeTest extends TestCase
 {
