@@ -134,6 +134,11 @@ class NginxProxyHttpRulesTest extends TestCase
                         return $this->files[$path] ?? throw new \RuntimeException("cp: cannot stat '{$path}'");
                     }
 
+                    public function cat(string $path): ?string
+                    {
+                        return $this->files[$path] ?? null;
+                    }
+
                     public function filePutContents(string $path, string $contents, ?string $chown = null, ?string $chmod = null): void
                     {
                         $this->files[$path] = $contents;

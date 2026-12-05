@@ -146,6 +146,15 @@ final class WebserverHostDouble extends System
                 throw new \RuntimeException("no such file: {$path}");
             }
 
+            public function cat(string $path): ?string
+            {
+                try {
+                    return $this->fileGetContents($path);
+                } catch (\RuntimeException) {
+                    return null;
+                }
+            }
+
             public function filePutContents(string $path, string $contents, ?string $chown = null, ?string $chmod = null): void
             {
                 $this->host->journal[] = "put {$path} ".($chown ?? '-')."\n{$contents}\n<<< end of {$path}";

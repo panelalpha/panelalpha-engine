@@ -1158,11 +1158,9 @@ NGINX;
         $markerPath = $this->system->engineDirPath().'/webserver-config/nginx-proxy/proxy-rule-ports';
         $wanted = array_keys(ProxyRulePorts::allows($rules));
         sort($wanted);
-        try {
-            $previous = trim($this->system->filesystem()->fileGetContents($markerPath));
-        } catch (\Throwable $e) {
-            $previous = '';
-        }
+        // Read quietly: a host that never had such a port has no marker, and a copy of a missing file printed
+        // `cp: cannot stat` into every webserver switch.
+        $previous = trim($this->system->filesystem()->cat($markerPath) ?? '');
         if ($wanted === [] && $previous === '') {
             return;
         }
