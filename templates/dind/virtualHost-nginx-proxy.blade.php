@@ -230,9 +230,9 @@ server {
                 proxy_set_header Host $host;
                 proxy_set_header X-Real-IP $remote_addr;
                 proxy_set_header X-Forwarded-For $remote_addr;
-                proxy_set_header X-Forwarded-Proto {{ !empty($edge_internal) ? '$http_x_forwarded_proto' : '$scheme' }};
+                proxy_set_header X-Forwarded-Proto {{ !empty($edge_internal) ? '$pa_visitor_scheme' : '$scheme' }};
                 proxy_set_header X-Forwarded-Host $host;
-                proxy_set_header X-Forwarded-Port $server_port;
+                proxy_set_header X-Forwarded-Port {{ !empty($edge_internal) ? '$pa_visitor_port' : '$server_port' }};
                 proxy_set_header Upgrade $http_upgrade;
                 proxy_set_header Connection $pa_connection_upgrade;
                 proxy_read_timeout 3600s;
@@ -248,9 +248,9 @@ server {
                 grpc_set_header Host $host;
                 grpc_set_header X-Real-IP $remote_addr;
                 grpc_set_header X-Forwarded-For $remote_addr;
-                grpc_set_header X-Forwarded-Proto {{ !empty($edge_internal) ? '$http_x_forwarded_proto' : '$scheme' }};
+                grpc_set_header X-Forwarded-Proto {{ !empty($edge_internal) ? '$pa_visitor_scheme' : '$scheme' }};
                 grpc_set_header X-Forwarded-Host $host;
-                grpc_set_header X-Forwarded-Port $server_port;
+                grpc_set_header X-Forwarded-Port {{ !empty($edge_internal) ? '$pa_visitor_port' : '$server_port' }};
 @if (!empty($cookie_isolation_grpc))
                 {!! $cookie_isolation_grpc !!}
 @endif
@@ -323,7 +323,7 @@ server {
             proxy_set_header   Host              $host;
             proxy_set_header   X-Real-IP         $remote_addr;
             proxy_set_header   X-Forwarded-For   $remote_addr;
-            proxy_set_header   X-Forwarded-Proto $scheme;
+            proxy_set_header   X-Forwarded-Proto {{ !empty($edge_internal) ? '$pa_visitor_scheme' : '$scheme' }};
             proxy_pass http://$enginehost/api/internal/hub-sso/{{ $user }};
         }
         location /panelalpha-sso {
@@ -332,7 +332,7 @@ server {
             proxy_set_header   Host              $host;
             proxy_set_header   X-Real-IP         $remote_addr;
             proxy_set_header   X-Forwarded-For   $remote_addr;
-            proxy_set_header   X-Forwarded-Proto $scheme;
+            proxy_set_header   X-Forwarded-Proto {{ !empty($edge_internal) ? '$pa_visitor_scheme' : '$scheme' }};
             set $ssopass 0;
             if ($arg_token) {
                 set $ssopass 1;

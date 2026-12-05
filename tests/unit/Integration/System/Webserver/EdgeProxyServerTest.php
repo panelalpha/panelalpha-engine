@@ -12,8 +12,8 @@ use App\System\Services\Webserver\Litespeed;
 use App\System\Services\Webserver\Nginx;
 use App\System\Services\Webserver\NginxProxy;
 use App\System\Services\Webserver\Openlitespeed;
-use App\System\Services\Webserver\ProxyServer;
 use Tests\Support\InMemoryDatabase;
+use Tests\Support\LocalRoot;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
@@ -234,6 +234,8 @@ class EdgeProxyServerTest extends TestCase
         $this->assertStringNotContainsString(':80 default_server', $main);
         $this->assertStringNotContainsString(':443 ssl default_server', $main);
         $this->assertStringContainsString('real_ip_header X-Forwarded-For;', $main);
+        $this->assertStringContainsString('map "$http_x_forwarded_port|$pa_visitor_scheme" $pa_visitor_port {', $main);
+        $this->assertStringContainsString('"|https" 443;', $main);
         // :8443 and its siblings stay bound here, with TLS, because the edge server does not take them.
         $this->assertStringContainsString('listen '.TestNetwork::DOCUMENTATION_2.':8443 ssl default_server;', $main);
         $this->assertStringContainsString('ssl_certificate', $main);
@@ -256,8 +258,12 @@ class EdgeProxyServerTest extends TestCase
         $this->assertStringNotContainsString('http2 on;', $vhost);
         $this->assertStringContainsString('set_real_ip_from '.TestNetwork::LOOPBACK.';', $vhost);
         $this->assertStringContainsString('real_ip_recursive on;', $vhost);
-        // The app sees https because the edge said so, not because this hop is.
-        $this->assertStringContainsString('proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;', $vhost);
+        // The app sees https and the visitor's port because the edge said so, not this hop's http and 8099; an edge
+        // that sends no X-Forwarded-Port ((Open)LiteSpeed) gets the scheme's port from the main config's map.
+        $this->assertStringContainsString('proxy_set_header X-Forwarded-Proto $pa_visitor_scheme;', $vhost);
+        $this->assertStringContainsString('proxy_set_header X-Forwarded-Port $pa_visitor_port;', $vhost);
+        $this->assertStringNotContainsString('X-Forwarded-Port $server_port', $vhost);
+        $this->assertStringNotContainsString('X-Forwarded-Proto $scheme', $vhost, 'the SSO locations too');
         $this->assertStringContainsString('proxy_set_header Host $host;', $vhost);
         // Suspension, site passwords and ModSecurity stay here, where they already were.
         $this->assertStringContainsString('location /shop-error-pages/', $vhost);
@@ -380,7 +386,7 @@ class EdgeProxyServerTest extends TestCase
                 continue;
             }
             $argv = json_decode($m[1], true);
-            $requests[] = [\Tests\Support\LocalRoot::action($argv), \Tests\Support\LocalRoot::values($argv)];
+            $requests[] = [LocalRoot::action($argv), LocalRoot::values($argv)];
         }
 
         return $requests;

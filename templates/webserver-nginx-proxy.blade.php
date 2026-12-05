@@ -95,6 +95,13 @@ http {
         default $http_x_forwarded_proto;
         ""      http;
     }
+    # And the port the visitor used: this server's own is the loopback hop's 8099, which an app would put in its URLs.
+    # Apache and nginx at the edge send it; (Open)LiteSpeed sends only the scheme, whose default port it then is.
+    map "$http_x_forwarded_port|$pa_visitor_scheme" $pa_visitor_port {
+        "~^(?<pa_forwarded_port>[0-9]+)\|" $pa_forwarded_port;
+        "|https" 443;
+        default  80;
+    }
 @endif
     include /etc/nginx/conf.d/*.conf;
 
@@ -132,7 +139,7 @@ http {
             proxy_set_header X-Forwarded-For $remote_addr;
             proxy_set_header X-Forwarded-Proto {{ !empty($edge_internal) ? '$pa_visitor_scheme' : '$scheme' }};
             proxy_set_header X-Forwarded-Host $host;
-            proxy_set_header X-Forwarded-Port $server_port;
+            proxy_set_header X-Forwarded-Port {{ !empty($edge_internal) ? '$pa_visitor_port' : '$server_port' }};
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $pa_connection_upgrade;
             proxy_read_timeout 3600s;
@@ -182,7 +189,7 @@ http {
             proxy_set_header X-Forwarded-For $remote_addr;
             proxy_set_header X-Forwarded-Proto {{ !empty($edge_internal) ? '$pa_visitor_scheme' : '$scheme' }};
             proxy_set_header X-Forwarded-Host $host;
-            proxy_set_header X-Forwarded-Port $server_port;
+            proxy_set_header X-Forwarded-Port {{ !empty($edge_internal) ? '$pa_visitor_port' : '$server_port' }};
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $pa_connection_upgrade;
             proxy_read_timeout 3600s;
