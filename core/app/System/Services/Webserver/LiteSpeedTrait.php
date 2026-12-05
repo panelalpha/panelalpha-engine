@@ -444,7 +444,9 @@ trait LiteSpeedTrait
         $cacheStorePath = $this->system->projectHomeDirPath($user->username).'/'.$domain->domain.'/.lscache';
         if ($cacheEnabled) {
             $this->system->runProcess(Privileged::files()->makeDirectories($cacheStorePath));
-            $this->system->runProcess(Privileged::files()->changeOwnerRecursively("nobody:{$user->username}", $cacheStorePath));
+            // By number: the root broker that runs chown has no group per account, so a name is an invalid group.
+            $gid = $user->getGid();
+            $this->system->runProcess(Privileged::files()->changeOwnerRecursively($gid === null ? 'nobody' : "nobody:{$gid}", $cacheStorePath));
         }
 
         return $cacheStorePath;

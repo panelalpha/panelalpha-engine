@@ -256,7 +256,7 @@ class LiteSpeedConfigCharacterisationTest extends TestCase
 
     private function seedAccounts(): void
     {
-        $alice = $this->makeUser('alice', ['lsphp_settings' => 'PHP_LSAPI_CHILDREN=4'], 'alice.test');
+        $alice = $this->makeUser('alice', ['lsphp_settings' => 'PHP_LSAPI_CHILDREN=4', 'GID' => 1003], 'alice.test');
         $domain = $this->makeMainDomain($alice, 'alice.test');
         $domain->setDetails(['php_version' => '8.2', 'aliases' => ['www.alice.test']]);
         $domain->save();

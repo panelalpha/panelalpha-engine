@@ -30,7 +30,7 @@ put /opt/engine/webserver-config/litespeed/httpd_config.xml -
 
 <<< end of /opt/engine/webserver-config/litespeed/httpd_config.xml
 run ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/home/alice/alice.test/.lscache"]
-run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:alice","/home/alice/alice.test/.lscache"]
+run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:1003","/home/alice/alice.test/.lscache"]
 run ["test","-e","/opt/engine/users/alice/ssl-certs/alice.test.pem"]
 put /opt/engine/webserver-config/litespeed/vhosts/alice.test.xml 994:994
 <?xml version="1.0" encoding="UTF-8"?>
@@ -188,7 +188,7 @@ RewriteRule ^/phpmyadmin/(.*)$ http://alice-phpmyadmin/$1 [P,L]
 run ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/opt/engine/webserver-logs/litespeed/alice.test"]
 run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:www-data","/opt/engine/webserver-logs/litespeed/alice.test"]
 run ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/home/bob/bob.test/.lscache"]
-run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:bob","/home/bob/bob.test/.lscache"]
+run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody","/home/bob/bob.test/.lscache"]
 run ["test","-e","/opt/engine/users/bob/ssl-certs/bob.test.pem"]
 run ["test","-e","/opt/engine/users/bob/ssl-certs/bob.test.key"]
 put /opt/engine/webserver-config/litespeed/vhosts/bob.test.xml 994:994

@@ -38,7 +38,7 @@ module cache {
 
 <<< end of /opt/engine/webserver-config/openlitespeed/httpd_config.conf
 run ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/home/alice/alice.test/.lscache"]
-run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:alice","/home/alice/alice.test/.lscache"]
+run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:1003","/home/alice/alice.test/.lscache"]
 run ["test","-e","/opt/engine/users/alice/ssl-certs/alice.test.pem"]
 put /opt/engine/webserver-config/openlitespeed/vhosts/alice.test.conf 994:994
 docRoot                   /home/alice/alice.test/public_html
@@ -174,7 +174,7 @@ module cache {
 <<< end of /opt/engine/webserver-config/openlitespeed/vhosts/alice.test.conf
 exec ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/opt/engine/webserver-logs/openlitespeed/alice.test"]
 run ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/home/bob/bob.test/.lscache"]
-run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:bob","/home/bob/bob.test/.lscache"]
+run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody","/home/bob/bob.test/.lscache"]
 run ["test","-e","/opt/engine/users/bob/ssl-certs/bob.test.pem"]
 run ["test","-e","/opt/engine/users/bob/ssl-certs/bob.test.key"]
 put /opt/engine/webserver-config/openlitespeed/vhosts/bob.test.conf 994:994
