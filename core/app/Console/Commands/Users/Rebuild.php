@@ -19,12 +19,14 @@ class Rebuild extends ProjectFleetCommand
 
     private System $system;
 
-    private string $webserver;
+    /** @var list<string> the front and, behind it, the shared PHP server: each has its own vhosts directory */
+    private array $webservers;
 
     protected function beforeAll(): void
     {
         $this->system = app(System::class);
-        $this->webserver = $this->system->webserver()->getCurrentWebserver();
+        $webserver = $this->system->webserver();
+        $this->webservers = array_values(array_unique([$webserver->getCurrentWebserver(), $webserver->phpServingWebserver()]));
     }
 
     protected function progress(User $user): string
@@ -59,10 +61,12 @@ class Rebuild extends ProjectFleetCommand
     protected function afterAll(): void
     {
         if ($this->option('wipe-vhosts-dir')) {
-            try {
-                $dir = $this->system->engineDirPath()."/webserver-config/{$this->webserver}/vhosts";
-                $this->system->exec("rm -rf {$dir}/* {$dir}/.*");
-            } catch (\Exception) {
+            foreach ($this->webservers as $webserver) {
+                try {
+                    $dir = $this->system->engineDirPath()."/webserver-config/{$webserver}/vhosts";
+                    $this->system->exec("rm -rf {$dir}/* {$dir}/.*");
+                } catch (\Exception) {
+                }
             }
         }
 

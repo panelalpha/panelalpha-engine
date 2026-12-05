@@ -14,6 +14,8 @@ abstract class AbstractWebserver implements WebserverInterface
 {
     protected EngineSystem $system;
 
+    private bool $behindFront = false;
+
     public function __construct(EngineSystem $system)
     {
         $this->system = $system;
@@ -228,18 +230,61 @@ abstract class AbstractWebserver implements WebserverInterface
         $this->system->exec(Privileged::engineServices($this->system->composeFilePath())->nginxReload());
     }
 
+    /** This driver's own logs, which for the shared PHP server behind the front is not the front's. */
     public function logsDirPath(): string
     {
-        $webserver = $this->system->webserver()->getCurrentWebserver();
-
-        return $this->system->engineDirPath().'/webserver-logs/'.$webserver;
+        return $this->system->engineDirPath().'/webserver-logs/'.$this->slug();
     }
 
     public function domainsConfigsDirPath(): string
     {
-        $webserver = $this->system->webserver()->getCurrentWebserver();
+        return $this->system->engineDirPath().'/webserver-config/'.$this->slug().'/vhosts';
+    }
 
-        return $this->system->engineDirPath().'/webserver-config/'.$webserver.'/vhosts';
+    /** The webserver this driver renders for. */
+    public function slug(): string
+    {
+        return match (true) {
+            $this instanceof NginxProxy => 'nginx-proxy',
+            $this instanceof Nginx => 'nginx',
+            $this instanceof Apache => 'apache',
+            $this instanceof Openlitespeed => 'openlitespeed',
+            $this instanceof Litespeed => 'litespeed',
+            default => 'unknown',
+        };
+    }
+
+    /**
+     * Renders and reloads this webserver as the shared PHP server behind nginx-proxy (`sites-backend`) rather than as
+     * the front: it then listens only on 127.0.0.1:8098, without TLS, app-lite, ACME or ModSecurity, all of which the
+     * front does. Only `Webserver::phpServerDriver()` places a driver so.
+     */
+    public function placeBehindFront(): static
+    {
+        $this->behindFront = $this->slug() !== 'nginx-proxy';
+
+        return $this;
+    }
+
+    protected function behindFront(): bool
+    {
+        return $this->behindFront;
+    }
+
+    /**
+     * The template variables that place a site or default server: the account's addresses on 80 at the front,
+     * 127.0.0.1:8098 behind it.
+     *
+     * @param  array{ipv4: array<string>, ipv6: array<string>}  $ips
+     * @return array{ips_v4: array<string>, ips_v6: array<string>, http_port: int, behind_front: bool}
+     */
+    protected function listenVars(array $ips): array
+    {
+        if ($this->behindFront()) {
+            return ['ips_v4' => [PhpServer::LISTEN_HOST], 'ips_v6' => [], 'http_port' => PhpServer::LISTEN_PORT, 'behind_front' => true];
+        }
+
+        return ['ips_v4' => $ips['ipv4'], 'ips_v6' => $ips['ipv6'], 'http_port' => 80, 'behind_front' => false];
     }
 
     public function rebuildDomainConfig(Domain $domain): void

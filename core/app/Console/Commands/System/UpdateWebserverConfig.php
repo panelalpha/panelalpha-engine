@@ -25,7 +25,7 @@ class UpdateWebserverConfig extends Command
             $system = new System;
             $webserver = $system->webserver();
             if (! $webserver->isLiteSpeed()) {
-                $this->error("Only a LiteSpeed webserver has config entries to set; this engine runs {$webserver->getCurrentWebserver()}.");
+                $this->error("Only a LiteSpeed webserver has config entries to set; this engine serves PHP sites with {$webserver->phpServingWebserver()}.");
 
                 return 1;
             }

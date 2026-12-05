@@ -5,21 +5,29 @@ namespace App\System\Services;
 use App\Models\Domain;
 use App\System as EngineSystem;
 use App\System\Privileged;
+use App\System\Services\Webserver\AbstractWebserver;
 use App\System\Services\Webserver\Apache;
 use App\System\Services\Webserver\Litespeed;
 use App\System\Services\Webserver\Nginx;
 use App\System\Services\Webserver\NginxProxy;
 use App\System\Services\Webserver\Openlitespeed;
+use App\System\Services\Webserver\PhpServer;
 use App\System\Services\Webserver\WebserverInterface;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
  * Host webserver container (sites-http) and webserver.sh lifecycle.
+ *
+ * sites-http is the front on 80/443 (`front()`, nginx-proxy on every engine its update moved there). Behind it a
+ * shared PHP server (`phpServer()`, `sites-backend`) may serve the PHP hosting sites; the per-domain and reload calls
+ * below go to both, the front's own settings only to the front, LiteSpeed's to whichever webserver serves PHP.
  */
 class Webserver implements WebserverInterface
 {
     protected static ?string $currentWebserver = null;
+
+    protected static ?string $currentPhpServer = null;
 
     public function __construct(
         private EngineSystem $system,
@@ -43,8 +51,78 @@ class Webserver implements WebserverInterface
     public function detectWebserver(): string
     {
         self::$currentWebserver = null;
+        self::$currentPhpServer = null;
 
         return $this->getCurrentWebserver();
+    }
+
+    /** The webserver on 80/443, what sites-http runs. */
+    public function front(): string
+    {
+        return $this->getCurrentWebserver();
+    }
+
+    /**
+     * The shared PHP server behind the front, or `account` (Apache in each account container). Only nginx-proxy
+     * fronts one: an engine still fronted by another webserver serves its PHP sites itself, as in 1.x.
+     */
+    public function phpServer(): string
+    {
+        if ($this->getCurrentWebserver() !== 'nginx-proxy') {
+            return PhpServer::ACCOUNT;
+        }
+
+        return self::$currentPhpServer ??= PhpServer::fromEngineDir($this->system->engineDirPath());
+    }
+
+    public function hasSharedPhpServer(): bool
+    {
+        return PhpServer::isShared($this->phpServer());
+    }
+
+    /**
+     * The webserver whose driver serves PHP hosting sites, which decides the account's PHP stack: the shared PHP
+     * server when there is one, else the front (nginx-proxy = Apache in the account container).
+     */
+    public function phpServingWebserver(): string
+    {
+        $phpServer = $this->phpServer();
+
+        return PhpServer::isShared($phpServer) ? $phpServer : $this->getCurrentWebserver();
+    }
+
+    /** The shared PHP server's driver, or null when PHP sites are served by the front or the account containers. */
+    public function phpServerDriver(): ?WebserverInterface
+    {
+        if (! $this->hasSharedPhpServer()) {
+            return null;
+        }
+        $driver = $this->driver($this->phpServer());
+
+        return $driver instanceof AbstractWebserver ? $driver->placeBehindFront() : $driver;
+    }
+
+    /** The driver LiteSpeed's own settings, cache and admin password belong to: the PHP server's, else the front's. */
+    public function phpDriver(): WebserverInterface
+    {
+        return $this->phpServerDriver() ?? $this->driver();
+    }
+
+    /**
+     * The front's driver and, behind it, the shared PHP server's, for the calls that render or drop a domain's
+     * configuration or reload it.
+     *
+     * @return list<WebserverInterface>
+     */
+    private function domainDrivers(): array
+    {
+        $drivers = [$this->driver()];
+        $backend = $this->phpServerDriver();
+        if ($backend !== null) {
+            $drivers[] = $backend;
+        }
+
+        return $drivers;
     }
 
     public function getCurrentWebserver(): string
@@ -62,7 +140,7 @@ class Webserver implements WebserverInterface
     /** LiteSpeed or OpenLiteSpeed: the only webservers with a LiteSpeed cache and config entries. */
     public function isLiteSpeed(): bool
     {
-        return in_array($this->getCurrentWebserver(), ['litespeed', 'openlitespeed'], true);
+        return in_array($this->phpServingWebserver(), ['litespeed', 'openlitespeed'], true);
     }
 
     /** The label in docker-compose.yml-webserver, lowercased, or null when there is none. */
@@ -124,24 +202,33 @@ class Webserver implements WebserverInterface
         };
     }
 
+    /** The front's details; `metadata.php_server` names what serves PHP sites behind it. */
     public function getDetails(): array
     {
-        return $this->driver()->getDetails();
+        $details = $this->driver()->getDetails();
+        $backend = $this->phpServerDriver();
+        $details['metadata']['php_server'] = $backend === null
+            ? ['slug' => PhpServer::ACCOUNT]
+            : array_intersect_key($backend->getDetails(), array_flip(['name', 'version', 'slug']));
+
+        return $details;
     }
 
     public function resetWebPanelPassword(): string
     {
-        return $this->driver()->resetWebPanelPassword();
+        return $this->phpDriver()->resetWebPanelPassword();
     }
 
     public function updateConfig(string $name, string $value): void
     {
-        $this->driver()->updateConfig($name, $value);
+        $this->phpDriver()->updateConfig($name, $value);
     }
 
     public function rebuildDomainConfig(Domain $domain): void
     {
-        $this->driver()->rebuildDomainConfig($domain);
+        foreach ($this->domainDrivers() as $driver) {
+            $driver->rebuildDomainConfig($domain);
+        }
     }
 
     /**
@@ -149,12 +236,32 @@ class Webserver implements WebserverInterface
      */
     public function rebuildConfig(?array $domains = null): void
     {
-        $this->driver()->rebuildConfig($domains);
+        foreach ($this->domainDrivers() as $driver) {
+            $driver->rebuildConfig($domains);
+        }
     }
 
     public function reload(bool $rebindIpListeners = false): void
     {
         $this->driver()->reload($rebindIpListeners);
+        $backend = $this->phpServerDriver();
+        if ($backend !== null) {
+            $this->reloadPhpServer($backend);
+        }
+    }
+
+    /**
+     * A PHP server not started yet (webserver.sh and the update render its configuration before they start it) reads
+     * the configuration when it starts, so a failed reload is only logged; the front's reload above still throws.
+     */
+    private function reloadPhpServer(WebserverInterface $backend): void
+    {
+        try {
+            $backend->reload();
+        } catch (\Throwable $e) {
+            Log::warning('The shared PHP server could not be reloaded; it reads the new configuration when it starts: '
+                .Str::limit($e->getMessage(), 200));
+        }
     }
 
     public function reloadRouting(): void
@@ -174,7 +281,9 @@ class Webserver implements WebserverInterface
 
     public function addDomain(Domain $domain): void
     {
-        $this->driver()->addDomain($domain);
+        foreach ($this->domainDrivers() as $driver) {
+            $driver->addDomain($domain);
+        }
     }
 
     /**
@@ -187,7 +296,9 @@ class Webserver implements WebserverInterface
 
     public function deleteDomainConfig(string $domainName): void
     {
-        $this->driver()->deleteDomainConfig($domainName);
+        foreach ($this->domainDrivers() as $driver) {
+            $driver->deleteDomainConfig($domainName);
+        }
     }
 
     /**
@@ -195,12 +306,16 @@ class Webserver implements WebserverInterface
      */
     public function deleteDomainsConfigs(array $domainNames): void
     {
-        $this->driver()->deleteDomainsConfigs($domainNames);
+        foreach ($this->domainDrivers() as $driver) {
+            $driver->deleteDomainsConfigs($domainNames);
+        }
     }
 
     public function deleteDomainLogsDir(string $domainName): void
     {
-        $this->driver()->deleteDomainLogsDir($domainName);
+        foreach ($this->domainDrivers() as $driver) {
+            $driver->deleteDomainLogsDir($domainName);
+        }
     }
 
     /**
@@ -208,7 +323,9 @@ class Webserver implements WebserverInterface
      */
     public function deleteDomainsLogsDirs(array $domainNames): void
     {
-        $this->driver()->deleteDomainsLogsDirs($domainNames);
+        foreach ($this->domainDrivers() as $driver) {
+            $driver->deleteDomainsLogsDirs($domainNames);
+        }
     }
 
     public function toggleModsecurity(): void
@@ -218,7 +335,7 @@ class Webserver implements WebserverInterface
 
     public function toggleLscache(): void
     {
-        $this->driver()->toggleLscache();
+        $this->phpDriver()->toggleLscache();
     }
 
     /**
@@ -292,13 +409,18 @@ class Webserver implements WebserverInterface
     }
 
     /**
-     * Whether sites-http already runs `$webserver`, so switching to it would only recreate it and rebuild every
-     * project. False when either cannot be read: the switch then repairs whatever is wrong.
+     * Whether `change-webserver $webserver` would change nothing: nginx-proxy runs in front and the PHP server is
+     * already `$webserver` (`nginx-proxy` = Apache in each account container). False when either cannot be read: the
+     * switch then repairs whatever is wrong.
      */
     public function isActive(string $webserver): bool
     {
         try {
-            return $this->detectWebserver() === $webserver && $this->isRunning();
+            if ($this->detectWebserver() !== 'nginx-proxy' || ! $this->isRunning()) {
+                return false;
+            }
+
+            return $this->phpServer() === ($webserver === 'nginx-proxy' ? PhpServer::ACCOUNT : $webserver);
         } catch (\Throwable) {
             return false;
         }
@@ -348,9 +470,15 @@ class Webserver implements WebserverInterface
 
     public function rebuildDomains(): void
     {
-        $driver = $this->driver();
-        $driver->rebuildConfig();
-        $driver->reload();
+        $front = $this->driver();
+        $front->rebuildConfig();
+        $front->reload();
+
+        $backend = $this->phpServerDriver();
+        if ($backend !== null) {
+            $backend->rebuildConfig();
+            $this->reloadPhpServer($backend);
+        }
     }
 
     /**
@@ -467,6 +595,30 @@ class Webserver implements WebserverInterface
         }
 
         $this->queueOnHost($queue);
+    }
+
+    /**
+     * The reload of whatever serves PHP sites, once this request is answered: the shared PHP server's when there is
+     * one (OpenLiteSpeed reads `.htaccess` and a flushed cache only on a reload), else the front's.
+     */
+    public function schedulePhpServerReloadInBackground(): void
+    {
+        try {
+            $this->detectWebserver();
+            $phpServer = $this->phpServer();
+        } catch (\Exception $e) {
+            return;
+        }
+        if (! PhpServer::isShared($phpServer)) {
+            $this->scheduleWebserverReloadInBackground();
+
+            return;
+        }
+
+        $queue = Privileged::webserver()->queueReload($this->system->composeFilePath(), $phpServer, false, true);
+        if ($queue !== null) {
+            $this->queueOnHost($queue);
+        }
     }
 
     /**

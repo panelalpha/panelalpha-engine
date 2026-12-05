@@ -421,8 +421,8 @@ final class WpCli
             }
 
             $system = $this->system();
-            if ($system->webserver()->getCurrentWebserver() === 'openlitespeed') {
-                $system->webserver()->scheduleWebserverReloadInBackground();
+            if ($system->webserver()->phpServingWebserver() === 'openlitespeed') {
+                $system->webserver()->schedulePhpServerReloadInBackground();
             }
         } catch (\Exception $e) {
             Log::warning('Failed to schedule webserver reload after wp cache flush', [

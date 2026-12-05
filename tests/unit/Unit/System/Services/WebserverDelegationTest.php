@@ -110,17 +110,131 @@ class WebserverDelegationTest extends TestCase
         $this->assertTrue($this->webserver($driver)->refreshProxyRuleCertificates());
     }
 
-    private function webserver(WebserverInterface $driver): Webserver
+    /** @return iterable<string, array{string, list<mixed>}> */
+    public static function domainOperations(): iterable
     {
-        return new class (new System(), $driver) extends Webserver {
-            public function __construct(System $system, private WebserverInterface $fixed)
+        yield 'rebuildConfig' => ['rebuildConfig', [null]];
+        yield 'deleteDomainConfig' => ['deleteDomainConfig', ['alice.test']];
+        yield 'deleteDomainsConfigs' => ['deleteDomainsConfigs', [['alice.test', 'bob.test']]];
+        yield 'deleteDomainLogsDir' => ['deleteDomainLogsDir', ['alice.test']];
+        yield 'deleteDomainsLogsDirs' => ['deleteDomainsLogsDirs', [['alice.test']]];
+    }
+
+    /** @param list<mixed> $arguments */
+    #[DataProvider('domainOperations')]
+    public function test_a_shared_php_server_gets_every_domain_operation_too(string $method, array $arguments): void
+    {
+        $front = $this->createMock(WebserverInterface::class);
+        $front->expects($this->once())->method($method)->with(...$arguments);
+        $backend = $this->createMock(WebserverInterface::class);
+        $backend->expects($this->once())->method($method)->with(...$arguments);
+
+        $this->webserver($front, 'apache', $backend)->{$method}(...$arguments);
+    }
+
+    public function test_a_shared_php_server_gets_a_domain_added_and_rebuilt(): void
+    {
+        $domain = $this->createStub(Domain::class);
+        $front = $this->createMock(WebserverInterface::class);
+        $front->expects($this->once())->method('addDomain')->with($this->identicalTo($domain));
+        $front->expects($this->once())->method('rebuildDomainConfig')->with($this->identicalTo($domain));
+        $backend = $this->createMock(WebserverInterface::class);
+        $backend->expects($this->once())->method('addDomain')->with($this->identicalTo($domain));
+        $backend->expects($this->once())->method('rebuildDomainConfig')->with($this->identicalTo($domain));
+
+        $webserver = $this->webserver($front, 'apache', $backend);
+        $webserver->addDomain($domain);
+        $webserver->rebuildDomainConfig($domain);
+    }
+
+    public function test_litespeed_settings_go_to_the_php_server_not_the_front(): void
+    {
+        $front = $this->createMock(WebserverInterface::class);
+        $front->expects($this->never())->method('updateConfig');
+        $front->expects($this->never())->method('toggleLscache');
+        $front->expects($this->never())->method('resetWebPanelPassword');
+        $backend = $this->createMock(WebserverInterface::class);
+        $backend->expects($this->once())->method('updateConfig')->with('serial_number', 'ABC');
+        $backend->expects($this->once())->method('toggleLscache');
+        $backend->expects($this->once())->method('resetWebPanelPassword')->willReturn('new-password');
+
+        $webserver = $this->webserver($front, 'litespeed', $backend);
+        $webserver->updateConfig('serial_number', 'ABC');
+        $webserver->toggleLscache();
+        $this->assertSame('new-password', $webserver->resetWebPanelPassword());
+        $this->assertTrue($webserver->isLiteSpeed());
+        $this->assertSame('litespeed', $webserver->phpServingWebserver());
+    }
+
+    public function test_the_front_only_operations_skip_the_php_server(): void
+    {
+        $front = $this->createMock(WebserverInterface::class);
+        $front->expects($this->once())->method('reloadRouting');
+        $front->expects($this->once())->method('toggleModsecurity');
+        $front->expects($this->once())->method('listDomains')->willReturn(['alice.test']);
+        $backend = $this->createMock(WebserverInterface::class);
+        $backend->expects($this->never())->method('reloadRouting');
+        $backend->expects($this->never())->method('toggleModsecurity');
+        $backend->expects($this->never())->method('listDomains');
+
+        $webserver = $this->webserver($front, 'nginx', $backend);
+        $webserver->reloadRouting();
+        $webserver->toggleModsecurity();
+        $this->assertSame(['alice.test'], $webserver->listDomains());
+    }
+
+    public function test_a_php_server_that_is_not_started_yet_does_not_fail_the_front_reload(): void
+    {
+        $front = $this->createMock(WebserverInterface::class);
+        $front->expects($this->once())->method('reload')->with(true);
+        $backend = $this->createMock(WebserverInterface::class);
+        $backend->expects($this->once())->method('reload')->willThrowException(new \RuntimeException('service "sites-backend" is not running'));
+        \Illuminate\Support\Facades\Log::swap(new class {
+            public function warning(string $message): void {}
+        });
+
+        try {
+            $this->webserver($front, 'apache', $backend)->reload(true);
+        } finally {
+            \Illuminate\Support\Facades\Facade::clearResolvedInstances();
+        }
+    }
+
+    public function test_the_details_name_what_serves_php_sites(): void
+    {
+        $front = $this->createStub(WebserverInterface::class);
+        $front->method('getDetails')->willReturn(['name' => 'Nginx Proxy', 'version' => '1', 'slug' => 'nginx-proxy', 'metadata' => []]);
+        $backend = $this->createStub(WebserverInterface::class);
+        $backend->method('getDetails')->willReturn(['name' => 'Apache', 'version' => '2.4', 'slug' => 'apache', 'metadata' => ['x' => 1]]);
+
+        $this->assertSame(
+            ['name' => 'Apache', 'version' => '2.4', 'slug' => 'apache'],
+            $this->webserver($front, 'apache', $backend)->getDetails()['metadata']['php_server'],
+        );
+        $this->assertSame(['slug' => 'account'], $this->webserver($front)->getDetails()['metadata']['php_server']);
+    }
+
+    private function webserver(WebserverInterface $driver, string $phpServer = 'account', ?WebserverInterface $backend = null): Webserver
+    {
+        return new class (new System(), $driver, $phpServer, $backend) extends Webserver {
+            public function __construct(System $system, private WebserverInterface $fixed, private string $php, private ?WebserverInterface $backend)
             {
                 parent::__construct($system);
             }
 
+            public function getCurrentWebserver(): string
+            {
+                return 'nginx-proxy';
+            }
+
+            public function phpServer(): string
+            {
+                return $this->php;
+            }
+
             public function driver(?string $slug = null): WebserverInterface
             {
-                return $this->fixed;
+                return $slug !== null && $slug !== 'nginx-proxy' && $this->backend !== null ? $this->backend : $this->fixed;
             }
         };
     }

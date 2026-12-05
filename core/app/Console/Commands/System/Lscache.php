@@ -16,7 +16,7 @@ class Lscache extends Command
     {
         $webserver = (new System)->webserver();
         if (! $webserver->isLiteSpeed()) {
-            $this->error("LiteSpeed cache needs a LiteSpeed webserver; this engine runs {$webserver->getCurrentWebserver()}, so nothing serves it.");
+            $this->error("LiteSpeed cache needs a LiteSpeed webserver; this engine serves PHP sites with {$webserver->phpServingWebserver()}, so nothing serves it.");
 
             return 1;
         }

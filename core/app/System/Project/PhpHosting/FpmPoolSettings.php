@@ -17,7 +17,7 @@ trait FpmPoolSettings
         $phpVersions = $system->php()->listAvailablePhpVersions();
         $projectDir = $system->projectDirPath($project->username());
         foreach ($phpVersions as $phpVersion) {
-            $webserver = $system->webserver()->getCurrentWebserver();
+            $webserver = $system->webserver()->phpServingWebserver();
             if ($webserver === 'nginx-proxy') {
                 $settings['listen'] = "/run/php/php{$phpVersion}-fpm.sock";
             }

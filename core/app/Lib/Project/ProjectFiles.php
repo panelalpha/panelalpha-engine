@@ -50,8 +50,8 @@ final class ProjectFiles
     {
         try {
             $system = new System;
-            if ($system->webserver()->getCurrentWebserver() === 'openlitespeed') {
-                $system->webserver()->scheduleWebserverReloadInBackground();
+            if ($system->webserver()->phpServingWebserver() === 'openlitespeed') {
+                $system->webserver()->schedulePhpServerReloadInBackground();
             }
         } catch (\Exception $e) {
             Log::warning('Failed to schedule OpenLiteSpeed reload after .htaccess change', ['path' => $path, 'error' => $e->getMessage()]);
