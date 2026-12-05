@@ -366,7 +366,7 @@ put /opt/engine/webserver-config/litespeed/vhosts/fallback.xml 994:994
     <enable>1</enable>
     <rules>
 RewriteCond %{REQUEST_URI} !^/404\.html$
-RewriteRule .* /404.html [L]
+RewriteRule .* /.panelalpha-no-site [L]
     </rules>
   </rewrite>
 </virtualHostConfig>

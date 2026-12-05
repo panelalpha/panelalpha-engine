@@ -225,7 +225,7 @@ accesslog /opt/engine/webserver-logs/openlitespeed/fallback/access.log {
 rewrite  {
   enable                  1
   RewriteCond %{REQUEST_URI} !^/404\.html$
-  RewriteRule .* /404.html [L]
+  RewriteRule .* /.panelalpha-no-site [L]
 }
 <<< end of /opt/engine/webserver-config/openlitespeed/vhosts/fallback.conf
 exec ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/opt/engine/webserver-logs/openlitespeed/fallback"]

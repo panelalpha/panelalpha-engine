@@ -210,6 +210,10 @@ CONFIG;
         $this->system->exec(Privileged::files()->makeDirectories($logDir));
     }
 
+    /**
+     * A name no site has: every path is sent to one that does not exist, so the answer is a 404 with the 404 page, not
+     * the page itself with a 200 that reads as a site that serves.
+     */
     private function fallbackVirtualHostConfig(string $docRoot, string $logDir): string
     {
         return <<<CONFIG
@@ -233,7 +237,7 @@ accesslog $logDir/access.log {
 rewrite  {
   enable                  1
   RewriteCond %{REQUEST_URI} !^/404\.html$
-  RewriteRule .* /404.html [L]
+  RewriteRule .* /.panelalpha-no-site [L]
 }
 CONFIG;
     }
