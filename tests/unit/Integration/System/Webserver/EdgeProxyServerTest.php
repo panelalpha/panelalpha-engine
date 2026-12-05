@@ -137,7 +137,11 @@ class EdgeProxyServerTest extends TestCase
         (new Apache($this->host))->edge()->createDomainConfig($domain);
 
         $vhost = $this->host->files[self::APACHE.'/vhosts/shop.test.conf'];
-        $this->assertStringContainsString('<VirtualHost *:443>', $vhost);
+        // The account's own address, as its PHP vhost binds: Apache would answer a request on that address from
+        // another listener group, so a `*` vhost would never match.
+        $this->assertStringContainsString('<VirtualHost', $vhost);
+        $this->assertStringContainsString($this->address().':443', $vhost);
+        $this->assertStringNotContainsString('<VirtualHost *:443>', $vhost);
         $this->assertStringContainsString('SSLCertificateFile '.$this->projectDir('shop').'/ssl-certs/shop.test.crt', $vhost);
         $this->assertStringContainsString('SSLCertificateKeyFile '.$this->projectDir('shop').'/ssl-certs/shop.test.key', $vhost);
         // upgrade=websocket is what makes one generic ProxyPass carry the upgrade on any path (Apache 2.4.47+).
@@ -157,8 +161,8 @@ class EdgeProxyServerTest extends TestCase
         (new Apache($this->host))->edge()->rebuildConfig([]);
 
         $panel = $this->host->files[self::APACHE.'/vhosts/app-lite.conf'];
-        $this->assertStringContainsString('<VirtualHost *:80>', $panel);
-        $this->assertStringContainsString('<VirtualHost *:443>', $panel);
+        $this->assertStringContainsString($this->address().':80', $panel);
+        $this->assertStringContainsString($this->address().':443', $panel);
         $this->assertStringContainsString('ProxyPass        / http://'.TestNetwork::LOOPBACK.':8099/ upgrade=websocket', $panel);
         $this->assertStringContainsString('SSLCertificateFile', $panel);
     }
