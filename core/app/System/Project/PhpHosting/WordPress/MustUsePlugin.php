@@ -30,7 +30,7 @@ final class MustUsePlugin implements EnsuresMustUsePlugin
      * `wp rewrite flush`, a plugin's activation) are written to .htaccess too, as WordPress's own settings page does.
      * The must-use plugin does the same in a web request.
      */
-    public const REWRITES_ON_LOAD = <<<'PHP'
+    public const WEBSERVER_CONTEXT_ON_LOAD = <<<'PHP'
         WP_CLI::add_wp_hook('got_rewrite', '__return_true');
         WP_CLI::add_wp_hook('got_url_rewrite', '__return_true');
         $pa_htaccess = static function () {
@@ -43,9 +43,31 @@ final class MustUsePlugin implements EnsuresMustUsePlugin
         WP_CLI::add_wp_hook('update_option_rewrite_rules', $pa_htaccess);
         PHP;
 
+    /** Set before WordPress loads in a WP-CLI run of a site served over HTTPS; see {@see webserverContext()}. */
+    public const HTTPS_ON_LOAD = "\$_SERVER['HTTPS'] = 'on';\n";
+
     public function __construct(
         private User $user,
     ) {}
+
+    /**
+     * What a WP-CLI run is told before WordPress loads: {@see WEBSERVER_CONTEXT_ON_LOAD}, and for a project whose main
+     * domain is served over HTTPS that the request came over HTTPS, as a visitor's does. Without a request WordPress
+     * keeps the scheme the site was saved with, so a site saved as http:// that visitors reach over https sent the
+     * cron run a WP-CLI command spawns to http://<site>/wp-cron.php: the front answered 301, the run never happened,
+     * and its lock kept visits from spawning cron for a minute.
+     */
+    public static function webserverContext(?User $user): string
+    {
+        try {
+            $https = $user?->getMainDomain()?->sslEnabled() ?? false;
+        } catch (\Throwable) {
+            // Only a hint for URLs WordPress builds: a run whose project cannot be read goes on without it.
+            $https = false;
+        }
+
+        return ($https ? self::HTTPS_ON_LOAD : '').self::WEBSERVER_CONTEXT_ON_LOAD;
+    }
 
     public function sourcePath(): string
     {

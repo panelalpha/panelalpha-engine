@@ -73,7 +73,7 @@ class WordPressCliTest extends TestCase
         $this->assertSame(['probe wp1', 'copy wp1', 'run wp1'], $this->calls, 'the cli and db containers are never probed');
         $this->assertSame(
             ['wp', 'wp1', '33:33', '/var/www/html', ...self::ENVIRONMENT, 'php', '-d', 'memory_limit=512M', ...WpCli::PHP_FLAGS, WordPressCli::CONTAINER_PHAR,
-                '--path=/var/www/html', '--exec='.MustUsePlugin::MEND_ON_LOAD, '--exec='.MustUsePlugin::REWRITES_ON_LOAD, 'plugin', 'list', '--format=json'],
+                '--path=/var/www/html', '--exec='.MustUsePlugin::MEND_ON_LOAD, '--exec='.MustUsePlugin::WEBSERVER_CONTEXT_ON_LOAD, 'plugin', 'list', '--format=json'],
             $this->lastExec()
         );
     }
@@ -192,7 +192,7 @@ class WordPressCliTest extends TestCase
         $this->wpCli(['plugin', '--path=/var/www/html/', 'install', '--activate', 'akismet'], 'web');
 
         $this->assertSame(['probe web1 /var/www/html', 'run web1'], $this->calls);
-        $this->assertSame(['--path=/var/www/html', '--exec='.MustUsePlugin::MEND_ON_LOAD, '--exec='.MustUsePlugin::REWRITES_ON_LOAD, 'plugin', 'install', '--activate', 'akismet'], array_slice($this->lastExec(), -7));
+        $this->assertSame(['--path=/var/www/html', '--exec='.MustUsePlugin::MEND_ON_LOAD, '--exec='.MustUsePlugin::WEBSERVER_CONTEXT_ON_LOAD, 'plugin', 'install', '--activate', 'akismet'], array_slice($this->lastExec(), -7));
     }
 
     public function test_the_last_path_wins(): void
@@ -314,9 +314,9 @@ class WordPressCliTest extends TestCase
             .'foreach (["add_option_rewrite_rules", "update_option_rewrite_rules"] as $tag) { foreach (WP_CLI::$hooks[$tag] ?? [] as $f) { $f(); } }'
             .'});';
 
-        $single = new Process([PHP_BINARY, '-r', $runner.MustUsePlugin::REWRITES_ON_LOAD.$fire]);
+        $single = new Process([PHP_BINARY, '-r', $runner.MustUsePlugin::WEBSERVER_CONTEXT_ON_LOAD.$fire]);
         $single->run();
-        $network = new Process([PHP_BINARY, '-r', $runner.MustUsePlugin::REWRITES_ON_LOAD.$fire], env: ['MULTISITE' => '1']);
+        $network = new Process([PHP_BINARY, '-r', $runner.MustUsePlugin::WEBSERVER_CONTEXT_ON_LOAD.$fire], env: ['MULTISITE' => '1']);
         $network->run();
 
         $this->assertSame(0, $single->getExitCode(), $single->getErrorOutput());

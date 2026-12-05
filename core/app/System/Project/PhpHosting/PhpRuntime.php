@@ -96,7 +96,7 @@ final class PhpRuntime
             ...WpCli::PHP_FLAGS,
             '/opt/wp-cli.phar',
             '--exec='.MustUsePlugin::MEND_ON_LOAD,
-            '--exec='.MustUsePlugin::REWRITES_ON_LOAD,
+            '--exec='.MustUsePlugin::webserverContext($user),
             ...$args,
         ], "{$uid}:{$gid}");
     }

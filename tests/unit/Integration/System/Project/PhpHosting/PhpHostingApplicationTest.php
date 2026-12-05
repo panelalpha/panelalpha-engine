@@ -134,7 +134,7 @@ class PhpHostingApplicationTest extends TestCase
         $this->assertSame(WpCli::PHP_FLAGS, array_slice($command, 7, count(WpCli::PHP_FLAGS)));
         $this->assertSame('/opt/wp-cli.phar', $command[11]);
         $this->assertSame('--exec='.MustUsePlugin::MEND_ON_LOAD, $command[12], 'an old must-use plugin is mended first');
-        $this->assertSame('--exec='.MustUsePlugin::REWRITES_ON_LOAD, $command[13], 'WordPress knows the webserver rewrites URLs');
+        $this->assertStringEndsWith(MustUsePlugin::WEBSERVER_CONTEXT_ON_LOAD, $command[13], 'WordPress knows the webserver rewrites URLs');
         $this->assertSame('plugin', $command[14]);
         $this->assertSame('list', $command[15]);
     }
