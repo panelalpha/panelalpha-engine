@@ -391,6 +391,7 @@ class PhpServerBehindFrontTest extends TestCase
     public function test_an_openlitespeed_reload_removes_the_backups_its_restart_writes(): void
     {
         Bus::fake([RemoveOpenlitespeedConfigBackups::class]);
+        config(['queue.default' => 'database']);
         $ols = '/opt/engine/webserver-config/openlitespeed';
         // What `lswsctrl condrestart` leaves (OLS 1.9.5): a copy of every config file.
         foreach (["{$ols}/httpd_config.conf0", "{$ols}/httpd_config.conf.txt", "{$ols}/vhosts/alice.test.conf0"] as $file) {
@@ -407,6 +408,16 @@ class PhpServerBehindFrontTest extends TestCase
         // Some are written a moment after lswsctrl returns: each restart looks once more, a little later.
         Bus::assertDispatchedTimes(RemoveOpenlitespeedConfigBackups::class, 2);
         Bus::assertDispatched(RemoveOpenlitespeedConfigBackups::class, static fn (RemoveOpenlitespeedConfigBackups $job): bool => $job->delay !== null);
+    }
+
+    public function test_a_sync_queue_gets_no_late_cleanup_it_would_run_at_once(): void
+    {
+        Bus::fake([RemoveOpenlitespeedConfigBackups::class]);
+        config(['queue.default' => 'sync']);
+
+        (new Openlitespeed($this->host))->placeBehindFront()->reload();
+
+        Bus::assertNotDispatched(RemoveOpenlitespeedConfigBackups::class);
     }
 
     public function test_the_late_cleanup_removes_the_copies_written_after_the_restart(): void

@@ -150,6 +150,10 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
      */
     private function removeLateConfigBackups(): void
     {
+        // A sync queue runs a job at once, which is no later look; the next render removes what is left.
+        if (config('queue.default') === 'sync') {
+            return;
+        }
         try {
             dispatch((new RemoveOpenlitespeedConfigBackups)->delay(now()->addSeconds(RemoveOpenlitespeedConfigBackups::DELAY_SECONDS)));
         } catch (\Throwable) {
