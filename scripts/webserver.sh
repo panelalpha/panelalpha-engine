@@ -127,10 +127,12 @@ core_artisan() {
     fi
 }
 
-# Every project rebuilt for its PHP webserver: its container gets the PHP that webserver talks to, and its sites'
-# configuration is written for the proxy server and the PHP webserver, each reloaded as soon as that project is ready.
+# Every PHP hosting project rebuilt for its PHP webserver, before anything else: its container gets the PHP that
+# webserver talks to, and its sites' configuration is written for the proxy server and the PHP webserver, each
+# reloaded as soon as that project is ready. A container project (the panel, Docker and git projects) has no PHP stack
+# and keeps running; the host-wide render that ends the rebuild routes its domains.
 rebuild_vhosts() {
-    core_artisan users:rebuild --all --wipe-vhosts-dir -v
+    core_artisan users:rebuild --all --wipe-vhosts-dir --webserver-switch -v
 }
 
 # The PHP webserver's own configuration and every PHP site's, rendered without reloading anything, so it can start
@@ -753,6 +755,7 @@ prune_change_runs() { # <logs_dir> <keep>
 run_with_logging() {
     local background=$1
     shift
+
 
     local LOGS_DIR="${CHANGE_WEBSERVER_LOGS_DIR:-/opt/panelalpha/log/change-webserver}"
     mkdir -p "$LOGS_DIR"

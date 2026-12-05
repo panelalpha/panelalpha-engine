@@ -161,6 +161,33 @@ class RebuildCommandTest extends TestCase
         $this->assertStringContainsString('  Finished rebuilding project.', $this->printed);
     }
 
+    /**
+     * webserver.sh's rebuild: the PHP hosting projects first, as their sites are down until each is on the new stack,
+     * and a container project (the panel, a Docker or git project) left running, never redeployed.
+     */
+    public function test_a_webserver_switch_rebuilds_the_php_projects_first_and_leaves_container_projects_running(): void
+    {
+        $panel = $this->makeUser('apanel', ['template' => 'dind']);
+        $this->makeMainDomain($panel, 'panel.example.test');
+        $this->makeUser('carol');
+
+        $this->assertSame(0, $this->rebuild(['--all' => true, '--webserver-switch' => true]));
+
+        $this->assertSame([
+            'alice rebuild', 'alice domains', 'alice wait', 'alice reload',
+            'bob rebuild',
+            'carol rebuild',
+            'host vhosts',
+        ], $this->calls);
+        $this->assertNotContains('apanel rebuild', $this->calls);
+        $this->assertStringContainsString("Leaving project 'apanel' running", $this->printed);
+        $this->assertLessThan(
+            strpos($this->printed, "Leaving project 'apanel'"),
+            strpos($this->printed, "Rebuilding project 'carol'"),
+            'every PHP project before any container project',
+        );
+    }
+
     public function test_wiping_the_vhosts_clears_each_projects_configs_and_the_webservers_directory(): void
     {
         $this->assertSame(0, $this->rebuild(['--project' => 'bob', '--wipe-vhosts-dir' => true]));

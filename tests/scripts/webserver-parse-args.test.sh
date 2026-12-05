@@ -93,9 +93,9 @@ expect_rebuild() {
 }
 
 expect_rebuild "rebuild from the broker" \
-    "python3 -m rootbroker.enginecommand core php artisan users:rebuild --all --wipe-vhosts-dir -v" broker
+    "python3 -m rootbroker.enginecommand core php artisan users:rebuild --all --wipe-vhosts-dir --webserver-switch -v" broker
 expect_rebuild "rebuild by hand on the host" \
-    "docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec core php artisan users:rebuild --all --wipe-vhosts-dir -v" host
+    "docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec core php artisan users:rebuild --all --wipe-vhosts-dir --webserver-switch -v" host
 
 # A switch to the webserver sites-http already runs touches nothing; any other state switches.
 expect_switch() {
