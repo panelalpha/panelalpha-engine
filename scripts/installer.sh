@@ -2707,8 +2707,9 @@ start_php_server() {
     done
 }
 
+# A connection to 127.0.0.1:8098 with bash's own /dev/tcp, as webserver.sh checks it.
 php_server_listening() {
-    ss -Hltn 'sport = :8098' 2>/dev/null | grep -q '127\.0\.0\.1:8098'
+    (exec 3<>/dev/tcp/127.0.0.1/8098) 2>/dev/null
 }
 
 # (Open)LiteSpeed's image copies its default configuration only into an empty conf directory, and the engine writes

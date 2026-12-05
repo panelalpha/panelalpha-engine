@@ -61,17 +61,26 @@ docker() {
         ;;
     *" up -d sites-backend"* | *" up -d --force-recreate sites-backend"*)
         log "start:$(php_server_link)"
+        echo "$(php_server_link)" >"$TMP/backend"
         [ -f "$TMP/never-listens" ] || echo up >"$TMP/listening"
         ;;
     *" rm -sf sites-backend"*)
+        # Against the compose file the link names: account's has no sites-backend, so it would stop nothing.
+        [ "$(php_server_link)" = account ] && return 1
         log "stop-php-webserver"
-        rm -f "$TMP/listening"
+        rm -f "$TMP/listening" "$TMP/backend"
+        ;;
+    "ps -aq "*"service=sites-backend"*) [ -f "$TMP/backend" ] && echo backend-id ;;
+    "rm -f backend-id")
+        log "stop-php-webserver"
+        rm -f "$TMP/listening" "$TMP/backend"
         ;;
     *" logs "*) ;;
     *) log "${args#compose -f "$ENGINE_DIR"/docker-compose.yml }" ;;
     esac
 }
-ss() { [ -f "$TMP/listening" ] && echo "LISTEN 0 511 $TN_LOOPBACK:8098 $TN_ANY:*"; return 0; }
+# The real check connects to 127.0.0.1:8098; it is tested on its own below.
+php_webserver_listening() { [ -f "$TMP/listening" ]; }
 curl() {
     log "probe"
     if [ -f "$TMP/bad-$(php_server_link)" ]; then echo 502; else echo 200; fi
@@ -94,8 +103,8 @@ engine() { # <running front> <php webserver> [a PHP site routed to it]
     cp "$ENGINE_DIR/docker-compose.yml-$1" "$ENGINE_DIR/docker-compose.yml-webserver"
     ln -s "$ENGINE_DIR/docker-compose.yml-php-server-$2" "$ENGINE_DIR/docker-compose.yml-php-server"
     echo "$1" >"$TMP/front"
-    rm -f "$TMP/calls" "$TMP/fail-render" "$TMP/fail-rebuild" "$TMP/never-listens" "$TMP/listening" "$TMP"/bad-*
-    [ "$2" = account ] || echo up >"$TMP/listening"
+    rm -f "$TMP/calls" "$TMP/fail-render" "$TMP/fail-rebuild" "$TMP/never-listens" "$TMP/listening" "$TMP/backend" "$TMP"/bad-*
+    [ "$2" = account ] || { echo up >"$TMP/listening"; echo "$2" >"$TMP/backend"; }
     touch "$TMP/calls"
     SERIAL_NO=""
     if [ "${3:-}" = site ]; then site_vhost; fi
@@ -114,7 +123,7 @@ engine nginx-proxy account
 run apache
 check "account -> apache: the link names apache" "apache" "$(php_server_link)"
 check "apache is rendered and listening before the projects are rebuilt" \
-    "render-php-webserver:apache,stop-php-webserver,start:apache,rebuild:apache" "$(calls)"
+    "render-php-webserver:apache,start:apache,rebuild:apache" "$(calls)"
 check "and it says so" "0 1" "$code $(grep -c "The PHP webserver is now 'apache', behind the nginx-proxy proxy server" <<<"$out")"
 
 engine nginx-proxy apache
@@ -141,14 +150,14 @@ for ls in litespeed openlitespeed; do
     engine nginx-proxy account
     run "$ls"
     check "a first $ls is seeded from its image although its directory is not empty" \
-        "seed:$ls,render-php-webserver:$ls,stop-php-webserver,start:$ls,rebuild:$ls" "$(calls)"
+        "seed:$ls,render-php-webserver:$ls,start:$ls,rebuild:$ls" "$(calls)"
 done
 
 engine nginx-proxy account
 echo '<httpServerConfig/>' >"$ENGINE_DIR/webserver-config/litespeed/httpd_config.xml"
 run litespeed
 check "a LiteSpeed that has its config is not seeded again" \
-    "render-php-webserver:litespeed,stop-php-webserver,start:litespeed,rebuild:litespeed" "$(calls)"
+    "render-php-webserver:litespeed,start:litespeed,rebuild:litespeed" "$(calls)"
 
 engine apache account
 run apache
@@ -156,7 +165,7 @@ check "a 1.x apache front moves behind nginx-proxy" "nginx-proxy apache" \
     "$(sed -n 's/.*webserver=//p' "$ENGINE_DIR/docker-compose.yml-webserver" 2>/dev/null || readlink "$ENGINE_DIR/docker-compose.yml-webserver") $(php_server_link)"
 check "its compose copy is kept" "apache" "$(sed -n 's/.*webserver=//p' "$ENGINE_DIR/docker-compose.yml-webserver.pre-php-server")"
 check "the front is taken down and nginx-proxy started before the PHP webserver" \
-    "down sites-http,up -d sites-http,render-php-webserver:apache,stop-php-webserver,start:apache,rebuild:apache" "$(calls)"
+    "down sites-http,up -d sites-http,render-php-webserver:apache,start:apache,rebuild:apache" "$(calls)"
 
 # A PHP site is asked through the proxy server once the switch is done.
 engine nginx-proxy account site
@@ -221,9 +230,55 @@ engine nginx-proxy account
 (main --set apache) >/dev/null 2>&1
 check "main --set stays an alias" "apache" "$(php_server_link)"
 
+# N3: going to account stops the shared PHP webserver by its container, although account's compose file has none.
+engine nginx-proxy apache
+run account
+check "account stops the shared PHP webserver" "0 no no" \
+    "$code $([ -f "$TMP/backend" ] && echo yes || echo no) $([ -f "$TMP/listening" ] && echo yes || echo no)"
+engine nginx-proxy apache
+run nginx
+check "a shared one replacing another stops it first" "stop-php-webserver,start:nginx" \
+    "$(grep -E '^(stop-php-webserver|start:)' "$TMP/calls" | paste -sd,)"
+
+# N4: OpenLiteSpeed's config backups go, in its config and admin directories; the config itself stays.
+engine nginx-proxy openlitespeed
+ols="$ENGINE_DIR/webserver-config/openlitespeed"
+mkdir -p "$ols/templates" "$ENGINE_DIR/webserver-config/openlitespeed-admin"
+for f in httpd_config.conf0 httpd_config.conf.txt mime.properties0 templates/ccl.conf0 templates/rails.conf.txt; do echo x >"$ols/$f"; done
+echo x >"$ENGINE_DIR/webserver-config/openlitespeed-admin/admin_config.conf0"
+echo keep >"$ols/httpd_config.conf"
+run litespeed
+check "OpenLiteSpeed's backups are removed after a switch" "httpd_config.conf" \
+    "$( (cd "$ENGINE_DIR/webserver-config" && find openlitespeed openlitespeed-admin -type f ! -name 'cloudflare-realip.conf' | sed 's#^openlitespeed/##' | sort | paste -sd,) )"
+
 engine nginx-proxy account
 run caddy
 check "an unknown webserver is refused" "1 0" "$code $(grep -c . "$TMP/calls")"
+
+# N2: the listen check is bash's /dev/tcp, so it works where the root broker runs the script: no ss on PATH there.
+unset -f php_webserver_listening
+eval "$(sed -n '/^php_webserver_listening() {/,/^}$/p' "$ROOT/scripts/webserver.sh")"
+port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+PHP_WEBSERVER_HOST=$TN_LOOPBACK PHP_WEBSERVER_PORT=$port
+check "nothing on the port: not listening, with no ss on PATH" "1" "$( (PATH=/nonexistent; php_webserver_listening); echo $?)"
+python3 -c 'import socket,sys,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((sys.argv[1], int(sys.argv[2]))); s.listen(4); time.sleep(5)' "$TN_LOOPBACK" "$port" &
+listener=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do (exec 3<>"/dev/tcp/$TN_LOOPBACK/$port") 2>/dev/null && break; command sleep 0.2; done
+check "a listener on the port: listening, with no ss on PATH" "0" "$( (PATH=/nonexistent; php_webserver_listening); echo $?)"
+kill "$listener" 2>/dev/null; wait "$listener" 2>/dev/null
+
+# N1: the run log records the switch's own exit code, foreground and background, so the API sees a failed switch.
+export CHANGE_WEBSERVER_LOGS_DIR="$TMP/change-webserver"
+parse_args() { echo "switching"; [ "$1" = ok ] && exit 0; exit 1; }
+( run_with_logging 0 fail ) >/dev/null 2>&1
+check "a failed switch in the foreground records exit code 1" "1" "$(cat "$CHANGE_WEBSERVER_LOGS_DIR/latest/exit_code")"
+( run_with_logging 0 ok ) >/dev/null 2>&1
+check "a done one records 0" "0" "$(cat "$CHANGE_WEBSERVER_LOGS_DIR/latest/exit_code")"
+command sleep 1.1
+( run_with_logging 1 fail ) >/dev/null 2>&1
+for _ in $(seq 1 50); do [ -s "$CHANGE_WEBSERVER_LOGS_DIR/latest/exit_code" ] && break; command sleep 0.1; done
+check "a failed switch in the background, as the API runs it, records 1" "1" "$(cat "$CHANGE_WEBSERVER_LOGS_DIR/latest/exit_code")"
+check "  and says so in its log" "1" "$(grep -c 'exited with code 1' "$CHANGE_WEBSERVER_LOGS_DIR/latest/stdout")"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

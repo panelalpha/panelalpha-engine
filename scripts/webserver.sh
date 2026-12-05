@@ -142,6 +142,16 @@ compose() {
     docker compose -f $ENGINE_DIR/docker-compose.yml "$@"
 }
 
+# The shared PHP webserver's container, found by its compose labels rather than through the compose file: once the
+# link names account, the compose file has no sites-backend, and `compose rm` would leave it running on 8098.
+stop_php_webserver() {
+    local id
+    for id in $(docker ps -aq --filter "label=com.docker.compose.project=shared-hosting" \
+        --filter "label=com.docker.compose.service=sites-backend" 2>/dev/null); do
+        docker rm -f "$id" >/dev/null 2>&1 || true
+    done
+}
+
 # The (Open)LiteSpeed config file the engine edits.
 litespeed_config_file() {
     case $1 in
@@ -186,9 +196,14 @@ ensure_nginx_proxy_front() {
 # How long the PHP webserver and a PHP site get to answer before the switch counts as failed.
 WAIT_SECONDS=${WEBSERVER_WAIT_SECONDS:-60}
 
-# sites-backend listening on 127.0.0.1:8098, as the proxy server reaches it.
+# Where the proxy server reaches the shared PHP webserver.
+PHP_WEBSERVER_HOST=127.0.0.1
+PHP_WEBSERVER_PORT=8098
+
+# sites-backend accepts a connection on 127.0.0.1:8098, as the proxy server makes one. Bash's own /dev/tcp, not ss:
+# the root broker runs this script in the host's network namespace but in its own mount namespace, which has no ss.
 php_webserver_listening() {
-    ss -Hltn 'sport = :8098' 2>/dev/null | grep -q '127\.0\.0\.1:8098'
+    (exec 3<>"/dev/tcp/$PHP_WEBSERVER_HOST/$PHP_WEBSERVER_PORT") 2>/dev/null
 }
 
 wait_php_webserver_listening() {
@@ -258,7 +273,7 @@ switch_php_webserver() {
     if [ "$server" != account ]; then
         seed_litespeed_config "$server" || return 1
         render_php_webserver || { echo "The $server configuration could not be rendered" >&2; return 1; }
-        compose rm -sf sites-backend >/dev/null 2>&1 || true
+        stop_php_webserver
         compose up -d sites-backend || return 1
         wait_php_webserver_listening "$server" || return 1
     fi
@@ -267,7 +282,7 @@ switch_php_webserver() {
     rebuild_vhosts || { echo "Rebuilding the projects for the $server PHP webserver failed" >&2; return 1; }
 
     if [ "$server" = account ]; then
-        compose rm -sf sites-backend >/dev/null 2>&1 || true
+        stop_php_webserver
     fi
     check_php_site "$server"
 }
@@ -277,23 +292,30 @@ switch_php_webserver() {
 restore_php_webserver() { # <previous>
     ln -sfn $ENGINE_DIR/docker-compose.yml-php-server-$1 $ENGINE_DIR/docker-compose.yml-php-server
     if [ "$1" = account ]; then
-        compose rm -sf sites-backend >/dev/null 2>&1 || true
+        stop_php_webserver
         return 0
     fi
     compose up -d --force-recreate sites-backend || return 1
     wait_php_webserver_listening "$1"
 }
 
-# The vhosts a PHP webserver no longer in use keeps, and the copies OpenLiteSpeed's console leaves beside its own.
+# The vhosts a PHP webserver no longer in use keeps, and the backups OpenLiteSpeed writes beside its configuration
+# (*.conf0, *.conf.txt, *.properties0) in its config and admin directories.
 clean_php_webserver_vhosts() { # <previous> <current>
-    local dir
     case $1 in
     apache | nginx | litespeed | openlitespeed)
         [ "$1" = "$2" ] || rm -rf "$ENGINE_DIR/webserver-config/$1/vhosts/"*
         ;;
     esac
-    dir="$ENGINE_DIR/webserver-config/openlitespeed/vhosts"
-    rm -f "$dir"/*.conf.txt "$dir"/*.conf0 2>/dev/null || true
+    clean_openlitespeed_backups
+}
+
+clean_openlitespeed_backups() {
+    local dir
+    for dir in "$ENGINE_DIR/webserver-config/openlitespeed" "$ENGINE_DIR/webserver-config/openlitespeed-admin"; do
+        [ -d "$dir" ] || continue
+        find "$dir" -type f \( -name '*.conf0' -o -name '*.conf.txt' -o -name '*.properties0' \) -delete 2>/dev/null || true
+    done
 }
 
 # In edge mode the edge server is the PHP webserver: there is no separate one to choose. Edge mode is the internal
@@ -651,7 +673,7 @@ run_with_logging() {
     local background=$1
     shift
 
-    local LOGS_DIR="/opt/panelalpha/log/change-webserver"
+    local LOGS_DIR="${CHANGE_WEBSERVER_LOGS_DIR:-/opt/panelalpha/log/change-webserver}"
     mkdir -p "$LOGS_DIR"
     local LOCK_FILE="$LOGS_DIR/lock"
 
@@ -681,11 +703,15 @@ run_with_logging() {
         echo "[INFO] Change webserver script exited with code $1" >>"$STDOUT_FILE"
     }
 
+    # parse_args ends a switch with `exit`, so it runs in a subshell of its own: its exit code is the run's, and the
+    # API reads it from exit_code (a failed switch must not read as done).
     if [[ "$background" -eq 1 ]]; then
         (
             local exit_code=0
-            trap 'cleanup $exit_code' EXIT INT TERM
-            parse_args "$@" >"$STDOUT_FILE" 2>"$STDERR_FILE" || exit_code=$?
+            trap 'cleanup $exit_code' EXIT
+            trap 'exit_code=130; exit 130' INT
+            trap 'exit_code=143; exit 143' TERM
+            (parse_args "$@") >"$STDOUT_FILE" 2>"$STDERR_FILE" || exit_code=$?
             strip_colors <"$STDOUT_FILE" >"$RUN_DIR/stdout.clean" || true
             strip_colors <"$STDERR_FILE" >"$RUN_DIR/stderr.clean" || true
         ) &
@@ -696,14 +722,17 @@ run_with_logging() {
     fi
 
     local exit_code=0
-    trap 'cleanup $exit_code' EXIT INT TERM
+    trap 'cleanup $exit_code' EXIT
+    trap 'exit_code=130; exit 130' INT
+    trap 'exit_code=143; exit 143' TERM
     echo $$ >"$PID_FILE"
-    parse_args "$@" \
+    (parse_args "$@") \
         > >(tee "$STDOUT_FILE") \
         2> >(tee "$STDERR_FILE" >&2) || exit_code=$?
     strip_colors <"$STDOUT_FILE" >"$RUN_DIR/stdout.clean" || true
     strip_colors <"$STDERR_FILE" >"$RUN_DIR/stderr.clean" || true
-    return "$exit_code"
+    # exit, not return: the EXIT trap must run while this function's locals (the run's files) are still in scope.
+    exit "$exit_code"
 }
 
 # Only when run, not when sourced, so the argument parser can be tested
