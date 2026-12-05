@@ -729,33 +729,26 @@ strip_colors() {
     sed -r 's/\x1B\[[0-9;]*[mK]//g'
 }
 
-# Keeps the newest <keep> run directories (named by their start time), the one `latest` names among them; each switch
-# leaves about 200 KB of logs, and nothing else removed them. Under run_with_logging's lock.
-prune_change_runs() { # <logs_dir> <keep>
-    local dir=$1 keep=$2 run runs count
-    [ -n "$dir" ] && [ -d "$dir" ] || return 0
-    case "$keep" in '' | *[!0-9]* | 0) return 0 ;; esac
-    runs=$(
-        for run in "$dir"/*/; do
-            run=${run%/}
-            run=${run##*/}
-            case "$run" in '' | *[!0-9]*) continue ;; esac
-            printf '%s\n' "$run"
-        done | sort -n
-    )
-    [ -n "$runs" ] || return 0
-    count=$(printf '%s\n' "$runs" | wc -l)
-    [ "$count" -gt "$keep" ] || return 0
-    printf '%s\n' "$runs" | head -n "$((count - keep))" |
-        while IFS= read -r run; do
-            rm -rf -- "${dir:?}/${run:?}"
-        done
+# The status print (no arguments, help) switches nothing.
+prints_status_only() {
+    local arg
+    for arg in "$@"; do
+        case $arg in
+        --background | help | --help) ;;
+        *) return 1 ;;
+        esac
+    done
 }
 
 run_with_logging() {
     local background=$1
     shift
 
+    # Not a run: its record would replace the last switch's, and "how did the last switch end" would read "exit 0".
+    if prints_status_only "$@"; then
+        (parse_args "$@")
+        exit $?
+    fi
 
     local LOGS_DIR="${CHANGE_WEBSERVER_LOGS_DIR:-/opt/panelalpha/log/change-webserver}"
     mkdir -p "$LOGS_DIR"

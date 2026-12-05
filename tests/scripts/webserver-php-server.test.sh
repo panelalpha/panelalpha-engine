@@ -293,6 +293,12 @@ command sleep 1.1
 for _ in $(seq 1 50); do [ -s "$CHANGE_WEBSERVER_LOGS_DIR/latest/exit_code" ] && break; command sleep 0.1; done
 check "a failed switch in the background, as the API runs it, records 1" "1" "$(cat "$CHANGE_WEBSERVER_LOGS_DIR/latest/exit_code")"
 check "  and says so in its log" "1" "$(grep -c 'exited with code 1' "$CHANGE_WEBSERVER_LOGS_DIR/latest/stdout")"
+last_run=$(readlink "$CHANGE_WEBSERVER_LOGS_DIR/latest")
+command sleep 1.1
+( run_with_logging 0 ) >/dev/null 2>&1
+( run_with_logging 0 --help ) >/dev/null 2>&1
+check "the status print leaves the last switch's record as it was" "$last_run 1" \
+    "$(readlink "$CHANGE_WEBSERVER_LOGS_DIR/latest") $(cat "$CHANGE_WEBSERVER_LOGS_DIR/latest/exit_code")"
 
 # A host that never ran the new PHP webserver: its image arrives while the previous one still serves, not after the stop.
 php_webserver_listening() { [ -f "$TMP/listening" ]; }
