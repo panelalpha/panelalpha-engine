@@ -1458,7 +1458,8 @@ class Project
             return;
         }
         // Best effort: WP-CLI still runs with a directory it cannot write, only without its cache.
-        $process = $this->system->runProcess(Privileged::files()->changeOwner("{$uid}:{$gid}", $dir));
+        // Recursive, so a cache root wrote in it follows; the broker takes a link it meets, never what it points at.
+        $process = $this->system->runProcess(Privileged::files()->changeOwnerRecursively("{$uid}:{$gid}", $dir));
         if (! $process->isSuccessful()) {
             Log::warning("Could not hand {$dir} to the account: ".trim($process->getErrorOutput()));
         }

@@ -106,7 +106,7 @@ class ProjectDirectoryCommandsTest extends TestCase
         $wpCli = $this->root . '/homes/' . self::USERNAME . '/.wp-cli';
         $this->assertSame([
             [LocalRoot::CLIENT, 'files.makeDirectories', '--', $wpCli],
-            [LocalRoot::CLIENT, 'files.changeOwner', '--', '1002:1003', $wpCli],
+            [LocalRoot::CLIENT, 'files.changeOwnerRecursively', '--', '1002:1003', $wpCli],
         ], array_slice($system->commands, 0, 2));
     }
 
@@ -124,7 +124,7 @@ class ProjectDirectoryCommandsTest extends TestCase
         } catch (\Throwable) {
         }
 
-        $this->assertSame([LocalRoot::CLIENT, 'files.changeOwner', '--', '1002:1003', $wpCli], $system->commands[0] ?? null);
+        $this->assertSame([LocalRoot::CLIENT, 'files.changeOwnerRecursively', '--', '1002:1003', $wpCli], $system->commands[0] ?? null);
     }
 
     public function test_a_wp_cli_directory_the_account_owns_is_left_alone(): void
