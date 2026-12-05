@@ -290,6 +290,11 @@ class EdgeProxyServerTest extends TestCase
         $panel = $this->host->files[self::OLS.'/vhosts/fallback.conf'];
         $this->assertStringContainsString('handler                 proxy-nginx-proxy', $panel);
         $this->assertStringContainsString('websocket / {', $panel);
+        // A client's own X-Forwarded-For or X-Real-IP never reaches the internal proxy, which trusts loopback: only the
+        // peer OpenLiteSpeed accepted, on 80 and 443 alike (one vhost serves both), for a project and for the panel.
+        $dropped = "  extraHeaders            <<<END_extraHeaders\nRequestHeader unset X-Forwarded-For\nRequestHeader unset X-Real-IP\n  END_extraHeaders\n}";
+        $this->assertStringContainsString("handler                 proxy-nginx-proxy\n  addDefaultCharset       off\n".$dropped, $vhost);
+        $this->assertStringContainsString("handler                 proxy-nginx-proxy\n  addDefaultCharset       off\n".$dropped, $panel);
         // The listener maps the project's name to its vhost.
         $this->assertStringContainsString('map shop.test shop.test', $main);
     }
@@ -309,6 +314,9 @@ class EdgeProxyServerTest extends TestCase
         $this->assertStringContainsString('<address>'.TestNetwork::LOOPBACK.':8099</address>', $vhost);
         $this->assertStringContainsString('<allow>*</allow>', $vhost);
         $this->assertStringContainsString('<vhssl>', $vhost);
+        $dropped = "<extraHeaders>RequestHeader unset X-Forwarded-For\nRequestHeader unset X-Real-IP</extraHeaders>\n    </context>";
+        $this->assertStringContainsString($dropped, $vhost, 'a client\'s forwarded headers stop at the edge');
+        $this->assertStringContainsString($dropped, $this->host->files[self::LS.'/vhosts/fallback.xml']);
 
         $main = $this->host->files[self::LS.'/httpd_config.xml'];
         $this->assertStringContainsString('<name>proxy-nginx-proxy</name>', $main);

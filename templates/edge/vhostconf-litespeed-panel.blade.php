@@ -33,6 +33,10 @@
       <type>proxy</type>
       <handler>proxy-nginx-proxy</handler>
       <addDefaultCharset>0</addDefaultCharset>
+      {{-- The visitor's address goes on in X-Forwarded-For and nothing a client sent does: with the client's copies --}}
+      {{-- unset, LiteSpeed writes the header with the peer it accepted alone; the internal proxy sets X-Real-IP. --}}
+      <extraHeaders>RequestHeader unset X-Forwarded-For
+RequestHeader unset X-Real-IP</extraHeaders>
     </context>
   </contextList>
   <websocketList>

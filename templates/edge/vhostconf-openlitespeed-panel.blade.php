@@ -28,10 +28,16 @@ vhssl  {
   certFile                {{ $ssl_cert_file }}
 }
 
+{{-- The visitor's address goes on in X-Forwarded-For and nothing a client sent does: with the client's copies unset, --}}
+{{-- OpenLiteSpeed writes the header with the peer it accepted alone, and the internal proxy sets X-Real-IP from it. --}}
 context / {
   type                    proxy
   handler                 proxy-nginx-proxy
   addDefaultCharset       off
+  extraHeaders            <<<END_extraHeaders
+RequestHeader unset X-Forwarded-For
+RequestHeader unset X-Real-IP
+  END_extraHeaders
 }
 
 websocket / {
