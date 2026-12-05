@@ -81,8 +81,9 @@ class HomeFiles extends AccountHome
 
     /**
      * @param  list<string>  $skipEntries
+     * @param  list<string>  $keepUnlessIncoming  {@see HomeSwap::swap()}
      */
-    public function swap(string $incomingDir, string $asideDir, array $skipEntries): void
+    public function swap(string $incomingDir, string $asideDir, array $skipEntries, array $keepUnlessIncoming = []): void
     {
         $this->lastSwap = $this->homeSwap($this->deadline->stepSeconds());
         $this->lastSwap->swap(
@@ -90,6 +91,7 @@ class HomeFiles extends AccountHome
             $this->path($asideDir),
             $skipEntries,
             'restore',
+            $keepUnlessIncoming,
         );
     }
 

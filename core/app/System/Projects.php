@@ -30,6 +30,7 @@ use App\System\Project\Dind\Paths;
 use App\System\Project\Dind\ProvisionedAppDatabase;
 use App\System\Project\EmptyTarget;
 use App\System\Project\HomeSwap;
+use App\System\Project\OtherDomainRoots;
 use App\System\Project\PhpHosting\CopiedSite;
 use App\System\Project\PhpHosting\WordPress\ContainerSiteCopy;
 use App\System\Project\PhpHosting\WordPress\Install;
@@ -576,7 +577,7 @@ class Projects
     /** The target's home and volumes go aside into .pre-push and the staged copy takes their place. */
     private function swapInPushedFiles(PushAttempt $push): void
     {
-        $push->homeSwap->swap($push->incomingDir, $push->prePushDir, self::PUSH_SWAP_SKIP_ENTRIES, 'push swap');
+        $push->homeSwap->swap($push->incomingDir, $push->prePushDir, self::PUSH_SWAP_SKIP_ENTRIES, 'push swap', $push->isDindDest ? [] : OtherDomainRoots::entries($push->to));
         $push->volumesSwapStarted = true;
         $push->toProject->copyVolumesForClone()?->swapIncomingVolumes();
         $push->toProject->fixPermissions();
@@ -597,7 +598,12 @@ class Projects
             return;
         }
 
+        $kept = $push->homeSwap->keptEntries();
         foreach ($push->toProject->php()->domainDirectiveRelativePaths() as $relative) {
+            // A directory the swap left in place still holds its own settings.
+            if (in_array(explode('/', ltrim($relative, '/'))[0], $kept, true)) {
+                continue;
+            }
             $path = $push->toHome.'/'.ltrim($relative, '/');
             if (! $this->pathIsDirectoryAsRoot(dirname($path))) {
                 continue;

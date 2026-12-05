@@ -29,11 +29,43 @@ class HomeSwapTest extends TestCase
 
         $this->assertSame([
             'mkdir -p -- /home/alice/.pre-push',
+            'ls -1A -- /home/alice/.incoming',
             'ls -1A -- /home/alice',
             'mv -- /home/alice/project /home/alice/.pre-push/',
-            'ls -1A -- /home/alice/.incoming',
             'mv -- /home/alice/.incoming/project /home/alice/',
             'mv -- /home/alice/.incoming/.htaccess /home/alice/',
+            'test -d /home/alice/.incoming',
+            'rmdir -- /home/alice/.incoming',
+        ], $this->commands());
+    }
+
+    /**
+     * The directory of an addon domain or subdomain stays where it is when the incoming files do not bring one: a
+     * restore of a backup taken before the domain existed, or a push from a staging copy that never had it.
+     */
+    public function test_another_domains_directory_stays_unless_the_incoming_files_bring_their_own(): void
+    {
+        $system = $this->recordingSystem([
+            '/home/alice' => "public_html\naddon.test\nblog.test\n.incoming\n",
+            '/home/alice/.incoming' => "public_html\nblog.test\n",
+        ]);
+
+        (new HomeSwap($system, '/home/alice', 60))->swap(
+            '/home/alice/.incoming',
+            '/home/alice/.pre-restore-7',
+            ['.incoming', '.pre-restore-7'],
+            'restore',
+            ['addon.test', 'blog.test'],
+        );
+
+        $this->assertSame([
+            'mkdir -p -- /home/alice/.pre-restore-7',
+            'ls -1A -- /home/alice/.incoming',
+            'ls -1A -- /home/alice',
+            'mv -- /home/alice/public_html /home/alice/.pre-restore-7/',
+            'mv -- /home/alice/blog.test /home/alice/.pre-restore-7/',
+            'mv -- /home/alice/.incoming/public_html /home/alice/',
+            'mv -- /home/alice/.incoming/blog.test /home/alice/',
             'test -d /home/alice/.incoming',
             'rmdir -- /home/alice/.incoming',
         ], $this->commands());

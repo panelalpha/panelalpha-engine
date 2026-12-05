@@ -259,9 +259,13 @@ final class BackupDouble extends Backup
     }
 
     /** @param list<string> $skipEntries */
-    public function swapHome(string $incomingDir, string $asideDir, array $skipEntries): void
+    /** @var list<string> the other domains' directories the last home swap was told to keep */
+    public array $keptHomeEntries = [];
+
+    public function swapHome(string $incomingDir, string $asideDir, array $skipEntries, array $keepUnlessIncoming = []): void
     {
         $this->calls[] = 'swapHome:' . $incomingDir . ':' . $asideDir;
+        $this->keptHomeEntries = $keepUnlessIncoming;
         if ($this->swapHomeThrows) {
             throw new \RuntimeException('home swap failed');
         }
@@ -447,9 +451,9 @@ final class BackupDouble extends Backup
                 $this->double->removeEmptyHomeAside($asideDir);
             }
 
-            public function swap(string $incomingDir, string $asideDir, array $skipEntries): void
+            public function swap(string $incomingDir, string $asideDir, array $skipEntries, array $keepUnlessIncoming = []): void
             {
-                $this->double->swapHome($incomingDir, $asideDir, $skipEntries);
+                $this->double->swapHome($incomingDir, $asideDir, $skipEntries, $keepUnlessIncoming);
             }
 
             public function rollback(string $incomingDir, string $asideDir): void

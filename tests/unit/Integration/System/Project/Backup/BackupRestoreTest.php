@@ -5,6 +5,7 @@ namespace Tests\Integration\System\Project\Backup;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
+use App\Models\Domain;
 use App\Models\User;
 use App\Support\JobBudget;
 use App\System;
@@ -47,6 +48,15 @@ class BackupRestoreTest extends TestCase
             $table->string('email')->nullable();
             $table->string('name')->nullable();
             $table->string('status')->nullable();
+            $table->json('details')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('domains', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('user_id')->constrained()->cascadeOnDelete();
+            $table->string('domain');
+            $table->string('type');
             $table->json('details')->nullable();
             $table->timestamps();
         });
@@ -111,6 +121,24 @@ class BackupRestoreTest extends TestCase
         $this->assertContains('discardHomeAside:.pre-restore-' . $backup->id, $restore->calls);
         $this->assertContains('restoreDatabase:alice_app', $restore->calls);
         $this->assertNotContains('composeStop', $restore->calls);
+    }
+
+    public function test_a_replacing_restore_keeps_the_directories_of_the_projects_other_domains(): void
+    {
+        $user = $this->makeUser('alice', template: 'default');
+        foreach ([['alice.example.test', 'main', '/public_html'], ['addon.test', 'addon', '/addon.test/public_html'], ['blog.alice.example.test', 'sub', '/blog.alice.example.test/public_html']] as [$name, $type, $root]) {
+            Domain::make(['user_id' => $user->id, 'domain' => $name, 'type' => $type, 'details' => ['document_root' => $root]])->save();
+        }
+        $container = $this->makeContainer();
+        $storage = new FakeStorage();
+        $created = $this->makeCompletedBackup($user, $container, $storage);
+        $backup = $created->model()->fresh(['items']);
+
+        $restore = new BackupDouble($this->project($user), $backup, $storage);
+        $restore->restore();
+
+        $this->assertSame('completed', $backup->fresh()->restoreStatus());
+        $this->assertSame(['addon.test', 'blog.alice.example.test'], $restore->keptHomeEntries);
     }
 
     public function test_classic_restore_without_deleting_existing_files_merges_through_a_scratch_directory(): void

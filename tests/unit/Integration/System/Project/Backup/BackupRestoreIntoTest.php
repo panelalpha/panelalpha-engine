@@ -52,6 +52,16 @@ class BackupRestoreIntoTest extends TestCase
             $table->timestamps();
         });
 
+        // A replacing restore asks which directories the project's other domains are served from.
+        Schema::create('domains', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('user_id');
+            $table->string('domain');
+            $table->string('type');
+            $table->json('details')->nullable();
+            $table->timestamps();
+        });
+
         Schema::create('backup_containers', function (Blueprint $table) {
             $table->id();
             $table->string('name')->unique();

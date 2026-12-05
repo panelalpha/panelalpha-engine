@@ -20,6 +20,9 @@ final class HomeSwap
     /** @var list<string> */
     private array $movedIn = [];
 
+    /** @var list<string> */
+    private array $kept = [];
+
     public function __construct(
         private readonly EngineSystem $system,
         private readonly string $home,
@@ -28,8 +31,10 @@ final class HomeSwap
 
     /**
      * @param  list<string>  $skipEntries  home entries never moved aside
+     * @param  list<string>  $keepUnlessIncoming  home entries left where they are unless the incoming files bring their
+     *                                            own: the directories of the project's other domains ({@see OtherDomainRoots})
      */
-    public function swap(string $incomingDir, string $asideDir, array $skipEntries, string $label): void
+    public function swap(string $incomingDir, string $asideDir, array $skipEntries, string $label, array $keepUnlessIncoming = []): void
     {
         $this->started = true;
         $this->run(
@@ -37,10 +42,13 @@ final class HomeSwap
             'Failed to create '.basename($asideDir).' directory',
         );
 
-        $this->moveHomeAside($asideDir, $skipEntries, $label);
-
         $incomingName = basename($incomingDir);
-        foreach ($this->list($incomingDir, "Failed to list {$incomingName} directory before {$label}.") as $entry) {
+        $incoming = $this->list($incomingDir, "Failed to list {$incomingName} directory before {$label}.");
+        $this->kept = array_values(array_diff($keepUnlessIncoming, $incoming));
+
+        $this->moveHomeAside($asideDir, [...$skipEntries, ...$this->kept], $label);
+
+        foreach ($incoming as $entry) {
             $this->run(
                 Privileged::files()->move($incomingDir.'/'.$entry, $this->home.'/'),
                 "Failed to move incoming '{$entry}' into target home",
@@ -73,6 +81,16 @@ final class HomeSwap
         }
     }
 
+    /**
+     * The entries of $keepUnlessIncoming the last swap left in the home, as the incoming files had none of their own.
+     *
+     * @return list<string>
+     */
+    public function keptEntries(): array
+    {
+        return $this->kept;
+    }
+
     /** The same swap, what it moved kept, its later steps run on $timeout. */
     public function withTimeout(int $timeout): self
     {
@@ -80,6 +98,7 @@ final class HomeSwap
         $copy->started = $this->started;
         $copy->movedAside = $this->movedAside;
         $copy->movedIn = $this->movedIn;
+        $copy->kept = $this->kept;
 
         return $copy;
     }

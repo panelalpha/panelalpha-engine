@@ -8,6 +8,7 @@ use App\Models\Backup as BackupRecord;
 use App\Models\BackupItem;
 use App\Support\JobDeadline;
 use App\System\Project as UserProject;
+use App\System\Project\OtherDomainRoots;
 use App\System\Project\PhpHosting;
 use App\System\Project\PhpHosting\WpConfigRestriction;
 use Illuminate\Support\Collection;
@@ -179,7 +180,7 @@ final class BackupRestore
         $home->extract($archivePath, $home->path($incoming));
 
         try {
-            $home->swap($incoming, $aside, $skip);
+            $home->swap($incoming, $aside, $skip, OtherDomainRoots::entries($this->project->model()));
         } catch (Throwable $e) {
             $this->attemptRollback(fn () => $home->rollback($incoming, $aside));
 

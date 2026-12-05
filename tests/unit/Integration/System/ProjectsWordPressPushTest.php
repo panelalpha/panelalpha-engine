@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System;
 
+use App\Models\Domain;
 use App\Models\User;
 use App\System;
 use App\System\Privileged;
@@ -189,6 +190,36 @@ class ProjectsWordPressPushTest extends TestCase
         $this->assertSame(['home' => 'https://shop.example/blog', 'siteurl' => 'https://shop.example/blog', 'blog_public' => '1'], $live->options);
     }
 
+    /**
+     * A push with files overwrites the target's home with the staging copy's, which never had the addon domain or the
+     * subdomain added to the live project: their directories stay where they are, and only what the push brings
+     * replaces the rest.
+     */
+    public function test_a_push_leaves_the_directories_of_the_targets_other_domains_where_they_are(): void
+    {
+        $this->stagingPair(withWordPress: false);
+        $live = User::findByUsernameOrFail('live');
+        foreach (['addon.test' => 'addon', 'blog.shop.example' => 'sub'] as $name => $type) {
+            Domain::make(['user_id' => $live->id, 'domain' => $name, 'type' => $type, 'details' => ['document_root' => "/{$name}/public_html"]])->save();
+            mkdir("{$this->root}/live/{$name}/public_html", 0777, true);
+        }
+        $sites = ['live' => new FakeWordPressSite([], [], home: "{$this->root}/live"), 'stg' => new FakeWordPressSite([], [], home: "{$this->root}/stg")];
+
+        $this->projects($sites)->pushToApp('stg', 'live');
+
+        $movedAside = array_values(array_filter(
+            array_map(static fn (array $argv): array => LocalRoot::isRequest($argv) ? LocalRoot::plain($argv) : $argv, $this->commands),
+            fn (array $argv): bool => ($argv[0] ?? null) === 'mv' && str_ends_with($argv[3] ?? '', '/.pre-push/'),
+        ));
+        $this->assertContains(['mv', '--', "{$this->root}/live/shop.example", "{$this->root}/live/.pre-push/"], $movedAside);
+        $this->assertNotContains(['mv', '--', "{$this->root}/live/addon.test", "{$this->root}/live/.pre-push/"], $movedAside);
+        $this->assertNotContains(['mv', '--', "{$this->root}/live/blog.shop.example", "{$this->root}/live/.pre-push/"], $movedAside);
+        // Their PHP settings stay too: there is no copy aside to put back, and nothing to remove.
+        foreach ($this->commands as $argv) {
+            $this->assertStringNotContainsString('/live/addon.test/public_html/.user.ini', implode(' ', LocalRoot::isRequest($argv) ? LocalRoot::plain($argv) : $argv));
+        }
+    }
+
     private function stagingPair(bool $withWordPress, ?string $template = null): void
     {
         $live = $this->makeUser('live', ['UID' => 2001, 'GID' => 2002, 'mysql_prefix' => 'live_', 'template' => $template], 'shop.example');
@@ -369,7 +400,9 @@ class ProjectsWordPressPushTest extends TestCase
                     default => 0,
                 };
 
-                $process = new Process($code === 0 ? ['true'] : ['false']);
+                // A listing reads the test's own tree, so the home swap sees the entries there; every other command only
+                // reports its outcome.
+                $process = new Process(($plain[0] ?? null) === 'ls' && is_dir($path) ? ['ls', '-1A', '--', $path] : ($code === 0 ? ['true'] : ['false']));
                 $process->run();
 
                 return $process;
