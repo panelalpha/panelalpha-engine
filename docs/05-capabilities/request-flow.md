@@ -123,6 +123,16 @@ A switch runs in the background:
 4. Every project is rebuilt for its new PHP. Each project's sites are pointed at the new webserver as soon as that project is ready, so a site is down only while its own project is rebuilt. Going back to `account`, the shared webserver keeps serving until every project has Apache in its container again.
 5. A PHP site is asked through nginx-proxy. When it answers, the switch is done, and the vhosts the previous webserver kept are removed.
 
+How long a site is down depends on what changes for its project:
+
+| Switch | A site is down for | Why |
+| --- | --- | --- |
+| Between Apache and nginx | 0–2 seconds | Each project's PHP stays the same php-fpm. Only the shared webserver in front of it changes. |
+| To or from LiteSpeed or OpenLiteSpeed | about 20 seconds | Each project's container changes from php-fpm to lsphp. |
+| Between `account` and a shared webserver | about 1½ minutes | Each project's container is replaced. |
+
+In `account`, php-fpm listens on a Unix socket inside the project's container, which a shared webserver cannot reach. A shared webserver's project container has no Apache. So a site has nothing to serve it until its own container has been replaced and has started. Shortening this would take php-fpm on TCP in `account` too, which is a change to how every default install is isolated.
+
 If the new webserver does not start, a project rebuild fails, or the PHP site still answers 502, 503 or 504 after a minute, the switch fails with a message saying which. The previous PHP webserver is then put back the same way. `webserver.sh` exits with 1, and `latest_webserver_change` shows the run's exit code.
 
 Docker projects are not affected by a switch. Asking for the PHP webserver that already runs changes nothing. How the last switch ended is in `latest_webserver_change` in `GET /api/system/info`, and its log is in `/opt/panelalpha/log/change-webserver/latest/`.
