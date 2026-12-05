@@ -91,7 +91,7 @@ check "nginx-proxy to apache: apache takes the front" "apache" "$(front_link)"
 check "nginx-proxy works internally for Docker projects" "nginx-proxy" "$(internal_link)"
 check "the edge serves the PHP sites itself: no shared PHP server" "account" "$(php_server_link)"
 check "render, then the internal proxy, then the front, and the backend goes" \
-    "render,rm-backend,down-front,up-internal,up-front" "$(calls)"
+    "render,rm-backend,down-front,up-internal,up-front,rebuild" "$(calls)"
 check "and it says what serves what" "1" "$(grep -c "The proxy server is now 'apache' on 80/443, serving the PHP sites itself" <<<"$out")"
 
 engine apache account
@@ -100,7 +100,7 @@ check "apache back to nginx-proxy: nginx-proxy takes the front" "nginx-proxy" "$
 check "and apache becomes the shared PHP server behind it" "apache" "$(php_server_link)"
 check "with no internal proxy any more" "none" "$(internal_link)"
 check "render, then the PHP server, then the front, and the internal one goes" \
-    "render,rm-internal,up-backend,restart-backend,down-front,up-front" "$(calls)"
+    "render,rm-internal,down-front,up-front,rebuild,up-backend,restart-backend" "$(calls)"
 check "and it says what serves what" "1" "$(grep -c "The proxy server is now 'nginx-proxy' on 80/443; 'apache' serves PHP sites behind it" <<<"$out")"
 
 engine nginx-proxy account

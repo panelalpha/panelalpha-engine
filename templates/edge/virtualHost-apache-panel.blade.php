@@ -2,7 +2,7 @@
 {{-- It terminates TLS with the engine's own certificate and forwards everything, WebSocket upgrades included, to the --}}
 {{-- internal nginx-proxy, so the panel is routed exactly as it was when nginx-proxy held 80/443 itself. --}}
 {{-- Written to app-lite.conf, which Apache reads first: an unmatched name must not land on the first site's vhost. --}}
-<VirtualHost *:80>
+<VirtualHost @forelse ($ips_v4 as $ip) {{ $ip }}:80 @empty *:80 @endforelse @foreach ($ips_v6 as $ip) [{{ $ip }}]:80 @endforeach>
     DocumentRoot /opt/panelalpha/shared-hosting/webserver-config/document-root
     ProxyRequests Off
     ProxyPreserveHost On
@@ -13,7 +13,7 @@
     RequestHeader set X-Forwarded-Port  "80"
 </VirtualHost>
 
-<VirtualHost *:{{ $https_port ?? 443 }}>
+<VirtualHost @forelse ($ips_v4 as $ip) {{ $ip }}:{{ $https_port ?? 443 }} @empty *:{{ $https_port ?? 443 }} @endforelse @foreach ($ips_v6 as $ip) [{{ $ip }}]:{{ $https_port ?? 443 }} @endforeach>
     DocumentRoot /opt/panelalpha/shared-hosting/webserver-config/document-root
     SSLEngine on
     SSLCertificateFile {{ $ssl_cert_file }}

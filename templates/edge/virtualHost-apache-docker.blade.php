@@ -2,7 +2,7 @@
 {{-- forwards everything, WebSocket upgrades included, to the internal nginx-proxy on loopback. --}}
 {{-- `upgrade=websocket` relayed Connection/Upgrade on any path; it needs Apache 2.4.47+. --}}
 {{-- Without it the upgrade is dropped silently and the app answers 404 to a plain GET. --}}
-<VirtualHost *:80>
+<VirtualHost @forelse ($ips_v4 as $ip) {{ $ip }}:80 @empty *:80 @endforelse @foreach ($ips_v6 as $ip) [{{ $ip }}]:80 @endforeach>
     ServerName {{ $domain }}
 @if (!empty($aliases))
     ServerAlias {{ implode(' ', $aliases) }}
@@ -25,7 +25,7 @@
 </VirtualHost>
 
 @if (!empty($ssl_enabled))
-<VirtualHost *:{{ $https_port ?? 443 }}>
+<VirtualHost @forelse ($ips_v4 as $ip) {{ $ip }}:{{ $https_port ?? 443 }} @empty *:{{ $https_port ?? 443 }} @endforelse @foreach ($ips_v6 as $ip) [{{ $ip }}]:{{ $https_port ?? 443 }} @endforeach>
     ServerName {{ $domain }}
 @if (!empty($aliases))
     ServerAlias {{ implode(' ', $aliases) }}

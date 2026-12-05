@@ -133,6 +133,13 @@ rebuild_vhosts() {
     core_artisan users:rebuild --all --wipe-vhosts-dir -v
 }
 
+# The account containers' PHP stack follows the PHP webserver: php-fpm for apache and nginx, lsphp for the LiteSpeed
+# pair, Apache plus php-fpm for `account`. A switch that changes the PHP webserver changes it, so every project is
+# rebuilt; a switch between the two nginx-proxy-only states (a serial number, say) does not.
+rebuild_projects_for_stack() {
+    rebuild_vhosts
+}
+
 render_vhosts() {
     core_artisan system:webserver:render -v
 }
@@ -320,6 +327,10 @@ switch_proxy_server() {
         if [ "$internal_previous" = nginx-proxy ]; then
             docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-proxy >/dev/null 2>&1 || true
         fi
+        # The projects were rebuilt on the new PHP stack before the failure; put them back on the previous one.
+        rebuild_projects_for_stack ||
+            echo "The projects keep the PHP stack of the failed switch; run users:rebuild --all to put them back."
+
         echo ""
         echo "The switch to '$server' failed; the '$previous' proxy server is serving 80/443 again."
         echo ""
@@ -353,12 +364,6 @@ switch_proxy_server() {
         # The internal nginx-proxy goes first: it holds the Admin Area's port, projects' extra ports and every raw
         # TCP/UDP rule, which the front is about to take back.
         docker compose -f $ENGINE_DIR/docker-compose.yml rm -sf sites-proxy >/dev/null 2>&1 || true
-        local backend
-        backend=$(php_server_link)
-        if [ "$backend" != account ]; then
-            docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-backend || rollback
-            docker compose -f $ENGINE_DIR/docker-compose.yml restart sites-backend >/dev/null 2>&1 || rollback
-        fi
         docker compose -f $ENGINE_DIR/docker-compose.yml down sites-http >/dev/null 2>&1 || true
         docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-http || rollback
     else
@@ -376,6 +381,25 @@ switch_proxy_server() {
 
     if ! wait_for front_answers 60; then
         echo "The new '$server' proxy server did not answer on 80/443"
+        rollback
+    fi
+
+    # Every project is rebuilt on the PHP stack its webserver talks to: php-fpm for apache and nginx at the edge, lsphp
+    # for the LiteSpeed pair, Apache plus php-fpm when nginx-proxy serves PHP sites through the account containers. The
+    # front is up by now, so this rebuild also reloads it onto the configuration written above.
+    rebuild_projects_for_stack || rollback
+
+    if [ "$server" = nginx-proxy ]; then
+        local backend
+        backend=$(php_server_link)
+        if [ "$backend" != account ]; then
+            docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-backend || rollback
+            docker compose -f $ENGINE_DIR/docker-compose.yml restart sites-backend >/dev/null 2>&1 || rollback
+        fi
+    fi
+
+    if ! wait_for front_answers 60; then
+        echo "The new '$server' proxy server did not answer on 80/443 after the rebuild"
         rollback
     fi
     if [ "$(running_webserver)" != "$server" ]; then
