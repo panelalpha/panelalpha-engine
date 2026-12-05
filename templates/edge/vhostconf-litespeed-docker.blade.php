@@ -4,6 +4,12 @@
 {{-- plain HTTP, `websocketList/websocket` with uri `/` carries the upgrades on any path. --}}
 <virtualHostConfig>
   <docRoot>/opt/panelalpha/shared-hosting/webserver-config/document-root</docRoot>
+  <security>
+    <accessControl>
+      <allow>*</allow>
+      <deny></deny>
+    </accessControl>
+  </security>
   <logging>
     <log>
       <useServer>0</useServer>
@@ -53,12 +59,6 @@
       <address>{{ $edge_proxy_host }}:{{ $edge_proxy_port }}</address>
     </websocket>
   </websocketList>
-  <security>
-    <accessControl>
-      <allow>*</allow>
-      <deny></deny>
-    </accessControl>
-  </security>
 @if (!empty($ssl_enabled))
   <vhssl>
     <keyFile>{{ $ssl_cert_key_file }}</keyFile>

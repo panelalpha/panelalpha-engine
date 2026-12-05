@@ -1083,8 +1083,24 @@ until it is checked in both.
   `upgrade=websocket` (2.4.47+), nginx `proxy_http_version 1.1` plus the `Upgrade`/`Connection`
   pair, and (Open)LiteSpeed both `context /` **and** `websocket /`. Dropped, the failure is a
   silent 404 from the app, not an error.
-- **The switch** is `webserver.sh --proxy-server`, which renders both sides first, starts and
-  checks the inner server, moves the front last and rolls back non-zero. A test of the ordering
-  or the rollback belongs in `tests/scripts/webserver-proxy-server.test.sh`; the renderings in
+- **Two traps that cost a live test each, both about ports and stacks**, not about vhosts:
+  - **The two servers cannot both be up.** The internal nginx-proxy keeps `:8443`, projects'
+    extra ports and `stream {}` while the edge holds 80/443, and the front wants all of them
+    back, so a switch stops one before it starts the other. It cannot "start the new one first".
+    A container of the mode being left is removed **by its service label**: once the host-state
+    link names the empty variant, `docker compose rm` refuses the service and the container
+    keeps its ports.
+  - **`php_webserver` changes with the mode, so the accounts' PHP stack changes.** An edge
+    apache or nginx talks FastCGI to the account's php-fpm, an edge LiteSpeed pair to lsphp;
+    `account` is Apache plus php-fpm inside the container. A switch that skips `users:rebuild
+    --all` leaves the edge's vhost pointing at a port nothing listens on (a 502/503), so the
+    switch rebuilds the projects after the front is up.
+- **LiteSpeed Enterprise's stock `httpd_config.xml` has no `<extProcessorList>`**, so the proxy
+  handler an internal-mode vhost names must be added with the list created when it is missing;
+  else every context answers 403 and the vhost looks correct.
+- **The switch** is `webserver.sh --proxy-server`: it renders both sides first (`system:webserver:render`,
+  no reload, no project rebuild), swaps the front, then rebuilds every project on the PHP stack
+  the mode implies and checks that 80/443 answer. A test of the ordering or the rollback belongs
+  in `tests/scripts/webserver-proxy-server.test.sh`; the renderings in
   `tests/unit/Integration/System/Webserver/EdgeProxyServerTest.php`. Changing vhost rendering
   means running both modes; changing the broker's service table means the broker tests too.

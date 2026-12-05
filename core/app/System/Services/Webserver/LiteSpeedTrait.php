@@ -416,7 +416,18 @@ trait LiteSpeedTrait
             ."  <autoStart>1</autoStart>\n"
             ."</extProcessor>\n"
             .'<!-- panelalpha-edge-proxy-end -->';
-        $newConfig = preg_replace('/(<extProcessorList>\s*)/', '$1'.$block."\n", $config, 1);
+        // The image's own httpd_config.xml has no extProcessorList on a fresh install, so the list is created when it
+        // is missing rather than the entry being silently dropped (its handler is what the vhosts' context names).
+        if (preg_match('/(<extProcessorList>\s*)/', $config) === 1) {
+            $newConfig = preg_replace('/(<extProcessorList>\s*)/', '$1'.$block."\n", $config, 1);
+        } else {
+            $newConfig = preg_replace(
+                '/(\s*<\/httpServerConfig>)/',
+                "\n<extProcessorList>\n".$block."\n</extProcessorList>\n".'$1',
+                $config,
+                1
+            );
+        }
         if ($newConfig === null) {
             throw new \Exception('Could not add the internal proxy to LiteSpeed httpd_config.xml');
         }
