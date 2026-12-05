@@ -1,6 +1,7 @@
 #!/bin/bash
 #
-# webserver.sh --proxy-server moves the front on 80/443 between nginx-proxy and a customer's edge server. Both sides
+# webserver.sh --proxy-server moves the front on 80/443 between nginx-proxy and a customer's edge server. (The PHP
+# webserver's own switch, and its refusal in edge mode, is tests/scripts/webserver-php-server.test.sh.) Both sides
 # are rendered first, the inner server starts and is checked before the front moves, and a step that fails rolls the
 # host state back and exits non-zero without printing success.
 #
@@ -117,10 +118,6 @@ engine nginx-proxy account
 code=$( (switch_proxy_server caddy) >/dev/null 2>&1; echo $?)
 check "an unknown proxy server is refused" "1 0" "$code $(grep -c . "$TMP/calls")"
 
-engine nginx-proxy nginx
-code=$( (set_webserver apache) >/dev/null 2>&1; echo $?)
-check "nginx-proxy in front still lets the PHP webserver change" "0" "$code"
-
 engine apache account nginx-proxy
 out=$( (set_webserver nginx) 2>&1)
 code=$( (set_webserver nginx) >/dev/null 2>&1; echo $?)
@@ -155,11 +152,6 @@ check "main --proxy-server takes a name" "openlitespeed nginx-proxy" "$(front_li
 engine nginx-proxy account
 (main --proxy-server=nginx-proxy) >/dev/null 2>&1
 check "main --proxy-server=<name> too" "nginx-proxy none" "$(front_link) $(internal_link)"
-
-engine nginx-proxy account
-SERIAL_NO=ABC
-(set_webserver apache) >/dev/null 2>&1
-check "a serial number is a change of its own" "1" "$(grep -c rebuild "$TMP/calls")"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
