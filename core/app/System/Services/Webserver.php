@@ -321,7 +321,11 @@ class Webserver implements WebserverInterface
         $details = $this->driver()->getDetails();
         $backend = $this->phpServerDriver();
         if ($backend !== null) {
-            $details['metadata'] = $backend->getDetails()['metadata'] ?? [];
+            $backendDetails = $backend->getDetails();
+            $details['metadata'] = $backendDetails['metadata'] ?? [];
+            // The stack, not only the proxy server: "Nginx + Apache" read as Apache in each account container on an
+            // engine whose PHP sites a shared nginx or OpenLiteSpeed serves.
+            $details['name'] = 'Nginx + '.$backendDetails['name'];
         }
 
         return [

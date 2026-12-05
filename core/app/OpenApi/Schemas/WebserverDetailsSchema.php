@@ -8,7 +8,7 @@ use OpenApi\Attributes as OA;
 
 /**
  * A request goes proxy server -> PHP webserver -> PHP: nginx-proxy on 80/443, then what serves PHP sites behind it,
- * then php-fpm or lsphp in the account container. `name`, `version` and `slug` describe the proxy server.
+ * then php-fpm or lsphp in the account container. `version` and `slug` describe the proxy server, `name` the stack.
  */
 #[OA\Schema(
     schema: 'WebserverDetails',
@@ -57,7 +57,14 @@ use OpenApi\Attributes as OA;
             ],
             type: 'object',
         ),
-        new OA\Property(property: 'name', type: 'string', example: 'Nginx + Apache', description: 'The proxy server\'s name.'),
+        new OA\Property(
+            property: 'name',
+            type: 'string',
+            example: 'Nginx + Apache',
+            description: 'The stack\'s name: nginx-proxy, then the PHP webserver behind it. `Nginx + Apache` while Apache '
+                .'runs in each account container (`account`) or as the shared PHP webserver; `Nginx + Nginx`, '
+                .'`Nginx + LiteSpeed` or `Nginx + OpenLiteSpeed` behind the other shared ones.',
+        ),
         new OA\Property(
             property: 'version',
             type: 'string',

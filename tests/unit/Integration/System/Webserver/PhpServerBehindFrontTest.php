@@ -320,6 +320,25 @@ class PhpServerBehindFrontTest extends TestCase
         $this->assertArrayNotHasKey('/opt/engine/webserver-config/apache/httpd.conf', $this->host->files);
     }
 
+    public function test_the_details_name_the_stack_and_not_only_the_proxy_server(): void
+    {
+        $names = [];
+        foreach (['account', 'apache', 'nginx', 'openlitespeed', 'litespeed'] as $phpServer) {
+            $this->facadeState('nginx-proxy', $phpServer);
+            $details = (new Webserver($this->host))->getDetails();
+            $names[$phpServer] = $details['name'];
+            $this->assertSame('nginx-proxy', $details['slug'], 'the slug stays the proxy server\'s');
+        }
+
+        $this->assertSame([
+            'account' => 'Nginx + Apache',
+            'apache' => 'Nginx + Apache',
+            'nginx' => 'Nginx + Nginx',
+            'openlitespeed' => 'Nginx + OpenLiteSpeed',
+            'litespeed' => 'Nginx + LiteSpeed',
+        ], $names);
+    }
+
     private function facadeState(?string $front, ?string $phpServer): void
     {
         (new ReflectionProperty(Webserver::class, 'currentWebserver'))->setValue(null, $front);
