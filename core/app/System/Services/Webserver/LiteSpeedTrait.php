@@ -163,6 +163,10 @@ trait LiteSpeedTrait
 
         $listeners = [];
         foreach ($users as $user) {
+            // Behind nginx-proxy only PHP hosting sites reach this webserver; Docker and git projects go to their own container.
+            if ($this->behindFront() && ! PhpServer::servesUser($user)) {
+                continue;
+            }
             $aliasesByDomain = [];
             foreach ($this->domainsOf($user, $domains) as $domain) {
                 $aliasesByDomain[$domain->domain] = $domain->getVhostAltNames();

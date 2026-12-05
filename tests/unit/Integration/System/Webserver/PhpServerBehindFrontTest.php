@@ -4,10 +4,14 @@ namespace Tests\Integration\System\Webserver;
 
 use App\Models\Domain;
 use App\Models\Setting;
+use App\System;
+use App\System\Services\Webserver;
 use App\System\Services\Webserver\Apache;
 use App\System\Services\Webserver\Litespeed;
 use App\System\Services\Webserver\Nginx;
 use App\System\Services\Webserver\Openlitespeed;
+use App\System\Services\Webserver\WebserverInterface;
+use ReflectionProperty;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
@@ -58,6 +62,7 @@ class PhpServerBehindFrontTest extends TestCase
 
     protected function tearDown(): void
     {
+        $this->facadeState(null, null);
         Setting::clearRuntimeSettings();
         parent::tearDown();
     }
@@ -175,9 +180,119 @@ class PhpServerBehindFrontTest extends TestCase
         );
     }
 
-    private function domainWithCertificate(string $username, string $name, string $kind): Domain
+    public function test_a_docker_or_git_project_gets_no_vhost_behind_the_front_and_an_old_one_is_pruned(): void
     {
-        $user = $this->makeUser($username, [], $name);
+        $engine = sys_get_temp_dir().'/behind-front-'.bin2hex(random_bytes(4));
+        $vhosts = "{$engine}/webserver-config/apache/vhosts";
+        mkdir($vhosts, 0777, true);
+        // Left from a render before Docker projects were kept out: pruning reads the directory itself.
+        file_put_contents("{$vhosts}/bob.test.conf", 'old');
+        $templates = dirname(base_path()).'/templates';
+        $this->host = new WebserverHostDouble($templates, $engine);
+        foreach (['webserver-apache', 'virtualHost-apache-app-lite'] as $name) {
+            $this->host->files["{$engine}/templates/{$name}.blade.php"] = (string) file_get_contents("{$templates}/{$name}.blade.php");
+        }
+        try {
+            $php = $this->domainWithCertificate('alice', 'alice.test', 'crt');
+            $docker = $this->domainWithCertificate('bob', 'bob.test', 'crt', ['template' => 'dind']);
+            $git = $this->domainWithCertificate('carol', 'carol.test', 'crt', ['git_repo' => 'https://example.test/carol.git']);
+
+            (new Apache($this->host))->placeBehindFront()->rebuildConfig([$php, $docker, $git]);
+
+            $this->assertArrayHasKey("{$vhosts}/alice.test.conf", $this->host->files);
+            $this->assertArrayNotHasKey("{$vhosts}/bob.test.conf", $this->host->files);
+            $this->assertArrayNotHasKey("{$vhosts}/carol.test.conf", $this->host->files);
+            $removed = array_filter($this->host->journal, static fn (string $line): bool => str_contains($line, 'bob.test.conf'));
+            $this->assertNotSame([], $removed, 'the stale Docker vhost is removed');
+            $this->assertSame([], array_filter($this->host->journal, static fn (string $line): bool => str_contains($line, 'alice.test.conf') && str_contains($line, 'remove')));
+        } finally {
+            exec('rm -rf '.escapeshellarg($engine));
+        }
+    }
+
+    public function test_as_the_front_apache_still_renders_every_project(): void
+    {
+        $docker = $this->domainWithCertificate('bob', 'bob.test', 'crt', ['template' => 'dind']);
+
+        (new Apache($this->host))->rebuildConfig([$docker]);
+
+        $this->assertArrayHasKey('/opt/engine/webserver-config/apache/vhosts/bob.test.conf', $this->host->files);
+    }
+
+    public function test_litespeed_behind_the_front_leaves_docker_projects_out(): void
+    {
+        $this->domainWithCertificate('alice', 'alice.test', 'pem');
+        $this->domainWithCertificate('bob', 'bob.test', 'pem', ['template' => 'dind']);
+
+        (new Openlitespeed($this->host))->placeBehindFront()->rebuildConfig();
+
+        $config = $this->host->files[self::OLS_CONFIG];
+        $this->assertStringContainsString('alice.test', $config);
+        $this->assertStringNotContainsString('bob.test', $config);
+    }
+
+    public function test_the_facade_adds_a_docker_project_domain_to_the_front_only(): void
+    {
+        $this->facadeState('nginx-proxy', 'apache');
+        $docker = $this->domainWithCertificate('bob', 'bob.test', 'crt', ['template' => 'dind']);
+        $php = $this->domainWithCertificate('alice', 'alice.test', 'crt');
+        $front = $this->createStub(WebserverInterface::class);
+        $webserver = new class ($this->host, $front) extends Webserver {
+            public function __construct(System $system, private WebserverInterface $front)
+            {
+                parent::__construct($system);
+            }
+
+            public function driver(?string $slug = null): WebserverInterface
+            {
+                return $slug === null || $slug === 'nginx-proxy' ? $this->front : parent::driver($slug);
+            }
+        };
+
+        $webserver->rebuildDomainConfig($docker);
+        $webserver->rebuildDomainConfig($php);
+
+        $this->assertArrayNotHasKey('/opt/engine/webserver-config/apache/vhosts/bob.test.conf', $this->host->files);
+        $this->assertArrayHasKey('/opt/engine/webserver-config/apache/vhosts/alice.test.conf', $this->host->files);
+    }
+
+    public function test_the_render_command_writes_the_php_webserver_only_and_reloads_nothing(): void
+    {
+        $this->facadeState('nginx-proxy', 'apache');
+        $this->domainWithCertificate('alice', 'alice.test', 'crt');
+        $this->app->instance(System::class, $this->host);
+
+        $this->artisan('system:php-webserver:render')
+            ->expectsOutput('The apache configuration is written.')
+            ->assertExitCode(0);
+
+        $this->assertStringContainsString('Listen '.TestNetwork::LOOPBACK.":8098\n", $this->host->files['/opt/engine/webserver-config/apache/httpd.conf']);
+        $this->assertArrayHasKey('/opt/engine/webserver-config/apache/vhosts/alice.test.conf', $this->host->files);
+        $this->assertArrayNotHasKey('/opt/engine/webserver-config/nginx-proxy/vhosts/alice.test.conf', $this->host->files, 'the proxy server is not touched');
+        $this->assertSame([], array_values(array_filter($this->host->journal, static fn (string $line): bool => str_contains($line, 'Graceful') || str_contains($line, 'Reload'))));
+    }
+
+    public function test_the_render_command_has_nothing_to_write_for_account(): void
+    {
+        $this->facadeState('nginx-proxy', 'account');
+        $this->app->instance(System::class, $this->host);
+
+        $this->artisan('system:php-webserver:render')
+            ->expectsOutput("The PHP webserver is 'account'; there is no shared PHP webserver to render.")
+            ->assertExitCode(0);
+        $this->assertArrayNotHasKey('/opt/engine/webserver-config/apache/httpd.conf', $this->host->files);
+    }
+
+    private function facadeState(?string $front, ?string $phpServer): void
+    {
+        (new ReflectionProperty(Webserver::class, 'currentWebserver'))->setValue(null, $front);
+        (new ReflectionProperty(Webserver::class, 'currentPhpServer'))->setValue(null, $phpServer);
+    }
+
+    /** @param array<string, string> $userDetails */
+    private function domainWithCertificate(string $username, string $name, string $kind, array $userDetails = []): Domain
+    {
+        $user = $this->makeUser($username, $userDetails, $name);
         $domain = $this->makeMainDomain($user, $name);
         $domain->setDetails(['php_version' => '8.2']);
         $domain->save();

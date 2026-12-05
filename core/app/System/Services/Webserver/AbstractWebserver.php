@@ -443,10 +443,34 @@ abstract class AbstractWebserver implements WebserverInterface
     protected function rebuildDomainConfigs(?array $domains = null): void
     {
         foreach ($domains ?? Domain::getAll() as $domain) {
-            $this->createDomainConfig($domain);
+            if ($this->rendersDomain($domain)) {
+                $this->createDomainConfig($domain);
+            }
         }
 
-        $this->pruneDomainConfigs();
+        $this->pruneDomainConfigs($this->behindFront() ? $this->renderedDomainNames() : null);
+    }
+
+    /**
+     * Behind the proxy server, only the PHP hosting sites it routes here: a Docker or git project never reaches this
+     * webserver, so it gets no vhost, and one left from before is pruned.
+     */
+    public function rendersDomain(Domain $domain): bool
+    {
+        return ! $this->behindFront() || PhpServer::servesUser($domain->getUser());
+    }
+
+    /** @return list<string> */
+    private function renderedDomainNames(): array
+    {
+        $names = [];
+        foreach (Domain::getAll() as $domain) {
+            if ($this->rendersDomain($domain)) {
+                $names[] = (string) $domain->domain;
+            }
+        }
+
+        return $names;
     }
 
     /**

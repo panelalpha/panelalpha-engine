@@ -2,6 +2,8 @@
 
 namespace App\System\Services\Webserver;
 
+use App\Models\User;
+
 /**
  * Which webserver serves PHP hosting sites behind nginx-proxy, read from the host state file
  * `docker-compose.yml-php-server` that docker-compose.yml includes.
@@ -9,7 +11,7 @@ namespace App\System\Services\Webserver;
  * nginx-proxy is the front on 80/443 for every engine: TLS, DinD projects, the panel, ModSecurity and site passwords
  * stay there. `account` (the default, and what every engine without the file runs) keeps Apache inside each account
  * container. apache, nginx, litespeed and openlitespeed run one shared `sites-backend` container that serves every
- * PHP site the 1.x way, from /home with PHP in the account container, on 127.0.0.1:8098 behind the front.
+ * PHP site the Engine 1.0 way, from /home with PHP in the account container, on 127.0.0.1:8098 behind the front.
  */
 final class PhpServer
 {
@@ -40,6 +42,15 @@ final class PhpServer
     public static function isShared(string $phpServer): bool
     {
         return in_array($phpServer, self::SHARED, true);
+    }
+
+    /**
+     * Whether the proxy server routes this account's sites to the PHP webserver: PHP hosting only. Docker (dind) and
+     * git projects always go to their own container, so the PHP webserver never renders them.
+     */
+    public static function servesUser(?User $user): bool
+    {
+        return $user !== null && $user->getTemplate() !== 'dind' && ! $user->hasGitProject();
     }
 
     /** host:port the front proxies a PHP site to while a shared PHP server runs. */

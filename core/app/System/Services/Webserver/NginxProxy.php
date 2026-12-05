@@ -585,7 +585,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
      */
     private function phpServerUpstream(User $user, bool $isDind): ?string
     {
-        if ($isDind || $user->hasGitProject()) {
+        if ($isDind || ! PhpServer::servesUser($user)) {
             return null;
         }
 

@@ -93,7 +93,7 @@ class Webserver implements WebserverInterface
 
     /**
      * The proxy server: the webserver on 80/443, what sites-http runs. A request goes proxy server -> PHP webserver
-     * -> PHP; it is always nginx-proxy, except on a 1.x engine its update has not moved yet.
+     * -> PHP; it is always nginx-proxy, except on an engine fronted by another webserver its update has not moved yet.
      */
     public function proxyServer(): string
     {
@@ -121,7 +121,7 @@ class Webserver implements WebserverInterface
 
     /**
      * The PHP webserver, as the API and webserver.sh --php-webserver name it: `account` (Apache in each account
-     * container) or the shared apache, nginx, litespeed or openlitespeed behind the proxy server. A 1.x engine whose
+     * container) or the shared apache, nginx, litespeed or openlitespeed behind the proxy server. An engine whose
      * front still serves PHP itself names that front.
      */
     public function phpWebserver(): string
@@ -150,7 +150,7 @@ class Webserver implements WebserverInterface
 
     /**
      * The shared PHP server behind the front, or `account` (Apache in each account container). Only nginx-proxy
-     * fronts one: an engine still fronted by another webserver serves its PHP sites itself, as in 1.x.
+     * fronts one: an engine still fronted by another webserver serves its PHP sites itself.
      */
     public function phpServer(): string
     {
@@ -195,16 +195,16 @@ class Webserver implements WebserverInterface
     }
 
     /**
-     * The front's driver and, behind it, the shared PHP server's and the internal nginx-proxy's, for the calls that
-     * render or drop a domain's configuration or reload it.
+     * The front's driver and, behind it, the shared PHP server's, for the calls that render or drop a domain's
+     * configuration or reload it. A Docker or git project's domain never reaches the PHP server, so it is left out.
      *
      * @return list<WebserverInterface>
      */
-    private function domainDrivers(): array
+    private function domainDrivers(?Domain $domain = null): array
     {
         $drivers = [$this->driver()];
         $backend = $this->phpServerDriver();
-        if ($backend !== null) {
+        if ($backend !== null && ($domain === null || PhpServer::servesUser($domain->getUser()))) {
             $drivers[] = $backend;
         }
         $internal = $this->internalProxyDriver();
@@ -342,7 +342,7 @@ class Webserver implements WebserverInterface
 
     public function rebuildDomainConfig(Domain $domain): void
     {
-        foreach ($this->domainDrivers() as $driver) {
+        foreach ($this->domainDrivers($domain) as $driver) {
             $driver->rebuildDomainConfig($domain);
         }
     }
@@ -401,7 +401,7 @@ class Webserver implements WebserverInterface
 
     public function addDomain(Domain $domain): void
     {
-        foreach ($this->domainDrivers() as $driver) {
+        foreach ($this->domainDrivers($domain) as $driver) {
             $driver->addDomain($domain);
         }
     }
