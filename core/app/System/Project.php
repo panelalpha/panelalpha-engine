@@ -1435,6 +1435,29 @@ class Project
         if (! is_dir($dir)) {
             $this->system->exec(Privileged::files()->makeDirectories($dir));
         }
+        $this->handWpCliHomeToAccount($dir);
+    }
+
+    /**
+     * Root makes it after the home was handed to the account, so it is handed over here, and one an earlier run left
+     * root's too: WP-CLI caches in it as the account, and a restore that keeps existing files merges into it as the
+     * account, which tar cannot do in a directory the account does not own.
+     */
+    private function handWpCliHomeToAccount(string $dir): void
+    {
+        $uid = $this->model->getUid();
+        $gid = $this->model->getGid();
+        if ($uid === null || $gid === null) {
+            return;
+        }
+        $info = @lstat($dir);
+        if ($info !== false && ($info['mode'] & 0170000) !== 0040000) {
+            return;
+        }
+        if ($info !== false && $info['uid'] === $uid && $info['gid'] === $gid) {
+            return;
+        }
+        $this->system->exec(Privileged::files()->changeOwner("{$uid}:{$gid}", $dir));
     }
 
     private function createEngineDirectory(): void

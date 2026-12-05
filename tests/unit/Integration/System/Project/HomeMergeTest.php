@@ -61,6 +61,34 @@ class HomeMergeTest extends TestCase
         ], array_map(self::described(...), $recorded));
     }
 
+    public function test_a_directory_the_account_does_not_own_is_left_out_of_the_merge(): void
+    {
+        $home = $this->base . '/alice';
+        mkdir($home . '/public_html');
+        mkdir($home . '/.wp-cli');
+        // The account's own directory; .wp-cli stays this process's, as root makes it on the first WP-CLI run.
+        if (!@chown($home . '/public_html', 1002) || fileowner($home . '/.wp-cli') === 1002) {
+            $this->markTestSkipped('Needs to run as root to hand a directory to another user.');
+        }
+        $recorded = [];
+        $system = $this->recordingSystem($recorded, "public_html\n.wp-cli\n", [
+            $home . '/.restore-9/public_html', $home . '/public_html',
+            $home . '/.restore-9/.wp-cli', $home . '/.wp-cli',
+        ]);
+
+        (new HomeMerge($system, $home, '1002', '1003', 60))->merge('/var/tmp/home.tar.gz', $home . '/.restore-9');
+
+        $commands = array_map(self::described(...), $recorded);
+        $merge = array_values(array_filter($commands, static fn (string $line): bool => str_contains($line, '--no-overwrite-dir')));
+        $this->assertCount(1, $merge);
+        $this->assertStringEndsWith(' public_html', $merge[0], 'only the account\'s own directory is merged');
+        $this->assertSame(
+            [],
+            array_filter($commands, static fn (string $line): bool => str_contains($line, '.wp-cli') && !str_contains($line, '[ -d')),
+            'the other one is neither merged, removed nor replaced',
+        );
+    }
+
     public function test_archive_files_overwrite_and_every_other_file_stays(): void
     {
         $this->requiresGnuTar();

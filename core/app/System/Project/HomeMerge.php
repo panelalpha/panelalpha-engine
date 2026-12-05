@@ -34,7 +34,9 @@ final class HomeMerge
                 continue;
             }
             if ($this->bothDirectories($incomingDir.'/'.$entry, $this->home.'/'.$entry)) {
-                $merged[] = $entry;
+                if (! $this->ownedByAnotherUser($this->home.'/'.$entry)) {
+                    $merged[] = $entry;
+                }
 
                 continue;
             }
@@ -102,6 +104,17 @@ final class HomeMerge
     private function bothDirectories(string $incoming, string $target): bool
     {
         return $this->isDirectory($incoming) && $this->isDirectory($target);
+    }
+
+    /**
+     * A directory the account does not own is left as it is: the account cannot write into it, and its tar would fail
+     * the whole merge setting the directory's mode. One the engine cannot see is merged as before.
+     */
+    private function ownedByAnotherUser(string $path): bool
+    {
+        $info = @lstat($path);
+
+        return $info !== false && $info['uid'] !== (int) $this->uid;
     }
 
     /** A real directory: a symlink to one is not. */
