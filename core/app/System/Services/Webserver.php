@@ -137,6 +137,14 @@ class Webserver implements WebserverInterface
         return $webserver;
     }
 
+    /** For messages: "runs apache", or "serves PHP sites with nginx behind nginx-proxy" when a shared PHP server does. */
+    public function describePhpServing(): string
+    {
+        return $this->hasSharedPhpServer()
+            ? "serves PHP sites with {$this->phpServer()} behind {$this->getCurrentWebserver()}"
+            : "runs {$this->getCurrentWebserver()}";
+    }
+
     /** LiteSpeed or OpenLiteSpeed: the only webservers with a LiteSpeed cache and config entries. */
     public function isLiteSpeed(): bool
     {

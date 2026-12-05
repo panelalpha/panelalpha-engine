@@ -241,7 +241,7 @@ abstract class AbstractWebserver implements WebserverInterface
         return $this->system->engineDirPath().'/webserver-config/'.$this->slug().'/vhosts';
     }
 
-    /** The webserver this driver renders for. */
+    /** The webserver this driver renders for; a driver of no known class renders for the front, as before. */
     public function slug(): string
     {
         return match (true) {
@@ -250,7 +250,7 @@ abstract class AbstractWebserver implements WebserverInterface
             $this instanceof Apache => 'apache',
             $this instanceof Openlitespeed => 'openlitespeed',
             $this instanceof Litespeed => 'litespeed',
-            default => 'unknown',
+            default => $this->system->webserver()->getCurrentWebserver(),
         };
     }
 

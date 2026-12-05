@@ -143,6 +143,11 @@ class WebserverTest extends TestCase
             {
                 return $this->stubDriver;
             }
+
+            public function phpServer(): string
+            {
+                return 'account';
+            }
         };
 
         $webserver->rebuildDomains();
@@ -170,9 +175,14 @@ class WebserverTest extends TestCase
             {
                 return $this->stubDriver;
             }
+
+            public function phpServer(): string
+            {
+                return 'account';
+            }
         };
 
         $this->assertInstanceOf(WebserverInterface::class, $webserver);
-        $this->assertSame($expected, $webserver->getDetails());
+        $this->assertSame([...$expected, 'metadata' => ['php_server' => ['slug' => 'account']]], $webserver->getDetails());
     }
 }
