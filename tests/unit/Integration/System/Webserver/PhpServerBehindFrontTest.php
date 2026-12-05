@@ -394,6 +394,17 @@ class PhpServerBehindFrontTest extends TestCase
         }
     }
 
+    public function test_the_apache_fallback_sends_every_path_to_one_no_site_has(): void
+    {
+        (new Apache($this->host))->placeBehindFront()->rebuildConfig([]);
+        (new Apache($this->host))->rebuildConfig([]);
+
+        $main = $this->host->files['/opt/engine/webserver-config/apache/httpd.conf'];
+        // Rewriting to /404.html served the page itself with a 200; a missing path answers 404 with the same page.
+        $this->assertStringContainsString("ErrorDocument 404 /404.html\n    RewriteEngine On\n    RewriteCond %{REQUEST_URI} !^/404\\.html$\n    RewriteRule ^ /.panelalpha-no-site [L]", $main);
+        $this->assertSame(2, substr_count($main, 'RewriteRule ^ /.panelalpha-no-site [L]'), 'the :443 fallback too');
+        $this->assertStringNotContainsString('RewriteRule ^ /404.html', $main);
+    }
 
     /** @param array<string, string> $userDetails */
     private function domainWithCertificate(string $username, string $name, string $kind, array $userDetails = []): Domain

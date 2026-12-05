@@ -120,6 +120,7 @@ IncludeOptional conf.d/*.conf
 @endif
     ServerName default.invalid
     ServerAlias *
+    {{-- Every path goes to one no site has: a 404 with the 404 page, not the page itself with a 200. --}}
     DocumentRoot /opt/panelalpha/shared-hosting/webserver-config/document-root
     <Directory /opt/panelalpha/shared-hosting/webserver-config/document-root>
         Require all granted
@@ -128,7 +129,7 @@ IncludeOptional conf.d/*.conf
     ErrorDocument 404 /404.html
     RewriteEngine On
     RewriteCond %{REQUEST_URI} !^/404\.html$
-    RewriteRule ^ /404.html [L]
+    RewriteRule ^ /.panelalpha-no-site [L]
 </VirtualHost>
 
 @if (empty($behind_front))
@@ -150,7 +151,7 @@ IncludeOptional conf.d/*.conf
     ErrorDocument 404 /404.html
     RewriteEngine On
     RewriteCond %{REQUEST_URI} !^/404\.html$
-    RewriteRule ^ /404.html [L]
+    RewriteRule ^ /.panelalpha-no-site [L]
 </VirtualHost>
 @endif
 
