@@ -83,8 +83,9 @@ class EdgeProxyServerTest extends TestCase
         $this->assertStringContainsString('ssl_certificate_key '.$this->projectDir('shop').'/ssl-certs/shop.test.key;', $vhost);
         // Everything, and only one location: no per-path WebSocket section to get wrong.
         $this->assertStringContainsString('proxy_pass http://'.TestNetwork::LOOPBACK.':8099;', $vhost);
-        // One proxying location for every path; nothing per path, so no WebSocket section can name the wrong host.
-        $this->assertSame(1, substr_count($vhost, 'proxy_pass http://'.TestNetwork::LOOPBACK.':8099;'));
+        // One proxying location for every path on each listener; nothing per path, so no WebSocket section can name
+        // the wrong host.
+        $this->assertSame(2, substr_count($vhost, 'proxy_pass http://'.TestNetwork::LOOPBACK.':8099;'));
         $this->assertStringNotContainsString('location /ws', $vhost);
         $this->assertStringNotContainsString('socket.io', $vhost);
         $this->assertStringContainsString('proxy_http_version 1.1;', $vhost);
@@ -99,8 +100,85 @@ class EdgeProxyServerTest extends TestCase
         $this->assertStringContainsString('proxy_set_header X-Forwarded-For ', $vhost);
         $this->assertStringContainsString('proxy_buffering off;', $vhost);
         $this->assertStringContainsString('proxy_read_timeout 3600s;', $vhost);
-        // :80 redirects, except the challenge the certificate needed before this vhost could exist.
+        // :80 serves the app over HTTP, as nginx-proxy's own :80 does while the domain does not force HTTPS.
+        $this->assertStringNotContainsString('return 301', $vhost);
+    }
+
+    public function test_an_edge_vhost_without_a_certificate_still_serves_the_app_on_port_80(): void
+    {
+        $this->currentWebserver('nginx');
+        $domain = $this->dockerDomain('shop', 'shop.test', []);
+
+        (new Nginx($this->host))->edge()->createDomainConfig($domain);
+
+        $vhost = $this->host->files[self::NGINX.'/vhosts/shop.test.conf'];
+        // No TLS vhost to send the visitor to, so no redirect to one: :80 is where the app answers until it has one.
+        $this->assertStringNotContainsString(' ssl;', $vhost);
+        $this->assertStringNotContainsString('return 301', $vhost);
+        $this->assertSame(1, substr_count($vhost, 'proxy_pass http://'.TestNetwork::LOOPBACK.':8099;'));
+        $this->assertStringContainsString('proxy_set_header Connection $pa_connection_upgrade;', $vhost);
+    }
+
+    public function test_an_nginx_edge_vhost_redirects_port_80_when_the_domain_forces_https(): void
+    {
+        $this->currentWebserver('nginx');
+        $domain = $this->dockerDomain('shop', 'shop.test', ['pem', 'key'], ['force_https_redirect' => true]);
+        $this->host->files['/opt/engine/data/webserver/acme-challenges/shop.test/token'] = 'token.content';
+
+        (new Nginx($this->host))->edge()->createDomainConfig($domain);
+
+        $vhost = $this->host->files[self::NGINX.'/vhosts/shop.test.conf'];
         $this->assertStringContainsString('return 301 https://$host$request_uri;', $vhost);
+        // The challenge still answers on :80; only the TLS listener proxies.
+        $this->assertStringContainsString('location ^~ /.well-known/acme-challenge/ {', $vhost);
+        $this->assertSame(1, substr_count($vhost, 'proxy_pass http://'.TestNetwork::LOOPBACK.':8099;'));
+    }
+
+    public function test_an_apache_edge_vhost_redirects_port_80_only_when_the_domain_forces_https(): void
+    {
+        $this->currentWebserver('apache');
+        $this->host->files['/opt/engine/data/webserver/acme-challenges/shop.test/token'] = 'token.content';
+        $forced = $this->dockerDomain('shop', 'shop.test', ['crt', 'key'], ['force_https_redirect' => true]);
+        $plain = $this->dockerDomain('blog', 'blog.test', ['crt', 'key']);
+
+        (new Apache($this->host))->edge()->createDomainConfig($forced);
+        (new Apache($this->host))->edge()->createDomainConfig($plain);
+
+        $forcedVhost = $this->host->files[self::APACHE.'/vhosts/shop.test.conf'];
+        $this->assertStringContainsString('RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/', $forcedVhost);
+        $this->assertStringContainsString('RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]', $forcedVhost);
+        $this->assertSame(1, substr_count($forcedVhost, 'ProxyPass        / http://'));
+
+        $plainVhost = $this->host->files[self::APACHE.'/vhosts/blog.test.conf'];
+        $this->assertStringNotContainsString('R=301', $plainVhost);
+        $this->assertSame(2, substr_count($plainVhost, 'ProxyPass        / http://'.TestNetwork::LOOPBACK.':8099/ upgrade=websocket'));
+        // The plain listener says so upstream, so the app does not build https:// links for an http:// visitor.
+        $this->assertStringContainsString('RequestHeader set X-Forwarded-Proto "http"', $plainVhost);
+        $this->assertStringContainsString('RequestHeader set X-Forwarded-Port  "80"', $plainVhost);
+    }
+
+    public function test_a_litespeed_pair_edge_vhost_redirects_plain_http_only_when_the_domain_forces_https(): void
+    {
+        $this->currentWebserver('openlitespeed');
+        $this->host->files['/opt/engine/data/webserver/acme-challenges/shop.test/token'] = 'token.content';
+        $forced = $this->dockerDomain('shop', 'shop.test', ['pem', 'key'], ['force_https_redirect' => true]);
+        $plain = $this->dockerDomain('blog', 'blog.test', ['pem', 'key']);
+
+        (new Openlitespeed($this->host))->edge()->rebuildConfig([$forced, $plain]);
+
+        $forcedVhost = $this->host->files[self::OLS.'/vhosts/shop.test.conf'];
+        $this->assertStringContainsString('RewriteCond %{HTTPS} !on', $forcedVhost);
+        $this->assertStringContainsString('RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/', $forcedVhost);
+        $this->assertStringContainsString('RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]', $forcedVhost);
+        $this->assertStringNotContainsString('R=301', $this->host->files[self::OLS.'/vhosts/blog.test.conf']);
+
+        $this->currentWebserver('litespeed');
+        (new Litespeed($this->host))->edge()->rebuildConfig([$forced, $plain]);
+
+        $forcedXml = $this->host->files[self::LS.'/vhosts/shop.test.xml'];
+        $this->assertStringContainsString("<rules>\nRewriteCond %{HTTPS} !on\n", $forcedXml);
+        $this->assertStringContainsString('RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]', $forcedXml);
+        $this->assertStringNotContainsString('<rewrite>', $this->host->files[self::LS.'/vhosts/blog.test.xml']);
     }
 
     public function test_an_edge_vhost_answers_the_acme_challenge_from_the_engine_store(): void
@@ -151,7 +229,6 @@ class EdgeProxyServerTest extends TestCase
         $this->assertStringContainsString('RequestHeader set X-Forwarded-Proto "https"', $vhost);
         $this->assertStringContainsString('RequestHeader set X-Forwarded-Host  "shop.test"', $vhost);
         $this->assertStringContainsString('RequestHeader set X-Forwarded-Port  "443"', $vhost);
-        $this->assertStringContainsString('RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]', $vhost);
     }
 
     public function test_an_edge_rebuild_writes_the_panel_catch_all_to_the_vhost_read_first(): void

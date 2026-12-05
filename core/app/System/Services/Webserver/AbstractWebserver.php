@@ -323,6 +323,8 @@ abstract class AbstractWebserver implements WebserverInterface
             'ips_v4' => $ips['ipv4'],
             'ips_v6' => $ips['ipv6'],
             'ssl_enabled' => false,
+            // As nginx-proxy: :80 redirects only when the domain asks for it, and otherwise serves the app over HTTP.
+            'force_https_redirect' => $domain->forceHttpsRedirectEnabled(),
             'ssl_cert_pem_file' => "{$certDir}/{$domain->domain}.pem",
             'ssl_cert_file' => "{$certDir}/{$domain->domain}.crt",
             'ssl_cert_key_file' => "{$certDir}/{$domain->domain}.key",

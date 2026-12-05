@@ -21,9 +21,34 @@ server {
         default_type text/plain;
     }
 @endif
+@if (!empty($force_https_redirect))
     location / {
         return 301 https://$host$request_uri;
     }
+@else
+    {{-- As nginx-proxy's own :80: plain HTTP unless the domain forces HTTPS, so a domain without a certificate yet --}}
+    {{-- (or with the redirect off) still answers instead of being sent to a :443 that has no vhost for it. --}}
+    set $pa_connection_upgrade "";
+    if ($http_upgrade) {
+        set $pa_connection_upgrade upgrade;
+    }
+    location / {
+        proxy_pass http://{{ $edge_proxy_host }}:{{ $edge_proxy_port }};
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $pa_connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+@endif
 }
 
 @if (!empty($ssl_enabled))

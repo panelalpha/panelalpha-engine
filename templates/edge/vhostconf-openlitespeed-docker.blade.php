@@ -27,6 +27,20 @@ accessControl  {
   allow                   *
 }
 
+@if (!empty($force_https_redirect))
+# The same vhost serves :80 and :443, so the redirect is a rewrite on the scheme. A vhost-level rewrite runs before
+# `context /` proxies, as nginx-proxy's own :80 redirects before it routes.
+rewrite  {
+  enable                  1
+  logLevel                0
+  RewriteCond %{HTTPS} !on
+@if (!empty($http_acme_challenges_enabled))
+  RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+@endif
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+}
+
+@endif
 @if (!empty($ssl_enabled))
 # TLS at the listener: without vhssl every name on :443 would answer with the webadmin's self-signed certificate.
 vhssl  {

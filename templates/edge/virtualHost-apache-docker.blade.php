@@ -17,11 +17,27 @@
         Options -Indexes
     </Directory>
 @endif
+@if (!empty($force_https_redirect))
     RewriteEngine On
 @if (!empty($http_acme_challenges_enabled))
     RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
 @endif
     RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+@else
+    {{-- As nginx-proxy's own :80: plain HTTP unless the domain forces HTTPS, so a domain without a certificate yet --}}
+    {{-- (or with the redirect off) still answers instead of being sent to a :443 that has no vhost for it. --}}
+    ProxyRequests Off
+    ProxyPreserveHost On
+@if (!empty($http_acme_challenges_enabled))
+    ProxyPass        /.well-known/acme-challenge/ !
+@endif
+    ProxyPass        / http://{{ $edge_proxy_host }}:{{ $edge_proxy_port }}/ upgrade=websocket flushpackets=on connectiontimeout=30 timeout=3600 retry=0
+    ProxyPassReverse / http://{{ $edge_proxy_host }}:{{ $edge_proxy_port }}/
+    ProxyTimeout 3600
+    RequestHeader set X-Forwarded-Proto "http"
+    RequestHeader set X-Forwarded-Host  "{{ $domain }}"
+    RequestHeader set X-Forwarded-Port  "80"
+@endif
 </VirtualHost>
 
 @if (!empty($ssl_enabled))

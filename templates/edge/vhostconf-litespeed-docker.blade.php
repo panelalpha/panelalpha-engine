@@ -4,6 +4,20 @@
 {{-- plain HTTP, `websocketList/websocket` with uri `/` carries the upgrades on any path. --}}
 <virtualHostConfig>
   <docRoot>/opt/panelalpha/shared-hosting/webserver-config/document-root</docRoot>
+@if (!empty($force_https_redirect))
+  {{-- The same vhost serves :80 and :443, so the redirect is a rewrite on the scheme, before `context /` proxies. --}}
+  <rewrite>
+    <enable>1</enable>
+    <logLevel>0</logLevel>
+    <rules>
+RewriteCond %{HTTPS} !on
+@if (!empty($http_acme_challenges_enabled))
+RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+@endif
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+    </rules>
+  </rewrite>
+@endif
   <security>
     <accessControl>
       <allow>*</allow>

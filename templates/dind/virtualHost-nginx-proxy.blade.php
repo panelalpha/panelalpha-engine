@@ -5,7 +5,7 @@
 @if (!empty($overlay_http))
 {!! $overlay_http !!}
 @endif
-{{-- The edge server owns :80 for a Docker domain: it answers ACME and redirects the rest, then forwards here. --}}
+{{-- The edge server owns :80 for a Docker domain: it answers ACME, redirects when HTTPS is forced, and forwards the rest here. --}}
 @if (empty($edge_internal))
 server {
 @forelse (($proxy_http['ips_v4'] ?? $ips_v4) as $ip)
