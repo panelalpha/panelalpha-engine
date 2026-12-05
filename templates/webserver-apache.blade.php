@@ -1,5 +1,8 @@
 ServerRoot "/usr/local/apache2"
 ServerName localhost
+# Every response names Apache, but not its version or modules, and error pages carry no signature.
+ServerTokens Prod
+ServerSignature Off
 
 @if (!empty($behind_front))
 {{-- The shared PHP server behind nginx-proxy: plain HTTP on loopback only; the front does TLS. --}}
