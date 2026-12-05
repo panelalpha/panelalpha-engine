@@ -207,6 +207,80 @@ class EdgeProxyServerTest extends TestCase
         $this->assertStringNotContainsString(TestNetwork::LOOPBACK.':8099', $vhost);
     }
 
+    public function test_a_php_site_on_an_nginx_edge_honours_force_https_and_its_redirect_url(): void
+    {
+        $this->currentWebserver('nginx');
+        $forced = $this->phpDomain('alice', 'alice.test', ['pem', 'key'], ['force_https_redirect' => true]);
+        $moved = $this->phpDomain('bob', 'bob.test', ['pem', 'key'], ['redirect_enabled' => true, 'redirect_url' => 'https://example.test/new?a=1&b=2']);
+        $plain = $this->phpDomain('carol', 'carol.test', ['pem', 'key']);
+
+        foreach ([$forced, $moved, $plain] as $domain) {
+            (new Nginx($this->host))->edge()->createDomainConfig($domain);
+        }
+
+        $forcedVhost = $this->host->files[self::NGINX.'/vhosts/alice.test.conf'];
+        $this->assertSame(1, substr_count($forcedVhost, 'return 301 https://$host$request_uri;'), 'only :80 redirects');
+        $movedVhost = $this->host->files[self::NGINX.'/vhosts/bob.test.conf'];
+        $this->assertSame(2, substr_count($movedVhost, 'return 301 "https://example.test/new?a=1&b=2";'), 'both listeners');
+        $this->assertStringNotContainsString('return 301', $this->host->files[self::NGINX.'/vhosts/carol.test.conf']);
+    }
+
+    public function test_a_php_site_on_an_apache_edge_honours_force_https_and_its_redirect_url(): void
+    {
+        $this->currentWebserver('apache');
+        $forced = $this->phpDomain('alice', 'alice.test', ['crt', 'key'], ['force_https_redirect' => true]);
+        $moved = $this->phpDomain('bob', 'bob.test', ['crt', 'key'], ['redirect_enabled' => true, 'redirect_url' => 'https://example.test/new?a=1&b=2']);
+        $plain = $this->phpDomain('carol', 'carol.test', ['crt', 'key']);
+
+        foreach ([$forced, $moved, $plain] as $domain) {
+            (new Apache($this->host))->edge()->createDomainConfig($domain);
+        }
+
+        $forcedVhost = $this->host->files[self::APACHE.'/vhosts/alice.test.conf'];
+        $this->assertSame(1, substr_count($forcedVhost, 'RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]'));
+        $this->assertStringContainsString("RewriteCond %{REQUEST_URI} !^/\\.well-known/acme-challenge/\n    RewriteRule ^ https://", $forcedVhost);
+        $movedVhost = $this->host->files[self::APACHE.'/vhosts/bob.test.conf'];
+        $this->assertStringContainsString('RedirectMatch 301 "^/(?!\.well-known/acme-challenge/)" "https://example.test/new?a=1&b=2"', $movedVhost);
+        $this->assertStringContainsString('RedirectMatch 301 "^/" "https://example.test/new?a=1&b=2"', $movedVhost);
+        $plainVhost = $this->host->files[self::APACHE.'/vhosts/carol.test.conf'];
+        $this->assertStringNotContainsString('R=301,L]', str_replace('RewriteRule ^ /phpmyadmin/ [R=301,L]', '', $plainVhost));
+        $this->assertStringNotContainsString('RedirectMatch', $plainVhost);
+    }
+
+    public function test_a_php_site_on_a_litespeed_pair_edge_honours_force_https_and_its_redirect_url(): void
+    {
+        $forced = $this->phpDomain('alice', 'alice.test', ['pem', 'key'], ['force_https_redirect' => true]);
+        $moved = $this->phpDomain('bob', 'bob.test', ['pem', 'key'], ['redirect_enabled' => true, 'redirect_url' => 'https://example.test/new%20page?a=1&b=2']);
+        $plain = $this->phpDomain('carol', 'carol.test', ['pem', 'key']);
+
+        $this->currentWebserver('openlitespeed');
+        (new Openlitespeed($this->host))->edge()->rebuildConfig([$forced, $moved, $plain]);
+        $ols = fn (string $name): string => $this->host->files[self::OLS."/vhosts/{$name}.conf"];
+        $this->assertStringContainsString("  RewriteCond %{HTTPS} !on\n  RewriteCond %{REQUEST_URI} !^/\\.well-known/acme-challenge/\n  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]", $ols('alice.test'));
+        // A % is escaped, or the rewrite engine reads %2 as a backreference (checked on OpenLiteSpeed 1.9).
+        $this->assertStringContainsString('  RewriteRule ^ https://example.test/new\\%20page?a=1&b=2 [R=301,L]', $ols('bob.test'));
+        $this->assertStringNotContainsString('RewriteCond %{HTTPS} !on', $ols('carol.test'));
+        $this->assertStringNotContainsString('example.test', $ols('carol.test'));
+
+        $this->currentWebserver('litespeed');
+        (new Litespeed($this->host))->edge()->rebuildConfig([$forced, $moved, $plain]);
+        $ls = fn (string $name): string => $this->host->files[self::LS."/vhosts/{$name}.xml"];
+        $this->assertStringContainsString("RewriteCond %{HTTPS} !on\nRewriteCond %{REQUEST_URI} !^/\\.well-known/acme-challenge/\nRewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]", $ls('alice.test'));
+        // XML: the query string's & is escaped.
+        $this->assertStringContainsString('RewriteRule ^ https://example.test/new\\%20page?a=1&amp;b=2 [R=301,L]', $ls('bob.test'));
+        $this->assertStringNotContainsString('RewriteCond %{HTTPS} !on', $ls('carol.test'));
+    }
+
+    public function test_a_redirect_url_with_config_metacharacters_is_not_rendered_on_an_edge(): void
+    {
+        $this->currentWebserver('apache');
+        $domain = $this->phpDomain('bob', 'bob.test', ['crt', 'key'], ['redirect_enabled' => true, 'redirect_url' => 'https://example.test/" env=x']);
+
+        (new Apache($this->host))->edge()->createDomainConfig($domain);
+
+        $this->assertStringNotContainsString('RedirectMatch', $this->host->files[self::APACHE.'/vhosts/bob.test.conf']);
+    }
+
     public function test_an_apache_edge_vhost_relays_the_upgrade_on_any_path_and_keeps_the_host(): void
     {
         $this->currentWebserver('apache');
@@ -445,12 +519,15 @@ class EdgeProxyServerTest extends TestCase
         return $domain;
     }
 
-    /** @param  list<string>  $certs */
-    private function phpDomain(string $username, string $name, array $certs): Domain
+    /**
+     * @param  list<string>  $certs
+     * @param  array<string, mixed>  $details
+     */
+    private function phpDomain(string $username, string $name, array $certs, array $details = []): Domain
     {
         $user = $this->makeUser($username, [], $name);
         $domain = $this->makeMainDomain($user, $name);
-        $domain->setDetails(['document_root' => "/{$name}/public_html", 'php_version' => '8.2']);
+        $domain->setDetails(['document_root' => "/{$name}/public_html", 'php_version' => '8.2', ...$details]);
         $domain->save();
         $this->writeCertificates($username, $name, $certs);
 
