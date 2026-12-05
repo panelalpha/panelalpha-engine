@@ -124,6 +124,11 @@ rewrite  {
   autoLoadHtaccess        1
   logLevel                0
   RewriteEngine On
+@if (!empty($behind_front))
+  # PHP sees the port the visitor used (the front's X-Forwarded-Port), not this server's own 8098.
+  RewriteCond %{HTTP:X-Forwarded-Port} ^[0-9]+$
+  RewriteRule .* - [E=SERVER_PORT:%{HTTP:X-Forwarded-Port}]
+@endif
 @if (!empty($cookie_isolation_rewrite))
 {!! $cookie_isolation_rewrite !!}
 @endif

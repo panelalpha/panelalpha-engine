@@ -108,6 +108,10 @@ LogLevel warn
 RemoteIPHeader X-Forwarded-For
 RemoteIPInternalProxy 127.0.0.1
 SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on
+<IfModule proxy_fcgi_module>
+# PHP sees the port the visitor used (the front's X-Forwarded-Port), not this server's own 8098.
+ProxyFCGISetEnvIf "%{HTTP:X-Forwarded-Port} =~ /^[0-9]+$/" SERVER_PORT "%{HTTP:X-Forwarded-Port}"
+</IfModule>
 @else
 IncludeOptional /opt/panelalpha/shared-hosting/webserver-config/apache/cloudflare-realip.conf
 @endif

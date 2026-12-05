@@ -81,6 +81,8 @@ class PhpServerBehindFrontTest extends TestCase
         $this->assertStringNotContainsString(':443', $main);
         $this->assertStringContainsString("RemoteIPHeader X-Forwarded-For\nRemoteIPInternalProxy ".TestNetwork::LOOPBACK."\n", $main);
         $this->assertStringContainsString('SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on', $main);
+        // PHP sees the visitor's port, not 8098.
+        $this->assertStringContainsString('ProxyFCGISetEnvIf "%{HTTP:X-Forwarded-Port} =~ /^[0-9]+$/" SERVER_PORT "%{HTTP:X-Forwarded-Port}"', $main);
         $this->assertStringNotContainsString('cloudflare-realip', $main);
         $this->assertStringNotContainsString('modsecurity on', $main);
 
@@ -101,6 +103,7 @@ class PhpServerBehindFrontTest extends TestCase
         $main = $this->host->files['/opt/engine/webserver-config/apache/httpd.conf'];
         $this->assertStringContainsString("Listen 80\nListen 443\n", $main);
         $this->assertStringContainsString('modsecurity on', $main);
+        $this->assertStringNotContainsString('X-Forwarded-Port', $main, 'a front trusts no client header');
         $this->assertStringContainsString('SSLEngine on', $this->host->files['/opt/engine/webserver-config/apache/vhosts/alice.test.conf']);
     }
 
@@ -133,6 +136,8 @@ class PhpServerBehindFrontTest extends TestCase
         $this->assertStringContainsString('listen '.TestNetwork::LOOPBACK.':8098;', $vhost);
         $this->assertStringNotContainsString('ssl', $vhost);
         $this->assertStringContainsString('fastcgi_param  HTTPS $pa_forwarded_https if_not_empty;', $vhost);
+        $this->assertStringContainsString("map \$http_x_forwarded_port \$pa_forwarded_port {\n        \"~^[0-9]+\$\" \$http_x_forwarded_port;\n        default \$server_port;", $main);
+        $this->assertStringContainsString('fastcgi_param  SERVER_PORT $pa_forwarded_port;', $vhost);
         $this->assertStringContainsString('fastcgi_pass $userhost:9082;', $vhost);
         $this->assertArrayNotHasKey('/opt/engine/webserver-config/nginx/vhosts/app-lite.conf', $this->host->files);
     }
@@ -160,7 +165,9 @@ class PhpServerBehindFrontTest extends TestCase
         $this->assertStringNotContainsString('app-lite', $config);
         $this->assertStringNotContainsString(TestNetwork::DOCUMENTATION_2, $config);
         $this->assertStringContainsString("useIpInProxy 2\n}\naccessControl {\n  allow ALL, {$loopback}T\n}", $config);
-        $this->assertStringNotContainsString('vhssl', $this->host->files['/opt/engine/webserver-config/openlitespeed/vhosts/alice.test.conf']);
+        $vhost = $this->host->files['/opt/engine/webserver-config/openlitespeed/vhosts/alice.test.conf'];
+        $this->assertStringNotContainsString('vhssl', $vhost);
+        $this->assertStringContainsString("RewriteCond %{HTTP:X-Forwarded-Port} ^[0-9]+\$\n  RewriteRule .* - [E=SERVER_PORT:%{HTTP:X-Forwarded-Port}]", $vhost, 'PHP sees the visitor\'s port, not 8098');
     }
 
     public function test_litespeed_has_one_loopback_listener_and_reloads_in_sites_backend(): void
@@ -176,6 +183,7 @@ class PhpServerBehindFrontTest extends TestCase
         $this->assertStringContainsString("<address>{$loopback}:8098</address>", $config);
         $this->assertStringNotContainsString(':443', $config);
         $this->assertStringContainsString("<useIpInProxy>2</useIpInProxy>\n<accessControl>\n  <allow>ALL</allow>\n  <allow>{$loopback}T</allow>", $config);
+        $this->assertStringContainsString("RewriteCond %{HTTP:X-Forwarded-Port} ^[0-9]+\$\nRewriteRule .* - [E=SERVER_PORT:%{HTTP:X-Forwarded-Port}]", $this->host->files['/opt/engine/webserver-config/litespeed/vhosts/alice.test.xml']);
         $this->assertContains(
             'run ["/usr/local/lib/panelalpha/pa-root","compose.phpServerLitespeedControl","--","/opt/engine/docker-compose.yml","restart"]',
             $this->host->journal,
@@ -253,6 +261,17 @@ class PhpServerBehindFrontTest extends TestCase
         $this->assertArrayHasKey('/opt/engine/webserver-config/apache/vhosts/bob.test.conf', $this->host->files);
     }
 
+    public function test_the_litespeed_pair_as_the_front_takes_no_port_from_a_client_header(): void
+    {
+        $this->domainWithCertificate('alice', 'alice.test', 'pem');
+
+        (new Openlitespeed($this->host))->rebuildConfig();
+        (new Litespeed($this->host))->rebuildConfig();
+
+        $this->assertStringNotContainsString('X-Forwarded-Port', $this->host->files['/opt/engine/webserver-config/openlitespeed/vhosts/alice.test.conf']);
+        $this->assertStringNotContainsString('X-Forwarded-Port', $this->host->files['/opt/engine/webserver-config/litespeed/vhosts/alice.test.xml']);
+    }
+
     public function test_litespeed_behind_the_front_leaves_docker_projects_out(): void
     {
         $this->domainWithCertificate('alice', 'alice.test', 'pem');
@@ -290,6 +309,7 @@ class PhpServerBehindFrontTest extends TestCase
         $this->assertArrayNotHasKey('/opt/engine/webserver-config/apache/vhosts/bob.test.conf', $this->host->files);
         $this->assertArrayHasKey('/opt/engine/webserver-config/apache/vhosts/alice.test.conf', $this->host->files);
     }
+
 
     public function test_the_render_command_writes_the_php_webserver_only_and_reloads_nothing(): void
     {

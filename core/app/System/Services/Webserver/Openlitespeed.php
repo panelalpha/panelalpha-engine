@@ -232,6 +232,7 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
             'cache_store_path' => $cacheStorePath,
         ];
         $behindFront = $this->behindFront();
+        $templateVars['behind_front'] = $behindFront;
         // The front answers ACME challenges and terminates TLS for a site behind it.
         $templateVars = array_merge($templateVars, $behindFront
             ? ['http_acme_challenges_enabled' => false, 'http_acme_challenges_dir' => '']

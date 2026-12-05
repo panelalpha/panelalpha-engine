@@ -165,6 +165,10 @@ RewriteRule ^ - [R=503,L]
     <enable>1</enable>
     <logLevel>0</logLevel>
     <rules>
+@if (!empty($behind_front))
+RewriteCond %{HTTP:X-Forwarded-Port} ^[0-9]+$
+RewriteRule .* - [E=SERVER_PORT:%{HTTP:X-Forwarded-Port}]
+@endif
 @if (!empty($cookie_isolation_rewrite))
 {!! $cookie_isolation_rewrite !!}
 @endif

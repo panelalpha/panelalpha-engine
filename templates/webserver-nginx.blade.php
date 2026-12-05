@@ -65,6 +65,11 @@ http {
         default "";
         https on;
     }
+    # PHP sees the port the visitor used (the front's X-Forwarded-Port), not this server's own 8098.
+    map $http_x_forwarded_port $pa_forwarded_port {
+        "~^[0-9]+$" $http_x_forwarded_port;
+        default $server_port;
+    }
 @else
     include /opt/panelalpha/shared-hosting/webserver-config/nginx/cloudflare-realip[.]conf;
 @endif

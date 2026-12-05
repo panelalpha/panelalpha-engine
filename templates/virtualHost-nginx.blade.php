@@ -83,6 +83,7 @@ server {
             fastcgi_param  SCRIPT_FILENAME /home/{{ $user }}{{ $relative_document_root }}$fastcgi_script_name;
 @if (!empty($behind_front))
             fastcgi_param  HTTPS $pa_forwarded_https if_not_empty;
+            fastcgi_param  SERVER_PORT $pa_forwarded_port;
 @endif
 @if (!empty($cookie_isolation_server))
             fastcgi_param  HTTP_COOKIE $pa_cookie;
