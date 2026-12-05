@@ -190,6 +190,10 @@ final class FakeWordPressSite
      */
     private function searchReplace(string $search, string $replacement, array $args): array
     {
+        if ($search === $replacement) {
+            // As WP-CLI 2.8: a warning on stderr, nothing on stdout, and exit 0.
+            return ['exit_code' => 0, 'stdout' => '', 'stderr' => "Warning: Replacement value '{$replacement}' is identical to search value '{$search}'. Skipping operation."];
+        }
         $delimiter = $this->flagValue($args, '--regex-delimiter=') ?? '/';
         foreach ($this->options as $name => $value) {
             $this->options[$name] = in_array('--regex', $args, true)
