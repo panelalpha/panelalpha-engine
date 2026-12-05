@@ -250,6 +250,11 @@ class ProjectDomainTest extends TestCase
                     {
                         return 'nginx-proxy';
                     }
+
+                    public function phpServer(): string
+                    {
+                        return 'account';
+                    }
                 };
             }
 
@@ -982,6 +987,11 @@ class ProjectDomainTest extends TestCase
                     public function getCurrentWebserver(): string
                     {
                         return 'nginx-proxy';
+                    }
+
+                    public function phpServer(): string
+                    {
+                        return 'account';
                     }
                 };
             }
