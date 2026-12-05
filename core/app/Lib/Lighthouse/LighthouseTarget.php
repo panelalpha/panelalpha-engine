@@ -34,7 +34,7 @@ final class LighthouseTarget
         ComposeProject::NAME.'-*',
         'panelalpha-*',
         'core', 'core-db', 'mail', 'metrics', 'sites-dns', 'sites-db', 'sites-pgsql',
-        'sites-phpmyadmin', 'sites-http', 'ftp', 'sftp', 'cache-registry',
+        'sites-phpmyadmin', 'sites-http', 'sites-backend', 'ftp', 'sftp', 'cache-registry',
         'cache-registry-writer', 'registry-proxy', 'ghcr-proxy', 'lighthouse', 'root-broker',
     ];
 

@@ -15,7 +15,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
 #[Name('system_webserver_change')]
 #[Description(<<<'MARKDOWN'
-    Change the active webserver
+    Change the webserver that serves PHP sites
+
+    nginx-proxy is always the front on 80/443 (TLS, Docker projects, the panel). This chooses what serves PHP hosting sites behind it: `nginx-proxy` (or `account`) keeps Apache inside each account container; apache, nginx, litespeed or openlitespeed run one shared webserver that serves every PHP site from the account files, with PHP in the account container.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]
@@ -47,7 +49,7 @@ class SystemWebserverChangeTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'new_webserver' => $schema->string()->description('The webserver for PHP sites behind the nginx-proxy front, which always stays. One of: nginx-proxy (or account: Apache in each account container, the default), apache, nginx, litespeed, openlitespeed.')->required(),
+            'new_webserver' => $schema->string()->description('PHP sites behind the nginx-proxy front: nginx-proxy/account (Apache per account, default), apache, nginx, litespeed or openlitespeed. One of: nginx-proxy, account, apache, nginx, litespeed, openlitespeed.')->required(),
         ];
     }
 }
