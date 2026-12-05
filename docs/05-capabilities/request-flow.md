@@ -55,7 +55,7 @@ What it sends on to the PHP webserver is plain HTTP inside the server. It adds t
 
 `account`, the default, keeps Apache inside each project's own container, so every project runs its own webserver. nginx-proxy sends each PHP site to its project's container.
 
-`apache`, `nginx`, `litespeed` and `openlitespeed` run one shared webserver instead, the `sites-backend` container. It serves every PHP site from the project files in `/home/<project>`, the way engines before 2.5 did. It listens on `127.0.0.1:8098` only, so nothing outside the server can reach it, and it has no TLS and no ModSecurity of its own. It takes two things from nginx-proxy:
+`apache`, `nginx`, `litespeed` and `openlitespeed` run one shared webserver instead, the `sites-backend` container. It serves every PHP site from the project files in `/home/<project>`, the way Engine 1.0 did. It listens on `127.0.0.1:8098` only, so nothing outside the server can reach it, and it has no TLS and no ModSecurity of its own. It takes two things from nginx-proxy:
 
 - **The visitor's real address,** read from `X-Forwarded-For`. This header is trusted only when it comes from nginx-proxy at `127.0.0.1`, so logs and PHP's `REMOTE_ADDR` show the visitor and not the proxy.
 - **Whether the visit was over HTTPS,** read from `X-Forwarded-Proto`. Apache and nginx set `HTTPS=on` for PHP, so applications such as WordPress build `https://` links.
@@ -117,22 +117,29 @@ Over the API, the call is `PUT /api/system/php-webserver` with `{"php_webserver"
 
 A switch runs in the background:
 
-1. The old shared webserver stops.
-2. nginx-proxy stays in front. An engine that still has another webserver on 80/443 gets nginx-proxy first.
-3. Every project is rebuilt for its new PHP, and every site's configuration is written again.
-4. The new shared webserver starts. A first LiteSpeed or OpenLiteSpeed starts once before the configuration is written, so it can create its default files.
+1. nginx-proxy stays in front. An engine that still has another webserver on 80/443 gets nginx-proxy first.
+2. A first LiteSpeed or OpenLiteSpeed gets its default configuration copied from its image.
+3. The new shared webserver's configuration is written for `127.0.0.1:8098`, and it starts. The switch waits until it listens. The shared webserver it replaces stops just before, as both use that port.
+4. Every project is rebuilt for its new PHP. Each project's sites are pointed at the new webserver as soon as that project is ready, so a site is down only while its own project is rebuilt. Going back to `account`, the shared webserver keeps serving until every project has Apache in its container again.
+5. A PHP site is asked through nginx-proxy. When it answers, the switch is done, and the vhosts the previous webserver kept are removed.
 
-PHP sites are unavailable for a short time while their projects are rebuilt; Docker projects are not affected. Asking for the PHP webserver that already runs changes nothing. How the last switch ended is in `latest_webserver_change` in `GET /api/system/info`, and its log is in `/opt/panelalpha/log/change-webserver/latest/`.
+If the new webserver does not start, a project rebuild fails, or the PHP site still answers 502, 503 or 504 after a minute, the switch fails with a message saying which. The previous PHP webserver is then put back the same way. `webserver.sh` exits with 1, and `latest_webserver_change` shows the run's exit code.
 
-## Engines from before 2.5
+Docker projects are not affected by a switch. Asking for the PHP webserver that already runs changes nothing. How the last switch ended is in `latest_webserver_change` in `GET /api/system/info`, and its log is in `/opt/panelalpha/log/change-webserver/latest/`.
 
-Before 2.5, an engine could have apache, nginx, LiteSpeed or OpenLiteSpeed itself on ports 80 and 443. That webserver cannot route Docker projects or the panel. Updating such an engine moves it behind nginx-proxy:
+## An engine whose front was another webserver
+
+Updating an Engine 2.x that has apache, nginx, LiteSpeed or OpenLiteSpeed itself on ports 80 and 443 moves that webserver behind nginx-proxy. That webserver cannot route Docker projects or the panel.
 
 - **The front:** nginx-proxy takes ports 80 and 443. The old compose file is kept beside the new one as `docker-compose.yml-webserver.pre-php-server`.
 - **The PHP webserver:** the old webserver keeps serving the PHP sites. It is now on `127.0.0.1:8098`, as the PHP webserver of the same name.
-- **The projects:** they keep the PHP they had, so only the front changes. The shared webserver starts only after its configuration has been written for `127.0.0.1:8098`, so an old configuration never competes with nginx-proxy for ports 80 and 443.
+- **The projects:** they keep the PHP they had, so only the front changes.
+- **Timing:** the sites are written for nginx-proxy, and the shared webserver is started, right after the update has migrated the engine's database, not at its end.
+- **A failed update:** an update that fails after this step puts the old front, and the PHP webserver it had, back with the previous release.
 
 An engine that was already on nginx-proxy keeps `account`.
+
+An Engine 1.0 is not updated in place to 2.x: the installer refuses it before changing anything, and it keeps its own updater. This move only applies to Engine 2.x.
 
 ## What changes for LiteSpeed
 
