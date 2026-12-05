@@ -88,11 +88,21 @@ class Webserver implements WebserverInterface
      */
     public function detectWebserver(): string
     {
-        self::$currentWebserver = null;
-        self::$currentPhpServer = null;
-        self::$edge = null;
+        self::forgetDetected();
 
         return $this->getCurrentWebserver();
+    }
+
+    /**
+     * Forget what this process read about the proxy server and the PHP webserver. A queue worker lives across a
+     * `webserver.sh --php-webserver` switch: without this, a project it creates afterwards gets the PHP stack of the
+     * webserver before the switch and no vhost in the shared one, while nginx-proxy (which reads the link afresh)
+     * already routes the site there.
+     */
+    public static function forgetDetected(): void
+    {
+        self::$currentWebserver = null;
+        self::$currentPhpServer = null;
     }
 
     /**

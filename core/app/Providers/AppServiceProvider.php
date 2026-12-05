@@ -17,6 +17,7 @@ use App\Models\PersonalAccessToken;
 use App\Models\Setting;
 use App\Support\BooleanWordsValidator;
 use App\System;
+use App\System\Services\Webserver;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Translation\Translator;
 use Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull;
@@ -104,8 +105,11 @@ class AppServiceProvider extends ServiceProvider
         // process, and an allowance is written by the CLI or the API in another
         // one. Without this, the first apply after an allowance reads a snapshot
         // taken before it and delivers nothing.
+        // The same for the webserver the process detected: a PHP webserver switch happens in another process, and a
+        // job after it must render for the webserver that now runs.
         Event::listen(JobProcessing::class, static function (): void {
             Setting::clearRuntimeSettings();
+            Webserver::forgetDetected();
         });
     }
 
