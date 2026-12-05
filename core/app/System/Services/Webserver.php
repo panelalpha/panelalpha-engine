@@ -644,23 +644,18 @@ class Webserver implements WebserverInterface
      */
     public function renderConfiguration(bool $reload = false): void
     {
-        foreach ($this->domainDrivers() as $driver) {
+        foreach ($this->domainDrivers() as $index => $driver) {
             $driver->rebuildConfig();
             if (! $reload) {
                 continue;
             }
-            if ($driver === $this->frontDriver()) {
+            // domainDrivers() names the front first; a front reload that fails throws, the others only log.
+            if ($index === 0) {
                 $driver->reload();
             } else {
                 $this->reloadPhpServer($driver);
             }
         }
-    }
-
-    /** The proxy server's driver, the one thing on 80/443. */
-    private function frontDriver(): WebserverInterface
-    {
-        return $this->driver();
     }
 
     /**
