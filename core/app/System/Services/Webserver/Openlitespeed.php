@@ -91,7 +91,27 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
 
         $this->system->filesystem()->filePutContents($currentConfigPath, $newConfig);
         $this->applyCloudflareRealIpConfig();
-        $this->applyEdgeProxyProcessor();
+        $this->removeConfigBackups();
+    }
+
+    /**
+     * OpenLiteSpeed keeps a copy of each config file it rewrites (`*.conf0`, `*.conf.txt`, `*.properties0`) in its
+     * config and admin directories; the engine writes those files itself, so the copies only pile up.
+     */
+    public function removeConfigBackups(): void
+    {
+        $backups = [];
+        foreach (['openlitespeed', 'openlitespeed-admin'] as $dir) {
+            $root = $this->system->engineDirPath().'/webserver-config/'.$dir;
+            foreach (['', '/*', '/*/*'] as $depth) {
+                foreach (['*.conf0', '*.conf.txt', '*.properties0'] as $pattern) {
+                    array_push($backups, ...(glob($root.$depth.'/'.$pattern) ?: []));
+                }
+            }
+        }
+        if ($backups !== []) {
+            $this->system->runProcess(Privileged::files()->removeIfExists(...array_values(array_unique($backups))));
+        }
     }
 
     /** @return array<string> listeners of their own for the app proxy areas on a port other than 80 and 443 */

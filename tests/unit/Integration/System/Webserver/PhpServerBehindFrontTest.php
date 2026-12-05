@@ -210,6 +210,42 @@ class PhpServerBehindFrontTest extends TestCase
         }
     }
 
+    public function test_an_openlitespeed_render_removes_the_backups_its_admin_leaves_and_keeps_the_config(): void
+    {
+        $engine = sys_get_temp_dir().'/ols-backups-'.bin2hex(random_bytes(4));
+        $ols = "{$engine}/webserver-config/openlitespeed";
+        $admin = "{$engine}/webserver-config/openlitespeed-admin";
+        mkdir("{$ols}/templates", 0777, true);
+        mkdir("{$admin}/conf", 0777, true);
+        $backups = ["{$ols}/httpd_config.conf0", "{$ols}/httpd_config.conf.txt", "{$ols}/mime.properties0", "{$ols}/templates/ccl.conf0", "{$ols}/templates/rails.conf.txt", "{$admin}/conf/admin_config.conf0"];
+        foreach ([...$backups, "{$ols}/templates/ccl.conf", "{$admin}/conf/admin_config.conf"] as $file) {
+            file_put_contents($file, 'x');
+        }
+        $this->host = new WebserverHostDouble(dirname(base_path()).'/templates', $engine);
+        $this->host->files["{$ols}/httpd_config.conf"] = "serverName engine\n\nlistener Default {\n  address *:80\n  secure 0\n}\n";
+        try {
+            (new Openlitespeed($this->host))->placeBehindFront()->rebuildConfig();
+
+            $removals = array_values(array_filter($this->host->journal, static fn (string $line): bool => str_contains($line, 'removeIfExists')));
+            $this->assertCount(1, $removals, 'one broker call removes them all');
+            foreach ($backups as $backup) {
+                $this->assertStringContainsString($backup, $removals[0]);
+            }
+            foreach (['httpd_config.conf"', 'ccl.conf"', 'admin_config.conf"'] as $kept) {
+                $this->assertStringNotContainsString($kept, $removals[0]);
+            }
+        } finally {
+            exec('rm -rf '.escapeshellarg($engine));
+        }
+    }
+
+    public function test_an_openlitespeed_render_with_no_backups_calls_nothing_extra(): void
+    {
+        (new Openlitespeed($this->host))->placeBehindFront()->rebuildConfig();
+
+        $this->assertSame([], array_values(array_filter($this->host->journal, static fn (string $line): bool => str_contains($line, 'removeIfExists'))));
+    }
+
     public function test_as_the_front_apache_still_renders_every_project(): void
     {
         $docker = $this->domainWithCertificate('bob', 'bob.test', 'crt', ['template' => 'dind']);
@@ -237,7 +273,8 @@ class PhpServerBehindFrontTest extends TestCase
         $docker = $this->domainWithCertificate('bob', 'bob.test', 'crt', ['template' => 'dind']);
         $php = $this->domainWithCertificate('alice', 'alice.test', 'crt');
         $front = $this->createStub(WebserverInterface::class);
-        $webserver = new class ($this->host, $front) extends Webserver {
+        $webserver = new class($this->host, $front) extends Webserver
+        {
             public function __construct(System $system, private WebserverInterface $front)
             {
                 parent::__construct($system);
