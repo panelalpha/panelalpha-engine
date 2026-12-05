@@ -57,8 +57,11 @@ class Webserver implements WebserverInterface
     }
 
     /**
-     * Whether the webserver on 80/443 is a customer's own edge server rather than nginx-proxy. The host state says so:
-     * `docker-compose.yml-proxy-internal` includes nginx-proxy, which only happens while it works behind the edge.
+     * Whether the webserver on 80/443 is a customer's own edge server rather than nginx-proxy. The host state says so,
+     * and both of its links must: `docker-compose.yml-proxy-internal` includes nginx-proxy, which only happens while it
+     * works behind the edge, and the front is one of the edge servers. An engine fronted by Apache from before the
+     * nginx-proxy front (no internal link) is not an edge, and neither is nginx-proxy beside an internal link a failed
+     * or interrupted switch left: nginx-proxy would then render as an edge server and as the internal proxy at once.
      */
     public function isEdge(): bool
     {
@@ -69,7 +72,8 @@ class Webserver implements WebserverInterface
             return self::$edge;
         }
 
-        return self::$edge = ProxyServer::internalFromEngineDir($this->system->engineDirPath()) === ProxyServer::NGINX_PROXY;
+        return self::$edge = ProxyServer::internalFromEngineDir($this->system->engineDirPath()) === ProxyServer::NGINX_PROXY
+            && ProxyServer::isEdge($this->getCurrentWebserver());
     }
 
     /** Whether an nginx-proxy vhost file exists for the domain, whichever webserver driver is selected. */
