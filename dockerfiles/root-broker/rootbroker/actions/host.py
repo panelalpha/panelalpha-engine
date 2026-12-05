@@ -347,6 +347,18 @@ def change_webserver(context, engine, webserver, serial):
     ]
 
 
+def change_proxy_server(context, engine, proxy_server, serial):
+    """The proxy server switch: nginx-proxy on 80/443, or an edge server with nginx-proxy working internally."""
+    engine_directory(context.policy, engine)
+    for script in WEBSERVER:
+        engine_script(context.policy, script)
+    return [
+        'bash', engine + '/' + WEBSERVER[0], '--proxy-server', proxy_server,
+        *([f'--serial-no={serial}'] if serial else []),
+        '--background',
+    ]
+
+
 ACTIONS = {
     'removeAccountDockerStore': hostapi.asking(
         read_account_docker_store, hostimages.remove_account_docker_store, host_only=True,
@@ -403,6 +415,10 @@ ACTIONS = {
     ),
     'changeWebserver': host(
         reads(values.path, values.name, values.optional(values.operand)), change_webserver, secret=(2,), detach=True,
+        namespaces=('net',),
+    ),
+    'changeProxyServer': host(
+        reads(values.path, values.name, values.optional(values.operand)), change_proxy_server, secret=(2,), detach=True,
         namespaces=('net',),
     ),
     'processExists': host(reads(values.positive), lambda context, pid: ['kill', '-0', '--', pid]),

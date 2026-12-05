@@ -378,6 +378,7 @@ return [
     'GET /system/update' => 'system_update_check',
     'PUT /system/update' => 'system_update',
     'GET /system/webserver' => 'system_webserver_get',
+    'PUT /system/proxy-server' => 'system_proxy_server_set',
     'PUT /system/php-webserver' => 'system_php_webserver_set',
     // Deprecated: PUT /system/php-webserver. Its name stays, as saved prompts and allow-lists use it.
     'PUT /system/change-webserver' => 'system_webserver_change',

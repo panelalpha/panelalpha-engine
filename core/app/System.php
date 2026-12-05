@@ -214,9 +214,19 @@ class System implements ProcessRunner
         return $this->webserver()->isChangeWebserverScriptRunning();
     }
 
+    public function runChangeProxyServerScript(string $proxyServer, ?string $serialNumber = null): void
+    {
+        $this->webserver()->runChangeProxyServerScript($proxyServer, $serialNumber);
+    }
+
     public function isWebserverActive(string $webserver): bool
     {
         return $this->webserver()->isActive($webserver);
+    }
+
+    public function isProxyServerActive(string $proxyServer): bool
+    {
+        return $this->webserver()->isProxyServerActive($proxyServer);
     }
 
     /**

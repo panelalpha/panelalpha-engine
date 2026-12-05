@@ -325,6 +325,7 @@ return [
     \App\Mcp\Tools\Api\System\SystemPhpWebserverSetTool::class,
     \App\Mcp\Tools\Api\System\SystemPrewarmGetTool::class,
     \App\Mcp\Tools\Api\System\SystemPrewarmSetTool::class,
+    \App\Mcp\Tools\Api\System\SystemProxyServerSetTool::class,
     \App\Mcp\Tools\Api\System\SystemWebserverPasswordResetTool::class,
     \App\Mcp\Tools\Api\System\SystemSitesDbGetTool::class,
     \App\Mcp\Tools\Api\System\SystemSitesDbSetTool::class,

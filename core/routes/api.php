@@ -605,6 +605,7 @@ Route::put('/system/network-config', [SystemController::class, 'updateNetworkCon
 Route::get('/system/update', [SystemController::class, 'updateCheck']);
 Route::put('/system/update', [SystemController::class, 'update']);
 Route::get('/system/webserver', [SystemController::class, 'webserverDetails']);
+Route::put('/system/proxy-server', [SystemController::class, 'setProxyServer']);
 Route::put('/system/php-webserver', [SystemController::class, 'setPhpWebserver']);
 // Deprecated: the earlier spelling of PUT /system/php-webserver.
 Route::put('/system/change-webserver', [SystemController::class, 'changeWebserver']);

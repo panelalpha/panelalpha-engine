@@ -1,9 +1,16 @@
 #!/bin/bash
-# Choose the PHP webserver: what serves PHP sites behind the proxy server (nginx-proxy on 80/443, which never
-# changes). A request goes proxy server -> PHP webserver -> PHP (php-fpm or lsphp in the account container).
+# Choose the request flow's two webservers. A request goes proxy server -> PHP webserver -> PHP (php-fpm or lsphp in
+# the account container).
 #
+#   webserver.sh --proxy-server <nginx-proxy|apache|nginx|litespeed|openlitespeed> [--serial-no=<LiteSpeed serial>]
 #   webserver.sh --php-webserver <account|apache|nginx|litespeed|openlitespeed> [--serial-no=<LiteSpeed serial>]
-#   webserver.sh --set <...>    the earlier spelling, kept as an alias; nginx-proxy is accepted as account
+#   webserver.sh --set <...>    the earlier spelling of --php-webserver; nginx-proxy is accepted as account
+#
+# nginx-proxy (the default) holds 80/443 and does everything: TLS, Docker projects, the panel, and PHP sites through
+# the PHP webserver behind it. Any other --proxy-server keeps the customer's webserver at the edge: it holds 80/443 and
+# serves the PHP sites itself, and nginx-proxy runs internally (sites-proxy, 127.0.0.1:8099) for Docker projects and the
+# panel. Choosing an edge proxy server makes it the PHP webserver too; choosing nginx-proxy again makes the edge server
+# the shared PHP webserver behind it.
 #
 # Used interactively and by the engine API (System::runChangeWebserverScript)
 # with --background so the API process does not wait on compose down/up.
@@ -41,6 +48,29 @@ already_active() {
     [ -z "$SERIAL_NO" ] && [ "$(running_webserver)" = nginx-proxy ] && [ "$(current_php_server)" = "$1" ]
 }
 
+# What holds 80/443, from the host-state link's own label: nginx-proxy, or a customer's edge server.
+current_proxy_server() {
+    local server
+    server=$(sed -n 's/.*com\.panelalpha\.webserver=\([a-z-]*\).*/\1/p' "$ENGINE_DIR/docker-compose.yml-webserver" 2>/dev/null | head -n1)
+    echo "${server:-nginx-proxy}"
+}
+
+# The internal nginx-proxy behind an edge server: included from docker-compose.yml through this link.
+current_internal_proxy() {
+    local target
+    target=$(readlink "$ENGINE_DIR/docker-compose.yml-proxy-internal" 2>/dev/null)
+    case "$target" in
+    *nginx-proxy) echo "nginx-proxy" ;;
+    *) echo "none" ;;
+    esac
+}
+
+php_server_link() {
+    local server
+    server=$(sed -n 's/.*com\.panelalpha\.php-server=\([a-z-]*\).*/\1/p' "$ENGINE_DIR/docker-compose.yml-php-server" 2>/dev/null | head -n1)
+    echo "${server:-account}"
+}
+
 # php-fpm, or lsphp for the LiteSpeed family: what runs PHP in the account container behind a PHP webserver.
 php_runtime() {
     case $1 in
@@ -50,18 +80,28 @@ php_runtime() {
 }
 
 print_info() {
-    local php_webserver
+    local php_webserver proxy_server
     php_webserver=$(current_php_server)
+    proxy_server=$(current_proxy_server)
     echo ""
     echo "Request flow: proxy server -> PHP webserver -> PHP"
-    echo "  proxy server:  $(current_webserver) on 80/443 (always nginx-proxy: TLS, Docker projects and the panel)"
+    echo "  proxy server:  $proxy_server on 80/443"
     echo "  PHP webserver: $php_webserver"
     echo "  PHP:           $(php_runtime "$php_webserver") in each account container"
+    if [ "$proxy_server" != nginx-proxy ]; then
+        echo "                 (edge mode: $proxy_server serves the PHP sites itself and sends Docker projects and"
+        echo "                  the panel to nginx-proxy on 127.0.0.1:8099, which keeps :8443, extra ports and TCP/UDP)"
+    fi
     echo ""
-    echo "Usage: webserver.sh --php-webserver <PHP webserver> [--serial-no=<LiteSpeed serial>]"
-    echo "  account                                Apache inside each account container (the default)"
+    echo "Usage: webserver.sh --proxy-server <proxy server> [--serial-no=<LiteSpeed serial>]"
+    echo "       webserver.sh --php-webserver <PHP webserver> [--serial-no=<LiteSpeed serial>]"
+    echo "  nginx-proxy                            nginx-proxy on 80/443 for everything (the default)"
     echo "  apache | nginx | litespeed | openlitespeed"
-    echo "                                         one shared webserver behind nginx-proxy, serving every PHP site"
+    echo "                                         that webserver at the edge: it serves the PHP sites itself, nginx-proxy"
+    echo "                                         works internally for Docker projects and the panel"
+    echo "  account                                PHP webserver: Apache inside each account container (the default)"
+    echo "  apache | nginx | litespeed | openlitespeed"
+    echo "                                         PHP webserver: one shared webserver behind nginx-proxy"
     echo "  --set <...> is the earlier spelling of --php-webserver; it takes nginx-proxy for account"
     echo ""
 }
@@ -109,8 +149,22 @@ ensure_nginx_proxy_front() {
     ln -sfn $ENGINE_DIR/docker-compose.yml-nginx-proxy "$link"
 }
 
+# In edge mode the edge server is the PHP webserver: there is no separate one to choose.
+refuse_php_webserver_in_edge_mode() {
+    local proxy_server
+    proxy_server=$(current_proxy_server)
+    [ "$proxy_server" = nginx-proxy ] && return 1
+    echo ""
+    echo "The proxy server is '$proxy_server': in edge mode the PHP webserver is the edge server itself."
+    echo "Switch the proxy server back to nginx-proxy first (webserver.sh --proxy-server nginx-proxy), which makes"
+    echo "'$proxy_server' the shared PHP webserver behind it."
+    echo ""
+    exit 1
+}
+
 set_webserver() {
     local server=$1 config
+    refuse_php_webserver_in_edge_mode
     case $server in
     nginx-proxy | account)
         server=account
@@ -164,6 +218,164 @@ set_webserver() {
     exit 0
 }
 
+# ---------------------------------------------------------------- proxy server (edge mode)
+
+# Which link `docker-compose.yml-proxy-internal` points at: the internal nginx-proxy, or nothing.
+link_internal_proxy() {
+    ln -sfn "$ENGINE_DIR/docker-compose.yml-proxy-internal-$1" "$ENGINE_DIR/docker-compose.yml-proxy-internal"
+}
+
+# The front on 80/443 answers: the port accepts a connection and, when curl is there, gives an HTTP status at all.
+# 000 means nothing answered; any status (401, 404, 503) means a webserver is serving.
+front_answers() {
+    if command -v curl >/dev/null 2>&1; then
+        local status
+        status=$(curl -sk -o /dev/null -m 10 -w '%{http_code}' "https://127.0.0.1/" 2>/dev/null)
+        [ -n "$status" ] && [ "$status" != 000 ] && return 0
+        return 1
+    fi
+    timeout 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/443' >/dev/null 2>&1
+}
+
+# The internal nginx-proxy listens on loopback: any answer, including an error page, means the hop works.
+internal_proxy_answers() {
+    if command -v curl >/dev/null 2>&1; then
+        local status
+        status=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "http://127.0.0.1:8099/" 2>/dev/null)
+        [ -n "$status" ] && [ "$status" != 000 ] && return 0
+        return 1
+    fi
+    timeout 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/8099' >/dev/null 2>&1
+}
+
+wait_for() { # <function> <seconds>
+    local check=$1 seconds=$2 i
+    for ((i = 0; i < seconds; i++)); do
+        "$check" && return 0
+        sleep 1
+    done
+    "$check"
+}
+
+# Both servers are rendered before either is started, the internal one first, and the front is the last thing to
+# move: a broken template or a container that refuses to start leaves the old front where it was.
+switch_proxy_server() {
+    local server=$1
+
+    case $server in
+    nginx-proxy | apache | nginx | litespeed | openlitespeed) ;;
+    *)
+        echo ""
+        echo "Invalid proxy server '$1'"
+        print_info
+        exit 1
+        ;;
+    esac
+
+    local previous php_previous internal_previous
+    previous=$(current_proxy_server)
+    php_previous=$(php_server_link)
+    internal_previous=$(current_internal_proxy)
+
+    if [ "$previous" = "$server" ] && [ -z "$SERIAL_NO" ]; then
+        local expected_internal=none expected_php=$php_previous
+        if [ "$server" != nginx-proxy ]; then
+            expected_internal=nginx-proxy
+            expected_php=account
+        fi
+        if [ "$internal_previous" = "$expected_internal" ] && [ "$php_previous" = "$expected_php" ]; then
+            echo ""
+            echo "The proxy server is already '$server'; nothing was changed."
+            echo ""
+            exit 0
+        fi
+    fi
+
+    if [ "$server" = litespeed ] && [ -n "$SERIAL_NO" ]; then
+        prepare_litespeed_serial
+    fi
+
+    rollback() {
+        echo "Rolling back to the '$previous' proxy server on 80/443"
+        ln -sfn "$ENGINE_DIR/docker-compose.yml-$previous" "$ENGINE_DIR/docker-compose.yml-webserver"
+        ln -sfn "$ENGINE_DIR/docker-compose.yml-php-server-$php_previous" "$ENGINE_DIR/docker-compose.yml-php-server"
+        link_internal_proxy "$internal_previous"
+        rebuild_vhosts || echo "The vhosts could not be rendered for the previous proxy server; its running configuration is unchanged."
+        docker compose -f $ENGINE_DIR/docker-compose.yml down sites-http >/dev/null 2>&1 || true
+        docker compose -f $ENGINE_DIR/docker-compose.yml rm -sf sites-proxy >/dev/null 2>&1 || true
+        docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-http >/dev/null 2>&1 || true
+        if [ "$internal_previous" = nginx-proxy ]; then
+            docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-proxy >/dev/null 2>&1 || true
+        fi
+        echo ""
+        echo "The switch to '$server' failed; the '$previous' proxy server is serving 80/443 again."
+        echo ""
+        exit 1
+    }
+
+    # Host state first: the renderers read these links, so they must name the flow being switched to.
+    echo "Switching the proxy server on 80/443 from '$previous' to '$server'"
+    ln -sfn "$ENGINE_DIR/docker-compose.yml-$server" "$ENGINE_DIR/docker-compose.yml-webserver"
+    if [ "$server" = nginx-proxy ]; then
+        # The edge server that held 80/443 becomes the shared PHP webserver behind nginx-proxy, as in design A; a
+        # switch that started from nginx-proxy keeps whichever PHP webserver it had.
+        if [ "$previous" != nginx-proxy ]; then
+            ln -sfn "$ENGINE_DIR/docker-compose.yml-php-server-$previous" "$ENGINE_DIR/docker-compose.yml-php-server"
+        else
+            ln -sfn "$ENGINE_DIR/docker-compose.yml-php-server-$php_previous" "$ENGINE_DIR/docker-compose.yml-php-server"
+        fi
+        link_internal_proxy none
+    else
+        # The edge server serves the PHP sites itself: no shared PHP server runs.
+        ln -sfn "$ENGINE_DIR/docker-compose.yml-php-server-account" "$ENGINE_DIR/docker-compose.yml-php-server"
+        link_internal_proxy nginx-proxy
+    fi
+
+    rebuild_vhosts || rollback
+
+    # The PHP server behind nginx-proxy (or the internal one behind the edge) starts and is checked before the front
+    # moves: the front's own render happens above, so nothing is discovered after 80/443 has been taken over.
+    if [ "$server" = nginx-proxy ]; then
+        docker compose -f $ENGINE_DIR/docker-compose.yml rm -sf sites-proxy >/dev/null 2>&1 || true
+        local backend
+        backend=$(php_server_link)
+        if [ "$backend" != account ]; then
+            docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-backend || rollback
+            docker compose -f $ENGINE_DIR/docker-compose.yml restart sites-backend >/dev/null 2>&1 || rollback
+        fi
+    else
+        docker compose -f $ENGINE_DIR/docker-compose.yml rm -sf sites-backend >/dev/null 2>&1 || true
+        docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-proxy || rollback
+        if ! wait_for internal_proxy_answers 60; then
+            echo "The internal nginx-proxy did not answer on 127.0.0.1:8099"
+            rollback
+        fi
+    fi
+
+    # The front is the last thing to move, and it is stopped first: both servers bind 80/443 on the host.
+    docker compose -f $ENGINE_DIR/docker-compose.yml down sites-http >/dev/null 2>&1 || true
+    docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-http || rollback
+    if ! wait_for front_answers 60; then
+        echo "The new '$server' proxy server did not answer on 80/443"
+        rollback
+    fi
+    if [ "$(running_webserver)" != "$server" ]; then
+        echo "sites-http is not running '$server'"
+        rollback
+    fi
+
+    if [ "$server" = nginx-proxy ]; then
+        echo ""
+        echo "The proxy server is now 'nginx-proxy' on 80/443; '$previous' serves PHP sites behind it."
+    else
+        echo ""
+        echo "The proxy server is now '$server' on 80/443, serving the PHP sites itself."
+        echo "Docker projects and the panel are routed by nginx-proxy on 127.0.0.1:8099."
+    fi
+    echo ""
+    exit 0
+}
+
 parse_args() {
     local args=()
 
@@ -202,6 +414,14 @@ main() {
         ;;
     --php-webserver=*)
         set_webserver "${1#*=}"
+        exit 0
+        ;;
+    --proxy-server)
+        switch_proxy_server "${2:-}"
+        exit 0
+        ;;
+    --proxy-server=*)
+        switch_proxy_server "${1#*=}"
         exit 0
         ;;
     *)

@@ -1344,6 +1344,7 @@ ENGINE_HOST_STATE=(
     scripts/monit.conf scripts/monit-script.sh
     docker-compose.yml-webserver docker-compose.override.yml
     docker-compose.yml-php-server docker-compose.yml-webserver.pre-php-server
+    docker-compose.yml-proxy-internal
     config/logrotate config/exim config/modsecurity config/sftp config/pure-ftpd
     config/tenant-api-access
     core/config/logrotate core/config/exim core/config/modsecurity
@@ -1853,6 +1854,24 @@ ensure_php_server_link() { # <engine dir>
     ln -sfn "$dir/docker-compose.yml-php-server-account" "$dir/docker-compose.yml-php-server"
 }
 
+# docker-compose.yml includes docker-compose.yml-proxy-internal: none, unless an edge server holds 80/443 and
+# nginx-proxy works internally for Docker projects and the panel (webserver.sh --proxy-server <edge server>).
+ensure_internal_proxy_link() { # <engine dir>
+    local dir=$1
+    [ -e "$dir/docker-compose.yml-proxy-internal" ] && return 0
+    ln -sfn "$dir/docker-compose.yml-proxy-internal-none" "$dir/docker-compose.yml-proxy-internal"
+}
+
+# Whether nginx-proxy works internally behind an edge server (the host-state link names it), or not.
+internal_proxy_server() { # <engine dir>
+    local target
+    target=$(readlink "$1/docker-compose.yml-proxy-internal" 2>/dev/null)
+    case "$target" in
+    *docker-compose.yml-proxy-internal-nginx-proxy) echo "nginx-proxy" ;;
+    *) echo "none" ;;
+    esac
+}
+
 # The shared PHP server's label, or nothing for Apache in each account container.
 shared_php_server() { # <engine dir>
     sed -n 's/.*com\.panelalpha\.php-server=\([a-z-]*\).*/\1/p' "$1/docker-compose.yml-php-server" 2>/dev/null | head -n1 |
@@ -1877,6 +1896,7 @@ prepare_config_files() {
     copy_missing /opt/panelalpha/shared-hosting/docker-compose.yml-nginx-proxy /opt/panelalpha/shared-hosting/docker-compose.yml-webserver
     move_front_to_nginx_proxy /opt/panelalpha/shared-hosting
     ensure_php_server_link /opt/panelalpha/shared-hosting
+    ensure_internal_proxy_link /opt/panelalpha/shared-hosting
     bash /opt/panelalpha/shared-hosting/scripts/refresh-webserver-image.sh /opt/panelalpha/shared-hosting ||
         echo_warning "Could not bring the webserver image tag up to date"
     mkdir -p /opt/panelalpha/shared-hosting/config/pure-ftpd
@@ -2238,7 +2258,7 @@ ensure_engine_image() { # <service> <image> <sources> <compose command...>
 # install reads the .env it is about to start from.
 prepare_engine_images() {
     local src="$INSTALL_DIR/src" host="$PANELALPHA_DIR/shared-hosting" images service image context dockerfile sources webserver
-    local php_server front
+    local php_server front internal
     local compose=(docker compose --project-directory "$src" -f "$src/docker-compose.yml") env="$host/.env"
     [ -f "$env" ] || env="$src/.env.example"
     [ -f "$env" ] && compose+=(--env-file "$env")
@@ -2246,16 +2266,25 @@ prepare_engine_images() {
     webserver="$host/docker-compose.yml-webserver"
     [ -f "$webserver" ] || webserver="$src/docker-compose.yml-nginx-proxy"
     cp "$webserver" "$src/docker-compose.yml-webserver"
+    # docker-compose.yml includes the internal nginx-proxy too: the host's link, or none.
+    internal=$(internal_proxy_server "$host")
+    ln -sfn "docker-compose.yml-proxy-internal-$internal" "$src/docker-compose.yml-proxy-internal"
     # The release's own copy of the shared PHP server's variant (or none), so its image is prepared here too. A front
     # move_front_to_nginx_proxy will make is prepared as it will be: nginx-proxy in front, that webserver behind it.
+    # An engine in edge mode is left as it is: its front is the customer's webserver and nginx-proxy already works
+    # internally, so neither the front nor the PHP server moves.
     php_server=$(shared_php_server "$host")
     front=$(front_webserver "$src")
-    case "$front" in
-    apache | nginx | litespeed | openlitespeed)
-        [ -n "$php_server" ] || php_server=$front
-        cp "$src/docker-compose.yml-nginx-proxy" "$src/docker-compose.yml-webserver"
-        ;;
-    esac
+    if [ "$internal" = nginx-proxy ]; then
+        php_server=account
+    else
+        case "$front" in
+        apache | nginx | litespeed | openlitespeed)
+            [ -n "$php_server" ] || php_server=$front
+            cp "$src/docker-compose.yml-nginx-proxy" "$src/docker-compose.yml-webserver"
+            ;;
+        esac
+    fi
     [ -f "$src/docker-compose.yml-php-server-${php_server:-account}" ] || php_server=account
     ln -sfn "docker-compose.yml-php-server-${php_server:-account}" "$src/docker-compose.yml-php-server"
     # With the release's webserver tag, as the copy will have after the update, so that image is prepared here too.
@@ -2268,7 +2297,7 @@ prepare_engine_images() {
         ensure_engine_image "$service" "$image" "$sources" "${compose[@]}" ||
             echo_error "Could not build the ${service} image; the engine was not changed"
     done <<<"$images"
-    rm -f "$src/docker-compose.yml-webserver" "$src/docker-compose.yml-php-server"
+    rm -f "$src/docker-compose.yml-webserver" "$src/docker-compose.yml-php-server" "$src/docker-compose.yml-proxy-internal"
 }
 
 install_panelalpha_engine() {

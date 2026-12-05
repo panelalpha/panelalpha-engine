@@ -32,6 +32,7 @@ use App\System\HostScriptReport;
 use App\System\Network;
 use App\System\Services\Webserver\Litespeed;
 use App\System\Services\Webserver\PhpServer;
+use App\System\Services\Webserver\ProxyServer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -551,6 +552,78 @@ class SystemController extends Controller
     }
 
     #[OA\Put(
+        path: '/system/proxy-server',
+        summary: 'Choose the proxy server: nginx-proxy, or the customer\'s webserver at the edge',
+        description: 'Chooses what holds 80/443. `nginx-proxy` (the default) does everything there: TLS, Docker projects, '
+            .'the panel, ModSecurity and site passwords, and PHP sites through the PHP webserver behind it. Any other '
+            .'value is an edge server: apache, nginx, litespeed or openlitespeed holds 80/443 exactly as before Docker '
+            .'projects existed, serves the PHP sites itself, and forwards one generic vhost per Docker project and one '
+            .'for the bare host IP to nginx-proxy on 127.0.0.1:8099, which keeps routing Docker projects and binding '
+            .'the panel\'s Admin Area on :8443, projects\' extra HTTP ports and raw TCP/UDP. Choosing an edge server '
+            .'sets the PHP webserver to it; choosing `nginx-proxy` makes the edge server the shared PHP webserver '
+            .'behind nginx-proxy. The switch rebuilds every project and runs in the background; read how it ended from '
+            .'`latest_webserver_change` in GET /system/info.',
+        security: [['bearerAuth' => []]],
+        tags: ['System'],
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
+            required: ['proxy_server'],
+            properties: [
+                new OA\Property(
+                    property: 'proxy_server',
+                    type: 'string',
+                    enum: ProxyServer::CHOICES,
+                    description: 'nginx-proxy (the default), or apache, nginx, litespeed or openlitespeed at the edge.',
+                ),
+                new OA\Property(property: 'serial_number', type: 'string', nullable: true, description: 'LiteSpeed only: its serial number; without one LiteSpeed starts on its trial.'),
+            ],
+        )),
+        responses: [
+            new OA\Response(response: 200, description: 'The switch has started; or, when that proxy server already runs, nothing is run and `data` is the latest change run', content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'message', type: 'string', description: 'Only when that proxy server is already active'),
+                    new OA\Property(property: 'data', type: 'object', nullable: true),
+                ],
+            )),
+            new OA\Response(response: 422, description: 'An unknown proxy server, or a serial number for anything but LiteSpeed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'A webserver change is already running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ],
+    )]
+    public function setProxyServer(Request $request): JsonResponse
+    {
+        /** @var array{proxy_server: string, serial_number?: ?string} $params */
+        $params = $request->validate([
+            'proxy_server' => 'required|string',
+            'serial_number' => 'nullable|string',
+        ]);
+        if (! in_array($params['proxy_server'], ProxyServer::CHOICES, true)) {
+            throw ValidationException::withMessages(['proxy_server' => 'Invalid value']);
+        }
+
+        $proxyServer = $params['proxy_server'];
+        $serialNumber = self::serialNumberFor($proxyServer, $params['serial_number'] ?? null);
+        $system = app(System::class);
+
+        if ($system->isChangeWebserverScriptRunning()) {
+            return new JsonResponse(['message' => 'Change webserver script is already running'], 409);
+        }
+
+        if ($serialNumber === null && $system->isProxyServerActive($proxyServer)) {
+            return new JsonResponse([
+                'message' => "Proxy server '{$proxyServer}' is already active; nothing was changed",
+                'data' => $system->getLatestChangeWebserverInfo(),
+            ]);
+        }
+
+        if ($serialNumber !== null) {
+            (new Litespeed($system))->validateSerialNumberForConfig($serialNumber);
+        }
+
+        $system->runChangeProxyServerScript($proxyServer, $serialNumber);
+
+        return new JsonResponse(['data' => $system->getLatestChangeWebserverInfo()]);
+    }
+
+    #[OA\Put(
         path: '/system/php-webserver',
         summary: 'Choose the PHP webserver',
         description: 'Chooses what serves PHP hosting sites behind the proxy server (nginx-proxy, which never changes, so '
@@ -594,6 +667,7 @@ class SystemController extends Controller
         if (! in_array($params['php_webserver'], PhpServer::CHOICES, true)) {
             throw ValidationException::withMessages(['php_webserver' => 'Invalid value']);
         }
+        self::refusePhpWebserverInEdgeMode(app(System::class), 'php_webserver');
 
         return $this->switchPhpWebserver(
             $params['php_webserver'],
@@ -642,6 +716,7 @@ class SystemController extends Controller
             'new_webserver' => 'required|string',
             'serial_number' => 'nullable|string',
         ]);
+        self::refusePhpWebserverInEdgeMode(app(System::class), 'new_webserver');
         $phpWebserver = $params['new_webserver'] === 'nginx-proxy' ? PhpServer::ACCOUNT : $params['new_webserver'];
         if (! in_array($phpWebserver, PhpServer::CHOICES, true)) {
             throw ValidationException::withMessages(['new_webserver' => 'Invalid value']);
@@ -684,6 +759,25 @@ class SystemController extends Controller
         $system->runChangeWebserverScript($phpWebserver, $serialNumber);
 
         return new JsonResponse(['data' => $system->getLatestChangeWebserverInfo()]);
+    }
+
+    /**
+     * An edge server is both the front on 80/443 and the PHP webserver: there is no separate PHP webserver to choose,
+     * and the message says how to get one back.
+     *
+     * @throws ValidationException
+     */
+    private static function refusePhpWebserverInEdgeMode(System $system, string $field): void
+    {
+        $proxyServer = $system->webserver()->proxyServer();
+        if (! ProxyServer::isEdge($proxyServer)) {
+            return;
+        }
+
+        throw ValidationException::withMessages([$field => [
+            "The proxy server is '{$proxyServer}': in edge mode the PHP webserver is the edge server itself. "
+            .'Choose nginx-proxy as the proxy server first, which makes it the shared PHP webserver behind nginx-proxy.',
+        ]]);
     }
 
     /** @throws ValidationException when a serial number is sent for anything but LiteSpeed */
