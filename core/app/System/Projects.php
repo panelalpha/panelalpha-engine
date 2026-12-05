@@ -87,6 +87,7 @@ class Projects
      * it does, the push has committed and a failed cleanup only warns.
      *
      * @param  list<array{database: string, name: string}>|null  $tables
+     * @param  (callable(string): void)|null  $log  told each step, for the task's log
      */
     public function pushToApp(
         string $sourceUsername,
@@ -94,25 +95,44 @@ class Projects
         bool $files = true,
         bool $databases = true,
         ?array $tables = null,
+        ?callable $log = null,
     ): DatabaseCopyResult {
+        $log ??= static function (string $line): void {};
+        $what = array_keys(array_filter(['the files' => $files, $tables !== null ? count($tables).' table(s)' : 'the databases' => $databases]));
+        $log("Pushing {$sourceUsername} to {$targetUsername}: ".($what === [] ? 'nothing' : implode(' and ', $what)));
         $push = $this->preparePush($sourceUsername, $targetUsername, $files, $databases, $tables);
 
         try {
             $this->refuseUnfinishedPush($push);
             $this->prepareWhileRunning($push);
+            $log('Pausing both apps for the copy');
             $this->pauseAppForCopy($push->fromProject);
             $this->pauseAppForCopy($push->toProject);
+            if ($databases) {
+                $log('Copying the databases');
+            }
             $this->copyPushDatabases($push);
             if ($files) {
+                $log('Copying the files');
                 $this->stagePushedFiles($push);
+                $log('Swapping the pushed files in');
                 $this->swapInPushedFiles($push);
             }
+            $log("Starting {$targetUsername} with what was pushed");
             $this->startPushedTarget($push);
         } catch (\Throwable $e) {
+            $log('Rolling the push back');
             throw $this->rollBackPush($push, $e);
         }
 
-        return $this->commitPush($push);
+        $result = $this->commitPush($push);
+        $copied = count($result->databasePairs());
+        $log('Push finished'.($databases ? ": {$copied} database(s) copied" : ''));
+        foreach ($result->warnings as $warning) {
+            $log('Warning: '.$warning);
+        }
+
+        return $result;
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Jobs;
 
+use App\Http\Resources\TaskLogResource;
 use App\Jobs\PushState;
 use App\Models\Task;
 use App\Models\User;
@@ -55,6 +56,21 @@ class PushStateJobTest extends TestCase
         $task->refresh();
         $this->assertSame(Task::STATUS_FAILED, $task->status);
         $this->assertSame("Projects 'push-from' (dind) and 'push-to' (classic) have different templates.", $task->details['error']);
+        // The task's log reads as a deploy's: what started, then the error.
+        $this->assertSame([
+            ['info', 'Pushing push-from to push-to: the files and the databases'],
+            ['error', "Failed: Projects 'push-from' (dind) and 'push-to' (classic) have different templates."],
+        ], self::steps($task));
+    }
+
+    /** @return list<array{?string, string}> each log line's level and message */
+    private static function steps(Task $task): array
+    {
+        return $task->logs()->orderBy('id')->get()->map(static function ($row): array {
+            $line = TaskLogResource::parsePayload((string) $row->log);
+
+            return [$line['level'], $line['msg']];
+        })->all();
     }
 
     public function test_a_failed_push_marks_the_target_and_removes_its_incoming_copy(): void

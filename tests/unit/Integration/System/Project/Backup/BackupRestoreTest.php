@@ -304,6 +304,56 @@ class BackupRestoreTest extends TestCase
         $this->assertNotContains('composeStop', $double->calls);
     }
 
+    public function test_a_restore_tells_each_step_for_the_task_log(): void
+    {
+        $user = $this->makeUser('alice');
+        $container = $this->makeContainer();
+        $storage = new FakeStorage();
+        $backup = $this->makeCompletedBackup($user, $container, $storage)->model()->fresh(['items']);
+        $steps = [];
+
+        (new BackupDouble($this->project($user), $backup, $storage))
+            ->reportingSteps(static function (string $line) use (&$steps): void {
+                $steps[] = $line;
+            })
+            ->restore();
+
+        $this->assertSame('completed', $backup->fresh()->restoreStatus());
+        $this->assertMatchesRegularExpression("/^Restoring backup {$backup->id}: 3 item\\(s\\), [0-9.]+ (B|KB) \\(alice_app, files, dbdata\\)$/", $steps[0]);
+        $this->assertSame('Stopping the app while it is restored', $steps[1]);
+        // The account's own state (~/.panelalpha) comes down with the three items chosen.
+        $this->assertMatchesRegularExpression('/^Downloading 5 item\\(s\\), [0-9.]+ (B|KB), and checking each checksum$/', $steps[2]);
+        $this->assertSame([
+            'Downloaded; every checksum matches',
+            'Putting the project files back',
+            'Restoring the database alice_app',
+            'Restoring the volume dbdata',
+            'The app is started again',
+        ], array_slice($steps, 3));
+    }
+
+    public function test_a_restore_that_fails_a_checksum_says_how_far_it_got(): void
+    {
+        $user = $this->makeUser('alice', template: 'default');
+        $container = $this->makeContainer();
+        $storage = new FakeStorage();
+        $backup = $this->makeCompletedBackup($user, $container, $storage)->model()->fresh(['items']);
+        foreach ($backup->items as $item) {
+            $storage->readStreamOverrides[$item->remote_path] = 'tampered-content';
+        }
+        $steps = [];
+
+        (new BackupDouble($this->project($user), $backup, $storage))
+            ->reportingSteps(static function (string $line) use (&$steps): void {
+                $steps[] = $line;
+            })
+            ->restore();
+
+        $this->assertSame('failed', $backup->fresh()->restoreStatus());
+        $this->assertStringStartsWith('Downloading ', (string) end($steps), 'the last step is the one that failed');
+        $this->assertNotContains('Downloaded; every checksum matches', $steps);
+    }
+
     public function test_sha256_mismatch_aborts_before_host_restore(): void
     {
         $user = $this->makeUser('alice');

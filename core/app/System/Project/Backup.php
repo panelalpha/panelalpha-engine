@@ -6,6 +6,7 @@ use App\Exceptions\DeployAlreadyRunningException;
 use App\Integrations\Storage\BackupStorage;
 use App\Lib\Backup\StoredBackupRemoval;
 use App\Lib\Deploy\DeployLog\DeployLock;
+use App\Lib\Task\TaskStep;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
 use App\Models\BackupItem;
@@ -31,6 +32,9 @@ class Backup
     private ?ProjectContent $content = null;
 
     private ?AppStack $stack = null;
+
+    /** @var (\Closure(string): void)|null told each step, for the task's log */
+    private ?\Closure $step = null;
 
     public function __construct(
         private UserProject $project,
@@ -72,6 +76,25 @@ class Backup
         return new self($target, $record, copy: new RestoreCopy($sourcePrefix, $target, $checkStaged, $keepAside, $failed));
     }
 
+    /**
+     * Each step of a backup or a restore is told to $step as a line: what is done now, sizes, what was left out.
+     *
+     * @param  \Closure(string): void  $step
+     */
+    public function reportingSteps(\Closure $step): self
+    {
+        $this->step = $step;
+
+        return $this;
+    }
+
+    private function step(string $line): void
+    {
+        if ($this->step !== null) {
+            ($this->step)($line);
+        }
+    }
+
     public function model(): BackupRecord
     {
         return $this->record;
@@ -96,8 +119,10 @@ class Backup
             $this->assertRoomForBackup();
 
             $record->saveBackupStatus('running');
+            $this->step("Backing up '{$record->username}' to the backup container '{$container->name}' ({$container->driver})");
 
             if ($this->project->runsInDind()) {
+                $this->step('Stopping the app, so its files, volumes and databases are captured as one');
                 $this->stoppedStack()->run(
                     $record->id,
                     fn (string $stagingDir) => $this->captureAndUpload($stagingDir, $container, $storage),
@@ -239,7 +264,8 @@ class Backup
     /** Called with the stack stopped; the upload runs once it is started again. */
     private function captureAndUpload(string $stagingDir, BackupContainer $container, BackupStorage $storage): void
     {
-        $this->capture()->write($stagingDir);
+        $this->captureTo($stagingDir);
+        $this->step('Starting the app again');
         $this->stoppedStack()->tryStart($this->record->id);
         $this->upload($stagingDir, $container, $storage);
     }
@@ -251,21 +277,64 @@ class Backup
         $staging->ensure($stagingDir);
 
         try {
-            $this->capture()->write($stagingDir);
+            $this->captureTo($stagingDir);
             $this->upload($stagingDir, $container, $storage);
         } finally {
             $staging->clean($stagingDir);
         }
     }
 
+    private function captureTo(string $stagingDir): void
+    {
+        $items = $this->capture()->manifest($stagingDir);
+        $this->step('Capturing '.self::itemList($items));
+        $this->capture()->write($stagingDir);
+    }
+
     /** The items first, then the manifest that lists them with their checksums. */
     private function upload(string $stagingDir, BackupContainer $container, BackupStorage $storage): void
     {
         $transfer = $this->transfer();
-        $transfer->upload($container, $storage, $this->capture()->manifest($stagingDir));
+        $items = $this->capture()->manifest($stagingDir);
+        $bytes = 0;
+        foreach ($items as $item) {
+            $bytes += (int) @filesize($item['path']);
+        }
+        $this->step('Uploading '.count($items).' item(s), '.TaskStep::bytes($bytes).', to the backup container');
+        $transfer->upload($container, $storage, $items);
         $manifest = $this->manifest();
         $transfer->upload($container, $storage, [$manifest->write($stagingDir)]);
         $this->record->recordManifestEncryption($manifest->sealedWith());
+        $this->step('Uploaded; the manifest lists each item with its checksum');
+    }
+
+    /**
+     * "the files, 2 databases (shop, blog) and 1 volume (data)".
+     *
+     * @param  list<array{type: string, name: string}>  $items
+     */
+    private static function itemList(array $items): string
+    {
+        $named = [];
+        foreach ($items as $item) {
+            $kind = match ($item['type']) {
+                'files', 'config' => 'files',
+                'database', 'pgsql_database' => 'database',
+                'volume' => 'volume',
+                default => $item['type'],
+            };
+            if ($kind !== 'files') {
+                $named[$kind][] = $item['name'];
+            } else {
+                $named['files'] = [];
+            }
+        }
+        $parts = [];
+        foreach ($named as $kind => $names) {
+            $parts[] = $kind === 'files' ? 'the files' : count($names).' '.$kind.(count($names) === 1 ? '' : 's').' ('.implode(', ', $names).')';
+        }
+
+        return $parts === [] ? 'nothing' : implode(', ', $parts);
     }
 
     private function requireContainer(): BackupContainer
@@ -331,6 +400,7 @@ class Backup
             $this->stack(),
             fn (): BackupStorage => $this->resolveStorage($this->requireContainer()),
             $this->copy,
+            $this->step,
         );
     }
 }

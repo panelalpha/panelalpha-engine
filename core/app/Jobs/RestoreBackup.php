@@ -57,6 +57,7 @@ class RestoreBackup implements ShouldQueue
             if ($record->restoreStatus() === 'failed') {
                 throw new RuntimeException($record->error ?? 'Restore failed');
             }
+            $this->logTaskStep('Restore completed');
         });
     }
 
@@ -91,9 +92,13 @@ class RestoreBackup implements ShouldQueue
     private function runRestore(User $user, BackupRecord $record): void
     {
         try {
-            $skipped = $user->project()->backup($record)->restore($this->only, $this->exclude, $this->deleteExistingFiles);
+            $this->logTaskStep("Restore of backup {$record->id} into '{$user->username}' started"
+                .($this->deleteExistingFiles ? '' : ', keeping the files there now'));
+            $skipped = $user->project()->backup($record)
+                ->reportingSteps(fn (string $line) => $this->logTaskStep($line))
+                ->restore($this->only, $this->exclude, $this->deleteExistingFiles);
             foreach ($skipped as $path) {
-                $this->logTask("Left {$path} as it was: the account does not own it, so its files were not restored.");
+                $this->logTaskStep("Left {$path} as it was: the account does not own it, so its files were not restored.", 'warning');
             }
         } catch (DeployAlreadyRunningException $e) {
             $this->recordFailure($record, $e->getMessage());

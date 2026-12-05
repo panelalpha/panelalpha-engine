@@ -6,6 +6,7 @@ use App\Exceptions\BackupContainerReadOnlyException;
 use App\Exceptions\DeployAlreadyRunningException;
 use App\Jobs\Concerns\AttachTask;
 use App\Lib\Project\BackupRetention;
+use App\Lib\Task\TaskStep;
 use App\Models\Backup as BackupRecord;
 use App\Models\User;
 use App\Support\JobBudget;
@@ -51,9 +52,11 @@ class CreateBackup implements ShouldQueue
             if ($record->backupStatus() === 'failed') {
                 throw new RuntimeException($record->error ?? 'Backup failed');
             }
+            $record->load('items');
+            $this->logTaskStep('Backup completed: '.$record->items->count().' item(s), '.TaskStep::bytes((int) $record->items->sum('size_bytes')));
 
             foreach (app(BackupRetention::class)->prune($record) as $kept) {
-                $this->logTask("Retention kept backup {$kept->id}: backup container '{$kept->container?->name}' is read-only.");
+                $this->logTaskStep("Retention kept backup {$kept->id}: backup container '{$kept->container?->name}' is read-only.", 'warning');
             }
         });
     }
@@ -76,7 +79,8 @@ class CreateBackup implements ShouldQueue
     private function runBackup(User $user, BackupRecord $record): void
     {
         try {
-            $user->project()->backup($record)->run();
+            $this->logTaskStep("Backup {$record->id} of '{$user->username}' started");
+            $user->project()->backup($record)->reportingSteps(fn (string $line) => $this->logTaskStep($line))->run();
         } catch (DeployAlreadyRunningException|BackupContainerReadOnlyException $e) {
             $this->recordFailure($record, $e->getMessage());
 

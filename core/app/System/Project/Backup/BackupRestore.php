@@ -3,6 +3,7 @@
 namespace App\System\Project\Backup;
 
 use App\Integrations\Storage\BackupStorage;
+use App\Lib\Task\TaskStep;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupItem;
 use App\Support\JobDeadline;
@@ -46,6 +47,7 @@ final class BackupRestore
 
     /**
      * @param  \Closure(): BackupStorage  $storage
+     * @param  (\Closure(string): void)|null  $step  told each step, for the task's log
      */
     public function __construct(
         private UserProject $project,
@@ -55,6 +57,7 @@ final class BackupRestore
         private AppStack $stack,
         private \Closure $storage,
         private ?RestoreCopy $copy = null,
+        private ?\Closure $step = null,
     ) {
         $this->staging = new StagingDirectory($project);
         $this->transfer = new BackupTransfer($record, $deadline);
@@ -74,10 +77,17 @@ final class BackupRestore
                 $this->sumSelectedBytes($selectedItems->concat($this->accountStateItems($selectedItems))),
             );
 
+            $this->announce($selectedItems);
+            if ($this->copy === null) {
+                $this->step('Stopping the app while it is restored');
+            }
             $this->withStackStopped(
                 $record->id,
                 fn (string $stagingDir) => $this->restoreWhileStopped($selectedItems, $storage, $stagingDir),
             );
+            if ($this->copy === null) {
+                $this->step('The app is started again');
+            }
 
             $this->saveStatus('completed');
         } catch (Throwable $e) {
@@ -105,7 +115,8 @@ final class BackupRestore
             );
             $this->staging->ensure($stagingDir);
 
-            $stagedPaths = $this->transfer->download($selectedItems, $storage, $stagingDir);
+            $this->announce($selectedItems);
+            $stagedPaths = $this->download($selectedItems, $storage, $stagingDir);
             $this->copy?->checkStaged($selectedItems, $stagedPaths);
             $this->restoreClassicItems($selectedItems, $stagedPaths, $stagingDir, $deleteExistingFiles);
 
@@ -139,6 +150,7 @@ final class BackupRestore
 
             $filesItem = $this->findItemByType($selectedItems, 'files');
             if ($filesItem !== null) {
+                $this->step($deleteExistingFiles ? 'Putting the files back' : 'Putting the files back over the ones there now');
                 $this->restoreClassicFiles($stagedPaths[$filesItem->id], $deleteExistingFiles);
             }
         } catch (Throwable $e) {
@@ -283,11 +295,12 @@ final class BackupRestore
      */
     private function restoreWhileStopped(Collection $selectedItems, BackupStorage $storage, string $stagingDir): void
     {
-        $stagedPaths = $this->transfer->download($selectedItems->concat($this->accountStateItems($selectedItems)), $storage, $stagingDir);
+        $stagedPaths = $this->download($selectedItems->concat($this->accountStateItems($selectedItems)), $storage, $stagingDir);
         $this->copy?->checkStaged($selectedItems, $stagedPaths);
 
         $filesItem = $this->findItemByType($selectedItems, 'files');
         if ($filesItem !== null) {
+            $this->step('Putting the project files back');
             $this->swapInProjectArchive($stagedPaths[$filesItem->id]);
             $this->restoreAccountState($stagedPaths);
         }
@@ -422,6 +435,7 @@ final class BackupRestore
     /** A copy loads each dump under the new project's prefix, with the source's names rewritten out of it. */
     private function restoreDatabaseItem(DatabaseRestore $databases, string $name, string $sqlGzPath): void
     {
+        $this->step("Restoring the database {$name}");
         if ($this->copy === null) {
             $databases->restore($name, $sqlGzPath);
 
@@ -444,6 +458,7 @@ final class BackupRestore
             throw new \RuntimeException("PostgreSQL database '{$name}' cannot be restored into another project.");
         }
 
+        $this->step("Restoring the PostgreSQL database {$name}");
         $this->content->pgsqlDatabases->ensureRow($name);
         $databases->restore($name, $sqlGzPath);
     }
@@ -464,6 +479,7 @@ final class BackupRestore
     {
         $volumes = $this->content->volumes;
         $dockerName = (string) ($item->details['docker_name'] ?? '');
+        $this->step('Restoring the volume '.(string) ($item->details['name'] ?? $dockerName));
         $volumes->ensure($dockerName);
         try {
             $volumes->restore($dockerName, $archivePath);
@@ -594,5 +610,37 @@ final class BackupRestore
     private function sumSelectedBytes(Collection $items): int
     {
         return (int) $items->sum('size_bytes');
+    }
+
+    private function step(string $line): void
+    {
+        if ($this->step !== null) {
+            ($this->step)($line);
+        }
+    }
+
+    /** @param  Collection<int, BackupItem>  $selectedItems */
+    private function announce(Collection $selectedItems): void
+    {
+        $names = $selectedItems->map(static fn (BackupItem $item): string => (string) ($item->details['type'] ?? '') === 'files'
+            ? 'files'
+            : (string) ($item->details['name'] ?? $item->details['type'] ?? 'item'))->all();
+        $this->step("Restoring backup {$this->record->id}: ".count($names).' item(s), '
+            .TaskStep::bytes($this->sumSelectedBytes($selectedItems)).' ('.implode(', ', $names).')');
+    }
+
+    /**
+     * Each item is checked against the checksum the manifest lists before anything is put back.
+     *
+     * @param  Collection<int, BackupItem>  $items
+     * @return array<int, string>
+     */
+    private function download(Collection $items, BackupStorage $storage, string $stagingDir): array
+    {
+        $this->step('Downloading '.$items->count().' item(s), '.TaskStep::bytes($this->sumSelectedBytes($items)).', and checking each checksum');
+        $staged = $this->transfer->download($items, $storage, $stagingDir);
+        $this->step('Downloaded; every checksum matches');
+
+        return $staged;
     }
 }

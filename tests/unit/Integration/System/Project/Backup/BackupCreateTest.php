@@ -195,6 +195,28 @@ class BackupCreateTest extends TestCase
         $this->assertSame(['sealed' => false], $record->manifest_encryption);
     }
 
+    public function test_a_backup_tells_each_step_for_the_task_log(): void
+    {
+        $user = $this->makeUser('alice');
+        $container = $this->makeContainer();
+        $record = BackupRecord::prepare($user, $container, 'artisan');
+        $steps = [];
+        $backup = (new BackupDouble($this->project($user), $record, new FakeStorage()))
+            ->reportingSteps(static function (string $line) use (&$steps): void {
+                $steps[] = $line;
+            });
+
+        $backup->run();
+
+        $this->assertSame("Backing up 'alice' to the backup container '{$container->name}' ({$container->driver})", $steps[0]);
+        $this->assertSame('Stopping the app, so its files, volumes and databases are captured as one', $steps[1]);
+        $this->assertSame('Capturing the files, 1 volume (dbdata), 1 database (alice_app)', $steps[2]);
+        $this->assertSame('Starting the app again', $steps[3]);
+        $this->assertMatchesRegularExpression('/^Uploading 4 item\(s\), \d+(\.\d)? (B|KB), to the backup container$/', $steps[4]);
+        $this->assertSame('Uploaded; the manifest lists each item with its checksum', $steps[5]);
+        $this->assertCount(6, $steps);
+    }
+
     public function test_postgresql_databases_are_items_of_their_own(): void
     {
         $user = $this->makeUser('alice', template: 'default');

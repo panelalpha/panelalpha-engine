@@ -145,7 +145,7 @@ class ProjectsClonePushTest extends TestCase
         $this->assertLessThan($adoptPos, $repointPos, 'the env vars are pointed at a database that exists');
 
         $committedPos = strpos($pushBlock, 'throw $this->rollBackPush(');
-        $commitPos = strpos($pushBlock, 'return $this->commitPush($push);');
+        $commitPos = strpos($pushBlock, '$result = $this->commitPush($push);');
         $this->assertNotFalse($commitPos);
         $this->assertLessThan($commitPos, $committedPos, 'only once the pushed files are kept');
         $this->assertStringContainsString(

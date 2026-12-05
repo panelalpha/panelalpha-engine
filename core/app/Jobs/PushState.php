@@ -51,6 +51,7 @@ class PushState implements ShouldQueue
                 $this->files,
                 $this->databases,
                 $this->tables,
+                fn (string $line) => $this->logTaskStep($line, str_starts_with($line, 'Warning: ') ? 'warning' : 'info'),
             );
 
             $this->task()?->mergeDetails([
