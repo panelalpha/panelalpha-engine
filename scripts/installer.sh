@@ -1343,6 +1343,7 @@ ENGINE_HOST_STATE=(
     pureftpd data awstats-config awstats-data litespeed-config build
     scripts/monit.conf scripts/monit-script.sh
     docker-compose.yml-webserver docker-compose.override.yml
+    docker-compose.yml-php-server docker-compose.yml-webserver.pre-php-server
     config/logrotate config/exim config/modsecurity config/sftp config/pure-ftpd
     config/tenant-api-access
     core/config/logrotate core/config/exim core/config/modsecurity
@@ -1819,6 +1820,45 @@ copy_missing() { # src dst
     done < <(cd "$src" && find . -mindepth 1 -print0)
 }
 
+# The front's webserver, from the label of docker-compose.yml-webserver, or nothing.
+front_webserver() { # <engine dir>
+    sed -n 's/.*com\.panelalpha\.webserver=\([a-z-]*\).*/\1/p' "$1/docker-compose.yml-webserver" 2>/dev/null | head -n1
+}
+
+# Since 2.5 nginx-proxy is the front of every engine: Docker projects and the panel are routed only by it. An engine a
+# 1.x install fronted with apache, nginx, litespeed or openlitespeed keeps that webserver for its PHP sites, now as
+# the shared PHP server behind nginx-proxy; its compose copy is kept as docker-compose.yml-webserver.pre-php-server.
+# The account containers keep their PHP stack, so only the front is swapped. Runs once: afterwards the front is
+# nginx-proxy.
+move_front_to_nginx_proxy() { # <engine dir>
+    local dir=$1 front
+    front=$(front_webserver "$dir")
+    case "$front" in
+    apache | nginx | litespeed | openlitespeed) ;;
+    *) return 0 ;;
+    esac
+    [ -f "$dir/docker-compose.yml-php-server-$front" ] || return 0
+    echo_info "The ${front} webserver keeps serving PHP sites, now behind nginx-proxy, which takes 80/443 for every site, Docker project and the panel"
+    cp -p "$dir/docker-compose.yml-webserver" "$dir/docker-compose.yml-webserver.pre-php-server"
+    rm -f "$dir/docker-compose.yml-webserver"
+    cp "$dir/docker-compose.yml-nginx-proxy" "$dir/docker-compose.yml-webserver"
+    ln -sfn "$dir/docker-compose.yml-php-server-$front" "$dir/docker-compose.yml-php-server"
+}
+
+# docker-compose.yml includes docker-compose.yml-php-server: none (Apache in each account container) unless one was
+# chosen with webserver.sh --set or kept by move_front_to_nginx_proxy.
+ensure_php_server_link() { # <engine dir>
+    local dir=$1
+    [ -e "$dir/docker-compose.yml-php-server" ] && return 0
+    ln -sfn "$dir/docker-compose.yml-php-server-account" "$dir/docker-compose.yml-php-server"
+}
+
+# The shared PHP server's label, or nothing for Apache in each account container.
+shared_php_server() { # <engine dir>
+    sed -n 's/.*com\.panelalpha\.php-server=\([a-z-]*\).*/\1/p' "$1/docker-compose.yml-php-server" 2>/dev/null | head -n1 |
+        grep -vx account || true
+}
+
 prepare_config_files() {
     # copy config files from templates if not exist
     mkdir -p /opt/panelalpha/shared-hosting/webserver-config
@@ -1835,6 +1875,8 @@ prepare_config_files() {
     mkdir -p /opt/panelalpha/shared-hosting/webserver-logs/nginx
     mkdir -p /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy
     copy_missing /opt/panelalpha/shared-hosting/docker-compose.yml-nginx-proxy /opt/panelalpha/shared-hosting/docker-compose.yml-webserver
+    move_front_to_nginx_proxy /opt/panelalpha/shared-hosting
+    ensure_php_server_link /opt/panelalpha/shared-hosting
     bash /opt/panelalpha/shared-hosting/scripts/refresh-webserver-image.sh /opt/panelalpha/shared-hosting ||
         echo_warning "Could not bring the webserver image tag up to date"
     mkdir -p /opt/panelalpha/shared-hosting/config/pure-ftpd
@@ -2102,7 +2144,8 @@ start_engine_stack() {
     local compose=/opt/panelalpha/shared-hosting/docker-compose.yml services others broker
     broker=$(docker compose -f "$compose" ps -q root-broker 2>/dev/null)
     services=$(docker compose -f "$compose" config --services)
-    mapfile -t others < <(grep -vx sites-http <<<"$services")
+    # sites-backend, the shared PHP server, starts in render_webserver_config, once its configuration is rendered.
+    mapfile -t others < <(grep -vx -e sites-http -e sites-backend <<<"$services")
     docker compose -f "$compose" up -d --remove-orphans "${others[@]}"
     if grep -qx sites-http <<<"$services"; then
         docker compose -f "$compose" up -d sites-http
@@ -2195,6 +2238,7 @@ ensure_engine_image() { # <service> <image> <sources> <compose command...>
 # install reads the .env it is about to start from.
 prepare_engine_images() {
     local src="$INSTALL_DIR/src" host="$PANELALPHA_DIR/shared-hosting" images service image context dockerfile sources webserver
+    local php_server front
     local compose=(docker compose --project-directory "$src" -f "$src/docker-compose.yml") env="$host/.env"
     [ -f "$env" ] || env="$src/.env.example"
     [ -f "$env" ] && compose+=(--env-file "$env")
@@ -2202,6 +2246,18 @@ prepare_engine_images() {
     webserver="$host/docker-compose.yml-webserver"
     [ -f "$webserver" ] || webserver="$src/docker-compose.yml-nginx-proxy"
     cp "$webserver" "$src/docker-compose.yml-webserver"
+    # The release's own copy of the shared PHP server's variant (or none), so its image is prepared here too. A front
+    # move_front_to_nginx_proxy will make is prepared as it will be: nginx-proxy in front, that webserver behind it.
+    php_server=$(shared_php_server "$host")
+    front=$(front_webserver "$src")
+    case "$front" in
+    apache | nginx | litespeed | openlitespeed)
+        [ -n "$php_server" ] || php_server=$front
+        cp "$src/docker-compose.yml-nginx-proxy" "$src/docker-compose.yml-webserver"
+        ;;
+    esac
+    [ -f "$src/docker-compose.yml-php-server-${php_server:-account}" ] || php_server=account
+    ln -sfn "docker-compose.yml-php-server-${php_server:-account}" "$src/docker-compose.yml-php-server"
     # With the release's webserver tag, as the copy will have after the update, so that image is prepared here too.
     bash "$src/scripts/refresh-webserver-image.sh" "$src" >/dev/null 2>&1 || true
     images=$(engine_built_images "${compose[@]}") ||
@@ -2212,7 +2268,7 @@ prepare_engine_images() {
         ensure_engine_image "$service" "$image" "$sources" "${compose[@]}" ||
             echo_error "Could not build the ${service} image; the engine was not changed"
     done <<<"$images"
-    rm -f "$src/docker-compose.yml-webserver"
+    rm -f "$src/docker-compose.yml-webserver" "$src/docker-compose.yml-php-server"
 }
 
 install_panelalpha_engine() {
@@ -2544,12 +2600,22 @@ render_webserver_config() {
     before=$(webserver_config_state) || before=''
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:domain:rebuild \
         || echo_warning "Could not rebuild the webserver configuration"
+    start_php_server
     if [ "$ENGINE_OP" = update ] && [ -n "$before" ] && [ "$(webserver_config_state)" = "$before" ] && webserver_running; then
         echo_info "The webserver configuration did not change; sites-http keeps running"
         return 0
     fi
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml restart sites-http \
         || echo_warning "Could not restart the webserver"
+}
+
+# The shared PHP server behind nginx-proxy, started once its configuration is rendered (127.0.0.1:8098 only), so a
+# configuration left from a 1.x front on 80/443 never competes with nginx-proxy. A running one already took the
+# render's reload. Nothing to start when Apache runs in each account container.
+start_php_server() {
+    [ -n "$(shared_php_server /opt/panelalpha/shared-hosting)" ] || return 0
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml up -d sites-backend \
+        || echo_warning "Could not start the PHP server behind nginx-proxy (sites-backend)"
 }
 
 post_install_config() {
