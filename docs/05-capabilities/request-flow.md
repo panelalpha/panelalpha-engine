@@ -119,17 +119,21 @@ A switch runs in the background:
 
 1. nginx-proxy stays in front. An engine that still has another webserver on 80/443 gets nginx-proxy first.
 2. A first LiteSpeed or OpenLiteSpeed gets its default configuration copied from its image.
-3. The new shared webserver's configuration is written for `127.0.0.1:8098`, and it starts. The switch waits until it listens. The shared webserver it replaces stops just before, as both use that port.
+3. The new shared webserver's configuration is written for `127.0.0.1:8098`. Its image, and the image the projects move to, are pulled (or built) while the previous one still serves. Then it starts, and the switch waits until it listens. The shared webserver it replaces stops just before, as both use that port.
 4. Every project is rebuilt for its new PHP. Each project's sites are pointed at the new webserver as soon as that project is ready, so a site is down only while its own project is rebuilt. Going back to `account`, the shared webserver keeps serving until every project has Apache in its container again.
 5. A PHP site is asked through nginx-proxy. When it answers, the switch is done, and the vhosts the previous webserver kept are removed.
 
-How long a site is down depends on what changes for its project:
+How long a site is down depends on what changes for its project. These are measured times for one WordPress site on a fresh Ubuntu 24.04 engine, polled every 2 seconds:
 
-| Switch | A site is down for | Why |
+| Switch | A site was down for | Why |
 | --- | --- | --- |
-| Between Apache and nginx | 0–2 seconds | Each project's PHP stays the same php-fpm. Only the shared webserver in front of it changes. |
-| To or from LiteSpeed or OpenLiteSpeed | about 20 seconds | Each project's container changes from php-fpm to lsphp. |
-| Between `account` and a shared webserver | about 1½ minutes | Each project's container is replaced. |
+| Between Apache and nginx | 2 seconds | Each project's PHP stays the same php-fpm. Only the shared webserver in front of it changes. |
+| From nginx to OpenLiteSpeed | 117 seconds, on a host that had never run OpenLiteSpeed | Each project's container changes from php-fpm to lsphp. On that run, the OpenLiteSpeed image was also built after nginx had stopped. The switch now gets that image ready first, so the wait for the image is no longer part of the downtime. The time without it has not been measured yet. |
+| From OpenLiteSpeed (or any shared webserver) to `account` | 0–2 seconds | The shared webserver keeps serving until every project has Apache in its container again. |
+| From `account` to a shared webserver | 3–52 seconds | Each project's container is replaced. The longer times were the first switch on a host. |
+| A round trip between `account` and Apache, on an updated engine | about 46 and 49 seconds | As above, once each way. |
+
+With more projects, the switch itself takes longer, but each site is down only while its own project is rebuilt.
 
 In `account`, php-fpm listens on a Unix socket inside the project's container, which a shared webserver cannot reach. A shared webserver's project container has no Apache. So a site has nothing to serve it until its own container has been replaced and has started. Shortening this would take php-fpm on TCP in `account` too, which is a change to how every default install is isolated.
 

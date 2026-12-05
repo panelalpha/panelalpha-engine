@@ -76,6 +76,15 @@ docker() {
         rm -f "$TMP/listening" "$TMP/backend"
         ;;
     *" logs "*) ;;
+    *" config --images sites-backend"*) echo "engine-$(php_server_link):test" ;;
+    "image inspect engine-"*) [ ! -f "$TMP/no-image" ] ;;
+    "image inspect user-"*) [ ! -f "$TMP/no-account-image" ] ;;
+    *" pull --quiet sites-backend"*)
+        log "pull-image:$(php_server_link)"
+        [ ! -f "$TMP/unpublished" ]
+        ;;
+    *" build sites-backend"*) log "build-image:$(php_server_link)" ;;
+    "pull -q "*) log "pull-account:${args#pull -q }" ;;
     *) log "${args#compose -f "$ENGINE_DIR"/docker-compose.yml }" ;;
     esac
 }
@@ -100,10 +109,15 @@ engine() { # <running front> <php webserver> [a PHP site routed to it]
     for v in account apache nginx litespeed openlitespeed; do
         printf 'services:\n  sites-backend:\n    labels:\n      - com.panelalpha.php-server=%s\n' "$v" >"$ENGINE_DIR/docker-compose.yml-php-server-$v"
     done
+    mkdir -p "$ENGINE_DIR/templates/user-config"
+    for stack in fpm fpm-apache ls; do
+        printf 'services:\n  php:\n    image: user-%s:1\n    pull_policy: missing\n' "$stack" >"$ENGINE_DIR/templates/user-config/docker-compose.yml-$stack.blade.php"
+    done
     cp "$ENGINE_DIR/docker-compose.yml-$1" "$ENGINE_DIR/docker-compose.yml-webserver"
     ln -s "$ENGINE_DIR/docker-compose.yml-php-server-$2" "$ENGINE_DIR/docker-compose.yml-php-server"
     echo "$1" >"$TMP/front"
-    rm -f "$TMP/calls" "$TMP/fail-render" "$TMP/fail-rebuild" "$TMP/never-listens" "$TMP/listening" "$TMP/backend" "$TMP"/bad-*
+    rm -f "$TMP/calls" "$TMP/fail-render" "$TMP/fail-rebuild" "$TMP/never-listens" "$TMP/listening" "$TMP/backend" "$TMP"/bad-* \
+        "$TMP/no-image" "$TMP/no-account-image" "$TMP/unpublished"
     [ "$2" = account ] || { echo up >"$TMP/listening"; echo "$2" >"$TMP/backend"; }
     touch "$TMP/calls"
     SERIAL_NO=""
@@ -279,6 +293,27 @@ command sleep 1.1
 for _ in $(seq 1 50); do [ -s "$CHANGE_WEBSERVER_LOGS_DIR/latest/exit_code" ] && break; command sleep 0.1; done
 check "a failed switch in the background, as the API runs it, records 1" "1" "$(cat "$CHANGE_WEBSERVER_LOGS_DIR/latest/exit_code")"
 check "  and says so in its log" "1" "$(grep -c 'exited with code 1' "$CHANGE_WEBSERVER_LOGS_DIR/latest/stdout")"
+
+# A host that never ran the new PHP webserver: its image arrives while the previous one still serves, not after the stop.
+php_webserver_listening() { [ -f "$TMP/listening" ]; }
+engine nginx-proxy nginx
+touch "$TMP/no-image"
+run openlitespeed
+check "a missing PHP webserver image is pulled before the running one stops" \
+    "seed:openlitespeed,render-php-webserver:openlitespeed,pull-image:openlitespeed,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
+engine nginx-proxy nginx
+touch "$TMP/no-image" "$TMP/unpublished"
+run openlitespeed
+check "  and built there when the registry has no such tag" \
+    "seed:openlitespeed,render-php-webserver:openlitespeed,pull-image:openlitespeed,build-image:openlitespeed,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
+engine nginx-proxy nginx
+touch "$TMP/no-account-image"
+run openlitespeed
+check "the lsphp account image is pulled before anything stops" "pull-account:user-ls:1" "$(head -n1 "$TMP/calls")"
+engine nginx-proxy apache
+touch "$TMP/no-account-image"
+run account
+check "  and Apache's for account" "pull-account:user-fpm-apache:1" "$(head -n1 "$TMP/calls")"
 
 # The header names the proxy server from sites-http's labels, as `compose ps --format json` gives them: no quote kept.
 docker() { printf '%s\n' '{"Name":"engine-sites-http-1","Labels":"com.docker.compose.service=sites-http,com.panelalpha.webserver=nginx-proxy"}'; }

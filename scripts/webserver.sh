@@ -271,10 +271,12 @@ switch_php_webserver() {
 
     ln -sfn $ENGINE_DIR/docker-compose.yml-php-server-$server $ENGINE_DIR/docker-compose.yml-php-server
     ensure_nginx_proxy_front || return 1
+    pull_account_image "$server"
 
     if [ "$server" != account ]; then
         seed_litespeed_config "$server" || return 1
         render_php_webserver || { echo "The $server configuration could not be rendered" >&2; return 1; }
+        prepare_php_webserver_image || { echo "The $server image could not be pulled or built" >&2; return 1; }
         stop_php_webserver
         compose up -d sites-backend || return 1
         wait_php_webserver_listening "$server" || return 1
@@ -287,6 +289,33 @@ switch_php_webserver() {
         stop_php_webserver
     fi
     check_php_site "$server"
+}
+
+# The shared PHP webserver's image, pulled (or built, for a release not published yet) while the one it replaces still
+# serves: `compose up` after the stop would otherwise fetch it with every PHP site down, which is minutes on a host that
+# never ran that webserver.
+prepare_php_webserver_image() {
+    local image
+    image=$(compose config --images sites-backend 2>/dev/null | head -n1)
+    if [ -n "$image" ] && docker image inspect "$image" >/dev/null 2>&1; then
+        return 0
+    fi
+    compose pull --quiet sites-backend >/dev/null 2>&1 || compose build sites-backend
+}
+
+# The account image the projects are rebuilt onto (php-fpm, lsphp, or php-fpm with Apache for account), pulled before
+# anything stops: the first project rebuilt would otherwise wait for it with its sites down. Best effort; the rebuild
+# pulls or builds it anyway.
+pull_account_image() { # <PHP webserver>
+    local stack image
+    case $1 in
+    account) stack=fpm-apache ;;
+    litespeed | openlitespeed) stack=ls ;;
+    *) stack=fpm ;;
+    esac
+    image=$(sed -n 's/^ *image: *\([^ ]*\).*/\1/p' "$ENGINE_DIR/templates/user-config/docker-compose.yml-$stack.blade.php" 2>/dev/null | head -n1)
+    [ -n "$image" ] || return 0
+    docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null 2>&1 || true
 }
 
 # A switch that failed before any project was rebuilt re-pointed no site: the link and the PHP webserver it stopped
