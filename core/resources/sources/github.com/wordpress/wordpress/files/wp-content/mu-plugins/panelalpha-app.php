@@ -149,6 +149,12 @@ if (PHP_SAPI === 'cli' && (get_included_files()[0] ?? '') === __FILE__) {
     exit(0);
 }
 
+// Every webserver the engine runs WordPress behind rewrites URLs: Apache and the LiteSpeed pair read .htaccess, nginx
+// sends a missing path to index.php. WordPress only guesses that from the server's name and PHP's modules, and under
+// PHP-FPM or WP-CLI it guesses wrong: it writes no rules to .htaccess and offers no pretty permalinks.
+add_filter('got_rewrite', '__return_true');
+add_filter('got_url_rewrite', '__return_true');
+
 // Web mode: handle SSO token login on every request.
 add_action('init', function () {
     if ( empty( $_REQUEST['panelalpha_sso'] )) {

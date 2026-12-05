@@ -23,6 +23,26 @@ final class MustUsePlugin implements EnsuresMustUsePlugin
         if ($n !== $c && is_writable($f)) { file_put_contents($f, $n); }
         PHP;
 
+    /**
+     * Runs before WordPress loads in every WP-CLI run and tells WordPress that the webserver rewrites URLs: WP-CLI has
+     * no webserver, so WordPress takes mod_rewrite for missing and never writes its rules to .htaccess, and every pretty
+     * permalink (/shop/, /sample-page/) answers 404 on Apache. And rules WP-CLI regenerates (`wp rewrite structure`,
+     * `wp rewrite flush`, a plugin's activation) are written to .htaccess too, as WordPress's own settings page does.
+     * The must-use plugin does the same in a web request.
+     */
+    public const REWRITES_ON_LOAD = <<<'PHP'
+        WP_CLI::add_wp_hook('got_rewrite', '__return_true');
+        WP_CLI::add_wp_hook('got_url_rewrite', '__return_true');
+        $pa_htaccess = static function () {
+            if (! is_multisite()) {
+                require_once ABSPATH . 'wp-admin/includes/misc.php';
+                save_mod_rewrite_rules();
+            }
+        };
+        WP_CLI::add_wp_hook('add_option_rewrite_rules', $pa_htaccess);
+        WP_CLI::add_wp_hook('update_option_rewrite_rules', $pa_htaccess);
+        PHP;
+
     public function __construct(
         private User $user,
     ) {}

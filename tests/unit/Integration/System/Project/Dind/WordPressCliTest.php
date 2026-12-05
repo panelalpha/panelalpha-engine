@@ -73,7 +73,7 @@ class WordPressCliTest extends TestCase
         $this->assertSame(['probe wp1', 'copy wp1', 'run wp1'], $this->calls, 'the cli and db containers are never probed');
         $this->assertSame(
             ['wp', 'wp1', '33:33', '/var/www/html', ...self::ENVIRONMENT, 'php', '-d', 'memory_limit=512M', ...WpCli::PHP_FLAGS, WordPressCli::CONTAINER_PHAR,
-                '--path=/var/www/html', '--exec='.MustUsePlugin::MEND_ON_LOAD, 'plugin', 'list', '--format=json'],
+                '--path=/var/www/html', '--exec='.MustUsePlugin::MEND_ON_LOAD, '--exec='.MustUsePlugin::REWRITES_ON_LOAD, 'plugin', 'list', '--format=json'],
             $this->lastExec()
         );
     }
@@ -192,7 +192,7 @@ class WordPressCliTest extends TestCase
         $this->wpCli(['plugin', '--path=/var/www/html/', 'install', '--activate', 'akismet'], 'web');
 
         $this->assertSame(['probe web1 /var/www/html', 'run web1'], $this->calls);
-        $this->assertSame(['--path=/var/www/html', '--exec='.MustUsePlugin::MEND_ON_LOAD, 'plugin', 'install', '--activate', 'akismet'], array_slice($this->lastExec(), -6));
+        $this->assertSame(['--path=/var/www/html', '--exec='.MustUsePlugin::MEND_ON_LOAD, '--exec='.MustUsePlugin::REWRITES_ON_LOAD, 'plugin', 'install', '--activate', 'akismet'], array_slice($this->lastExec(), -7));
     }
 
     public function test_the_last_path_wins(): void
@@ -294,11 +294,53 @@ class WordPressCliTest extends TestCase
         );
     }
 
+    /**
+     * WP-CLI has no webserver, so WordPress took mod_rewrite for missing and wrote no rules to .htaccess: every pretty
+     * permalink answered 404. Before WordPress loads, the run says the webserver rewrites, and rules it regenerates
+     * (a soft `wp rewrite structure` or `flush`, a plugin's activation) go to .htaccess; never on a multisite network.
+     */
+    public function test_a_wp_cli_run_writes_the_rewrite_rules_wordpress_regenerates(): void
+    {
+        $abspath = $this->tmp.'/wp/';
+        mkdir($abspath.'wp-admin/includes', 0777, true);
+        file_put_contents($abspath.'wp-admin/includes/misc.php', '<?php function save_mod_rewrite_rules() { echo "htaccess written\n"; return got_mod_rewrite(); }');
+        $runner = 'define("ABSPATH", '.var_export($abspath, true).');'
+            .'class WP_CLI { public static array $hooks = []; public static function add_wp_hook($tag, $fn) { self::$hooks[$tag][] = $fn; } }'
+            .'function is_multisite() { return (bool) getenv("MULTISITE"); }'
+            .'function got_mod_rewrite() { return array_reduce(WP_CLI::$hooks["got_rewrite"] ?? [], fn ($v, $f) => $f($v), false); }'
+            .'function __return_true() { return true; }';
+        $fire = 'register_shutdown_function(function () {'
+            .'echo json_encode([(WP_CLI::$hooks["got_url_rewrite"][0])(false)]), "\n";'
+            .'foreach (["add_option_rewrite_rules", "update_option_rewrite_rules"] as $tag) { foreach (WP_CLI::$hooks[$tag] ?? [] as $f) { $f(); } }'
+            .'});';
+
+        $single = new Process([PHP_BINARY, '-r', $runner.MustUsePlugin::REWRITES_ON_LOAD.$fire]);
+        $single->run();
+        $network = new Process([PHP_BINARY, '-r', $runner.MustUsePlugin::REWRITES_ON_LOAD.$fire], env: ['MULTISITE' => '1']);
+        $network->run();
+
+        $this->assertSame(0, $single->getExitCode(), $single->getErrorOutput());
+        $this->assertSame("[true]\nhtaccess written\nhtaccess written\n", $single->getOutput(), 'URL rewriting is on, and both a new and a changed rule set reach .htaccess');
+        $this->assertSame("[true]\n", $network->getOutput(), 'a network keeps its own .htaccess');
+    }
+
+    /** The shipped must-use plugin tells a web request the same: PHP-FPM hides mod_rewrite from WordPress. */
+    public function test_the_shipped_plugin_says_the_webserver_rewrites_urls(): void
+    {
+        $plugin = dirname(__DIR__, 6).'/core/resources/sources/github.com/wordpress/wordpress/files/wp-content/mu-plugins/panelalpha-app.php';
+        file_put_contents($this->tmp.'/web.php', '<?php $f = []; function add_action() {} function add_filter($t, $c) { $GLOBALS["f"][$t] = $c; } include $argv[1]; echo json_encode([$f["got_rewrite"] ?? null, $f["got_url_rewrite"] ?? null]);');
+
+        $loaded = new Process([PHP_BINARY, $this->tmp.'/web.php', $plugin]);
+        $loaded->run();
+
+        $this->assertSame('["__return_true","__return_true"]', $loaded->getOutput(), $loaded->getErrorOutput());
+    }
+
     /** WP-CLI loads the plugin as a must-use plugin; it must not take over the run. */
     public function test_the_shipped_plugin_runs_its_actions_only_as_the_main_script(): void
     {
         $plugin = dirname(__DIR__, 6).'/core/resources/sources/github.com/wordpress/wordpress/files/wp-content/mu-plugins/panelalpha-app.php';
-        file_put_contents($this->tmp.'/host.php', '<?php function add_action() {} include $argv[1]; echo "host still running";');
+        file_put_contents($this->tmp.'/host.php', '<?php function add_action() {} function add_filter() {} include $argv[1]; echo "host still running";');
 
         $loaded = new Process([PHP_BINARY, $this->tmp.'/host.php', $plugin, 'core', 'version']);
         $loaded->run();

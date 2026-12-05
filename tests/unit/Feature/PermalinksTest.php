@@ -37,11 +37,13 @@ class PermalinksTest extends TestCase
             $response->json('exit_code'),
             'Setting permalink structure failed: ' . (string)($response->json('stdout') ?? '')
         );
+        // The structure alone writes the rules to .htaccess: the engine's WP-CLI says the webserver rewrites URLs.
         $response = $this->wpCli($username, [
-            "eval",
-            "insert_with_markers(get_home_path() . '.htaccess', 'WordPress', (new WP_Rewrite)->mod_rewrite_rules());",
+            'eval',
+            "echo file_get_contents(get_home_path() . '.htaccess');",
             "--path={$path}",
         ]);
+        $this->assertStringContainsString('RewriteRule . /index.php [L]', (string) $response->json('stdout'));
     }
 
     public function test_permalink_returns_http_200(): void
