@@ -346,9 +346,12 @@ switch_proxy_server() {
 
     render_vhosts || rollback
 
-    # The PHP server behind nginx-proxy (or the internal one behind the edge) starts and is checked before the front
-    # moves: the front's own render happens above, so nothing is discovered after 80/443 has been taken over.
+    # The two servers never share a host port, so exactly one of them is up while they swap. Nothing is discovered in
+    # that window that the render above did not already produce: the configuration is written, and the only steps left
+    # are starting the container that reads it and checking that it answers.
     if [ "$server" = nginx-proxy ]; then
+        # The internal nginx-proxy goes first: it holds the Admin Area's port, projects' extra ports and every raw
+        # TCP/UDP rule, which the front is about to take back.
         docker compose -f $ENGINE_DIR/docker-compose.yml rm -sf sites-proxy >/dev/null 2>&1 || true
         local backend
         backend=$(php_server_link)
@@ -356,18 +359,21 @@ switch_proxy_server() {
             docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-backend || rollback
             docker compose -f $ENGINE_DIR/docker-compose.yml restart sites-backend >/dev/null 2>&1 || rollback
         fi
+        docker compose -f $ENGINE_DIR/docker-compose.yml down sites-http >/dev/null 2>&1 || true
+        docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-http || rollback
     else
+        # The edge server takes 80/443 from the front first; only then can the internal nginx-proxy start, because it
+        # keeps every other port the front held.
         docker compose -f $ENGINE_DIR/docker-compose.yml rm -sf sites-backend >/dev/null 2>&1 || true
+        docker compose -f $ENGINE_DIR/docker-compose.yml down sites-http >/dev/null 2>&1 || true
         docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-proxy || rollback
         if ! wait_for internal_proxy_answers 60; then
             echo "The internal nginx-proxy did not answer on 127.0.0.1:8099"
             rollback
         fi
+        docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-http || rollback
     fi
 
-    # The front is the last thing to move, and it is stopped first: both servers bind 80/443 on the host.
-    docker compose -f $ENGINE_DIR/docker-compose.yml down sites-http >/dev/null 2>&1 || true
-    docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-http || rollback
     if ! wait_for front_answers 60; then
         echo "The new '$server' proxy server did not answer on 80/443"
         rollback
