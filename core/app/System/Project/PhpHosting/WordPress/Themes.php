@@ -9,6 +9,33 @@ final class Themes
 {
     use RunsExtensionCommands;
 
+    /**
+     * WP-CLI 2.8's `theme list` asks wordpress.org about every installed theme in turn, one request each and on every
+     * run, only to flag one whose version is ahead of the directory's. The update check it has just made already holds
+     * each directory theme's version, so the question is answered from there: the list is the same, and a site with
+     * ten themes no longer waits for ten requests. A theme the update check does not know is not on wordpress.org,
+     * as the directory would have answered.
+     */
+    public const WPORG_VERSIONS_FROM_UPDATE_CHECK = <<<'PHP'
+        WP_CLI::add_wp_hook('themes_api', static function ($result, $action, $args) {
+            if ($action !== 'theme_information') {
+                return $result;
+            }
+            $checked = get_site_transient('update_themes');
+            $slug = (string) (((array) $args)['slug'] ?? '');
+            if (! is_object($checked) || $slug === '') {
+                return $result;
+            }
+            $known = $checked->response[$slug] ?? $checked->no_update[$slug] ?? null;
+            if ($known === null) {
+                return new WP_Error('themes_api_failed', 'Not in the update check.');
+            }
+            $version = ((array) $known)['new_version'] ?? null;
+
+            return $version === null ? $result : (object) ['slug' => $slug, 'version' => (string) $version];
+        }, 10, 3);
+        PHP;
+
     public function __construct(
         private WpCli $cli,
     ) {}
@@ -20,7 +47,7 @@ final class Themes
      */
     public function list(?string $fields = null, ?string $status = null): array
     {
-        return $this->listWith(['theme', 'list', '--format=json'], $fields, $status);
+        return $this->listWith(['theme', 'list', '--format=json', '--exec='.self::WPORG_VERSIONS_FROM_UPDATE_CHECK], $fields, $status);
     }
 
     /**
