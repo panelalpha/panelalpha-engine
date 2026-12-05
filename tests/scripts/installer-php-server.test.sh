@@ -15,7 +15,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 for fn in front_webserver move_front_to_nginx_proxy record_front_move restore_moved_front ensure_php_server_link \
-    shared_php_server start_engine_stack check_engine_stack seed_litespeed_config; do
+    requested_php_server shared_php_server start_engine_stack check_engine_stack seed_litespeed_config; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -38,6 +38,9 @@ echo_info() { printf 'info:%s\n' "$1"; }
 echo_warning() { printf 'warning:%s\n' "$1"; }
 echo_error() { printf 'error:%s\n' "$1"; return 1; }
 sleep() { :; }
+# An update without --php-webserver, unless a check says otherwise.
+ENGINE_OP=update
+PHP_WEBSERVER=''
 
 engine() { # <front>
     DIR="$TMP/engine-$RANDOM"
@@ -80,6 +83,25 @@ engine apache
 rm "$DIR/docker-compose.yml-php-server-apache"
 move_front_to_nginx_proxy "$DIR" >/dev/null
 check "a release without the variant leaves the 1.x front as it is" "apache" "$(front_webserver "$DIR")"
+
+# --php-webserver: a fresh install starts on the chosen PHP webserver, with no project to switch yet.
+for choice in apache nginx litespeed openlitespeed; do
+    engine nginx-proxy
+    ENGINE_OP=install PHP_WEBSERVER=$choice ensure_php_server_link "$DIR"
+    check "a fresh install with --php-webserver $choice links $choice" "$choice" "$(shared_php_server "$DIR")"
+done
+engine nginx-proxy
+ENGINE_OP=install PHP_WEBSERVER=account ensure_php_server_link "$DIR"
+check "a fresh install with --php-webserver account links account" "docker-compose.yml-php-server-account" \
+    "$(basename "$(readlink "$DIR/docker-compose.yml-php-server")")"
+engine nginx-proxy
+ln -s "$DIR/docker-compose.yml-php-server-nginx" "$DIR/docker-compose.yml-php-server"
+out=$(ENGINE_OP=update PHP_WEBSERVER=openlitespeed ensure_php_server_link "$DIR")
+check "an update keeps the engine's PHP webserver over --php-webserver" "nginx" "$(shared_php_server "$DIR")"
+check "  and says how to switch" "1" "$(grep -c "^warning:.*keeps 'nginx'. Switch with: bash $DIR/webserver.sh --php-webserver openlitespeed" <<<"$out")"
+out=$(ENGINE_OP=update PHP_WEBSERVER=nginx ensure_php_server_link "$DIR")
+check "  but says nothing when they are the same" "" "$out"
+check "an update asks for no PHP webserver of its own" "" "$(ENGINE_OP=update PHP_WEBSERVER=nginx requested_php_server)"
 
 check "no PHP server is not a failure under set -e" "0" "$(set -e; engine nginx-proxy; ensure_php_server_link "$DIR"; x=$(shared_php_server "$DIR"); echo $?)"
 

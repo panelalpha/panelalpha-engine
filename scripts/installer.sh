@@ -122,6 +122,9 @@ OPERATOR_TTY='/dev/tty'
 CONFIGURE_MODE=0
 # install | update — set from --software-op or detected from an existing tree.
 ENGINE_OP=''
+# The PHP webserver a fresh install starts with (--php-webserver): account (Apache in each account container, the
+# default), apache, nginx, litespeed or openlitespeed. An update keeps the engine's own.
+PHP_WEBSERVER=''
 # The repository the one-liner was asked to put on this host (--repo), and how
 # to clone it. Empty means an engine install with nothing deployed into it.
 DEPLOY_REPO=''
@@ -301,6 +304,12 @@ Usage: bash installer.sh [options]
       --trusted-front-proxies CIDRS  comma-separated CIDRs the panel trusts for
                            X-Forwarded-For (default: loopback + private ranges)
       --panel-project NAME self-project account name (default: panel)
+      --php-webserver NAME what serves PHP sites behind nginx-proxy on a fresh
+                           install: account (Apache in each account container,
+                           the default), apache, nginx, litespeed or
+                           openlitespeed (one shared webserver). LiteSpeed starts
+                           on its trial. An update keeps the engine's own; switch
+                           it later with webserver.sh --php-webserver NAME.
   -p, --package-host HOST  accepted for get.* compatibility; ignored
       --monitoring-host H  monitoring host for install status (default: monitoring.panelalpha.com)
   -d, --debug              set -x
@@ -587,6 +596,15 @@ while true; do
         QUOTA=0
         shift
         ;;
+    --php-webserver)
+        PHP_WEBSERVER="${2:-}"
+        shift
+        shift
+        ;;
+    --php-webserver=*)
+        PHP_WEBSERVER="${1#*=}"
+        shift
+        ;;
     --no-disk-space-check)
         NO_DISK_SPACE_CHECK=1
         shift
@@ -659,6 +677,16 @@ while true; do
     *) break ;;
     esac
 done
+
+case "$PHP_WEBSERVER" in
+'' | account | apache | nginx | litespeed | openlitespeed) ;;
+nginx-proxy) PHP_WEBSERVER=account ;;
+*)
+    echo "Unknown --php-webserver '$PHP_WEBSERVER': use account, apache, nginx, litespeed or openlitespeed" >&2
+    trap - EXIT
+    exit 1
+    ;;
+esac
 
 # --- resolve the edition image source (the engine-hosted panel) -------------
 # An alternative to --repo. Run before the --full-privileges/--env-var checks
@@ -1885,9 +1913,25 @@ restore_moved_front() { # <engine dir> <snapshot dir>
 # docker-compose.yml includes docker-compose.yml-php-server: none (Apache in each account container) unless one was
 # chosen with webserver.sh --set or kept by move_front_to_nginx_proxy.
 ensure_php_server_link() { # <engine dir>
-    local dir=$1
-    [ -e "$dir/docker-compose.yml-php-server" ] && return 0
-    ln -sfn "$dir/docker-compose.yml-php-server-account" "$dir/docker-compose.yml-php-server"
+    local dir=$1 server
+    if [ -e "$dir/docker-compose.yml-php-server" ]; then
+        server=$(shared_php_server "$dir")
+        if [ "$ENGINE_OP" = update ] && [ -n "$PHP_WEBSERVER" ] && [ "$PHP_WEBSERVER" != "${server:-account}" ]; then
+            echo_warning "--php-webserver chooses a fresh install's PHP webserver; this update keeps '${server:-account}'. Switch with: bash $dir/webserver.sh --php-webserver ${PHP_WEBSERVER}"
+        fi
+        return 0
+    fi
+    server=$(requested_php_server)
+    ln -sfn "$dir/docker-compose.yml-php-server-${server:-account}" "$dir/docker-compose.yml-php-server"
+}
+
+# The shared PHP webserver a fresh install was asked to start with (--php-webserver), or nothing: Apache in each
+# account container. No project exists yet, so choosing it here costs no switch.
+requested_php_server() {
+    [ "$ENGINE_OP" = update ] && return 0
+    case $PHP_WEBSERVER in
+    apache | nginx | litespeed | openlitespeed) printf '%s' "$PHP_WEBSERVER" ;;
+    esac
 }
 
 # docker-compose.yml includes docker-compose.yml-proxy-internal: none, unless an edge server holds 80/443 and
@@ -2315,6 +2359,7 @@ prepare_engine_images() {
     # An engine in edge mode is left as it is: its front is the customer's webserver and nginx-proxy already works
     # internally, so neither the front nor the PHP server moves.
     php_server=$(shared_php_server "$host")
+    [ -n "$php_server" ] || [ -e "$host/docker-compose.yml-php-server" ] || php_server=$(requested_php_server)
     front=$(front_webserver "$src")
     if [ "$internal" = nginx-proxy ]; then
         php_server=account

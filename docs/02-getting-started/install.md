@@ -34,6 +34,14 @@ curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh
 
 A few minutes later the engine is running. It prints its addresses and a command to connect your assistant. For a name of your own, or a VPS the internet cannot reach by IP, read [Troubleshooting](#troubleshooting) before you install.
 
+**Choose the PHP webserver now.** PHP sites are served by Apache inside each project's container unless you pick one shared webserver for all of them. Picking it at install time costs nothing, because there are no projects yet. Switching later rebuilds every project, and each site is down while its own project is rebuilt. Add `--php-webserver` with `apache`, `nginx`, `litespeed` or `openlitespeed`:
+
+```bash
+curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --php-webserver openlitespeed
+```
+
+`account`, the default, keeps Apache in each container. LiteSpeed starts on its trial. On an engine that is already installed, the option changes nothing, and the installer prints the command that switches instead. How each choice serves a request: [Request flow](../05-capabilities/request-flow.md).
+
 ## One-line app installation command
 
 You can install the engine and put an application from a git repository online in one command. Use the web address of the repository, the one you would open in a browser. The installer finishes setting up the engine, then creates a new **project** from that repository. It picks the project name and the site's address for you.
@@ -258,7 +266,7 @@ The source site sends the import to the engine's default IPv4, or to the public 
 On traditional PHP hosting, git runs on the VPS itself, and the engine holds each pull to the address it has just checked, so a name that changes its answer cannot lead the pull into your server's own network. git older than 2.37 ignores that setting without saying so, so the engine refuses the pull rather than run it unchecked. Ubuntu 22.04 ships git 2.34, and the installer warns about it. Upgrade git on the VPS (the git-core PPA that git-scm.com lists for Ubuntu has a current one), or add the git host's name to `EGRESS_ALLOW_HOSTS` as above to pull from it without the hold. The engine notices an upgraded git within an hour. Projects that run in their own container are not affected.
 
 **I want a different webserver.**
-A request goes proxy server → PHP webserver → PHP. The proxy server, nginx-proxy, always answers on 80 and 443: it does TLS, the Docker projects and the panel. The PHP webserver behind it, which serves your PHP sites, is your choice. By default (`account`) that is Apache inside each project's container. To serve every PHP site with one Apache, nginx, LiteSpeed or OpenLiteSpeed instead, run `bash /opt/panelalpha/shared-hosting/webserver.sh --php-webserver <apache|nginx|litespeed|openlitespeed>` (`--php-webserver account` goes back), or use `PUT /api/system/php-webserver`. The site files and PHP stay in each project; only the webserver in between changes. LiteSpeed takes a serial number with `--serial-no=<serial>` and otherwise starts on its trial. An Engine 2.x that had another webserver on 80 and 443 keeps it this way on its update; an Engine 1.0 is not updated in place. The whole flow, and what a switch does: [Request flow](../05-capabilities/request-flow.md).
+A request goes proxy server → PHP webserver → PHP. The proxy server, nginx-proxy, always answers on 80 and 443: it does TLS, the Docker projects and the panel. The PHP webserver behind it, which serves your PHP sites, is your choice. By default (`account`) that is Apache inside each project's container. To serve every PHP site with one Apache, nginx, LiteSpeed or OpenLiteSpeed instead, install with `--php-webserver <apache|nginx|litespeed|openlitespeed>`, or on an installed engine run `bash /opt/panelalpha/shared-hosting/webserver.sh --php-webserver <apache|nginx|litespeed|openlitespeed>` (`--php-webserver account` goes back), or use `PUT /api/system/php-webserver`. The site files and PHP stay in each project; only the webserver in between changes. LiteSpeed takes a serial number with `--serial-no=<serial>` and otherwise starts on its trial. An Engine 2.x that had another webserver on 80 and 443 keeps it this way on its update; an Engine 1.0 is not updated in place. The whole flow, and what a switch does: [Request flow](../05-capabilities/request-flow.md).
 
 **The installer refuses my operating system.**
 It is not one of the five listed in [Before you start](#before-you-start). Use a supported version.
