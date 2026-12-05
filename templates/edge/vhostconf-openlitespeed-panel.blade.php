@@ -1,0 +1,39 @@
+{{-- The edge server's catch-all for the bare host IP, the panel and every name no site claims (OpenLiteSpeed): the --}}
+{{-- listeners map `fallback *` here, and everything goes to the internal nginx-proxy, which routes the panel exactly --}}
+{{-- as it did when nginx-proxy held 80/443 itself. --}}
+docRoot                   /opt/panelalpha/shared-hosting/webserver-config/document-root
+
+errorlog /opt/panelalpha/shared-hosting/webserver-logs/{{ $slug }}/fallback/error.log {
+  logLevel                WARNING
+  useServer               0
+  rollingSize             100M
+  keepDays                30
+  compressArchive         1
+}
+
+accesslog /opt/panelalpha/shared-hosting/webserver-logs/{{ $slug }}/fallback/access.log {
+  useServer               0
+  rollingSize             100M
+  keepDays                30
+  compressArchive         1
+}
+
+accessControl  {
+  allow                   *
+}
+
+# The engine's own certificate: the bare host IP and every name no site claims answer with it.
+vhssl  {
+  keyFile                 {{ $ssl_cert_key_file }}
+  certFile                {{ $ssl_cert_file }}
+}
+
+context / {
+  type                    proxy
+  handler                 proxy-nginx-proxy
+  addDefaultCharset       off
+}
+
+websocket / {
+  address                 {{ $edge_proxy_host }}:{{ $edge_proxy_port }}
+}

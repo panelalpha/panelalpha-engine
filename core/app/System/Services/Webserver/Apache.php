@@ -57,6 +57,20 @@ class Apache extends AbstractWebserver implements WebserverInterface
     {
         $confPath = $this->system->engineDirPath().'/webserver-config/apache/vhosts/app-lite.conf';
         $appLiteProxyEnabled = (bool) config('env.APP_LITE_PROXY_ENABLED');
+        if ($this->isEdge()) {
+            // The edge server's catch-all: the bare host IP and the panel, forwarded to the internal nginx-proxy. It
+            // is written to app-lite.conf, which Apache reads first, so an unmatched name never lands on a site.
+            $template = $this->system->filesystem()->fileGetContents(
+                $this->system->templatesDirPath().'/edge/virtualHost-apache-panel.blade.php'
+            );
+            $this->system->filesystem()->filePutContents(
+                $confPath,
+                Blade::render($template, ['slug' => 'apache', ...$this->edgePanelTemplateVars()])
+            );
+            $this->system->exec(Privileged::files()->makeDirectories($this->system->engineDirPath().'/webserver-logs/apache/app-lite'));
+
+            return;
+        }
         if (! $appLiteProxyEnabled || $this->behindFront()) {
             $this->system->runProcess(Privileged::files()->removeIfExists($confPath));
 
@@ -92,10 +106,40 @@ class Apache extends AbstractWebserver implements WebserverInterface
 
     public function createDomainConfig(Domain $domain): void
     {
+        if ($this->isEdge() && $domain->getUser()->getTemplate() === 'dind') {
+            $this->createDockerDomainConfig($domain);
+
+            return;
+        }
+
         $virtualHostTemplate = file_get_contents($this->system->templatesDirPath().'/virtualHost-apache.blade.php');
 
         $templateVars = $this->domainTemplateVars($domain);
         $virtualHost = Blade::render($virtualHostTemplate, $templateVars);
+        $virtualHostPath = $this->system->engineDirPath().'/webserver-config/apache/vhosts/'.$domain->domain.'.conf';
+        $this->system->filesystem()->filePutContents($virtualHostPath, $virtualHost);
+
+        $this->system->exec(Privileged::files()->makeDirectories($this->system->engineDirPath().'/webserver-logs/apache/'.$domain->domain));
+    }
+
+    /** Apache loads the `.crt` its own certificate store holds, not nginx's `.pem`. */
+    protected function edgeHasCertificate(\App\System\Project\Domain $connection): bool
+    {
+        return $connection->hasSslCertificate();
+    }
+
+    /**
+     * The edge server's vhost for a Docker project: TLS with the project's own certificate, then everything, upgrades
+     * included, to the internal nginx-proxy on loopback.
+     */
+    private function createDockerDomainConfig(Domain $domain): void
+    {
+        $template = file_get_contents($this->system->templatesDirPath().'/edge/virtualHost-apache-docker.blade.php');
+        $virtualHost = Blade::render($template, [
+            'slug' => 'apache',
+            ...$this->edgeDockerTemplateVars($domain),
+            'https_port' => 443,
+        ]);
         $virtualHostPath = $this->system->engineDirPath().'/webserver-config/apache/vhosts/'.$domain->domain.'.conf';
         $this->system->filesystem()->filePutContents($virtualHostPath, $virtualHost);
 

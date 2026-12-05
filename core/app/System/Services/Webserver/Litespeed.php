@@ -83,6 +83,7 @@ class Litespeed extends AbstractWebserver implements WebserverInterface
 
         $this->system->filesystem()->filePutContents($currentConfigPath, $newConfig);
         $this->applyCloudflareRealIpConfig();
+        $this->applyEdgeProxyProcessor();
     }
 
     /** @return array<string> listeners of their own for the app proxy areas on a port other than 80 and 443 */
@@ -113,6 +114,10 @@ class Litespeed extends AbstractWebserver implements WebserverInterface
 
     private function domainVirtualHost(Domain $domain, bool $cacheEnabled, string $virtualHostTemplate, string $virtualHostConfigTemplate): string
     {
+        if ($this->isEdge() && $domain->getUser()->getTemplate() === 'dind') {
+            return $this->edgeDockerVirtualHost($domain);
+        }
+
         $user = $domain->getUser();
         $cacheStorePath = $this->prepareCacheStore($user, $domain, $cacheEnabled);
         $templateVars = $this->domainTemplateVars($domain, $user, $cacheEnabled, $cacheStorePath);

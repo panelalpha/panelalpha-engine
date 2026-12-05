@@ -86,6 +86,18 @@ http {
             resolver 127.0.0.54 valid=30s;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header Upgrade $http_upgrade;
+@if (!empty($edge_upstream))
+{{-- As the edge server, this catch-all is the internal nginx-proxy's only client: it names the visitor and the scheme,
+     which the proxy routes the panel and unknown names with. --}}
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header X-Forwarded-Host $host;
+            proxy_set_header X-Forwarded-Port $server_port;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
+@endif
             proxy_ssl_server_name on;
             proxy_ssl_name $host;
             set $fallbackproxyhost {{ $fallback_proxy_host }};
@@ -118,6 +130,18 @@ http {
             resolver 127.0.0.54 valid=30s;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header Upgrade $http_upgrade;
+@if (!empty($edge_upstream))
+{{-- As the edge server, this catch-all is the internal nginx-proxy's only client: it names the visitor and the scheme,
+     which the proxy routes the panel and unknown names with. --}}
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header X-Forwarded-Host $host;
+            proxy_set_header X-Forwarded-Port $server_port;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
+@endif
             proxy_ssl_server_name on;
             proxy_ssl_name $host;
             set $fallbackproxyhost {{ $fallback_proxy_host }};

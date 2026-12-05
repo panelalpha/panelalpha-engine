@@ -220,7 +220,7 @@ trait LiteSpeedTrait
      */
     private function appLiteListeners(): array
     {
-        if (! config('env.APP_LITE_PROXY_ENABLED') || $this->behindFront()) {
+        if (! config('env.APP_LITE_PROXY_ENABLED') || $this->behindFront() || $this->isEdge()) {
             return [[], [], []];
         }
 
@@ -309,6 +309,120 @@ trait LiteSpeedTrait
         return $virtualHosts;
     }
 
+    /**
+     * An edge server's vhost for a Docker project: TLS ends at the listener, and everything goes to the internal
+     * nginx-proxy on loopback. Only the vhost config is a proxy; the main-config entry is the edge virtualhost
+     * template, whose document root holds nothing but the ACME challenge.
+     */
+    private function edgeDockerVirtualHost(Domain $domain): string
+    {
+        $slug = $this->getSlug();
+        $extension = $slug === 'litespeed' ? 'xml' : 'conf';
+        $template = $this->system->filesystem()->fileGetContents(
+            $this->system->templatesDirPath()."/edge/vhostconf-{$slug}-docker.blade.php"
+        );
+        $config = Blade::render($template, [
+            'slug' => $slug,
+            ...$this->edgeDockerTemplateVars($domain),
+        ]);
+        $configPath = $this->system->engineDirPath()."/webserver-config/{$slug}/vhosts/{$domain->domain}.{$extension}";
+        $this->system->filesystem()->filePutContents($configPath, $config, '994:994');
+        $this->system->exec(Privileged::files()->makeDirectories(
+            $this->system->engineDirPath()."/webserver-logs/{$slug}/{$domain->domain}"
+        ));
+
+        $entry = $this->system->filesystem()->fileGetContents(
+            $this->system->templatesDirPath()."/edge/virtualhost-{$slug}-docker.blade.php"
+        );
+
+        return Blade::render($entry, ['domain' => $domain->domain]);
+    }
+
+    /** The edge server's catch-all vhost config: `fallback *` maps here, and everything goes to the internal proxy. */
+    private function rebuildEdgePanelVirtualHostConfig(): void
+    {
+        $slug = $this->getSlug();
+        $template = $this->system->filesystem()->fileGetContents(
+            $this->system->templatesDirPath()."/edge/vhostconf-{$slug}-panel.blade.php"
+        );
+        $config = Blade::render($template, ['slug' => $slug, ...$this->edgePanelTemplateVars()]);
+        $configPath = $this->system->engineDirPath()."/webserver-config/{$slug}/vhosts/fallback.".($slug === 'litespeed' ? 'xml' : 'conf');
+        $this->system->filesystem()->filePutContents($configPath, $config, '994:994');
+        $this->system->exec(Privileged::files()->makeDirectories(
+            $this->system->engineDirPath()."/webserver-logs/{$slug}/fallback"
+        ));
+    }
+
+    /**
+     * The proxy "external app" the edge server's Docker-project vhosts name: one entry in the main config while this
+     * server is the edge, removed when it is not.
+     */
+    private function applyEdgeProxyProcessor(): void
+    {
+        $slug = $this->getSlug();
+        if ($slug === 'litespeed') {
+            $this->applyLitespeedEdgeProxyProcessor();
+
+            return;
+        }
+
+        $configPath = $this->system->engineDirPath().'/webserver-config/openlitespeed/httpd_config.conf';
+        $config = $this->system->filesystem()->fileGetContents($configPath);
+        $hadBlock = str_contains($config, '# panelalpha-edge-proxy-begin');
+        $config = preg_replace('/# panelalpha-edge-proxy-begin.*?# panelalpha-edge-proxy-end\s*/s', '', $config) ?? $config;
+        if (! $this->isEdge()) {
+            if ($hadBlock) {
+                $this->system->filesystem()->filePutContents($configPath, trim($config)."\n");
+            }
+
+            return;
+        }
+        $block = "# panelalpha-edge-proxy-begin\n"
+            ."extprocessor proxy-nginx-proxy {\n"
+            ."  type                    proxy\n"
+            .'  address                 http://'.ProxyServer::internalUpstream()."\n"
+            ."  maxConns                100\n"
+            ."  initTimeout             60\n"
+            ."  retryTimeout            0\n"
+            ."  respBuffer              0\n"
+            ."  autoStart               1\n"
+            ."}\n"
+            .'# panelalpha-edge-proxy-end';
+        $this->system->filesystem()->filePutContents($configPath, trim($config)."\n\n".$block."\n");
+    }
+
+    private function applyLitespeedEdgeProxyProcessor(): void
+    {
+        $configPath = $this->system->engineDirPath().'/webserver-config/litespeed/httpd_config.xml';
+        $config = $this->system->filesystem()->fileGetContents($configPath);
+        $hadBlock = str_contains($config, '<!-- panelalpha-edge-proxy-begin -->');
+        $config = preg_replace('/<!-- panelalpha-edge-proxy-begin -->.*?<!-- panelalpha-edge-proxy-end -->\s*/s', '', $config) ?? $config;
+        if (! $this->isEdge()) {
+            if ($hadBlock) {
+                $this->system->filesystem()->filePutContents($configPath, $config);
+            }
+
+            return;
+        }
+        $block = "<!-- panelalpha-edge-proxy-begin -->\n"
+            ."<extProcessor>\n"
+            ."  <name>proxy-nginx-proxy</name>\n"
+            ."  <type>proxy</type>\n"
+            .'  <address>'.ProxyServer::internalUpstream()."</address>\n"
+            ."  <maxConns>100</maxConns>\n"
+            ."  <initTimeout>60</initTimeout>\n"
+            ."  <retryTimeout>0</retryTimeout>\n"
+            ."  <respBuffer>0</respBuffer>\n"
+            ."  <autoStart>1</autoStart>\n"
+            ."</extProcessor>\n"
+            .'<!-- panelalpha-edge-proxy-end -->';
+        $newConfig = preg_replace('/(<extProcessorList>\s*)/', '$1'.$block."\n", $config, 1);
+        if ($newConfig === null) {
+            throw new \Exception('Could not add the internal proxy to LiteSpeed httpd_config.xml');
+        }
+        $this->system->filesystem()->filePutContents($configPath, $newConfig);
+    }
+
     /** The domain's own LSCache store, created for the account while the cache is on. */
     private function prepareCacheStore(User $user, Domain $domain, bool $cacheEnabled): string
     {
@@ -344,7 +458,11 @@ trait LiteSpeedTrait
      */
     private function virtualHostsString(array $virtualHosts, array $otherVhosts): string
     {
-        $this->rebuildFallbackVirtualHostConfig();
+        if ($this->isEdge()) {
+            $this->rebuildEdgePanelVirtualHostConfig();
+        } else {
+            $this->rebuildFallbackVirtualHostConfig();
+        }
         $virtualHosts[] = $this->fallbackVirtualHost();
 
         foreach ($otherVhosts as $otherVhost) {

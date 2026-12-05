@@ -54,6 +54,14 @@ class Nginx extends AbstractWebserver implements WebserverInterface
         if ($templateVars['behind_front']) {
             $templateVars['fallback_proxy'] = false;
         }
+        if ($this->isEdge()) {
+            // As the edge server this front's own default server is the panel's catch-all, and it forwards to the
+            // internal nginx-proxy rather than to the panel, so one code path answers every name no site claims.
+            $templateVars['fallback_proxy'] = true;
+            $templateVars['fallback_proxy_host'] = $this->edgeProxyVars()['edge_proxy_host'];
+            $templateVars['fallback_proxy_port'] = $this->edgeProxyVars()['edge_proxy_port'];
+            $templateVars['edge_upstream'] = true;
+        }
         $conf = Blade::render($confTemplate, $templateVars);
         $this->writeCookieIsolationScript();
         $this->system->filesystem()->filePutContents($confPath, $conf);
@@ -137,11 +145,35 @@ class Nginx extends AbstractWebserver implements WebserverInterface
 
     public function createDomainConfig(Domain $domain): void
     {
+        if ($this->isEdge() && $domain->getUser()->getTemplate() === 'dind') {
+            $this->createDockerDomainConfig($domain);
+
+            return;
+        }
+
         $virtualHostTemplate = file_get_contents($this->system->templatesDirPath().'/virtualHost-nginx.blade.php');
 
         $templateVars = array_merge($this->domainTemplateVars($domain), $this->cookieIsolationTemplateVars($domain));
         $this->ensureCookieIsolationMainConfig($templateVars);
         $virtualHost = Blade::render($virtualHostTemplate, $templateVars);
+        $virtualHostPath = $this->system->engineDirPath().'/webserver-config/nginx/vhosts/'.$domain->domain.'.conf';
+        $this->system->filesystem()->filePutContents($virtualHostPath, $virtualHost);
+
+        $this->system->exec(Privileged::files()->makeDirectories($this->system->engineDirPath().'/webserver-logs/nginx/'.$domain->domain));
+    }
+
+    /**
+     * The edge server's vhost for a Docker project: TLS with the project's own certificate, then everything, upgrades
+     * included, to the internal nginx-proxy on loopback.
+     */
+    private function createDockerDomainConfig(Domain $domain): void
+    {
+        $template = file_get_contents($this->system->templatesDirPath().'/edge/virtualHost-nginx-docker.blade.php');
+        $virtualHost = Blade::render($template, [
+            'slug' => 'nginx',
+            ...$this->edgeDockerTemplateVars($domain),
+            'https_ports' => [443],
+        ]);
         $virtualHostPath = $this->system->engineDirPath().'/webserver-config/nginx/vhosts/'.$domain->domain.'.conf';
         $this->system->filesystem()->filePutContents($virtualHostPath, $virtualHost);
 
