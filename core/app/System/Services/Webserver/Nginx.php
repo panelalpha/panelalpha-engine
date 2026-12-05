@@ -239,7 +239,7 @@ class Nginx extends AbstractWebserver implements WebserverInterface
             // The front answers ACME challenges and terminates TLS for a site behind it.
             return [...$templateVars, 'http_acme_challenges_enabled' => false, 'http_acme_challenges_dir' => ''];
         }
-        $templateVars = array_merge($templateVars, $this->httpAcmeChallengeTemplateVars($domain));
+        $templateVars = array_merge($templateVars, $this->httpAcmeChallengeTemplateVars($domain), $this->siteRedirectTemplateVars($domain, false));
         if ($connection->hasServableCertificate()) {
             $templateVars = $this->withServableCertificate($templateVars, $project->projectDirPath().'/ssl-certs', $domain->domain);
         }

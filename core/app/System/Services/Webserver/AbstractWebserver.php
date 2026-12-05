@@ -8,6 +8,7 @@ use App\Models\User;
 use App\System as EngineSystem;
 use App\System\Privileged;
 use App\System\Project\Domain as ProjectDomain;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 abstract class AbstractWebserver implements WebserverInterface
@@ -314,6 +315,45 @@ abstract class AbstractWebserver implements WebserverInterface
     protected function isEdge(): bool
     {
         return $this->edge;
+    }
+
+    /**
+     * A PHP site's own redirects, for a server that answers the visitor itself (an edge server, or one with no front):
+     * Force HTTPS on :80 and the domain's redirect URL on both ports, as nginx-proxy renders them. A server behind the
+     * front gets neither: the front has redirected before a request reaches it, and every request it sees is plain
+     * HTTP, so a Force HTTPS there would loop.
+     *
+     * @return array{force_https_redirect: bool, redirect_url: ?string}
+     */
+    protected function siteRedirectTemplateVars(Domain $domain, bool $behindFront): array
+    {
+        if ($behindFront) {
+            return ['force_https_redirect' => false, 'redirect_url' => null];
+        }
+
+        return [
+            'force_https_redirect' => $domain->forceHttpsRedirectEnabled(),
+            'redirect_url' => self::renderableRedirectUrl($domain->getRedirectUrl()),
+        ];
+    }
+
+    /**
+     * A redirect URL fit to be written into any server's config: one with whitespace, quotes or a character the
+     * configs give a meaning to ($, ;, braces, backticks, a backslash, angle brackets) is left out and logged, as
+     * nginx-proxy does.
+     */
+    protected static function renderableRedirectUrl(?string $url): ?string
+    {
+        if ($url === null || $url === '') {
+            return null;
+        }
+        if (preg_match('/[\s"\'\\\\$;{}`<>]/', $url) === 1) {
+            Log::warning('Refusing to render a redirect URL with config metacharacters for a domain; clear or re-enter it in the panel.');
+
+            return null;
+        }
+
+        return $url;
     }
 
     /**

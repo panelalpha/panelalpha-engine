@@ -172,6 +172,15 @@ RewriteRule .* - [E=SERVER_PORT:%{HTTP:X-Forwarded-Port}]
 @if (!empty($cookie_isolation_rewrite))
 {!! $cookie_isolation_rewrite !!}
 @endif
+@if (empty($suspended) && !empty($redirect_url))
+RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+{{-- A % in the target is a backreference to the rewrite engine; \% is the literal one. --}}
+RewriteRule ^ {{ str_replace('%', '\\%', $redirect_url) }} [R=301,L]
+@elseif (empty($suspended) && !empty($force_https_redirect))
+RewriteCond %{HTTPS} !on
+RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+@endif
 RewriteCond %{QUERY_STRING} pmassotoken=
 RewriteRule .* - [E=pmapass:1]
 RewriteCond %{HTTP_COOKIE} PMASignonSession

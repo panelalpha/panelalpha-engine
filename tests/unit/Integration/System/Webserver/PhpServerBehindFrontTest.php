@@ -252,6 +252,46 @@ class PhpServerBehindFrontTest extends TestCase
         $this->assertSame([], array_values(array_filter($this->host->journal, static fn (string $line): bool => str_contains($line, 'removeIfExists'))));
     }
 
+    /**
+     * Behind nginx-proxy the front redirects (Force HTTPS, the redirect URL) before a request reaches the PHP server,
+     * which only ever sees plain HTTP: a Force HTTPS of its own would send the visitor round in a loop.
+     */
+    public function test_the_php_server_behind_the_front_leaves_the_redirects_to_the_front(): void
+    {
+        $forced = $this->domainWithCertificate('alice', 'alice.test', 'pem');
+        $forced->setDetails([...$forced->getDetails(), 'force_https_redirect' => true]);
+        $forced->save();
+        $moved = $this->domainWithCertificate('bob', 'bob.test', 'pem');
+        $moved->setDetails([...$moved->getDetails(), 'redirect_enabled' => true, 'redirect_url' => 'https://example.test/']);
+        $moved->save();
+
+        (new Nginx($this->host))->placeBehindFront()->rebuildConfig();
+        (new Apache($this->host))->placeBehindFront()->rebuildConfig();
+        (new Openlitespeed($this->host))->placeBehindFront()->rebuildConfig();
+        (new Litespeed($this->host))->placeBehindFront()->rebuildConfig();
+
+        foreach (['nginx/vhosts/%s.conf', 'apache/vhosts/%s.conf', 'openlitespeed/vhosts/%s.conf', 'litespeed/vhosts/%s.xml'] as $path) {
+            foreach (['alice.test', 'bob.test'] as $name) {
+                $vhost = $this->host->files['/opt/engine/webserver-config/'.sprintf($path, $name)];
+                $this->assertStringNotContainsString('https://%{HTTP_HOST}', $vhost, $path);
+                $this->assertStringNotContainsString('return 301 https://$host', $vhost, $path);
+                $this->assertStringNotContainsString('example.test', $vhost, $path);
+            }
+        }
+    }
+
+    public function test_apache_as_the_front_redirects_a_php_site_that_forces_https(): void
+    {
+        $forced = $this->domainWithCertificate('alice', 'alice.test', 'crt');
+        $forced->setDetails([...$forced->getDetails(), 'force_https_redirect' => true]);
+        $forced->save();
+
+        (new Apache($this->host))->rebuildConfig();
+
+        $vhost = $this->host->files['/opt/engine/webserver-config/apache/vhosts/alice.test.conf'];
+        $this->assertSame(1, substr_count($vhost, 'RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]'), ':80 only');
+    }
+
     public function test_as_the_front_apache_still_renders_every_project(): void
     {
         $docker = $this->domainWithCertificate('bob', 'bob.test', 'crt', ['template' => 'dind']);

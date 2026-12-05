@@ -157,6 +157,7 @@ class Litespeed extends AbstractWebserver implements WebserverInterface
         $templateVars = array_merge($templateVars, $behindFront
             ? ['http_acme_challenges_enabled' => false, 'http_acme_challenges_dir' => '']
             : $this->httpAcmeChallengeTemplateVars($domain));
+        $templateVars = array_merge($templateVars, $this->siteRedirectTemplateVars($domain, $behindFront));
         $templateVars = array_merge($templateVars, LiteSpeedCookieIsolation::templateVars(CookieScope::forDomain($domain, $user, false), true));
         if (! $behindFront && $connection->hasServableCertificate()) {
             $templateVars = $this->withServableCertificate($templateVars, $project->projectDirPath().'/ssl-certs', $domain->domain);

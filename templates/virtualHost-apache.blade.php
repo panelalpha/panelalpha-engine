@@ -23,6 +23,12 @@
         ForceType text/plain
     </Directory>
 @endif
+@if (empty($suspended) && !empty($redirect_url))
+    RedirectMatch 301 "^/(?!\.well-known/acme-challenge/)" "{!! $redirect_url !!}"
+@elseif (empty($suspended) && !empty($force_https_redirect))
+    RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+@endif
     SetEnvIfExpr "%{QUERY_STRING} =~ /pmassotoken=/" pmapass=1
     SetEnvIfExpr "%{HTTP_COOKIE} =~ /PMASignonSession/" pmapass=1
     RewriteCond %{REQUEST_URI} ^/phpmyadmin$
@@ -79,6 +85,9 @@
     SSLCertificateFile {{ $ssl_cert_file }}
     SSLCertificateKeyFile {{ $ssl_cert_key_file }}
     SSLCertificateChainFile {{ $ssl_cert_ca_file }}
+@if (empty($suspended) && !empty($redirect_url))
+    RedirectMatch 301 "^/" "{!! $redirect_url !!}"
+@endif
 @if (!empty($cookie_isolation_request))
     {!! $cookie_isolation_request !!}
 @endif

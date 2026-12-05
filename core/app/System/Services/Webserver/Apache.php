@@ -180,6 +180,7 @@ class Apache extends AbstractWebserver implements WebserverInterface
             // The front answers ACME challenges and terminates TLS for a site behind it.
             $behindFront ? ['http_acme_challenges_enabled' => false, 'http_acme_challenges_dir' => ''] : $this->httpAcmeChallengeTemplateVars($domain),
             ApacheCookieIsolation::templateVars(CookieScope::forDomain($domain, $user, false)),
+            $this->siteRedirectTemplateVars($domain, $behindFront),
         );
         if (! $behindFront && $connection->hasSslCertificate()) {
             $templateVars = $this->withSslCertificate($templateVars, $project->projectDirPath().'/ssl-certs', $domain->domain);
