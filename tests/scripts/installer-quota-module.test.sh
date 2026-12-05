@@ -1,8 +1,10 @@
 #!/bin/bash
 #
-# installer.sh's configure_quota() installs linux-modules-extra when the running kernel has no quota_v2 module, as
-# Ubuntu cloud images ship it, before configure-quota.sh runs: only on Ubuntu, only with quota on, and the metapackage
-# only on the generic kernel it follows. A failed install leaves configure-quota.sh's own warning.
+# installer.sh's configure_quota(): with quota on it marks the host as one where quota is wanted (the root broker's
+# daily check reads the mark), runs ensure-quota-module.sh, which installs linux-modules-extra for the running kernel
+# when quota_v2 is missing, and then configure-quota.sh; with --no-quota it removes the mark and runs neither. A module
+# that cannot be installed is a warning, never a failed install. ensure-quota-module.sh itself is
+# tests/scripts/ensure-quota-module.test.sh.
 #
 #   bash tests/scripts/installer-quota-module.test.sh
 #
@@ -14,11 +16,10 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-for fn in configure_quota ensure_quota_module os_release_id; do
-    sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
-done
+sed -n '/^QUOTA_WANTED_FILE=/p; /^configure_quota() {/,/^}$/p' "$SCRIPT_DIR/installer.sh" >"$TMP/funcs.sh"
 # shellcheck source=/dev/null
 source "$TMP/funcs.sh"
+QUOTA_WANTED_FILE="$TMP/data/quota-wanted"
 
 PASS=0
 FAIL=0
@@ -35,73 +36,33 @@ check() {
 
 echo_info() { printf 'info:%s\n' "$1"; }
 echo_warning() { printf 'warning:%s\n' "$1"; }
-
-# The host, from files in $TMP: has-module (modinfo finds quota_v2), apt-fails, load-fails, and the kernel release.
-log() { echo "$1" >>"$TMP/calls"; }
-modinfo() { log "modinfo $*"; [ -f "$TMP/has-module" ]; }
-uname() { cat "$TMP/kernel"; }
-apt-get() {
-    log "apt-get $*"
-    [ -f "$TMP/apt-fails" ] && return 100
-    touch "$TMP/has-module"
+bash() {
+    echo "${1##*/}" >>"$TMP/calls"
+    [ "${1##*/}" = ensure-quota-module.sh ] && [ -f "$TMP/module-fails" ] && return 1
+    return 0
 }
-modprobe() { log "modprobe $*"; [ ! -f "$TMP/load-fails" ]; }
-bash() { log "configure-quota $*"; }
-OS_RELEASE_FILE="$TMP/os-release"
+reset() { rm -f "$TMP/calls" "$TMP/module-fails"; touch "$TMP/calls"; }
+calls() { tr '\n' ',' <"$TMP/calls" | sed 's/,$//'; }
 
-host() { # <os id> <kernel> [has-module]
-    rm -f "$TMP/calls" "$TMP/has-module" "$TMP/apt-fails" "$TMP/load-fails"
-    printf 'NAME="X"\nID=%s\n' "$1" >"$OS_RELEASE_FILE"
-    echo "$2" >"$TMP/kernel"
-    [ "${3:-}" = has-module ] && touch "$TMP/has-module"
-    touch "$TMP/calls"
-    QUOTA=1
-}
-calls() { grep -v '^modinfo' "$TMP/calls" | tr '\n' ',' | sed 's/,$//'; }
-
-host ubuntu 6.8.0-147-generic
+reset
+QUOTA=1
 out=$(configure_quota)
-check "a generic Ubuntu kernel without quota_v2 gets the module, for this kernel and the next ones, before configure-quota.sh" \
-    "apt-get install -y -q --no-install-recommends linux-modules-extra-6.8.0-147-generic linux-image-extra-virtual,modprobe quota_v2,configure-quota /opt/panelalpha/shared-hosting/scripts/configure-quota.sh" \
-    "$(calls)"
-check "  and says why" "1" "$(grep -c '^info:The kernel has no quota_v2 module; installing linux-modules-extra-6.8.0-147-generic linux-image-extra-virtual' <<<"$out")"
+check "quota on: the module is ensured, then quota configured" "ensure-quota-module.sh,configure-quota.sh" "$(calls)"
+check "  and the host is marked as one where quota is wanted" "yes" "$([ -f "$QUOTA_WANTED_FILE" ] && echo yes)"
+check "  with nothing to warn about" "0" "$(grep -c '^warning:' <<<"$out")"
 
-host ubuntu 6.8.0-1073-aws
-configure_quota >/dev/null
-check "another flavour gets only its own package: the metapackage would add a generic kernel" \
-    "apt-get install -y -q --no-install-recommends linux-modules-extra-6.8.0-1073-aws,modprobe quota_v2,configure-quota /opt/panelalpha/shared-hosting/scripts/configure-quota.sh" \
-    "$(calls)"
+reset
+touch "$TMP/module-fails"
+out=$(configure_quota)
+check "a module that cannot be installed warns, and configure-quota.sh still runs" "ensure-quota-module.sh,configure-quota.sh 1" \
+    "$(calls) $(grep -c '^warning:The running kernel has no quota_v2 module' <<<"$out")"
 
-host ubuntu 6.8.0-147-generic has-module
-configure_quota >/dev/null
-check "a kernel that has quota_v2 installs nothing" "configure-quota /opt/panelalpha/shared-hosting/scripts/configure-quota.sh" "$(calls)"
-
-host debian 6.1.0-28-amd64
-configure_quota >/dev/null
-check "another distribution installs nothing: the package is Ubuntu's" "configure-quota /opt/panelalpha/shared-hosting/scripts/configure-quota.sh" "$(calls)"
-
-host ubuntu 6.8.0-147-generic
+reset
 QUOTA=0
 out=$(configure_quota)
-check "--no-quota installs nothing and runs nothing" "" "$(calls)"
+check "--no-quota runs nothing" "" "$(calls)"
+check "  removes the mark, so the daily check leaves the host alone" "no" "$([ -f "$QUOTA_WANTED_FILE" ] && echo yes || echo no)"
 check "  and keeps its warning" "1" "$(grep -c '^warning:Skipping filesystem quota (--no-quota)' <<<"$out")"
-
-host ubuntu 6.8.0-147-generic
-touch "$TMP/apt-fails"
-out=$(configure_quota)
-check "a failed install still runs configure-quota.sh, which warns that limits are not enforced" \
-    "apt-get install -y -q --no-install-recommends linux-modules-extra-6.8.0-147-generic linux-image-extra-virtual,configure-quota /opt/panelalpha/shared-hosting/scripts/configure-quota.sh" \
-    "$(calls)"
-check "  and says what it could not install" "1" "$(grep -c '^warning:Could not install linux-modules-extra-6.8.0-147-generic' <<<"$out")"
-
-host ubuntu 6.8.0-147-generic
-touch "$TMP/load-fails"
-out=$(configure_quota)
-check "a module that does not load is said so, and configure-quota.sh still runs" "1 1" \
-    "$(grep -c '^warning:.*quota_v2 did not load' <<<"$out") $(grep -c '^configure-quota' "$TMP/calls")"
-
-OS_RELEASE_FILE="$TMP/missing"
-check "an unreadable os-release reads as no distribution" "" "$(os_release_id)"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

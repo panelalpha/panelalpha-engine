@@ -14,5 +14,7 @@ class HostScriptReportTest extends TestCase
 
         $this->assertStringContainsString("\nFAILED = '".HostScriptReport::TENANT_NETWORK_FIREWALL."'\n", $tenantNetwork);
         $this->assertStringContainsString("\nfirewall_failed=".HostScriptReport::HOST_FIREWALL."\n", $entrypoint);
+        $quotaModule = (string) file_get_contents(dirname(__DIR__, 4).'/config/root-broker/services/quota-module/run');
+        $this->assertStringContainsString(' '.HostScriptReport::QUOTA_MODULE." \\\n", $quotaModule);
     }
 }

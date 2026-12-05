@@ -345,7 +345,7 @@ Show the system information. Did the host firewall script and the project
 network guard run fine the last time? If not, what failed?
 ```
 
-Mode: read. Tools: `system_info`. Check: `host_firewall` and `tenant_network_firewall` each say whether they are failing, and a failing one carries the warning with the command that fixes it.
+Mode: read. Tools: `system_info`. Check: `host_firewall`, `tenant_network_firewall` and `quota_module` each say whether they are failing, and a failing one carries the warning with the command that fixes it.
 
 **Extra IP addresses**
 

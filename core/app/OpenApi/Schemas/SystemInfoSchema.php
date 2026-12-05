@@ -178,6 +178,15 @@ use OpenApi\Attributes as OA;
             allOf: [new OA\Schema(ref: '#/components/schemas/HostScriptReport')],
         ),
         new OA\Property(
+            property: 'quota_module',
+            description: 'The quota_v2 kernel module that filesystem quota needs (scripts/ensure-quota-module.sh), which the root '
+                .'broker checks at every start and daily, and installs from linux-modules-extra for the running kernel '
+                .'after a kernel update left it out. Failing: the module is missing and could not be installed, so project '
+                .'disk and inode limits are not enforced. Null for a token scoped to projects.',
+            nullable: true,
+            allOf: [new OA\Schema(ref: '#/components/schemas/HostScriptReport')],
+        ),
+        new OA\Property(
             property: 'host',
             description: 'The machine the engine runs on. Each field is null when it cannot be read. Null for a token scoped to projects.',
             properties: [

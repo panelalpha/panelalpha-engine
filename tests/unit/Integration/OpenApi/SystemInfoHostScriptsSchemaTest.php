@@ -32,7 +32,7 @@ class SystemInfoHostScriptsSchemaTest extends TestCase
         $schemas = json_decode(File::get(base_path($this->dir.'/spec/api-docs.json')), true)['components']['schemas'];
         $info = $schemas['SystemInfo']['properties'];
 
-        foreach (['tenant_network_firewall', 'host_firewall'] as $field) {
+        foreach (['tenant_network_firewall', 'host_firewall', 'quota_module'] as $field) {
             $this->assertSame([['$ref' => '#/components/schemas/HostScriptReport']], $info[$field]['allOf'], $field);
             $this->assertTrue($info[$field]['nullable'], $field);
         }

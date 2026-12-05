@@ -82,6 +82,7 @@ class SystemController extends Controller
             'orphan_account_containers' => self::orphanAccountContainers($system, $caller),
             'tenant_network_firewall' => (new HostScriptReport($system, HostScriptReport::TENANT_NETWORK_FIREWALL))->reportFor($caller),
             'host_firewall' => (new HostScriptReport($system, HostScriptReport::HOST_FIREWALL))->reportFor($caller),
+            'quota_module' => (new HostScriptReport($system, HostScriptReport::QUOTA_MODULE))->reportFor($caller),
         ];
 
         return new JsonResponse([

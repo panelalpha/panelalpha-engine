@@ -2153,42 +2153,22 @@ restart_docker_without_its_chains() {
 }
 
 # Without it every setquota the engine runs is a no-op. Never fatal: a
-# host that cannot have quota still gets an engine, and is told why.
+# host that cannot have quota still gets an engine, and is told why. The mark
+# tells the root broker's daily check (ensure-quota-module.sh) that quota is
+# wanted here, so a kernel update that drops the module is put right or reported.
+QUOTA_WANTED_FILE=/opt/panelalpha/shared-hosting/data/quota-wanted
 configure_quota() {
     if [ "$QUOTA" != 1 ]; then
+        rm -f "$QUOTA_WANTED_FILE"
         echo_warning "Skipping filesystem quota (--no-quota): project disk limits will not be enforced"
         return
     fi
-    ensure_quota_module
+    mkdir -p "${QUOTA_WANTED_FILE%/*}" && touch "$QUOTA_WANTED_FILE"
+    # Ubuntu's cloud kernels keep quota_v2 in linux-modules-extra, which cloud images leave out.
+    bash /opt/panelalpha/shared-hosting/scripts/ensure-quota-module.sh ||
+        echo_warning "The running kernel has no quota_v2 module; project disk limits will not be enforced until it has"
     bash /opt/panelalpha/shared-hosting/scripts/configure-quota.sh ||
         echo_warning "Could not turn on filesystem quota; project disk limits will not be enforced"
-}
-
-# Ubuntu's cloud kernels keep quota_v2 in linux-modules-extra, which cloud images leave out, so configure-quota.sh
-# could only warn that project limits are not enforced. The running kernel gets its package; on the generic kernel,
-# linux-image-extra-virtual keeps the module in the kernels later updates install. Another flavour (aws, azure, gcp)
-# gets only its own package: the metapackage would add a generic kernel beside it. Never fatal: configure-quota.sh
-# still warns when the module is missing.
-ensure_quota_module() {
-    local kernel packages
-    modinfo quota_v2 >/dev/null 2>&1 && return 0
-    [ "$(os_release_id)" = ubuntu ] || return 0
-    kernel=$(uname -r)
-    packages=("linux-modules-extra-${kernel}")
-    case $kernel in
-    *-generic) packages+=(linux-image-extra-virtual) ;;
-    esac
-    echo_info "The kernel has no quota_v2 module; installing ${packages[*]} so project disk limits are enforced"
-    if ! DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${packages[@]}" >/dev/null 2>&1; then
-        echo_warning "Could not install ${packages[*]}"
-        return 0
-    fi
-    modprobe quota_v2 >/dev/null 2>&1 || echo_warning "linux-modules-extra-${kernel} is installed but quota_v2 did not load"
-}
-
-# The distribution's ID from os-release (ubuntu, debian, ...); empty when it cannot be read.
-os_release_id() {
-    (. "${OS_RELEASE_FILE:-/etc/os-release}" 2>/dev/null && printf '%s' "${ID:-}") || true
 }
 
 # nosuid,nodev on the account homes, where a tenant's root container leaves host-root files. Never fatal.
