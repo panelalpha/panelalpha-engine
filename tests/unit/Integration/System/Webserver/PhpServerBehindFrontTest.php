@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Webserver;
 
+use App\Jobs\RemoveOpenlitespeedConfigBackups;
 use App\Models\Domain;
 use App\Models\Setting;
 use App\System;
@@ -11,6 +12,7 @@ use App\System\Services\Webserver\Litespeed;
 use App\System\Services\Webserver\Nginx;
 use App\System\Services\Webserver\Openlitespeed;
 use App\System\Services\Webserver\WebserverInterface;
+use Illuminate\Support\Facades\Bus;
 use ReflectionProperty;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\TestNetwork;
@@ -212,31 +214,27 @@ class PhpServerBehindFrontTest extends TestCase
 
     public function test_an_openlitespeed_render_removes_the_backups_its_admin_leaves_and_keeps_the_config(): void
     {
-        $engine = sys_get_temp_dir().'/ols-backups-'.bin2hex(random_bytes(4));
-        $ols = "{$engine}/webserver-config/openlitespeed";
-        $admin = "{$engine}/webserver-config/openlitespeed-admin";
-        mkdir("{$ols}/templates", 0777, true);
-        mkdir("{$admin}/conf", 0777, true);
+        $ols = '/opt/engine/webserver-config/openlitespeed';
+        $admin = '/opt/engine/webserver-config/openlitespeed-admin';
+        // The files exist only on the host double, read through the broker's listing: www-data cannot list these
+        // directories on a real host (0750 lsadm), so a driver that globs them itself sees none of this.
         $backups = ["{$ols}/httpd_config.conf0", "{$ols}/httpd_config.conf.txt", "{$ols}/mime.properties0", "{$ols}/templates/ccl.conf0", "{$ols}/templates/rails.conf.txt", "{$admin}/conf/admin_config.conf0"];
-        foreach ([...$backups, "{$ols}/templates/ccl.conf", "{$admin}/conf/admin_config.conf"] as $file) {
-            file_put_contents($file, 'x');
+        foreach ([...$backups, "{$ols}/templates/ccl.conf", "{$admin}/conf/admin_config.conf", "{$ols}/a/b/c/deep.conf0"] as $file) {
+            $this->host->files[$file] = 'x';
         }
-        $this->host = new WebserverHostDouble(dirname(base_path()).'/templates', $engine);
-        $this->host->files["{$ols}/httpd_config.conf"] = "serverName engine\n\nlistener Default {\n  address *:80\n  secure 0\n}\n";
-        try {
-            (new Openlitespeed($this->host))->placeBehindFront()->rebuildConfig();
 
-            $removals = array_values(array_filter($this->host->journal, static fn (string $line): bool => str_contains($line, 'removeIfExists')));
-            $this->assertCount(1, $removals, 'one broker call removes them all');
-            foreach ($backups as $backup) {
-                $this->assertStringContainsString($backup, $removals[0]);
-            }
-            foreach (['httpd_config.conf"', 'ccl.conf"', 'admin_config.conf"'] as $kept) {
-                $this->assertStringNotContainsString($kept, $removals[0]);
-            }
-        } finally {
-            exec('rm -rf '.escapeshellarg($engine));
+        (new Openlitespeed($this->host))->placeBehindFront()->rebuildConfig();
+
+        $removals = array_values(array_filter($this->host->journal, static fn (string $line): bool => str_contains($line, 'removeIfExists')));
+        $this->assertCount(1, $removals, 'one broker call removes them all');
+        foreach ($backups as $backup) {
+            $this->assertStringContainsString($backup, $removals[0]);
+            $this->assertArrayNotHasKey($backup, $this->host->files);
         }
+        foreach (['httpd_config.conf"', 'ccl.conf"', 'admin_config.conf"', 'deep.conf0'] as $kept) {
+            $this->assertStringNotContainsString($kept, $removals[0]);
+        }
+        $this->assertArrayHasKey(self::OLS_CONFIG, $this->host->files);
     }
 
     public function test_an_openlitespeed_render_with_no_backups_calls_nothing_extra(): void
@@ -347,70 +345,84 @@ class PhpServerBehindFrontTest extends TestCase
 
     public function test_an_openlitespeed_reload_removes_the_backups_its_restart_writes(): void
     {
-        $engine = sys_get_temp_dir().'/ols-reload-'.bin2hex(random_bytes(4));
-        $ols = "{$engine}/webserver-config/openlitespeed";
-        mkdir("{$ols}/vhosts", 0777, true);
-        // What `lswsctrl condrestart` leaves, already on disk when it returns (OLS 1.9.5): a copy of every config file.
+        Bus::fake([RemoveOpenlitespeedConfigBackups::class]);
+        $ols = '/opt/engine/webserver-config/openlitespeed';
+        // What `lswsctrl condrestart` leaves (OLS 1.9.5): a copy of every config file.
         foreach (["{$ols}/httpd_config.conf0", "{$ols}/httpd_config.conf.txt", "{$ols}/vhosts/alice.test.conf0"] as $file) {
-            file_put_contents($file, 'x');
+            $this->host->files[$file] = 'x';
         }
-        $this->host = new WebserverHostDouble(dirname(base_path()).'/templates', $engine);
-        try {
-            (new Openlitespeed($this->host))->placeBehindFront()->reload();
-            (new Openlitespeed($this->host))->restart();
 
-            $journal = implode("\n", $this->host->journal);
-            $this->assertMatchesRegularExpression('/condrestart.*\n.*removeIfExists.*httpd_config\.conf0/', $journal, 'removed after the restart that wrote them');
-            $this->assertMatchesRegularExpression('/fullrestart.*\n.*removeIfExists.*vhosts\/alice\.test\.conf0/', $journal);
-        } finally {
-            exec('rm -rf '.escapeshellarg($engine));
-        }
+        (new Openlitespeed($this->host))->placeBehindFront()->reload();
+        $this->host->files["{$ols}/vhosts/alice.test.conf0"] = 'x';
+        (new Openlitespeed($this->host))->restart();
+
+        $journal = implode("\n", $this->host->journal);
+        $this->assertMatchesRegularExpression('/condrestart.*\n(.*relativeFilePaths.*\n)+.*removeIfExists.*httpd_config\.conf0/', $journal, 'removed after the restart that wrote them');
+        $this->assertMatchesRegularExpression('/fullrestart.*\n(.*relativeFilePaths.*\n)+.*removeIfExists.*vhosts\/alice\.test\.conf0/', $journal);
+        // Some are written a moment after lswsctrl returns: each restart looks once more, a little later.
+        Bus::assertDispatchedTimes(RemoveOpenlitespeedConfigBackups::class, 2);
+        Bus::assertDispatched(RemoveOpenlitespeedConfigBackups::class, static fn (RemoveOpenlitespeedConfigBackups $job): bool => $job->delay !== null);
+    }
+
+    public function test_the_late_cleanup_removes_the_copies_written_after_the_restart(): void
+    {
+        $late = '/opt/engine/webserver-config/openlitespeed/httpd_config.conf0';
+        $this->host->files[$late] = 'x';
+
+        (new RemoveOpenlitespeedConfigBackups)->handle($this->host);
+
+        $this->assertArrayNotHasKey($late, $this->host->files);
+        $this->assertArrayHasKey(self::OLS_CONFIG, $this->host->files);
     }
 
     public function test_an_openlitespeed_domain_delete_removes_its_vhost_file_and_a_render_prunes_stale_ones(): void
     {
-        $engine = sys_get_temp_dir().'/ols-prune-'.bin2hex(random_bytes(4));
-        $vhosts = "{$engine}/webserver-config/openlitespeed/vhosts";
-        mkdir($vhosts, 0777, true);
-        // Files on disk: the domain about to be deleted, one deleted before this fix, and the engine's own vhosts.
+        $vhosts = '/opt/engine/webserver-config/openlitespeed/vhosts';
+        // On the host double only: the domain about to be deleted, one deleted before this fix, and the engine's own.
         foreach (['alice.test.conf', 'bob.test.conf', 'bob.test.conf0', 'gone.test.conf', 'gone.test.conf.txt', 'fallback.conf', 'app-lite-ca.conf'] as $file) {
-            file_put_contents("{$vhosts}/{$file}", 'x');
+            $this->host->files["{$vhosts}/{$file}"] = 'x';
         }
-        $this->host = new WebserverHostDouble(dirname(base_path()).'/templates', $engine);
-        $this->host->files["{$engine}/webserver-config/openlitespeed/httpd_config.conf"] = "serverName engine\n";
-        try {
-            $this->domainWithCertificate('alice', 'alice.test', 'pem');
-            $this->domainWithCertificate('bob', 'bob.test', 'pem');
+        $this->domainWithCertificate('alice', 'alice.test', 'pem');
+        $this->domainWithCertificate('bob', 'bob.test', 'pem');
 
-            (new Openlitespeed($this->host))->placeBehindFront()->deleteDomainConfig('bob.test');
+        (new Openlitespeed($this->host))->placeBehindFront()->deleteDomainConfig('bob.test');
 
-            $removals = implode("\n", array_filter($this->host->journal, static fn (string $line): bool => str_contains($line, 'removeStartingWith')));
-            $this->assertStringContainsString("{$vhosts}/bob.test.conf", $removals);
-            $this->assertStringContainsString("{$vhosts}/gone.test.conf", $removals);
-            foreach (['alice.test.conf', 'fallback.conf', 'app-lite-ca.conf'] as $kept) {
-                $this->assertStringNotContainsString("{$vhosts}/{$kept}", $removals);
-            }
-            $this->assertStringNotContainsString('virtualhost bob.test', $this->host->files["{$engine}/webserver-config/openlitespeed/httpd_config.conf"]);
-        } finally {
-            exec('rm -rf '.escapeshellarg($engine));
+        $removals = implode("\n", array_filter($this->host->journal, static fn (string $line): bool => str_contains($line, 'removeStartingWith')));
+        $this->assertStringContainsString("{$vhosts}/bob.test.conf", $removals);
+        $this->assertStringContainsString("{$vhosts}/gone.test.conf", $removals);
+        foreach (['alice.test.conf', 'fallback.conf', 'app-lite-ca.conf'] as $kept) {
+            $this->assertStringNotContainsString("{$vhosts}/{$kept}", $removals);
         }
+        $this->assertStringNotContainsString('virtualhost bob.test', $this->host->files[self::OLS_CONFIG]);
     }
 
     public function test_a_name_already_gone_from_the_database_still_loses_its_openlitespeed_vhost_file(): void
     {
-        $engine = sys_get_temp_dir().'/ols-gone-'.bin2hex(random_bytes(4));
-        $vhosts = "{$engine}/webserver-config/openlitespeed/vhosts";
-        mkdir($vhosts, 0777, true);
-        file_put_contents("{$vhosts}/gone.test.conf", 'x');
-        $this->host = new WebserverHostDouble(dirname(base_path()).'/templates', $engine);
-        $this->host->files["{$engine}/webserver-config/openlitespeed/httpd_config.conf"] = "serverName engine\n";
-        try {
-            (new Openlitespeed($this->host))->placeBehindFront()->deleteDomainConfig('gone.test');
+        $vhosts = '/opt/engine/webserver-config/openlitespeed/vhosts';
+        $this->host->files["{$vhosts}/gone.test.conf"] = 'x';
 
-            $this->assertNotSame([], array_filter($this->host->journal, static fn (string $line): bool => str_contains($line, 'removeStartingWith') && str_contains($line, "{$vhosts}/gone.test.conf")));
-        } finally {
-            exec('rm -rf '.escapeshellarg($engine));
+        (new Openlitespeed($this->host))->placeBehindFront()->deleteDomainConfig('gone.test');
+
+        $this->assertNotSame([], array_filter($this->host->journal, static fn (string $line): bool => str_contains($line, 'removeStartingWith') && str_contains($line, "{$vhosts}/gone.test.conf")));
+    }
+
+    public function test_a_name_with_no_vhost_file_and_no_domain_renders_nothing(): void
+    {
+        (new Openlitespeed($this->host))->placeBehindFront()->deleteDomainConfig('never.test');
+
+        $this->assertSame([], array_filter($this->host->journal, static fn (string $line): bool => str_starts_with($line, 'put ')));
+    }
+
+    public function test_openlitespeed_lists_its_domains_through_the_broker_without_its_own_vhosts(): void
+    {
+        $vhosts = '/opt/engine/webserver-config/openlitespeed/vhosts';
+        foreach (['alice.test.conf', 'alice.test.conf0', 'gone.test.conf', 'fallback.conf', 'app-lite-ca.conf', 'app-lite-aa.conf'] as $file) {
+            $this->host->files["{$vhosts}/{$file}"] = 'x';
         }
+
+        // system:domain:cleanup deletes what this lists and is not in the database: the fallback is never one of them.
+        $this->assertSame(['alice.test', 'gone.test'], (new Openlitespeed($this->host))->listDomains());
+        $this->assertSame([], (new Openlitespeed(new WebserverHostDouble(dirname(base_path()).'/templates', '/opt/empty')))->listDomains(), 'no directory, no domains');
     }
 
     public function test_the_apache_fallback_sends_every_path_to_one_no_site_has(): void

@@ -435,4 +435,9 @@ virtualhost fallback {
   restrained              1
 }
 <<< end of /opt/engine/webserver-config/openlitespeed/httpd_config.conf
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed/vhosts"]
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed"]
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed-admin"]
 run ["/usr/local/lib/panelalpha/pa-root","compose.litespeedControl","--","/opt/engine/docker-compose.yml","condrestart"]
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed"]
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed-admin"]

@@ -244,6 +244,31 @@ abstract class AbstractWebserver implements WebserverInterface
         return $this->system->engineDirPath().'/webserver-config/'.$this->slug().'/vhosts';
     }
 
+    /**
+     * The files under $dir, relative to it, as root reads them through the broker. The engine runs as www-data, and a
+     * webserver may keep its config where www-data cannot read (OpenLiteSpeed's is 0750 lsadm), where a glob finds
+     * nothing and silently skips every cleanup.
+     *
+     * @param  int  $maxDepth  how many directories down a file may be; 0 is $dir itself
+     * @return list<string> none when $dir is missing
+     */
+    protected function filesUnder(string $dir, int $maxDepth = 0): array
+    {
+        $process = $this->system->runProcess(Privileged::files()->relativeFilePaths($dir));
+        if (! $process->isSuccessful()) {
+            return [];
+        }
+        $files = [];
+        foreach (explode("\n", $process->getOutput()) as $path) {
+            if ($path !== '' && substr_count($path, '/') <= $maxDepth) {
+                $files[] = $path;
+            }
+        }
+        sort($files);
+
+        return $files;
+    }
+
     /** The webserver this driver renders for; a driver of no known class renders for the front, as before. */
     public function slug(): string
     {

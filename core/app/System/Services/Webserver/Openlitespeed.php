@@ -2,6 +2,7 @@
 
 namespace App\System\Services\Webserver;
 
+use App\Jobs\RemoveOpenlitespeedConfigBackups;
 use App\Lib\Helpers\Config;
 use App\Models\Domain;
 use App\Models\Setting;
@@ -13,6 +14,9 @@ use Illuminate\Support\Str;
 class Openlitespeed extends AbstractWebserver implements WebserverInterface
 {
     use LiteSpeedTrait;
+
+    /** The vhosts the engine writes for itself, never a domain's. */
+    private const ENGINE_VHOSTS = ['fallback', 'app-lite-ca', 'app-lite-aa'];
 
     public function getDetails(): array
     {
@@ -51,7 +55,7 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
 
         // The rebuild leaves the name out and prunes its vhost file. A name already gone from the database is rebuilt
         // too while its file is still there, or the file (and the backups beside it) stays on disk for good.
-        if (count($domains) != count($filteredDomains) || is_file($this->domainsConfigsDirPath().'/'.$domainName.'.conf')) {
+        if (count($domains) != count($filteredDomains) || in_array($domainName.'.conf', $this->filesUnder($this->domainsConfigsDirPath()), true)) {
             $this->rebuildConfig($filteredDomains);
         }
     }
@@ -105,13 +109,12 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
      */
     private function pruneVirtualHostConfigs(array $renderedDomains): void
     {
-        $keep = ['fallback' => true, 'app-lite-ca' => true, 'app-lite-aa' => true];
+        $keep = array_fill_keys(self::ENGINE_VHOSTS, true);
         foreach ($renderedDomains as $domain) {
             $keep[(string) $domain->domain] = true;
         }
         $stale = [];
-        foreach (glob($this->domainsConfigsDirPath().'/*.conf') ?: [] as $file) {
-            $name = basename($file, '.conf');
+        foreach ($this->vhostNames() as $name) {
             if (! isset($keep[$name])) {
                 $stale[] = $name;
             }
@@ -130,15 +133,45 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
         $backups = [];
         foreach (['openlitespeed', 'openlitespeed-admin'] as $dir) {
             $root = $this->system->engineDirPath().'/webserver-config/'.$dir;
-            foreach (['', '/*', '/*/*'] as $depth) {
-                foreach (['*.conf0', '*.conf.txt', '*.properties0'] as $pattern) {
-                    array_push($backups, ...(glob($root.$depth.'/'.$pattern) ?: []));
+            foreach ($this->filesUnder($root, 2) as $file) {
+                if (preg_match('/\.(conf0|conf\.txt|properties0)$/', $file) === 1) {
+                    $backups[] = $root.'/'.$file;
                 }
             }
         }
         if ($backups !== []) {
-            $this->system->runProcess(Privileged::files()->removeIfExists(...array_values(array_unique($backups))));
+            $this->system->runProcess(Privileged::files()->removeIfExists(...$backups));
         }
+    }
+
+    /**
+     * OpenLiteSpeed does not always have its copies on disk when lswsctrl returns (they were measured 0.5-2 s later),
+     * so they are looked for once more a little after a restart; a render removes any that are left too.
+     */
+    private function removeLateConfigBackups(): void
+    {
+        try {
+            dispatch((new RemoveOpenlitespeedConfigBackups)->delay(now()->addSeconds(RemoveOpenlitespeedConfigBackups::DELAY_SECONDS)));
+        } catch (\Throwable) {
+            // No queue to take it (an install before the database is up): the next render removes them.
+        }
+    }
+
+    /**
+     * The names with a vhost file, the engine's own (the fallback and the app proxy's) left out.
+     *
+     * @return list<string>
+     */
+    private function vhostNames(): array
+    {
+        $names = [];
+        foreach ($this->filesUnder($this->domainsConfigsDirPath()) as $file) {
+            if (str_ends_with($file, '.conf')) {
+                $names[] = substr($file, 0, -5);
+            }
+        }
+
+        return $names;
     }
 
     /** @return array<string> listeners of their own for the app proxy areas on a port other than 80 and 443 */
@@ -383,28 +416,20 @@ CONFIG;
     {
         $this->system->runProcess($this->litespeedControl('condrestart'));
         $this->removeConfigBackups();
+        $this->removeLateConfigBackups();
     }
 
     public function restart(): void
     {
         $this->system->runProcess($this->litespeedControl('fullrestart'));
         $this->removeConfigBackups();
+        $this->removeLateConfigBackups();
     }
 
+    /** The domains with a vhost, read as root; the fallback and the app proxy's vhosts are not domains to clean up. */
     public function listDomains(): array
     {
-        $dir = $this->system->engineDirPath().'/webserver-config/openlitespeed/vhosts';
-        $domains = [];
-        foreach ((new \FilesystemIterator($dir)) as $file) {
-            if (! ($file instanceof \SplFileInfo)) {
-                continue;
-            }
-            if ($file->getExtension() == 'conf') {
-                $domains[] = substr($file->getFilename(), 0, -5);
-            }
-        }
-
-        return $domains;
+        return array_values(array_filter($this->vhostNames(), static fn (string $name): bool => ! in_array($name, self::ENGINE_VHOSTS, true)));
     }
 
     /** The glob stays a glob; the name is a positional argument, never shell. */

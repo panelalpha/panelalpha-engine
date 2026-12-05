@@ -110,28 +110,21 @@ class DomainPhpWebserverHttpTest extends TestCase
 
     public function test_a_domain_change_on_openlitespeed_renders_it_and_removes_the_backups_its_start_left(): void
     {
-        $engine = sys_get_temp_dir().'/domain-ols-'.bin2hex(random_bytes(4));
-        $ols = "{$engine}/webserver-config/openlitespeed";
-        mkdir("{$ols}/vhosts", 0777, true);
-        file_put_contents("{$ols}/httpd_config.conf0", 'x');
-        file_put_contents("{$ols}/vhosts/shop.test.conf.txt", 'x');
-        $this->host = new WebserverHostDouble(dirname(base_path()).'/templates', $engine);
+        $ols = '/opt/engine/webserver-config/openlitespeed';
+        // On the host double only, listed through the broker: the API runs as www-data, which cannot read this tree.
+        $this->host->files["{$ols}/httpd_config.conf0"] = 'x';
+        $this->host->files["{$ols}/vhosts/shop.test.conf.txt"] = 'x';
         $this->host->files["{$ols}/httpd_config.conf"] = "serverName engine\n\nlistener Default {\n  address *:80\n  secure 0\n}\n";
-        $this->host->webserver = $this->facadeWithRecordedFront($this->host, $this->front);
         $this->facadeState('nginx-proxy', 'openlitespeed');
-        $this->app->instance(System::class, $this->host);
-        try {
-            $this->phpSite('alice', 'shop.test');
+        $this->phpSite('alice', 'shop.test');
 
-            $this->putJson('/api/projects/alice/domains/shop.test', ['aliases' => ['www2.shop.test']])->assertOk();
+        $this->putJson('/api/projects/alice/domains/shop.test', ['aliases' => ['www2.shop.test']])->assertOk();
 
-            $this->assertStringContainsString('www2.shop.test', $this->host->files["{$ols}/httpd_config.conf"]);
-            $removals = implode("\n", array_filter($this->host->journal, static fn (string $line): bool => str_contains($line, 'removeIfExists')));
-            $this->assertStringContainsString("{$ols}/httpd_config.conf0", $removals);
-            $this->assertStringContainsString("{$ols}/vhosts/shop.test.conf.txt", $removals);
-        } finally {
-            exec('rm -rf '.escapeshellarg($engine));
-        }
+        $this->assertStringContainsString('www2.shop.test', $this->host->files["{$ols}/httpd_config.conf"]);
+        $removals = implode("\n", array_filter($this->host->journal, static fn (string $line): bool => str_contains($line, 'removeIfExists')));
+        $this->assertStringContainsString("{$ols}/httpd_config.conf0", $removals);
+        $this->assertStringContainsString("{$ols}/vhosts/shop.test.conf.txt", $removals);
+        $this->assertArrayNotHasKey("{$ols}/httpd_config.conf0", $this->host->files);
     }
 
     public function test_a_docker_projects_domain_stays_with_the_proxy_server(): void

@@ -574,3 +574,6 @@ useIpInProxyHeader 2
 # panelalpha-cloudflare-realip-end
 
 <<< end of /opt/engine/webserver-config/openlitespeed/httpd_config.conf
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed/vhosts"]
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed"]
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed-admin"]

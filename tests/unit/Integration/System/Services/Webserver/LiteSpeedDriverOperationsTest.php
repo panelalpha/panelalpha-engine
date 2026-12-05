@@ -133,44 +133,12 @@ class LiteSpeedDriverOperationsTest extends TestCase
 
     public function test_openlitespeed_lists_the_domains_it_has_a_vhost_config_for(): void
     {
-        $engine = sys_get_temp_dir().'/pa-ols-vhosts-'.bin2hex(random_bytes(4));
-        $vhosts = $engine.'/webserver-config/openlitespeed/vhosts';
-        mkdir($vhosts, 0777, true);
-        foreach (['alice.test.conf', 'bob.test.conf', 'notes.txt'] as $file) {
-            file_put_contents("{$vhosts}/{$file}", '');
-        }
-        $host = new class ($engine) extends System {
-            public function runProcessWithCallbacks(
-                string|array $cmd,
-                array $env = [],
-                int $timeout = 600,
-                ?callable $onStart = null,
-                ?callable $onOutput = null,
-                ?StepWatchdog $watchdog = null
-            ): Process {
-                throw new \LogicException('No process may start from this test.');
-            }
-
-            public function __construct(private string $engine) {}
-
-            public function engineDirPath(): string
-            {
-                return $this->engine;
-            }
-        };
-
-        try {
-            $domains = (new Openlitespeed($host))->listDomains();
-        } finally {
-            array_map('unlink', glob("{$vhosts}/*") ?: []);
-            rmdir($vhosts);
-            rmdir(dirname($vhosts));
-            rmdir(dirname($vhosts, 2));
-            rmdir($engine);
+        // Read through the broker: www-data cannot list this directory on a host (0750 lsadm).
+        foreach (['alice.test.conf', 'bob.test.conf', 'notes.txt', 'fallback.conf'] as $file) {
+            $this->host->files["/opt/engine/webserver-config/openlitespeed/vhosts/{$file}"] = '';
         }
 
-        sort($domains);
-        $this->assertSame(['alice.test', 'bob.test'], $domains);
+        $this->assertSame(['alice.test', 'bob.test'], (new Openlitespeed($this->host))->listDomains());
     }
 
     public function test_litespeed_details_report_the_running_version_and_the_stored_serial(): void

@@ -12,7 +12,9 @@ use Tests\Support\LocalRoot;
 
 /**
  * A host for the webserver drivers: files live in memory, every command and write is journaled in order, and
- * `test -e`, the broker's one-file listing and `mv` work on those files.
+ * `test -e`, the broker's one-file listing, its recursive file listing, `rm -f` and `mv` work on those files. Directory
+ * listings come from memory only, so a driver that globs a directory itself (which www-data may not be able to read on a
+ * host) finds nothing here either.
  */
 final class WebserverHostDouble extends System
 {
@@ -78,6 +80,14 @@ final class WebserverHostDouble extends System
         if (array_slice($argv, 0, 2) === ['mv', '--']) {
             $this->move($argv[2], $argv[3]);
         }
+        if (($argv[0] ?? null) === 'find' && array_slice($argv, 2) === ['-type', 'f', '-printf', '%P\\n']) {
+            return FakeProcess::ok($this->relativeFilePaths($argv[1]));
+        }
+        if (array_slice($argv, 0, 3) === ['rm', '-f', '--']) {
+            foreach (array_slice($argv, 3) as $path) {
+                unset($this->files[$path]);
+            }
+        }
 
         return FakeProcess::ok();
     }
@@ -91,6 +101,20 @@ final class WebserverHostDouble extends System
         ?StepWatchdog $watchdog = null
     ): Process {
         return $this->runProcess($cmd, $env, $timeout);
+    }
+
+    /** What the broker's `find -printf %P` prints for the in-memory files under $dir: no root, no real directory. */
+    private function relativeFilePaths(string $dir): string
+    {
+        $prefix = rtrim($dir, '/').'/';
+        $paths = [];
+        foreach (array_keys($this->files) as $file) {
+            if (str_starts_with($file, $prefix)) {
+                $paths[] = substr($file, strlen($prefix))."\n";
+            }
+        }
+
+        return implode('', $paths);
     }
 
     private function move(string $from, string $to): void

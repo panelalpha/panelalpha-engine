@@ -181,7 +181,8 @@ class LiteSpeedConfigCharacterisationTest extends TestCase
     {
         (new Openlitespeed($this->host))->deleteDomainConfig('nobody.test');
 
-        $this->assertSame([], $this->host->journal);
+        // Only the broker's look for a vhost file it might still have.
+        $this->assertSame(['run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed/vhosts"]'], $this->host->journal);
     }
 
     public function test_openlitespeed_toggle_modsecurity_on(): void
