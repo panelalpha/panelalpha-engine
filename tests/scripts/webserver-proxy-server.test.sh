@@ -35,6 +35,7 @@ check() {
 docker() {
     local args="$*"
     case "$args" in
+    *" ps -aq --filter label=com.docker.compose.project="*) return 0 ;;
     *" ps sites-http --format"*) printf 'com.panelalpha.webserver=%s\n' "$(current_proxy_server)" ;;
     *" ps -a sites-http"*) return 0 ;;
     *" exec core php artisan system:webserver:render"*) echo "render" >>"$TMP/calls" ;;

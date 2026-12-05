@@ -245,16 +245,40 @@ link_internal_proxy() {
     ln -sfn "$ENGINE_DIR/docker-compose.yml-proxy-internal-$1" "$ENGINE_DIR/docker-compose.yml-proxy-internal"
 }
 
+# The address the front listens on: nginx-proxy binds the host's own addresses, not loopback, so a probe of
+# 127.0.0.1 would call a serving front dead.
+front_probe_address() {
+    ip -o -4 addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1 || true
+}
+
+# A container of the engine project by service name. The host-state link that includes it may already name the other
+# variant, and then the service is not in the compose model and `docker compose rm` refuses it, while the container
+# still holds the ports the next server needs.
+remove_service_container() {
+    local service=$1 project ids
+    project=$(basename "$ENGINE_DIR")
+    ids=$(docker ps -aq --filter "label=com.docker.compose.project=$project" \
+        --filter "label=com.docker.compose.service=$service" 2>/dev/null)
+    if [ -n "$ids" ]; then
+        # shellcheck disable=SC2086
+        docker rm -f $ids >/dev/null 2>&1 || true
+    fi
+    docker compose -f $ENGINE_DIR/docker-compose.yml rm -sf "$service" >/dev/null 2>&1 || true
+}
+
 # The front on 80/443 answers: the port accepts a connection and, when curl is there, gives an HTTP status at all.
 # 000 means nothing answered; any status (401, 404, 503) means a webserver is serving.
 front_answers() {
+    local address
+    address=$(front_probe_address)
+    [ -n "$address" ] || address=127.0.0.1
     if command -v curl >/dev/null 2>&1; then
         local status
-        status=$(curl -sk -o /dev/null -m 10 -w '%{http_code}' "https://127.0.0.1/" 2>/dev/null)
+        status=$(curl -sk -o /dev/null -m 10 -w '%{http_code}' "https://$address/" 2>/dev/null)
         [ -n "$status" ] && [ "$status" != 000 ] && return 0
         return 1
     fi
-    timeout 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/443' >/dev/null 2>&1
+    timeout 10 bash -c "exec 3<>/dev/tcp/$address/443" >/dev/null 2>&1
 }
 
 # The internal nginx-proxy listens on loopback: any answer, including an error page, means the hop works.
@@ -322,7 +346,7 @@ switch_proxy_server() {
         link_internal_proxy "$internal_previous"
         render_vhosts || echo "The vhosts could not be rendered for the previous proxy server; its running configuration is unchanged."
         docker compose -f $ENGINE_DIR/docker-compose.yml down sites-http >/dev/null 2>&1 || true
-        docker compose -f $ENGINE_DIR/docker-compose.yml rm -sf sites-proxy >/dev/null 2>&1 || true
+        remove_service_container sites-proxy
         docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-http >/dev/null 2>&1 || true
         if [ "$internal_previous" = nginx-proxy ]; then
             docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-proxy >/dev/null 2>&1 || true
@@ -363,13 +387,13 @@ switch_proxy_server() {
     if [ "$server" = nginx-proxy ]; then
         # The internal nginx-proxy goes first: it holds the Admin Area's port, projects' extra ports and every raw
         # TCP/UDP rule, which the front is about to take back.
-        docker compose -f $ENGINE_DIR/docker-compose.yml rm -sf sites-proxy >/dev/null 2>&1 || true
+        remove_service_container sites-proxy
         docker compose -f $ENGINE_DIR/docker-compose.yml down sites-http >/dev/null 2>&1 || true
         docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-http || rollback
     else
         # The edge server takes 80/443 from the front first; only then can the internal nginx-proxy start, because it
         # keeps every other port the front held.
-        docker compose -f $ENGINE_DIR/docker-compose.yml rm -sf sites-backend >/dev/null 2>&1 || true
+        remove_service_container sites-backend
         docker compose -f $ENGINE_DIR/docker-compose.yml down sites-http >/dev/null 2>&1 || true
         docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-proxy || rollback
         if ! wait_for internal_proxy_answers 60; then
