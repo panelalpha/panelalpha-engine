@@ -31,6 +31,7 @@ use App\System\AccountContainers;
 use App\System\HostScriptReport;
 use App\System\Network;
 use App\System\Services\Webserver\Litespeed;
+use App\System\Services\Webserver\PhpServer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -530,7 +531,8 @@ class SystemController extends Controller
 
     #[OA\Put(
         path: '/system/change-webserver',
-        summary: 'Change the active webserver',
+        summary: 'Change the webserver that serves PHP sites',
+        description: 'nginx-proxy is always the front on 80/443 (TLS, Docker projects, the panel). This chooses what serves PHP hosting sites behind it: `nginx-proxy` (or `account`) keeps Apache inside each account container; apache, nginx, litespeed or openlitespeed run one shared webserver that serves every PHP site from the account files, with PHP in the account container.',
         security: [['bearerAuth' => []]],
         tags: ['System'],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
@@ -538,9 +540,9 @@ class SystemController extends Controller
             properties: [new OA\Property(
                 property: 'new_webserver',
                 type: 'string',
-                enum: ['nginx-proxy'],
-                description: 'Only nginx-proxy can be selected on this engine: every other webserver is temporarily refused because only nginx-proxy works with DinD projects.',
-                x: ['mcp-description' => 'Only nginx-proxy is accepted on this engine; every other webserver is temporarily refused.'],
+                enum: ['nginx-proxy', 'account', 'apache', 'nginx', 'litespeed', 'openlitespeed'],
+                description: 'The webserver for PHP sites behind the nginx-proxy front. `nginx-proxy` and `account` both mean Apache in each account container (the default).',
+                x: ['mcp-description' => 'PHP sites behind the nginx-proxy front: nginx-proxy/account (Apache per account, default), apache, nginx, litespeed or openlitespeed.'],
             )],
         )),
         responses: [
@@ -550,7 +552,7 @@ class SystemController extends Controller
                     new OA\Property(property: 'data', type: 'object', nullable: true),
                 ],
             )),
-            new OA\Response(response: 422, description: 'Any webserver other than nginx-proxy is temporarily refused', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'An unknown webserver, or a serial number for anything but LiteSpeed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 409, description: 'A webserver change is already running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
@@ -567,7 +569,7 @@ class SystemController extends Controller
             'serial_number' => 'nullable|string',
         ]);
 
-        self::assertWebserverChoice($params['new_webserver']);
+        $params['new_webserver'] = self::webserverChoice($params['new_webserver']);
         $serialNumber = self::serialNumberFor($params['new_webserver'], $params['serial_number'] ?? null);
 
         $system = app(System::class);
@@ -597,29 +599,23 @@ class SystemController extends Controller
     }
 
     /**
-     * Only nginx-proxy is accepted for now, being the one webserver that works with DinD projects.
+     * The PHP server to switch to, `account` named `nginx-proxy` as webserver.sh and earlier clients name it. The
+     * front stays nginx-proxy whatever is chosen, so Docker projects keep their routing.
      *
      * @throws ValidationException
      */
-    private static function assertWebserverChoice(string $webserver): void
+    private static function webserverChoice(string $webserver): string
     {
-        if (! in_array($webserver, [
-            'nginx',
-            'nginx-proxy',
-            'apache',
-            'litespeed',
-            'openlitespeed',
-        ])) {
+        if ($webserver === PhpServer::ACCOUNT) {
+            return 'nginx-proxy';
+        }
+        if ($webserver !== 'nginx-proxy' && ! PhpServer::isShared($webserver)) {
             throw ValidationException::withMessages([
                 'new_webserver' => 'Invalid value',
             ]);
         }
 
-        if ($webserver !== 'nginx-proxy') {
-            throw ValidationException::withMessages([
-                'new_webserver' => 'Switching the webserver away from nginx-proxy is temporarily disabled. Only nginx-proxy is supported right now (required for DinD projects).',
-            ]);
-        }
+        return $webserver;
     }
 
     /** @throws ValidationException when a serial number is sent for anything but LiteSpeed */

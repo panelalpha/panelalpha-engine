@@ -40,6 +40,28 @@ class ChangeWebserverAlreadyActiveTest extends TestCase
         $this->assertSame(['nginx-proxy'], $system->switches);
     }
 
+    public function test_a_php_server_behind_the_front_is_switched_to(): void
+    {
+        $system = $this->system(active: 'nginx-proxy');
+        $this->app->instance(System::class, $system);
+
+        foreach (['apache', 'nginx', 'litespeed', 'openlitespeed'] as $server) {
+            $this->putJson('/api/system/change-webserver', ['new_webserver' => $server])->assertOk();
+        }
+        $this->assertSame(['apache', 'nginx', 'litespeed', 'openlitespeed'], $system->switches);
+    }
+
+    public function test_account_names_apache_in_each_account_container_as_nginx_proxy_does(): void
+    {
+        $system = $this->system(active: 'nginx-proxy');
+        $this->app->instance(System::class, $system);
+
+        $this->putJson('/api/system/change-webserver', ['new_webserver' => 'account'])
+            ->assertOk()
+            ->assertJsonPath('message', "Webserver 'nginx-proxy' is already active; nothing was changed");
+        $this->assertSame([], $system->switches);
+    }
+
     private function system(?string $active): System
     {
         return new class ($active) extends System {

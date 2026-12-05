@@ -47,7 +47,7 @@ class SystemWebserverChangeTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'new_webserver' => $schema->string()->description('Only nginx-proxy is accepted on this engine; every other webserver is temporarily refused. One of: nginx-proxy.')->required(),
+            'new_webserver' => $schema->string()->description('The webserver for PHP sites behind the nginx-proxy front, which always stays. One of: nginx-proxy (or account: Apache in each account container, the default), apache, nginx, litespeed, openlitespeed.')->required(),
         ];
     }
 }

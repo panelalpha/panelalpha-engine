@@ -1,5 +1,5 @@
 #!/bin/bash
-# Change the engine webserver stack.
+# Change what serves PHP sites behind the nginx-proxy front (the front itself never changes).
 #
 # Used interactively and by the engine API (System::runChangeWebserverScript)
 # with --background so the API process does not wait on compose down/up.
@@ -23,21 +23,29 @@ running_webserver() {
     docker compose -f $ENGINE_DIR/docker-compose.yml ps sites-http --format '{{.Labels}}' 2>/dev/null | tr ',' '\n' | awk -F= '$1=="com.panelalpha.webserver"{print $2}'
 }
 
-# Switching to the webserver already running would recreate sites-http and rebuild every project for nothing.
-# A serial number is a change of its own, so it always runs.
+# What serves PHP sites behind the front: the label the host-state link docker-compose.yml-php-server names, or
+# `account` (Apache in each account container) when there is none.
+current_php_server() {
+    local server
+    server=$(sed -n 's/.*com\.panelalpha\.php-server=\([a-z-]*\).*/\1/p' "$ENGINE_DIR/docker-compose.yml-php-server" 2>/dev/null | head -n1)
+    echo "${server:-account}"
+}
+
+# Switching to what already serves PHP sites would rebuild every project for nothing. A serial number is a change of
+# its own, so it always runs.
 already_active() {
-    [ -z "$SERIAL_NO" ] && [ "$(running_webserver)" = "$1" ]
+    [ -z "$SERIAL_NO" ] && [ "$(running_webserver)" = nginx-proxy ] && [ "$(current_php_server)" = "$1" ]
 }
 
 print_info() {
     echo ""
-    echo "Current webserver: $(current_webserver)"
+    echo "Front on 80/443: $(current_webserver) (always nginx-proxy: TLS, Docker projects and the panel go through it)"
+    echo "PHP sites served by: $(current_php_server)"
     echo ""
-    echo "Temporarily only nginx-proxy is supported (required for DinD projects)."
-    echo "Switching to apache, nginx, litespeed, or openlitespeed is disabled."
-    echo ""
-    echo "Allowed:"
-    echo "  webserver.sh --set nginx-proxy"
+    echo "Usage: webserver.sh --set <php server> [--serial-no=<LiteSpeed serial>]"
+    echo "  nginx-proxy | account                  Apache inside each account container (the default)"
+    echo "  apache | nginx | litespeed | openlitespeed"
+    echo "                                         one shared webserver behind nginx-proxy, serving every PHP site"
     echo ""
 }
 
@@ -51,7 +59,7 @@ prepare_litespeed_serial() {
     echo "LiteSpeed serial number configured before webserver start"
 }
 
-# users:rebuild in core: through the host's Engine API from the root broker's code where the broker runs this script
+# project:rebuild in core: through the host's Engine API from the root broker's code where the broker runs this script
 # on its own files, else with the docker CLI.
 rebuild_vhosts() {
     if [ -d "$BROKER_LIB/rootbroker" ]; then
@@ -61,33 +69,36 @@ rebuild_vhosts() {
     fi
 }
 
-set_webserver() {
-    # Temporary: only nginx-proxy works correctly with DinD projects.
-    if [ "$1" != "nginx-proxy" ]; then
-        echo ""
-        echo "Switching the webserver to '$1' is temporarily disabled."
-        echo "Only nginx-proxy is supported right now (required for DinD projects)."
-        echo "Allowed: webserver.sh --set nginx-proxy"
-        echo ""
-        exit 1
-    fi
-
+# The (Open)LiteSpeed config file the engine edits, which the image seeds into an empty config directory at start.
+litespeed_config_file() {
     case $1 in
-    apache)
-        COMPOSE_FILENAME=docker-compose.yml-apache
+    litespeed) echo "$ENGINE_DIR/webserver-config/litespeed/httpd_config.xml" ;;
+    openlitespeed) echo "$ENGINE_DIR/webserver-config/openlitespeed/httpd_config.conf" ;;
+    esac
+}
+
+# Every Docker project and the panel need nginx-proxy in front; an engine still fronted by another webserver (1.x) is
+# moved, and that webserver's compose copy is kept beside it.
+ensure_nginx_proxy_front() {
+    local link="$ENGINE_DIR/docker-compose.yml-webserver"
+    if [ "$(running_webserver)" = nginx-proxy ] && grep -q 'com.panelalpha.webserver=nginx-proxy' "$link" 2>/dev/null; then
+        return 0
+    fi
+    echo "Moving the front on 80/443 to nginx-proxy"
+    docker compose -f $ENGINE_DIR/docker-compose.yml down sites-http
+    if [ -f "$link" ] && [ ! -L "$link" ]; then
+        cp -p "$link" "$link.pre-php-server"
+    fi
+    ln -sfn $ENGINE_DIR/docker-compose.yml-nginx-proxy "$link"
+}
+
+set_webserver() {
+    local server=$1 config
+    case $server in
+    nginx-proxy | account)
+        server=account
         ;;
-    nginx)
-        COMPOSE_FILENAME=docker-compose.yml-nginx
-        ;;
-    nginx-proxy)
-        COMPOSE_FILENAME=docker-compose.yml-nginx-proxy
-        ;;
-    litespeed)
-        COMPOSE_FILENAME=docker-compose.yml-litespeed
-        ;;
-    openlitespeed)
-        COMPOSE_FILENAME=docker-compose.yml-openlitespeed
-        ;;
+    apache | nginx | litespeed | openlitespeed) ;;
     *)
         echo ""
         echo "Invalid webserver '$1'"
@@ -96,23 +107,42 @@ set_webserver() {
         ;;
     esac
 
-    if already_active "$1"; then
+    if already_active "$server"; then
         echo ""
-        echo "Webserver '$1' is already active; nothing was changed."
+        echo "PHP sites are already served by '$server'; nothing was changed."
         echo ""
         exit 0
     fi
 
-    if [ "$1" == "litespeed" ] && [ -n "$SERIAL_NO" ]; then
+    if [ "$server" == "litespeed" ] && [ -n "$SERIAL_NO" ]; then
         prepare_litespeed_serial
     fi
 
-    docker compose -f $ENGINE_DIR/docker-compose.yml down sites-http
-    ln -sfn $ENGINE_DIR/$COMPOSE_FILENAME $ENGINE_DIR/docker-compose.yml-webserver
-    docker compose -f $ENGINE_DIR/docker-compose.yml up -d
+    # The PHP server being replaced stops first: its configuration is rewritten for the next one.
+    docker compose -f $ENGINE_DIR/docker-compose.yml rm -sf sites-backend >/dev/null 2>&1 || true
+    ensure_nginx_proxy_front
+    ln -sfn $ENGINE_DIR/docker-compose.yml-php-server-$server $ENGINE_DIR/docker-compose.yml-php-server
+    docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-http
+
+    # (Open)LiteSpeed seeds an empty config directory from its image when it starts, and the engine edits that file,
+    # so a first (Open)LiteSpeed starts before the render; every other PHP server starts after it, on loopback only,
+    # so a config left from a front on 80/443 never competes with nginx-proxy.
+    config=$(litespeed_config_file "$server")
+    if [ -n "$config" ] && [ ! -f "$config" ]; then
+        mkdir -p "$(dirname "$config")"
+        docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-backend
+        for _ in $(seq 1 60); do
+            [ -f "$config" ] && break
+            sleep 1
+        done
+    fi
     rebuild_vhosts
+    if [ "$server" != account ]; then
+        docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-backend
+        docker compose -f $ENGINE_DIR/docker-compose.yml restart sites-backend
+    fi
     echo ""
-    echo "Webserver switched to '$1'"
+    echo "PHP sites are now served by '$server' behind nginx-proxy"
     echo ""
     exit 0
 }
