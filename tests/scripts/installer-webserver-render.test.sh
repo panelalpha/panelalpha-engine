@@ -78,7 +78,7 @@ host nginx-proxy update
 renders "echo \"listen $ADDRESS:80;\" >nginx-proxy/nginx.conf; echo \"server_name a.example.com;\" >nginx-proxy/vhosts/a.example.com.conf"
 out=$(render_webserver_config)
 check "an update whose render changes nothing leaves sites-http running" "rebuild" "$(calls)"
-check "and says so" "info:The webserver configuration did not change; sites-http keeps running" "$out"
+check "and says so, without reading as if the update changed nothing" "info:nginx-proxy already runs this configuration on 80/443; no restart needed" "$out"
 
 host nginx-proxy update
 renders "echo \"listen $ADDRESS:80; listen $SECOND_ADDRESS:80;\" >nginx-proxy/nginx.conf"

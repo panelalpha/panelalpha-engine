@@ -2722,7 +2722,7 @@ render_webserver_config() {
         || echo_warning "Could not rebuild the webserver configuration"
     start_php_server
     if [ "$ENGINE_OP" = update ] && [ -n "$before" ] && [ "$(webserver_config_state)" = "$before" ] && webserver_running; then
-        echo_info "The webserver configuration did not change; sites-http keeps running"
+        echo_info "nginx-proxy already runs this configuration on 80/443; no restart needed"
         return 0
     fi
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml restart sites-http \
