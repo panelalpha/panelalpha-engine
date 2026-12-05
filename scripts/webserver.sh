@@ -25,7 +25,8 @@ SERIAL_NO=""
 # sites-http's label, stopped or not, for the help.
 current_webserver() {
     local webserver
-    webserver=$(docker compose -f $ENGINE_DIR/docker-compose.yml ps -a sites-http --format json 2>/dev/null | jq '.Labels' 2>/dev/null | tr ',' '\n' | awk -F= '$1=="com.panelalpha.webserver"{print $2}')
+    # -r: the labels as text; quoted, the last one kept the closing quote (`nginx-proxy"`).
+    webserver=$(docker compose -f $ENGINE_DIR/docker-compose.yml ps -a sites-http --format json 2>/dev/null | jq -r '.Labels' 2>/dev/null | tr ',' '\n' | awk -F= '$1=="com.panelalpha.webserver"{print $2}')
     echo "${webserver:-unknown}"
 }
 

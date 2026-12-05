@@ -280,5 +280,10 @@ for _ in $(seq 1 50); do [ -s "$CHANGE_WEBSERVER_LOGS_DIR/latest/exit_code" ] &&
 check "a failed switch in the background, as the API runs it, records 1" "1" "$(cat "$CHANGE_WEBSERVER_LOGS_DIR/latest/exit_code")"
 check "  and says so in its log" "1" "$(grep -c 'exited with code 1' "$CHANGE_WEBSERVER_LOGS_DIR/latest/stdout")"
 
+# The header names the proxy server from sites-http's labels, as `compose ps --format json` gives them: no quote kept.
+docker() { printf '%s\n' '{"Name":"engine-sites-http-1","Labels":"com.docker.compose.service=sites-http,com.panelalpha.webserver=nginx-proxy"}'; }
+check "the proxy server's name is read without the label's quote" "nginx-proxy" "$(current_webserver)"
+check "  and the header prints it so" "1" "$(print_info | grep -c '^  proxy server:  nginx-proxy on 80/443 ')"
+
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
