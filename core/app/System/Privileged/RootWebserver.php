@@ -11,18 +11,27 @@ final class RootWebserver
 
     /**
      * With $rebindIpListeners nginx restarts to bind new listen addresses. With $phpServer the reload runs in the
-     * shared PHP server behind the front (`sites-backend`), which never rebinds. Null for a webserver with no reload.
+     * shared PHP server behind the front (`sites-backend`), which never rebinds; with $internalProxy in the
+     * nginx-proxy that works behind an edge server (`sites-proxy`). Null for a webserver with no reload.
      *
      * @return ?list<string>
      */
-    public function queueReload(string $composeFile, string $webserver, bool $rebindIpListeners, bool $phpServer = false): ?array
-    {
-        $kind = self::kind($webserver, $rebindIpListeners && ! $phpServer);
+    public function queueReload(
+        string $composeFile,
+        string $webserver,
+        bool $rebindIpListeners,
+        bool $phpServer = false,
+        bool $internalProxy = false,
+    ): ?array {
+        $kind = self::kind($webserver, $rebindIpListeners && ! $phpServer && ! $internalProxy);
         if ($kind === null) {
             return null;
         }
         if ($phpServer) {
             $kind = 'php-server-'.$kind;
+        }
+        if ($internalProxy) {
+            $kind = 'proxy-server-'.$kind;
         }
 
         return Root::action(self::AREA, __FUNCTION__, [self::composeFile($composeFile), $kind], true);

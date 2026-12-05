@@ -2,6 +2,8 @@ include:
   - docker-compose.yml-webserver
   # the shared PHP server behind nginx-proxy, or none (docker-compose.yml-php-server-account)
   - docker-compose.yml-php-server
+  # nginx-proxy working behind an edge server, or none (docker-compose.yml-proxy-internal-none)
+  - docker-compose.yml-proxy-internal
 services:
   core:
     # Versioned, not date-tagged, because this image runs core/vendor and so is

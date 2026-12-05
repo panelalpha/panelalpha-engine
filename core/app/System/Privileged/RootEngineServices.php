@@ -45,6 +45,36 @@ final class RootEngineServices
         return $this->root(__FUNCTION__, []);
     }
 
+    /** `nginx -t` in the internal nginx-proxy behind an edge server (`sites-proxy`). @return list<string> */
+    public function proxyNginxConfigTest(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /** The internal nginx-proxy's listeners, as `openTcpSockets()` gives the front's. @return list<string> */
+    public function proxyOpenTcpSockets(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /** The internal nginx-proxy's reload: one loopback listener, so it never moves a socket. @return list<string> */
+    public function proxyNginxReload(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /** @return list<string> */
+    public function proxyNginxVersion(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /** @return list<string> */
+    public function proxyModsecurityNginxCheck(string $testDir): array
+    {
+        return $this->root(__FUNCTION__, [Arguments::path($testDir)]);
+    }
+
     /**
      * `nginx -v`, its line on stdout.
      *

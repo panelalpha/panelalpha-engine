@@ -21,6 +21,8 @@ SITES_HTTP, MAIL, FTP, SFTP, LIGHTHOUSE, SITES_DB = 'sites-http', 'mail', 'ftp',
 SITES_PGSQL = 'sites-pgsql'
 # the shared PHP server behind nginx-proxy, present only while one is chosen
 SITES_BACKEND = 'sites-backend'
+# nginx-proxy behind an edge server: 80/443 are the edge's, this one listens on loopback for Docker projects
+SITES_PROXY = 'sites-proxy'
 # the services core names by the engine's project directory rather than its compose file
 BY_DIRECTORY = (SITES_DB, SITES_PGSQL)
 
@@ -457,6 +459,12 @@ ACTIONS = {
     'nginxReload': fixed(SITES_HTTP, 'sh', '-c', '/etc/init.d/nginx reload'),
     'nginxVersion': fixed(SITES_HTTP, 'sh', '-c', 'nginx -v 2>&1'),
     'modsecurityNginxCheck': in_service(SITES_HTTP, values.path, modsecurity_nginx_check, on_host=True),
+    # the same commands in the internal nginx-proxy that runs behind an edge server
+    'proxyNginxConfigTest': fixed(SITES_PROXY, 'nginx', '-t', on_host=True),
+    'proxyOpenTcpSockets': fixed(SITES_PROXY, 'cat', '/proc/net/tcp'),
+    'proxyNginxReload': fixed(SITES_PROXY, 'sh', '-c', '/etc/init.d/nginx reload'),
+    'proxyNginxVersion': fixed(SITES_PROXY, 'sh', '-c', 'nginx -v 2>&1'),
+    'proxyModsecurityNginxCheck': in_service(SITES_PROXY, values.path, modsecurity_nginx_check, on_host=True),
     'modsecurityApacheCheck': in_service(
         SITES_HTTP, values.path,
         lambda context, directory: ['httpd', '-t', '-f', modsecurity_test_dir(context, directory) + '/httpd.conf'],

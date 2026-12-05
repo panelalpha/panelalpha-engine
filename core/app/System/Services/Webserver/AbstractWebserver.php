@@ -16,6 +16,9 @@ abstract class AbstractWebserver implements WebserverInterface
 
     private bool $behindFront = false;
 
+    /** Whether this driver is the edge server on 80/443, which also forwards Docker projects and the panel inward. */
+    private bool $edge = false;
+
     public function __construct(EngineSystem $system)
     {
         $this->system = $system;
@@ -269,6 +272,96 @@ abstract class AbstractWebserver implements WebserverInterface
     protected function behindFront(): bool
     {
         return $this->behindFront;
+    }
+
+    /**
+     * Marks this driver as the edge server: the front on 80/443, serving the PHP sites itself and forwarding one
+     * generic vhost per Docker project, and one for the bare host IP, to the internal nginx-proxy on
+     * 127.0.0.1:8099. Only `Webserver::driver()` places a driver so.
+     */
+    public function edge(bool $edge = true): static
+    {
+        $this->edge = $edge && $this->slug() !== 'nginx-proxy';
+
+        return $this;
+    }
+
+    protected function isEdge(): bool
+    {
+        return $this->edge;
+    }
+
+    /**
+     * What an edge server forwards a Docker project's requests to: the internal nginx-proxy, which routes them by
+     * Host to the project's own container port (proxy rules, zero-downtime RouteSwitch).
+     *
+     * @return array{edge_proxy_host: string, edge_proxy_port: int}
+     */
+    protected function edgeProxyVars(): array
+    {
+        return ['edge_proxy_host' => ProxyServer::INTERNAL_HOST, 'edge_proxy_port' => ProxyServer::INTERNAL_PORT];
+    }
+
+    /**
+     * The variables an edge server's vhost needs for a Docker project: the domain, its names, and TLS with the
+     * certificate the engine already holds for it (nginx-proxy's own files, so a switch keeps it).
+     *
+     * @return array<string, mixed>
+     */
+    protected function edgeDockerTemplateVars(Domain $domain): array
+    {
+        $user = $domain->getUser();
+        $connection = $this->projectDomain($domain);
+        $ips = $user->getBindIpAddresses();
+        $certDir = $connection->project()->projectDirPath().'/ssl-certs';
+
+        $vars = [
+            'domain' => $domain->domain,
+            'aliases' => $domain->getVhostAltNames(),
+            'user' => $user->username,
+            'suspended' => $user->status === 'suspended',
+            'ips_v4' => $ips['ipv4'],
+            'ips_v6' => $ips['ipv6'],
+            'ssl_enabled' => false,
+            'ssl_cert_pem_file' => "{$certDir}/{$domain->domain}.pem",
+            'ssl_cert_file' => "{$certDir}/{$domain->domain}.crt",
+            'ssl_cert_key_file' => "{$certDir}/{$domain->domain}.key",
+            'ssl_cert_ca_file' => "{$certDir}/{$domain->domain}.ca",
+            ...$this->httpAcmeChallengeTemplateVars($domain),
+            ...$this->edgeProxyVars(),
+        ];
+        if ($this->edgeHasCertificate($connection)) {
+            $vars['ssl_enabled'] = true;
+        }
+
+        return $vars;
+    }
+
+    /**
+     * Whether the certificate this driver's TLS block loads exists: nginx and the LiteSpeed pair read `.pem` and
+     * `.key`, Apache `.crt`. A vhost naming a missing file fails the config test of every site on the host.
+     */
+    protected function edgeHasCertificate(ProjectDomain $connection): bool
+    {
+        return $connection->hasServableCertificate();
+    }
+
+    /**
+     * The edge server's catch-all vhost for the bare host IP: the panel, and anything else no site claims, forwarded
+     * to the internal nginx-proxy exactly as nginx-proxy's own default server would have answered it.
+     *
+     * @return array<string, mixed>
+     */
+    protected function edgePanelTemplateVars(): array
+    {
+        $ips = $this->getAllIpsVars();
+
+        return [
+            'ips_v4' => $ips['ips_v4'],
+            'ips_v6' => $ips['ips_v6'],
+            ...$this->getSslCertVars(),
+            ...$this->edgeProxyVars(),
+        ];
     }
 
     /**

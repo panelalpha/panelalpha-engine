@@ -83,9 +83,24 @@ http {
     grpc_buffer_size 128k;
 
     include /opt/panelalpha/shared-hosting/webserver-config/nginx-proxy/cloudflare-realip[.]conf;
+@if (!empty($edge_internal))
+{{-- Behind an edge server the visitor's address and scheme come from its forwarded headers, trusted on loopback. --}}
+    set_real_ip_from 127.0.0.1;
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
+    # What the panel and the proxy rules see as the visitor's scheme: TLS ends at the edge.
+    map $http_x_forwarded_proto $pa_visitor_scheme {
+        default $http_x_forwarded_proto;
+        ""      http;
+    }
+@endif
     include /etc/nginx/conf.d/*.conf;
 
     server {
+@if (!empty($edge_internal))
+{{-- Behind an edge server: one plain listener on loopback, where the edge forwards the panel and unknown hosts. --}}
+        listen {{ $internal_http_listen }} default_server;
+@else
 @forelse ($ips_v4 as $ip)
         listen {{ $ip }}:80 default_server;
 @empty
@@ -94,6 +109,7 @@ http {
 @foreach ($ips_v6 as $ip)
         listen [{{ $ip }}]:80 default_server;
 @endforeach
+@endif
         server_name _;
 @if ($fallback_proxy)
         set $pa_connection_upgrade "";
@@ -112,7 +128,7 @@ http {
             proxy_set_header Host $http_host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $remote_addr;
-            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header X-Forwarded-Proto {{ !empty($edge_internal) ? '$pa_visitor_scheme' : '$scheme' }};
             proxy_set_header X-Forwarded-Host $host;
             proxy_set_header X-Forwarded-Port $server_port;
             proxy_set_header Upgrade $http_upgrade;
@@ -131,6 +147,7 @@ http {
             root  /opt/panelalpha/shared-hosting/webserver-config/document-root;
         }
     }
+@if (empty($edge_internal))
     server {
 @forelse ($ips_v4 as $ip)
         listen {{ $ip }}:443 ssl default_server;
@@ -161,7 +178,7 @@ http {
             proxy_set_header Host $http_host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $remote_addr;
-            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header X-Forwarded-Proto {{ !empty($edge_internal) ? '$pa_visitor_scheme' : '$scheme' }};
             proxy_set_header X-Forwarded-Host $host;
             proxy_set_header X-Forwarded-Port $server_port;
             proxy_set_header Upgrade $http_upgrade;
@@ -180,7 +197,9 @@ http {
           root /opt/panelalpha/shared-hosting/webserver-config/document-root;
         }
     }
-{{-- A port a domain answers HTTPS on besides 443: a name nobody holds there gets a 404, not the first vhost on it. --}}
+@endif
+{{-- A port a domain answers HTTPS on besides 443: a name nobody holds there gets a 404, not the first vhost on it.
+     Every one of them stays bound here while an edge server holds 80/443: the panel's Admin Area included. --}}
 @foreach ($extra_https_ports ?? [] as $port)
     server {
 @forelse ($ips_v4 as $ip)

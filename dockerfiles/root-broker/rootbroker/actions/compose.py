@@ -9,7 +9,7 @@ import functools
 from .. import cli, composefiles, dockerapi, paths, values
 from ..refused import Refused
 from . import enginesettings, engineservices, hostapi
-from .engineservices import SITES_HTTP, SITES_PGSQL, Service, engine_file
+from .engineservices import SITES_HTTP, SITES_PGSQL, SITES_PROXY, Service, engine_file
 from .sequence import Command, flag, group, reads
 
 ACCOUNT_SERVICES = ('php', 'dind')
@@ -155,7 +155,7 @@ ACTIONS = {
     ),
     'runningServices': hostapi.asking(reads(values.path), running_services, account_running_services),
     'engineRunningServices': hostapi.asking(reads(values.path), running_services, engine_running_services),
-    'restart': service_lookup(restart_containers, 'restart', on_host=True),
+    'restart': service_lookup(restart_containers, 'restart', on_host=True, engine_services=(SITES_HTTP, SITES_PROXY)),
     'serviceContainers': service_lookup(service_containers, 'ps', '-a', '--format', 'json'),
     'cpuPercent': service_lookup(cpu_percent, 'stats', '--no-stream', '--format', '{{.CPUPerc}}', engine_services=()),
     **engineservices.ACTIONS,

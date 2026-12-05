@@ -1,0 +1,44 @@
+# nginx-proxy behind an edge server: the customer's own webserver holds 80/443 and serves the PHP sites itself, and
+# this one routes Docker projects and the panel for it. docker-compose.yml includes it through the host-state link
+# docker-compose.yml-proxy-internal, which webserver.sh --proxy-server points here in edge mode.
+#
+# It shares the front's config directory (webserver-config/nginx-proxy): in edge mode nothing else reads it. The engine
+# renders it there in internal mode, with one plain listener on 127.0.0.1:8099 instead of 80/443, trusting the edge's
+# forwarded headers from loopback. Every other port it binds stays on the host: the panel's Admin Area on :8443,
+# projects' extra HTTP ports, and raw TCP/UDP through `stream {}`.
+services:
+  sites-proxy:
+    profiles: ["hosting", "full"]
+    build:
+      context: ./dockerfiles
+      dockerfile: Dockerfile-nginx
+    image: ghcr.io/panelalpha/app-nginx:v2.5.0
+    pull_policy: missing
+    labels:
+      - com.panelalpha.webserver=nginx-proxy
+      - com.panelalpha.proxy-server=internal
+    depends_on:
+      - core
+    restart: always
+    # Log files stay open per site; at the default 1024 a reload past ~170 sites fails.
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 524288
+    hostname: proxy-internal.shared-hosting.palocal
+    network_mode: host
+    dns:
+      - 127.0.0.54
+    volumes:
+      - /home:/home
+      - ./webserver-config/nginx-proxy/nginx.conf:/etc/nginx/nginx.conf
+      - ./webserver-config/nginx-proxy/vhosts:/etc/nginx/conf.d
+      - ./third-party/modsecurity-3.0.15/lib/libmodsecurity.so.3.0.15:/usr/lib/libmodsecurity.so.3
+      - ./third-party/modsecurity-3.0.15/deps/libyajl.so.2:/usr/lib/libyajl.so.2
+      - ./third-party/modsecurity-3.0.15/connector-nginx-1.31.9/ngx_http_modsecurity_module.so:/etc/nginx/modules/ngx_http_modsecurity_module.so
+      - ./config/modsecurity:/opt/modsecurity
+      - /etc/letsencrypt:/etc/letsencrypt
+      - /var/lib/letsencrypt:/var/lib/letsencrypt
+      - /opt/panelalpha:/opt/panelalpha
+    mem_limit: ${MEM_LIMIT_SITES_PROXY:-${MEM_LIMIT_WEBSERVER_NGINX_PROXY:-3G}}
+    memswap_limit: ${MEMSWAP_LIMIT_SITES_PROXY:-${MEMSWAP_LIMIT_WEBSERVER_NGINX_PROXY:-0}}

@@ -30,6 +30,9 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
 
     private const HTTPS_PORT = 443;
 
+    /** Whether this nginx-proxy runs behind an edge server: 80/443 become one loopback listener on 127.0.0.1:8099. */
+    private bool $internal = false;
+
     private const MODSECURITY_MODULE = 'ngx_http_modsecurity_module';
 
     /**
@@ -45,6 +48,30 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
             'slug' => 'nginx-proxy',
             'metadata' => [],
         ];
+    }
+
+    /**
+     * Runs nginx-proxy behind an edge server instead of on 80/443: its HTTP and HTTPS listeners for Docker projects and
+     * the panel move to 127.0.0.1:8099, plain HTTP (the edge terminates TLS), and it trusts the forwarded headers from
+     * loopback only. Every other port it binds stays on the host: the panel's Admin Area, projects' extra HTTP ports,
+     * and raw TCP/UDP through `stream {}`. Only `Webserver::internalProxyDriver()` places it so.
+     */
+    public function internal(bool $internal = true): static
+    {
+        $this->internal = $internal;
+
+        return $this;
+    }
+
+    public function isInternal(): bool
+    {
+        return $this->internal;
+    }
+
+    /** The compose service this nginx-proxy runs in: `sites-http` in front, `sites-proxy` behind an edge server. */
+    public function serviceName(): string
+    {
+        return $this->internal ? ProxyServer::INTERNAL_SERVICE : 'sites-http';
     }
 
     /** The front nginx's, named; the Apache behind it runs in each project's own container. */
@@ -71,9 +98,38 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         $domains ??= Domain::getAll();
 
         $compiler = new RoutingCompiler($this->system);
-        $this->renderCustomProxyRules($compiler->compile($domains));
+        $this->renderCustomProxyRules($this->internalRules($compiler->compile($domains)));
 
         $this->rebuildDomainConfigs($domains);
+    }
+
+    /**
+     * Behind an edge server the rules on 80/443 arrive on loopback, plain, with TLS already ended and `Host` kept; a
+     * rule on any other port keeps its own host listener.
+     *
+     * @param  array{http: list<HttpRule>, stream: list<StreamRule>}  $compiledRules
+     * @return array{http: list<HttpRule>, stream: list<StreamRule>}
+     */
+    private function internalRules(array $compiledRules): array
+    {
+        if (! $this->internal) {
+            return $compiledRules;
+        }
+
+        $compiledRules['http'] = array_map(function (array $rule): array {
+            if (! in_array((int) $rule['listen_port'], self::LISTEN_PORTS, true)) {
+                return $rule;
+            }
+
+            return [
+                ...$rule,
+                'listen_ip' => ProxyServer::INTERNAL_HOST,
+                'listen_port' => ProxyServer::INTERNAL_PORT,
+                'ssl_enabled' => false,
+            ];
+        }, $compiledRules['http']);
+
+        return $compiledRules;
     }
 
     /**
@@ -86,7 +142,9 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
     {
         $ips = $this->getAllIpsVars();
         $listenIpv6 = $ips['ips_v6'] !== [];
-        $this->renderProxyRuleVhosts($compiledRules['http'], $listenIpv6, [...$ips['ips_v4'], ...$ips['ips_v6']]);
+        // Behind an edge server the per-address binds moved to loopback, so a `*` rule takes no host address.
+        $hostIps = $this->internal ? [] : [...$ips['ips_v4'], ...$ips['ips_v6']];
+        $this->renderProxyRuleVhosts($compiledRules['http'], $listenIpv6, $hostIps);
         $this->renderStreamRules($compiledRules['stream'], $listenIpv6);
         $this->syncProxyRulePorts([...$compiledRules['http'], ...$compiledRules['stream'], ...self::httpsPortRules(), ...self::appLitePortRules()]);
     }
@@ -102,6 +160,8 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
             'modsecurity_enabled' => self::modsecurityLoaded(),
             // The Admin Area port's default server is the app-lite vhost's own while that front is on.
             'extra_https_ports' => array_values(array_diff(array_keys(HttpsPorts::held()), self::appLiteAaPorts())),
+            'edge_internal' => $this->internal,
+            'internal_http_listen' => ProxyServer::INTERNAL_HOST.':'.ProxyServer::INTERNAL_PORT,
             ...$this->getAllIpsVars(),
             ...$this->getFallbackVars(),
             ...$this->getSslCertVars(),
@@ -113,7 +173,9 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
     private function rebuildAppProxyConfig(): void
     {
         $appLiteProxyEnabled = (bool) config('env.APP_LITE_PROXY_ENABLED');
-        if (! $appLiteProxyEnabled) {
+        // Behind an edge server the edge holds the panel's catch-all vhost on 80/443; this nginx-proxy answers the
+        // edge's own default server on loopback.
+        if (! $appLiteProxyEnabled || $this->internal) {
             $this->system->runProcess(Privileged::files()->removeIfExists($this->appLiteConfigPath()));
 
             return;
@@ -156,6 +218,9 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
      */
     public function needsIpListenerRebind(): bool
     {
+        if ($this->internal) {
+            return false;
+        }
         $confPath = $this->mainConfigPath();
         try {
             $contents = $this->system->filesystem()->fileGetContents($confPath);
@@ -173,6 +238,14 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
      */
     public function reload(bool $rebindIpListeners = false): void
     {
+        if ($this->internal) {
+            // One loopback listener, so a change never moves a socket: a reload is all it needs, and a config it
+            // refuses leaves the running one in place.
+            $this->reloadInternal();
+            $this->ensureReloadApplied(restartIfNeeded: false);
+
+            return;
+        }
         if ($rebindIpListeners) {
             $this->system->webserver()->restartWebserverContainerFromHost();
 
@@ -182,12 +255,23 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         $this->ensureReloadApplied();
     }
 
+    /** nginx as the internal proxy behind an edge server (`sites-proxy`), which is never the front. */
+    private function reloadInternal(): void
+    {
+        $this->system->exec(Privileged::engineServices($this->system->composeFilePath())->proxyNginxReload());
+    }
+
     /**
      * Reload for a vhost-only change, which never moves a listener: never restarts the
      * container, since a restart closes :80/:443 for the whole host; a reload that did not take is logged.
      */
     public function reloadRouting(): void
     {
+        if ($this->internal) {
+            $this->reloadInternal();
+
+            return;
+        }
         $this->reloadNginx();
         $this->ensureReloadApplied(restartIfNeeded: false);
     }
@@ -267,6 +351,11 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
      */
     public function listenersMatchConfig(): bool
     {
+        if ($this->internal) {
+            // Its only listener is loopback:8099, which no vhost or rule moves; every host port it keeps belongs to
+            // another server's config, so comparing them here would compare the edge's sockets.
+            return true;
+        }
         try {
             $configured = $this->configuredListenAddresses();
             $bound = $this->boundListenAddresses();
@@ -367,7 +456,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
 
     public function restart(): void
     {
-        $this->system->webserver()->restartWebserverContainerFromHost();
+        $this->system->webserver()->restartWebserverContainerFromHost($this->serviceName());
     }
 
     public function listDomains(): array
@@ -403,6 +492,15 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
     {
         $domainName = $domain->domain;
         $user = $domain->getUser();
+        $isDind = $user->getTemplate() === 'dind';
+
+        // Behind an edge server this nginx-proxy only routes Docker projects and the panel: a PHP site is the edge's
+        // own, and a vhost for it here would listen on a loopback port the edge does not forward it to.
+        if ($this->internal && ! $isDind) {
+            $this->deleteDomainConfig($domainName);
+
+            return;
+        }
 
         $domainVars = $this->domainTemplateVars($domain, $user);
         $templateVars = array_merge(
@@ -414,17 +512,45 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
             $this->sslTemplateVars($this->system->project($user)->domain($domain)),
         );
 
-        $isDind = $user->getTemplate() === 'dind';
         if ($isDind) {
             $templateVars = array_merge($templateVars, $this->dindProxyTemplateVars($user, $domainName));
         }
         $templateVars['php_server_upstream'] = $this->phpServerUpstream($user, $isDind);
+        $templateVars = array_merge($templateVars, $this->internalTemplateVars($templateVars));
 
         $domainLogsDir = "{$this->logsDirPath()}/{$domainName}";
         $this->system->exec(Privileged::files()->makeDirectories($domainLogsDir));
 
         $domainConfigFile = "{$this->domainsConfigsDirPath()}/{$domainName}.conf";
         $this->system->filesystem()->makeFileFromTemplate($domainConfigFile, $this->domainTemplatePath($isDind), $templateVars);
+    }
+
+    /**
+     * The variables behind an edge server: one plain listener on loopback, the visitor's scheme and address taken from
+     * the edge's forwarded headers, and no certificate of its own (the edge terminates TLS with the same certificate).
+     *
+     * @param  array<string, mixed>  $templateVars
+     * @return array<string, mixed>
+     */
+    private function internalTemplateVars(array $templateVars): array
+    {
+        if (! $this->internal) {
+            return [];
+        }
+
+        $vars = [
+            'edge_internal' => true,
+            'internal_http_listen' => ProxyServer::internalUpstream(),
+            'ssl_enabled' => false,
+        ];
+
+        // A Docker project usually has a rule on 443, but one that only publishes 80 must still answer over the
+        // edge's HTTPS: the internal proxy routes the visitor to the same project either way.
+        if (($templateVars['proxy_https'] ?? null) === null && ($templateVars['proxy_http'] ?? null) !== null) {
+            $vars['proxy_https'] = $templateVars['proxy_http'];
+        }
+
+        return $vars;
     }
 
     /**
@@ -730,6 +856,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         $vhosts = [];
         foreach ($this->groupStandaloneProxyRules($httpRules) as $identifier => $ruleGroup) {
             $ruleGroup = self::withTrustedCertificate($certificates, $ruleGroup);
+            $ruleGroup['edge_internal'] = $this->internal;
             $vhosts["{$vhostsDir}/proxy-rule-{$identifier}.conf"] = self::renderHttpProxyRule(self::proxyRuleTemplateVars($ruleGroup), $listenIpv6, $hostIps);
         }
         ksort($vhosts);
@@ -862,6 +989,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
             'upstream_host' => $ruleGroup['upstream_host'],
             'upstream_port' => $ruleGroup['upstream_port'],
             'ssl_enabled' => $ruleGroup['ssl_enabled'],
+            'edge_internal' => $ruleGroup['edge_internal'] ?? false,
         ];
 
         if ($ruleGroup['ssl_enabled']) {
@@ -902,8 +1030,11 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         $scheme = $upstreamProtocol === 'https' ? 'https' : 'http';
 
         $listen = self::proxyRuleListen($vars, $listenIpv6, $hostIps);
+        // Behind an edge server TLS ended at the edge: the rule is reached over plain loopback and the visitor's
+        // scheme is the one the edge wrote.
+        $visitorScheme = ! empty($vars['edge_internal']) ? '$http_x_forwarded_proto' : '$scheme';
 
-        return self::httpProxyRuleConfig($vars, $listen, $serverNames, $logAddress, $sslConfig, $scheme);
+        return self::httpProxyRuleConfig($vars, $listen, $serverNames, $logAddress, $sslConfig, $scheme, $visitorScheme);
     }
 
     private static function httpProxyRuleConfig(
@@ -913,6 +1044,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         string $logAddress,
         string $sslConfig,
         string $scheme,
+        string $visitorScheme,
     ): string {
         return <<<NGINX
 upstream upstream-{$vars['id']}-{$vars['upstream_host']}-{$vars['upstream_port']} {
@@ -933,7 +1065,7 @@ server {
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$remote_addr;
-        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header X-Forwarded-Proto {$visitorScheme};
         proxy_set_header X-Forwarded-Host \$server_name;
         proxy_http_version 1.1;
         proxy_set_header Connection "";

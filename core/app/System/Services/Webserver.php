@@ -12,6 +12,7 @@ use App\System\Services\Webserver\Nginx;
 use App\System\Services\Webserver\NginxProxy;
 use App\System\Services\Webserver\Openlitespeed;
 use App\System\Services\Webserver\PhpServer;
+use App\System\Services\Webserver\ProxyServer;
 use App\System\Services\Webserver\WebserverInterface;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -19,15 +20,21 @@ use Illuminate\Support\Str;
 /**
  * Host webserver container (sites-http) and webserver.sh lifecycle.
  *
- * sites-http is the front on 80/443 (`front()`, nginx-proxy on every engine its update moved there). Behind it a
+ * sites-http is the front on 80/443: the proxy server, nginx-proxy on a fresh install (`proxyServer()`). Behind it a
  * shared PHP server (`phpServer()`, `sites-backend`) may serve the PHP hosting sites; the per-domain and reload calls
  * below go to both, the front's own settings only to the front, LiteSpeed's to whichever webserver serves PHP.
+ *
+ * A customer may keep their webserver at the edge instead (`ProxyServer::isEdge()`): the edge server is then what
+ * sites-http runs and what serves PHP sites, and nginx-proxy runs as `sites-proxy` on 127.0.0.1:8099 for Docker
+ * projects and the panel only. Both are then domain drivers, so a domain gets its vhost from each.
  */
 class Webserver implements WebserverInterface
 {
     protected static ?string $currentWebserver = null;
 
     protected static ?string $currentPhpServer = null;
+
+    protected static ?bool $edge = null;
 
     public function __construct(
         private EngineSystem $system,
@@ -36,6 +43,28 @@ class Webserver implements WebserverInterface
     public function isRunning(): bool
     {
         return $this->system->isComposeServiceRunning('sites-http');
+    }
+
+    /** Whether the internal nginx-proxy runs behind an edge server (Docker projects and the panel only). */
+    public function isInternalProxyRunning(): bool
+    {
+        return ! $this->edgeMode() || $this->system->isComposeServiceRunning(ProxyServer::INTERNAL_SERVICE);
+    }
+
+    /**
+     * Whether the webserver on 80/443 is a customer's own edge server rather than nginx-proxy. The host state says so:
+     * `docker-compose.yml-proxy-internal` includes nginx-proxy, which only happens while it works behind the edge.
+     */
+    public function isEdge(): bool
+    {
+        if (! isset($this->system)) {
+            return false;
+        }
+        if (self::$edge !== null) {
+            return self::$edge;
+        }
+
+        return self::$edge = ProxyServer::internalFromEngineDir($this->system->engineDirPath()) === ProxyServer::NGINX_PROXY;
     }
 
     /** Whether an nginx-proxy vhost file exists for the domain, whichever webserver driver is selected. */
@@ -52,6 +81,7 @@ class Webserver implements WebserverInterface
     {
         self::$currentWebserver = null;
         self::$currentPhpServer = null;
+        self::$edge = null;
 
         return $this->getCurrentWebserver();
     }
@@ -63,6 +93,25 @@ class Webserver implements WebserverInterface
     public function proxyServer(): string
     {
         return $this->getCurrentWebserver();
+    }
+
+    /**
+     * {@see isEdge()}, false for a double built without a host: a stand-in that replaces the reload path has no engine
+     * directory to read the host state from, and must not fail on that.
+     */
+    private function edgeMode(): bool
+    {
+        return isset($this->system) && $this->isEdge();
+    }
+
+    /** The internal nginx-proxy's driver, or null while nginx-proxy is itself the front. */
+    public function internalProxyDriver(): ?NginxProxy
+    {
+        if (! $this->edgeMode()) {
+            return null;
+        }
+
+        return (new NginxProxy($this->system))->internal();
     }
 
     /**
@@ -141,8 +190,8 @@ class Webserver implements WebserverInterface
     }
 
     /**
-     * The front's driver and, behind it, the shared PHP server's, for the calls that render or drop a domain's
-     * configuration or reload it.
+     * The front's driver and, behind it, the shared PHP server's and the internal nginx-proxy's, for the calls that
+     * render or drop a domain's configuration or reload it.
      *
      * @return list<WebserverInterface>
      */
@@ -152,6 +201,10 @@ class Webserver implements WebserverInterface
         $backend = $this->phpServerDriver();
         if ($backend !== null) {
             $drivers[] = $backend;
+        }
+        $internal = $this->internalProxyDriver();
+        if ($internal !== null) {
+            $drivers[] = $internal;
         }
 
         return $drivers;
@@ -230,9 +283,10 @@ class Webserver implements WebserverInterface
 
     public function driver(?string $slug = null): WebserverInterface
     {
+        $front = $slug === null || $slug === self::$currentWebserver;
         $slug ??= $this->getCurrentWebserver();
 
-        return match ($slug) {
+        $driver = match ($slug) {
             'litespeed' => new Litespeed($this->system),
             'openlitespeed' => new Openlitespeed($this->system),
             'apache' => new Apache($this->system),
@@ -240,6 +294,15 @@ class Webserver implements WebserverInterface
             'nginx-proxy' => new NginxProxy($this->system),
             default => throw new \Exception("Invalid webserver: {$slug}"),
         };
+
+        // An edge server is the front: it also renders one generic vhost per Docker project and one for the panel,
+        // each forwarding to the internal nginx-proxy. Any other use of the driver (the shared PHP server behind
+        // nginx-proxy, a 1.x front before its update) is not the edge.
+        if ($driver instanceof AbstractWebserver) {
+            $driver->edge($front && $this->edgeMode());
+        }
+
+        return $driver;
     }
 
     /**
@@ -257,6 +320,8 @@ class Webserver implements WebserverInterface
         return [
             ...$details,
             'proxy_server' => $this->proxyServer(),
+            'proxy_server_choices' => ProxyServer::choices(),
+            'edge_mode' => $this->isEdge(),
             'php_webserver' => $this->phpWebserver(),
             'php' => $this->phpRuntime(),
         ];
@@ -295,6 +360,10 @@ class Webserver implements WebserverInterface
         $backend = $this->phpServerDriver();
         if ($backend !== null) {
             $this->reloadPhpServer($backend);
+        }
+        $internal = $this->internalProxyDriver();
+        if ($internal !== null) {
+            $this->reloadPhpServer($internal);
         }
     }
 
@@ -456,19 +525,63 @@ class Webserver implements WebserverInterface
         }
     }
 
+    /** Runs `webserver.sh --proxy-server` on the host, which switches the server on 80/443. */
+    public function runChangeProxyServerScript(string $proxyServer, ?string $serialNumber = null): void
+    {
+        $process = $this->system->runProcess(
+            Privileged::host()->changeProxyServer($this->system->engineDirPath(), $proxyServer, $serialNumber)
+        );
+
+        if ($process->getExitCode() !== 0) {
+            $message = 'Failed to run change proxy server script: ';
+            $message .= ($process->getErrorOutput() ?: $process->getOutput());
+            $message .= ' (exit code '.(string) $process->getExitCode().')';
+            throw new \Exception($message);
+        }
+    }
+
     /**
-     * Whether `change-webserver $webserver` would change nothing: nginx-proxy runs in front and the PHP server is
-     * already `$webserver` (`nginx-proxy` = Apache in each account container). False when either cannot be read: the
-     * switch then repairs whatever is wrong.
+     * Whether `change-webserver $webserver` would change nothing. In edge mode the edge server is both the front and
+     * the PHP webserver, so only it is active; otherwise nginx-proxy is the front and `$webserver` names the PHP
+     * server (`nginx-proxy` = Apache in each account container). False when the state cannot be read: the switch then
+     * repairs whatever is wrong.
      */
     public function isActive(string $webserver): bool
     {
         try {
-            if ($this->detectWebserver() !== 'nginx-proxy' || ! $this->isRunning()) {
+            $proxyServer = $this->detectWebserver();
+            if (! $this->isRunning()) {
+                return false;
+            }
+
+            // Edge mode: the edge server is both the front and the PHP webserver, so only it is active.
+            if (ProxyServer::isEdge($proxyServer)) {
+                return $webserver === $proxyServer;
+            }
+
+            if ($proxyServer !== 'nginx-proxy') {
                 return false;
             }
 
             return $this->phpServer() === ($webserver === 'nginx-proxy' ? PhpServer::ACCOUNT : $webserver);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether `webserver.sh --proxy-server $proxyServer` would change nothing: that server is the front, the PHP
+     * webserver it implies is the same, and the internal nginx-proxy runs exactly when it should.
+     */
+    public function isProxyServerActive(string $proxyServer): bool
+    {
+        try {
+            if (! $this->isRunning() || $this->proxyServer() !== $proxyServer) {
+                return false;
+            }
+
+            return $this->phpWebserver() === ProxyServer::phpWebserverFor($proxyServer, $this->phpServer())
+                && $this->isInternalProxyRunning();
         } catch (\Throwable) {
             return false;
         }
@@ -527,24 +640,32 @@ class Webserver implements WebserverInterface
             $backend->rebuildConfig();
             $this->reloadPhpServer($backend);
         }
+
+        $internal = $this->internalProxyDriver();
+        if ($internal !== null) {
+            $internal->rebuildConfig();
+            $this->reloadPhpServer($internal);
+        }
     }
 
     /**
      * Restarts sites-http from the host (an in-container restart exits PID 1), refused while `nginx -t` fails, which
      * would crash-loop it; what nginx said names every account's paths, so only the log gets it.
+     *
+     * $service is the internal nginx-proxy (`sites-proxy`) while an edge server is the front.
      */
-    public function restartWebserverContainerFromHost(): void
+    public function restartWebserverContainerFromHost(string $service = 'sites-http'): void
     {
-        if ($this->webserverConfigProblem() !== null) {
+        if ($this->webserverConfigProblem($service) !== null) {
             throw new \Exception(
-                'Refusing to restart sites-http: the rendered configuration does not pass `nginx -t`. '
+                "Refusing to restart {$service}: the rendered configuration does not pass `nginx -t`. "
                 .'The running container is left as it is, so sites keep serving. '
                 .'What nginx said is in the engine log.'
             );
         }
 
         $this->system->runProcessOnHost(
-            Privileged::compose($this->system->composeFilePath())->restart('sites-http')
+            Privileged::compose($this->system->composeFilePath())->restart($service)
         );
     }
 
@@ -552,13 +673,14 @@ class Webserver implements WebserverInterface
     private const CONFIG_TEST_TIMEOUT = 20;
 
     /**
-     * `nginx -t`'s verdict when it fails, run inside sites-http so vhost paths resolve as the webserver's do;
-     * null when the config passes, the webserver is not nginx, or the test could not run.
+     * `nginx -t`'s verdict when it fails, run inside the container that reads the config so vhost paths resolve as the
+     * webserver's do; null when the config passes, the webserver is not nginx, or the test could not run.
      */
-    private function webserverConfigProblem(): ?string
+    private function webserverConfigProblem(string $service = 'sites-http'): ?string
     {
+        $internal = $service === ProxyServer::INTERNAL_SERVICE;
         try {
-            $webserver = $this->detectWebserver();
+            $webserver = $internal ? 'nginx-proxy' : $this->detectWebserver();
         } catch (\Throwable $e) {
             return null;
         }
@@ -566,9 +688,10 @@ class Webserver implements WebserverInterface
             return null;
         }
 
+        $services = Privileged::engineServices($this->system->composeFilePath());
         try {
             $process = $this->system->runProcessOnHost(
-                Privileged::engineServices($this->system->composeFilePath())->nginxConfigTest(),
+                $internal ? $services->proxyNginxConfigTest() : $services->nginxConfigTest(),
                 [],
                 self::CONFIG_TEST_TIMEOUT
             );
@@ -643,6 +766,30 @@ class Webserver implements WebserverInterface
         }
 
         $this->queueOnHost($queue);
+        // Behind an edge server the Docker projects' vhosts live in the internal nginx-proxy, which has to reread them.
+        $this->scheduleInternalProxyReloadInBackground();
+    }
+
+    /**
+     * The internal nginx-proxy's reload, once this request is answered: it is what routes Docker projects while an
+     * edge server holds 80/443, and a reload is all it needs (one loopback listener never moves).
+     */
+    public function scheduleInternalProxyReloadInBackground(): void
+    {
+        if (! $this->edgeMode()) {
+            return;
+        }
+
+        $queue = Privileged::webserver()->queueReload(
+            $this->system->composeFilePath(),
+            'nginx',
+            false,
+            false,
+            true
+        );
+        if ($queue !== null) {
+            $this->queueOnHost($queue);
+        }
     }
 
     /**
