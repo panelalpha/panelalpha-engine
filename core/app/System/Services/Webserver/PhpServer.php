@@ -56,13 +56,30 @@ final class PhpServer
         return self::isShared($slug) ? $slug : self::ACCOUNT;
     }
 
+    /**
+     * The one place every reader resolves the PHP server: the facade (PHP stack, reloads, details) and the
+     * nginx-proxy vhosts alike. The file is a symlink to one of the variants (webserver.sh, the installer), so it is
+     * read here, in core, where the engine dir has its host path, and never through the root broker's file actions,
+     * which refuse symlinks. A link whose target cannot be read still names its variant.
+     */
     public static function fromEngineDir(string $engineDir): string
     {
         $file = rtrim($engineDir, '/').'/'.self::COMPOSE_FILE;
-        if (! is_file($file)) {
+        $contents = is_file($file) ? @file_get_contents($file) : false;
+        if (is_string($contents)) {
+            return self::fromComposeContents($contents);
+        }
+
+        return self::fromLinkTarget(is_link($file) ? readlink($file) : false);
+    }
+
+    /** `docker-compose.yml-php-server-<server>`, the variant a link points at, as the server; `account` otherwise. */
+    public static function fromLinkTarget(string|false $target): string
+    {
+        if (! is_string($target) || preg_match('~(?:^|/)'.preg_quote(self::COMPOSE_FILE, '~').'-([a-z]+)$~', $target, $m) !== 1) {
             return self::ACCOUNT;
         }
 
-        return self::fromComposeContents(@file_get_contents($file) ?: null);
+        return self::isShared($m[1]) ? $m[1] : self::ACCOUNT;
     }
 }

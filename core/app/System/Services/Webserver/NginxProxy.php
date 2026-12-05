@@ -466,17 +466,13 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         return PhpServer::isShared($this->phpServer()) ? PhpServer::upstream() : null;
     }
 
-    /** The PHP server behind this front, from the host-state compose file it is rendering beside. */
+    /**
+     * The PHP server behind this front, resolved as the facade resolves it. The host-state file is a symlink, which
+     * the broker's file actions refuse: read through them, every engine looked like `account`.
+     */
     private function phpServer(): string
     {
-        $file = $this->system->engineDirPath().'/'.PhpServer::COMPOSE_FILE;
-        try {
-            $fs = $this->system->filesystem();
-
-            return $fs->fileExists($file) ? PhpServer::fromComposeContents($fs->fileGetContents($file)) : PhpServer::ACCOUNT;
-        } catch (\Throwable) {
-            return PhpServer::ACCOUNT;
-        }
+        return PhpServer::fromEngineDir($this->system->engineDirPath());
     }
 
     private function domainTemplatePath(bool $isDind): string

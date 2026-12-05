@@ -45,6 +45,23 @@ class PhpServerTest extends TestCase
         }
     }
 
+    /** @return iterable<string, array{string|false, string}> */
+    public static function links(): iterable
+    {
+        yield 'absolute, as webserver.sh makes it' => ['/opt/panelalpha/shared-hosting/docker-compose.yml-php-server-apache', 'apache'];
+        yield 'relative, as bootstrap-from-source makes it' => ['docker-compose.yml-php-server-openlitespeed', 'openlitespeed'];
+        yield 'the account variant' => ['/opt/panelalpha/shared-hosting/docker-compose.yml-php-server-account', 'account'];
+        yield 'an unknown variant' => ['docker-compose.yml-php-server-caddy', 'account'];
+        yield 'another file' => ['/opt/panelalpha/shared-hosting/docker-compose.yml-apache', 'account'];
+        yield 'no link' => [false, 'account'];
+    }
+
+    #[DataProvider('links')]
+    public function test_a_link_names_its_variant(string|false $target, string $expected): void
+    {
+        $this->assertSame($expected, PhpServer::fromLinkTarget($target));
+    }
+
     public function test_the_shared_servers_and_their_loopback_upstream(): void
     {
         $this->assertSame(['account', 'apache', 'nginx', 'litespeed', 'openlitespeed'], PhpServer::choices());

@@ -23,11 +23,11 @@ final class WebserverHostDouble extends System
     /** @var list<string> */
     public array $journal = [];
 
-    public function __construct(private string $templatesDir) {}
+    public function __construct(private string $templatesDir, private string $engineDir = '/opt/engine') {}
 
     public function engineDirPath(): string
     {
-        return '/opt/engine';
+        return $this->engineDir;
     }
 
     public function templatesDirPath(): string
