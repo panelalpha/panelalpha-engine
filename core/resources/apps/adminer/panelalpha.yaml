@@ -24,5 +24,5 @@ detect:
 commands:
   - id: compile
     stage: build
-    description: 'compile.php inlines every driver, language and asset into one adminer.php -- the form Adminer is actually distributed and run in. It is renamed to index.php so the document root has an entry point; without it the build produces a file nobody can route to. Runs after the source is copied, which is the only point at which compile.php and adminer/ both exist.'
-    run: 'php compile.php && mv adminer.php index.php'
+    description: 'compile.php inlines every driver, language and asset into one file -- the form Adminer is actually distributed and run in: adminer.php on a -dev version, adminer-<version>.php on a release commit (a default branch sitting on "Release x.y.z"). It is renamed to index.php so the document root has an entry point; without it the build produces a file nobody can route to. Runs after the source is copied, which is the only point at which compile.php and adminer/ both exist.'
+    run: 'php compile.php && mv "$(ls adminer.php adminer-*.php 2>/dev/null | head -n 1)" index.php'
