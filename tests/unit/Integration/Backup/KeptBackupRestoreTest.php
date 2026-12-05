@@ -376,12 +376,14 @@ class KeptRestoreRecordingProject extends Project
                 parent::__construct($target, $record, copy: $copy);
             }
 
-            public function restore(array $only = [], array $exclude = [], bool $deleteExistingFiles = true): void
+            public function restore(array $only = [], array $exclude = [], bool $deleteExistingFiles = true): array
             {
                 $this->recorder->steps[] = 'keptBackup:'.$this->target->username().':'.$this->sourcePrefix;
                 if ($this->recorder->restoreFails) {
                     $this->target->model()->markRestoreFailed('Restore failed: disk full');
                 }
+
+                return [];
             }
         };
     }

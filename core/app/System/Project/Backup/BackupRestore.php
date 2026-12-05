@@ -37,6 +37,9 @@ final class BackupRestore
     /** Whether this restore replaced the account's ~/.panelalpha, which then waits aside. */
     private bool $accountConfigReplaced = false;
 
+    /** @var list<string> */
+    private array $skippedPaths = [];
+
     private StagingDirectory $staging;
 
     private BackupTransfer $transfer;
@@ -177,6 +180,16 @@ final class BackupRestore
         $this->handHomeToAccount();
     }
 
+    /**
+     * The directories a restore that kept existing files left as they were, as the account does not own them.
+     *
+     * @return list<string>
+     */
+    public function skippedPaths(): array
+    {
+        return $this->skippedPaths;
+    }
+
     /** Where a classic restore moves the home it replaces. */
     public static function homeAside(int $backupId): string
     {
@@ -196,7 +209,7 @@ final class BackupRestore
 
         $home->removeEntry($incoming);
         try {
-            $home->merge($archivePath, $incoming);
+            $this->skippedPaths = $home->merge($archivePath, $incoming);
         } finally {
             $home->removeEntry($incoming);
         }

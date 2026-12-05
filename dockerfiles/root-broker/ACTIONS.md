@@ -119,7 +119,7 @@ Work in an account's home, run as that account once its uid and gid are checked 
 | `account.listZipNames` | `AccountCommands::listZipNames` | command |  | `env LC_ALL=C.UTF-8 unzip -Z1 '/var/lib/panelalpha/archive-stage/ab/my archive.zip'` |
 | `account.makeDirectories` | `AccountFiles::makeDirectories` | command | the account | `mkdir -p -- '/home/u/my dir/a/b'` |
 | `account.makeFolder` | `AccountFileManager::makeFolder` | command | the account | `sh -c 'p=${1%/}; shift; if [ ! -e "$p" ]; then d=$(dirname -- "$p"); while [ ! -e "$d" ]; do d=$(dirname -- "$d"); done; [ -d "$d" ] && [ -w "$d" ] \|\| { printf …` |
-| `account.mergeTree` | `AccountCommands::mergeTree` | command | the account | `bash -c 'set -o pipefail; tar -C "$1" -cf - -- "${@:3}" \| tar -C "$2" -xpf - --no-same-owner --no-overwrite-dir' bash '/home/u/.restore 9' /home/u 'public html' …` |
+| `account.mergeTree` | `AccountCommands::mergeTree` | command | the account | `bash -c 'set -o pipefail\ncd -P -- "$1" \|\| exit 1\nnames=()\nfor name in "${@:3}"; do names+=("./$name"); done\nfind -P "${names[@]}" -type d -exec bash -c '"'"'t=$ …` |
 | `account.moveEntriesInto` | `AccountFileManager::moveEntriesInto` | command | the account | `find '/home/u/my dir' -mindepth 1 -maxdepth 1 -exec mv --force -t '/home/u/other dir' -- '{}' +` |
 | `account.moveEntry` | `AccountFileManager::moveEntry` | command | the account | `mv '/home/u/my dir/a.txt' '/home/u/other dir/'` |
 | `account.moveOverwriting` | `AccountFiles::moveOverwriting` | command | the account | `mv -f -- /home/u/project/.panelalpha-run '/home/u/.panelalpha/run file'` |

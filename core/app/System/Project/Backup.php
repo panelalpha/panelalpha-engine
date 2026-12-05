@@ -144,8 +144,13 @@ class Backup
         }
     }
 
-    /** Holds the deploy lock as run() does, so no rebuild lands between the two moves of ProjectFiles::swap(). */
-    public function restore(array $only = [], array $exclude = [], bool $deleteExistingFiles = true): void
+    /**
+     * Holds the deploy lock as run() does, so no rebuild lands between the two moves of ProjectFiles::swap().
+     *
+     * @return list<string> the directories a restore that kept existing files left as they were, as the account does
+     *                      not own them
+     */
+    public function restore(array $only = [], array $exclude = [], bool $deleteExistingFiles = true): array
     {
         $this->record->loadMissing(['container', 'items']);
         if ($this->record->backupStatus() !== 'completed' || ! $this->record->items->contains(static fn (BackupItem $item): bool => $item->isRestored())) {
@@ -161,11 +166,14 @@ class Backup
         try {
             $this->recordRestoreStart($only, $exclude, $deleteExistingFiles);
 
+            $restorer = $this->restorer();
             if ($this->project->runsInDind()) {
-                $this->restorer()->restoreDind($only, $exclude);
+                $restorer->restoreDind($only, $exclude);
             } else {
-                $this->restorer()->restoreClassic($only, $exclude, $deleteExistingFiles);
+                $restorer->restoreClassic($only, $exclude, $deleteExistingFiles);
             }
+
+            return $restorer->skippedPaths();
         } finally {
             $lock->release();
         }

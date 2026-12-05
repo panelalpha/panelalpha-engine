@@ -91,7 +91,10 @@ class RestoreBackup implements ShouldQueue
     private function runRestore(User $user, BackupRecord $record): void
     {
         try {
-            $user->project()->backup($record)->restore($this->only, $this->exclude, $this->deleteExistingFiles);
+            $skipped = $user->project()->backup($record)->restore($this->only, $this->exclude, $this->deleteExistingFiles);
+            foreach ($skipped as $path) {
+                $this->logTask("Left {$path} as it was: the account does not own it, so its files were not restored.");
+            }
         } catch (DeployAlreadyRunningException $e) {
             $this->recordFailure($record, $e->getMessage());
 

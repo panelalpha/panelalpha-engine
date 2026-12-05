@@ -92,6 +92,50 @@ class AsTheAccountTest(support.Serving):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(os.path.exists(os.path.join(kept, 'x')))
 
+    def merge_fixture(self):
+        """A restored site over the live one, whose OpenLiteSpeed cache below it is nobody's, as the webserver leaves it."""
+        incoming = self.directory('homes', 'u/.restore-1')
+        for relative, content in (('site/index.php', b'restored'), ('site/.lscache/a/page', b'restored cache'),
+                                  ('site/wp-content/new.php', b'new')):
+            self.make('homes', 'u/.restore-1/' + relative, content)
+        live_index = self.make('homes', 'u/site/index.php', b'live')
+        live_cache = self.make('homes', 'u/site/.lscache/a/page', b'live cache')
+        for root, dirs, files in os.walk(self.path('homes', 'u')):
+            for name in dirs + files:
+                os.chown(os.path.join(root, name), support.UID, support.GID)
+        for directory in (os.path.dirname(os.path.dirname(live_cache)), os.path.dirname(live_cache)):
+            os.chown(directory, 65534, 65534)
+            os.chmod(directory, 0o2770)
+        os.chown(live_cache, 65534, 65534)
+        return incoming, live_index, live_cache
+
+    def test_a_merge_leaves_out_a_nested_directory_the_account_does_not_own_and_merges_the_rest(self):
+        incoming, live_index, live_cache = self.merge_fixture()
+
+        result = self.pa_root('account.mergeTree', *self.ids, incoming, self.home, 'site')
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with open(live_index, 'rb') as f:
+            self.assertEqual(f.read(), b'restored')
+        with open(self.path('homes', 'u/site/wp-content/new.php'), 'rb') as f:
+            self.assertEqual(f.read(), b'new')
+        with open(live_cache, 'rb') as f:
+            self.assertEqual(f.read(), b'live cache', 'the cache the account does not own is left as it is')
+        cache = os.path.join(self.home, 'site', '.lscache')
+        self.assertEqual((os.stat(cache).st_uid, oct(os.stat(cache).st_mode & 0o7777)), (65534, oct(0o2770)))
+        self.assertEqual(result.stderr.decode(), 'skipped, owned by another user: site/.lscache\n')
+
+    def test_without_the_skip_tar_fails_the_whole_merge_on_that_directory(self):
+        incoming, _, _ = self.merge_fixture()
+        plain = ['setpriv', '--reuid', self.ids[0], '--regid', self.ids[1], '--clear-groups', 'bash', '-c',
+                 'set -o pipefail; tar -C "$1" -cf - -- site | tar -C "$2" -xpf - --no-same-owner --no-overwrite-dir',
+                 'bash', incoming, self.home]
+
+        result = subprocess.run(plain, capture_output=True)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'.lscache: Cannot change mode', result.stderr)
+
     def test_the_walk_itself_sees_only_what_the_account_may(self):
         closed = self.make('homes', 'u/closed/secret', b'secret')
         os.chmod(os.path.dirname(closed), 0o700)

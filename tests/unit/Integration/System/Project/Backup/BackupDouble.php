@@ -430,9 +430,11 @@ final class BackupDouble extends Backup
                 $this->double->extractHomeArchive($archivePath, $targetDir);
             }
 
-            public function merge(string $archivePath, string $incomingDir): void
+            public function merge(string $archivePath, string $incomingDir): array
             {
                 $this->double->mergeIntoHome($archivePath, $incomingDir);
+
+                return [];
             }
 
             public function removeEntry(string $entry): void

@@ -42,9 +42,10 @@ class HomeFiles extends AccountHome
      * delete_existing_files=false: the live home stays writable by the account's PHP and cron, so
      * root never extracts into it. The account unpacks and merges the archive. {@see HomeMerge}
      */
-    public function merge(string $archivePath, string $incomingDir): void
+    /** @return list<string> the directories left as they were, {@see HomeMerge::merge()} */
+    public function merge(string $archivePath, string $incomingDir): array
     {
-        $this->homeMerge()->merge($archivePath, $this->path($incomingDir));
+        return $this->homeMerge()->merge($archivePath, $this->path($incomingDir));
     }
 
     /**
