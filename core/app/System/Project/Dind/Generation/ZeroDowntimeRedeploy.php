@@ -1039,7 +1039,10 @@ final class ZeroDowntimeRedeploy
 
     private static function whyNotSwitchable(DindProject $project, NextGeneration $next, int $served): ?string
     {
-        $webserver = $project->system()->webserver()->getCurrentWebserver();
+        // What moves a Docker project's route is the nginx-proxy that routes it: the front, or the internal one behind
+        // an edge server, whatever the edge is.
+        $facade = $project->system()->webserver();
+        $webserver = $facade->isEdge() ? RouteSwitch::WEBSERVER : $facade->getCurrentWebserver();
         if ($webserver !== RouteSwitch::WEBSERVER) {
             return "the {$webserver} webserver is not one the engine switches between ports";
         }

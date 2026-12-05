@@ -402,8 +402,13 @@ class Webserver implements WebserverInterface
         }
     }
 
+    /**
+     * Applies a routing change. Behind an edge server the internal nginx-proxy routes the Docker projects (the edge
+     * only forwards to it), so it is reloaded first: a reload of the edge alone would leave a moved route where it was.
+     */
     public function reloadRouting(): void
     {
+        $this->internalProxyDriver()?->reloadRouting();
         $this->driver()->reloadRouting();
     }
 

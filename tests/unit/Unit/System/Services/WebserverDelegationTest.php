@@ -183,6 +183,40 @@ class WebserverDelegationTest extends TestCase
         $this->assertSame(['alice.test'], $webserver->listDomains());
     }
 
+    public function test_behind_an_edge_server_a_routing_change_reloads_the_internal_proxy_first(): void
+    {
+        $calls = new \ArrayObject;
+        $edge = $this->createStub(WebserverInterface::class);
+        $edge->method('reloadRouting')->willReturnCallback(static function () use ($calls): void {
+            $calls[] = 'edge';
+        });
+        $internal = $this->createStub(NginxProxy::class);
+        $internal->method('reloadRouting')->willReturnCallback(static function () use ($calls): void {
+            $calls[] = 'internal nginx-proxy';
+        });
+        $webserver = new class (new System(), $edge, $internal) extends Webserver {
+            public function __construct(System $system, private WebserverInterface $front, private NginxProxy $internal)
+            {
+                parent::__construct($system);
+            }
+
+            public function driver(?string $slug = null): WebserverInterface
+            {
+                return $this->front;
+            }
+
+            public function internalProxyDriver(): ?NginxProxy
+            {
+                return $this->internal;
+            }
+        };
+
+        $webserver->reloadRouting();
+
+        // A moved Docker route is the internal proxy's: reloading the edge alone left it where it was.
+        $this->assertSame(['internal nginx-proxy', 'edge'], $calls->getArrayCopy());
+    }
+
     public function test_a_php_server_that_is_not_started_yet_does_not_fail_the_front_reload(): void
     {
         $front = $this->createMock(WebserverInterface::class);
