@@ -3166,16 +3166,31 @@ panel_adopt_domain() {
     [ -n "$PANEL_URL" ] || PANEL_URL="https://${d}"
 }
 
-# This host's public IPv4: the source address of the default route, else -- a
-# private one, behind NAT -- the address the internet sees. Empty when neither
-# can be read.
+# The address the panel answers on when no --panel-url names one: this host's
+# own, the source address of the default route, as default_ipv4 records it
+# (set_default_ip). The address the internet sees only with --no-local-ip, which
+# says that address forwards here: behind NAT it otherwise names a router that
+# never reaches this host, and a panel whose APP_URL is an origin no browser
+# uses logs no one in (Sanctum starts no session for another origin: "session
+# expired" on every login). Empty when no address can be read.
 panel_host_address() {
     local ip
     ip=$(ip route get 8.8.8.8 2>/dev/null | sed -n '/src/{s/.*src *\([^ ]*\).*/\1/p;q}')
-    if [ -z "$ip" ] || ipcalc "$ip" 2>/dev/null | grep -q 'Private Internet'; then
+    if [ "${NO_LOCAL_IP:-0}" = 1 ] && { [ -z "$ip" ] || ipcalc "$ip" 2>/dev/null | grep -q 'Private Internet'; }; then
         ip=$(curl --proto '=https' -s4 --max-time 10 https://icanhazip.com 2>/dev/null | tr -d '[:space:]' || true)
     fi
     printf '%s' "$ip"
+}
+
+# Say how to give the panel a name when it was given a private address: the
+# install prints that address as the panel's, and nothing else pointed at
+# --panel-url. The URL is kept in the engine's own record of the panel's env, so
+# set it with a re-run, not in the project's .env, which every webserver switch
+# renders again.
+panel_private_address_hint() { # <address>
+    [ -n "$1" ] || return 0
+    ipcalc "$1" 2>/dev/null | grep -q 'Private Internet' || return 0
+    echo_info "The panel answers on ${1}, a private address. To give it a name others reach, run the installer again with --panel-url https://<name> (or with --no-local-ip when this host's public address forwards here)."
 }
 
 # The host of a URL, without scheme, path or port.
@@ -3395,6 +3410,7 @@ deploy_panel_image() {
         local host_address
         host_address=$(panel_host_address)
         [ -n "$host_address" ] && PANEL_URL="https://${host_address}"
+        panel_private_address_hint "$host_address"
     fi
     # A host whose address could not be read reuses the existing project's domain.
     panel_resolve_existing_url
