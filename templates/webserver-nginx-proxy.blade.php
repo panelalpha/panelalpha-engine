@@ -82,9 +82,11 @@ http {
     # gRPC response metadata has its own buffer, page-sized by default, held per call.
     grpc_buffer_size 128k;
 
+@if (empty($edge_internal))
     include /opt/panelalpha/shared-hosting/webserver-config/nginx-proxy/cloudflare-realip[.]conf;
-@if (!empty($edge_internal))
-{{-- Behind an edge server the visitor's address and scheme come from its forwarded headers, trusted on loopback. --}}
+@else
+{{-- Behind an edge server the visitor's address and scheme come from its forwarded headers, trusted on loopback. The
+     Cloudflare snippet sets real_ip_header itself, and nginx refuses two: the edge resolved the visitor already. --}}
     set_real_ip_from 127.0.0.1;
     real_ip_header X-Forwarded-For;
     real_ip_recursive on;
