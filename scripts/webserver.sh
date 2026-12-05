@@ -423,10 +423,16 @@ link_internal_proxy() {
     ln -sfn "$ENGINE_DIR/docker-compose.yml-proxy-internal-$1" "$ENGINE_DIR/docker-compose.yml-proxy-internal"
 }
 
-# The address the front listens on: nginx-proxy binds the host's own addresses, not loopback, so a probe of
-# 127.0.0.1 would call a serving front dead.
-front_probe_address() {
-    ip -o -4 addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1 || true
+# The addresses the front may listen on: nginx-proxy and the edge servers bind the host's own addresses, not loopback,
+# so a probe of 127.0.0.1 alone would call a serving front dead. `ip` is not on every host this runs on: the panel's
+# switch runs inside the root broker's container (the host's network, the broker's files), which has no iproute2, so
+# the kernel's own table of local addresses is read too. Loopback comes last, for a front bound to every address.
+front_probe_addresses() {
+    {
+        ip -o -4 addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1
+        awk '/\/32 host LOCAL/ { print last } { last = $2 }' "${FIB_TRIE_FILE:-/proc/net/fib_trie}" 2>/dev/null
+    } | grep -E '^[0-9]+(\.[0-9]+){3}$' | grep -v '^127\.' | awk '!seen[$0]++' || true
+    echo 127.0.0.1
 }
 
 # A container of the engine project by service name. The host-state link that includes it may already name the other
@@ -444,26 +450,26 @@ remove_service_container() {
     docker compose -f $ENGINE_DIR/docker-compose.yml rm -sf "$service" >/dev/null 2>&1 || true
 }
 
-# The front on 80/443 answers: the port accepts a connection and, when curl is there, gives an HTTP status at all.
-# 000 means nothing answered; any status (401, 404, 503) means a webserver is serving.
+# The front on 80/443 answers on one of the host's addresses: the port accepts a connection and, when curl is there,
+# gives an HTTP status at all. 000 means nothing answered; any status (401, 404, 503) means a webserver is serving.
 front_answers() {
-    local address
-    address=$(front_probe_address)
-    [ -n "$address" ] || address=127.0.0.1
-    if command -v curl >/dev/null 2>&1; then
-        local status
-        status=$(curl -sk -o /dev/null -m 10 -w '%{http_code}' "https://$address/" 2>/dev/null)
-        [ -n "$status" ] && [ "$status" != 000 ] && return 0
-        return 1
-    fi
-    timeout 10 bash -c "exec 3<>/dev/tcp/$address/443" >/dev/null 2>&1
+    local address status
+    for address in $(front_probe_addresses); do
+        if command -v curl >/dev/null 2>&1; then
+            status=$(curl -sk --noproxy '*' -o /dev/null -m 10 -w '%{http_code}' "https://$address/" 2>/dev/null)
+            [ -n "$status" ] && [ "$status" != 000 ] && return 0
+        elif timeout 10 bash -c "exec 3<>/dev/tcp/$address/443" >/dev/null 2>&1; then
+            return 0
+        fi
+    done
+    return 1
 }
 
 # The internal nginx-proxy listens on loopback: any answer, including an error page, means the hop works.
 internal_proxy_answers() {
     if command -v curl >/dev/null 2>&1; then
         local status
-        status=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "http://127.0.0.1:8099/" 2>/dev/null)
+        status=$(curl -s --noproxy '*' -o /dev/null -m 10 -w '%{http_code}' "http://127.0.0.1:8099/" 2>/dev/null)
         [ -n "$status" ] && [ "$status" != 000 ] && return 0
         return 1
     fi
