@@ -73,6 +73,17 @@ class PhpServerSwitchInWorkerTest extends TestCase
         $this->assertSame('account', $this->host->webserver->phpServer(), 'only a job boundary or detectWebserver() reads it again');
     }
 
+    public function test_a_job_after_a_proxy_server_switch_asks_again_whether_it_is_edge_mode(): void
+    {
+        $edge = new \ReflectionProperty(Webserver::class, 'edge');
+        $edge->setValue(null, true);
+
+        event(new JobProcessing('database', $this->createStub(Job::class)));
+
+        $this->assertNull($edge->getValue(), 'read from the host-state links again');
+        $this->assertFalse($this->host->webserver->isEdge(), 'nginx-proxy in front and no internal link: not edge mode');
+    }
+
     private function switchTo(string $server): void
     {
         unlink("{$this->engine}/docker-compose.yml-php-server");
