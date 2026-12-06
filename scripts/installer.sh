@@ -3540,6 +3540,28 @@ uncap_panel_cpu() {
     return 0
 }
 
+# The URL the running panel answers at, its APP_URL, as its container has it; empty with no panel project.
+panel_running_url() {
+    panel_project_exists || return 0
+    docker exec "$PANEL_PROJECT" sh -c '
+        id=$(docker ps -q --filter label=com.docker.compose.service=panel | head -n 1)
+        [ -n "$id" ] && docker inspect --format "{{range .Config.Env}}{{println .}}{{end}}" "$id"' 2>/dev/null |
+        tr -d '\r' | sed -n 's/^APP_URL=//p' | head -n 1 || true
+}
+
+# An engine update that deployed no panel still names the panel a browser opens: the API and MCP addresses
+# the outro prints are the engine's, not the panel's.
+report_running_panel() {
+    have_deploy_target && return 0
+    local url
+    url=$(panel_running_url)
+    [ -n "$url" ] || return 0
+    echo_info "Panel: ${url}"
+    outro_c 247 'Panel: '
+    outro_c 15 "$url"
+    outro_nl
+}
+
 # The panel's container as its project's Docker reports it: "<name> <status>
 # <restart count> <health>" (health empty without a healthcheck), or nothing.
 panel_container_state() {
@@ -4153,6 +4175,9 @@ check_update_target() {
             echo_warning "The engine's install did not finish (${unfinished}); installing it again"
         elif [ "$REINSTALL" != 1 ] && [ "$UPDATE_ENGINE" != 1 ]; then
             stop_update 0 up_to_date "Already up to date: ${running} (${running_commit}) is running and ${PANELALPHA_ENGINE_VERSION} is the same commit. Nothing was changed. Pass --reinstall to install it again."
+        else
+            UPDATE_NOTE="Already on ${running} (${running_commit}), the commit ${PANELALPHA_ENGINE_VERSION} names: installing it again"
+            echo_info "$UPDATE_NOTE"
         fi
         ;;
     esac
@@ -4399,7 +4424,11 @@ finish_installation() {
 
     report_deployed_project
     report_hub_connection
+    report_running_panel
 
+    if [ "$ENGINE_OP" = update ]; then
+        echo_info "Engine: $(engine_identity_label "$(normalize_version "$(detect_installed_engine_version)")" "$(detect_installed_engine_commit)")"
+    fi
     echo_info "API URL: ${API_URL}    new token: pae api:token:create default"
     echo_info "MCP URL: ${MCP_URL}    new token: pae mcp:token:create default"
     if [ -n "$ENGINE_CERT_IP" ]; then
