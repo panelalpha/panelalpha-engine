@@ -374,6 +374,25 @@ touch "$TMP/no-account-image"
 run account
 check "  and Apache's for account" "pull-account:user-fpm-apache:1" "$(head -n1 "$TMP/calls")"
 
+# PA-481: run_with_logging runs a switch as `(parse_args) > >(tee stdout) 2> >(tee stderr)`, so those tees are
+# children of the subshell the rebuild runs in. A bare `wait` there waited for them too, and they for the subshell's
+# end: every `webserver.sh --proxy-server` from a shell hung for good after "the projects are rebuilt".
+engine nginx-proxy nginx
+rm -f "$TMP/rebuilt"
+( (
+    rebuild_vhosts >/dev/null 2>&1
+    echo "returned:$?" >"$TMP/rebuilt"
+) > >(cat >/dev/null) 2> >(cat >/dev/null) ) &
+logged_run=$!
+for _ in $(seq 1 100); do
+    [ -f "$TMP/rebuilt" ] && break
+    command sleep 0.1
+done
+pkill -P "$logged_run" >/dev/null 2>&1
+kill "$logged_run" >/dev/null 2>&1
+wait "$logged_run" 2>/dev/null
+check "the rebuild returns inside a logged run, whose output goes through tees of its own" "returned:0" "$(cat "$TMP/rebuilt" 2>/dev/null)"
+
 # The header names the proxy server from sites-http's labels, as `compose ps --format json` gives them: no quote kept.
 docker() { printf '%s\n' '{"Name":"engine-sites-http-1","Labels":"com.docker.compose.service=sites-http,com.panelalpha.webserver=nginx-proxy"}'; }
 check "the proxy server's name is read without the label's quote" "nginx-proxy" "$(current_webserver)"

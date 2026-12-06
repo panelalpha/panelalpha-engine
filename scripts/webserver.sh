@@ -146,11 +146,17 @@ rebuild_vhosts() {
         core_artisan users:rebuild --all --wipe-vhosts-dir --webserver-switch -v
         return
     fi
-    core_artisan users:rebuild --all --wipe-vhosts-dir --webserver-switch -v \
-        > >(tee "$dir/stdout") 2> >(tee "$dir/stderr" >&2)
+    # In a subshell of its own, so `wait` waits for these two tees alone: run_with_logging's own tees are children of
+    # the shell this runs in, and they end only after it does.
+    (
+        core_artisan users:rebuild --all --wipe-vhosts-dir --webserver-switch -v \
+            > >(tee "$dir/stdout") 2> >(tee "$dir/stderr" >&2)
+        status=$?
+        # The run is over, the tees are not necessarily done writing.
+        wait
+        exit "$status"
+    )
     status=$?
-    # The run is over, the tees are not necessarily done writing.
-    wait
     if [ "$status" -ne 0 ]; then
         REBUILD_FAILED_PROJECT=$(failed_project_suffix "$dir/stdout" "$dir/stderr")
     fi
