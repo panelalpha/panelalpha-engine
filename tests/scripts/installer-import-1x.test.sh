@@ -84,6 +84,11 @@ expect_in 'remote: the import runs as www-data in the panel' 'docker:exec panelx
 expect_in 'remote: the copy inside the panel is removed' 'rm -f /app/data/import-1x.tar.gz' "$LOG"
 expect_in 'remote: the summary is kept and the old panel stays stopped' 'armed=0 result=Imported 1205 rows into 90 tables; 10 items not carried over.' "$LOG"
 expect_not_in 'remote: the old panel is not started again' 'docker compose up -d' "$LOG"
+expect_in 'a panel this run created: --force replaces its first-start default user' 'panel:import-1x /app/data/import-1x.tar.gz --force' "$LOG"
+DEPLOY_UPDATED=1
+run import_1x_run
+expect_not_in 'a panel that ran before: no --force' 'import-1x.tar.gz --force' "$LOG"
+DEPLOY_UPDATED=0
 
 IMPORT_EXIT=1 IMPORT_OUTPUT='  ERROR  The panel already has users. Run with --force to replace them.'
 run import_1x_run

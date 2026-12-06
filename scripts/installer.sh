@@ -1447,8 +1447,12 @@ import_1x_run() {
     local in_panel=/app/data/import-1x.tar.gz output ec=0
     docker exec -i "$DEPLOY_PROJECT_NAME" docker exec -i "$panel" sh -c "umask 077 && cat > $in_panel && chown www-data:www-data $in_panel" <"$archive" ||
         import_1x_fail "could not copy the export into the panel"
+    # A panel this run created holds only what it made on its first start (a paid single-server edition makes its
+    # default user): --force lets the old panel's users replace it. A panel that ran before keeps the refusal.
+    local force=()
+    [ "${DEPLOY_UPDATED:-0}" = 1 ] || force=(--force)
     output=$(docker exec "$DEPLOY_PROJECT_NAME" docker exec -u www-data -w /app/backend "$panel" \
-        php artisan panel:import-1x "$in_panel" 2>&1) || ec=$?
+        php artisan panel:import-1x "$in_panel" "${force[@]}" 2>&1) || ec=$?
     docker exec "$DEPLOY_PROJECT_NAME" docker exec "$panel" rm -f "$in_panel" >/dev/null 2>&1 || true
     printf '%s\n' "$output"
     if [ "$ec" -ne 0 ]; then
