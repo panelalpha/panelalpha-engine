@@ -114,9 +114,14 @@ context / {
   }
 }
 
-context /{{ $user }}-error-pages/ {
+context /{{ $user }}-error-pages/ {{{-- OpenLiteSpeed serves an error page as a request for its URL, and the site's
+     own rewrites (its .htaccess included) would send that to the application's index.php, a path not under the document
+     root: the 404 of the deny rule below came back as WordPress's answer, a 301 to `debug.log/`. --}}
   location                /opt/panelalpha/shared-hosting/webserver-config/error-pages/
   allowBrowse             1
+  rewrite  {
+    enable                  0
+  }
 }
 
 rewrite  {

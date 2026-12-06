@@ -167,6 +167,9 @@ context / {
 context /alice-error-pages/ {
   location                /opt/panelalpha/shared-hosting/webserver-config/error-pages/
   allowBrowse             1
+  rewrite  {
+    enable                  0
+  }
 }
 
 rewrite  {
@@ -314,6 +317,9 @@ context / {
 context /bob-error-pages/ {
   location                /opt/panelalpha/shared-hosting/webserver-config/error-pages/
   allowBrowse             1
+  rewrite  {
+    enable                  0
+  }
 }
 
 rewrite  {

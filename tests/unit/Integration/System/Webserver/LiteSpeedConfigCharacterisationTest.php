@@ -151,6 +151,23 @@ class LiteSpeedConfigCharacterisationTest extends TestCase
         $this->assertStringNotContainsString('enablePrivateCache 1', $vhosts);
     }
 
+    /**
+     * OpenLiteSpeed serves an error page as a request for its URL; with the site's rewrites on it, WordPress answered
+     * the deny rule's 404 for `wp-content/debug.log` with a 301 to `debug.log/`.
+     */
+    public function test_openlitespeed_serves_its_error_pages_outside_the_sites_rewrites(): void
+    {
+        (new Openlitespeed($this->host))->rebuildConfig();
+
+        $vhost = $this->host->files['/opt/engine/webserver-config/openlitespeed/vhosts/alice.test.conf'];
+        $this->assertStringContainsString('RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]', $vhost);
+        $this->assertStringContainsString("errorpage 404 {\n  url                     /alice-error-pages/404.html\n}", $vhost);
+        $this->assertStringContainsString(
+            "context /alice-error-pages/ {\n  location                /opt/panelalpha/shared-hosting/webserver-config/error-pages/\n  allowBrowse             1\n  rewrite  {\n    enable                  0\n  }\n}",
+            $vhost,
+        );
+    }
+
     public function test_litespeed_serial_number_replaces_and_prunes_backups(): void
     {
         $this->seedSerialBackups('litespeed');
