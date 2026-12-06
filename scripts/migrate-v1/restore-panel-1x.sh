@@ -3,14 +3,19 @@
 #
 #   bash restore-panel-1x.sh [<export dir>]      default /opt/panelalpha/panel-export
 #
-# An Engine installed on this host since is stopped first, because both need ports 80 and 443: its
+# The multi-server panel (/opt/panelalpha/app): an Engine installed on this host since is stopped first, because
+# both need ports 80 and 443: its
 # containers and its accounts' containers go, its tree, data and images stay, and
 # `cd /opt/panelalpha/shared-hosting && docker compose up -d` starts it again. The firewall goes back to
 # what it was (the old panel ran without ufw), and the old panel starts on its own volumes.
+#
+# The single-server panel (/opt/panelalpha/app-lite) keeps its database in Engine 1.0's database-core: when the Engine
+# on this host is 2.x and Engine 1.0 was moved aside by --migrate-v1, rollback-v1.sh puts Engine 1.0 back first, and
+# the old panel starts beside it.
 set -euo pipefail
 
 IN=${1:-/opt/panelalpha/panel-export}
-APP=/opt/panelalpha/app
+APP=$(cat "$IN/app-dir" 2>/dev/null || echo /opt/panelalpha/app)
 ASIDE=$APP-1x
 ENGINE=/opt/panelalpha/shared-hosting
 
@@ -25,7 +30,14 @@ if [ -d "$APP" ] && [ -z "$(find "$APP" -type f -print -quit)" ]; then
 fi
 [ ! -e "$APP" ] || die "$APP exists; move it away first"
 
-if [ -f "$ENGINE/docker-compose.yml" ]; then
+engine_major() { sed -nE "s/.*'version'[[:space:]]*=>[[:space:]]*'([0-9]+)\..*/\1/p" "$ENGINE/core/config/system.php" 2>/dev/null | head -n1; }
+if [ "$APP" = /opt/panelalpha/app-lite ]; then
+    if [ "$(engine_major)" != 1 ]; then
+        [ -d /opt/panelalpha/shared-hosting-v1 ] || die "the single-server panel needs Engine 1.0, and there is none to put back"
+        say "Putting Engine 1.0 back, which holds the single-server panel's database"
+        bash "$(cd "$(dirname "$0")" && pwd)/rollback-v1.sh" || die "Engine 1.0 did not come back"
+    fi
+elif [ -f "$ENGINE/docker-compose.yml" ]; then
     say "Stopping the Engine on this host and its accounts"
     for dir in "$ENGINE"/users/*/; do
         [ -d "$dir" ] && docker rm -f "$(basename "$dir")" >/dev/null 2>&1 || true
@@ -48,8 +60,11 @@ say "Starting the old panel"
 mv "$ASIDE" "$APP"
 [ ! -f "$IN/panelalpha-letsencrypt" ] || mv "$IN/panelalpha-letsencrypt" /etc/cron.d/
 (cd "$APP" && docker compose up -d >/dev/null 2>&1)
+# The multi-server panel answers on 443; the single-server one on its Admin Area port, on the host's address.
+url=https://127.0.0.1/
+[ "$APP" != /opt/panelalpha/app-lite ] || url="https://$(hostname -I | cut -d' ' -f1):8443/"
 for _ in $(seq 1 30); do
-    code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 https://127.0.0.1/ || true)
+    code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 "$url" || true)
     [ "$code" = 200 ] && break
     sleep 2
 done

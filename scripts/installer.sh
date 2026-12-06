@@ -1382,7 +1382,8 @@ import_1x_prepare() {
 
     case "$IMPORT_1X" in
     local)
-        [ -f /opt/panelalpha/app/.env-api ] || echo_error "--import-1x local: there is no PanelAlpha panel 1.x in /opt/panelalpha/app on this host"
+        [ -f /opt/panelalpha/app/.env-api ] || grep -qs '^APP_SINGLE_SERVER=1' /opt/panelalpha/app-lite/.env ||
+            echo_error "--import-1x local: there is no PanelAlpha panel 1.x on this host (/opt/panelalpha/app or /opt/panelalpha/app-lite)"
         if [ "$NO_DISK_SPACE_CHECK" = 0 ]; then
             check_disk_space
         fi
@@ -5004,6 +5005,13 @@ if [ "$ENGINE_OP" = update ]; then
 fi
 
 refuse_engine_v1_to_v2_upgrade
+# The single-server panel 1.x keeps its database in Engine 1.0's database-core, which the move freezes and sets
+# aside: a panel on this host is exported (and set aside) first, while Engine 1.0 still runs.
+IMPORT_1X_PREPARED=0
+if [ "$MIGRATE_V1" = 1 ] && [ "$IMPORT_1X" = local ] && engine_v1_installed; then
+    import_1x_prepare
+    IMPORT_1X_PREPARED=1
+fi
 if [ "$MIGRATE_V1" = 1 ] && engine_v1_installed; then
     migrate_v1_export "$(detect_installed_engine_version)"
 else
@@ -5021,7 +5029,7 @@ elif [ -n "$DEPLOY_IMAGE" ]; then
     DEPLOY_REPO_LABEL="$DEPLOY_TARGET_LABEL"
     decide_repo_deploy_mode
 fi
-import_1x_prepare
+[ "$IMPORT_1X_PREPARED" = 1 ] || import_1x_prepare
 
 # --hub-code alone on a host that already has an engine only connects it;
 # --update-engine asks for the update as well. With --repo it follows the
