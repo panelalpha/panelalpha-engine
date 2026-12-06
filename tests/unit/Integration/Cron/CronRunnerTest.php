@@ -86,6 +86,24 @@ class CronRunnerTest extends TestCase
         $this->assertStringContainsString('exit 3: ls /nonexistent-fe120-directory; exit 3', $log);
     }
 
+    /**
+     * The account's PHP logs to the site's php_error.log and shows nothing, so a job PHP did not fail would leave only
+     * its start and its exit 0 here: the runner's ini shows the warning on stderr, and the account's ini still applies.
+     */
+    public function test_a_php_warning_lands_in_the_log_as_well_as_the_sites_error_log(): void
+    {
+        $accountIni = $this->root . '/account-ini';
+        mkdir($accountIni);
+        file_put_contents($accountIni . '/default.ini', "display_errors = Off\nlog_errors = On\nerror_log = {$this->root}/php_error.log\n");
+        $command = escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg('file_put_contents("/nonexistent-cron-dir/x", "y");');
+
+        $this->runRunner($command, ['PHP_INI_SCAN_DIR' => $accountIni]);
+
+        $this->assertStringContainsString('Warning: file_put_contents(/nonexistent-cron-dir/x)', $this->log());
+        $this->assertStringContainsString('exit 0: ', $this->log());
+        $this->assertStringContainsString('file_put_contents(/nonexistent-cron-dir/x)', (string) file_get_contents($this->root . '/php_error.log'));
+    }
+
     public function test_the_commands_own_redirection_is_kept(): void
     {
         $this->runRunner('echo kept > ' . $this->root . '/out');
@@ -177,14 +195,17 @@ class CronRunnerTest extends TestCase
     }
 
     /** Runs the script as cron would, with the command in base64. */
-    private function runRunner(string $command): void
+    /** @param array<string, string> $env added to the environment the runner is started with */
+    private function runRunner(string $command, array $env = []): void
     {
         $script = $this->root . '/runner';
         file_put_contents($script, $this->runner($this->system())->runnerScript());
         $process = proc_open(
             ['/bin/sh', $script, base64_encode($command)],
             [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
-            $pipes
+            $pipes,
+            null,
+            $env === [] ? null : array_merge(getenv(), $env),
         );
         proc_close($process);
     }
