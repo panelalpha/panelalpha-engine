@@ -4228,8 +4228,13 @@ engine_identity_label() { # product_version short_sha
 }
 
 # Exit 0 when installed tip is unknown or differs from target (ver or sha).
+# A target release older than the running one is not an update: the update
+# itself refuses it (check_update_target), so it is never offered either.
 engine_update_available() { # installed_ver installed_sha target_ver target_sha
     local iv="$1" is="$2" tv="$3" ts="$4"
+    if [ -n "$iv" ] && [ -n "$tv" ] && [ "$(release_order "$iv" "$tv")" = older ]; then
+        return 1
+    fi
     if [ -z "$is" ]; then
         return 0
     fi
@@ -4350,7 +4355,12 @@ decide_repo_deploy_mode() {
 
     if ! engine_update_available "$installed" "$installed_sha" "$target" "$target_sha"; then
         DEPLOY_ONLY=1
-        echo_info "Engine is already at ${from_label}; deploying ${DEPLOY_REPO_LABEL} only"
+        if [ -n "$installed" ] && [ -n "$target" ] && [ "$(release_order "$installed" "$target")" = older ]; then
+            # A development build ahead of the newest release (2.5.0 running, 2.4.1 released).
+            echo_info "Engine ${from_label} is newer than the release ${to_label}; deploying ${DEPLOY_REPO_LABEL} only"
+        else
+            echo_info "Engine is already at ${from_label}; deploying ${DEPLOY_REPO_LABEL} only"
+        fi
         _persist_repo_deploy_choice
         return 0
     fi

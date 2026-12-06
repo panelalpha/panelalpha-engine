@@ -369,6 +369,28 @@ sample=$(printf '%s\n' '' '' 'In ProjectCreator.php line 371:' '                
     '  docker: not found  ' '                     ' '')
 expect 'reason from an uncaught exception' 'docker: not found' "$(deploy_error_reason "$sample")"
 
+# A develop engine (2.5.0) is not offered the older 2.4.1 release as an update.
+if engine_update_available 2.5.0 2b68c7a8 2.4.1 695d1f3d; then
+    fail 'older release → no update' 'not available' 'available'
+else
+    pass 'older release → no update'
+fi
+if engine_update_available 2.5.0 '' 2.4.1 695d1f3d; then
+    fail 'older release, unknown local sha → no update' 'not available' 'available'
+else
+    pass 'older release, unknown local sha → no update'
+fi
+if engine_update_available 2.4.1 695d1f3d 2.5.0 2b68c7a8; then
+    pass 'newer release → update'
+else
+    fail 'newer release → update' 'available' 'not'
+fi
+if engine_update_available 2.5.0 2b68c7a8 2.10.0 aaaaaaaa; then
+    pass 'newer release compares as versions, not text (2.10.0 > 2.5.0)'
+else
+    fail 'newer release compares as versions, not text (2.10.0 > 2.5.0)' 'available' 'not'
+fi
+
 # ---- decide_repo_deploy_mode -----------------------------------------------
 
 PANELALPHA_DIR="${WORK_DIR}/pa"
@@ -458,6 +480,19 @@ expect 'missing installed sha → not silent deploy-only path uses warning' '1' 
 case "$(cat "${WORK_DIR}/decide-unknown.out")" in
 *'2.0.1 (unknown) → 2.0.1 (b9f8c105)'*) pass 'warning shows unknown local sha' ;;
 *) fail 'warning shows unknown local sha' '2.0.1 (unknown) → 2.0.1 (b9f8c105)' "$(cat "${WORK_DIR}/decide-unknown.out")" ;;
+esac
+
+STUB_INSTALLED=2.5.0
+STUB_INSTALLED_SHA=2b68c7a8
+STUB_TARGET=v2.4.1
+STUB_TARGET_COMMIT=695d1f3d
+DEPLOY_ONLY=0
+decide_repo_deploy_mode >"${WORK_DIR}/decide-older.out" 2>&1
+expect 'older release → deploy only' '1' "$DEPLOY_ONLY"
+case "$(cat "${WORK_DIR}/decide-older.out")" in
+*'update available'* | *'--update-engine'*) fail 'older release → no update offered' 'no update notice' "$(cat "${WORK_DIR}/decide-older.out")" ;;
+*'2.5.0 (2b68c7a8) is newer than the release 2.4.1 (695d1f3d)'*) pass 'older release → no update offered' ;;
+*) fail 'older release → no update offered' 'newer than the release' "$(cat "${WORK_DIR}/decide-older.out")" ;;
 esac
 
 DEPLOY_ONLY=0
