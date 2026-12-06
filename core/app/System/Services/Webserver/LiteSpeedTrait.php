@@ -507,108 +507,88 @@ trait LiteSpeedTrait
         $this->system->exec(Privileged::files()->makeDirectories($logDir));
     }
 
-    public function applyCloudflareRealIpConfig(): void
-    {
-        if ($this->behindFront()) {
-            $this->applyFrontRealIpConfig();
-
-            return;
-        }
-        if ($this instanceof Openlitespeed) {
-            $this->applyOpenlitespeedCloudflareRealIpConfig();
-
-            return;
-        }
-        if ($this instanceof Litespeed) {
-            $this->applyLitespeedCloudflareRealIpConfig();
-        }
-    }
-
-    private function applyOpenlitespeedCloudflareRealIpConfig(): void
-    {
-        $snippetPath = $this->system->engineDirPath().'/webserver-config/openlitespeed/cloudflare-realip.conf';
-        if (! $this->system->filesystem()->fileExists($snippetPath)) {
-            return;
-        }
-
-        $snippet = trim($this->system->filesystem()->fileGetContents($snippetPath));
-        $configPath = $this->system->engineDirPath().'/webserver-config/openlitespeed/httpd_config.conf';
-        $config = $this->system->filesystem()->fileGetContents($configPath);
-        $config = preg_replace(
-            '/# panelalpha-cloudflare-realip-begin.*?# panelalpha-cloudflare-realip-end\s*/s',
-            '',
-            $config
-        ) ?? $config;
-        $config = trim($config)."\n\n".$snippet."\n";
-        $this->system->filesystem()->filePutContents($configPath, $config);
-    }
-
-    private function applyLitespeedCloudflareRealIpConfig(): void
-    {
-        $snippetPath = $this->system->engineDirPath().'/webserver-config/litespeed/cloudflare-realip.xml';
-        if (! $this->system->filesystem()->fileExists($snippetPath)) {
-            return;
-        }
-
-        $snippet = $this->system->filesystem()->fileGetContents($snippetPath);
-        $innerSnippet = preg_replace(
-            '/<!-- panelalpha-cloudflare-realip-begin -->|<!-- panelalpha-cloudflare-realip-end -->/s',
-            '',
-            $snippet
-        );
-        if ($innerSnippet === null) {
-            return;
-        }
-        $innerSnippet = trim($innerSnippet);
-
-        $configPath = $this->system->engineDirPath().'/webserver-config/litespeed/httpd_config.xml';
-        $config = $this->system->filesystem()->fileGetContents($configPath);
-        $config = preg_replace(
-            '/<!-- panelalpha-cloudflare-realip-begin -->.*?<!-- panelalpha-cloudflare-realip-end -->\s*/s',
-            '',
-            $config
-        ) ?? $config;
-
-        $replacement = "<!-- panelalpha-cloudflare-realip-begin -->\n{$innerSnippet}\n<!-- panelalpha-cloudflare-realip-end -->\n";
-        $newConfig = preg_replace(
-            '/(<httpServerConfig>\s*)/',
-            '$1'.$replacement,
-            $config,
-            1
-        );
-        if ($newConfig === null) {
-            throw new \Exception('Could not inject Cloudflare real IP config into LiteSpeed httpd_config.xml');
-        }
-
-        $this->system->filesystem()->filePutContents($configPath, $newConfig);
-    }
-
     /**
-     * Behind nginx-proxy the visitor's address comes in the front's X-Forwarded-For, trusted from 127.0.0.1 only, in
-     * the place the Cloudflare snippet takes at the front, so switching back drops it the same way.
+     * Which peer may name the visitor in X-Forwarded-For. Behind nginx-proxy that is the front on loopback, which sends
+     * the address it saw alone; anywhere else nobody: with the setting left out (Open)LiteSpeed believes the header
+     * from any of its own addresses, so a request made on the server could name any visitor, and it takes the FIRST
+     * address of the list, which a visitor writes even through Cloudflare, so Cloudflare's ranges are not trusted.
+     * The setting is `useIpInProxyHeader` (an earlier `useIpInProxy` was not a key either server reads), and the
+     * trusted address is the server-level accessControl's `T` entry: (Open)LiteSpeed reads the first accessControl.
      */
-    private function applyFrontRealIpConfig(): void
+    private function withRealIpConfig(string $config): string
     {
-        if ($this instanceof Openlitespeed) {
-            $configPath = $this->system->engineDirPath().'/webserver-config/openlitespeed/httpd_config.conf';
-            $config = $this->system->filesystem()->fileGetContents($configPath);
-            $config = preg_replace('/# panelalpha-cloudflare-realip-begin.*?# panelalpha-cloudflare-realip-end\s*/s', '', $config) ?? $config;
-            $snippet = "# panelalpha-cloudflare-realip-begin\nserver {\n  useIpInProxy 2\n}\naccessControl {\n  allow ALL, "
-                .PhpServer::LISTEN_HOST."T\n}\n# panelalpha-cloudflare-realip-end";
-            $this->system->filesystem()->filePutContents($configPath, trim($config)."\n\n".$snippet."\n");
+        return $this instanceof Openlitespeed
+            ? self::openlitespeedRealIpConfig($config, $this->behindFront())
+            : self::litespeedRealIpConfig($config, $this->behindFront());
+    }
 
-            return;
+    public static function openlitespeedRealIpConfig(string $config, bool $trustFront): string
+    {
+        $config = preg_replace('/# panelalpha-cloudflare-realip-begin.*?# panelalpha-cloudflare-realip-end\s*/s', '', $config) ?? $config;
+        $block = "# panelalpha-cloudflare-realip-begin\nuseIpInProxyHeader ".($trustFront ? 2 : 0)."\n";
+        if (preg_match('/^accessControl\s*\{.*?^\}/ms', $config, $match, PREG_OFFSET_CAPTURE) === 1) {
+            $acl = preg_replace_callback(
+                '/^(\s*allow\s+)(.*)$/m',
+                fn (array $allow) => $allow[1].self::withFrontEntry($allow[2], $trustFront),
+                $match[0][0],
+                1,
+                $found,
+            ) ?? $match[0][0];
+            if ($found === 0) {
+                $acl = preg_replace('/\}$/', '  allow '.self::withFrontEntry('ALL', $trustFront)."\n}", $acl) ?? $acl;
+            }
+            $config = substr_replace($config, $acl, $match[0][1], strlen($match[0][0]));
+        } else {
+            $block .= "accessControl {\n  allow ".self::withFrontEntry('ALL', $trustFront)."\n}\n";
         }
 
-        $configPath = $this->system->engineDirPath().'/webserver-config/litespeed/httpd_config.xml';
-        $config = $this->system->filesystem()->fileGetContents($configPath);
+        return trim($config)."\n\n".$block."# panelalpha-cloudflare-realip-end\n";
+    }
+
+    public static function litespeedRealIpConfig(string $config, bool $trustFront): string
+    {
         $config = preg_replace('/<!-- panelalpha-cloudflare-realip-begin -->.*?<!-- panelalpha-cloudflare-realip-end -->\s*/s', '', $config) ?? $config;
-        $replacement = "<!-- panelalpha-cloudflare-realip-begin -->\n<useIpInProxy>2</useIpInProxy>\n<accessControl>\n  <allow>ALL</allow>\n  <allow>"
-            .PhpServer::LISTEN_HOST."T</allow>\n</accessControl>\n<!-- panelalpha-cloudflare-realip-end -->\n";
-        $newConfig = preg_replace('/(<httpServerConfig>\s*)/', '$1'.$replacement, $config, 1);
-        if ($newConfig === null) {
-            throw new \Exception('Could not set the front as LiteSpeed\'s trusted proxy in httpd_config.xml');
+        $setting = "<!-- panelalpha-cloudflare-realip-begin -->\n<useIpInProxyHeader>".($trustFront ? 2 : 0)
+            ."</useIpInProxyHeader>\n<!-- panelalpha-cloudflare-realip-end -->";
+        $newConfig = preg_replace('/(<httpServerConfig>)(\s*)/', '$1$2'.$setting.'$2', $config, 1, $placed);
+        if ($newConfig === null || $placed === 0) {
+            throw new \Exception('Could not set which proxy LiteSpeed trusts in httpd_config.xml');
         }
-        $this->system->filesystem()->filePutContents($configPath, $newConfig);
+
+        $allow = fn (string $entries) => '<allow>'.self::withFrontEntry($entries, $trustFront).'</allow>';
+        if (preg_match('#<security>.*?</security>#s', $newConfig, $security, PREG_OFFSET_CAPTURE) !== 1) {
+            return preg_replace('#</httpServerConfig>#', "  <security>\n    <accessControl>\n      ".$allow('ALL')
+                ."\n    </accessControl>\n  </security>\n</httpServerConfig>", $newConfig, 1) ?? $newConfig;
+        }
+        $section = $security[0][0];
+        if (preg_match('#<accessControl>.*?</accessControl>#s', $section, $acl) === 1) {
+            $newAcl = preg_replace_callback('#<allow>(.*?)</allow>#s', fn (array $m) => $allow($m[1]), $acl[0], 1, $found) ?? $acl[0];
+            if ($found === 0) {
+                $newAcl = str_replace('</accessControl>', '  '.$allow('ALL')."\n      </accessControl>", $newAcl);
+            }
+            $section = str_replace($acl[0], $newAcl, $section);
+        } else {
+            $section = str_replace('</security>', "  <accessControl>\n      ".$allow('ALL')."\n    </accessControl>\n  </security>", $section);
+        }
+
+        return substr_replace($newConfig, $section, $security[0][1], strlen($security[0][0]));
+    }
+
+    /** The allow list with the front's loopback marked trusted (`T`) behind the front, and without it anywhere else. */
+    private static function withFrontEntry(string $entries, bool $trustFront): string
+    {
+        $front = PhpServer::LISTEN_HOST.'T';
+        $kept = array_values(array_filter(
+            array_map('trim', explode(',', $entries)),
+            fn (string $entry) => $entry !== '' && $entry !== $front,
+        ));
+        if ($kept === []) {
+            $kept = ['ALL'];
+        }
+        if ($trustFront) {
+            $kept[] = $front;
+        }
+
+        return implode(', ', $kept);
     }
 }

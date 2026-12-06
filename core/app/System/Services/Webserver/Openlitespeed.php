@@ -95,8 +95,8 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
         $newConfig = trim($newConfig)."\n\n".trim($listenersString)."\n\n".trim($virtualHostsString);
         $newConfig = preg_replace('/\R{3,}/', "\n\n", $newConfig);
 
-        $this->system->filesystem()->filePutContents($currentConfigPath, $newConfig);
-        $this->applyCloudflareRealIpConfig();
+        $this->system->filesystem()->filePutContents($currentConfigPath, $this->withRealIpConfig((string) $newConfig));
+        $this->applyEdgeProxyProcessor();
         $this->pruneVirtualHostConfigs($allDomains);
         $this->removeConfigBackups();
     }

@@ -293,12 +293,18 @@ exec ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/opt/eng
 put /opt/engine/webserver-config/litespeed/httpd_config.xml -
 <?xml version="1.0" encoding="UTF-8"?>
 <httpServerConfig>
+  <!-- panelalpha-cloudflare-realip-begin -->
+<useIpInProxyHeader>0</useIpInProxyHeader>
+<!-- panelalpha-cloudflare-realip-end -->
   <serverName>engine</serverName>
   <security>
     <censorshipControl>
       <enableCensorship>0</enableCensorship>
     </censorshipControl>
     <accessDenyDir>/</accessDenyDir>
+    <accessControl>
+      <allow>ALL</allow>
+    </accessControl>
   </security>
   <listenerList>
 <listener>

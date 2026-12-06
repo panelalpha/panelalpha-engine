@@ -477,104 +477,12 @@ virtualhost app-lite-aa {
   enableScript            0
   restrained              1
 }
-<<< end of /opt/engine/webserver-config/openlitespeed/httpd_config.conf
-put /opt/engine/webserver-config/openlitespeed/httpd_config.conf -
-serverName engine
-user nobody
-
-module cgi {
-}
-
-listener 198.51.100.10 {
-  address                 198.51.100.10:80
-  secure                  0
-  map alice.test alice.test, www.alice.test 
-  map bob.test bob.test 
-  map app-lite-ca client.example.test
-  map fallback *
-}
-
-listener 198.51.100.10-SSL {
-  address                 198.51.100.10:443
-  secure                  1
-  keyFile                 /usr/local/lsws/admin/conf/webadmin.key
-  certFile                /usr/local/lsws/admin/conf/webadmin.crt
-  map alice.test alice.test, www.alice.test 
-  map bob.test bob.test 
-  map app-lite-ca client.example.test
-  map fallback *
-}
-
-listener 2001:db8::7 {
-  address                 [2001:db8::7]:80
-  secure                  0
-  map alice.test alice.test, www.alice.test 
-  map bob.test bob.test 
-  map app-lite-ca client.example.test
-  map fallback *
-}
-
-listener 2001:db8::7-SSL {
-  address                 [2001:db8::7]:443
-  secure                  1
-  keyFile                 /usr/local/lsws/admin/conf/webadmin.key
-  certFile                /usr/local/lsws/admin/conf/webadmin.crt
-  map alice.test alice.test, www.alice.test 
-  map bob.test bob.test 
-  map app-lite-ca client.example.test
-  map fallback *
-}
-
-listener listener-app-lite-aa {
-  address                 *:9443
-  secure                  1
-  keyFile                 /opt/engine/crt/server.key
-  certFile                /opt/engine/crt/server.cert
-  map app-lite-aa *
-}
-
-virtualhost alice.test {
-  vhRoot                  /home/alice/alice.test/public_html
-  configFile              $SERVER_ROOT/conf/vhosts/alice.test.conf
-  allowSymbolLink         1
-  enableScript            1
-  restrained              1
-  setUIDMode              0
-}
-
-virtualhost bob.test {
-  vhRoot                  /home/bob/bob.test/web
-  configFile              $SERVER_ROOT/conf/vhosts/bob.test.conf
-  allowSymbolLink         1
-  enableScript            1
-  restrained              1
-  setUIDMode              0
-}
-
-virtualhost fallback {
-  vhRoot /opt/engine/webserver-config/document-root
-  configFile $SERVER_ROOT/conf/vhosts/fallback.conf
-  allowSymbolLink         1
-  enableScript            0
-  restrained              1
-}
-virtualhost app-lite-ca {
-  vhRoot /opt/engine/webserver-config/document-root
-  configFile $SERVER_ROOT/conf/vhosts/app-lite-ca.conf
-  allowSymbolLink         1
-  enableScript            0
-  restrained              1
-}
-virtualhost app-lite-aa {
-  vhRoot /opt/engine/webserver-config/document-root
-  configFile $SERVER_ROOT/conf/vhosts/app-lite-aa.conf
-  allowSymbolLink         1
-  enableScript            0
-  restrained              1
-}
 
 # panelalpha-cloudflare-realip-begin
-useIpInProxyHeader 2
+useIpInProxyHeader 0
+accessControl {
+  allow ALL
+}
 # panelalpha-cloudflare-realip-end
 
 <<< end of /opt/engine/webserver-config/openlitespeed/httpd_config.conf

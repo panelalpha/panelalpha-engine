@@ -164,7 +164,7 @@ class PhpServerBehindFrontTest extends TestCase
         $this->assertStringNotContainsString('webadmin', $config);
         $this->assertStringNotContainsString('app-lite', $config);
         $this->assertStringNotContainsString(TestNetwork::DOCUMENTATION_2, $config);
-        $this->assertStringContainsString("useIpInProxy 2\n}\naccessControl {\n  allow ALL, {$loopback}T\n}", $config);
+        $this->assertStringContainsString("useIpInProxyHeader 2\naccessControl {\n  allow ALL, {$loopback}T\n}", $config);
         $vhost = $this->host->files['/opt/engine/webserver-config/openlitespeed/vhosts/alice.test.conf'];
         $this->assertStringNotContainsString('vhssl', $vhost);
         $this->assertStringContainsString("RewriteCond %{HTTP:X-Forwarded-Port} ^[0-9]+\$\n  RewriteRule .* - [E=SERVER_PORT:%{HTTP:X-Forwarded-Port}]", $vhost, 'PHP sees the visitor\'s port, not 8098');
@@ -182,7 +182,8 @@ class PhpServerBehindFrontTest extends TestCase
         $loopback = TestNetwork::LOOPBACK;
         $this->assertStringContainsString("<address>{$loopback}:8098</address>", $config);
         $this->assertStringNotContainsString(':443', $config);
-        $this->assertStringContainsString("<useIpInProxy>2</useIpInProxy>\n<accessControl>\n  <allow>ALL</allow>\n  <allow>{$loopback}T</allow>", $config);
+        $this->assertStringContainsString("<httpServerConfig>\n  <!-- panelalpha-cloudflare-realip-begin -->\n<useIpInProxyHeader>2</useIpInProxyHeader>", $config);
+        $this->assertMatchesRegularExpression("#<security>.*<accessControl>\\s*<allow>ALL, {$loopback}T</allow>#s", $config);
         $this->assertStringContainsString("RewriteCond %{HTTP:X-Forwarded-Port} ^[0-9]+\$\nRewriteRule .* - [E=SERVER_PORT:%{HTTP:X-Forwarded-Port}]", $this->host->files['/opt/engine/webserver-config/litespeed/vhosts/alice.test.xml']);
         $this->assertContains(
             'run ["/usr/local/lib/panelalpha/pa-root","compose.phpServerLitespeedControl","--","/opt/engine/docker-compose.yml","restart"]',

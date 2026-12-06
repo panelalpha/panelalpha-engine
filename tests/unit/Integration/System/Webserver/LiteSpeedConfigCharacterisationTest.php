@@ -57,11 +57,12 @@ class LiteSpeedConfigCharacterisationTest extends TestCase
         $this->assertSnapshot('litespeed-rebuild', $this->host->snapshot());
     }
 
+    /** A Cloudflare list beside the config is not trusted: LiteSpeed would take the first X-Forwarded-For address. */
     public function test_litespeed_rebuild_config_with_the_app_proxy_and_cloudflare(): void
     {
         $this->enableAppProxy(8443, null);
         $this->host->files['/opt/engine/webserver-config/litespeed/cloudflare-realip.xml']
-            = "<!-- panelalpha-cloudflare-realip-begin -->\n<useIpInProxyHeader>2</useIpInProxyHeader>\n<!-- panelalpha-cloudflare-realip-end -->\n";
+            = "<!-- panelalpha-cloudflare-realip-begin -->\n<useIpInProxy>2</useIpInProxy>\n<!-- panelalpha-cloudflare-realip-end -->\n";
 
         (new Litespeed($this->host))->rebuildConfig();
 
@@ -173,11 +174,12 @@ class LiteSpeedConfigCharacterisationTest extends TestCase
         $this->assertSnapshot('openlitespeed-rebuild', $this->host->snapshot());
     }
 
+    /** A Cloudflare list beside the config is not trusted: OpenLiteSpeed would take the first X-Forwarded-For address. */
     public function test_openlitespeed_rebuild_config_with_the_app_proxy_and_cloudflare(): void
     {
         $this->enableAppProxy(null, 9443);
         $this->host->files['/opt/engine/webserver-config/openlitespeed/cloudflare-realip.conf']
-            = "# panelalpha-cloudflare-realip-begin\nuseIpInProxyHeader 2\n# panelalpha-cloudflare-realip-end\n";
+            = "# panelalpha-cloudflare-realip-begin\nserver {\n  useIpInProxy 2\n}\n# panelalpha-cloudflare-realip-end\n";
 
         (new Openlitespeed($this->host))->rebuildDomainConfig($this->aliceDomain());
 

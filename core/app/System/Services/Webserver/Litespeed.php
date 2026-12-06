@@ -81,8 +81,7 @@ class Litespeed extends AbstractWebserver implements WebserverInterface
         $newConfig = $this->replaceXmlNodeContents($currentConfig, 'listenerList', $listenersString);
         $newConfig = $this->replaceXmlNodeContents($newConfig, 'virtualHostList', $virtualHostsString);
 
-        $this->system->filesystem()->filePutContents($currentConfigPath, $newConfig);
-        $this->applyCloudflareRealIpConfig();
+        $this->system->filesystem()->filePutContents($currentConfigPath, $this->withRealIpConfig($newConfig));
         $this->applyEdgeProxyProcessor();
     }
 
