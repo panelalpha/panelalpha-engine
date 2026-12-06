@@ -1911,6 +1911,9 @@ front_webserver() { # <engine dir>
 # Engine 1.0 never gets here: refuse_engine_v1_to_v2_upgrade stops its in-place update first.
 move_front_to_nginx_proxy() { # <engine dir>
     local dir=$1 front
+    # An engine in edge mode (webserver.sh --proxy-server, or a host moved from Engine 1.0) keeps the customer's
+    # webserver on 80/443 by choice, with nginx-proxy already working behind it: it is not a 1.x front to move.
+    [ "$(internal_proxy_server "$dir")" = nginx-proxy ] && return 0
     front=$(front_webserver "$dir")
     case "$front" in
     apache | nginx | litespeed | openlitespeed) ;;

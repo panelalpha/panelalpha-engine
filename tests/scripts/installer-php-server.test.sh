@@ -14,7 +14,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-for fn in front_webserver move_front_to_nginx_proxy record_front_move restore_moved_front ensure_php_server_link \
+for fn in front_webserver internal_proxy_server move_front_to_nginx_proxy record_front_move restore_moved_front ensure_php_server_link \
     requested_php_server shared_php_server start_engine_stack check_engine_stack seed_litespeed_config; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
@@ -65,6 +65,19 @@ for front in apache nginx litespeed openlitespeed; do
     check "  and the move is announced" "1" "$(grep -c "^info:The $front webserver keeps serving PHP sites" <<<"$out")"
     out=$(move_front_to_nginx_proxy "$DIR")
     check "  a second update changes nothing" " nginx-proxy $front" "$out $(front_webserver "$DIR") $(shared_php_server "$DIR")"
+done
+
+# Edge mode: the customer's webserver holds 80/443 on purpose and nginx-proxy runs behind it. An update leaves it.
+for front in apache nginx litespeed openlitespeed; do
+    engine "$front"
+    printf 'services: {}\n' >"$DIR/docker-compose.yml-proxy-internal-nginx-proxy"
+    ln -s "$DIR/docker-compose.yml-proxy-internal-nginx-proxy" "$DIR/docker-compose.yml-proxy-internal"
+    ln -s "$DIR/docker-compose.yml-php-server-account" "$DIR/docker-compose.yml-php-server"
+    out=$(move_front_to_nginx_proxy "$DIR")
+    check "an edge-mode $front engine keeps $front on 80/443 and no shared PHP server" "$front  0" \
+        "$(front_webserver "$DIR") $(shared_php_server "$DIR") ${FRONT_MOVED:-0}"
+    check "  says nothing about moving it, keeps no pre-php-server copy" " no" \
+        "$out $([ -e "$DIR/docker-compose.yml-webserver.pre-php-server" ] && echo yes || echo no)"
 done
 
 engine nginx-proxy
