@@ -284,6 +284,8 @@ What the receiver still checks, and the engine does not give it: an SPF record f
 
 A project on traditional PHP hosting receives no environment from the engine, so it cannot read these two: its PHP's own `mail()` (and anything else using `sendmail`) already goes through the same relay from inside the account.
 
+**A failed delivery shows in `GET /system/mail/failures`** (MCP `system_mail_failure_list`). A message the relay took and could not deliver, because the receiver refused it, the address does not route or the relay gave up retrying, is listed there with the time, the relay's message id (the `id=` in its `250 OK` answer to the sender), the sender, the recipient and the error, never the message itself. When the sender was rewritten to the server's own `.panelalpha.direct` name, the bounce goes nowhere on purpose, so this list is the only place the failure shows. It is read from the relay's log in `logs/exim` in the engine directory, which is rotated daily and kept for 30 days.
+
 ## Limits
 
 Every project has plan limits: disk, memory, CPU, bandwidth and how many databases, FTP accounts, subdomains and domains it may have.

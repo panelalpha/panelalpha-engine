@@ -302,6 +302,7 @@ seed_config_dirs() {
     bash scripts/refresh-sftp-entrypoint.sh "$PWD" || warn "Could not recreate the sftp container for a changed entry point"
     copy_missing templates/config/logrotate config/logrotate
     cp templates/config/logrotate/{apache,apache-users,nginx,nginx-proxy,php}.conf config/logrotate/
+    cp templates/config/logrotate/exim.conf config/logrotate/
     copy_missing templates/config/exim config/exim
     bash scripts/seed-modsecurity.sh "$PWD" "${MODSECURITY_SHIPPED:-}"
 }

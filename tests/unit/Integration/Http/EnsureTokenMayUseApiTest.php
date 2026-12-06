@@ -250,6 +250,7 @@ class EnsureTokenMayUseApiTest extends TestCase
             ['GET', 'api/system/telemetry'], ['PUT', 'api/system/telemetry'],
             ['GET', 'api/system/prewarm'], ['GET', 'api/system/sites-db'], ['GET', 'api/system/mcp-scope'],
             ['PUT', 'api/system/prewarm'], ['PUT', 'api/system/mcp-scope'], ['PUT', 'api/system/sites-db'],
+            ['GET', 'api/system/mail/failures'],
             ['PUT', 'api/mcp-tokens/{id}/commands'],
             ['GET', 'api/api-tokens'], ['GET', 'api/api-tokens/operations'], ['GET', 'api/api-tokens/openapi'], ['POST', 'api/api-tokens'], ['PUT', 'api/api-tokens/{id}/routes'],
             ['PUT', 'api/api-tokens/{id}/revoke'], ['DELETE', 'api/api-tokens/{id}'],
@@ -259,7 +260,7 @@ class EnsureTokenMayUseApiTest extends TestCase
             $this->assertSame(403, $response->getStatusCode(), $route[0] . ' ' . $route[1]);
         }
 
-        foreach ([['GET', 'api/system/telemetry'], ['PUT', 'api/system/engine-address']] as $route) {
+        foreach ([['GET', 'api/system/telemetry'], ['PUT', 'api/system/engine-address'], ['GET', 'api/system/mail/failures']] as $route) {
             $this->assertSame(403, $this->through($abilities, internal: true, route: $route), 'tool call: ' . $route[1]);
         }
     }

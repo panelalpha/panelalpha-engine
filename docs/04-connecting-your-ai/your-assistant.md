@@ -114,7 +114,7 @@ A tool has to be in an enabled group (or named in `MCP_TOOLS`), allowed by the p
 
 ### How many tools the assistant loads
 
-The full list is 353 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
+The full list is 354 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
 
 - `search_tools` finds any other tool by what it does, for example `mysql user` or `cron`.
 - `execute_tools` runs the tool it found.
@@ -764,6 +764,7 @@ Moves a WordPress site from another host onto this engine: [Move a WordPress sit
 | `system_image_refresh` | Build, download or publish a base image again |
 | `system_image_update` | Replace a base image's Dockerfile and rebuild it |
 | `system_info` | Get system information |
+| `system_mail_failure_list` | List the mail the server's relay failed to deliver or gave up on: time, Exim id, sender, recipient and error, never the content |
 | `system_overlay_delete` | Remove the global overlay |
 | `system_overlay_get` | Read the global overlay |
 | `system_overlay_set` | Write HTML (a banner, a script) into every page of every project |

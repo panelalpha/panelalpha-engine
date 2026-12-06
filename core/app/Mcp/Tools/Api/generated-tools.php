@@ -319,6 +319,7 @@ return [
     \App\Mcp\Tools\Api\System\SystemImageUpdateTool::class,
     \App\Mcp\Tools\Api\System\SystemImageRefreshTool::class,
     \App\Mcp\Tools\Api\System\SystemInfoTool::class,
+    \App\Mcp\Tools\Api\System\SystemMailFailureListTool::class,
     \App\Mcp\Tools\Api\System\SystemOverlayDeleteTool::class,
     \App\Mcp\Tools\Api\System\SystemOverlayGetTool::class,
     \App\Mcp\Tools\Api\System\SystemOverlaySetTool::class,

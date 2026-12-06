@@ -2327,6 +2327,14 @@ shared_php_server() { # <engine dir>
         grep -vx account || true
 }
 
+# The mail container's /var/log/exim4 on the host, so the failures exim logs survive an update or a recreate, and
+# their rotation by the broker's logrotate: the same on a fresh install and on every update of an older host. The
+# rotation is engine code, not host state, so an update brings it up to date.
+prepare_exim_logs() { # <engine dir>
+    mkdir -p "$1/logs/exim" "$1/config/logrotate"
+    cp "$1/templates/config/logrotate/exim.conf" "$1/config/logrotate/exim.conf"
+}
+
 prepare_config_files() {
     # copy config files from templates if not exist
     mkdir -p /opt/panelalpha/shared-hosting/webserver-config
@@ -2373,7 +2381,7 @@ prepare_config_files() {
     # Their postrotate reopens the webserver's logs: engine code, not host state.
     cp /opt/panelalpha/shared-hosting/templates/config/logrotate/{apache,apache-users,nginx,nginx-proxy,php}.conf /opt/panelalpha/shared-hosting/config/logrotate/
     mkdir -p /opt/panelalpha/shared-hosting/config/exim
-    mkdir -p /opt/panelalpha/shared-hosting/logs/exim
+    prepare_exim_logs /opt/panelalpha/shared-hosting
     copy_missing /opt/panelalpha/shared-hosting/templates/config/exim /opt/panelalpha/shared-hosting/config/exim
     bash /opt/panelalpha/shared-hosting/scripts/seed-modsecurity.sh /opt/panelalpha/shared-hosting "$INSTALL_DIR/modsecurity-shipped"
 }

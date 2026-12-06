@@ -28,6 +28,7 @@ use App\Http\Controllers\SystemController;
 use App\Http\Controllers\SystemEgressController;
 use App\Http\Controllers\SystemEngineAddressController;
 use App\Http\Controllers\SystemImageController;
+use App\Http\Controllers\SystemMailController;
 use App\Http\Controllers\SystemMcpScopeController;
 use App\Http\Controllers\SystemOverlayController;
 use App\Http\Controllers\SystemPrewarmController;
@@ -622,6 +623,7 @@ Route::delete('/system/backup-key/{fingerprint}', [SystemBackupKeyController::cl
 Route::get('/system/exim-config', [SystemController::class, 'getEximConfig']);
 Route::put('/system/exim-config', [SystemController::class, 'updateEximConfig']);
 Route::post('/system/exim-send-test-email', [SystemController::class, 'sendTestEmail']);
+Route::get('/system/mail/failures', [SystemMailController::class, 'failures']);
 // What `pae configure` changes, one area each.
 Route::get('/system/engine-address', [SystemEngineAddressController::class, 'show']);
 Route::put('/system/engine-address', [SystemEngineAddressController::class, 'update']);

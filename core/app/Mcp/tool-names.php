@@ -398,6 +398,7 @@ return [
     'GET /system/exim-config' => 'system_exim_config_get',
     'PUT /system/exim-config' => 'system_exim_config_set',
     'POST /system/exim-send-test-email' => 'system_test_email_send',
+    'GET /system/mail/failures' => 'system_mail_failure_list',
     // What `pae configure` changes, one area each: in the engine database over .env-core, except the site database's
     // sizes, which compose reads and the root broker writes.
     'GET /system/engine-address' => 'system_engine_address_get',
