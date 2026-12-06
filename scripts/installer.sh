@@ -2144,6 +2144,26 @@ discard_engine_snapshot() {
     rm -rf "$ENGINE_SNAPSHOT_DIR"
 }
 
+# The get.panelalpha.com wrapper saves this script as engine-installer.sh, and the documented way to update a host
+# again is to run that copy. The wrapper refreshes it only when the wrapper itself runs, so an update started from
+# the saved copy installed the new release and kept the install-time installer: the next update ran an old one
+# (the quick stop of an update at the running commit, for one, never fired). The release now installed carries the
+# installer that belongs to it. mv, not cp: this run may be that very file, and bash reads it while it runs.
+refresh_saved_installer() { # [<panelalpha dir>]
+    local dir=${1:-$PANELALPHA_DIR} saved release tmp
+    saved="$dir/engine-installer.sh"
+    release="$dir/shared-hosting/scripts/installer.sh"
+    [ -f "$saved" ] && [ ! -L "$saved" ] && [ -f "$release" ] || return 0
+    cmp -s -- "$release" "$saved" && return 0
+    tmp="$saved.pa-new"
+    if cp -- "$release" "$tmp" && chmod --reference="$saved" -- "$tmp" && mv -f -- "$tmp" "$saved"; then
+        echo_info "Replaced ${saved} with this release's installer"
+    else
+        rm -f -- "$tmp"
+        echo_warning "Could not replace ${saved} with this release's installer; run the next update through get.panelalpha.com"
+    fi
+}
+
 generate_ssl_cert() {
     mkdir -p /opt/panelalpha/shared-hosting/crt
     if [[ -f /opt/panelalpha/shared-hosting/crt/server.cert && -f /opt/panelalpha/shared-hosting/crt/server.key ]]; then
@@ -5238,6 +5258,7 @@ else
 fi
 install_panelalpha_engine
 discard_engine_snapshot
+refresh_saved_installer
 
 update_progress 85 "Cleaning installation files"
 echo_info "Cleaning installation files"
