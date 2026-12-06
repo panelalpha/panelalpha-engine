@@ -54,14 +54,33 @@ engine_retag_built_from() { # <image> <sources hash>
 # A compose service's image, made current before the service starts. One the tree builds: the host's copy when it was
 # built from these sources, else the published image when that was, else built here with the hash as its label. One
 # the tree does not build: the host's copy, else pulled. compose() is the caller's.
+#
+# The service's spec is read before anything starts and a spec that cannot be read stops the caller. An unreadable one
+# would look like a service without an image and skip the freshness check at every call site: in a root broker
+# without jq, a webserver switch would log "jq: command not found" and still answer success.
 ensure_service_image() { # <service>
-    local service="$1" image context dockerfile sources
-    local -a spec
+    local service="$1" image context dockerfile sources config spec
+    local -a field
+    if ! command -v jq >/dev/null 2>&1; then
+        echo "jq is not installed, so the ${service} service's image cannot be checked" >&2
+        return 1
+    fi
+    if ! config=$(compose config --format json 2>/dev/null); then
+        echo "The compose configuration could not be read, so the ${service} service's image cannot be checked" >&2
+        return 1
+    fi
     # One value per line: read with a tab separator would merge an empty context into the next field.
-    mapfile -t spec < <(compose config --format json 2>/dev/null | jq -r --arg s "$service" \
-        '.services[$s] // empty | .image // "", .build.context // "", .build.dockerfile // "Dockerfile"')
-    image=${spec[0]:-} context=${spec[1]:-} dockerfile=${spec[2]:-Dockerfile}
-    [ -n "$image" ] || return 0
+    if ! spec=$(printf '%s\n' "$config" | jq -r --arg s "$service" \
+        '.services[$s] // empty | .image // "", .build.context // "", .build.dockerfile // "Dockerfile"'); then
+        echo "The ${service} service's compose specification could not be read, so its image cannot be checked" >&2
+        return 1
+    fi
+    mapfile -t field <<<"$spec"
+    image=${field[0]:-} context=${field[1]:-} dockerfile=${field[2]:-Dockerfile}
+    if [ -z "$image" ]; then
+        echo "The compose configuration names no image for the ${service} service, so it cannot be checked" >&2
+        return 1
+    fi
     if [ -z "$context" ]; then
         docker image inspect "$image" >/dev/null 2>&1 && return 0
         compose pull --quiet "$service" >/dev/null 2>&1

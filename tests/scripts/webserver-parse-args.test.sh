@@ -106,6 +106,8 @@ expect_switch() {
 #!/bin/sh
 echo "docker \$*" >>"$scratch/calls"
 case "\$*" in
+# The image check reads the service's spec before the front starts; the stub's own image passes it.
+*"config --format json"*) echo '{"services":{"sites-http":{"image":"ghcr.io/panelalpha/app-nginx:v2.5.0"}}}' ;;
 *" ps sites-http "*) [ -n "$running_label" ] && echo 'com.docker.compose.service=sites-http,com.panelalpha.webserver=$running_label' ;;
 esac
 exit 0

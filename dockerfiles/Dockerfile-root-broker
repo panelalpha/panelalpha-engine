@@ -9,6 +9,7 @@ RUN apt-get update -y \
         findutils \
         git \
         gzip \
+        jq \
         logrotate \
         openssl \
         python3 \
