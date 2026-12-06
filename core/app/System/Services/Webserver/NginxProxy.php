@@ -172,25 +172,56 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
 
     private function rebuildAppProxyConfig(): void
     {
-        $appLiteProxyEnabled = (bool) config('env.APP_LITE_PROXY_ENABLED');
-        // Behind an edge server the edge holds the panel's catch-all vhost on 80/443; this nginx-proxy answers the
-        // edge's own default server on loopback.
-        if (! $appLiteProxyEnabled || $this->internal) {
+        $appLiteVars = config('env.APP_LITE_PROXY_ENABLED') ? $this->appLiteVars() : null;
+        if ($appLiteVars === null) {
             $this->system->runProcess(Privileged::files()->removeIfExists($this->appLiteConfigPath()));
 
             return;
         }
 
-        $this->renderAppLiteFromLegacyTemplate();
+        $this->renderAppLiteFromLegacyTemplate($appLiteVars);
 
         $this->system->exec(Privileged::files()->makeDirectories($this->system->engineDirPath().'/webserver-logs/nginx-proxy/app-lite'));
     }
 
     /**
+     * The app-lite areas this nginx-proxy serves, or null for none. Behind an edge server the edge holds 80/443 and
+     * the panel's catch-all there, so only an area on a port of its own stays here, bound on the host: the Admin Area
+     * on :8443, which the main config leaves to this vhost (appLiteAaPorts()) and the edge does not take.
+     *
+     * @return ?array<string, mixed>
+     */
+    private function appLiteVars(): ?array
+    {
+        $vars = $this->getAppProxyVars();
+        if ($this->internal) {
+            if (! self::isOwnAppLitePort((int) $vars['ca_port'])) {
+                $vars['client_area'] = '';
+            }
+            if (! self::isOwnAppLitePort((int) $vars['aa_port'])) {
+                $vars['admin_area'] = '';
+            }
+            if ($vars['client_area'] === '' && $vars['admin_area'] === '') {
+                return null;
+            }
+        }
+
+        return $vars;
+    }
+
+    /** A port an app-lite area listens on by itself: anything but 80 and 443, which belong to the front. */
+    private static function isOwnAppLitePort(int $port): bool
+    {
+        return $port >= 1 && $port <= 65535 && ! in_array($port, self::LISTEN_PORTS, true);
+    }
+
+    /**
      * The app-lite vhost from its template, when that still ships; the persisted
      * system proxy rules the RoutingCompiler renders are meant to replace it.
+     *
+     * @param  array<string, mixed>  $appLiteVars
      */
-    private function renderAppLiteFromLegacyTemplate(): void
+    private function renderAppLiteFromLegacyTemplate(array $appLiteVars): void
     {
         $confTemplatePath = $this->system->engineDirPath().'/templates/virtualHost-nginx-proxy-app-lite.blade.php';
         if (! $this->system->filesystem()->fileExists($confTemplatePath)) {
@@ -199,7 +230,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
 
         $confTemplate = $this->system->filesystem()->fileGetContents($confTemplatePath);
         $templateVars = [
-            ...$this->getAppProxyVars(),
+            ...$appLiteVars,
             ...$this->getAllIpsVars(),
             ...$this->getSslCertVars(),
         ];
@@ -1219,7 +1250,7 @@ NGINX;
         }
         $port = Config::getIntValue('env.APP_LITE_AA_PORT');
 
-        return $port < 1 || $port > 65535 || in_array($port, [80, 443], true) ? [] : [$port];
+        return self::isOwnAppLitePort($port) ? [$port] : [];
     }
 
     protected function proxyRulePorts(): ProxyRulePorts

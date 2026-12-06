@@ -439,6 +439,55 @@ class EdgeProxyServerTest extends TestCase
         $this->assertStringContainsString('include /opt/panelalpha/shared-hosting/webserver-config/nginx-proxy/stream[.]conf;', $main);
     }
 
+    public function test_the_internal_nginx_proxy_keeps_the_admin_area_on_its_own_port(): void
+    {
+        // PA-467: behind an edge server the main config leaves :8443 to the app-lite vhost, so that vhost has to stay.
+        $this->currentWebserver('nginx-proxy');
+        config(['env.APP_LITE_PROXY_ENABLED' => true, 'env.APP_LITE_AA_PORT' => 8443, 'env.APP_LITE_CA_PORT' => null]);
+        $this->appLiteTemplate();
+        $this->host->files[self::PROXY.'/vhosts/app-lite.conf'] = 'left from the front';
+
+        (new NginxProxy($this->host))->internal()->rebuildConfig([]);
+
+        $appLite = $this->host->files[self::PROXY.'/vhosts/app-lite.conf'];
+        $this->assertStringContainsString('listen '.$this->address().':8443 ssl default_server;', $appLite);
+        $this->assertStringContainsString('error_page 497 https://$host:8443$request_uri;', $appLite);
+        $this->assertStringContainsString('proxy_pass http://upstream-panel.app-lite.palocal-81;', $appLite);
+        // The client area on 80/443 is the edge's: nothing here may bind those.
+        $this->assertDoesNotMatchRegularExpression('/listen \S*:(80|443)( ssl)?;/', $appLite);
+        $this->assertStringNotContainsString('upstream-panel.app-lite.palocal-80', $appLite);
+        // One default server on :8443, the Admin Area's, not a second 404 one in the main config.
+        $main = $this->host->files[self::PROXY.'/nginx.conf'];
+        $this->assertDoesNotMatchRegularExpression('/^\s*listen \S*:?8443\b/m', $main);
+        $this->assertStringContainsString('webserver-logs/nginx-proxy/app-lite', $this->host->snapshot());
+    }
+
+    public function test_the_internal_nginx_proxy_writes_no_app_lite_vhost_when_every_area_is_on_80_and_443(): void
+    {
+        $this->currentWebserver('nginx-proxy');
+        config(['env.APP_LITE_PROXY_ENABLED' => true, 'env.APP_LITE_AA_PORT' => 443, 'env.APP_LITE_CA_PORT' => null, 'env.APP_LITE_CA_DOMAIN' => 'client.test']);
+        $this->appLiteTemplate();
+        $this->host->files[self::PROXY.'/vhosts/app-lite.conf'] = 'left from the front';
+
+        (new NginxProxy($this->host))->internal()->rebuildConfig([]);
+
+        $this->assertArrayNotHasKey(self::PROXY.'/vhosts/app-lite.conf', $this->host->files);
+    }
+
+    public function test_the_front_nginx_proxy_keeps_both_app_lite_areas(): void
+    {
+        $this->currentWebserver('nginx-proxy');
+        config(['env.APP_LITE_PROXY_ENABLED' => true, 'env.APP_LITE_AA_PORT' => 8443, 'env.APP_LITE_CA_PORT' => null, 'env.APP_LITE_CA_DOMAIN' => 'client.test']);
+        $this->appLiteTemplate();
+
+        (new NginxProxy($this->host))->rebuildConfig([]);
+
+        $appLite = $this->host->files[self::PROXY.'/vhosts/app-lite.conf'];
+        $this->assertStringContainsString('listen '.$this->address().':8443 ssl default_server;', $appLite);
+        $this->assertStringContainsString('listen '.$this->address().':443 ssl;', $appLite);
+        $this->assertStringContainsString('server_name client.test;', $appLite);
+    }
+
     public function test_an_internal_docker_vhost_is_plain_loopback_and_passes_the_visitors_scheme_on(): void
     {
         $this->currentWebserver('nginx-proxy');
@@ -536,6 +585,12 @@ class EdgeProxyServerTest extends TestCase
     private function projectDir(string $username): string
     {
         return $this->host->projectDirPath($username);
+    }
+
+    private function appLiteTemplate(): void
+    {
+        $name = 'virtualHost-nginx-proxy-app-lite';
+        $this->host->files["/opt/engine/templates/{$name}.blade.php"] = (string) file_get_contents(dirname(base_path())."/templates/{$name}.blade.php");
     }
 
     private function address(): string
