@@ -241,12 +241,13 @@ class WebserverDelegationTest extends TestCase
         $backend = $this->createStub(WebserverInterface::class);
         $backend->method('getDetails')->willReturn(['name' => 'LiteSpeed', 'version' => '6', 'slug' => 'litespeed', 'metadata' => ['web_panel_port' => 7080]]);
 
-        $flow = fn (array $d): array => [$d['slug'], $d['proxy_server'], $d['php_webserver'], $d['php']['runtime'], $d['metadata']];
+        // `metadata` is a JSON object, so an empty one casts to [] and LiteSpeed's facts to their keys.
+        $flow = fn (array $d): array => [$d['slug'], $d['proxy_server'], $d['php_webserver'], $d['php']['runtime'], (array) $d['metadata']];
 
         $this->assertSame(['nginx-proxy', 'nginx-proxy', 'litespeed', 'lsphp', ['web_panel_port' => 7080]], $flow($this->webserver($front, 'litespeed', $backend)->getDetails()));
         $this->assertSame(['nginx-proxy', 'nginx-proxy', 'apache', 'php-fpm', ['web_panel_port' => 7080]], $flow($this->webserver($front, 'apache', $backend)->getDetails()));
         $this->assertSame(['nginx-proxy', 'nginx-proxy', 'account', 'php-fpm', []], $flow($this->webserver($front)->getDetails()));
-        $this->assertArrayNotHasKey('php_server', $this->webserver($front)->getDetails()['metadata']);
+        $this->assertArrayNotHasKey('php_server', (array) $this->webserver($front)->getDetails()['metadata']);
     }
 
     private function webserver(WebserverInterface $driver, string $phpServer = 'account', ?WebserverInterface $backend = null): Webserver

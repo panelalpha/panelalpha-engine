@@ -49,6 +49,8 @@ class SystemInfoWebserverSchemaTest extends TestCase
         $this->assertSame(['php-fpm', 'lsphp'], $webserver['php']['properties']['runtime']['enum']);
         $this->assertSame('string', $webserver['version']['type']);
         $this->assertTrue($webserver['version']['nullable']);
+        // The value is a map of LiteSpeed's facts, empty most of the time: an object, never `[]`.
+        $this->assertSame('object', $webserver['metadata']['type']);
 
         $this->assertSame('#/components/schemas/WebserverDetails', $schemas['SystemInfo']['properties']['webserver']['allOf'][0]['$ref']);
         $this->assertSame(

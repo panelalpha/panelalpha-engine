@@ -458,6 +458,28 @@ class PhpServerBehindFrontTest extends TestCase
         ], $names);
     }
 
+    /**
+     * WebserverDetailsSchema says `metadata` is an object, and a client generated from the spec (or a validator) takes
+     * it as one: an empty map must not come out as `"metadata": []`.
+     */
+    public function test_the_details_metadata_is_a_json_object_when_there_is_nothing_in_it(): void
+    {
+        foreach (['account', 'apache', 'nginx'] as $phpServer) {
+            $this->facadeState('nginx-proxy', $phpServer);
+            $details = (new Webserver($this->host))->getDetails();
+
+            $this->assertInstanceOf(\stdClass::class, $details['metadata'], $phpServer);
+            $this->assertStringContainsString('"metadata":{}', (string) json_encode($details), $phpServer);
+        }
+
+        // LiteSpeed's facts stay the object they were, in the same shape.
+        $this->facadeState('nginx-proxy', 'litespeed');
+        $details = (new Webserver($this->host))->getDetails();
+        $metadata = json_decode((string) json_encode($details), true)['metadata'];
+        $this->assertSame(['serial_number', 'web_panel_port', 'web_panel_username'], array_keys($metadata));
+        $this->assertSame('7080', $metadata['web_panel_port']);
+    }
+
     private function facadeState(?string $front, ?string $phpServer): void
     {
         (new ReflectionProperty(Webserver::class, 'currentWebserver'))->setValue(null, $front);

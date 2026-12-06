@@ -346,6 +346,11 @@ class Webserver implements WebserverInterface
             $details['name'] = 'Nginx + '.$backendDetails['name'];
         }
 
+        // WebserverDetailsSchema says `metadata` is an object; a PHP [] encodes as a JSON array, which broke a client
+        // generated from the spec (and a validator). An object either way: empty most of the time, LiteSpeed's facts
+        // when it serves PHP.
+        $details['metadata'] = (object) ($details['metadata'] ?? []);
+
         return [
             ...$details,
             'proxy_server' => $this->proxyServer(),
