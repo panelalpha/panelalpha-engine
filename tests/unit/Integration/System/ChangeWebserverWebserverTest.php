@@ -180,6 +180,16 @@ class ChangeWebserverWebserverTest extends TestCase
         $this->assertStringContainsString('PASS:', $process->getOutput());
     }
 
+    /** tests/scripts/webserver-change-runs.test.sh: a switch keeps the newest run logs and removes the older ones. */
+    public function test_webserver_script_keeps_only_the_newest_change_runs(): void
+    {
+        $process = Process::fromShellCommandline('bash ' . escapeshellarg(dirname(__DIR__, 4) . '/tests/scripts/webserver-change-runs.test.sh'));
+        $process->run();
+
+        $this->assertTrue($process->isSuccessful(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertStringContainsString('All passed.', $process->getOutput());
+    }
+
     public function test_is_change_webserver_script_running_uses_kill_zero_on_pid(): void
     {
         mkdir($this->logRoot.'/latest', 0777, true);

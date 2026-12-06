@@ -166,6 +166,29 @@ strip_colors() {
     sed -r 's/\x1B\[[0-9;]*[mK]//g'
 }
 
+# Keeps the newest <keep> run directories (named by their start time), the one `latest` names among them; each switch
+# leaves about 200 KB of logs, and nothing else removed them. Under run_with_logging's lock.
+prune_change_runs() { # <logs_dir> <keep>
+    local dir=$1 keep=$2 run runs count
+    [ -n "$dir" ] && [ -d "$dir" ] || return 0
+    case "$keep" in '' | *[!0-9]* | 0) return 0 ;; esac
+    runs=$(
+        for run in "$dir"/*/; do
+            run=${run%/}
+            run=${run##*/}
+            case "$run" in '' | *[!0-9]*) continue ;; esac
+            printf '%s\n' "$run"
+        done | sort -n
+    )
+    [ -n "$runs" ] || return 0
+    count=$(printf '%s\n' "$runs" | wc -l)
+    [ "$count" -gt "$keep" ] || return 0
+    printf '%s\n' "$runs" | head -n "$((count - keep))" |
+        while IFS= read -r run; do
+            rm -rf -- "${dir:?}/${run:?}"
+        done
+}
+
 run_with_logging() {
     local background=$1
     shift
@@ -188,6 +211,7 @@ run_with_logging() {
     RUN_DIR="$LOGS_DIR/$RUN_ID"
     mkdir -p "$RUN_DIR"
     ln -sfn "$RUN_DIR" "$LOGS_DIR/latest"
+    prune_change_runs "$LOGS_DIR" "${CHANGE_WEBSERVER_RUNS_KEPT:-20}"
 
     STDOUT_FILE="$RUN_DIR/stdout"
     STDERR_FILE="$RUN_DIR/stderr"
