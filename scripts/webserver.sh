@@ -22,6 +22,10 @@ ENGINE_DIR=/opt/panelalpha/shared-hosting
 BROKER_LIB=/usr/local/lib/panelalpha
 SERIAL_NO=""
 
+# ensure_service_image: an image counts only when built from this tree's sources.
+# shellcheck source=engine-images.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/engine-images.sh"
+
 # sites-http's label, stopped or not, for the help.
 current_webserver() {
     local webserver
@@ -135,11 +139,25 @@ rebuild_vhosts() {
     core_artisan users:rebuild --all --wipe-vhosts-dir --webserver-switch -v
 }
 
-# The PHP webserver's own configuration and every PHP site's, rendered without reloading anything, so it can start
-# before the projects are rebuilt.
+# The account containers' PHP stack follows the PHP webserver: php-fpm for apache and nginx, lsphp for the LiteSpeed
+# pair, Apache plus php-fpm for `account`. A switch that changes the PHP webserver changes it, so every project is
+# rebuilt; a switch between the two nginx-proxy-only states (a serial number, say) does not.
+rebuild_projects_for_stack() {
+    rebuild_vhosts
+}
+
+# Every webserver's configuration and every site's, written without reloading anything: a switch between the proxy
+# servers starts the front on it a moment later. system:php-webserver:render is the PHP webserver's own half, which
+# --php-webserver starts before the projects it will serve are rebuilt.
+render_vhosts() {
+    core_artisan system:webserver:render -v
+}
+
 render_php_webserver() {
     core_artisan system:php-webserver:render
 }
+
+# The (Open)LiteSpeed config file the engine edits, which the image seeds into an empty config directory at start.
 
 compose() {
     docker compose -f $ENGINE_DIR/docker-compose.yml "$@"
@@ -189,11 +207,13 @@ ensure_nginx_proxy_front() {
         return 0
     fi
     echo "Moving the front on 80/443 to nginx-proxy"
-    compose down sites-http
     if [ -f "$link" ] && [ ! -L "$link" ]; then
         cp -p "$link" "$link.pre-php-server"
     fi
     ln -sfn $ENGINE_DIR/docker-compose.yml-nginx-proxy "$link"
+    # While the old front still serves.
+    ensure_service_image sites-http || return 1
+    compose down sites-http
     compose up -d sites-http
 }
 
@@ -276,9 +296,10 @@ switch_php_webserver() {
     pull_account_image "$server"
 
     if [ "$server" != account ]; then
+        # First: the default configuration is copied out of this image.
+        prepare_php_webserver_image || { echo "The $server image could not be pulled or built" >&2; return 1; }
         seed_litespeed_config "$server" || return 1
         render_php_webserver || { echo "The $server configuration could not be rendered" >&2; return 1; }
-        prepare_php_webserver_image || { echo "The $server image could not be pulled or built" >&2; return 1; }
         stop_php_webserver
         compose up -d sites-backend || return 1
         wait_php_webserver_listening "$server" || return 1
@@ -293,21 +314,11 @@ switch_php_webserver() {
     check_php_site "$server"
 }
 
-# The shared PHP webserver's image, pulled (or built, for a release not published yet) while the one it replaces still
-# serves: `compose up` after the stop would otherwise fetch it with every PHP site down, which is minutes on a host that
-# never ran that webserver.
+# The shared PHP webserver's image, pulled or built while the one it replaces still serves: `compose up` after the
+# stop would otherwise fetch it with every PHP site down, which is minutes on a host that never ran that webserver. A
+# copy the host has counts only when built from this engine's sources; an older build is rebuilt here.
 prepare_php_webserver_image() {
-    prepare_service_image sites-backend
-}
-
-# A service's image, pulled, or built where the registry has no such tag; nothing when the host already has it.
-prepare_service_image() { # <service>
-    local image
-    image=$(compose config --images "$1" 2>/dev/null | head -n1)
-    if [ -n "$image" ] && docker image inspect "$image" >/dev/null 2>&1; then
-        return 0
-    fi
-    compose pull --quiet "$1" >/dev/null 2>&1 || compose build "$1"
+    ensure_service_image sites-backend
 }
 
 # The account image the projects are rebuilt onto (php-fpm, lsphp, or php-fpm with Apache for account), pulled before
@@ -373,6 +384,7 @@ refuse_php_webserver_in_edge_mode() {
 
 set_webserver() {
     local server=$1 previous
+    refuse_php_webserver_in_edge_mode
     case $server in
     nginx-proxy | account)
         server=account
@@ -672,14 +684,14 @@ switch_proxy_server() {
 
     # Every image the swap starts, and the account image the projects move to, while the current front still serves:
     # `up` after the front came down would fetch them with every site, Docker projects and the panel included, down.
-    prepare_service_image sites-http || rollback
+    ensure_service_image sites-http || rollback
     if [ "$server" = nginx-proxy ]; then
         if [ "$(php_server_link)" != account ]; then
-            prepare_service_image sites-backend || rollback
+            ensure_service_image sites-backend || rollback
         fi
         pull_account_image "$(php_server_link)"
     else
-        prepare_service_image sites-proxy || rollback
+        ensure_service_image sites-proxy || rollback
         pull_account_image "$server"
     fi
 
@@ -823,6 +835,29 @@ main() {
 
 strip_colors() {
     sed -r 's/\x1B\[[0-9;]*[mK]//g'
+}
+
+# Keeps the newest <keep> run directories (named by their start time), the one `latest` names among them; each switch
+# leaves about 200 KB of logs, and nothing else removed them. Under run_with_logging's lock.
+prune_change_runs() { # <logs_dir> <keep>
+    local dir=$1 keep=$2 run runs count
+    [ -n "$dir" ] && [ -d "$dir" ] || return 0
+    case "$keep" in '' | *[!0-9]* | 0) return 0 ;; esac
+    runs=$(
+        for run in "$dir"/*/; do
+            run=${run%/}
+            run=${run##*/}
+            case "$run" in '' | *[!0-9]*) continue ;; esac
+            printf '%s\n' "$run"
+        done | sort -n
+    )
+    [ -n "$runs" ] || return 0
+    count=$(printf '%s\n' "$runs" | wc -l)
+    [ "$count" -gt "$keep" ] || return 0
+    printf '%s\n' "$runs" | head -n "$((count - keep))" |
+        while IFS= read -r run; do
+            rm -rf -- "${dir:?}/${run:?}"
+        done
 }
 
 # The status print (no arguments, help) switches nothing.

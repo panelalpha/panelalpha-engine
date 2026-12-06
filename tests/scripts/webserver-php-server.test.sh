@@ -76,18 +76,34 @@ docker() {
         rm -f "$TMP/listening" "$TMP/backend"
         ;;
     *" logs "*) ;;
-    *" config --images sites-backend"*) echo "engine-$(php_server_link):test" ;;
+    # sites-backend builds from Dockerfile-<link> (its sources hash is "src-Dockerfile-<link>", engine_image_sources
+    # below); the front is an image the tree does not build here.
+    *" config --format json"*)
+        printf '{"services":{"sites-backend":{"image":"engine-%s:test","build":{"context":"/ctx","dockerfile":"Dockerfile-%s"}},"sites-http":{"image":"engine-front:test"}}}\n' \
+            "$(php_server_link)" "$(php_server_link)"
+        ;;
+    "image inspect --format "*"engine-"*)
+        [ ! -f "$TMP/no-image" ] || return 1
+        if [ -f "$TMP/stale-image" ]; then echo src-old; else echo "src-Dockerfile-$(php_server_link)"; fi
+        ;;
     "image inspect engine-"*) [ ! -f "$TMP/no-image" ] ;;
     "image inspect user-"*) [ ! -f "$TMP/no-account-image" ] ;;
-    *" pull --quiet sites-backend"*)
+    "images --filter label="*) ;;
+    *" pull --policy always --quiet --ignore-pull-failures sites-backend"*)
         log "pull-image:$(php_server_link)"
-        [ ! -f "$TMP/unpublished" ]
+        rm -f "$TMP/no-image" "$TMP/stale-image"
         ;;
-    *" build sites-backend"*) log "build-image:$(php_server_link)" ;;
+    *" build --build-arg PANELALPHA_SOURCES="*" sites-backend"*)
+        log "build-image:$(php_server_link):${args#*PANELALPHA_SOURCES=}"
+        rm -f "$TMP/no-image" "$TMP/stale-image"
+        ;;
     "pull -q "*) log "pull-account:${args#pull -q }" ;;
     *) log "${args#compose -f "$ENGINE_DIR"/docker-compose.yml }" ;;
     esac
 }
+# The hash of the image's sources, and what the registry publishes: $TMP/unpublished for an unpublished release.
+engine_image_sources() { echo "src-$2"; }
+engine_published_sources() { [ -f "$TMP/unpublished" ] || echo "src-Dockerfile-$(php_server_link)"; }
 # The real check connects to the loopback port 8098; it is tested on its own below.
 php_webserver_listening() { [ -f "$TMP/listening" ]; }
 curl() {
@@ -305,13 +321,27 @@ php_webserver_listening() { [ -f "$TMP/listening" ]; }
 engine nginx-proxy nginx
 touch "$TMP/no-image"
 run openlitespeed
-check "a missing PHP webserver image is pulled before the running one stops" \
-    "seed:openlitespeed,render-php-webserver:openlitespeed,pull-image:openlitespeed,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
+check "a missing PHP webserver image is pulled before the running one stops (and before its config is seeded from it)" \
+    "pull-image:openlitespeed,seed:openlitespeed,render-php-webserver:openlitespeed,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
 engine nginx-proxy nginx
 touch "$TMP/no-image" "$TMP/unpublished"
 run openlitespeed
-check "  and built there when the registry has no such tag" \
-    "seed:openlitespeed,render-php-webserver:openlitespeed,pull-image:openlitespeed,build-image:openlitespeed,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
+check "  and built there, labelled with its sources, when the registry has no such build" \
+    "build-image:openlitespeed:src-Dockerfile-openlitespeed sites-backend,seed:openlitespeed,render-php-webserver:openlitespeed,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
+# retest 3 (.118): an engine update left the image the host had built earlier; its lswsctrl fix never arrived.
+engine nginx-proxy nginx
+touch "$TMP/stale-image" "$TMP/unpublished"
+run openlitespeed
+check "a copy the host built from older sources is rebuilt before the running one stops" \
+    "build-image:openlitespeed:src-Dockerfile-openlitespeed sites-backend,seed:openlitespeed,render-php-webserver:openlitespeed,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
+check "  and it says why" "1" "$(grep -c 'was built from other sources; building it from this engine' <<<"$out")"
+engine nginx-proxy nginx
+touch "$TMP/stale-image"
+run openlitespeed >/dev/null 2>&1
+check "  or pulled, when the registry publishes a build of these sources" "pull-image:openlitespeed" "$(head -n1 "$TMP/calls")"
+engine nginx-proxy nginx
+run openlitespeed >/dev/null 2>&1
+check "a copy built from these sources is used as it is" "0" "$(grep -c 'pull-image\|build-image' "$TMP/calls")"
 engine nginx-proxy nginx
 touch "$TMP/no-account-image"
 run openlitespeed
