@@ -1311,10 +1311,43 @@ migrate_v1_export() {
     bash "$MIGRATION_DIR/bin/inventory.sh" "$MIGRATION_DIR/before" --no-files >/dev/null 2>&1 ||
         echo_warning "Could not record Engine 1.0's state; the move goes on without a before/after report"
 
+    migrate_v1_prepare_images
+
     echo_info "Exporting Engine 1.0 and setting it aside (sites are down from here until the import)"
     MIGRATION_ARMED=1
     bash "$MIGRATION_DIR/bin/export-v1.sh" "$MIGRATION_DIR/v1"
     ENGINE_OP=install
+}
+
+# Before the freeze, while Engine 1.0 still serves: this release's images for the flow the move ends in (1.0's
+# webserver at the edge, nginx-proxy behind it, or nginx-proxy alone), and the account image of that webserver's PHP
+# stack. Pulled, or built for a release that publishes none, they are what the install and the switch after the
+# export would otherwise fetch with every site down. The links live in a scratch copy of the host state; 1.0's own
+# tree is not touched.
+migrate_v1_prepare_images() {
+    local scratch="$MIGRATION_DIR/prepare-host" webserver stack image
+    webserver=$(basename "$(readlink -f "$PANELALPHA_DIR/shared-hosting/docker-compose.yml-webserver" 2>/dev/null)" | sed 's/^docker-compose\.yml-//')
+    rm -rf "$scratch"
+    mkdir -p "$scratch"
+    case "$webserver" in
+    apache | nginx | litespeed | openlitespeed)
+        cp "$INSTALL_DIR/src/docker-compose.yml-$webserver" "$scratch/docker-compose.yml-webserver"
+        ln -s docker-compose.yml-proxy-internal-nginx-proxy "$scratch/docker-compose.yml-proxy-internal"
+        ;;
+    *) webserver=account ;;
+    esac
+    echo_info "Preparing this release's images while Engine 1.0 still serves"
+    prepare_engine_images "$scratch"
+    rm -rf "$scratch"
+    case "$webserver" in
+    account) stack=fpm-apache ;;
+    litespeed | openlitespeed) stack=ls ;;
+    *) stack=fpm ;;
+    esac
+    image=$(sed -n 's/^ *image: *\([^ ]*\).*/\1/p' "$INSTALL_DIR/src/templates/user-config/docker-compose.yml-$stack.blade.php" 2>/dev/null | head -n1)
+    if [ -n "$image" ] && ! docker image inspect "$image" >/dev/null 2>&1; then
+        docker pull -q "$image" >/dev/null 2>&1 || echo_warning "Could not pull ${image} ahead; the move pulls it later"
+    fi
 }
 
 # Step 2, once this release is installed: load Engine 1.0's data, put its webserver back, and compare.
@@ -2676,8 +2709,8 @@ ensure_engine_image_now() { # <service> <image> <sources> <compose command...>
 
 # Before the copy: every image the release builds counts only when its label holds this release's source hash. A fresh
 # install reads the .env it is about to start from.
-prepare_engine_images() {
-    local src="$INSTALL_DIR/src" host="$PANELALPHA_DIR/shared-hosting" images service image context dockerfile sources webserver
+prepare_engine_images() { # [host state dir: the links the images are prepared for; default the engine's own]
+    local src="$INSTALL_DIR/src" host="${1:-$PANELALPHA_DIR/shared-hosting}" images service image context dockerfile sources webserver
     local php_server front internal
     local compose=(docker compose --project-directory "$src" -f "$src/docker-compose.yml") env="$host/.env"
     [ -f "$env" ] || env="$src/.env.example"
