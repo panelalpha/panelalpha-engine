@@ -50,23 +50,32 @@ abstract class ProjectFleetCommand extends Command
 
         $ok = true;
         foreach ($projects as $selected) {
-            $user = $this->stillThere($selected);
-            if ($user === null) {
-                continue;
-            }
-            try {
-                $this->output->write($this->progress($user)."\n");
-                $this->applyTo($user);
-                $this->info($this->finished($user));
-            } catch (\Exception $e) {
-                $this->error($e->getMessage());
-                $ok = false;
-            }
+            $ok = $this->runFor($selected) && $ok;
         }
 
         $this->afterAll();
 
         return (int) ! $ok;
+    }
+
+    /** One project's turn of the loop: false when it failed, said; a project deleted since the list was read is skipped. */
+    protected function runFor(User $selected): bool
+    {
+        $user = $this->stillThere($selected);
+        if ($user === null) {
+            return true;
+        }
+        try {
+            $this->output->write($this->progress($user)."\n");
+            $this->applyTo($user);
+            $this->info($this->finished($user));
+        } catch (\Exception $e) {
+            $this->error($e->getMessage());
+
+            return false;
+        }
+
+        return true;
     }
 
     /**

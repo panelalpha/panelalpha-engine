@@ -42,6 +42,13 @@ return [
     'step_idle_timeout' => (int) env('DEPLOY_STEP_IDLE_TIMEOUT', 900),
 
     /*
+     * How many PHP hosting projects a webserver switch rebuilds at a time
+     * (`project:rebuild --webserver-switch`). Each site is down until its own
+     * project is on the new stack; 1 rebuilds them one after another.
+     */
+    'webserver_switch_concurrency' => (int) env('DEPLOY_WEBSERVER_SWITCH_CONCURRENCY', 4),
+
+    /*
      * Catalogue ids the host prewarms (`php:8.3`, `php:8.3+mongodb`, `composer`);
      * empty warms nothing. Budget and reserve override images.yaml's `host`
      * block. `pae configure prewarm` and the API store them in the database,
