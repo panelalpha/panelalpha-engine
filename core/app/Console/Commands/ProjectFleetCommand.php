@@ -39,6 +39,15 @@ abstract class ProjectFleetCommand extends Command
     /** Run once after the loop, whether or not every project succeeded. */
     protected function afterAll(): void {}
 
+    /**
+     * The line that reports a failed turn. It names the project, so a failure is findable in a run over every project,
+     * and carries the reason: the panel and webserver.sh read only the last lines of a run.
+     */
+    protected function failed(User $user, \Exception $e): string
+    {
+        return sprintf("Project '%s' failed: %s", $user->username, $e->getMessage());
+    }
+
     public function handle(): int
     {
         $projects = $this->selectedProjects();
@@ -70,7 +79,7 @@ abstract class ProjectFleetCommand extends Command
             $this->applyTo($user);
             $this->info($this->finished($user));
         } catch (\Exception $e) {
-            $this->error($e->getMessage());
+            $this->error($this->failed($user, $e));
 
             return false;
         }

@@ -57,6 +57,14 @@ docker() {
         ;;
     *" exec core php artisan users:rebuild"*)
         log "rebuild:$(php_server_link)"
+        if [ -f "$TMP/deploying" ]; then
+            # As the fleet command prints it: the project, and why it could not be rebuilt. The project has finished
+            # deploying by the time the rollback switch rebuilds it, so only this first attempt is refused.
+            rm -f "$TMP/deploying"
+            echo "Waiting for project 'qa12wp' to finish deploying before rebuilding it for the PHP webserver switch"
+            echo "Project 'qa12wp' is still deploying after waiting 120 s (A deployment is already running for this user); not rebuilding any project for the PHP webserver switch."
+            return 1
+        fi
         [ ! -f "$TMP/fail-rebuild" ]
         ;;
     *" up -d sites-backend"* | *" up -d --force-recreate sites-backend"*)
@@ -133,7 +141,7 @@ engine() { # <running front> <php webserver> [a PHP site routed to it]
     ln -s "$ENGINE_DIR/docker-compose.yml-php-server-$2" "$ENGINE_DIR/docker-compose.yml-php-server"
     echo "$1" >"$TMP/front"
     rm -f "$TMP/calls" "$TMP/fail-render" "$TMP/fail-rebuild" "$TMP/never-listens" "$TMP/listening" "$TMP/backend" "$TMP"/bad-* \
-        "$TMP/no-image" "$TMP/no-account-image" "$TMP/unpublished"
+        "$TMP/no-image" "$TMP/no-account-image" "$TMP/unpublished" "$TMP/deploying"
     [ "$2" = account ] || { echo up >"$TMP/listening"; echo "$2" >"$TMP/backend"; }
     touch "$TMP/calls"
     SERIAL_NO=""
@@ -148,6 +156,8 @@ site_vhost() {
 }
 calls() { tr '\n' ',' <"$TMP/calls" | sed 's/,$//'; }
 run() { out=$( (set_webserver "$1") 2>&1); code=$?; }
+# The panel reads the last lines of each stream on its own: the deciding line has to be the last one on stderr.
+run_split() { out=$( (set_webserver "$1") 2>"$TMP/stderr"); code=$?; }
 
 engine nginx-proxy account
 run apache
@@ -232,6 +242,19 @@ touch "$TMP/fail-rebuild"
 run nginx
 check "a failed project rebuild fails the switch and puts apache back" "1 apache" "$code $(php_server_link)"
 check "with a message" "1" "$(grep -c "Rebuilding the projects for the nginx PHP webserver failed" <<<"$out")"
+
+# B5: the rebuild failed on a project that was deploying. The panel and the operator see only the last lines of each
+# stream, so the last one on stderr has to name the project and say why.
+engine nginx-proxy apache site
+touch "$TMP/deploying"
+run_split nginx
+check "a project that is deploying fails the switch" "1 apache" "$code $(php_server_link)"
+check "and its last stderr line names the project and the reason" \
+    "Rebuilding the projects for the nginx PHP webserver failed: project 'qa12wp' is still deploying after waiting 120 s (A deployment is already running for this user); not rebuilding any project for the PHP webserver switch." \
+    "$(tail -n1 "$TMP/stderr")"
+check "the fleet command's own lines are not swallowed" "1 1" \
+    "$(grep -c "Waiting for project 'qa12wp' to finish deploying" <<<"$out") $(grep -c "Project 'qa12wp' is still deploying" <<<"$out")"
+check "and apache is put back" "1" "$(grep -c "The PHP webserver is 'apache' again" <<<"$out")"
 
 engine nginx-proxy account site
 touch "$TMP/fail-render"

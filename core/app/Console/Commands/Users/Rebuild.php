@@ -4,11 +4,14 @@ namespace App\Console\Commands\Users;
 
 use App\Console\Commands\Concerns\ProjectOptions;
 use App\Console\Commands\ProjectFleetCommand;
+use App\Exceptions\DeployAlreadyRunningException;
+use App\Lib\Deploy\DeployLog\DeployLock;
+use App\Lib\Deploy\DeployLog\DeployLogPaths;
 use App\Models\User;
+use App\Support\ProcessPool;
 use App\System;
 use App\System\Project;
 use App\System\Services\Webserver\PhpServer;
-use App\Support\ProcessPool;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Cache;
 
@@ -24,6 +27,17 @@ class Rebuild extends ProjectFleetCommand
 
     /** Held while a project of a webserver switch writes or reloads the webservers' shared configuration. */
     public const WEBSERVER_CONFIG_LOCK = 'project-rebuild:webserver-config';
+
+    /**
+     * How long a switch waits for a project whose deploy lock is held, in seconds. Nothing is rebuilt while a project
+     * is deploying: its rebuild would fail on the lock and the switch would roll back for every project.
+     */
+    public const DEPLOY_WAIT_SECONDS_ENV = 'WEBSERVER_SWITCH_DEPLOY_WAIT_SECONDS';
+
+    private const DEPLOY_WAIT_SECONDS_DEFAULT = 120;
+
+    /** How often a project's deploy lock is looked at while waiting for it. */
+    private const DEPLOY_WAIT_POLL_SECONDS = 2;
 
     private const WEBSERVER_CONFIG_LOCK_SECONDS = 600;
 
@@ -102,11 +116,29 @@ class Rebuild extends ProjectFleetCommand
             $this->output->write(rtrim($output, "\n")."\n");
             if ($code !== 0) {
                 $ok = false;
-                $this->error(sprintf("  Rebuilding project '%s' failed (exit %d).", $username, $code));
+                $reason = $this->memberReason($username, $output);
+                $this->error($reason === null
+                    ? sprintf("  Rebuilding project '%s' failed (exit %d).", $username, $code)
+                    : sprintf("  Project '%s' %s", $username, $reason));
             }
         });
 
         return $ok;
+    }
+
+    /**
+     * Why a member process failed, as the line it printed for its project says it, without the project name this run's
+     * line already carries; null when the process died without naming anything.
+     */
+    private function memberReason(string $username, string $output): ?string
+    {
+        foreach (array_reverse(preg_split('/\R/', $output) ?: []) as $line) {
+            if (preg_match("/^Project '".preg_quote($username, '/')."' (.*)$/", trim($line), $matches)) {
+                return $matches[1];
+            }
+        }
+
+        return null;
     }
 
     /** @return list<string> */
@@ -122,7 +154,7 @@ class Rebuild extends ProjectFleetCommand
 
     protected function pool(): ProcessPool
     {
-        return new ProcessPool();
+        return new ProcessPool;
     }
 
     private function concurrency(): int
@@ -179,8 +211,112 @@ class Rebuild extends ProjectFleetCommand
                 $containers[] = $user;
             }
         }
+        // One project of a switch waits for nothing: the run that started it has already waited for all of them.
+        if (! $this->option('switch-member') && ($deploying = $this->waitForDeploys($php)) !== null) {
+            $this->error($this->stillDeployingLine($deploying, $this->deployWaitSeconds()));
+
+            return null;
+        }
 
         return [...$php, ...$containers];
+    }
+
+    /**
+     * A project whose deploy lock is held is deploying, and rebuilding it under that lock fails. So the switch waits
+     * for these projects first, up to a bound, and names the one still deploying when the bound is reached -- before
+     * any project is touched, so there is nothing to roll back.
+     *
+     * @param  list<User>  $users
+     * @return ?string the project still holding its deploy lock when the wait ran out, null when none is
+     */
+    private function waitForDeploys(array $users): ?string
+    {
+        $seconds = $this->deployWaitSeconds();
+        $waited = 0;
+        $said = [];
+        while (($deploying = $this->deployingAmong($users)) !== []) {
+            foreach ($deploying as $username) {
+                if (isset($said[$username])) {
+                    continue;
+                }
+                $said[$username] = true;
+                $this->line("Waiting for project '{$username}' to finish deploying before rebuilding it for the PHP webserver switch");
+            }
+            if ($waited >= $seconds) {
+                return $deploying[0];
+            }
+            $step = min($this->deployWaitPollSeconds(), $seconds - $waited);
+            sleep($step);
+            $waited += $step;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<User>  $users
+     * @return list<string>
+     */
+    private function deployingAmong(array $users): array
+    {
+        $deploying = [];
+        foreach ($users as $user) {
+            if ($this->projectIsDeploying($user->username)) {
+                $deploying[] = $user->username;
+            }
+        }
+
+        return $deploying;
+    }
+
+    /** Whether the account's deploy lock is held: its project is deploying, or being backed up or restored. */
+    protected function projectIsDeploying(string $username): bool
+    {
+        return (new DeployLock(new DeployLogPaths($username)))->isHeld();
+    }
+
+    /** How long to wait for a deploying project: WEBSERVER_SWITCH_DEPLOY_WAIT_SECONDS, two minutes by default. */
+    private function deployWaitSeconds(): int
+    {
+        $seconds = getenv(self::DEPLOY_WAIT_SECONDS_ENV);
+
+        return max(0, (int) ($seconds === false || $seconds === '' ? self::DEPLOY_WAIT_SECONDS_DEFAULT : $seconds));
+    }
+
+    /** How often a deploying project is looked at again while the switch waits for it. */
+    protected function deployWaitPollSeconds(): int
+    {
+        return self::DEPLOY_WAIT_POLL_SECONDS;
+    }
+
+    /** The line that refuses the switch over a project still holding its deploy lock. */
+    private function stillDeployingLine(string $username, int $seconds): string
+    {
+        $holder = DeployLock::heldBy($username);
+        $busy = in_array($holder, [
+            DeployLock::HOLDER_DELETE,
+            DeployLock::HOLDER_BACKUP,
+            DeployLock::HOLDER_RESTORE,
+            DeployLock::HOLDER_ENV_VARS,
+        ], true) ? 'is still busy' : 'is still deploying';
+
+        return sprintf(
+            "Project '%s' %s after waiting %d s (%s); not rebuilding any project for the PHP webserver switch.",
+            $username,
+            $busy,
+            $seconds,
+            rtrim(DeployLock::busyMessage($username), '.'),
+        );
+    }
+
+    /** A project that failed because it is deploying says so: that is the reason the switch could not rebuild it. */
+    protected function failed(User $user, \Exception $e): string
+    {
+        if ($e instanceof DeployAlreadyRunningException) {
+            return sprintf("Project '%s' is deploying (%s).", $user->username, rtrim($e->getMessage(), '.'));
+        }
+
+        return parent::failed($user, $e);
     }
 
     private function keepsItsContainer(User $user): bool

@@ -135,8 +135,34 @@ core_artisan() {
 # webserver talks to, and its sites' configuration is written for the proxy server and the PHP webserver, each
 # reloaded as soon as that project is ready. A container project (the panel, Docker and git projects) has no PHP stack
 # and keeps running; the host-wide render that ends the rebuild routes its domains.
+#
+# What it wrote is kept as it runs through, both streams as they are, because the panel reads only the last lines of
+# each and the project that failed has to be named in the last one: REBUILD_FAILED_PROJECT is that suffix.
 rebuild_vhosts() {
-    core_artisan users:rebuild --all --wipe-vhosts-dir --webserver-switch -v
+    local dir status
+    REBUILD_FAILED_PROJECT=""
+    if ! dir=$(mktemp -d 2>/dev/null); then
+        # Nowhere to keep the output: the switch still runs, it just cannot name the project it failed on.
+        core_artisan users:rebuild --all --wipe-vhosts-dir --webserver-switch -v
+        return
+    fi
+    core_artisan users:rebuild --all --wipe-vhosts-dir --webserver-switch -v \
+        > >(tee "$dir/stdout") 2> >(tee "$dir/stderr" >&2)
+    status=$?
+    # The run is over, the tees are not necessarily done writing.
+    wait
+    if [ "$status" -ne 0 ]; then
+        REBUILD_FAILED_PROJECT=$(failed_project_suffix "$dir/stdout" "$dir/stderr")
+    fi
+    rm -rf "$dir"
+    return "$status"
+}
+
+# The project a failed rebuild named and why, out of the line the fleet command prints for it (Project '<name>' <reason>,
+# the deploy lock's wording included), as the tail of the operator's one failing sentence: ": project '<name>' <why>".
+failed_project_suffix() { # <stdout file> <stderr file>
+    # The fleet command's own line starts at the margin; the pooled members' is indented two spaces.
+    sed -n "s#^[[:space:]]*Project '\([^']*\)' \(.*\)\$#: project '\1' \2#p" "$1" "$2" | tail -n1
 }
 
 # The account containers' PHP stack follows the PHP webserver: php-fpm for apache and nginx, lsphp for the LiteSpeed
@@ -306,7 +332,10 @@ switch_php_webserver() {
     fi
 
     PROJECTS_REBUILT=1
-    rebuild_vhosts || { echo "Rebuilding the projects for the $server PHP webserver failed" >&2; return 1; }
+    rebuild_vhosts || {
+        echo "Rebuilding the projects for the $server PHP webserver failed${REBUILD_FAILED_PROJECT}" >&2
+        return 1
+    }
 
     if [ "$server" = account ]; then
         stop_php_webserver

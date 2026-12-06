@@ -110,6 +110,17 @@ class ProjectFleetCommandTest extends TestCase
         $this->assertStringContainsString('bob exploded', $output);
     }
 
+    /** B5: the line that reports a failed project names it and carries the reason, in one line. */
+    public function test_a_failed_project_names_the_project_and_the_reason(): void
+    {
+        $this->makeUser('bob');
+        SpyFleetCommand::$failOn = ['bob'];
+
+        Artisan::call('spy:fleet', ['--project' => 'bob']);
+
+        $this->assertStringContainsString("Project 'bob' failed: bob exploded", Artisan::output());
+    }
+
     public function test_after_all_runs_once_even_when_a_project_failed(): void
     {
         $this->makeUser('alice');
