@@ -497,6 +497,15 @@ class StorageTest(FakeDaemon):
             self.assertEqual(self.ask(action).returncode, 0)
         self.assertEqual(urllib.parse.unquote_plus(self.asked[0][1]), '/volumes/prune?filters={"label": ["com.docker.volume.anonymous"]}')
 
+    def test_a_capped_build_cache_prune_keeps_the_most_recent_cache_up_to_the_size(self):
+        self.routes[('POST', '/build/prune')] = (200, {'SpaceReclaimed': 4096})
+        result = self.ask('pruneBuildCacheAbove', '2147483648')
+        self.assertEqual((result.returncode, result.stdout), (0, b'Total reclaimed space: 4096B\n'))
+        self.assertEqual(self.asked[-1], ('POST', '/build/prune?all=1&max-used-space=2147483648'))
+        for refused in ('-1', '2G', ''):
+            with self.subTest(size=refused):
+                self.assertEqual(self.ask('pruneBuildCacheAbove', refused).returncode, protocol.EXIT_REFUSED)
+
     def test_build_cache_bytes_total_every_record(self):
         self.routes[('GET', '/system/df')] = (200, {'BuildCache': [{'ID': 'a', 'Size': 100}, {'ID': 'b', 'Size': 23}]})
         self.assertEqual(self.ask('buildCacheBytes').stdout, b'123\n')

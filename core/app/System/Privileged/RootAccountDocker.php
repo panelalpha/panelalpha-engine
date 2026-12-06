@@ -245,6 +245,16 @@ final class RootAccountDocker
     }
 
     /**
+     * The least recently used build cache, until what is left fits in $bytes (`--max-used-space`).
+     *
+     * @return list<string>
+     */
+    public function pruneBuildCacheAbove(int $bytes): array
+    {
+        return $this->ask(__FUNCTION__, [HostValues::count($bytes, 'bytes')]);
+    }
+
+    /**
      * `docker system prune -af`, and the anonymous volumes with $volumes.
      *
      * @return list<string>

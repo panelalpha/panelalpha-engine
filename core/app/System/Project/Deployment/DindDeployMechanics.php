@@ -19,6 +19,7 @@ use App\System\Project\Dind\Generation\GenerationSweep;
 use App\System\Project\Dind\Generation\RoutingSnapshot;
 use App\System\Project\Dind\Generation\ServingImages;
 use App\System\Project\Dind\ProjectBindMounts;
+use App\System\Project\Dind\ProjectBuildCaches;
 use App\System\Project\Dind\Source\EngineArtifactExclude;
 use App\System\Project\Dind\Source\GitRepository;
 use App\System\Project\Dind\SysboxDaemons;
@@ -442,12 +443,14 @@ final class DindDeployMechanics implements DeployMechanics
             'app_stopped_by_request' => null,
         ]);
         $this->user()->save();
+        ProjectBuildCaches::trimAfterDeploy($this->dind, ProjectBuildCaches::configuredCap());
     }
 
     public function persistSuccess(): void
     {
         $this->user()->markDeploySucceeded();
         $this->user()->save();
+        ProjectBuildCaches::trimAfterDeploy($this->dind, ProjectBuildCaches::configuredCap());
     }
 
     /**

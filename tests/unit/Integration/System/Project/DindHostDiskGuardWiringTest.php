@@ -27,7 +27,8 @@ class DindHostDiskGuardWiringTest extends TestCase
         } catch (\RuntimeException $e) {
             $this->assertStringStartsWith('Deploy refused before it started', $e->getMessage());
         }
-        $this->assertSame([], $system->ran);
+        // Only the build-cache prune that might have made room ran (it freed nothing here); nothing of the project.
+        $this->assertSame(['/usr/local/lib/panelalpha/pa-root docker.pruneBuildCacheUntilFree -- 3221225472'], $system->ran);
     }
 
     public function test_pre_check_refuses_on_a_full_host_before_the_clone(): void
@@ -96,7 +97,10 @@ class DindHostDiskGuardWiringTest extends TestCase
             public function exec(string|array $cmd, array $env = [], int $timeout = 600): string
             {
                 $this->ran[] = is_array($cmd) ? implode(' ', $cmd) : $cmd;
-                throw new \LogicException('nothing should run on a full host');
+                if (is_array($cmd) && str_contains((string) ($cmd[1] ?? ''), 'prune')) {
+                    return "Total:\t0B\n";
+                }
+                throw new \LogicException('nothing but a prune should run on a full host');
             }
 
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process

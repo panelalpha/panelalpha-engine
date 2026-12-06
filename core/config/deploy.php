@@ -108,6 +108,16 @@ return [
     'host_build_cache_max' => env('DEPLOY_HOST_BUILD_CACHE_MAX', '10G'),
 
     /*
+     * Each container project builds in its own Docker, whose build cache lives
+     * under /home. After a deploy that serves, the project keeps this much of
+     * it, the most recently used (what its next build reuses); a deploy that
+     * would be refused for host disk first prunes every project's cache down
+     * to it, then whole. A size (2G); `off` keeps it all, as before.
+     * See App\System\Project\Dind\ProjectBuildCaches.
+     */
+    'project_build_cache_max' => env('DEPLOY_PROJECT_BUILD_CACHE_MAX', '2G'),
+
+    /*
      * Free space the same guard keeps on the Docker root and /home: a share
      * of the filesystem (15%) or a size (20G). Below it the guard prunes build
      * cache and then base images unused for 6h, then 3h, 1.5h and so on until

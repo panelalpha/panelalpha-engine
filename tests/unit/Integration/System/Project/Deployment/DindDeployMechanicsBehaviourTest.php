@@ -54,6 +54,39 @@ class DindDeployMechanicsBehaviourTest extends TestCase
         parent::tearDown();
     }
 
+    /**
+     * A project's own build cache was never pruned while it existed: twenty projects filled a 60 GB server with it. Once a
+     * deploy serves, the project keeps the most recently used DEPLOY_PROJECT_BUILD_CACHE_MAX of it for its next build.
+     */
+    public function test_a_deploy_that_serves_trims_the_projects_build_cache_to_the_cap(): void
+    {
+        config(['deploy.project_build_cache_max' => '2G']);
+        $this->startLog();
+        $host = $this->host(['account-docker.pruneBuildCacheAbove' => FakeProcess::ok("Total reclaimed space: 3221225472B\n")]);
+        $user = $this->user(['template' => 'dind']);
+
+        (new DindDeployMechanics($this->dind($user, null, $host)))->persistSuccess();
+        (new DindDeployMechanics($this->dind($user, null, $host)))->persistPartialSuccess([]);
+
+        $prunes = array_values(array_filter(
+            $host->commands,
+            static fn ($cmd): bool => is_array($cmd) && LocalRoot::action($cmd) === 'account-docker.pruneBuildCacheAbove',
+        ));
+        $this->assertCount(2, $prunes, 'after a success and after a partial success');
+        $this->assertSame('2147483648', end($prunes[0]));
+        $this->assertContains(['info', 'Build cache trimmed to 2G for the next deploy: 3G freed.'], $this->lines());
+    }
+
+    public function test_with_the_cap_off_a_deploy_keeps_its_whole_build_cache(): void
+    {
+        config(['deploy.project_build_cache_max' => 'off']);
+        $host = $this->host([]);
+
+        (new DindDeployMechanics($this->dind($this->user(['template' => 'dind']), null, $host)))->persistSuccess();
+
+        $this->assertSame([], array_filter($host->commands, static fn ($cmd): bool => is_array($cmd) && str_contains((string) LocalRoot::action($cmd), 'prune')));
+    }
+
     public function test_the_main_domain_is_returned_and_its_absence_refused(): void
     {
         $domain = new DomainModel;
