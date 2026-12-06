@@ -380,6 +380,22 @@ ENGINE_OP='update'
 UPDATE_ENGINE=0
 DEPLOY_ONLY=0
 
+# retest 7 on .118: the target read "unknown (29ff31a4)". The real peek, against a local repository.
+if command -v git >/dev/null 2>&1; then
+    PEEK_REPO="${WORK_DIR}/engine-src"
+    mkdir -p "${PEEK_REPO}/core/config"
+    printf "<?php\n\nreturn [\n    'version' => '2.5.0',\n];\n" >"${PEEK_REPO}/core/config/system.php"
+    git -C "$PEEK_REPO" init -q
+    git -C "$PEEK_REPO" add -A
+    git -C "$PEEK_REPO" -c user.name=t -c user.email=t@example.test commit -qm init
+    git -C "$PEEK_REPO" branch -m test/c-plus-fixes-10
+    peek_sha=$(git -C "$PEEK_REPO" rev-parse --short=8 HEAD)
+    ENGINE_REPO="file://${PEEK_REPO}" PANELALPHA_ENGINE_VERSION='test/c-plus-fixes-10' peek_target_engine_identity
+    expect 'the target version is read from the ref' "2.5.0 ${peek_sha}" "${PEEK_TARGET_VERSION} ${PEEK_TARGET_COMMIT}"
+    ENGINE_REPO="file://${PEEK_REPO}" PANELALPHA_ENGINE_VERSION='no-such-ref' peek_target_engine_identity
+    expect '  a ref that is not there reads as nothing' ' ' "${PEEK_TARGET_VERSION} ${PEEK_TARGET_COMMIT}"
+fi
+
 resolve_engine_version() { :; }
 detect_installed_engine_version() { printf '%s' "${STUB_INSTALLED:-}"; }
 detect_installed_engine_commit() { printf '%s' "${STUB_INSTALLED_SHA:-}"; }

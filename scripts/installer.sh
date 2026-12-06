@@ -4238,19 +4238,18 @@ peek_target_engine_identity() {
 
     tmp=$(mktemp -d)
     export GIT_TERMINAL_PROMPT=0
-    if git clone --depth 1 --filter=blob:none --sparse --branch "$PANELALPHA_ENGINE_VERSION" \
-        "$ENGINE_REPO" "$tmp/repo" >/dev/null 2>&1; then
-        git -C "$tmp/repo" sparse-checkout set core/config/system.php >/dev/null 2>&1 || true
-    elif ! git clone --depth 1 --branch "$PANELALPHA_ENGINE_VERSION" \
+    # No checkout: the version is read out of the commit itself. A sparse checkout of the one file was refused
+    # (cone mode takes directories), so the target read as "unknown".
+    if ! git clone --depth 1 --filter=blob:none --no-checkout --branch "$PANELALPHA_ENGINE_VERSION" \
         "$ENGINE_REPO" "$tmp/repo" >/dev/null 2>&1; then
         rm -rf "$tmp"
         return 0
     fi
 
-    PEEK_TARGET_COMMIT=$(git -C "$tmp/repo" rev-parse --short HEAD 2>/dev/null | tr -d '\r\n' || true)
-    php="$tmp/repo/core/config/system.php"
-    if [ -f "$php" ]; then
-        PEEK_TARGET_VERSION=$(version_from_system_php "$(cat "$php")")
+    PEEK_TARGET_COMMIT=$(git -C "$tmp/repo" rev-parse --short=8 HEAD 2>/dev/null | tr -d '\r\n' || true)
+    php=$(git -C "$tmp/repo" show HEAD:core/config/system.php 2>/dev/null || true)
+    if [ -n "$php" ]; then
+        PEEK_TARGET_VERSION=$(version_from_system_php "$php")
     fi
     rm -rf "$tmp"
 }
