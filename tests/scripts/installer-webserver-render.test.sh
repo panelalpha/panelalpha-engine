@@ -1,6 +1,8 @@
 #!/bin/bash
 #
-# installer.sh's render_webserver_config() restarts sites-http only where a reload is not enough.
+# installer.sh's render_webserver_config() restarts sites-http only where a reload is not enough: on an install, and on
+# an update whose render failed, that finds it stopped, or that moves its listeners. A changed vhost is the render's
+# own reload (an update restarted sites-http for it, 5-6 s with the panel and every site off 80/443).
 #
 #   bash tests/scripts/installer-webserver-render.test.sh
 #
@@ -13,7 +15,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-for fn in webserver_config_state webserver_running render_webserver_config shared_php_server start_php_server; do
+for fn in webserver_config_state webserver_listen_state webserver_running render_webserver_config shared_php_server start_php_server; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -43,7 +45,7 @@ HOST="$PANELALPHA_DIR/shared-hosting"
 # Stub state in $TMP: render (the rebuild's `sh -c` commands), running and rebuild-fails.
 docker() {
     case "$*" in
-    *"artisan system:domain:rebuild"*)
+    *"artisan system:webserver:render --reload"*)
         echo rebuild >>"$TMP/calls"
         (cd "$HOST/webserver-config" && sh -c "$(cat "$TMP/render")")
         [ ! -f "$TMP/rebuild-fails" ]
@@ -88,12 +90,23 @@ check "a render that moves the listeners restarts it" "rebuild restart" "$(calls
 host nginx-proxy update
 renders 'echo "server_name b.example.com;" >nginx-proxy/vhosts/b.example.com.conf'
 out=$(render_webserver_config)
-check "so does one that adds a vhost" "rebuild restart" "$(calls)"
+check "one that adds a vhost on the same address is the render's reload" "rebuild" "$(calls)"
+check "  and says so" "info:sites-http reloaded onto the new configuration; it listens where it did, so no restart needed" "$(tail -n1 <<<"$out")"
 
 host nginx-proxy update
 renders 'rm nginx-proxy/vhosts/a.example.com.conf'
 out=$(render_webserver_config)
-check "or removes one" "rebuild restart" "$(calls)"
+check "so is one that removes one" "rebuild" "$(calls)"
+
+host nginx-proxy update
+renders "printf 'server_name a.example.com;\\nlisten $ADDRESS:80;\\n' >nginx-proxy/vhosts/a.example.com.conf"
+out=$(render_webserver_config)
+check "a vhost that changes but listens on an address already listened on is reloaded" "rebuild" "$(calls)"
+
+host nginx-proxy update
+renders "printf 'server_name b.example.com;\\nlisten $SECOND_ADDRESS:80;\\n' >nginx-proxy/vhosts/b.example.com.conf"
+out=$(render_webserver_config)
+check "a vhost on a new address restarts it" "rebuild restart" "$(calls)"
 
 host nginx-proxy update
 echo core >"$TMP/running"
@@ -133,13 +146,39 @@ for variant in apache litespeed openlitespeed; do
     host "$variant" update
     renders "echo changed >>$variant/vhosts/a.example.com.*"
     out=$(render_webserver_config)
-    check "$variant: a changed vhost restarts it" "rebuild restart" "$(calls)"
+    check "$variant: a changed vhost is the render's reload" "rebuild" "$(calls)"
+    host "$variant" update
+    renders "echo changed >>$variant/vhosts/a.example.com.*"
+    touch "$TMP/rebuild-fails"
+    out=$(render_webserver_config)
+    check "$variant: a changed vhost whose reload failed restarts it" "rebuild restart" "$(calls)"
 done
 
 host apache update
 renders 'echo "Listen 80" >apache/httpd.conf'
 out=$(render_webserver_config)
 check "apache: a moved Listen restarts it" "rebuild restart" "$(calls)"
+
+host litespeed update
+renders "echo \"<address>$SECOND_ADDRESS:80</address>\" >litespeed/httpd_config.xml"
+out=$(render_webserver_config)
+check "litespeed: a moved listener restarts it" "rebuild restart" "$(calls)"
+
+host litespeed update
+renders 'echo "<extProcessor><address>a:9084</address></extProcessor>" >litespeed/vhosts/b.example.com.xml'
+out=$(render_webserver_config)
+check "litespeed: a vhost's PHP address is not a listener" "rebuild" "$(calls)"
+
+host openlitespeed update
+renders "echo \"address $SECOND_ADDRESS:80\" >openlitespeed/httpd_config.conf"
+out=$(render_webserver_config)
+check "openlitespeed: a moved listener restarts it" "rebuild restart" "$(calls)"
+
+host nginx-proxy update
+renders "echo \"server_name a.example.com;\" >nginx-proxy/vhosts/a.example.com.conf; echo 'listen 80;' >>nginx-proxy/nginx.conf"
+echo core >"$TMP/running"
+out=$(render_webserver_config)
+check "a changed config on a stopped sites-http restarts it" "rebuild restart" "$(calls)"
 
 host litespeed update
 renders 'echo "admin" >litespeed-admin/htpasswd'

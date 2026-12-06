@@ -3223,16 +3223,48 @@ webserver_running() {
     docker compose -f "$PANELALPHA_DIR/shared-hosting/docker-compose.yml" ps --services --filter status=running 2>/dev/null | grep -qx sites-http
 }
 
-# A restart, as a reload cannot rebind nginx off `listen 80`; skipped on an update that changed nothing.
+# What a reload cannot always move on a running sites-http: the addresses it listens on (nginx keeps its own wildcard
+# socket and cannot bind an address-specific one beside it). A hash of those lines alone; fails when the webserver is
+# unknown. Vhost addresses that are not listeners, (Open)LiteSpeed's extProcessor ones, are not read.
+webserver_listen_state() {
+    local host="$PANELALPHA_DIR/shared-hosting" variant dir pattern
+    local -a files
+    variant=$(sed -n 's/.*com\.panelalpha\.webserver=\([a-z-]*\).*/\1/p' "$host/docker-compose.yml-webserver" 2>/dev/null | head -n1)
+    dir="$host/webserver-config/$variant"
+    [ -n "$variant" ] && [ -d "$dir" ] || return 1
+    case "$variant" in
+    nginx | nginx-proxy) pattern='^[[:space:]]*listen[[:space:]]' files=("$dir") ;;
+    apache) pattern='^[[:space:]]*Listen[[:space:]]' files=("$dir") ;;
+    litespeed) pattern='<address>' files=("$dir/httpd_config.xml") ;;
+    openlitespeed) pattern='^[[:space:]]*address[[:space:]]' files=("$dir/httpd_config.conf") ;;
+    *) return 1 ;;
+    esac
+    { grep -rhE "$pattern" "${files[@]}" 2>/dev/null || true; } | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' |
+        LC_ALL=C sort -u | sha256sum | cut -d' ' -f1
+}
+
+# The render reloads every webserver onto what it wrote (system:webserver:render --reload fails when the front's reload
+# does). An install restarts sites-http anyway: the shipped wildcard `listen 80` moves to the host's addresses, which a
+# reload cannot rebind. An update restarts it only when a reload is not enough -- the render or its reload failed, it
+# is not running, or its listeners moved -- since a restart takes the panel and every site off 80/443 for seconds.
 render_webserver_config() {
-    local before
+    local before listen_before rendered=1
     before=$(webserver_config_state) || before=''
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:domain:rebuild \
-        || echo_warning "Could not rebuild the webserver configuration"
+    listen_before=$(webserver_listen_state) || listen_before=''
+    if ! docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:webserver:render --reload; then
+        echo_warning "Could not rebuild the webserver configuration"
+        rendered=0
+    fi
     start_php_server
-    if [ "$ENGINE_OP" = update ] && [ -n "$before" ] && [ "$(webserver_config_state)" = "$before" ] && webserver_running; then
-        echo_info "nginx-proxy already runs this configuration on 80/443; no restart needed"
-        return 0
+    if [ "$ENGINE_OP" = update ] && [ -n "$before" ] && webserver_running; then
+        if [ "$(webserver_config_state)" = "$before" ]; then
+            echo_info "nginx-proxy already runs this configuration on 80/443; no restart needed"
+            return 0
+        fi
+        if [ "$rendered" = 1 ] && [ -n "$listen_before" ] && [ "$(webserver_listen_state)" = "$listen_before" ]; then
+            echo_info "sites-http reloaded onto the new configuration; it listens where it did, so no restart needed"
+            return 0
+        fi
     fi
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml restart sites-http \
         || echo_warning "Could not restart the webserver"

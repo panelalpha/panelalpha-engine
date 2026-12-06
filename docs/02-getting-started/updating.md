@@ -19,7 +19,7 @@ An update installs only a newer release than the one running. This holds for an 
 **The websites keep running.** An update touches only what changed:
 
 - Docker is restarted only when its firewall chains are missing, for example after something cleared the server's firewall rules.
-- The webserver for your sites is restarted only when its configuration changed.
+- The webserver for your sites is reloaded onto a changed configuration, which keeps every site online. It is restarted, for a few seconds, only when it has to listen on different addresses, when the reload fails or when it is not running.
 - The SFTP service is recreated only when the start-up script a release ships for it changed, so a fix to how uploads are written reaches a server on its own. An SFTP session that is open at that moment ends.
 - The engine's own certificate is not requested again unless it is due for renewal.
 - Container projects stop for a moment only when the update upgrades Sysbox, the runtime their containers run on. Those that were running start again on their own: [Before you update to 2.4](#before-you-update-to-24).
