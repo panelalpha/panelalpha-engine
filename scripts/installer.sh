@@ -178,8 +178,8 @@ PANEL_HUB_EMAIL=''
 # --key: the licence key an edition panel uses (PANELALPHA_LICENSE_KEY).
 PANEL_LICENSE_KEY=''
 PANEL_HUB_CODE=''
-# 1 when --update-engine: with --repo on an existing host, update the engine
-# and deploy without asking.
+# 1 when --update-engine: update the engine instead of only deploying. At the
+# running commit it stops (stop_if_update_is_pointless) unless --reinstall.
 UPDATE_ENGINE=0
 # 1 when --deploy-only: with --repo on an existing host, skip the engine update.
 FORCE_DEPLOY_ONLY=0
@@ -293,8 +293,9 @@ Usage: bash installer.sh [options]
                            is set unless --password is given
       --env-var KEY=VALUE  environment variable for the --repo project
                            (repeatable); the value is never printed
-      --update-engine      with --repo on an existing install, update the engine
-                           and deploy without prompting (non-interactive too)
+      --update-engine      update the engine, deploying --repo/--edition after it.
+                           At the running commit it says so and changes nothing;
+                           --reinstall runs the update again
       --deploy-only        with --repo on an existing install, create the project
                            only (skip the engine update; set by the TUI preflight)
       --hub-code CODE      connect the engine to PanelAlpha Connect once it is up,
@@ -4324,7 +4325,11 @@ decide_repo_deploy_mode() {
             ENGINE_OP=$(tr -d '\r\n' <"$RUN_DIR/repo_engine_op" || true)
         fi
         [ "$DEPLOY_ONLY" = 1 ] || DEPLOY_ONLY=0
-        return 0
+        # The choice was made before the target was read: a run asked to update still needs an update to make, and at
+        # the running commit it is a deploy only (--reinstall installs the engine anyway).
+        [ "$DEPLOY_ONLY" = 0 ] && [ "${ENGINE_OP:-}" = update ] && [ "${REINSTALL:-0}" != 1 ] || return 0
+        # The choice carries the request the flag would.
+        UPDATE_ENGINE=1
     fi
 
     resolve_engine_version
@@ -4345,15 +4350,8 @@ decide_repo_deploy_mode() {
     [ -z "$unfinished" ] ||
         echo_warning "The engine's install did not finish (${unfinished}); --deploy-only deploys anyway. Run the installer without --deploy-only to finish it."
 
-    if [ "${UPDATE_ENGINE:-0}" = 1 ]; then
-        ENGINE_OP=update
-        DEPLOY_ONLY=0
-        echo_info "Updating engine and deploying ${DEPLOY_REPO_LABEL}"
-        _persist_repo_deploy_choice
-        return 0
-    fi
-
-    if [ "${FORCE_DEPLOY_ONLY:-0}" = 1 ]; then
+    # --deploy-only said not to read the target at all, unless the update was asked for as well.
+    if [ "${FORCE_DEPLOY_ONLY:-0}" = 1 ] && [ "${UPDATE_ENGINE:-0}" != 1 ]; then
         DEPLOY_ONLY=1
         echo_info "Deploying ${DEPLOY_REPO_LABEL} only (--deploy-only)"
         _persist_repo_deploy_choice
@@ -4368,6 +4366,22 @@ decide_repo_deploy_mode() {
     target_sha="${PEEK_TARGET_COMMIT:-}"
     from_label=$(engine_identity_label "$installed" "$installed_sha")
     to_label=$(engine_identity_label "$target" "$target_sha")
+
+    if [ "${UPDATE_ENGINE:-0}" = 1 ]; then
+        # --update-engine asks for the update, so at the running commit it is a deploy like any other (--reinstall
+        # installs the engine anyway).
+        if [ "${REINSTALL:-0}" != 1 ] && ! engine_update_available "$installed" "$installed_sha" "$target" "$target_sha"; then
+            DEPLOY_ONLY=1
+            echo_info "Engine is already at ${from_label}; deploying ${DEPLOY_REPO_LABEL} only. Pass --reinstall to install the engine again."
+            _persist_repo_deploy_choice
+            return 0
+        fi
+        ENGINE_OP=update
+        DEPLOY_ONLY=0
+        echo_info "Updating engine and deploying ${DEPLOY_REPO_LABEL}"
+        _persist_repo_deploy_choice
+        return 0
+    fi
 
     if ! engine_update_available "$installed" "$installed_sha" "$target" "$target_sha"; then
         DEPLOY_ONLY=1
@@ -4386,6 +4400,38 @@ decide_repo_deploy_mode() {
     DEPLOY_ONLY=1
     echo_warning "Engine update available (${from_label} → ${to_label}); deploying ${DEPLOY_REPO_LABEL} only. Re-run with --update-engine to update the engine too."
     _persist_repo_deploy_choice
+}
+
+# --update-engine asks for the update, not for the whole pipeline: an engine already at the target commit says so and
+# stops before apt, the images, composer, sysbox, the certificate, migrations and the stack restart. --reinstall runs
+# all of it again, an install an earlier run left unfinished is finished, and any other thing the run was asked to do
+# (a deploy, a Hub connection, an account or network setting) needs the full run too.
+stop_if_update_is_pointless() {
+    [ "${ENGINE_OP:-}" = update ] || return 0
+    [ "${UPDATE_ENGINE:-0}" = 1 ] || return 0
+    [ "${REINSTALL:-0}" != 1 ] || return 0
+    have_deploy_target && return 0
+    [ -z "${HUB_CODE:-}" ] || return 0
+    [ -z "${DIND_RUNTIME:-}" ] || return 0
+    [ -z "${DOCKER_NETWORK_MTU:-}" ] || return 0
+
+    local installed installed_sha target target_sha unfinished
+    installed=$(normalize_version "$(detect_installed_engine_version)")
+    installed_sha=$(detect_installed_engine_commit)
+    [ -n "$installed" ] && [ -n "$installed_sha" ] || return 0
+    # A stack that does not answer, or an install that stopped early, is what an update repairs: run it.
+    core_artisan migrate:status --no-ansi >/dev/null 2>&1 || return 0
+    unfinished=$(engine_install_unfinished)
+    [ -z "$unfinished" ] || return 0
+    # The target's identity, read the same way decide_repo_deploy_mode reads it. Unreadable here (no git, an
+    # unreachable repo): check_update_target decides from the download instead.
+    peek_target_engine_identity
+    target=$(normalize_version "$PEEK_TARGET_VERSION")
+    target_sha="${PEEK_TARGET_COMMIT:-}"
+    [ -n "$target_sha" ] || return 0
+    engine_update_available "$installed" "$installed_sha" "$target" "$target_sha" && return 0
+
+    stop_update 0 up_to_date "Engine is already at $(engine_identity_label "$installed" "$installed_sha"): ${PANELALPHA_ENGINE_VERSION} is the same commit. Nothing was changed. Pass --reinstall to install it again."
 }
 
 # Why an engine whose stack is here did not finish installing: its database
@@ -4707,6 +4753,10 @@ if [ "$DEPLOY_ONLY" = 1 ]; then
 fi
 
 resolve_engine_version
+
+# --update-engine on an engine already at the target commit: say so instead of
+# redoing the whole pipeline (apt, images, composer, migrations, stack restart).
+stop_if_update_is_pointless
 
 set_installer_phase engine
 if [ "$ENGINE_OP" = update ]; then
