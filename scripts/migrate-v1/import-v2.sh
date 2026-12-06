@@ -83,16 +83,23 @@ for u in $ACCOUNTS; do
     printf 'services: {}\n' >"$f"
     chown www-data:www-data "$f"
 done
-# Back behind the webserver Engine 1.0 used. The switch rebuilds every account itself, onto that
+# Back behind the webserver Engine 1.0 used, at the edge: it keeps 80/443 and serves the PHP sites
+# itself, and nginx-proxy works behind it on 127.0.0.1:8099 for Docker projects and the panel
+# (edge mode, webserver.sh --proxy-server). The switch rebuilds every account itself, onto that
 # webserver's PHP stack; nginx-proxy is 2.x's own, so only a rebuild is needed there.
 WEBSERVER=$(cat "$IN/webserver" 2>/dev/null || echo nginx-proxy)
 if [ "$WEBSERVER" = nginx-proxy ]; then
     artisan project:rebuild --all -v
 else
-    say "Engine 1.0 served the sites with $WEBSERVER: switching to it (PHP hosting only, see webserver.sh)"
+    say "Engine 1.0 served the sites with $WEBSERVER: it stays at the edge, nginx-proxy behind it for Docker projects"
     serial=()
-    [ -f "$IN/litespeed-serial.no" ] && serial=(--serial-no "$(cat "$IN/litespeed-serial.no")")
-    bash "$ENGINE/scripts/webserver.sh" --set "$WEBSERVER" --classic-only "${serial[@]}"
+    [ -f "$IN/litespeed-serial.no" ] && serial=("--serial-no=$(cat "$IN/litespeed-serial.no")")
+    bash "$ENGINE/scripts/webserver.sh" --proxy-server "$WEBSERVER" "${serial[@]}"
+    edge=$(sed -n 's/.*com\.panelalpha\.webserver=\([a-z-]*\).*/\1/p' "$ENGINE/docker-compose.yml-webserver" | head -n1)
+    internal=$(readlink "$ENGINE/docker-compose.yml-proxy-internal" 2>/dev/null || true)
+    if [ "$edge" != "$WEBSERVER" ] || [[ "$internal" != *-proxy-internal-nginx-proxy ]]; then
+        die "the switch to $WEBSERVER at the edge did not finish (edge: ${edge:-none}, internal proxy: ${internal:-none})"
+    fi
 fi
 # What the installer runs over existing accounts on every update; there were none when it ran.
 artisan project:network:move --all || true
