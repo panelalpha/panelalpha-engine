@@ -151,6 +151,43 @@ def wait_for_db_file(path, timeout=60):
         waited += 2
     return True
 
+# core's migrations create server_metrics, and this service starts beside core:
+# on a fresh install the first INSERT ran before the table was there and the
+# log got one "ERROR - Failed to insert metrics: no such table: server_metrics"
+# nobody could act on. Both backends say it differently.
+def missing_table(error):
+    if isinstance(error, sqlite3.OperationalError):
+        return "no such table" in str(error).lower()
+    return getattr(error, "errno", None) == 1146 or "doesn't exist" in str(error).lower()
+
+# Wait, quietly, for core to finish migrating. A timeout is not an error either:
+# main() goes on and the insert loop below keeps tolerating the table, so the
+# service starts collecting as soon as the table appears.
+def wait_for_metrics_table(connection, timeout=120):
+    waited = 0
+    announced = False
+    while True:
+        cursor = connection.cursor()
+        try:
+            cursor.execute("SELECT 1 FROM server_metrics LIMIT 1")
+            return True
+        except (sqlite3.OperationalError, mysql.connector.Error) as e:
+            if not missing_table(e):
+                logging.warning(f"Cannot read the server_metrics table: {e}")
+                return False
+            if not announced:
+                logging.info("Waiting for core's migrations to create the server_metrics table...")
+                announced = True
+        finally:
+            cursor.close()
+        if waited >= timeout:
+            logging.warning(
+                f"The server_metrics table is still missing after {timeout}s; metrics start when core has migrated."
+            )
+            return False
+        time.sleep(2)
+        waited += 2
+
 def main():
     mysql_mode = is_mysql()
 
@@ -180,6 +217,9 @@ def main():
         return
 
     cursor = connection.cursor()
+
+    # Before anything is collected: core may still be migrating.
+    wait_for_metrics_table(connection)
 
     prev_metrics = {
         "timestamp": time.time(),
@@ -256,6 +296,11 @@ def main():
                     if isinstance(e, sqlite3.OperationalError) and "locked" in str(e).lower() and attempts < 3:
                         time.sleep(1)
                         continue
+                    if missing_table(e):
+                        # The table came and went (a migration retried, or this started first): nothing an
+                        # operator can act on, and the next interval tries again.
+                        logging.info("The server_metrics table is not there yet; retrying at the next interval.")
+                        break
                     logging.error(f"Failed to insert metrics: {e}")
                     break
 
