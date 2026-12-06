@@ -61,6 +61,11 @@ class Handler extends ExceptionHandler
      */
     public function register()
     {
+        // The api group's JsonMiddleware sets `Accept: application/json` only once a
+        // route matched: a wrong method (405) or a refusal before it was answered
+        // with Laravel's HTML error page. Every /api answer is JSON, whatever the
+        // client sent.
+        $this->shouldRenderJsonWhen(static fn (Request $request): bool => $request->is('api', 'api/*') || $request->expectsJson());
         $this->map(ModelNotFoundException::class, fn (ModelNotFoundException $e) => self::modelNotFound($e));
         $this->renderConflictsAs409();
         $this->renderable(fn (DockerErrorException $e) => self::dockerError($e));
