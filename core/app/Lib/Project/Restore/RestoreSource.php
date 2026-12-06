@@ -39,8 +39,12 @@ interface RestoreSource
     /** @return array<string, mixed> the frozen deploy fields a project restored from it starts from */
     public function deploySnapshot(): array;
 
-    /** The backup's items restored into $target, its databases under $target's prefix. */
-    public function restoreBackupInto(BackupRecord $record, Project $target): void;
+    /**
+     * The backup's items restored into $target, its databases under $target's prefix.
+     *
+     * @param  (callable(string): void)|null  $log  each step of the restore and its result
+     */
+    public function restoreBackupInto(BackupRecord $record, Project $target, ?callable $log = null): void;
 
     /** What the restored container files name of it, its run file, environment, login and database password, made $target's. */
     public function repointCopiedFiles(Project $target): void;

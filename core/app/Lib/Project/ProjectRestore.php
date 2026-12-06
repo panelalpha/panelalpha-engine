@@ -142,8 +142,12 @@ class ProjectRestore
         return $this->target;
     }
 
-    /** A backup of a project that still exists, read as {@see LiveProjectSource} reads it; what refuses it fails $target. */
-    public function restore(User $source, BackupRecord $record, User $target): void
+    /**
+     * A backup of a project that still exists, read as {@see LiveProjectSource} reads it; what refuses it fails $target.
+     *
+     * @param  (callable(string): void)|null  $log  each step, for the task running the restore
+     */
+    public function restore(User $source, BackupRecord $record, User $target, ?callable $log = null): void
     {
         try {
             $live = LiveProjectSource::queued($source, $record, $this->system);
@@ -152,18 +156,26 @@ class ProjectRestore
 
             throw $e;
         }
-        $this->restoreFrom($live, $record, $target);
+        $this->restoreFrom($live, $record, $target, $log);
     }
 
-    public function restoreFrom(RestoreSource $source, BackupRecord $record, User $target): void
+    /** @param  (callable(string): void)|null  $log  each step, for the task running the restore; its job ends a failure with the error */
+    public function restoreFrom(RestoreSource $source, BackupRecord $record, User $target, ?callable $log = null): void
     {
+        $say = static function (string $line) use ($log): void {
+            if ($log !== null) {
+                $log($line);
+            }
+        };
         try {
+            $say("Restoring backup #{$record->id} of {$source->username()} into the new project {$target->username}");
             $this->system->project($target)->provision();
             $restored = $this->restoredDatabases();
             $restored->refuseTakenNames($source, $record, $target);
             $databases = $restored->create($source, $target, $record);
-            $source->restoreBackupInto($record, $this->system->project($target));
+            $source->restoreBackupInto($record, $this->system->project($target), $log);
             self::assertRestored($target);
+            $say(Projects::isDind($target) ? 'Starting the restored app' : 'Serving the restored site');
             if (Projects::isDind($target)) {
                 $this->start($source, $target, $databases);
             } else {
@@ -172,6 +184,7 @@ class ProjectRestore
             $this->publish($target);
             $source->settle($this->system->project($target));
             $this->markRestored($target);
+            $say("Project {$target->username} is restored");
         } catch (Throwable $e) {
             $this->markFailed($target, $e->getMessage());
 

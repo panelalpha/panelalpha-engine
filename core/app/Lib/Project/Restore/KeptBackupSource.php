@@ -90,9 +90,13 @@ final readonly class KeptBackupSource implements RestoreSource
     }
 
     /** A container's ~/.panelalpha follows a restore that went through, from the backup alone. */
-    public function restoreBackupInto(BackupRecord $record, Project $target): void
+    public function restoreBackupInto(BackupRecord $record, Project $target, ?callable $log = null): void
     {
-        $target->keptBackup($record, $this->mysqlPrefix())->restore();
+        $backup = $target->keptBackup($record, $this->mysqlPrefix());
+        if ($log !== null) {
+            $backup->reportingSteps(\Closure::fromCallable($log));
+        }
+        $backup->restore();
         if (! $this->runsInContainers()) {
             return;
         }

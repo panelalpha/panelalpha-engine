@@ -119,10 +119,14 @@ final readonly class LiveProjectSource implements RestoreSource
     }
 
     /** A container's ~/.panelalpha follows: the backup's, else this account's own for a backup taken before backups held it. */
-    public function restoreBackupInto(BackupRecord $record, Project $target): void
+    public function restoreBackupInto(BackupRecord $record, Project $target, ?callable $log = null): void
     {
         $source = $this->system->project($this->project);
-        $source->backup($record)->restoreInto($target);
+        $backup = $source->backup($record);
+        if ($log !== null) {
+            $backup->reportingSteps(\Closure::fromCallable($log));
+        }
+        $backup->restoreInto($target);
         if (! $this->runsInContainers()) {
             return;
         }

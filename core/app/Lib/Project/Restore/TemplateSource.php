@@ -114,12 +114,16 @@ final class TemplateSource implements RestoreSource
      * The restore records its own failure on $target and what failed it is thrown on, so its task can carry the failure's
      * code; the account config follows only a restore that went through.
      */
-    public function restoreBackupInto(BackupRecord $record, Project $target): void
+    public function restoreBackupInto(BackupRecord $record, Project $target, ?callable $log = null): void
     {
         $failure = null;
-        Backup::templateFor($target, $record, $this->mysqlPrefix(), $this->checkStaged(...), $this->keepsAside, static function (Throwable $e) use (&$failure): void {
+        $backup = Backup::templateFor($target, $record, $this->mysqlPrefix(), $this->checkStaged(...), $this->keepsAside, static function (Throwable $e) use (&$failure): void {
             $failure = $e;
-        })->restore();
+        });
+        if ($log !== null) {
+            $backup->reportingSteps(\Closure::fromCallable($log));
+        }
+        $backup->restore();
         if ($failure !== null) {
             throw $failure;
         }

@@ -64,12 +64,17 @@ class RestoreBackupInto implements ShouldQueue
     private function restore(ProjectRestore $restore, ?User $source, BackupRecord $record, User $target): void
     {
         if ($source === null) {
-            $restore->restoreFrom(KeptBackupSource::of($record), $record, $target);
+            $restore->restoreFrom(KeptBackupSource::of($record), $record, $target, $this->taskLog(...));
 
             return;
         }
 
-        $restore->restore($source, $record, $target);
+        $restore->restore($source, $record, $target, $this->taskLog(...));
+    }
+
+    private function taskLog(string $line): void
+    {
+        $this->logTaskStep($line);
     }
 
     public function failed(?Throwable $e): void

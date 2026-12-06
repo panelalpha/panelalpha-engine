@@ -147,7 +147,7 @@ class KeptFakeRestore extends ProjectRestore
         return new User(['username' => $input->params['username'], 'domain' => $input->params['domain'] ?? null]);
     }
 
-    public function restoreFrom(RestoreSource $source, BackupRecord $record, User $target): void
+    public function restoreFrom(RestoreSource $source, BackupRecord $record, User $target, ?callable $log = null): void
     {
         $this->restored[] = ['source' => $source, 'target' => $target->username];
     }
