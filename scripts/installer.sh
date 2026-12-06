@@ -1312,6 +1312,11 @@ migrate_v1_export() {
         echo_warning "Could not record Engine 1.0's state; the move goes on without a before/after report"
 
     migrate_v1_prepare_images
+    # Again after the images: pulled or built, they took their space, and the check the install repeats after the
+    # export would otherwise stop the move with every site down and put Engine 1.0 back.
+    if [ "$NO_DISK_SPACE_CHECK" = 0 ]; then
+        check_disk_space
+    fi
 
     echo_info "Exporting Engine 1.0 and setting it aside (sites are down from here until the import)"
     MIGRATION_ARMED=1
