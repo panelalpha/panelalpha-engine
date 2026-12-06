@@ -191,6 +191,42 @@ class PhpServerBehindFrontTest extends TestCase
         );
     }
 
+    /**
+     * A fresh engine with only the panel (a Docker project) has no PHP site: the switch from an (Open)LiteSpeed edge
+     * back to nginx-proxy waits for 127.0.0.1:8098, so the listener is there with the fallback alone, or the switch
+     * rolls back after 60 s.
+     */
+    public function test_openlitespeed_behind_the_front_listens_on_loopback_with_no_php_site(): void
+    {
+        $this->domainWithCertificate('panel', 'panel.test', 'pem', ['template' => 'dind']);
+
+        (new Openlitespeed($this->host))->placeBehindFront()->rebuildConfig();
+
+        $config = $this->host->files[self::OLS_CONFIG];
+        $loopback = TestNetwork::LOOPBACK;
+        $this->assertStringContainsString("listener {$loopback} {\n  address                 {$loopback}:8098\n  secure                  0\n  map fallback *\n}", $config);
+        $this->assertStringNotContainsString('panel.test', $config);
+        $this->assertStringContainsString('virtualhost fallback {', $config);
+    }
+
+    public function test_litespeed_behind_the_front_listens_on_loopback_with_no_site_at_all(): void
+    {
+        (new Litespeed($this->host))->placeBehindFront()->rebuildConfig();
+
+        $config = $this->host->files[self::LS_CONFIG];
+        $loopback = TestNetwork::LOOPBACK;
+        $this->assertMatchesRegularExpression("#<listener>\\s*<name>{$loopback}</name>\\s*<address>{$loopback}:8098</address>#", $config);
+        $this->assertStringNotContainsString('<name>old</name>', $config);
+        $this->assertStringNotContainsString(':443', $config);
+    }
+
+    public function test_openlitespeed_as_the_front_with_no_user_still_writes_no_loopback_listener(): void
+    {
+        (new Openlitespeed($this->host))->rebuildConfig();
+
+        $this->assertStringNotContainsString(':8098', $this->host->files[self::OLS_CONFIG]);
+    }
+
     public function test_a_docker_or_git_project_gets_no_vhost_behind_the_front_and_an_old_one_is_pruned(): void
     {
         $engine = sys_get_temp_dir().'/behind-front-'.bin2hex(random_bytes(4));

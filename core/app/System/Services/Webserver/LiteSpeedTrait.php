@@ -179,6 +179,12 @@ trait LiteSpeedTrait
             $listeners = $this->withListenerDomains($listeners, $ips, $aliasesByDomain);
         }
 
+        // Behind nginx-proxy the loopback listener is the PHP webserver's only one, and webserver.sh waits for it on
+        // 8098; with no PHP site it would have no domain to come from, so it is written with the fallback alone.
+        if ($this->behindFront()) {
+            $listeners[PhpServer::LISTEN_HOST] ??= [];
+        }
+
         return [$listeners, $allDomains];
     }
 
