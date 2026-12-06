@@ -2,5 +2,14 @@ FROM litespeedtech/openlitespeed:1.9.0-lsphp85
 
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
+# OpenLiteSpeed re-owns each cache directory and copies every config file on every start; lswsctrl puts the account's
+# group back and removes the copies after it.
+COPY openlitespeed/lscache-owners /usr/local/bin/panelalpha-lscache-owners
+COPY openlitespeed/config-backups /usr/local/bin/panelalpha-lsws-config-backups
+COPY openlitespeed/lswsctrl /usr/local/lsws/bin/lswsctrl.panelalpha
+RUN chmod 0755 /usr/local/bin/panelalpha-lscache-owners /usr/local/bin/panelalpha-lsws-config-backups \
+        /usr/local/lsws/bin/lswsctrl.panelalpha \
+    && ln -sfn lswsctrl.panelalpha /usr/local/lsws/bin/lswsctrl
+
 ARG PANELALPHA_SOURCES=
 LABEL panelalpha.sources.sha256=$PANELALPHA_SOURCES

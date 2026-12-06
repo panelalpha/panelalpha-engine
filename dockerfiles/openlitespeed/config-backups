@@ -1,0 +1,10 @@
+#!/bin/sh
+# Remove the copies OpenLiteSpeed writes of every config file when it starts or
+# restarts (httpd_config.conf0, <domain>.conf0, <domain>.conf.txt, *.properties0):
+# the engine renders the config and keeps no use for them, and they piled up in
+# the mounted webserver-config for every domain. As the engine's own cleanup.
+for dir in "${LSWS_CONF_DIR:-/usr/local/lsws/conf}" "${LSWS_ADMIN_CONF_DIR:-/usr/local/lsws/admin/conf}"; do
+    [ -d "$dir" ] || continue
+    find "$dir" -maxdepth 3 -type f \( -name '*.conf0' -o -name '*.conf.txt' -o -name '*.properties0' \) -delete 2>/dev/null
+done
+exit 0

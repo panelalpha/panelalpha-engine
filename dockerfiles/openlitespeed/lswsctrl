@@ -1,0 +1,21 @@
+#!/bin/sh
+# lswsctrl, then the owner of each site's LSCache directory put back and the config copies removed.
+#
+# OpenLiteSpeed makes every cache storagePath nobody:nogroup each time it starts
+# (container start, start, restart, condrestart, fullrestart; not recursive). The
+# engine gives a site's .lscache the account's group (nobody:<gid>, setgid), so
+# the account can manage it and its quota counts it; without this it was lost
+# on the next start. The group is the one of the directory the cache sits in,
+# the site's own (/home/<account>/<domain>), so no account database is read.
+/usr/local/lsws/bin/lswsctrl.open "$@"
+status=$?
+# It also writes a copy of every config file then, some of them seconds after it returns (6 s measured): removed now
+# and looked for again over the next 20 s.
+case "$1" in
+start | restart | condrestart | fullrestart | reload)
+    /usr/local/bin/panelalpha-lscache-owners || true
+    /usr/local/bin/panelalpha-lsws-config-backups || true
+    (for wait in 2 3 5 10; do sleep "$wait" && /usr/local/bin/panelalpha-lsws-config-backups; done) </dev/null >/dev/null 2>&1 &
+    ;;
+esac
+exit "$status"
