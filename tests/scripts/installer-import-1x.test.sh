@@ -145,6 +145,10 @@ case "$out" in *"install the panel with it"*) pass 'without the panel: says how'
 out=$(command bash "${SCRIPT_DIR}/installer.sh" --repo x/y --full-privileges --import-1x local --hub-code ABCD --email a@example.test 2>&1)
 expect 'with --hub-code: refused' 1 "$?"
 case "$out" in *"Leave --hub-code out"*) pass 'with --hub-code: says why' ;; *) fail 'with --hub-code: says why' 'Leave --hub-code out' "$out" ;; esac
+# The engine-hosted panel (--edition) is the panel too: it gets past the panel check to the next one.
+out=$(command bash "${SCRIPT_DIR}/installer.sh" --edition single-server-community --import-1x local --hub-code ABCD --email a@example.test 2>&1)
+expect 'with --edition: refused only for --hub-code' 1 "$?"
+case "$out" in *"Leave --hub-code out"*) pass 'with --edition: takes it as the panel' ;; *) fail 'with --edition: takes it as the panel' 'Leave --hub-code out' "$out" ;; esac
 
 echo
 if [ "$failures" -gt 0 ]; then

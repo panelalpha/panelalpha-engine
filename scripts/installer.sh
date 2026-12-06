@@ -212,7 +212,7 @@ MIGRATE_V1="${PANELALPHA_MIGRATE_V1:-0}"
 MIGRATION_DIR='/opt/panelalpha/migration'
 # 1 from the export until the import has finished: a failure in between puts Engine 1.0 back.
 MIGRATION_ARMED=0
-# --import-1x SOURCE: load a PanelAlpha panel 1.x into the --repo panel once it is deployed. SOURCE is
+# --import-1x SOURCE: load a PanelAlpha panel 1.x into the panel (--edition or --repo) once it is deployed. SOURCE is
 # `local` (the old panel is on this host), [user@]host (its host, over SSH), or an export-panel-1x.sh archive.
 IMPORT_1X="${PANELALPHA_IMPORT_1X:-}"
 # 1 from stopping the old panel until its data is in the new one: a failure in between starts it again.
@@ -281,7 +281,7 @@ Usage: bash installer.sh [options]
                            also run on its own if the move fails). Sites are
                            down for the move, about 5-10 minutes
                            (or PANELALPHA_MIGRATE_V1=1)
-      --import-1x SOURCE   with --repo and --full-privileges (the panel), load
+      --import-1x SOURCE   with --edition, or --repo and --full-privileges (the panel), load
                            a PanelAlpha panel 1.x into it once it is deployed:
                            its admins, users, plans, services, projects and
                            settings. SOURCE is `local` when the old panel is on
@@ -866,7 +866,7 @@ fi
 
 if [ -n "$IMPORT_1X" ]; then
     if [ "$DEPLOY_FULL_PRIVILEGES" != 1 ]; then
-        echo "--import-1x loads a panel 1.x into the new panel: install the panel with it (get.panelalpha.com/single-server, or --repo with --full-privileges)." >&2
+        echo "--import-1x loads a panel 1.x into the new panel: install the panel with it (--edition <edition>, or --repo with --full-privileges)." >&2
         trap - EXIT
         exit 1
     fi
