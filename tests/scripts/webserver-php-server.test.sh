@@ -71,14 +71,7 @@ docker() {
         ;;
     *" exec core php artisan users:rebuild"*)
         log "rebuild:$(php_server_link)"
-        if [ -f "$TMP/deploy-starts-late" ]; then
-            # A deploy started after the wait: as the fleet command prints it, the project and why it could not be
-            # rebuilt. It has finished by the time the rollback switch rebuilds it, so only this attempt is refused.
-            rm -f "$TMP/deploy-starts-late"
-            echo "Waiting for project 'qa12wp' to finish deploying before rebuilding it for the PHP webserver switch"
-            echo "Project 'qa12wp' is still deploying after waiting 120 s (A deployment is already running for this user); not rebuilding any project for the PHP webserver switch."
-            return 1
-        fi
+        [ ! -f "$TMP/addresses-after" ] || mv "$TMP/addresses-after" "$TMP/addresses"
         [ ! -f "$TMP/fail-rebuild" ]
         ;;
     *" up -d sites-backend"* | *" up -d --force-recreate sites-backend"*)
@@ -135,6 +128,9 @@ curl() {
     if [ -f "$TMP/bad-$(php_server_link)" ]; then echo 502; else echo 200; fi
 }
 sleep() { :; }
+# The tenant network's containers and addresses: $TMP/addresses, replaced by $TMP/addresses-after when the projects
+# are rebuilt.
+tenant_addresses() { cat "$TMP/addresses" 2>/dev/null || true; }
 
 engine() { # <running front> <php webserver> [a PHP site routed to it]
     ENGINE_DIR="$TMP/engine-$RANDOM"
@@ -157,8 +153,7 @@ engine() { # <running front> <php webserver> [a PHP site routed to it]
     ln -s "$ENGINE_DIR/docker-compose.yml-php-server-$2" "$ENGINE_DIR/docker-compose.yml-php-server"
     echo "$1" >"$TMP/front"
     rm -f "$TMP/calls" "$TMP/fail-render" "$TMP/fail-rebuild" "$TMP/never-listens" "$TMP/listening" "$TMP/backend" "$TMP"/bad-* \
-        "$TMP/no-image" "$TMP/no-account-image" "$TMP/unpublished" "$TMP/deploying" "$TMP/deploy-ends" "$TMP/deploy-starts-late" \
-        "$TMP/served-while-waiting"
+        "$TMP/no-image" "$TMP/no-account-image" "$TMP/unpublished" "$TMP/addresses" "$TMP/addresses-after"
     [ "$2" = account ] || { echo up >"$TMP/listening"; echo "$2" >"$TMP/backend"; }
     touch "$TMP/calls"
     SERIAL_NO=""
@@ -215,6 +210,25 @@ echo '<httpServerConfig/>' >"$ENGINE_DIR/webserver-config/litespeed/httpd_config
 run litespeed
 check "a LiteSpeed that has its config is not seeded again" \
     "render-php-webserver:litespeed,wait-deploys,start:litespeed,rebuild:litespeed" "$(calls)"
+
+# (Open)LiteSpeed resolves a PHP site's handler address once, at its start, and keeps it through a graceful restart: a
+# project the rebuild put on another address is 503 until the server restarts.
+for ls in litespeed openlitespeed; do
+    engine nginx-proxy account
+    echo '<httpServerConfig/>' >"$ENGINE_DIR/webserver-config/litespeed/httpd_config.xml"
+    echo 'serverName engine' >"$ENGINE_DIR/webserver-config/openlitespeed/httpd_config.conf"
+    printf 'fresh7wp 10.200.128.1/16\n' >"$TMP/addresses"
+    printf 'fresh7wp 10.200.128.4/16\n' >"$TMP/addresses-after"
+    out=$(run "$ls" 2>&1)
+    check "$ls behind nginx-proxy: a project the rebuild moved restarts it" \
+        "render-php-webserver:$ls,start:$ls,rebuild:$ls,restart sites-backend" "$(calls | sed 's/,probe//g')"
+done
+
+engine nginx-proxy account
+printf 'fresh7wp 10.200.128.1/16\n' >"$TMP/addresses"
+printf 'fresh7wp 10.200.128.4/16\n' >"$TMP/addresses-after"
+run nginx >/dev/null 2>&1
+check "nginx resolves per request: a moved project does not restart it" "0" "$(grep -c 'restart sites-backend' "$TMP/calls")"
 
 engine apache account
 run apache

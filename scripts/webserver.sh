@@ -329,7 +329,7 @@ check_php_site() {
 # the projects are rebuilt, so each site is down only while its own project is rebuilt; the one it replaces stops
 # just before (a shared one holds 127.0.0.1:8098), or once every project is back in its container (account).
 switch_php_webserver() {
-    local server=$1
+    local server=$1 addresses_at_start='' moved
 
     if [ "$server" = litespeed ] && [ -n "$SERIAL_NO" ]; then
         prepare_litespeed_serial
@@ -346,6 +346,7 @@ switch_php_webserver() {
         render_php_webserver || { echo "The $server configuration could not be rendered" >&2; return 1; }
         refuse_while_deploying "$server" || return 1
         stop_php_webserver
+        resolves_once "$server" && addresses_at_start=$(tenant_addresses)
         compose up -d sites-backend || return 1
         wait_php_webserver_listening "$server" || return 1
     else
@@ -358,6 +359,15 @@ switch_php_webserver() {
         echo "$SWITCH_FAILURE" >&2
         return 1
     }
+
+    if [ -n "$addresses_at_start" ]; then
+        moved=$(moved_tenant_addresses "$addresses_at_start")
+        if [ -n "$moved" ]; then
+            echo "Restarting '$server': it keeps the addresses it resolved at its start, and the rebuild moved $moved"
+            compose restart sites-backend || return 1
+            wait_php_webserver_listening "$server" || return 1
+        fi
+    fi
 
     if [ "$server" = account ]; then
         stop_php_webserver
@@ -645,6 +655,29 @@ server.close()
 PY
 }
 
+# (Open)LiteSpeed resolves the host name of a PHP site's handler (`<account>:<port>`, the account container on the
+# tenant network) once, when the server starts, and keeps that address through every graceful restart: `lswsctrl
+# restart` re-reads the configuration, not the name. A switch starts the server before it rebuilds the projects, and
+# Docker may give a rebuilt container another address; that site then answered 503 until the server itself was
+# restarted (44 minutes on a WordPress site: "No route to host" to the old address). These name every container on
+# the tenant network with its address when the server starts, and the ones that moved once the projects are rebuilt.
+tenant_addresses() {
+    docker network inspect "${TENANT_NETWORK:-pash-tenants}" \
+        -f '{{range .Containers}}{{.Name}} {{.IPv4Address}}{{println}}{{end}}' 2>/dev/null | awk 'NF == 2' | LC_ALL=C sort
+}
+
+moved_tenant_addresses() { # <tenant_addresses when the server started>
+    local now
+    now=$(tenant_addresses)
+    awk 'NR == FNR { if (NF == 2) before[$1] = $2; next } ($1 in before) && before[$1] != $2 { print $1 }' \
+        <(printf '%s\n' "$1") <(printf '%s\n' "$now") | paste -sd' ' -
+}
+
+resolves_once() { # <webserver>
+    case $1 in litespeed | openlitespeed) return 0 ;; esac
+    return 1
+}
+
 wait_for() { # <function> <seconds>
     local check=$1 seconds=$2 i
     for ((i = 0; i < seconds; i++)); do
@@ -687,7 +720,7 @@ switch_proxy_server() {
         ;;
     esac
 
-    local previous php_previous internal_previous
+    local previous php_previous internal_previous addresses_at_start='' moved
     previous=$(current_proxy_server)
     php_previous=$(php_server_link)
     internal_previous=$(current_internal_proxy)
@@ -726,6 +759,8 @@ switch_proxy_server() {
         render_vhosts || echo "The vhosts could not be rendered for the previous proxy server; its running configuration is unchanged."
         docker compose -f $ENGINE_DIR/docker-compose.yml down sites-http >/dev/null 2>&1 || true
         remove_service_container sites-proxy
+        local rollback_addresses=''
+        resolves_once "$previous" && rollback_addresses=$(tenant_addresses)
         docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-http >/dev/null 2>&1 || true
         if [ "$internal_previous" = nginx-proxy ]; then
             docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-proxy >/dev/null 2>&1 || true
@@ -739,6 +774,9 @@ switch_proxy_server() {
         # The projects were rebuilt on the new PHP stack before the failure; put them back on the previous one.
         rebuild_projects_for_stack ||
             echo "The projects keep the PHP stack of the failed switch; run users:rebuild --all to put them back."
+        if [ -n "$rollback_addresses" ] && [ -n "$(moved_tenant_addresses "$rollback_addresses")" ]; then
+            docker compose -f $ENGINE_DIR/docker-compose.yml restart sites-http >/dev/null 2>&1 || true
+        fi
 
         echo ""
         if wait_for front_answers 60; then
@@ -817,6 +855,7 @@ switch_proxy_server() {
             rollback
         fi
         switch_mark "the internal nginx-proxy answers"
+        resolves_once "$server" && addresses_at_start=$(tenant_addresses)
         docker compose -f $ENGINE_DIR/docker-compose.yml up -d --no-deps sites-http || rollback
     fi
 
@@ -831,6 +870,15 @@ switch_proxy_server() {
     # front is up by now, so this rebuild also reloads it onto the configuration written above.
     rebuild_projects_for_stack || rollback
     switch_mark "the projects are rebuilt for '${server}'"
+
+    if [ -n "$addresses_at_start" ]; then
+        moved=$(moved_tenant_addresses "$addresses_at_start")
+        if [ -n "$moved" ]; then
+            echo "Restarting '$server': it keeps the addresses it resolved at its start, and the rebuild moved $moved"
+            docker compose -f $ENGINE_DIR/docker-compose.yml restart sites-http || rollback
+            switch_mark "${server} restarted onto the projects' new addresses"
+        fi
+    fi
 
     if [ "$server" = nginx-proxy ]; then
         local backend

@@ -54,7 +54,10 @@ docker() {
             return 1
         fi
         ;;
-    *" exec core php artisan users:rebuild"*) echo "rebuild" >>"$TMP/calls" ;;
+    *" exec core php artisan users:rebuild"*)
+        echo "rebuild" >>"$TMP/calls"
+        [ ! -f "$TMP/addresses-after" ] || mv "$TMP/addresses-after" "$TMP/addresses"
+        ;;
     *" up -d --no-deps sites-http"*)
         echo "up-front" >>"$TMP/calls"
         rm -f "$TMP/front-down"
@@ -112,6 +115,9 @@ php_webserver_listening() { [ ! -f "$TMP/fail-backend" ]; }
 internal_proxy_answers() { [ ! -f "$TMP/fail-internal-answer" ]; }
 internal_port_usable() { [ ! -f "$TMP/fail-internal-port" ]; }
 report_php_sites() { echo "report-php-sites:$1" >>"$TMP/calls"; }
+# The tenant network's containers and addresses: $TMP/addresses, replaced by $TMP/addresses-after when the projects
+# are rebuilt.
+tenant_addresses() { cat "$TMP/addresses" 2>/dev/null || true; }
 
 engine() { # <front webserver> <php server> [internal proxy]
     ENGINE_DIR="$TMP/engine-$RANDOM"
@@ -128,7 +134,8 @@ engine() { # <front webserver> <php server> [internal proxy]
     ln -sfn "$ENGINE_DIR/docker-compose.yml-php-server-$2" "$ENGINE_DIR/docker-compose.yml-php-server"
     ln -sfn "$ENGINE_DIR/docker-compose.yml-proxy-internal-${3:-none}" "$ENGINE_DIR/docker-compose.yml-proxy-internal"
     rm -f "$TMP/calls" "$TMP/fail-front" "$TMP/fail-internal" "$TMP/fail-answer"-* "$TMP/fail-internal-answer" "$TMP/fail-backend" \
-        "$TMP/fail-internal-port" "$TMP/deploying" "$TMP/deploy-ends" "$TMP/front-down" "$TMP/front-while-waiting"
+        "$TMP/fail-internal-port" "$TMP/addresses" "$TMP/addresses-after" "$TMP/deploying" "$TMP/deploy-ends" "$TMP/front-down" \
+        "$TMP/front-while-waiting"
     touch "$TMP/calls"
     SERIAL_NO=""
 }
@@ -270,6 +277,37 @@ check "an edge image built from other sources is rebuilt before the front comes 
 check "and says why" "1" "$(grep -c "The sites-http image img-sites-http was built from other sources; building it from this engine" <<<"$out")"
 rm -f "$TMP/stale-image" "$TMP/unpublished"
 
+# (Open)LiteSpeed resolves a PHP site's handler address once, at its start, and keeps it through a graceful restart: a
+# project the rebuild put on another address is 503 until the server restarts.
+printf 'fresh7dck 10.200.128.2/16\nfresh7wp 10.200.128.1/16\n' >"$TMP/tenants-before"
+for ls in litespeed openlitespeed; do
+    engine nginx-proxy account
+    cp "$TMP/tenants-before" "$TMP/addresses"
+    printf 'fresh7dck 10.200.128.2/16\nfresh7wp 10.200.128.4/16\nnewproject 10.200.128.5/16\n' >"$TMP/addresses-after"
+    out=$( (switch_proxy_server "$ls") 2>&1)
+    check "$ls at the edge: a project the rebuild moved restarts it, before the sites are asked" \
+        "seed:sites-http,render,wait-deploys,rm-backend,down-front,up-internal,up-front,rebuild,restart sites-http,report-php-sites:$ls" "$(calls)"
+    check "  and says which" "1" "$(grep -c "Restarting '$ls': it keeps the addresses it resolved at its start, and the rebuild moved fresh7wp" <<<"$out")"
+done
+
+engine nginx-proxy account
+cp "$TMP/tenants-before" "$TMP/addresses"
+printf 'fresh7dck 10.200.128.2/16\nfresh7wp 10.200.128.1/16\nnewproject 10.200.128.5/16\n' >"$TMP/addresses-after"
+(switch_proxy_server litespeed) >/dev/null 2>&1
+check "projects on the addresses it resolved, and a new one it never did, leave it running" \
+    "seed:sites-http,render,wait-deploys,rm-backend,down-front,up-internal,up-front,rebuild,report-php-sites:litespeed" "$(calls)"
+
+engine nginx-proxy account
+cp "$TMP/tenants-before" "$TMP/addresses"
+printf 'fresh7wp 10.200.128.4/16\n' >"$TMP/addresses-after"
+(switch_proxy_server apache) >/dev/null 2>&1
+check "apache resolves a handler per request: a moved project does not restart it" \
+    "render,wait-deploys,rm-backend,down-front,up-internal,up-front,rebuild,report-php-sites:apache" "$(calls)"
+
+check "the moved containers are those on another address now" "b c" \
+    "$(tenant_addresses() { printf 'a 1\nb 5\nc 6\nd 4\n'; }; moved_tenant_addresses "$(printf 'a 1\nb 2\nc 3\ne 9\n')")"
+check "  none moved: nothing" "" \
+    "$(tenant_addresses() { printf 'a 1\n'; }; moved_tenant_addresses "$(printf 'a 1\n')")"
 # A project that is deploying is waited for while the current front still serves its sites: the rebuild after the
 # swap waits for it too, but by then every PHP site would answer 503 for the whole wait.
 engine nginx-proxy account
