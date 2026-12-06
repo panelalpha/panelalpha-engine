@@ -37,7 +37,12 @@ fi
 
 echo "Resetting MariaDB root password (maintenance required)..."
 
-NEW_PASSWORD=$(cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 12 | head -n 1)
+# A bounded read: `cat /dev/urandom | … | head` never ends where SIGPIPE is ignored (a systemd unit).
+NEW_PASSWORD=''
+while [ "${#NEW_PASSWORD}" -lt 12 ]; do
+    NEW_PASSWORD+=$(head -c 512 /dev/urandom | tr -dc 'a-zA-Z0-9')
+done
+NEW_PASSWORD=${NEW_PASSWORD:0:12}
 
 # Stop running DB
 echo "Stopping $CONTAINER_NAME"

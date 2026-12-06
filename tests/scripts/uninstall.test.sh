@@ -24,7 +24,7 @@ export STUB_DIR
 for fn in has_panel compose_down uninstall_firewall remove_fail2ban_jail engine_dir_since remove_engine_anonymous_volumes uninstall_sysbox_if_requested engine_core_running collect_engine_usernames \
     delete_engine_user_via_artisan delete_engine_user_manually uninstall_engine_users deconfigure_engine \
     uninstall_engine_stack collect_engine_images clean_engine_sidecars remove_shared_installer_files remove_empty_backup_stores remove_engine_state remove_docker_network \
-    remove_boot_units engine_image_refs purge_engine_images_if_requested remove_engine_daemon_json warn_leftovers; do
+    remove_boot_units remove_units engine_image_refs purge_engine_images_if_requested remove_engine_daemon_json warn_leftovers; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/uninstall.sh" >>"$TMP/funcs.sh"
 done
 
@@ -109,6 +109,10 @@ exit 0
 EOF
 cat >"$BIN/systemctl" <<'EOF'
 #!/bin/bash
+# A unit the host does not have ($STUB_DIR/missing-units) fails the whole call, as systemctl does: nothing in it is done.
+for unit in $(cat "$STUB_DIR/missing-units" 2>/dev/null); do
+    case " $* " in *" $unit "*) exit 5 ;; esac
+done
 printf 'systemctl %s\n' "$*" >>"$STUB_DIR/calls"
 exit 0
 EOF
@@ -312,10 +316,18 @@ check "kept projects are not reported as leftovers" "no" "$(warn_leftovers 2>&1 
 reset
 remove_boot_units >/dev/null
 remove_docker_network >/dev/null
-check "the boot units are stopped as well as disabled, so none stays 'not-found active'" "yes yes" \
-    "$(logged 'systemctl disable --now panelalpha-home-mounts.service panelalpha-quota.service') $(logged 'systemctl disable --now panelalpha-tenant-guard.service panelalpha-tenant-bind.service')"
-check "  and their state is cleared" "yes yes" \
-    "$(logged 'systemctl reset-failed panelalpha-home-mounts.service panelalpha-quota.service') $(logged 'systemctl reset-failed panelalpha-tenant-guard.service panelalpha-tenant-bind.service')"
+units=(panelalpha-home-mounts.service panelalpha-quota.service panelalpha-tenant-guard.service panelalpha-tenant-bind.service)
+check "the boot units are stopped as well as disabled, so none stays 'not-found active'" "yes yes yes yes" \
+    "$(for u in "${units[@]}"; do logged "systemctl disable --now $u"; done | tr '\n' ' ' | sed 's/ $//')"
+check "  and their state is cleared" "yes yes yes yes" \
+    "$(for u in "${units[@]}"; do logged "systemctl reset-failed $u"; done | tr '\n' ' ' | sed 's/ $//')"
+
+reset
+echo panelalpha-quota.service >"$STUB_DIR/missing-units"
+remove_boot_units >/dev/null
+check "a host without the quota unit (no quota_v2) still stops the home mounts unit" "yes yes" \
+    "$(logged 'systemctl disable --now panelalpha-home-mounts.service') $(logged 'systemctl reset-failed panelalpha-home-mounts.service')"
+rm -f "$STUB_DIR/missing-units"
 
 reset
 stack

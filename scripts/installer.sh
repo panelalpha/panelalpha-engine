@@ -35,8 +35,19 @@ trap 'exit 143' TERM
 # root-only, and php-fpm (www-data) then answers every request "File not found".
 umask 022
 
+# N letters and digits, read from a bounded amount of /dev/urandom at a time. A pipe that reads /dev/urandom until
+# its reader exits (cat /dev/urandom | tr | head) never ends where SIGPIPE is ignored, as under a systemd unit
+# (IgnoreSIGPIPE=yes), which is how the Hub's worker runs this script.
+random_alnum() { # [length]
+    local want="${1:-32}" out=''
+    while [ "${#out}" -lt "$want" ]; do
+        out+=$(head -c 512 /dev/urandom | tr -dc 'a-zA-Z0-9')
+    done
+    printf '%s\n' "${out:0:$want}"
+}
+
 random-string() {
-    cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w ${1:-32} | head -n 1
+    random_alnum "${1:-32}"
 }
 
 # Empty means "not passed": resolved from PANELALPHA_ENGINE_VERSION env or defaults.
@@ -151,6 +162,8 @@ DEPLOY_ERROR=''
 DEPLOY_UNHEALTHY=0
 # What a deploy that finished with warnings said, for the outro.
 DEPLOY_WARNING=''
+# Why an earlier run's install was unfinished, when this run finished it; the outro says so.
+RESUMED_INSTALL=''
 # Site password for the --repo project. Empty + DEPLOY_NO_PASSWORD=0 → generate.
 DEPLOY_SITE_PASSWORD=''
 DEPLOY_NO_PASSWORD=0
@@ -3698,7 +3711,14 @@ deploy_panel_image() {
         deploy_args+=("$pair")
     done
 
-    if ! core_artisan "${deploy_args[@]}"; then
+    # Shown as it runs and kept, for the warnings the deploy finished with.
+    local deploy_log ec=0
+    deploy_log=$(mktemp)
+    core_artisan "${deploy_args[@]}" 2>&1 | tee "$deploy_log"
+    ec=${PIPESTATUS[0]}
+    DEPLOY_WARNING=$(deploy_warning_of "$(cat "$deploy_log")")
+    rm -f "$deploy_log"
+    if [ "$ec" -ne 0 ]; then
         DEPLOY_FAILED=1
         DEPLOY_ERROR="deploy of ${DEPLOY_TARGET_LABEL} into ${PANEL_PROJECT} failed"
         echo_warning "Could not deploy ${DEPLOY_TARGET_LABEL} into ${PANEL_PROJECT}"
@@ -3824,15 +3844,7 @@ deploy_repository() {
 
 # Alphanumeric only — safe to copy/paste from a terminal without escaping.
 generate_deploy_site_password() {
-    local pw=''
-    # Keep drawing until we have 16 chars (tr can yield short reads).
-    while [ "${#pw}" -lt 16 ]; do
-        pw=$(tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 16 || true)
-        [ -n "$pw" ] || pw=$(openssl rand -base64 24 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c 16 || true)
-        [ "${#pw}" -ge 16 ] && break
-        sleep 0.05
-    done
-    printf '%.16s' "$pw"
+    printf '%s' "$(random_alnum 16)"
 }
 
 # Default after --repo: generate + project:set-password. --no-password skips;
@@ -4173,6 +4185,7 @@ check_update_target() {
             echo_info "$UPDATE_NOTE"
         elif [ "$REINSTALL" != 1 ] && [ "$UPDATE_ENGINE" != 1 ] && unfinished=$(engine_install_unfinished) && [ -n "$unfinished" ]; then
             # The same commit, but an earlier run stopped before the end: run it again.
+            RESUMED_INSTALL=$unfinished
             echo_warning "The engine's install did not finish (${unfinished}); installing it again"
         elif [ "$REINSTALL" != 1 ] && [ "$UPDATE_ENGINE" != 1 ]; then
             stop_update 0 up_to_date "Already up to date: ${running} (${running_commit}) is running and ${PANELALPHA_ENGINE_VERSION} is the same commit. Nothing was changed. Pass --reinstall to install it again."
@@ -4282,6 +4295,7 @@ decide_repo_deploy_mode() {
         ENGINE_OP=update
         DEPLOY_ONLY=0
         REINSTALL=1
+        RESUMED_INSTALL=$unfinished
         echo_warning "The engine's install did not finish (${unfinished}); installing it again before deploying ${DEPLOY_REPO_LABEL}"
         _persist_repo_deploy_choice
         return 0
@@ -4420,6 +4434,10 @@ finish_installation() {
         echo_info "PanelAlpha engine has been successfully updated!"
     else
         echo_info "PanelAlpha engine has been successfully installed!"
+    fi
+    if [ -n "${RESUMED_INSTALL:-}" ]; then
+        echo_info "This run finished the install an earlier run left unfinished (${RESUMED_INSTALL})."
+        outro_say 247 "This run finished the install an earlier run left unfinished (${RESUMED_INSTALL})."
     fi
     echo_info ""
 

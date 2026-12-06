@@ -519,10 +519,23 @@ remove_docker_network() {
     rm -f /opt/panelalpha/log/tenant-egress.json /opt/panelalpha/log/tenant-egress.json.lock
     # Stopped too: removed while active, they stayed listed as "not-found active".
     # A oneshot with no ExecStop: stopping it undoes nothing it did.
-    systemctl disable --now panelalpha-tenant-guard.service panelalpha-tenant-bind.service >/dev/null 2>&1 || true
-    rm -f "$SYSTEMD_UNIT_DIR/panelalpha-tenant-guard.service" "$SYSTEMD_UNIT_DIR/panelalpha-tenant-bind.service"
+    remove_units panelalpha-tenant-guard.service panelalpha-tenant-bind.service
+}
+
+# Each unit on its own: systemctl given several refuses the whole call when one of them does not exist (the quota unit
+# on a kernel without quota_v2), and the others then stay enabled, or listed as "not-found active".
+remove_units() { # <unit...>
+    local unit
+    for unit in "$@"; do
+        systemctl disable --now "$unit" >/dev/null 2>&1 || true
+    done
+    for unit in "$@"; do
+        rm -f "$SYSTEMD_UNIT_DIR/$unit"
+    done
     systemctl daemon-reload >/dev/null 2>&1 || true
-    systemctl reset-failed panelalpha-tenant-guard.service panelalpha-tenant-bind.service >/dev/null 2>&1 || true
+    for unit in "$@"; do
+        systemctl reset-failed "$unit" >/dev/null 2>&1 || true
+    done
 }
 
 # The homes' nosuid,nodev mount (harden-home-mounts.sh) and their quota
@@ -530,10 +543,7 @@ remove_docker_network() {
 # The units are stopped as well, or they stay listed as "not-found active": both
 # are oneshots with no ExecStop, so stopping one unmounts and turns off nothing.
 remove_boot_units() {
-    systemctl disable --now panelalpha-home-mounts.service panelalpha-quota.service >/dev/null 2>&1 || true
-    rm -f "$SYSTEMD_UNIT_DIR/panelalpha-home-mounts.service" "$SYSTEMD_UNIT_DIR/panelalpha-quota.service"
-    systemctl daemon-reload >/dev/null 2>&1 || true
-    systemctl reset-failed panelalpha-home-mounts.service panelalpha-quota.service >/dev/null 2>&1 || true
+    remove_units panelalpha-home-mounts.service panelalpha-quota.service
 }
 
 restore_systemd_resolved_if_requested() {

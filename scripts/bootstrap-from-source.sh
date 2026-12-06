@@ -89,7 +89,18 @@ green='\e[32m'; yellow='\e[33m'; plain='\e[39m'
 step() { echo -e "${green}>>> $1${plain}"; }
 warn() { echo -e "${yellow}>>> $1${plain}"; }
 
-rand() { tr -dc 'a-zA-Z0-9' </dev/urandom | head -c "${1:-12}"; }
+# N letters and digits, read from a bounded amount of /dev/urandom at a time. A pipe that reads /dev/urandom until
+# its reader exits (cat /dev/urandom | tr | head) never ends where SIGPIPE is ignored, as under a systemd unit
+# (IgnoreSIGPIPE=yes), which is how the Hub's worker runs an installer.
+random_alnum() { # [length]
+    local want="${1:-32}" out=''
+    while [ "${#out}" -lt "$want" ]; do
+        out+=$(head -c 512 /dev/urandom | tr -dc 'a-zA-Z0-9')
+    done
+    printf '%s\n' "${out:0:$want}"
+}
+
+rand() { random_alnum "${1:-12}" | tr -d '\n'; }
 
 core_artisan() { docker compose exec -T core php artisan "$@"; }
 

@@ -118,6 +118,9 @@ finish=$(sed -n '/^finish_installation() {/,/^}$/p' "$INSTALLER")
 check "no 'successfully installed' while what it deployed failed or warned" "yes" \
     "$(awk '/needs a look, see below/ { n = NR } /successfully installed!/ { s = NR } END { print (n && s && n < s) ? "yes" : "no" }' <<<"$finish")"
 check "  the headline is a warning for both" "1" "$(grep -c 'elif \[ "\${DEPLOY_FAILED:-0}" = 1 \] || \[ -n "\${DEPLOY_WARNING:-}" \]; then' <<<"$finish")"
+check "the outro says it finished an install an earlier run left unfinished, in the log and on the ready screen" "2" \
+    "$(grep -c 'This run finished the install an earlier run left unfinished (${RESUMED_INSTALL})' <<<"$finish")"
+check "  both places that find one remember why" "2" "$(grep -c '^ *RESUMED_INSTALL=$unfinished$' "$INSTALLER")"
 
 echo
 echo "$PASS passed, $FAIL failed"

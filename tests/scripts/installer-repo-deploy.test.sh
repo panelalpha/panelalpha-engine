@@ -15,7 +15,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../scripts" && pwd)"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-for fn in installer_error_message installer_signal_name; do
+for fn in installer_error_message installer_signal_name random_alnum; do
     sed -n "/^${fn}() {/,/^}\$/p" "${SCRIPT_DIR}/installer.sh" >>"${WORK_DIR}/funcs.sh"
 done
 sed -n '/^repo_label() {/,/^finish_installation() {/p' "${SCRIPT_DIR}/installer.sh" \

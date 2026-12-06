@@ -146,6 +146,10 @@ deploy=$(grep -n 'core_artisan "${deploy_args\[@\]}"' <<<"$body" | cut -d: -f1)
 check "the pull comes before project:deploy-archive" 1 "$([ "$before" -lt "$deploy" ] && echo 1 || echo 0)"
 check "a panel that is not up after its deploy fails the deploy" 1 "$(grep -c 'problem=$(panel_health_problem)' <<<"$body")"
 check "with the reason" 1 "$(grep -c 'DEPLOY_ERROR="${DEPLOY_TARGET_LABEL} was deployed into ${PANEL_PROJECT}, but ${problem}"' <<<"$body")"
+check "a panel deploy that finished with warnings says so, as a repository deploy does" 1 \
+    "$(grep -c 'DEPLOY_WARNING=$(deploy_warning_of "$(cat "$deploy_log")")' <<<"$body")"
+check "  its output still shown as it runs, and its exit status the deploy's" "1 1" \
+    "$(grep -c 'core_artisan "${deploy_args\[@\]}" 2>&1 | tee "$deploy_log"' <<<"$body") $(grep -c 'ec=${PIPESTATUS\[0\]}' <<<"$body")"
 
 echo
 echo "${PASS} passed, ${FAIL} failed"
