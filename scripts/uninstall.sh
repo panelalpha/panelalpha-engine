@@ -533,7 +533,9 @@ remove_units() { # <unit...>
         rm -f "$SYSTEMD_UNIT_DIR/$unit"
     done
     systemctl daemon-reload >/dev/null 2>&1 || true
+    # One whose file was already gone stays "not-found active": disable cannot reach it, stop still does.
     for unit in "$@"; do
+        systemctl stop "$unit" >/dev/null 2>&1 || true
         systemctl reset-failed "$unit" >/dev/null 2>&1 || true
     done
 }

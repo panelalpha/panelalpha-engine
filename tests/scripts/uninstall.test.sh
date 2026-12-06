@@ -113,6 +113,12 @@ cat >"$BIN/systemctl" <<'EOF'
 for unit in $(cat "$STUB_DIR/missing-units" 2>/dev/null); do
     case " $* " in *" $unit "*) exit 5 ;; esac
 done
+# A unit whose file is gone but which still runs ($STUB_DIR/not-found-units, "not-found active"): disable cannot reach it.
+if [ "$1" = disable ]; then
+    for unit in $(cat "$STUB_DIR/not-found-units" 2>/dev/null); do
+        case " $* " in *" $unit "*) exit 1 ;; esac
+    done
+fi
 printf 'systemctl %s\n' "$*" >>"$STUB_DIR/calls"
 exit 0
 EOF
@@ -336,6 +342,16 @@ remove_docker_network >/dev/null
 check "a host without the tenant-bind unit still stops and clears tenant-guard" "yes yes" \
     "$(logged 'systemctl disable --now panelalpha-tenant-guard.service') $(logged 'systemctl reset-failed panelalpha-tenant-guard.service')"
 rm -f "$STUB_DIR/missing-units"
+
+# retest 6 on .118: a unit already "not-found active" is not stopped by disable --now; stop reaches it.
+reset
+echo panelalpha-tenant-guard.service >"$STUB_DIR/not-found-units"
+remove_docker_network >/dev/null
+check "a tenant-guard unit whose file is already gone is still stopped, then cleared" "yes yes" \
+    "$(logged 'systemctl stop panelalpha-tenant-guard.service') $(logged 'systemctl reset-failed panelalpha-tenant-guard.service')"
+check "  after the reload that forgets its file" "yes" \
+    "$([ "$(grep -nxF 'systemctl daemon-reload' "$STUB_DIR/calls" | head -1 | cut -d: -f1)" -lt "$(grep -nxF 'systemctl stop panelalpha-tenant-guard.service' "$STUB_DIR/calls" | cut -d: -f1)" ] && echo yes || echo no)"
+rm -f "$STUB_DIR/not-found-units"
 
 reset
 stack
