@@ -76,11 +76,11 @@ class ApiToolArgumentAliasesTest extends TestCase
      */
     public static function aliasedCalls(): iterable
     {
-        yield 'ftp delete, old name' => [FtpAccountDeleteTool::class, 'ftpUser', ['name' => 'proj', 'ftpUser' => 'backup'], ['account' => 'backup', 'body' => []]];
-        yield 'ftp delete, new name' => [FtpAccountDeleteTool::class, 'ftpUser', ['name' => 'proj', 'user' => 'backup'], ['account' => 'backup', 'body' => []]];
+        yield 'ftp delete, old name' => [FtpAccountDeleteTool::class, 'ftpUser', ['name' => 'proj', 'confirm' => true, 'ftpUser' => 'backup'], ['account' => 'backup', 'body' => []]];
+        yield 'ftp delete, new name' => [FtpAccountDeleteTool::class, 'ftpUser', ['name' => 'proj', 'confirm' => true, 'user' => 'backup'], ['account' => 'backup', 'body' => []]];
         yield 'ftp update, old name with a body' => [FtpAccountUpdateTool::class, 'ftpUser', ['name' => 'proj', 'ftpUser' => 'backup', 'quota' => 50], ['account' => 'backup', 'body' => ['quota' => 50]]];
-        yield 'sftp delete, old name' => [SftpAccountDeleteTool::class, 'sftpUser', ['name' => 'proj', 'sftpUser' => 'proj_backup'], ['account' => 'proj_backup', 'body' => []]];
-        yield 'sftp delete, new name' => [SftpAccountDeleteTool::class, 'sftpUser', ['name' => 'proj', 'sftp_username' => 'proj_backup'], ['account' => 'proj_backup', 'body' => []]];
+        yield 'sftp delete, old name' => [SftpAccountDeleteTool::class, 'sftpUser', ['name' => 'proj', 'confirm' => true, 'sftpUser' => 'proj_backup'], ['account' => 'proj_backup', 'body' => []]];
+        yield 'sftp delete, new name' => [SftpAccountDeleteTool::class, 'sftpUser', ['name' => 'proj', 'confirm' => true, 'sftp_username' => 'proj_backup'], ['account' => 'proj_backup', 'body' => []]];
         yield 'sftp update, old name' => [SftpAccountUpdateTool::class, 'sftpUser', ['name' => 'proj', 'sftpUser' => 'proj_backup', 'auth_method' => 'password'], ['account' => 'proj_backup', 'body' => ['auth_method' => 'password']]];
         yield 'sftp session kill, old name' => [SftpSessionKillTool::class, 'sftpUser', ['name' => 'proj', 'sftpUser' => 'proj_backup'], ['account' => 'proj_backup', 'body' => []]];
     }
@@ -115,7 +115,7 @@ class ApiToolArgumentAliasesTest extends TestCase
     /** A wrong value under the old name is the new argument's mistake, said so. */
     public function test_an_alias_value_is_validated_under_the_argument_that_replaced_it(): void
     {
-        $body = $this->refusal(new FtpAccountDeleteTool, ['name' => 'proj', 'ftpUser' => ['backup']]);
+        $body = $this->refusal(new FtpAccountDeleteTool, ['name' => 'proj', 'confirm' => true, 'ftpUser' => ['backup']]);
 
         $this->assertSame(422, $body['status']);
         $this->assertSame(['The user must be a string.'], $body['data']['errors']['user']);
@@ -133,7 +133,7 @@ class ApiToolArgumentAliasesTest extends TestCase
     /** Two values for one account cannot be told apart, so neither is guessed at. */
     public function test_a_call_sending_both_names_is_refused(): void
     {
-        $body = $this->refusal(new FtpAccountDeleteTool, ['name' => 'proj', 'user' => 'a', 'ftpUser' => 'b']);
+        $body = $this->refusal(new FtpAccountDeleteTool, ['name' => 'proj', 'confirm' => true, 'user' => 'a', 'ftpUser' => 'b']);
 
         $this->assertSame(
             ['`ftpUser` is an old name for `user`. Send one of them, not both.'],
