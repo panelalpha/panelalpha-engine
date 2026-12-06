@@ -17,6 +17,7 @@ use App\Lib\Domains\DomainAddressChange;
 use App\Lib\Domains\HttpsPorts;
 use App\Lib\Domains\HttpsPortsChange;
 use App\Lib\Domains\NewDomain;
+use App\Lib\Limits\CreateLock;
 use App\Lib\Mail\MailDnsRecords;
 use App\Lib\Ssl\ProjectCertificate;
 use App\Lib\Ssl\SslCheck;
@@ -302,13 +303,19 @@ class DomainController extends Controller
         $this->refuseNameProblem($params['domain'], $params['aliases']);
         $this->refuseClaimProblem($user, $params['domain'], $params['aliases']);
 
+        // Counted again under the lock: a create sent alongside this one has added its row by then.
         /** @var Domain */
-        $domain = Domain::create([
-            'user_id' => $user->id,
-            'domain' => $params['domain'],
-            'type' => $params['type'],
-            'details' => NewDomain::details($params['domain'], ! empty($params['no_ssl']), $params['aliases'], self::parentOf($params)),
-        ]);
+        $domain = CreateLock::hold($user, 'domains', function () use ($user, $params): Domain {
+            $this->refuseOverLimit($user, $params['type']);
+
+            /** @var Domain */
+            return Domain::create([
+                'user_id' => $user->id,
+                'domain' => $params['domain'],
+                'type' => $params['type'],
+                'details' => NewDomain::details($params['domain'], ! empty($params['no_ssl']), $params['aliases'], self::parentOf($params)),
+            ]);
+        });
 
         try {
             $this->createOnHost($domain, $user, $params);

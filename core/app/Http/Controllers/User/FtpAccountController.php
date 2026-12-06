@@ -7,6 +7,7 @@ use App\Http\Requests\FtpAccountStoreRequest;
 use App\Http\Requests\FtpAccountUpdateRequest;
 use App\Http\Resources\FtpAccountCollection;
 use App\Http\Resources\FtpAccountResource;
+use App\Lib\Limits\CreateLock;
 use App\Lib\Limits\ResourceLimit;
 use App\Models\FtpAccount;
 use App\Models\User;
@@ -81,13 +82,7 @@ class FtpAccountController extends Controller
             ], 404));
         }
 
-        $limit = ResourceLimit::reached($user->getFtpAccountsLimit(), $user->ftp_accounts_count);
-        if ($limit !== null) {
-            abort(new JsonResponse([
-                'message' => "FTP accounts limit of {$limit} reached.",
-                'error_type' => 'ftp_accounts_limit_reached',
-            ], 422));
-        }
+        $this->refuseOverLimit($user, $user->ftp_accounts_count);
 
         /**
          * @var array{
@@ -122,20 +117,37 @@ class FtpAccountController extends Controller
         $quota = $request->getQuota();
         $realQuota = $user->getRealFtpAccountQuota($quota);
 
-        $user->project()->ftp()->create($ftpUser, $password, $directory, $realQuota);
-
+        // Counted again under the lock: a create sent alongside this one has added its row by then.
         /** @var FtpAccount */
-        $ftpAccount = FtpAccount::create([
-            'user_id' => $user->id,
-            'user' => $ftpUser,
-            'directory' => $directory,
-            'details' => [
-                'unlimited_quota' => ($quota === null),
-                'quota' => $realQuota,
-            ],
-        ]);
+        $ftpAccount = CreateLock::hold($user, 'ftp_accounts', function () use ($user, $ftpUser, $password, $directory, $quota, $realQuota): FtpAccount {
+            $this->refuseOverLimit($user, $user->ftpAccounts()->count());
+
+            $user->project()->ftp()->create($ftpUser, $password, $directory, $realQuota);
+
+            /** @var FtpAccount */
+            return FtpAccount::create([
+                'user_id' => $user->id,
+                'user' => $ftpUser,
+                'directory' => $directory,
+                'details' => [
+                    'unlimited_quota' => ($quota === null),
+                    'quota' => $realQuota,
+                ],
+            ]);
+        });
 
         return new FtpAccountResource($ftpAccount);
+    }
+
+    private function refuseOverLimit(User $user, int $count): void
+    {
+        $limit = ResourceLimit::reached($user->getFtpAccountsLimit(), $count);
+        if ($limit !== null) {
+            abort(new JsonResponse([
+                'message' => "FTP accounts limit of {$limit} reached.",
+                'error_type' => 'ftp_accounts_limit_reached',
+            ], 422));
+        }
     }
 
     #[OA\Put(

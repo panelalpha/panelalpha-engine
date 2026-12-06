@@ -10,6 +10,7 @@ use App\Http\Resources\MysqlDatabaseCollection;
 use App\Http\Resources\MysqlDatabaseResource;
 use App\Http\Resources\TaskResource;
 use App\Jobs\RenameMysqlDatabase;
+use App\Lib\Limits\CreateLock;
 use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\ProjectIdle;
 use App\Models\MysqlDatabase;
@@ -126,13 +127,7 @@ class DatabaseController extends Controller
             ], 404));
         }
 
-        $limit = ResourceLimit::reached($user->getMysqlDatabasesLimit(), $user->mysql_databases_count);
-        if ($limit !== null) {
-            abort(new JsonResponse([
-                'message' => "MySQL databases limit of {$limit} reached.",
-                'error_type' => 'mysql_databases_limit_reached',
-            ], 422));
-        }
+        $this->refuseOverLimit($user, $user->mysql_databases_count);
 
         /**
          * @var array{
@@ -160,21 +155,38 @@ class DatabaseController extends Controller
             ]);
         }
 
-        if ($user->mysqlDatabases()->getQuery()->where('database', $dbname)->exists()) {
-            throw ValidationException::withMessages([
-                'name' => 'Database with given name already exists.',
-            ]);
-        }
-
-        $this->createDatabase($dbname);
-
+        // Counted again under the lock: a create sent alongside this one has added its row by then.
         /** @var MysqlDatabase */
-        $db = MysqlDatabase::create([
-            'user_id' => $user->id,
-            'database' => $dbname,
-        ]);
+        $db = CreateLock::hold($user, 'mysql_databases', function () use ($user, $dbname): MysqlDatabase {
+            $this->refuseOverLimit($user, $user->mysqlDatabases()->count());
+
+            if ($user->mysqlDatabases()->getQuery()->where('database', $dbname)->exists()) {
+                throw ValidationException::withMessages([
+                    'name' => 'Database with given name already exists.',
+                ]);
+            }
+
+            $this->createDatabase($dbname);
+
+            /** @var MysqlDatabase */
+            return MysqlDatabase::create([
+                'user_id' => $user->id,
+                'database' => $dbname,
+            ]);
+        });
 
         return new MysqlDatabaseResource($db);
+    }
+
+    private function refuseOverLimit(User $user, int $count): void
+    {
+        $limit = ResourceLimit::reached($user->getMysqlDatabasesLimit(), $count);
+        if ($limit !== null) {
+            abort(new JsonResponse([
+                'message' => "MySQL databases limit of {$limit} reached.",
+                'error_type' => 'mysql_databases_limit_reached',
+            ], 422));
+        }
     }
 
     /**
