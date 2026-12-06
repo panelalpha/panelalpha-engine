@@ -488,7 +488,8 @@ class DomainController extends Controller
                 new OA\Property(
                     property: 'dry_run',
                     type: 'boolean',
-                    description: 'Report what would be requested and whether the name is eligible, '
+                    description: 'Report what would be requested and whether the name is eligible '
+                        .'(`issuable`, and `ineligible_reason` when it is not), '
                         .'without contacting the authority. This checks only that the name is '
                         .'publicly issuable and the shared-zone rule; it does not resolve DNS, so a '
                         .'name with no A/AAAA record, or one pointing elsewhere, still reports '

@@ -82,7 +82,8 @@ class ProjectDomainHttpTest extends TestCase
 
         $this->postJson('/api/projects/alice/domains/plain.test/request-ssl-cert', ['dry_run' => true])
             ->assertOk()
-            ->assertJsonPath('data.ineligible_reason', 'plain.test has SSL turned off, so a certificate for it would never be served.');
+            ->assertJsonPath('data.ineligible_reason', 'plain.test has SSL turned off, so a certificate for it would never be served.')
+            ->assertJsonPath('data.issuable', false);
         $this->postJson('/api/projects/alice/domains/plain.test/request-ssl-cert', ['staging' => true])
             ->assertUnprocessable()
             ->assertJsonPath('message', 'Could not obtain a certificate for plain.test: plain.test has SSL turned off, so a certificate for it would never be served.');
@@ -252,6 +253,26 @@ class ProjectDomainHttpTest extends TestCase
         $this->postJson('/api/projects/alice/domains/other.test/request-ssl-cert')
             ->assertNotFound()
             ->assertExactJson(['message' => 'Domain not found']);
+    }
+
+    /** fresh7 on .118: the panel offered Let's Encrypt for the auto domain the engine then refused as a shared zone. */
+    public function test_a_dry_run_says_whether_the_name_is_issuable(): void
+    {
+        $this->domain('alice-1-2-3-4.panelalpha.direct', 'addon');
+        $this->domain('shop.example.com', 'addon');
+
+        $this->postJson('/api/projects/alice/domains/alice-1-2-3-4.panelalpha.direct/request-ssl-cert', ['dry_run' => true])
+            ->assertOk()
+            ->assertJsonPath('data.issuable', false)
+            ->assertJsonPath('data.ineligible_reason', fn (string $reason): bool => str_contains($reason, 'ssl_shared_zone_issuance'));
+        $this->postJson('/api/projects/alice/domains/shop.example.com/request-ssl-cert', ['dry_run' => true])
+            ->assertOk()
+            ->assertJsonPath('data.issuable', true)
+            ->assertJsonPath('data.ineligible_reason', null);
+
+        Setting::set('ssl_shared_zone_issuance', '1');
+        $this->postJson('/api/projects/alice/domains/alice-1-2-3-4.panelalpha.direct/request-ssl-cert', ['dry_run' => true])
+            ->assertJsonPath('data.issuable', true);
     }
 
     public function test_a_certificate_whose_key_is_not_its_pair_is_refused(): void

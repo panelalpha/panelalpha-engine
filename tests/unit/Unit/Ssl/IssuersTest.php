@@ -145,6 +145,7 @@ class IssuersTest extends TestCase
             'challenge' => 'http-01',
             'challenge_url' => 'http://shop.example.com/.well-known/acme-challenge/',
             'ineligible_reason' => null,
+            'issuable' => true,
         ], ProjectCertificate::plan($domain));
     }
 
