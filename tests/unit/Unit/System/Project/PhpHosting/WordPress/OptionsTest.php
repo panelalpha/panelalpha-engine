@@ -93,6 +93,44 @@ class OptionsTest extends TestCase
         $this->assertSame('--exec=x', $set['value']);
     }
 
+    public function test_a_permalink_option_rebuilds_the_rewrite_rules_and_htaccess(): void
+    {
+        foreach (['permalink_structure', 'category_base', 'tag_base'] as $option) {
+            $sequence = [];
+            $this->optionsWithFakeRunner($sequence)->set($option, '/%postname%/');
+
+            $this->assertSame(
+                [
+                    ['option', 'update', $option, '"/%postname%/"', '--format=json', '--path=/home/alice/example.test/public_html'],
+                    ['rewrite', 'flush', '--hard', '--path=/home/alice/example.test/public_html'],
+                ],
+                $sequence,
+                $option,
+            );
+        }
+    }
+
+    public function test_another_option_leaves_the_rewrite_rules_alone(): void
+    {
+        $sequence = [];
+        $this->optionsWithFakeRunner($sequence)->set('blogname', 'Shop');
+
+        $this->assertCount(1, $sequence);
+    }
+
+    public function test_a_failed_permalink_update_flushes_nothing(): void
+    {
+        $sequence = [];
+        $options = $this->optionsWithFakeRunner($sequence, results: [['exit_code' => 1, 'stdout' => 'Error: nope', 'stderr' => '']]);
+
+        try {
+            $options->set('permalink_structure', '/%postname%/');
+            $this->fail('Expected WordPressException');
+        } catch (WordPressException) {
+            $this->assertCount(1, $sequence);
+        }
+    }
+
     public function test_get_nonzero_exit_throws(): void
     {
         $sequence = [];
