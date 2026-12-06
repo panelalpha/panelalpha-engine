@@ -31,15 +31,20 @@ use App\System\AccountContainers;
 use App\System\HostScriptReport;
 use App\System\Network;
 use App\System\Services\Webserver\Litespeed;
-use App\System\Services\Webserver\PhpServer;
-use App\System\Services\Webserver\ProxyServer;
+use App\Support\ServerTiming;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
 
 class SystemController extends Controller
 {
+    /** The slow, host-wide parts of GET /system/info (each a broker call) are kept this long. */
+    public const INFO_CACHE_SECONDS = 60;
+
+    public const INFO_CACHE_PREFIX = 'system-info:';
+
     #[OA\Get(
         path: '/system/info',
         summary: 'Get system information',
@@ -57,6 +62,7 @@ class SystemController extends Controller
         $webserver = $system->webserver();
         $url = self::engineUrl();
         $caller = TokenAbilities::forCurrentRequest();
+        $timing = new ServerTiming;
 
         $data = [
             'version' => config('system.version'),
@@ -66,28 +72,28 @@ class SystemController extends Controller
             'mcp_url' => $url !== '' ? $url.'/mcp' : null,
             'cert_domain' => Setting::get('cert_domain'),
             'default_tunnel' => self::defaultTunnel(),
-            'served_certificate' => self::servedCertificate($url),
-            ...self::sitesDomain(),
+            'served_certificate' => $timing->measure('certificate', fn () => self::servedCertificate($url)),
+            ...$timing->measure('domains', fn () => self::sitesDomain()),
             'default_ipv4' => Setting::get('default_ipv4'),
-            'host' => HostFacts::hostFor($caller, $system),
+            'host' => $timing->measure('host', fn () => self::host($caller, $system)),
             'default_ipv6' => Setting::get('default_ipv6'),
             'default_backup_container' => self::defaultBackupContainer(),
             'ipv4_nat_mode' => Ipv4NatMap::isNatModeEnabled(),
             'ipv4_nat_maps' => Ipv4NatMap::all(),
-            'webserver' => $webserver->getDetails(),
-            'latest_webserver_change' => $system->getLatestChangeWebserverInfo(),
-            'latest_update' => $system->getLatestUpdateInfo(),
+            'webserver' => $timing->measure('webserver', fn () => $webserver->getDetails()),
+            'latest_webserver_change' => $timing->measure('webserver_change', fn () => $system->getLatestChangeWebserverInfo()),
+            'latest_update' => $timing->measure('update', fn () => $system->getLatestUpdateInfo()),
             'panelalpha_online' => self::panelalphaOnline(),
-            'unreadable_secrets' => self::unreadableSecrets($caller, SystemProjects::forRequest()->unlist(User::query())->cursor()),
-            'orphan_account_containers' => self::orphanAccountContainers($system, $caller),
-            'tenant_network_firewall' => (new HostScriptReport($system, HostScriptReport::TENANT_NETWORK_FIREWALL))->reportFor($caller),
-            'host_firewall' => (new HostScriptReport($system, HostScriptReport::HOST_FIREWALL))->reportFor($caller),
-            'quota_module' => (new HostScriptReport($system, HostScriptReport::QUOTA_MODULE))->reportFor($caller),
+            'unreadable_secrets' => $timing->measure('secrets', fn () => self::unreadableSecrets($caller, SystemProjects::forRequest()->unlist(User::query())->cursor())),
+            'orphan_account_containers' => $timing->measure('orphans', fn () => self::orphanAccountContainers($system, $caller)),
+            'tenant_network_firewall' => $timing->measure('tenant_firewall', fn () => (new HostScriptReport($system, HostScriptReport::TENANT_NETWORK_FIREWALL))->reportFor($caller)),
+            'host_firewall' => $timing->measure('host_firewall', fn () => (new HostScriptReport($system, HostScriptReport::HOST_FIREWALL))->reportFor($caller)),
         ];
 
+        // What each part took, for a client (or a test) to see which one is slow without a profiler.
         return new JsonResponse([
             'data' => $data,
-        ]);
+        ], 200, ['Server-Timing' => $timing->header()]);
     }
 
     /** The configured default_tunnel, raw; null while unset. Only `none` changes the ladder. */
@@ -165,8 +171,28 @@ class SystemController extends Controller
      */
     private static function orphanAccountContainers(System $system, TokenAbilities $caller): array
     {
-        return (new AccountContainers($system))
-            ->orphanReport(User::query()->pluck('username'), $caller->projects());
+        $within = $caller->projects();
+
+        return Cache::remember(
+            self::INFO_CACHE_PREFIX.'orphans:'.sha1((string) json_encode($within)),
+            self::INFO_CACHE_SECONDS,
+            static fn (): array => (new AccountContainers($system))->orphanReport(User::query()->pluck('username'), $within),
+        );
+    }
+
+    /**
+     * The machine's facts: `docker info` through the broker is most of what they cost, and they do not change between
+     * two looks a few seconds apart, as a panel page's parallel requests are.
+     *
+     * @return ?array<string, mixed>
+     */
+    private static function host(TokenAbilities $caller, System $system): ?array
+    {
+        if ($caller->isProjectScoped()) {
+            return null;
+        }
+
+        return Cache::remember(self::INFO_CACHE_PREFIX.'host', self::INFO_CACHE_SECONDS, static fn (): array => HostFacts::host($system));
     }
 
     /**

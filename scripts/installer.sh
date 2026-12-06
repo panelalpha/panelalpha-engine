@@ -3556,9 +3556,10 @@ report_running_panel() {
     local url
     url=$(panel_running_url)
     [ -n "$url" ] || return 0
-    echo_info "Panel: ${url}"
+    echo_info "Panel: ${url} (unchanged)"
     outro_c 247 'Panel: '
     outro_c 15 "$url"
+    outro_c 247 ' (unchanged)'
     outro_nl
 }
 

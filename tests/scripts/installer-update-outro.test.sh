@@ -46,10 +46,10 @@ setup() { rm -f "$TMP/project" "$TMP/deploying" "$TMP/env" "$TMP/outro"; touch "
 
 setup
 check "the running panel's address is its APP_URL" "https://panel.example.test" "$(panel_running_url)"
-check "an update that deployed no panel names it" "info:Panel: https://panel.example.test" "$(report_running_panel)"
+check "an update that deployed no panel names it" "info:Panel: https://panel.example.test (unchanged)" "$(report_running_panel)"
 : >"$TMP/outro"
 report_running_panel >/dev/null
-check "  on the ready screen too" "Panel: https://panel.example.test" "$(cat "$TMP/outro")"
+check "  on the ready screen too" "Panel: https://panel.example.test (unchanged)" "$(cat "$TMP/outro")"
 
 setup
 touch "$TMP/deploying"
