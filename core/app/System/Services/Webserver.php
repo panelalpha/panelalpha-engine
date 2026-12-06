@@ -14,6 +14,7 @@ use App\System\Services\Webserver\Openlitespeed;
 use App\System\Services\Webserver\PhpServer;
 use App\System\Services\Webserver\ProxyServer;
 use App\System\Services\Webserver\WebserverInterface;
+use App\System\Services\Webserver\WebserverServers;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -332,7 +333,8 @@ class Webserver implements WebserverInterface
 
     /**
      * The proxy server's driver details (`name`, `version`, `slug`) and the request flow's three names: `proxy_server`,
-     * `php_webserver` and `php`. `metadata` holds the (Open)LiteSpeed panel facts of whichever serves PHP.
+     * `php_webserver` and `php`. `metadata` holds the (Open)LiteSpeed panel facts of whichever serves PHP. `servers` is
+     * each webserver container of the mode, with its state, version and ports ({@see WebserverServers}).
      */
     public function getDetails(): array
     {
@@ -358,7 +360,18 @@ class Webserver implements WebserverInterface
             'edge_mode' => $this->isEdge(),
             'php_webserver' => $this->phpWebserver(),
             'php' => $this->phpRuntime(),
+            'servers' => $this->servers(),
         ];
+    }
+
+    /**
+     * The webservers that run on the host, one entry per container, a stopped or missing one as such.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function servers(): array
+    {
+        return (new WebserverServers($this->system, $this))->list();
     }
 
     public function resetWebPanelPassword(): string

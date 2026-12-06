@@ -37,7 +37,7 @@ class SystemInfoWebserverSchemaTest extends TestCase
         $webserver = $schemas['WebserverDetails']['properties'];
 
         $this->assertSame(
-            ['proxy_server', 'proxy_server_choices', 'edge_mode', 'php_webserver', 'php', 'name', 'version', 'slug', 'metadata'],
+            ['proxy_server', 'proxy_server_choices', 'edge_mode', 'php_webserver', 'php', 'servers', 'name', 'version', 'slug', 'metadata'],
             array_keys($webserver)
         );
         $this->assertSame(
@@ -47,6 +47,11 @@ class SystemInfoWebserverSchemaTest extends TestCase
         $this->assertSame('boolean', $webserver['edge_mode']['type']);
         $this->assertSame(['account', 'apache', 'nginx', 'litespeed', 'openlitespeed'], $webserver['php_webserver']['enum']);
         $this->assertSame(['php-fpm', 'lsphp'], $webserver['php']['properties']['runtime']['enum']);
+        $server = $webserver['servers']['items']['properties'];
+        $this->assertSame(['front', 'edge', 'internal_proxy', 'php_webserver'], $server['role']['enum']);
+        $this->assertSame(['sites-http', 'sites-proxy', 'sites-backend'], $server['service']['enum']);
+        $this->assertTrue($server['version']['nullable']);
+        $this->assertSame(['port', 'address', 'purpose'], array_keys($server['ports']['items']['properties']));
         $this->assertSame('string', $webserver['version']['type']);
         $this->assertTrue($webserver['version']['nullable']);
         // The value is a map of LiteSpeed's facts, empty most of the time: an object, never `[]`.

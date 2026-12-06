@@ -57,6 +57,7 @@ AREAS = {
 RENAMED = {
     'compose.engineUpWithoutDependencies': 'RootEngineCompose::upWithoutDependencies',
     'compose.engineRunningServices': 'RootEngineServices::runningServices',
+    'compose.engineWebserverContainers': 'RootEngineServices::webserverContainers',
     'compose.engineSetEnv': 'RootEngineCompose::setEnv',
     'compose.engineEnvValues': 'RootEngineCompose::envValues',
     'lines.composePull': 'RootComposeLines::pull',

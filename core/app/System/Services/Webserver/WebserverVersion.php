@@ -38,6 +38,35 @@ final class WebserverVersion
         return $this->cached($slug, fn (RootEngineServices $services): array => $services->litespeedVersion(), self::FIRST_LINE);
     }
 
+    /**
+     * The version of the webserver $slug as the container of $service runs it: the front (`sites-http`), the internal
+     * nginx-proxy behind an edge (`sites-proxy`) or the shared PHP server (`sites-backend`), each read in its own
+     * container. Null for any other pair, or when it cannot be read.
+     */
+    public function ofService(string $service, string $slug): ?string
+    {
+        $litespeed = in_array($slug, ['litespeed', 'openlitespeed'], true);
+
+        return match (true) {
+            $service === 'sites-http' && in_array($slug, ['nginx-proxy', 'nginx'], true) => $this->nginx(),
+            $service === 'sites-http' && $slug === 'apache' => $this->apache(),
+            $service === 'sites-http' && $litespeed => $this->litespeed($slug),
+            $service === ProxyServer::INTERNAL_SERVICE && $slug === ProxyServer::NGINX_PROXY => $this->cached(
+                'proxy:nginx', fn (RootEngineServices $services): array => $services->proxyNginxVersion(), self::NGINX
+            ),
+            $service === PhpServer::SERVICE && $slug === 'nginx' => $this->cached(
+                'php-server:nginx', fn (RootEngineServices $services): array => $services->phpServerNginxVersion(), self::NGINX
+            ),
+            $service === PhpServer::SERVICE && $slug === 'apache' => $this->cached(
+                'php-server:apache', fn (RootEngineServices $services): array => $services->phpServerApacheVersion(), self::APACHE
+            ),
+            $service === PhpServer::SERVICE && $litespeed => $this->cached(
+                'php-server:'.$slug, fn (RootEngineServices $services): array => $services->phpServerLitespeedVersion(), self::FIRST_LINE
+            ),
+            default => null,
+        };
+    }
+
     /** @param \Closure(RootEngineServices): list<string> $command */
     private function cached(string $name, \Closure $command, string $pattern): ?string
     {

@@ -142,6 +142,9 @@ EXECS = [
     ('phpServerApacheGraceful', 'file', [], False, 'sites-backend', ['apachectl', '-k', 'graceful'], [], ()),
     ('phpServerApacheRestart', 'file', [], False, 'sites-backend', ['apachectl', '-k', 'restart'], [], ()),
     ('phpServerNginxReload', 'file', [], False, 'sites-backend', ['sh', '-c', '/etc/init.d/nginx reload'], [], ()),
+    ('phpServerNginxVersion', 'file', [], False, 'sites-backend', ['sh', '-c', 'nginx -v 2>&1'], [], ()),
+    ('phpServerApacheVersion', 'file', [], False, 'sites-backend', ['httpd', '-v'], [], ()),
+    ('phpServerLitespeedVersion', 'file', [], False, 'sites-backend', ['cat', '/usr/local/lsws/VERSION'], [], ()),
     ('phpServerLitespeedControl', 'file', ['condrestart'], False, 'sites-backend',
      ['/usr/local/lsws/bin/lswsctrl', 'condrestart'], [], ()),
     ('proxyNginxConfigTest', 'file', [], True, 'sites-proxy', ['nginx', '-t'], [], ()),
@@ -364,6 +367,44 @@ class LookupTest(EngineTest):
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.asked[0][1]).query)
         self.assertEqual(query['all'], ['1'])
 
+    def test_webserver_containers_reports_each_webserver_container_of_the_engine_stopped_ones_too(self):
+        self.routes[('GET', '/containers/json')] = (200, [
+            {'Id': '1' * 64, 'Image': 'ghcr.io/panelalpha/engine-apache:v2.5.0', 'State': 'running',
+             'Labels': {dockerapi.SERVICE: 'sites-http', 'com.panelalpha.webserver': 'apache', 'other': 'x'}},
+            {'Id': '2' * 64, 'Image': 'ghcr.io/panelalpha/app-nginx:v2.5.0', 'State': 'exited',
+             'Labels': {dockerapi.SERVICE: 'sites-proxy', 'com.panelalpha.webserver': 'nginx-proxy',
+                        'com.panelalpha.proxy-server': 'internal'}},
+            {'Id': '3' * 64, 'Labels': {dockerapi.SERVICE: 'core'}},
+        ])
+        self.routes[('GET', '/containers/' + '1' * 64 + '/json')] = (200, {
+            'RestartCount': 0, 'State': {'Status': 'running', 'StartedAt': '2026-12-06T10:00:00Z',
+                                         'FinishedAt': '0001-01-01T00:00:00Z', 'ExitCode': 0,
+                                         'Health': {'Status': 'healthy'}},
+        })
+        self.routes[('GET', '/containers/' + '2' * 64 + '/json')] = (200, {
+            'RestartCount': 2, 'State': {'Status': 'exited', 'StartedAt': '2026-12-06T09:00:00Z',
+                                         'FinishedAt': '2026-12-06T11:00:00Z', 'ExitCode': 137},
+        })
+        result = self.ask('compose.engineWebserverContainers', self.engine_file())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = [json.loads(line) for line in result.stdout.decode().splitlines()]
+        self.assertEqual(lines, [
+            {'Service': 'sites-http', 'State': 'running', 'Health': 'healthy', 'StartedAt': '2026-12-06T10:00:00Z',
+             'FinishedAt': '0001-01-01T00:00:00Z', 'ExitCode': 0, 'RestartCount': 0,
+             'Image': 'ghcr.io/panelalpha/engine-apache:v2.5.0', 'Labels': {'com.panelalpha.webserver': 'apache'}},
+            {'Service': 'sites-proxy', 'State': 'exited', 'Health': None, 'StartedAt': '2026-12-06T09:00:00Z',
+             'FinishedAt': '2026-12-06T11:00:00Z', 'ExitCode': 137, 'RestartCount': 2,
+             'Image': 'ghcr.io/panelalpha/app-nginx:v2.5.0',
+             'Labels': {'com.panelalpha.proxy-server': 'internal', 'com.panelalpha.webserver': 'nginx-proxy'}},
+        ])
+        self.assertEqual(self.filters(self.asked[0][1])['label'][0], 'com.docker.compose.project=shared-hosting')
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.asked[0][1]).query)
+        self.assertEqual(query['all'], ['1'])
+
+    def test_webserver_containers_refuses_an_accounts_file(self):
+        result = self.ask('compose.engineWebserverContainers', self.account_file())
+        self.assertNotEqual(result.returncode, 0)
+
     def test_cpu_percent_is_the_cli_s_formula_on_one_sample(self):
         self.routes[('GET', '/containers/json')] = (200, [{'Id': '1' * 64, 'Labels': {dockerapi.SERVICE: 'dind'}}])
         self.routes[('GET', '/containers/' + '1' * 64 + '/stats')] = (200, {
@@ -527,6 +568,7 @@ class NativeActionsTest(unittest.TestCase):
     def test_every_native_compose_or_webserver_action_is_covered_here(self):
         covered = {f'compose.{name}' for name, *_ in EXECS}
         covered |= {'compose.runningServices', 'compose.engineRunningServices', 'compose.serviceContainers',
+                    'compose.engineWebserverContainers',
                     'compose.cpuPercent', 'compose.restart', 'webserver.queueReload',
                     'compose.engineSetEnv', 'compose.engineEnvValues'}
         self.assertEqual(self.native(), covered)

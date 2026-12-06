@@ -19,6 +19,7 @@ NOT_ACTIONS = {'isRun', 'withRunLabel'}
 RENAMED = {
     ('RootEngineCompose.php', 'upWithoutDependencies'): 'engineUpWithoutDependencies',
     ('RootEngineServices.php', 'runningServices'): 'engineRunningServices',
+    ('RootEngineServices.php', 'webserverContainers'): 'engineWebserverContainers',
     ('RootEngineCompose.php', 'setEnv'): 'engineSetEnv',
     ('RootEngineCompose.php', 'envValues'): 'engineEnvValues',
 }

@@ -21,6 +21,17 @@ final class RootEngineServices
         return $this->root('engineRunningServices', []);
     }
 
+    /**
+     * Each container of the engine's webservers (sites-http, sites-proxy, sites-backend), stopped ones too: one JSON
+     * object a line with its service, state, health, start and finish times and com.panelalpha.* labels.
+     *
+     * @return list<string>
+     */
+    public function webserverContainers(): array
+    {
+        return $this->root('engineWebserverContainers', []);
+    }
+
     /** @return list<string> */
     public function nginxConfigTest(): array
     {
@@ -148,6 +159,24 @@ final class RootEngineServices
         }
 
         return $this->root(__FUNCTION__, [$verb]);
+    }
+
+    /** `nginx -v` in nginx as the shared PHP server behind nginx-proxy (`sites-backend`). @return list<string> */
+    public function phpServerNginxVersion(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /** `httpd -v` in Apache as the shared PHP server behind nginx-proxy (`sites-backend`). @return list<string> */
+    public function phpServerApacheVersion(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /** (Open)LiteSpeed's VERSION file as the shared PHP server behind nginx-proxy (`sites-backend`). @return list<string> */
+    public function phpServerLitespeedVersion(): array
+    {
+        return $this->root(__FUNCTION__, []);
     }
 
     /** @return list<string> */

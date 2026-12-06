@@ -476,6 +476,9 @@ ACTIONS = {
     'phpServerApacheGraceful': fixed(SITES_BACKEND, 'apachectl', '-k', 'graceful'),
     'phpServerApacheRestart': fixed(SITES_BACKEND, 'apachectl', '-k', 'restart'),
     'phpServerNginxReload': fixed(SITES_BACKEND, 'sh', '-c', '/etc/init.d/nginx reload'),
+    'phpServerNginxVersion': fixed(SITES_BACKEND, 'sh', '-c', 'nginx -v 2>&1'),
+    'phpServerApacheVersion': fixed(SITES_BACKEND, 'httpd', '-v'),
+    'phpServerLitespeedVersion': fixed(SITES_BACKEND, 'cat', '/usr/local/lsws/VERSION'),
     'phpServerLitespeedControl': in_service(
         SITES_BACKEND, litespeed_verb, lambda context, verb: ['/usr/local/lsws/bin/lswsctrl', verb],
     ),
