@@ -1492,16 +1492,20 @@ class Projects
         ?callable $log = null,
     ): ?DatabaseCopyResult {
         $copy = $this->newCopyAttempt($source, $dest, $asStaging, $copyDatabases);
+        $step = $log ?? static function (string $line): void {};
 
         try {
             $this->assertCanCopy($copy);
+            $step("Creating {$dest->username}");
             $this->createCopyDestination($copy);
             $this->prepareCopyWhileRunning($copy);
+            $step("Pausing {$source->username} and copying its files".($copyDatabases ? ', app data and volumes' : ''));
             $this->copyWhileSourcePaused($copy);
             $this->adoptAppPort($copy);
             $domainModel = $this->copyDomain($copy);
             $this->copyClassicSite($copy, $domainModel, $log);
             $this->copyPgsqlDatabases($copy, $log);
+            $step("Starting {$dest->username}");
             $this->serveCopy($copy, $domainModel);
             $this->startCopiedApp($copy);
             $this->markCopySucceeded($copy);

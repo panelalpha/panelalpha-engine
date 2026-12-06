@@ -40,10 +40,14 @@ class DeleteBackup implements ShouldQueue
         $this->runTask(function (): void {
             $record = BackupRecord::query()->find($this->backupId);
             if ($record === null) {
+                $this->logTaskStep("Backup {$this->backupId} is already gone: nothing to delete");
+
                 return;
             }
 
+            $this->logTaskStep("Deleting backup {$record->id}".self::whereFrom($record));
             (new StoredBackupRemoval)->removeOrFail($record);
+            $this->logTaskStep("Backup {$record->id} deleted");
         });
     }
 
@@ -58,6 +62,14 @@ class DeleteBackup implements ShouldQueue
         if ($task !== null && ! $task->isTerminal()) {
             $this->markFailed($e ?? new RuntimeException('Delete job failed'));
         }
+    }
+
+    /** Where the backup lies, as the task log names it: its container, when it has one. */
+    private static function whereFrom(BackupRecord $record): string
+    {
+        $container = $record->container?->name;
+
+        return $container !== null && $container !== '' ? " from backup container '{$container}'" : '';
     }
 
     private function recordFailure(BackupRecord $record, string $error): void
