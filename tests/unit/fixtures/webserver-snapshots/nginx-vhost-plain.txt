@@ -45,6 +45,7 @@ server {
             resolver 127.0.0.54 valid=30s;
             set $userhost alice;
             include fastcgi_params;
+            fastcgi_param  SERVER_SOFTWARE nginx;
             fastcgi_param  SCRIPT_FILENAME /home/alice/alice.test/public_html$fastcgi_script_name;
             fastcgi_pass $userhost:9082;
             fastcgi_index index.php;
