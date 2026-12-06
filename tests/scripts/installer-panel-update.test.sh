@@ -14,7 +14,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-for fn in panel_running_image_id short_image_id refresh_panel_image panel_update_summary; do
+for fn in panel_running_image_id short_image_id refresh_panel_image panel_update_summary panel_container_state panel_health_problem; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -107,6 +107,35 @@ PANEL_IMAGE_AFTER=''
 check "an unreadable result says so rather than claiming an update" \
     'Redeployed ghcr.io/panelalpha/single-server-business:e2e in panel; could not read which image it runs' "$(panel_update_summary)"
 
+echo "panel_health_problem:"
+# The container's state per poll, from a file the stub reads one line of each time; the log line it would print.
+STATES="$W/states"
+panel_container_state() {
+    local line
+    line=$(head -n 1 "$STATES")
+    [ "$(wc -l <"$STATES")" -gt 1 ] && sed -i 1d "$STATES"
+    printf '%s' "$line"
+}
+docker() {
+    [ "$1 $3 $4" = "exec docker logs" ] && printf 'booting\n  SQLSTATE[HY000]: General error: 1 no such table: settings\n'
+    return 0
+}
+sleep() { :; }
+PANEL_HEALTH_SECONDS=30 PANEL_SETTLE_SECONDS=10
+printf 'project-panel-1 running 0 \n' >"$STATES"
+check "a container that runs and stays up is no problem" '' "$(panel_health_problem)"
+printf 'project-panel-1 running 0 starting\nproject-panel-1 running 0 healthy\n' >"$STATES"
+check "a healthcheck still starting is waited for" '' "$(panel_health_problem)"
+printf 'project-panel-1 restarting 12 \n' >"$STATES"
+check "a restart loop is named, with its last log line" \
+    "the panel keeps restarting (12 restarts):   SQLSTATE[HY000]: General error: 1 no such table: settings (all of it: docker exec panel docker logs project-panel-1)" "$(panel_health_problem)"
+for n in 3 4 5 6 7 8 9 10 11 12; do printf 'project-panel-1 running %s \n' "$n"; done >"$STATES"
+check "a container that keeps coming back is not taken for running" 1 "$(panel_health_problem | grep -c 'restarted 9 times while it was watched')"
+printf 'project-panel-1 exited 0 \n' >"$STATES"
+check "an exited container is named" 1 "$(panel_health_problem | grep -c "^the panel's container is exited: ")"
+printf '\n' >"$STATES"
+check "no container at all is named" "the panel's container is not there" "$(panel_health_problem)"
+
 echo "deploy_panel_image wiring:"
 body=$(sed -n '/^deploy_panel_image() {/,/^}$/p' "$SCRIPT_DIR/installer.sh")
 check "an existing panel's image is read before the deploy" 1 "$(grep -c 'PANEL_IMAGE_BEFORE=$(panel_running_image_id)' <<<"$body")"
@@ -115,6 +144,8 @@ check "and read again after it" 1 "$(grep -c 'PANEL_IMAGE_AFTER=$(panel_running_
 before=$(grep -n 'refresh_panel_image' <<<"$body" | head -n 1 | cut -d: -f1)
 deploy=$(grep -n 'core_artisan "${deploy_args\[@\]}"' <<<"$body" | cut -d: -f1)
 check "the pull comes before project:deploy-archive" 1 "$([ "$before" -lt "$deploy" ] && echo 1 || echo 0)"
+check "a panel that is not up after its deploy fails the deploy" 1 "$(grep -c 'problem=$(panel_health_problem)' <<<"$body")"
+check "with the reason" 1 "$(grep -c 'DEPLOY_ERROR="${DEPLOY_TARGET_LABEL} was deployed into ${PANEL_PROJECT}, but ${problem}"' <<<"$body")"
 
 echo
 echo "${PASS} passed, ${FAIL} failed"

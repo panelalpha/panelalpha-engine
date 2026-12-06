@@ -3515,6 +3515,54 @@ panel_running_image_id() {
         2>/dev/null | tr -d '\r' | tail -n 1 || true
 }
 
+# The panel's container as its project's Docker reports it: "<name> <status>
+# <restart count> <health>" (health empty without a healthcheck), or nothing.
+panel_container_state() {
+    docker exec "$PANEL_PROJECT" sh -c \
+        'id=$(docker ps -aq --filter label=com.docker.compose.service=panel | head -n 1); [ -n "$id" ] && docker inspect --format "{{.Name}} {{.State.Status}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{end}}" "$id"' \
+        2>/dev/null | tr -d '\r' | sed 's#^/##' | tail -n 1 || true
+}
+
+# Nothing when the panel's container runs and stays up (no restart across
+# PANEL_SETTLE_SECONDS, healthy if it has a healthcheck) within
+# PANEL_HEALTH_SECONDS; otherwise what is wrong, with its last log line. A deploy
+# can return while the container restart-loops (a panel that cannot migrate),
+# and an install must not then say the panel is there.
+panel_health_problem() {
+    local waited=0 settle="${PANEL_SETTLE_SECONDS:-10}" limit="${PANEL_HEALTH_SECONDS:-120}" step=5
+    local state name status restarts health previous='' stable=0 last
+    while :; do
+        state=$(panel_container_state)
+        read -r name status restarts health <<<"$state"
+        if [ "$status" = running ] && { [ -z "$health" ] || [ "$health" = healthy ]; } && [ "$restarts" = "${previous:-$restarts}" ]; then
+            stable=$((stable + step))
+            [ "$stable" -ge "$settle" ] && return 0
+        else
+            stable=0
+        fi
+        previous="$restarts"
+        [ "$waited" -ge "$limit" ] && break
+        sleep "$step"
+        waited=$((waited + step))
+    done
+    if [ -z "$state" ]; then
+        printf '%s' "the panel's container is not there"
+        return 0
+    fi
+    last=$(docker exec "$PANEL_PROJECT" docker logs --tail 20 "$name" 2>&1 | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c1-200 || true)
+    if [ "$status" = restarting ] || { [ -n "$restarts" ] && [ "$restarts" -gt 0 ] && [ "$status" != running ]; }; then
+        printf '%s' "the panel keeps restarting (${restarts} restarts)"
+    elif [ "$status" = running ] && [ -n "$health" ] && [ "$health" != healthy ]; then
+        printf '%s' "the panel runs but is ${health}"
+    elif [ "$status" = running ]; then
+        printf '%s' "the panel restarted ${restarts} times while it was watched"
+    else
+        printf '%s' "the panel's container is ${status}"
+    fi
+    [ -n "$last" ] && printf '%s' ": ${last}"
+    printf '%s' " (all of it: docker exec ${PANEL_PROJECT} docker logs ${name})"
+}
+
 # sha256:<first 12>, for messages.
 short_image_id() {
     local id="${1#sha256:}"
@@ -3613,6 +3661,13 @@ deploy_panel_image() {
 
     DEPLOY_PROJECT_NAME="$PANEL_PROJECT"
     DEPLOY_PROJECT_URL="$PANEL_URL"
+    local problem
+    problem=$(panel_health_problem)
+    if [ -n "$problem" ]; then
+        DEPLOY_FAILED=1
+        DEPLOY_ERROR="${DEPLOY_TARGET_LABEL} was deployed into ${PANEL_PROJECT}, but ${problem}"
+        echo_warning "$DEPLOY_ERROR"
+    fi
     if [ "$creating" != 1 ]; then
         # An update: the admin and the Hub pairing were settled on the first boot.
         DEPLOY_UPDATED=1
@@ -4231,7 +4286,14 @@ finish_installation() {
         return
     fi
 
-    if [ "$ENGINE_OP" = update ]; then
+    if [ "${DEPLOY_FAILED:-0}" = 1 ] && [ -n "$DEPLOY_IMAGE" ]; then
+        # An edition install is about its panel: the engine under it is not the news.
+        if [ "$ENGINE_OP" = update ]; then
+            echo_warning "PanelAlpha engine has been updated, but the panel is not running; see below."
+        else
+            echo_warning "PanelAlpha engine has been installed, but the panel is not running; see below."
+        fi
+    elif [ "$ENGINE_OP" = update ]; then
         echo_info "PanelAlpha engine has been successfully updated!"
     else
         echo_info "PanelAlpha engine has been successfully installed!"
