@@ -199,9 +199,9 @@ module cache {
   respCookieCache 1
   ignoreReqCacheCtrl 0
   ignoreRespCacheCtrl 0
-  enableCache 1
+  enableCache 0
   expireInSeconds 43200
-  enablePrivateCache 1
+  enablePrivateCache 0
   privateExpireInSeconds 3600
   ls_enabled 1
 }
@@ -350,9 +350,9 @@ module cache {
   respCookieCache 1
   ignoreReqCacheCtrl 0
   ignoreRespCacheCtrl 0
-  enableCache 1
+  enableCache 0
   expireInSeconds 43200
-  enablePrivateCache 1
+  enablePrivateCache 0
   privateExpireInSeconds 3600
   ls_enabled 1
 }

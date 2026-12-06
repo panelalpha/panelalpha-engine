@@ -164,7 +164,9 @@ vhssl  {
 }
 @endif
 
-module cache {
+module cache {{{-- LSCache keeps what the application marks cacheable (X-LiteSpeed-Cache-Control, as the LiteSpeed
+     Cache plugin sends), never every response: with the policy on, a PHP page without Cache-Control headers was kept
+     for an hour per visitor and twelve publicly, so a changed site, PHP setting or logged-in page showed the old one. --}}
   storagePath {{ $cache_store_path }}
   checkPrivateCache 1
   checkPublicCache 1
@@ -175,9 +177,9 @@ module cache {
   respCookieCache 1
   ignoreReqCacheCtrl 0
   ignoreRespCacheCtrl 0
-  enableCache 1
+  enableCache 0
   expireInSeconds 43200
-  enablePrivateCache 1
+  enablePrivateCache 0
   privateExpireInSeconds 3600
   ls_enabled {{ $cache_enabled }}
 }

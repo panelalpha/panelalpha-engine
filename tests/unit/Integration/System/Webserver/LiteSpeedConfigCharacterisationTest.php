@@ -129,6 +129,27 @@ class LiteSpeedConfigCharacterisationTest extends TestCase
         $this->assertSnapshot('litespeed-serial-first', $this->host->snapshot());
     }
 
+    /**
+     * The .118 run: on OpenLiteSpeed a saved PHP setting did not show for minutes. Each vhost turned LSCache's policy
+     * on, so every PHP response without Cache-Control headers was cached (an hour per visitor, twelve publicly), and
+     * phpinfo() answered from the cache. Only what the application marks cacheable is kept, as on LiteSpeed.
+     */
+    public function test_openlitespeed_caches_only_what_the_application_marks_cacheable(): void
+    {
+        (new Openlitespeed($this->host))->rebuildConfig();
+
+        $vhosts = implode("\n", array_filter(
+            $this->host->files,
+            static fn (string $path): bool => str_contains($path, '/openlitespeed/vhosts/'),
+            ARRAY_FILTER_USE_KEY,
+        ));
+        $this->assertGreaterThan(0, substr_count($vhosts, "module cache {\n"));
+        $this->assertSame(substr_count($vhosts, "module cache {\n"), substr_count($vhosts, "\n  enableCache 0\n"));
+        $this->assertSame(substr_count($vhosts, "module cache {\n"), substr_count($vhosts, "\n  enablePrivateCache 0\n"));
+        $this->assertStringNotContainsString('enableCache 1', $vhosts);
+        $this->assertStringNotContainsString('enablePrivateCache 1', $vhosts);
+    }
+
     public function test_litespeed_serial_number_replaces_and_prunes_backups(): void
     {
         $this->seedSerialBackups('litespeed');
