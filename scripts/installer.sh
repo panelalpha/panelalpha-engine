@@ -2383,7 +2383,34 @@ prepare_engine_images() {
         ensure_engine_image "$service" "$image" "$sources" "${compose[@]}" ||
             echo_error "Could not build the ${service} image; the engine was not changed"
     done <<<"$images"
-    rm -f "$src/docker-compose.yml-webserver" "$src/docker-compose.yml-php-server" "$src/docker-compose.yml-proxy-internal"
+    prepare_kept_webserver_images "$images" "${compose[@]}"
+    rm -f "$src/docker-compose.yml-webserver" "$src/docker-compose.yml-php-server"
+}
+
+engine_image_present() { # <image>
+    docker image inspect --format '{{ index .Config.Labels "panelalpha.sources.sha256" }}' "$1" >/dev/null 2>&1
+}
+
+# A webserver image the host keeps but does not run, left by an earlier switch, is brought to this release's sources too:
+# its tag stays the same across releases and compose only pulls what is missing, so a later switch would otherwise start
+# the image an older release built. One the host does not have is left to the switch that needs it.
+prepare_kept_webserver_images() { # <images prepared> <compose command...>
+    local prepared=$'\n'"$(cut -f2 <<<"$1")"$'\n' src="$INSTALL_DIR/src" variant images service image context dockerfile sources
+    shift
+    ln -sfn docker-compose.yml-php-server-account "$src/docker-compose.yml-php-server"
+    for variant in apache nginx openlitespeed litespeed; do
+        [ -f "$src/docker-compose.yml-$variant" ] || continue
+        cp "$src/docker-compose.yml-$variant" "$src/docker-compose.yml-webserver"
+        images=$(engine_built_images "$@") || continue
+        while IFS=$'\t' read -r service image context dockerfile; do
+            [[ "$prepared" == *$'\n'"$image"$'\n'* ]] && continue
+            prepared+="$image"$'\n'
+            engine_image_present "$image" || continue
+            sources=$(engine_image_sources "$context" "$dockerfile") || continue
+            ensure_engine_image "$service" "$image" "$sources" "$@" ||
+                echo_warning "Could not rebuild the ${service} image ${image}; a switch to ${variant} builds it"
+        done <<<"$images"
+    done
 }
 
 install_panelalpha_engine() {

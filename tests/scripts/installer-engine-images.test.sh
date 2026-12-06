@@ -12,7 +12,8 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 for fn in engine_image_inputs engine_image_sources engine_image_built_from engine_built_images \
-    engine_published_sources engine_retag_built_from ensure_engine_image prepare_engine_images; do
+    engine_published_sources engine_retag_built_from ensure_engine_image prepare_engine_images engine_image_present \
+    prepare_kept_webserver_images; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -35,6 +36,7 @@ echo_error() {
     echo "error:$1"
     exit 101
 }
+echo_warning() { echo "warning:$1"; }
 
 INSTALL_DIR="$TMP/install"
 PANELALPHA_DIR="$TMP/opt"
@@ -42,7 +44,15 @@ SRC="$INSTALL_DIR/src"
 
 # The services the stub compose file builds: service <TAB> Dockerfile. sites-db and core-db share one image.
 SERVICES=$'core\tDockerfile-core\nroot-broker\tDockerfile-root-broker\nmail\tDockerfile-exim\nsites-db\tDockerfile-database\ncore-db\tDockerfile-database'
-image_of() { case "$1" in sites-db | core-db) echo image-database ;; *) echo "image-$1" ;; esac; }
+# A webserver variant's stub file reads "variant <name>": it adds sites-http, built from Dockerfile-<name>.
+variant() { sed -n 's/^variant //p' "$SRC/docker-compose.yml-webserver" 2>/dev/null; }
+image_of() {
+    case "$1" in
+    sites-db | core-db) echo image-database ;;
+    sites-http) echo "image-$(variant)" ;;
+    *) echo "image-$1" ;;
+    esac
+}
 
 # Stub state in $TMP: local/<image>, registry/<image>, unbuildable and unreadable (the registry cannot be asked).
 docker() {
@@ -58,7 +68,7 @@ docker() {
             cp "$SRC/docker-compose.yml-webserver" "$TMP/webserver-read"
             while IFS=$'\t' read -r s f; do
                 printf '"%s":{"image":"%s","build":{"context":"%s","dockerfile":"%s"}}\n' "$s" "$(image_of "$s")" "$SRC/dockerfiles" "$f"
-            done <<<"$SERVICES" | paste -sd, | sed 's/^/{"name":"shared-hosting","services":{"sites-dns-plain":{"image":"x"},/; s/$/}}/'
+            done < <(printf '%s\n' "$SERVICES"; [ -n "$(variant)" ] && printf 'sites-http\tDockerfile-%s\n' "$(variant)") | paste -sd, | sed 's/^/{"name":"shared-hosting","services":{"sites-dns-plain":{"image":"x"},/; s/$/}}/'
             ;;
         *" pull "*)
             [ -f "$TMP/local/$image" ] && [[ " ${args[*]} " != *" --policy always "* ]] && return 0
@@ -241,6 +251,43 @@ check "the webserver image is prepared under the release's tag, not the one the 
     "0|    image: ghcr.io/panelalpha/app-nginx:v2.4.0" "$?|$(grep '^    image:' "$TMP/webserver-read")"
 check "and the host's copy is left for the update to refresh" "    image: ghcr.io/panelalpha/app-nginx:v2.3.1" \
     "$(grep '^    image:' "$PANELALPHA_DIR/shared-hosting/docker-compose.yml-webserver")"
+release
+
+variants() { local v; for v in apache nginx openlitespeed litespeed; do echo "variant $v" >"$SRC/docker-compose.yml-$v"; done; }
+OLS=$(engine_image_sources "$SRC/dockerfiles" Dockerfile-openlitespeed)
+NGINX=$(engine_image_sources "$SRC/dockerfiles" Dockerfile-nginx)
+
+host
+all_local
+variants
+printf '%s' 'an older release' >"$TMP/local/image-openlitespeed"
+printf '%s' "$NGINX" >"$TMP/local/image-nginx"
+touch "$TMP/unreadable"
+out=$(prepare_engine_images)
+check "a webserver image the host keeps but does not run is rebuilt from this release; a current one and a missing one are not" \
+    "0|sites-http|$OLS|no|no" \
+    "$?|$(builds)|$(cat "$TMP/local/image-openlitespeed")|$([ -e "$TMP/local/image-apache" ] && echo yes || echo no)|$([ -e "$TMP/local/image-litespeed" ] && echo yes || echo no)"
+check "the active images are prepared once, not again per variant; the stale one is looked for in the registry first" \
+    "sites-http" "$(pulls)"
+
+host
+all_local
+variants
+printf '%s' 'an older release' >"$TMP/local/image-openlitespeed"
+printf '%s' "$OLS" >"$TMP/registry/image-openlitespeed"
+echo sites-http >"$TMP/unbuildable"
+out=$(prepare_engine_images)
+check "a kept webserver image built from this release's sources and published is pulled" "0||$OLS" "$?|$(builds)|$(cat "$TMP/local/image-openlitespeed")"
+
+host
+all_local
+variants
+printf '%s' 'an older release' >"$TMP/local/image-openlitespeed"
+touch "$TMP/unreadable"
+echo sites-http >"$TMP/unbuildable"
+out=$(prepare_engine_images)
+check "a kept webserver image that fails to build only warns: the switch to it builds it" \
+    "0|warning:Could not rebuild the sites-http image image-openlitespeed; a switch to openlitespeed builds it" "$?|$(grep warning <<<"$out")"
 release
 
 moved() { # <file under dockerfiles> -- whether each image's hash moves when the file changes, "<core> <broker>"
