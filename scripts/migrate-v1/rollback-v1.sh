@@ -48,7 +48,12 @@ esac
 if [ "$MOVED" = 1 ]; then
     if [ -d "$ENGINE" ]; then
         say "Stopping Engine 2.x and its accounts"
-        for u in $ACCOUNTS; do docker rm -f "$u" >/dev/null 2>&1 || true; done
+        # Every account 2.x runs, not only 1.0's: a project made on 2.x after the move (a Docker project, the panel)
+        # would otherwise stay as a stopped container that Docker starts again at its next restart, and its bind
+        # mounts would recreate users/<name> as empty directories in whichever engine tree is in place then.
+        for u in $ACCOUNTS $(cd "$ENGINE/users" 2>/dev/null && ls -d -- */ 2>/dev/null | tr -d /); do
+            docker rm -f "$u" >/dev/null 2>&1 || true
+        done
         if [ -f "$ENGINE/docker-compose.yml" ]; then
             (cd "$ENGINE" && COMPOSE_PROFILES='*' docker compose down --remove-orphans) || true
         fi
