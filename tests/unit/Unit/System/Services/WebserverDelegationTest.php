@@ -274,6 +274,12 @@ class WebserverDelegationTest extends TestCase
                 return $this->php;
             }
 
+            /** The running containers are the host's, read through the broker: not what this test is about. */
+            public function servers(): array
+            {
+                return [];
+            }
+
             public function driver(?string $slug = null): WebserverInterface
             {
                 return $slug !== null && $slug !== 'nginx-proxy' && $this->backend !== null ? $this->backend : $this->fixed;

@@ -10,6 +10,7 @@ use App\System\Services\Webserver\WebserverServers;
 use Illuminate\Support\Facades\Cache;
 use ReflectionProperty;
 use Tests\Support\InMemoryDatabase;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
@@ -83,7 +84,7 @@ class WebserverServersTest extends TestCase
 
         $this->assertSame(['front', 'php_webserver'], array_column($servers, 'role'));
         $this->assertSame(['php_webserver', 'sites-backend', 'apache', 'Apache', '2.4.66', true, 'running'], self::summary($servers[1]));
-        $this->assertSame([['port' => 8098, 'address' => '127.0.0.1', 'purpose' => 'php_sites']], $servers[1]['ports']);
+        $this->assertSame([['port' => 8098, 'address' => TestNetwork::LOOPBACK, 'purpose' => 'php_sites']], $servers[1]['ports']);
         $this->assertContains('compose.phpServerApacheVersion', $this->host->asked, 'read in sites-backend, not in the front');
         $this->assertNotContains('compose.apacheVersion', $this->host->asked);
     }
@@ -109,7 +110,7 @@ class WebserverServersTest extends TestCase
         $this->assertSame(['internal_proxy', 'sites-proxy', 'nginx-proxy', 'nginx-proxy', '1.31.8', true, 'running'], self::summary($servers[1]));
         $this->assertSame([80, 443], array_column($servers[0]['ports'], 'port'), 'the edge holds 80/443 only');
         $this->assertSame(
-            [['port' => 8099, 'address' => '127.0.0.1', 'purpose' => 'internal_http'], ['port' => 8443, 'address' => '*', 'purpose' => 'admin_area']],
+            [['port' => 8099, 'address' => TestNetwork::LOOPBACK, 'purpose' => 'internal_http'], ['port' => 8443, 'address' => '*', 'purpose' => 'admin_area']],
             $servers[1]['ports'],
             'the internal proxy keeps the Admin Area port'
         );

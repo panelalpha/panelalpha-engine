@@ -148,6 +148,12 @@ class WebserverTest extends TestCase
             {
                 return 'account';
             }
+
+            /** The running containers are the host's, read through the broker: not what this test is about. */
+            public function servers(): array
+            {
+                return [];
+            }
         };
 
         $webserver->rebuildDomains();
@@ -184,6 +190,12 @@ class WebserverTest extends TestCase
             public function phpServer(): string
             {
                 return 'account';
+            }
+
+            /** The running containers are the host's, read through the broker: not what this test is about. */
+            public function servers(): array
+            {
+                return [];
             }
         };
 

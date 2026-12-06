@@ -213,6 +213,7 @@ final class DockerBrokerCases
         $logins = ['alice', 'bob_2'];
 
         yield 'engineRunningServices' => [fn () => $s()->runningServices(), false];
+        yield 'engineWebserverContainers' => [fn () => $s()->webserverContainers(), false];
         yield 'nginxConfigTest' => [fn () => $s()->nginxConfigTest(), true];
         yield 'apacheConfigTest' => [fn () => $s()->apacheConfigTest(), true];
         yield 'openTcpSockets' => [fn () => $s()->openTcpSockets(), false];
@@ -230,6 +231,9 @@ final class DockerBrokerCases
         yield 'phpServerApacheRestart' => [fn () => $s()->phpServerApacheRestart(), false];
         yield 'phpServerNginxReload' => [fn () => $s()->phpServerNginxReload(), false];
         yield 'phpServerLitespeedControl' => [fn () => $s()->phpServerLitespeedControl('condrestart'), false];
+        yield 'phpServerNginxVersion' => [fn () => $s()->phpServerNginxVersion(), false];
+        yield 'phpServerApacheVersion' => [fn () => $s()->phpServerApacheVersion(), false];
+        yield 'phpServerLitespeedVersion' => [fn () => $s()->phpServerLitespeedVersion(), false];
         yield 'litespeedResetAdminPassword' => [fn () => $s()->litespeedResetAdminPassword(), false];
         yield 'eximUpdateConfig' => [fn () => $s()->eximUpdateConfig(), false];
         yield 'eximRestart' => [fn () => $s()->eximRestart(), false];
