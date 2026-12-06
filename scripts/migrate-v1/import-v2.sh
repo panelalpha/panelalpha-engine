@@ -101,6 +101,30 @@ else
         die "the switch to $WEBSERVER at the edge did not finish (edge: ${edge:-none}, internal proxy: ${internal:-none})"
     fi
 fi
+# The rebuild above writes each account's php/<version>/ from 2.x's templates, an empty custom.ini included: 1.0's
+# settings go back over it, and an account that has any restarts so its PHP handler reads them.
+say "PHP custom.ini settings back over the rebuilt accounts"
+tar xzpf "$IN/account-config.tgz" -C "$ENGINE" --numeric-owner --wildcards 'users/*/php/*/custom.ini' 2>/dev/null || true
+for u in $ACCOUNTS; do
+    if [ -n "$(find "$ENGINE/users/$u/php" -name custom.ini -size +0 2>/dev/null | head -n1)" ]; then
+        docker restart "$u" >/dev/null 2>&1 || say "    could not restart $u: its PHP settings apply at its next restart"
+    fi
+done
+
+# FTP and SFTP logins: core's rows are imported, but the servers read their own files. pure-ftpd rebuilds its .pdb
+# from the passwd file and the SFTP container syncs its users from logins.conf when they start; the SSH host keys
+# stay the ones clients already trust.
+if [ -f "$IN/logins.tgz" ]; then
+    say "FTP and SFTP logins, and the SFTP host keys"
+    tar xzpf "$IN/logins.tgz" -C "$ENGINE" --numeric-owner
+    for svc in ftp sftp; do
+        c=$(docker ps -a --format '{{.Names}}' | grep -xE "shared-hosting-($svc|pure-$svc)-1" | head -n1)
+        if [ -n "$c" ]; then
+            docker restart "$c" >/dev/null 2>&1 || say "    could not restart $c"
+        fi
+    done
+fi
+
 # What the installer runs over existing accounts on every update; there were none when it ran.
 artisan project:network:move --all || true
 artisan projects:php-config:refresh --all || true

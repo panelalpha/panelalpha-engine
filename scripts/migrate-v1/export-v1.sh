@@ -92,10 +92,17 @@ echo "FLUSH PRIVILEGES;" >>"$OUT/sites-users.sql"
 chmod 600 "$OUT/sites-users.sql"
 printf '    %s databases, %s database users\n' "$(echo "$DBS" | wc -l)" "$(grep -c '^CREATE USER' "$OUT/sites-users.sql")"
 
-say "Saving account configuration (certificates, crontabs, PHP settings) and host configuration"
+say "Saving account configuration (certificates, crontabs, PHP settings), FTP/SFTP logins and host configuration"
 (cd "$ENGINE" && tar czpf "$OUT/account-config.tgz" --numeric-owner \
     $(for u in $ACCOUNTS; do for p in ssl-certs crontabs php; do [ -e "users/$u/$p" ] && echo "users/$u/$p"; done; done) \
     $( [ -d config/modsecurity ] && echo config/modsecurity))
+# FTP and SFTP logins live in the engine tree, not in core: pure-ftpd's passwd file (its .pdb is rebuilt from it at
+# start) and the SFTP container's logins.conf, with the SSH host keys clients already trust.
+(cd "$ENGINE" && tar czpf "$OUT/logins.tgz" --numeric-owner --ignore-failed-read \
+    pureftpd/pureftpd.passwd config/sftp/logins.conf \
+    config/sftp/ssh_host_ed25519_key config/sftp/ssh_host_ed25519_key.pub \
+    config/sftp/ssh_host_rsa_key config/sftp/ssh_host_rsa_key.pub 2>/dev/null) || true
+chmod 600 "$OUT/logins.tgz" 2>/dev/null || true
 tar czpf "$OUT/host-config.tgz" --numeric-owner -C / --ignore-failed-read \
     etc/csf etc/letsencrypt var/lib/letsencrypt etc/cron.d/panelalpha-letsencrypt etc/monit/conf.d/panelalpha.conf \
     etc/passwd etc/group etc/shadow etc/gshadow 2>/dev/null || true
