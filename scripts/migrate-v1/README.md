@@ -45,7 +45,7 @@ All run as root and work on their own, in this order.
 |---|---|
 | `inventory.sh <dir> [--columns-from <dir>] [--no-files]` | read-only snapshot. It covers core records with secrets hashed, from MySQL on 1.0 and SQLite on 2.x; every tenant table's row count and `CHECKSUM TABLE`; database users, grants and password hashes; each account's crontab, PHP `custom.ini` and linux user; every domain over HTTP and HTTPS (status, redirect, `<title>`, certificate fingerprint); and, without `--no-files`, a sha256 of every file in every home. `API_TOKEN=` adds the API's answers |
 | `export-v1.sh [<dir>]` | stops the API, scheduler, FTP/SFTP, the webserver and every account. It exports core's records as JSON, the tenant databases, their users and grants (`SHOW CREATE USER`, so passwords move as hashes), and the per-table checksums. It records the webserver and a LiteSpeed serial, and saves account certificates, crontabs, PHP settings, custom ModSecurity rules and host config (`/etc/csf`, `/etc/letsencrypt`, cron, monit). Then it stops 1.0, copies its volumes to `v1backup_*` (checked file by file before an original is removed) and moves the tree to `shared-hosting-v1` |
-| `import-v2.sh [<dir>]` | loads the tenant databases and users, then **compares every table with the export and stops before any site starts on a difference**. Loads core's records with `import-core.php`, all or nothing. Restores certificates, crontabs, PHP settings and ModSecurity rules. Puts 1.0's webserver back (`webserver.sh --set <it> --classic-only`, which rebuilds every account on that webserver's stack) or runs `project:rebuild --all`. Then runs what the installer runs over existing accounts on an update |
+| `import-v2.sh [<dir>]` | loads the tenant databases and users, then **compares every table with the export and stops before any site starts on a difference**. Loads core's records with `import-core.php`, all or nothing. Restores certificates, crontabs, PHP settings and ModSecurity rules. Puts 1.0's webserver back at the edge (`webserver.sh --proxy-server <it>`, which rebuilds every account on that webserver's stack and starts the internal nginx-proxy behind it), checks that the edge and internal-proxy links name that flow, or runs `project:rebuild --all` when 1.0 ran nginx-proxy. Then runs what the installer runs over existing accounts on an update |
 | `import-core.php <dir>` | runs inside core and inserts the rows with their ids. Columns 2.x dropped are reported, columns it added keep their defaults. Tokens keep their ids, which are part of every token (`<id>|<secret>`), and move under `Admin::rootAccount()`. Only the `modsec` and `exim` settings are carried. It refuses a core that already has projects |
 | `compare.sh <before> <after>` | per area, `SAME` or the diff. Cron jobs are compared decoded (2.x wraps each in `cron-run` with base64), page titles trimmed (OpenLiteSpeed pads its redirect page) |
 | `rollback-v1.sh [<dir>]` | puts 1.0 back from any point after the export began: never set aside, set aside with 2.x half installed, or with 2.x running. It keeps 2.x's tree as `shared-hosting-v2-<time>`, restores the volumes, disables 2.x's boot units and turns ufw and fail2ban off. It reinstalls CSF with 1.0's own `scripts/csf.sh` and restores `/etc/csf`. Then **`csf -ra` and only after it `systemctl restart docker`**: a CSF restart flushes Docker's NAT, and the other order leaves every container without outbound traffic while sites on the host network still answer |
@@ -73,7 +73,7 @@ bash compare.sh /opt/panelalpha/migration/before /opt/panelalpha/migration/after
 | Certificates | `users/<account>/ssl-certs`. Let's Encrypt lineages stay in `/etc/letsencrypt` |
 | Crontabs, PHP `custom.ini` | per account |
 | ModSecurity mode and custom rules | `settings.modsec` + `rulesets/custom/rules/custom.conf` |
-| Webserver | Apache, Nginx, LiteSpeed (with its serial) or OpenLiteSpeed come back behind `webserver.sh --classic-only`. 2.x's API still refuses that switch |
+| Webserver | Apache, Nginx, LiteSpeed (with its serial) or OpenLiteSpeed come back at the edge (`webserver.sh --proxy-server`): they hold 80/443 and serve the PHP sites, and nginx-proxy runs behind them on 127.0.0.1:8099 |
 | API tokens | kept with their ids and hashes, so a panel's token keeps working: Sanctum finds a token by the id it starts with |
 
 | Not carried over | Why |
@@ -83,11 +83,13 @@ bash compare.sh /opt/panelalpha/migration/before /opt/panelalpha/migration/after
 | CSF itself | 2.x's installer moves the host to ufw + fail2ban, porting the `csf.allow`/`csf.deny` rules it can |
 | v1 API compatibility | 2.x serves most project routes under `/api/users` too, but `/api/csf/*` is gone. Panel and engine are upgraded together |
 
-**DinD projects need nginx-proxy.** A host moved with its OpenLiteSpeed, Apache, Nginx or
-LiteSpeed serves its PHP hosting projects as before, but a git-deployed project cannot be
-created there until `webserver.sh --set nginx-proxy` (which rebuilds every account on
-2.x's Apache stack). `webserver.sh --set <other> --classic-only` refuses while any DinD
-project exists.
+**Edge mode.** A host moved with its OpenLiteSpeed, Apache, Nginx or LiteSpeed keeps that
+server on 80/443 (`docker-compose.yml-webserver` names it) and serves its PHP sites as before.
+The internal nginx-proxy (`docker-compose.yml-proxy-internal` →
+`docker-compose.yml-proxy-internal-nginx-proxy`) answers on 127.0.0.1:8099 for Docker projects
+and the panel, which the edge server's generic vhost sends there. Both links are needed: a 1.x
+front without the internal link stays non-edge. The installer's front migration on a later
+update leaves an edge-mode host alone (`internal_proxy_server`).
 
 ## Expected differences
 
@@ -108,14 +110,15 @@ fine with both.
 
 ## Engine changes that came with it
 
-- **Redirect URL and force-HTTPS on Apache, Nginx, LiteSpeed and OpenLiteSpeed.** 2.x passed
-  them to nginx-proxy only, so on the other four they were stored and shown but never
-  served: HTTP answered 200 instead of 301. 1.0 served them on all four. `DomainRedirect`
-  now feeds every driver. Tests: `WebserverDomainRedirectTest`, 8 of 16 fail without the fix.
-- **`webserver.sh --classic-only`**, and the LiteSpeed/OpenLiteSpeed default config seeded
-  into the empty config directory before the switch. `update-cloudflare-ips.sh` leaves a
-  file there, so the entrypoint skipped its defaults and the webserver never started: the
-  fix 1.0.23 had as `8fbf3c87d7`.
+- **Redirect URL and force-HTTPS on Apache, Nginx, LiteSpeed and OpenLiteSpeed** are rendered
+  by every driver (`siteRedirectTemplateVars`, in 2.5.0). Engine 1.0.23.6 stored both on
+  every webserver but rendered them only on nginx-proxy: on Apache, Nginx and OpenLiteSpeed
+  it answered 200 where they were set. After the move those sites answer 301 as configured,
+  so `compare.sh` lists them as different.
+- **Edge mode** (`webserver.sh --proxy-server`, design C) replaced the earlier
+  `--classic-only` switch, which left no nginx-proxy and refused a host with Docker
+  projects. It seeds the LiteSpeed/OpenLiteSpeed default config into the empty config
+  directory itself.
 
 ## Known defects worked around
 

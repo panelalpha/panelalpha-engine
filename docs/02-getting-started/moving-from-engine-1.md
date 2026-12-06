@@ -64,10 +64,11 @@ and says so. Your sites come back as they were when the move began.
 
 - **Firewall.** Engine 2 uses ufw and fail2ban instead of CSF. Rules from CSF's allow and
   deny lists are carried over where ufw can express them.
-- **Webserver.** Your sites keep the webserver they had. Engine 2 serves projects deployed
-  from git (DinD projects) only behind its default webserver, nginx-proxy. To deploy one on
-  this VPS, switch to nginx-proxy first:
-  `bash /opt/panelalpha/shared-hosting/scripts/webserver.sh --set nginx-proxy`.
+- **Webserver.** Your sites keep the webserver they had: Apache, Nginx, LiteSpeed or
+  OpenLiteSpeed stays on ports 80 and 443 and serves them itself. Engine 2's own
+  nginx-proxy runs behind it, on `127.0.0.1:8099`, for projects deployed from git and for
+  the panel, so you can deploy those on this VPS too. An engine update keeps it this way.
+  `bash /opt/panelalpha/shared-hosting/scripts/webserver.sh` shows the request flow.
 - **Server metrics history** starts again from the move.
 
 ## Going back to Engine 1.0
