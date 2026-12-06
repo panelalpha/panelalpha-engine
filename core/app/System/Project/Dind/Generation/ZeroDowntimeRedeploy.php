@@ -427,6 +427,7 @@ final class ZeroDowntimeRedeploy
         // domain. It follows the copy with the rules, or the panel answers 502 while its container is replaced.
         $this->appLiteFrom ??= (new AppLiteUpstream($this->project->system()->webserver(), $this->project->username()))->port();
         if ($this->appLiteFrom !== null) {
+            $this->logger->info("The panel's own address follows it too: its catch-all and Admin Area on port {$this->switched[$this->servedPort]}, not on {$this->servedPort} while that container is replaced");
             $this->moveAppLite($this->switched[$this->servedPort]);
         }
         $state->put(GenerationState::NEXT, ['project' => $nextProject, 'routed' => $this->routedPort, 'routes' => $this->switched, 'rules' => $this->movedRules]
@@ -1277,6 +1278,7 @@ final class ZeroDowntimeRedeploy
         (new RouteSwitch($this->project->system(), $this->project->username()))->move($map, $this->movedRules);
         if ($this->appLiteFrom !== null) {
             // Before the copy goes: the replaced container answers here, and the front names it again.
+            $this->logger->info("The panel's own address is back on port {$this->appLiteFrom}");
             $this->moveAppLite($this->appLiteFrom);
             $this->appLiteFrom = null;
         }
