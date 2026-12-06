@@ -240,7 +240,8 @@ class Rebuild extends ProjectFleetCommand
             foreach ($this->webservers as $webserver) {
                 try {
                     $dir = $this->system->engineDirPath()."/webserver-config/{$webserver}/vhosts";
-                    $this->system->exec("rm -rf {$dir}/* {$dir}/.*");
+                    // .[!.]* and ..?* match every dot entry but . and .., which rm refuses aloud.
+                    $this->system->exec("rm -rf {$dir}/* {$dir}/.[!.]* {$dir}/..?*");
                 } catch (\Exception) {
                 }
             }

@@ -2324,10 +2324,26 @@ engine_retag_built_from() { # <image> <sources hash>
     [ -n "$other" ] && docker tag "$other" "$1"
 }
 
+# How many engine images this run built, pulled or retagged; prepare_engine_images says so, or that none needed it.
+ENGINE_IMAGES_CHANGED=0
+
+engine_image_id() { # <image>
+    docker image inspect --format '{{.Id}}' "$1" 2>/dev/null || true
+}
+
+# ensure_engine_image_now, counting the image when it changed.
+ensure_engine_image() { # <service> <image> <sources> <compose command...>
+    local before rc=0
+    before=$(engine_image_id "$2")
+    ensure_engine_image_now "$@" || rc=$?
+    [ "$(engine_image_id "$2")" = "$before" ] || ENGINE_IMAGES_CHANGED=$((ENGINE_IMAGES_CHANGED + 1))
+    return "$rc"
+}
+
 # A published image built from these sources is pulled, over a local copy of that tag too, so a rebuild of them reaches the
 # host; one built from other sources is never pulled; then the host's image counts only when built from these sources, else
 # it is built here.
-ensure_engine_image() { # <service> <image> <sources> <compose command...>
+ensure_engine_image_now() { # <service> <image> <sources> <compose command...>
     local service="$1" image="$2" sources="$3" published
     shift 3
     published=$(engine_published_sources "$image")
@@ -2385,6 +2401,24 @@ prepare_engine_images() {
     done <<<"$images"
     prepare_kept_webserver_images "$images" "${compose[@]}"
     rm -f "$src/docker-compose.yml-webserver" "$src/docker-compose.yml-php-server"
+    if [ "$ENGINE_IMAGES_CHANGED" = 0 ]; then
+        echo_info "Engine images: nothing to rebuild"
+    else
+        echo_info "Engine images: ${ENGINE_IMAGES_CHANGED} rebuilt or pulled"
+    fi
+    remove_stale_engine_image_tags
+}
+
+# An engine-* tag ending in -prev (a copy kept by hand before a rebuild) that no container runs: nothing names it,
+# so it only holds the old image's space. Removing the tag removes the image only when no other tag names it.
+remove_stale_engine_image_tags() {
+    local tag
+    while read -r tag; do
+        [ -n "$tag" ] || continue
+        [ -z "$(docker ps -aq --filter "ancestor=${tag}" 2>/dev/null)" ] || continue
+        docker rmi "$tag" >/dev/null 2>&1 && echo_info "Removed the leftover image tag ${tag}"
+    done < <(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '(^|/)engine-[a-z0-9-]+:[^ ]*-prev$' || true)
+    return 0
 }
 
 engine_image_present() { # <image>

@@ -315,7 +315,7 @@ class RebuildCommandTest extends TestCase
         $this->assertSame(0, $this->rebuild(['--project' => 'bob', '--wipe-vhosts-dir' => true]));
 
         $dir = app(System::class)->engineDirPath().'/webserver-config/nginx-proxy/vhosts';
-        $this->assertSame(['bob wipe configs', 'bob rebuild', "rm -rf {$dir}/* {$dir}/.*", 'host vhosts'], $this->calls);
+        $this->assertSame(['bob wipe configs', 'bob rebuild', "rm -rf {$dir}/* {$dir}/.[!.]* {$dir}/..?*", 'host vhosts'], $this->calls);
     }
 
     public function test_a_failed_wipe_of_the_directory_still_rebuilds_the_host_vhosts(): void

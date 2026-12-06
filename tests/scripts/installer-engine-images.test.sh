@@ -12,8 +12,8 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 for fn in engine_image_inputs engine_image_sources engine_image_built_from engine_built_images \
-    engine_published_sources engine_retag_built_from ensure_engine_image prepare_engine_images engine_image_present \
-    prepare_kept_webserver_images; do
+    engine_published_sources engine_retag_built_from ensure_engine_image ensure_engine_image_now engine_image_id \
+    prepare_engine_images engine_image_present prepare_kept_webserver_images remove_stale_engine_image_tags; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -37,6 +37,8 @@ echo_error() {
     exit 101
 }
 echo_warning() { echo "warning:$1"; }
+echo_info() { echo "info:$1"; }
+ENGINE_IMAGES_CHANGED=0
 
 INSTALL_DIR="$TMP/install"
 PANELALPHA_DIR="$TMP/opt"
@@ -87,16 +89,26 @@ docker() {
         [ -f "$TMP/registry/${!#}" ] && cat "$TMP/registry/${!#}"
         ;;
     image)
+        if [ "$2 $3 $4" = 'inspect --format {{.Id}}' ]; then
+            [ -f "$TMP/local/${!#}" ] && printf 'sha256:%s' "$(cat "$TMP/local/${!#}")"
+            return
+        fi
         [ "$2 $3 $4" = 'inspect --format {{ index .Config.Labels "panelalpha.sources.sha256" }}' ] || return 2
         [ -f "$TMP/local/${!#}" ] && cat "$TMP/local/${!#}"
         ;;
     images)
+        if [ "$2" = --format ]; then
+            cat "$TMP/tags" 2>/dev/null
+            return 0
+        fi
         local label="${3#label=panelalpha.sources.sha256=}" f
         for f in "$TMP"/old/"${!#}":*; do
             [ -f "$f" ] && [ "$(cat "$f")" = "$label" ] && basename "$f"
         done
         true
         ;;
+    ps) grep -qx -- "${4#ancestor=}" "$TMP/running" 2>/dev/null && echo running-id; return 0 ;;
+    rmi) echo "rmi $2" >>"$TMP/calls" ;;
     tag)
         echo "tag $2 $3" >>"$TMP/calls"
         cp "$TMP/old/$2" "$TMP/local/$3"
@@ -124,6 +136,8 @@ host() {
     echo 'COMPOSE_PROFILES=full' >"$PANELALPHA_DIR/shared-hosting/.env"
     : >"$TMP/unbuildable"
     : >"$TMP/calls"
+    rm -f "$TMP/tags" "$TMP/running"
+    ENGINE_IMAGES_CHANGED=0
 }
 local_image() { printf '%s' "$2" >"$TMP/local/$(image_of "$1")"; }
 published() { printf '%s' "$2" >"$TMP/registry/$(image_of "$1")"; }
@@ -289,6 +303,30 @@ out=$(prepare_engine_images)
 check "a kept webserver image that fails to build only warns: the switch to it builds it" \
     "0|warning:Could not rebuild the sites-http image image-openlitespeed; a switch to openlitespeed builds it" "$?|$(grep warning <<<"$out")"
 release
+
+host
+all_local
+touch "$TMP/unreadable"
+out=$(prepare_engine_images)
+check "an update with every image current says there was nothing to rebuild" "info:Engine images: nothing to rebuild" "$(grep '^info:Engine images' <<<"$out")"
+
+host
+all_local
+local_image mail 'an older release'
+touch "$TMP/unreadable"
+out=$(prepare_engine_images)
+check "and says how many it rebuilt" "info:Engine images: 1 rebuilt or pulled" "$(grep '^info:Engine images' <<<"$out")"
+
+host
+all_local
+touch "$TMP/unreadable"
+printf '%s\n' 'ghcr.io/panelalpha/engine-openlitespeed:v2.5.0-prev' 'ghcr.io/panelalpha/engine-nginx:v2.5.0-prev' \
+    'ghcr.io/panelalpha/engine-nginx:v2.5.0' 'ghcr.io/other/app:v1-prev' >"$TMP/tags"
+echo 'ghcr.io/panelalpha/engine-nginx:v2.5.0-prev' >"$TMP/running"
+out=$(prepare_engine_images)
+check "a leftover engine -prev tag no container runs is removed; one a container runs, another image's and a release tag are not" \
+    "rmi ghcr.io/panelalpha/engine-openlitespeed:v2.5.0-prev" "$(grep '^rmi' "$TMP/calls")"
+check "  and said" "1" "$(grep -c 'info:Removed the leftover image tag ghcr.io/panelalpha/engine-openlitespeed:v2.5.0-prev' <<<"$out")"
 
 moved() { # <file under dockerfiles> -- whether each image's hash moves when the file changes, "<core> <broker>"
     local core broker
