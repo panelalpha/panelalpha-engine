@@ -3,6 +3,7 @@
 namespace App\System\Project\PhpHosting\WordPress;
 
 use Closure;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Named core operations for a PHP hosting WordPress install. Any is-installed exit other than 0 or 1 is a failure,
@@ -13,6 +14,9 @@ final class Core
     public const VERSION_FILE = 'wp-includes/version.php';
 
     private const DEFAULT_LOCALE = 'en_US';
+
+    /** The structure WordPress itself sets while it installs, when its check that pretty links work passes. */
+    public const PRETTY_PERMALINKS = '/%year%/%monthnum%/%day%/%postname%/';
 
     public const STATE_INSTALLED = 'installed';
 
@@ -222,10 +226,42 @@ final class Core
         }
         $result = $this->cli->runOrFail($args);
         $this->announceInstall($this->cli->installedPath());
+        if (! $this->cli->runsInContainer()) {
+            $this->prettyPermalinksIfLeftPlain();
+        }
 
         return [
             'message' => trim($result['stdout']),
         ];
+    }
+
+    /**
+     * WordPress turns pretty permalinks on while it installs only when a request from the new site to itself answers
+     * (wp_install_maybe_enable_pretty_permalinks). On a host whose name has a self-signed certificate, or that cannot
+     * reach itself, that request fails, the install keeps plain links and /sample-page/ answers 404, while the same
+     * install on a public host gets them. On PHP hosting every engine webserver rewrites (nginx sends a missing path
+     * to index.php, the engine's WP-CLI writes .htaccess for Apache and LiteSpeed), so an install left plain gets the
+     * structure WordPress picks when its own check passes. Not in a project's own containers, whose webserver is the
+     * app's. A failure here leaves the install as WordPress made it.
+     */
+    private function prettyPermalinksIfLeftPlain(): void
+    {
+        try {
+            $current = $this->cli->run(['option', 'get', 'permalink_structure']);
+            if ($current['exit_code'] !== 0 || trim($current['stdout']) !== '') {
+                return;
+            }
+            $set = $this->cli->run(['rewrite', 'structure', self::PRETTY_PERMALINKS, '--hard']);
+            $failure = $set['exit_code'] === 0 ? null : trim($set['stderr'] ?: $set['stdout']);
+        } catch (\Throwable $e) {
+            $failure = $e->getMessage();
+        }
+        if ($failure !== null) {
+            try {
+                Log::warning('WordPress was installed with plain permalinks; setting '.self::PRETTY_PERMALINKS." failed: {$failure}");
+            } catch (\Throwable) {
+            }
+        }
     }
 
     /**

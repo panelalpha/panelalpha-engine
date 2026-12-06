@@ -26,6 +26,14 @@ use Tests\Support\TestNetwork;
  */
 class CoreTest extends TestCase
 {
+    private const INSTALL_FIELDS = [
+        'url' => 'https://example.test',
+        'title' => 'Example Site',
+        'admin_user' => 'admin',
+        'admin_email' => 'admin@example.com',
+        'admin_password' => 'SecurePass123',
+    ];
+
     private const DB_REACHABLE = ['exit_code' => 0, 'stdout' => "1\n1\n", 'stderr' => ''];
 
     protected function tearDown(): void
@@ -425,6 +433,60 @@ class CoreTest extends TestCase
             $sequence[0]
         );
         $this->assertSame(['message' => 'Success: WordPress installed successfully.'], $body);
+    }
+
+    /** WordPress's own check failed (self-signed name): the install gets the links it gets where it passes. */
+    public function test_install_left_with_plain_permalinks_gets_wordpress_own_pretty_structure(): void
+    {
+        $sequence = [];
+        $core = $this->coreWithFakeRunner($sequence, results: [
+            ['exit_code' => 0, 'stdout' => "Success: WordPress installed successfully.\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "Success: Rewrite structure set.\nSuccess: Rewrite rules flushed.\n", 'stderr' => ''],
+        ]);
+
+        $body = $core->install(self::INSTALL_FIELDS);
+
+        $this->assertSame(['option', 'get', 'permalink_structure', '--path=/home/alice/example.test/public_html'], $sequence[1]);
+        $this->assertSame(
+            ['rewrite', 'structure', '/%year%/%monthnum%/%day%/%postname%/', '--hard', '--path=/home/alice/example.test/public_html'],
+            $sequence[2]
+        );
+        $this->assertCount(3, $sequence);
+        $this->assertSame(['message' => 'Success: WordPress installed successfully.'], $body);
+    }
+
+    /** WordPress's check passed and it set a structure itself: left as it is. */
+    public function test_install_with_pretty_permalinks_already_is_left_alone(): void
+    {
+        $sequence = [];
+        $core = $this->coreWithFakeRunner($sequence, results: [
+            ['exit_code' => 0, 'stdout' => "Success: WordPress installed successfully.\n", 'stderr' => ''],
+            ['exit_code' => 0, 'stdout' => "/%year%/%monthnum%/%day%/%postname%/\n", 'stderr' => ''],
+        ]);
+
+        $core->install(self::INSTALL_FIELDS);
+
+        $this->assertCount(2, $sequence, 'no rewrite structure');
+    }
+
+    /** The install succeeded: a structure that cannot be read or set leaves it as WordPress made it, and still succeeds. */
+    public function test_install_succeeds_when_the_permalink_structure_cannot_be_read_or_set(): void
+    {
+        foreach ([
+            [['exit_code' => 1, 'stdout' => '', 'stderr' => 'Error: database gone'], 2],
+            [['exit_code' => 0, 'stdout' => '', 'stderr' => ''], 3, ['exit_code' => 1, 'stdout' => '', 'stderr' => 'Error: no']],
+        ] as $case) {
+            $sequence = [];
+            $results = [['exit_code' => 0, 'stdout' => "Success: WordPress installed successfully.\n", 'stderr' => ''], $case[0]];
+            if (isset($case[2])) {
+                $results[] = $case[2];
+            }
+            $core = $this->coreWithFakeRunner($sequence, results: $results);
+
+            $this->assertSame(['message' => 'Success: WordPress installed successfully.'], $core->install(self::INSTALL_FIELDS));
+            $this->assertCount($case[1], $sequence);
+        }
     }
 
     public function test_install_with_explicit_path(): void
