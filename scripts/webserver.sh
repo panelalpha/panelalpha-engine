@@ -440,6 +440,11 @@ front_probe_addresses() {
 # A container of the engine project by service name. The host-state link that includes it may already name the other
 # variant, and then the service is not in the compose model and `docker compose rm` refuses it, while the container
 # still holds the ports the next server needs.
+# Seconds since the switch started, with what was reached: where a switch's downtime goes, in its log.
+switch_mark() {
+    echo "  [+$((SECONDS - ${SWITCH_STARTED:-$SECONDS}))s] $1"
+}
+
 remove_service_container() {
     local service=$1 project ids
     project=$(basename "$ENGINE_DIR")
@@ -641,6 +646,7 @@ switch_proxy_server() {
 
     # Host state first: the renderers read these links, so they must name the flow being switched to.
     echo "Switching the proxy server on 80/443 from '$previous' to '$server'"
+    SWITCH_STARTED=$SECONDS
     ln -sfn "$ENGINE_DIR/docker-compose.yml-$server" "$ENGINE_DIR/docker-compose.yml-webserver"
     if [ "$server" = nginx-proxy ]; then
         # The edge server that held 80/443 becomes the shared PHP webserver behind nginx-proxy, as in design A; a
@@ -680,34 +686,42 @@ switch_proxy_server() {
     # The two servers never share a host port, so exactly one of them is up while they swap. Nothing is discovered in
     # that window that the render above did not already produce: the configuration is written, and the only steps left
     # are starting the container that reads it and checking that it answers.
+    # --no-deps: core and the other services run already, and compose would otherwise check and may recreate them
+    # (and wait for them) inside the window with nothing on 80/443.
+    switch_mark "images ready; ${previous} goes down"
     if [ "$server" = nginx-proxy ]; then
         # The internal nginx-proxy goes first: it holds the Admin Area's port, projects' extra ports and every raw
         # TCP/UDP rule, which the front is about to take back.
         remove_service_container sites-proxy
         docker compose -f $ENGINE_DIR/docker-compose.yml down sites-http >/dev/null 2>&1 || true
-        docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-http || rollback
+        switch_mark "${previous} is down"
+        docker compose -f $ENGINE_DIR/docker-compose.yml up -d --no-deps sites-http || rollback
     else
         # The edge server takes 80/443 from the front first; only then can the internal nginx-proxy start, because it
         # keeps every other port the front held.
         remove_service_container sites-backend
         docker compose -f $ENGINE_DIR/docker-compose.yml down sites-http >/dev/null 2>&1 || true
-        docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-proxy || rollback
+        switch_mark "${previous} is down"
+        docker compose -f $ENGINE_DIR/docker-compose.yml up -d --no-deps sites-proxy || rollback
         if ! wait_for internal_proxy_answers 60; then
             echo "The internal nginx-proxy did not answer on 127.0.0.1:8099"
             rollback
         fi
-        docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-http || rollback
+        switch_mark "the internal nginx-proxy answers"
+        docker compose -f $ENGINE_DIR/docker-compose.yml up -d --no-deps sites-http || rollback
     fi
 
     if ! wait_for front_answers 60; then
         echo "The new '$server' proxy server did not answer on 80/443"
         rollback
     fi
+    switch_mark "${server} answers on 80/443"
 
     # Every project is rebuilt on the PHP stack its webserver talks to: php-fpm for apache and nginx at the edge, lsphp
     # for the LiteSpeed pair, Apache plus php-fpm when nginx-proxy serves PHP sites through the account containers. The
     # front is up by now, so this rebuild also reloads it onto the configuration written above.
     rebuild_projects_for_stack || rollback
+    switch_mark "the projects are rebuilt for '${server}'"
 
     if [ "$server" = nginx-proxy ]; then
         local backend

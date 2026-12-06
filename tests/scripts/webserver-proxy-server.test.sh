@@ -41,13 +41,13 @@ docker() {
     *" ps -a sites-http"*) return 0 ;;
     *" exec core php artisan system:webserver:render"*) echo "render" >>"$TMP/calls" ;;
     *" exec core php artisan users:rebuild"*) echo "rebuild" >>"$TMP/calls" ;;
-    *" up -d sites-http"*)
+    *" up -d --no-deps sites-http"*)
         echo "up-front" >>"$TMP/calls"
         [ -f "$TMP/fail-front" ] && return 1
         return 0
         ;;
     *" down sites-http"*) echo "down-front" >>"$TMP/calls" ;;
-    *" up -d sites-proxy"*)
+    *" up -d --no-deps sites-proxy"*)
         echo "up-internal" >>"$TMP/calls"
         [ -f "$TMP/fail-internal" ] && return 1
         return 0
@@ -56,9 +56,22 @@ docker() {
     *" up -d sites-backend"*) echo "up-backend" >>"$TMP/calls" ;;
     *" restart sites-backend"*) echo "restart-backend" >>"$TMP/calls" ;;
     *" rm -sf sites-backend"*) echo "rm-backend" >>"$TMP/calls" ;;
-    *" config --images "*) echo "img-${args##* }" ;;
+    # The edge server builds from this tree (its sources hash "src-Dockerfile-edge", engine_image_sources below); the
+    # internal nginx-proxy is an image the tree does not build. $TMP/no-image: the host has neither yet.
+    *" config --format json"*)
+        printf '{"services":{"sites-http":{"image":"img-sites-http","build":{"context":"/ctx","dockerfile":"Dockerfile-edge"}},"sites-backend":{"image":"img-sites-backend","build":{"context":"/ctx","dockerfile":"Dockerfile-edge"}},"sites-proxy":{"image":"img-sites-proxy"}}}\n'
+        ;;
+    "image inspect --format "*"img-"*)
+        [ ! -f "$TMP/no-image" ] || [ -f "$TMP/have-${args##* }" ] || return 1
+        if [ -f "$TMP/stale-image" ]; then echo src-old; else echo src-Dockerfile-edge; fi
+        ;;
     "image inspect img-"*) [ ! -f "$TMP/no-image" ] ;;
     "image inspect "*) return 0 ;;
+    "images --filter label="*) ;;
+    *" pull --policy always --quiet --ignore-pull-failures "*)
+        echo "pull:${args##* }" >>"$TMP/calls"
+        touch "$TMP/have-img-${args##* }"
+        ;;
     *" pull --quiet "*) echo "pull:${args##* }" >>"$TMP/calls" ;;
     *" run --rm --no-deps --entrypoint sh "*)
         # The image's defaults, copied into the config directory the way the real image would.
@@ -73,6 +86,8 @@ docker() {
 }
 sleep() { :; }
 wait_for() { "$1"; }
+engine_image_sources() { echo "src-$2"; }
+engine_published_sources() { [ -f "$TMP/unpublished" ] || echo src-Dockerfile-edge; }
 # Per front, so a rollback's own check of the previous front is told apart from the new one's.
 front_answers() { [ ! -f "$TMP/fail-answer-$(current_proxy_server)" ]; }
 php_webserver_listening() { [ ! -f "$TMP/fail-backend" ]; }
@@ -225,7 +240,24 @@ touch "$TMP/no-image"
 out=$( (switch_proxy_server openlitespeed) 2>&1)
 check "the images the swap starts are fetched while the old front still serves" \
     "seed:sites-http,render,pull:sites-http,pull:sites-proxy,rm-backend,down-front,up-internal,up-front,rebuild,report-php-sites:openlitespeed" "$(calls)"
-rm -f "$TMP/no-image"
+rm -f "$TMP/no-image" "$TMP"/have-*
+
+# A host that ran the edge server before an update changed its image: the copy it keeps is rebuilt from this engine.
+engine nginx-proxy account
+touch "$TMP/stale-image" "$TMP/unpublished"
+out=$( (switch_proxy_server openlitespeed) 2>&1)
+check "an edge image built from other sources is rebuilt before the front comes down" \
+    "seed:sites-http,render,build --build-arg PANELALPHA_SOURCES=src-Dockerfile-edge sites-http,rm-backend,down-front" \
+    "$(calls | cut -d, -f1-5)"
+check "and says why" "1" "$(grep -c "The sites-http image img-sites-http was built from other sources; building it from this engine" <<<"$out")"
+rm -f "$TMP/stale-image" "$TMP/unpublished"
+
+# In the window with nothing on 80/443 compose starts only the servers swapped in: core and the rest already run, and a
+# check or recreation of a dependency would be downtime. (The stub records an `up` without --no-deps as itself.)
+body=$(sed -n '/^switch_proxy_server() {/,/^}$/p' "$ROOT/scripts/webserver.sh")
+check "the swap starts the new servers without their dependencies" \
+    "0" "$(grep -A0 'docker-compose.yml up -d sites-\(http\|proxy\) || rollback$' <<<"$body" | grep -vc 'rollback()' || true)"
+check "and logs where the switch's time goes" "1" "$(grep -c 'switch_mark "${server} answers on 80/443"' <<<"$body")"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
