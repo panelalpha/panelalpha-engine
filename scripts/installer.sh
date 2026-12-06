@@ -68,6 +68,11 @@ else
 fi
 # A repository clone carries no vendor directory; composer install fills it.
 COMPOSER_IMAGE='ghcr.io/panelalpha/engine-composer:v2.3.1-20261119'
+# Single files under the engine tree that this update replaced while a running container
+# mounted them. A rollback of the update touches them so the services that mount them
+# restart onto the copies it put back (restart_services_mounting_changed_files reads a
+# file newer than the container).
+ENGINE_MOUNTED_FILES_REPLACED=()
 
 # Tagged with the engine version, not a build date, so the tag moves whenever
 # core/composer.json's PHP constraint does -- an unpublished tag does not pull
@@ -1824,6 +1829,9 @@ place_mounted_engine_files() { # <src> <engine dir>
         [ -f "$1/$rel" ] && [ ! -L "$1/$rel" ] && [ -f "$src" ] && [ ! -L "$src" ] || continue
         if ! cmp -s -- "$1/$rel" "$src"; then
             cp --preserve=mode -- "$1/$rel" "$src.pa-new" && mv -f -- "$src.pa-new" "$src" || continue
+            # The rename gives the file a new inode; the container keeps the one it started
+            # with until it is restarted.
+            ENGINE_MOUNTED_FILES_REPLACED+=("$src")
             echo "Replaced $rel, which a running container mounts"
         fi
         rm -f -- "${1:?}/$rel"
@@ -2094,10 +2102,17 @@ mark_engine_stack_touched() {
 
 # Puts the release a snapshot holds back in place, and its stack once the new release's had started.
 restore_previous_release() {
-    local touched=0
+    local touched=0 path
     [ ! -f "$ENGINE_SNAPSHOT_DIR/stack-touched" ] || touched=1
     restore_moved_front "$PANELALPHA_DIR/shared-hosting" "$ENGINE_SNAPSHOT_DIR"
     restore_engine_tree "$PANELALPHA_DIR/shared-hosting" "$ENGINE_SNAPSHOT_DIR" || return 1
+    # A restored file keeps the release's mtime, which is older than the container that started on the failed
+    # release's copy: restart_services_mounting_changed_files reads a newer file, so touch what this update replaced.
+    if [ "$touched" = 1 ] && [ -n "${ENGINE_MOUNTED_FILES_REPLACED+x}" ]; then
+        for path in "${ENGINE_MOUNTED_FILES_REPLACED[@]}"; do
+            [ ! -f "$path" ] || touch -- "$path"
+        done
+    fi
     [ "$touched" = 0 ] || start_engine_stack
 }
 
@@ -2617,7 +2632,50 @@ start_engine_stack() {
     if grep -qx sites-http <<<"$services"; then
         docker compose -f "$compose" up -d sites-http
     fi
+    restart_services_mounting_changed_files "${PANELALPHA_DIR:-/opt/panelalpha}/shared-hosting"
     restart_kept_broker "$broker"
+}
+
+# A bind mount of a single file is resolved to the file's inode when the container starts, and `up -d` recreates only
+# a container whose configuration or image changed. A file an update replaced therefore leaves its service on the old
+# copy: metrics keeps the server_metrics.py it read at its start, and an update that changes nothing else never
+# restarts it. A file this release ships that is newer than the container that mounts it is such a file, whichever
+# update replaced it -- a host an earlier update left behind is healed by this one. Services that mount a folder see
+# the new files already, so only single-file mounts are restarted, and a container `up` recreated mounts the new file
+# anyway (a restart then only costs its start time).
+restart_services_mounting_changed_files() { # <engine dir>
+    local engine id path rel started service
+    local -A restarted=()
+    engine=$(realpath -m -- "$1")
+    while IFS= read -r id; do
+        [ -n "$id" ] || continue
+        started=$(docker inspect -f '{{.State.StartedAt}}' "$id" 2>/dev/null) || continue
+        [ -n "$started" ] || continue
+        while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            # realpath -m resolves a mount Docker made through a link.
+            path=$(realpath -m -- "$path")
+            case "$path" in "$engine"/*) ;; *) continue ;; esac
+            rel=${path#"$engine/"}
+            [ -f "$path" ] || continue
+            # Host state -- a rendered webserver config, .env-core, the keys -- is regenerated with or without a
+            # change and has its own refresh path (render_webserver_config, core_sees_env_or_restart); only the
+            # release's own files are restarted for here.
+            engine_host_state "$rel" && continue
+            [ -n "$(find "$path" -newermt "$started" -print -quit 2>/dev/null)" ] || continue
+            service=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$id" 2>/dev/null) || continue
+            [ -n "$service" ] && [ -z "${restarted[$service]+x}" ] || continue
+            restarted[$service]=1
+            if docker compose -f "$engine/docker-compose.yml" restart "$service" >/dev/null 2>&1; then
+                echo_info "Restarted ${service}: it mounts ${rel}, which changed after its container started"
+                # A restarted core starts the s6 services the update paused; they wait for the migrations again.
+                [ "$service" != core ] || [ "${CORE_BACKGROUND_PAUSED:-0}" != 1 ] || core_background -d
+            else
+                echo_warning "Could not restart ${service}, which mounts ${rel}: 'docker compose restart ${service}' starts it on this release's copy"
+            fi
+        done < <(docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source}}{{end}}{{end}}' "$id" 2>/dev/null || true)
+    done < <(docker ps -q --filter "label=com.docker.compose.project=shared-hosting" \
+        --filter "label=com.docker.compose.oneoff=False" 2>/dev/null || true)
 }
 
 # Compose keeps a root-broker container whose image is unchanged, and its services still run the broker code they

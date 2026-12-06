@@ -3,8 +3,9 @@
 # installer.sh's stack start and checks against a fake docker: sites-http
 # comes up on its own once the rest of the stack runs, an update fails when a
 # service is not running or runs without a network, a container left
-# Created by a failed start is removed before `up`, and a root-broker container
-# compose keeps restarts its services onto the new tree.
+# Created by a failed start is removed before `up`, a root-broker container
+# compose keeps restarts its services onto the new tree, and a service whose
+# single-file bind mount changed since its container started is restarted.
 #
 #   bash tests/scripts/installer-stack.test.sh
 
@@ -15,7 +16,9 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 # installer.sh installs an engine when sourced, so cut out the functions.
-for fn in remove_unstarted_containers check_engine_stack start_engine_stack restart_kept_broker; do
+sed -n '/^ENGINE_HOST_STATE=(/,/^)$/p' "$SCRIPT_DIR/installer.sh" >"$TMP/funcs.sh"
+for fn in engine_host_state remove_unstarted_containers check_engine_stack start_engine_stack restart_kept_broker \
+    restart_services_mounting_changed_files; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -40,12 +43,16 @@ echo_error() {
     echo "error:$1"
     exit 101
 }
+# The s6 services of core a restarted container starts again: the update pauses them for the migrations.
+core_background() { echo "background $1" >>"$TMP/background"; }
 # A wait turns every restarting container into a running one.
 sleep() { sed -i 's/ restarting 1$/ running 1/' "$TMP/state"; }
 
 # $TMP/state: one "service id status networks" line per container.
 # $TMP/ups: every `compose up`, as `up <arguments>`; $TMP/execs: every `compose exec`.
 # $TMP/kept: services whose container `up` leaves running; $TMP/exec-fails: every `compose exec` fails.
+# $TMP/mounts/<id>: the bind mount sources of a container, one per line.
+# $TMP/started/<id>: when its container started; $TMP/restarts: every `compose restart`.
 docker() {
     local a svc='' id args="$*"
     case "$1" in
@@ -53,6 +60,10 @@ docker() {
         case " $args " in
         *" up "*) compose_up "${args#* up }" ;;
         *" ps -q "*) awk -v s="${!#}" '$1 == s { print $2 }' "$TMP/state" ;;
+        *" restart "*)
+            echo "restart ${!#}" >>"$TMP/restarts"
+            [ ! -f "$TMP/restart-fails" ]
+            ;;
         *" exec "*)
             echo "exec ${args#* exec }" >>"$TMP/execs"
             [ ! -f "$TMP/exec-fails" ]
@@ -70,6 +81,11 @@ docker() {
         id="${!#}"
         case "$3" in
         *.Name*) awk -v i="$id" '$2 == i { print "/" $1 }' "$TMP/state" ;;
+        *.State.StartedAt*)
+            if [ -f "$TMP/started/$id" ]; then cat "$TMP/started/$id"; else echo "1970-01-01T00:00:00.000000000Z"; fi
+            ;;
+        *.Mounts*) [ ! -f "$TMP/mounts/$id" ] || cat "$TMP/mounts/$id" ;;
+        *.Config.Labels*) awk -v i="$id" '$2 == i { print $1 }' "$TMP/state" ;;
         *) awk -v i="$id" '$2 == i { print $3, $4 }' "$TMP/state" ;;
         esac
         ;;
@@ -102,6 +118,9 @@ stack() { # stack <state lines...>
     : >"$TMP/ups"
     : >"$TMP/execs"
     : >"$TMP/kept"
+    : >"$TMP/restarts"
+    rm -rf "$TMP/mounts" "$TMP/started" "$TMP/restart-fails"
+    mkdir -p "$TMP/mounts" "$TMP/started"
     rm -f "$TMP"/before-* "$TMP/exec-fails"
 }
 
@@ -111,12 +130,20 @@ fresh() { # fresh <enabled services...>
     : >"$TMP/ups"
     : >"$TMP/execs"
     : >"$TMP/kept"
+    : >"$TMP/restarts"
+    rm -rf "$TMP/mounts" "$TMP/started" "$TMP/restart-fails"
+    mkdir -p "$TMP/mounts" "$TMP/started"
     rm -f "$TMP"/before-* "$TMP/exec-fails"
 }
 
 ups() { paste -sd'|' "$TMP/ups"; }
 execs() { paste -sd'|' "$TMP/execs"; }
+restarts() { paste -sd'|' "$TMP/restarts"; }
 containers() { awk '{ print $2 }' "$TMP/state" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//'; }
+# mounted <container id> <bind source...>: what the container has mounted.
+mounted() { local id="$1"; shift; printf '%s\n' "$@" >"$TMP/mounts/$id"; }
+# started <container id> <StartedAt>: when its container started.
+started() { printf '%s\n' "$2" >"$TMP/started/$1"; }
 
 stack "core c1 running 1" "cache-registry c2 running 1" "mail c3 running 1"
 out=$(check_engine_stack)
@@ -196,6 +223,156 @@ check "and the operator is told how to finish it" \
 fresh core root-broker
 start_engine_stack >/dev/null
 check "a fresh install has no broker to restart" "" "$(execs)"
+
+# --- single-file bind mounts -------------------------------------------------
+# A container keeps the inode it started with, so a service that mounts a single
+# file this or an earlier update replaced has to be restarted onto it.
+ENGINE="$TMP/engine"
+engine_file() { # engine_file <relative path> <mtime>
+    mkdir -p "$ENGINE/$(dirname "$1")"
+    printf 'release copy\n' >"$ENGINE/$1"
+    touch -d "$2" "$ENGINE/$1"
+}
+
+engine_file scripts/server_metrics.py '2026-12-06T10:00:00Z'
+stack "metrics c4 running 1"
+mounted c4 "$ENGINE/scripts/server_metrics.py"
+started c4 '2026-12-06T09:00:00Z'
+out=$(restart_services_mounting_changed_files "$ENGINE")
+check "a single file replaced after its container started restarts the service" "restart metrics" "$(restarts)"
+check "and says why" \
+    "info:Restarted metrics: it mounts scripts/server_metrics.py, which changed after its container started" "$out"
+
+# No replaced-files list is needed: the file is newer than the container, which is
+# what an earlier update left behind on a host that ran this bug.
+stack "metrics c4 running 1"
+mounted c4 "$ENGINE/scripts/server_metrics.py"
+started c4 '2026-12-06T09:30:00Z'
+restart_services_mounting_changed_files "$ENGINE" >/dev/null
+check "a file an earlier update replaced restarts it too" "restart metrics" "$(restarts)"
+
+stack "metrics c4 running 1"
+mounted c4 "$ENGINE/scripts/server_metrics.py"
+started c4 '2026-12-06T11:00:00Z'
+restart_services_mounting_changed_files "$ENGINE" >/dev/null
+check "a container that started after the file changed is left alone" "" "$(restarts)"
+
+# A folder mount sees the new files already, and a file outside the tree is not
+# the engine's to restart for.
+# A rendered webserver config is host state: rewritten on an update whether or not it changed, and
+# render_webserver_config decides on its own whether sites-http restarts.
+engine_file webserver-config/nginx/nginx.conf '2026-12-06T10:00:00Z'
+stack "sites-http c5 running 1"
+mounted c5 "$ENGINE/webserver-config/nginx/nginx.conf"
+started c5 '2026-12-06T09:00:00Z'
+restart_services_mounting_changed_files "$ENGINE" >/dev/null
+check "a rewritten host-state file restarts nothing" "" "$(restarts)"
+
+stack "core c1 running 1" "metrics c4 running 1"
+mounted c1 "$ENGINE/core"
+mounted c4 "$TMP/outside.py"
+started c1 '2026-12-06T09:00:00Z'
+started c4 '2026-12-06T09:00:00Z'
+printf 'outside\n' >"$TMP/outside.py"
+touch -d '2026-12-06T10:00:00Z' "$TMP/outside.py"
+restart_services_mounting_changed_files "$ENGINE" >/dev/null
+check "a folder mount and a file outside the tree restart nothing" "" "$(restarts)"
+
+engine_file config/core/php.ini '2026-12-06T10:00:00Z'
+engine_file config/core/nginx.conf '2026-12-06T10:00:00Z'
+stack "core c1 running 1"
+mounted c1 "$ENGINE/config/core/php.ini" "$ENGINE/config/core/php.ini" "$ENGINE/config/core/nginx.conf"
+started c1 '2026-12-06T09:00:00Z'
+restart_services_mounting_changed_files "$ENGINE" >/dev/null
+check "a service with two changed mounts restarts once" "restart core" "$(restarts)"
+
+CORE_BACKGROUND_PAUSED=1
+: >"$TMP/background"
+restart_services_mounting_changed_files "$ENGINE" >/dev/null
+check "a restarted core pauses its background services for the migrations again" "background -d" "$(cat "$TMP/background")"
+CORE_BACKGROUND_PAUSED=0
+
+touch "$TMP/restart-fails"
+out=$(restart_services_mounting_changed_files "$ENGINE")
+check "a restart that fails does not fail the update" "0" "$?"
+check "and the operator is told how to finish it" \
+    "warning:Could not restart core, which mounts config/core/php.ini: 'docker compose restart core' starts it on this release's copy" \
+    "$out"
+
+# The update's own stack start restarts the service `up` keeps: same image, same
+# configuration, the container goes on running the script it read at its start.
+PANELALPHA_DIR="$TMP/pa"
+mkdir -p "$PANELALPHA_DIR/shared-hosting/scripts"
+printf 'release copy\n' >"$PANELALPHA_DIR/shared-hosting/scripts/server_metrics.py"
+touch -d '2026-12-06T10:00:00Z' "$PANELALPHA_DIR/shared-hosting/scripts/server_metrics.py"
+stack "core c1 running 1" "root-broker c2 running 1" "metrics c4 running 1"
+echo metrics >"$TMP/kept"
+mounted c4 "$PANELALPHA_DIR/shared-hosting/scripts/server_metrics.py"
+started c4 '2026-12-06T09:00:00Z'
+out=$(start_engine_stack)
+check "an update restarts the kept container of a changed single-file mount" "restart metrics" "$(restarts)"
+check "while the rest of the stack is up" "up -d --remove-orphans core root-broker metrics" "$(ups)"
+check "and says so" \
+    "info:Restarted metrics: it mounts scripts/server_metrics.py, which changed after its container started" "$out"
+
+# Every single-file mount of a release file the compose files declare gets this: a
+# change to it restarts the service that mounts it. Folder mounts and host state are
+# not in this set.
+compose_file_mounts() {
+    local f rel
+    for f in "$SCRIPT_DIR"/../docker-compose*.yml*; do
+        sed -n 's#^      - "\./\([^":]*\):.*#\1#p; s#^      - \./\([^":]*\):.*#\1#p' "$f"
+    done | LC_ALL=C sort -u | while IFS= read -r rel; do
+        [ -f "$SCRIPT_DIR/../$rel" ] && printf '%s\n' "$rel"
+    done
+}
+mounts=$(compose_file_mounts)
+release_mounts=''
+for rel in $mounts; do
+    engine_host_state "$rel" || release_mounts+=" $rel"
+done
+check "the compose files declare release single-file mounts to restart for" "yes" \
+    "$([ "$(wc -w <<<"$release_mounts")" -ge 10 ] && echo yes || echo no)"
+check "and host-state ones, which their own refresh path handles" "yes|yes" \
+    "$(grep -qx 'config/sftp/entrypoint.sh' <<<"$mounts" && echo yes || echo no)|$(engine_host_state config/sftp/entrypoint.sh && echo yes || echo no)"
+n=0
+for rel in $release_mounts; do
+    mkdir -p "$ENGINE/$(dirname "$rel")"
+    cp "$SCRIPT_DIR/../$rel" "$ENGINE/$rel"
+    touch -d '2026-12-06T10:00:00Z' "$ENGINE/$rel"
+    stack "svc$n c$n running 1"
+    mounted "c$n" "$ENGINE/$rel"
+    started "c$n" '2026-12-06T09:00:00Z'
+    restart_services_mounting_changed_files "$ENGINE" >/dev/null
+    check "./$rel restarts its service" "restart svc$n" "$(restarts)"
+    n=$((n + 1))
+done
+
+# A rollback puts the previous release back, whose files are older than the
+# container the failed release started, so they are touched for the restart.
+ENGINE_MOUNTED_FILES_REPLACED=("$ENGINE/scripts/server_metrics.py")
+cat >"$TMP/rollback-funcs.sh" <<'STUB'
+restore_moved_front() { :; }
+restore_engine_tree() { return 0; }
+touched_files() { local p; for p in "${ENGINE_MOUNTED_FILES_REPLACED[@]}"; do printf '%s\n' "$p"; done; }
+STUB
+sed -n '/^restore_previous_release() {/,/^}$/p' "$SCRIPT_DIR/installer.sh" >>"$TMP/rollback-funcs.sh"
+(
+    # shellcheck source=/dev/null
+    source "$TMP/rollback-funcs.sh"
+    ENGINE_SNAPSHOT_DIR="$TMP/snapshot"
+    mkdir -p "$ENGINE_SNAPSHOT_DIR" && touch "$ENGINE_SNAPSHOT_DIR/stack-touched"
+    touch -d '2026-11-01T00:00:00Z' "$ENGINE/scripts/server_metrics.py"
+    start_engine_stack() { printf 'started\n' >>"$TMP/rollback"; }
+    : >"$TMP/rollback"
+    restore_previous_release
+    printf '%s\n' "$(touched_files)" >"$TMP/rollback-touched"
+)
+check "a rollback restarts the stack" "started" "$(cat "$TMP/rollback" 2>/dev/null)"
+check "and touches the files it put back so their services restart" "$ENGINE/scripts/server_metrics.py" \
+    "$(cat "$TMP/rollback-touched" 2>/dev/null)"
+check "the restored file is newer again" "yes" \
+    "$([ "$(stat -c %Y "$ENGINE/scripts/server_metrics.py")" -gt "$(date -d '2026-11-15T00:00:00Z' +%s)" ] && echo yes || echo no)"
 
 echo
 echo "$PASS passed, $FAIL failed"

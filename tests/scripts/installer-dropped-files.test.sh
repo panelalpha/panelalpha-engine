@@ -266,8 +266,12 @@ esac
 STUB
 chmod +x "$W/m/bin/docker"
 inode() { stat -c %i "$1"; }
+# What the rollback touches so the services mounting a replaced file restart.
+ENGINE_MOUNTED_FILES_REPLACED=()
 changed_before=$(inode "$W/m/eng/lib/changed.so") same_before=$(inode "$W/m/eng/lib/same.so")
-out=$(PATH="$W/m/bin:$PATH" place_mounted_engine_files "$W/m/src" "$W/m/eng")
+# In this shell, not a subshell: what it replaced is remembered for the rollback.
+PATH="$W/m/bin:$PATH" place_mounted_engine_files "$W/m/src" "$W/m/eng" >"$W/m/out"
+out=$(cat "$W/m/out")
 check "a changed mounted file is the release's, on a new inode" "new|yes" \
     "$(cat "$W/m/eng/lib/changed.so")|$([ "$(inode "$W/m/eng/lib/changed.so")" != "$changed_before" ] && echo yes)"
 check "and is said" "Replaced lib/changed.so, which a running container mounts" "$out"
@@ -275,6 +279,10 @@ check "the same mounted file is not touched" "$same_before" "$(inode "$W/m/eng/l
 check "neither is left for the copy" "no|no" "$(there "$W/m/src/lib/changed.so")|$(there "$W/m/src/lib/same.so")"
 check "a file nothing mounts is left for the copy" "yes|old" "$(there "$W/m/src/lib/free.so")|$(cat "$W/m/eng/lib/free.so")"
 check "no temporary file stays" "no" "$(there "$W/m/eng/lib/changed.so.pa-new")"
+check "the file it replaced is remembered, for the rollback to restart its service" \
+    "$W/m/eng/lib/changed.so" "${ENGINE_MOUNTED_FILES_REPLACED[*]:-}"
+check "and the one it left alone is not" "no" \
+    "$(grep -qxF "$W/m/eng/lib/same.so" <<<"${ENGINE_MOUNTED_FILES_REPLACED[*]:-}" && echo yes || echo no)"
 
 # A first install has no engine dir yet, and the installer runs under set -e.
 mkdir -p "$W/first/install/src/lib" "$W/first/pa"
