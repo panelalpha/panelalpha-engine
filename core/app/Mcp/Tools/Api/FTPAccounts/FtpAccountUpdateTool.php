@@ -61,6 +61,17 @@ class FtpAccountUpdateTool extends ApiTool
     {
         return [
             'name' => 'username',
+            'user' => 'ftpUser',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function argumentAliases(): array
+    {
+        return [
+            'ftpUser' => 'user',
         ];
     }
 
@@ -71,7 +82,7 @@ class FtpAccountUpdateTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'ftpUser' => $schema->string()->description('Example: ftpuser1@example.com.')->required(),
+            'user' => $schema->string()->description('Example: ftpuser1@example.com. Sent to the API as `ftpUser`.')->required(),
             'password' => $schema->string(),
             'unlimited_quota' => $schema->boolean()->description('Send true, or send quota: 0, for an account with no quota of its own. It reads back as `details.unlimited_quota: true`; `details.quota` then holds the project\'s disk space limit (-1 when its disk space is unlimited), not 0.'),
             'quota' => $schema->integer()->description('Quota in MB, capped at the project\'s disk space limit. 0 means no quota of its own.'),

@@ -61,6 +61,17 @@ class SftpAccountUpdateTool extends ApiTool
     {
         return [
             'name' => 'username',
+            'sftp_username' => 'sftpUser',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function argumentAliases(): array
+    {
+        return [
+            'sftpUser' => 'sftp_username',
         ];
     }
 
@@ -71,7 +82,7 @@ class SftpAccountUpdateTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'sftpUser' => $schema->string()->description('The SFTP account name, with or without its "<project username>_" prefix.')->required(),
+            'sftp_username' => $schema->string()->description('The SFTP account name, with or without its "<project username>_" prefix. Sent to the API as `sftpUser`.')->required(),
             'auth_method' => $schema->string()->description('Comma-separated list of "password" and/or "public_key". Each method listed requires its credential below; a method left out is turned off. Example: password.')->required(),
             'password' => $schema->string(),
             'public_key' => $schema->string()->description('One line of an OpenSSH .pub file: ssh-ed25519, ecdsa-sha2-nistp256/384/521 (or their security-key forms), or ssh-rsa of at least 2048 bits. DSA keys are refused.'),

@@ -51,6 +51,17 @@ class SftpAccountDeleteTool extends ApiTool
     {
         return [
             'name' => 'username',
+            'sftp_username' => 'sftpUser',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function argumentAliases(): array
+    {
+        return [
+            'sftpUser' => 'sftp_username',
         ];
     }
 
@@ -61,7 +72,7 @@ class SftpAccountDeleteTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'sftpUser' => $schema->string()->description('The SFTP account name, with or without its "<project username>_" prefix.')->required(),
+            'sftp_username' => $schema->string()->description('The SFTP account name, with or without its "<project username>_" prefix. Sent to the API as `sftpUser`.')->required(),
             'confirm' => $schema->boolean()->description('Must be true, and sent only once the operator agreed: this cannot be undone. Without it the call is refused with 422 confirm_required and nothing changes.')->required(),
         ];
     }
