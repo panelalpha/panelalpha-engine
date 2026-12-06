@@ -841,6 +841,49 @@ class DeploymentWorkflowTest extends TestCase
         $this->assertNull($model->getDetails()['deployment_status'] ?? null);
     }
 
+    /**
+     * The serving housekeeping (the build cache trim) ran only on a create or a checkout redeploy: two archive deploys
+     * and a rebuild of a Docker project left 2.6 GB of build cache under a 2G cap. Every way a deploy serves ends with it.
+     */
+    public function test_an_archive_deploy_and_a_rebuild_that_serve_end_with_the_serving_housekeeping(): void
+    {
+        $model = $this->dindModel(['deploy_strategy' => 'php']);
+        $domain = new DomainModel();
+        $domain->domain = 'alice.example.test';
+        $mechanics = new RecordingDeployMechanics($model, $domain);
+        $mechanics->hasGit = true;
+        $mechanics->applicationRunning = true;
+        $workflow = new DeploymentWorkflow(new StubDindProject($model), $mechanics);
+
+        $workflow->deployFromArchive($this->silentDeployLogger(), '/project/app.zip');
+        $this->assertSame(['afterServing'], $mechanics->afterServing, 'an archive deploy');
+
+        $workflow->rebuildFromSource($this->silentDeployLogger(), null);
+        $this->assertSame(['afterServing', 'afterServing'], $mechanics->afterServing, 'a rebuild');
+    }
+
+    public function test_a_deploy_that_does_not_serve_skips_the_serving_housekeeping(): void
+    {
+        $model = $this->dindModel(['deploy_strategy' => 'php']);
+        $domain = new DomainModel();
+        $domain->domain = 'alice.example.test';
+        $mechanics = new RecordingDeployMechanics($model, $domain);
+        $mechanics->startResult = ['exit_code' => 1, 'stdout' => '', 'stderr' => 'build failed'];
+        $workflow = new DeploymentWorkflow(new StubDindProject($model), $mechanics);
+
+        foreach (['archive', 'rebuild'] as $how) {
+            try {
+                $how === 'archive'
+                    ? $workflow->deployFromArchive($this->silentDeployLogger(), '/project/app.zip')
+                    : $workflow->rebuildFromSource($this->silentDeployLogger(), null);
+                $this->fail("Expected the {$how} to fail");
+            } catch (\Exception) {
+            }
+        }
+
+        $this->assertSame([], $mechanics->afterServing);
+    }
+
     public function test_the_archive_mode_reaches_the_import_of_an_archive_deploy_and_of_a_rebuild(): void
     {
         $model = $this->dindModel(['deploy_strategy' => 'php']);
@@ -1417,5 +1460,12 @@ final class RecordingDeployMechanics implements DeployMechanics
     public function persistSuccess(): void
     {
         $this->userModel->setDetails(['deployment_status' => 'success', 'deployment_warnings' => []]);
+    }
+
+    public array $afterServing = [];
+
+    public function afterServing(): void
+    {
+        $this->afterServing[] = 'afterServing';
     }
 }

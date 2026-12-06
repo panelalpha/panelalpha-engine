@@ -169,4 +169,7 @@ final class TemplateDeployMechanics implements DeployMechanics
         $this->user()->markDeploySucceeded();
         $this->user()->save();
     }
+
+    /** A template project builds no images of its own: nothing to trim. */
+    public function afterServing(): void {}
 }

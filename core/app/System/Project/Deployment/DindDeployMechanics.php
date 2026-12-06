@@ -443,13 +443,17 @@ final class DindDeployMechanics implements DeployMechanics
             'app_stopped_by_request' => null,
         ]);
         $this->user()->save();
-        ProjectBuildCaches::trimAfterDeploy($this->dind, ProjectBuildCaches::configuredCap());
     }
 
     public function persistSuccess(): void
     {
         $this->user()->markDeploySucceeded();
         $this->user()->save();
+    }
+
+    /** The project keeps the most recent of its build cache up to the cap ({@see ProjectBuildCaches}). */
+    public function afterServing(): void
+    {
         ProjectBuildCaches::trimAfterDeploy($this->dind, ProjectBuildCaches::configuredCap());
     }
 

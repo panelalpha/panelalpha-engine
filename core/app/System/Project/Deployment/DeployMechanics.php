@@ -87,4 +87,10 @@ interface DeployMechanics
     public function persistPartialSuccess(array $warnings): void;
 
     public function persistSuccess(): void;
+
+    /**
+     * Once the app serves, whichever way it was deployed (a create, a checkout redeploy, an archive deploy, a
+     * rebuild): the housekeeping a serving deploy ends with, such as trimming the project's build cache.
+     */
+    public function afterServing(): void;
 }

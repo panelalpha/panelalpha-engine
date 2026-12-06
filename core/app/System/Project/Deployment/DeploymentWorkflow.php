@@ -233,6 +233,7 @@ final class DeploymentWorkflow
 
         if ($warnings === []) {
             $mechanics->persistSuccess();
+            $mechanics->afterServing();
             $deployLogger?->finish(DeployLogger::STATUS_SUCCESS);
 
             return;
@@ -240,6 +241,7 @@ final class DeploymentWorkflow
 
         $warnings = [...$warnings, ...self::customEnvSuspicion($mechanics, $serving)];
         $mechanics->persistPartialSuccess($warnings);
+        $mechanics->afterServing();
         $deployLogger?->finishPartial($warnings);
     }
 
@@ -587,6 +589,8 @@ final class DeploymentWorkflow
             ...(Workload::isWorker($user) ? [] : PublicUrl::warnings((string) $user->domain, $user->getDetails())),
         ];
         self::logDomainNotices($logger, $user);
+        // An archive deploy or a rebuild serves too: its build cache is trimmed as a checkout redeploy's is.
+        $mechanics->afterServing();
 
         $warnings === []
             ? $logger?->finish(DeployLogger::STATUS_SUCCESS)

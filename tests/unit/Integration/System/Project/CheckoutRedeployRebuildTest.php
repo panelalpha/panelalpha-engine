@@ -53,7 +53,7 @@ class CheckoutRedeployRebuildTest extends TestCase
 
         (new CheckoutRedeploy())->afterMutation($git, $this->project($user, rebuildsDomains: true), 'push', 'abc1234def');
 
-        $this->assertSame(['syncCheckoutRebuild', 'reprepare', 'start', 'persistSuccess', 'settle'], $this->mechanics->calls);
+        $this->assertSame(['syncCheckoutRebuild', 'reprepare', 'start', 'persistSuccess', 'afterServing', 'settle'], $this->mechanics->calls);
         $this->assertSame('success', $user->getDeploymentStatus());
         $this->assertSame(1, $user->saves);
         $latest = DeployLogger::readLatestFor($this->username);
@@ -107,7 +107,7 @@ class CheckoutRedeployRebuildTest extends TestCase
 
         (new SourceCheckoutRedeploy())->afterMutation($git, $this->dind($user, rebuildsDomains: true));
 
-        $this->assertSame(['syncCheckoutRebuild', 'reprepare', 'start', 'persistSuccess', 'settle'], $this->mechanics->calls);
+        $this->assertSame(['syncCheckoutRebuild', 'reprepare', 'start', 'persistSuccess', 'afterServing', 'settle'], $this->mechanics->calls);
         $this->assertSame('success', $user->getDeploymentStatus());
         $this->assertSame(1, $user->saves);
     }

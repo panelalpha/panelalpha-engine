@@ -65,14 +65,15 @@ class DindDeployMechanicsBehaviourTest extends TestCase
         $host = $this->host(['account-docker.pruneBuildCacheAbove' => FakeProcess::ok("Total reclaimed space: 3221225472B\n")]);
         $user = $this->user(['template' => 'dind']);
 
-        (new DindDeployMechanics($this->dind($user, null, $host)))->persistSuccess();
-        (new DindDeployMechanics($this->dind($user, null, $host)))->persistPartialSuccess([]);
+        $mechanics = new DindDeployMechanics($this->dind($user, null, $host));
+        $mechanics->persistSuccess();
+        $mechanics->persistPartialSuccess([]);
+        $this->assertSame([], $this->prunes($host), 'recording the verdict trims nothing: the workflow asks once the app serves');
 
-        $prunes = array_values(array_filter(
-            $host->commands,
-            static fn ($cmd): bool => is_array($cmd) && LocalRoot::action($cmd) === 'account-docker.pruneBuildCacheAbove',
-        ));
-        $this->assertCount(2, $prunes, 'after a success and after a partial success');
+        $mechanics->afterServing();
+
+        $prunes = $this->prunes($host);
+        $this->assertCount(1, $prunes);
         $this->assertSame('2147483648', end($prunes[0]));
         $this->assertContains(['info', 'Build cache trimmed to 2G for the next deploy: 3G freed.'], $this->lines());
     }
@@ -82,9 +83,18 @@ class DindDeployMechanicsBehaviourTest extends TestCase
         config(['deploy.project_build_cache_max' => 'off']);
         $host = $this->host([]);
 
-        (new DindDeployMechanics($this->dind($this->user(['template' => 'dind']), null, $host)))->persistSuccess();
+        (new DindDeployMechanics($this->dind($this->user(['template' => 'dind']), null, $host)))->afterServing();
 
         $this->assertSame([], array_filter($host->commands, static fn ($cmd): bool => is_array($cmd) && str_contains((string) LocalRoot::action($cmd), 'prune')));
+    }
+
+    /** @return list<array<int, string>> */
+    private function prunes(object $host): array
+    {
+        return array_values(array_filter(
+            $host->commands,
+            static fn ($cmd): bool => is_array($cmd) && LocalRoot::action($cmd) === 'account-docker.pruneBuildCacheAbove',
+        ));
     }
 
     public function test_the_main_domain_is_returned_and_its_absence_refused(): void
