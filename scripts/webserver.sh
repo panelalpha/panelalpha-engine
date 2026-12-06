@@ -339,7 +339,8 @@ switch_php_webserver() {
 
     PROJECTS_REBUILT=1
     rebuild_vhosts || {
-        echo "Rebuilding the projects for the $server PHP webserver failed${REBUILD_FAILED_PROJECT}" >&2
+        SWITCH_FAILURE="Rebuilding the projects for the $server PHP webserver failed${REBUILD_FAILED_PROJECT}"
+        echo "$SWITCH_FAILURE" >&2
         return 1
     }
 
@@ -442,7 +443,10 @@ set_webserver() {
 
     previous=$(current_php_server)
     PROJECTS_REBUILT=0
+    SWITCH_FAILURE=""
     if ! switch_php_webserver "$server"; then
+        # Why it failed, kept for the end: putting the previous one back writes compose's progress to stderr too.
+        local failure=$SWITCH_FAILURE
         echo ""
         echo "Switching the PHP webserver to '$server' failed; PHP sites did not answer through it."
         if [ "$previous" != "$server" ]; then
@@ -456,6 +460,8 @@ set_webserver() {
             fi
         fi
         echo ""
+        # The panel shows the last lines of each stream: the reason is the last one on stderr, as the switch said it.
+        [ -n "$failure" ] && echo "$failure" >&2
         exit 1
     fi
     clean_php_webserver_vhosts "$previous" "$server"

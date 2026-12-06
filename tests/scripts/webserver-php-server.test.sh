@@ -69,6 +69,8 @@ docker() {
         ;;
     *" up -d sites-backend"* | *" up -d --force-recreate sites-backend"*)
         log "start:$(php_server_link)"
+        # As compose does: its progress goes to stderr, after anything the switch said there before.
+        echo " Container shared-hosting-sites-backend-1 Started " >&2
         echo "$(php_server_link)" >"$TMP/backend"
         [ -f "$TMP/never-listens" ] || echo up >"$TMP/listening"
         ;;
@@ -241,10 +243,13 @@ engine nginx-proxy apache site
 touch "$TMP/fail-rebuild"
 run nginx
 check "a failed project rebuild fails the switch and puts apache back" "1 apache" "$code $(php_server_link)"
-check "with a message" "1" "$(grep -c "Rebuilding the projects for the nginx PHP webserver failed" <<<"$out")"
+check "with a message, said when it fails and again as the run's last line" "2" \
+    "$(grep -c "Rebuilding the projects for the nginx PHP webserver failed" <<<"$out")"
+check "  which is the last line of all" "Rebuilding the projects for the nginx PHP webserver failed" "$(tail -n1 <<<"$out")"
 
 # B5: the rebuild failed on a project that was deploying. The panel and the operator see only the last lines of each
-# stream, so the last one on stderr has to name the project and say why.
+# stream, so the last one on stderr has to name the project and say why, after the rollback's own compose output too
+# (PA-481: on a VM the panel read " Container shared-hosting-sites-backend-1 Started ").
 engine nginx-proxy apache site
 touch "$TMP/deploying"
 run_split nginx
