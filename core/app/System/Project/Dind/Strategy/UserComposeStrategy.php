@@ -517,7 +517,8 @@ class UserComposeStrategy
             LxcfsProc::inAccount($this->dind),
             function (string $image) use (&$imageEnv): array {
                 return $imageEnv[$image] ??= $this->dind->innerDocker()->imageEnvironment($image);
-            }
+            },
+            $this->dind->userModel()->isSystem()
         );
         $parsed = $hardened['compose'];
         foreach ($hardened['removed'] as $what) {

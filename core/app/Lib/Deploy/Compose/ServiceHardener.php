@@ -122,6 +122,7 @@ final class ServiceHardener
      * @param  array<string, mixed>  $service
      * @param  array<string, list<?string>|string>  $env  what compose may interpolate with ({@see ComposeInterpolation})
      * @param  (callable(string): list<string>)|null  $imageEnvironment  an image's `Config.Env` ({@see withNodeHeapCap()})
+     * @param  bool  $systemProject  a project the engine itself runs (the panel): no default CPU cap ({@see withProcessLimits()})
      * @return array<string, mixed>
      */
     public static function harden(
@@ -132,7 +133,8 @@ final class ServiceHardener
         array $env = [],
         ?string $accountUser = null,
         ?string $projectDir = null,
-        ?callable $imageEnvironment = null
+        ?callable $imageEnvironment = null,
+        bool $systemProject = false
     ): array {
         $service = self::withHostNetworkPortPublished($service);
         $service = self::withoutEscapes($service, $env, $accountUser, $projectDir);
@@ -146,7 +148,7 @@ final class ServiceHardener
         $service = self::withPingGroupRange($service);
         $service = self::withIpv4LoopbackHealthcheck($service);
 
-        $service = self::withProcessLimits($name, $service);
+        $service = self::withProcessLimits($name, $service, $systemProject);
 
         return self::isDatabase($name, $service) ? $service : self::withThreadPoolsSizedToCpus($service);
     }
@@ -1106,12 +1108,17 @@ final class ServiceHardener
     }
 
     /**
+     * A service the project gave no CPU setting shares the account's CPUs at a fraction of one core, so one busy project
+     * does not starve the rest. A system project's services are left without that cap: the panel serves every customer
+     * from its one container, and at 0.75 of a core its own requests queue behind each other (seconds per page). The
+     * account's own CPU limit, when it has one, still applies.
+     *
      * @param  array<string, mixed>  $service
      * @return array<string, mixed>
      */
-    private static function withProcessLimits(string $name, array $service): array
+    private static function withProcessLimits(string $name, array $service, bool $systemProject = false): array
     {
-        if (! isset($service['cpus']) && ! isset($service['cpu_count'])) {
+        if (! $systemProject && ! isset($service['cpus']) && ! isset($service['cpu_count'])) {
             if (self::needsStartPeriodUnderCap($service)) {
                 $service['healthcheck']['start_period'] = self::CAPPED_START_PERIOD;
             }

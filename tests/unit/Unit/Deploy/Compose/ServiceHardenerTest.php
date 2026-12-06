@@ -980,6 +980,24 @@ class ServiceHardenerTest extends TestCase
         $this->assertSame('0.75', ServiceHardener::harden('app', ['image' => 'acme/app'])['cpus']);
     }
 
+    public function test_a_system_projects_services_get_no_default_cpu_cap(): void
+    {
+        // The panel serves every customer from one container: at 0.75 of a core 29 parallel page loads took 15-26 s.
+        $service = ServiceHardener::harden('panel', ['image' => 'ghcr.io/panelalpha/single-server-pro'], systemProject: true);
+
+        $this->assertArrayNotHasKey('cpus', $service);
+        $this->assertStringNotContainsString('OMP_NUM_THREADS', json_encode($service['environment'] ?? []), 'no thread pools sized to a cap it does not have');
+        $this->assertSame(1024, $service['pids_limit']);
+        $this->assertArrayHasKey('mem_limit', $service);
+    }
+
+    public function test_a_cpu_setting_a_system_project_made_is_kept(): void
+    {
+        $service = ServiceHardener::harden('panel', ['image' => 'acme/panel', 'cpus' => '8'], systemProject: true);
+
+        $this->assertSame('8', $service['cpus']);
+    }
+
     public function test_a_cpu_setting_the_project_made_is_respected(): void
     {
         $this->assertSame('2', ServiceHardener::harden('app', ['image' => 'acme/app', 'cpus' => '2'])['cpus']);

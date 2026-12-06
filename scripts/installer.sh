@@ -3522,6 +3522,24 @@ panel_running_image_id() {
         2>/dev/null | tr -d '\r' | tail -n 1 || true
 }
 
+# A panel an earlier engine deployed runs under the 0.75-core cap the engine gives a service with no CPU setting; a
+# system project's services no longer get it (ServiceHardener), so its next deploy starts without it. An engine update
+# that does not deploy the panel lifts it from the running container: up to every CPU its project's Docker has (Docker
+# cannot clear a CPU limit in place). Only the engine's own default is lifted, never a limit someone set.
+uncap_panel_cpu() {
+    panel_project_exists || return 0
+    local lifted
+    lifted=$(docker exec "$PANEL_PROJECT" sh -c '
+        cpus=$(docker info --format "{{.NCPU}}" 2>/dev/null) || exit 0
+        [ "${cpus:-0}" -gt 0 ] || exit 0
+        for id in $(docker ps -q --filter label=com.docker.compose.service=panel); do
+            [ "$(docker inspect --format "{{.HostConfig.NanoCpus}}" "$id")" = 750000000 ] || continue
+            docker update --cpus "$cpus" "$id" >/dev/null && echo "$cpus"
+        done' 2>/dev/null | tr -d '\r' | tail -n 1 || true)
+    [ -n "$lifted" ] && echo_info "The panel's 0.75-core CPU cap is lifted; it may use all ${lifted} CPUs"
+    return 0
+}
+
 # The panel's container as its project's Docker reports it: "<name> <status>
 # <restart count> <health>" (health empty without a healthcheck), or nothing.
 panel_container_state() {
@@ -4681,6 +4699,10 @@ if [ -n "$HUB_CODE" ]; then
     update_progress 92 "Connecting to PanelAlpha Connect"
     echo_info "Connecting to PanelAlpha Connect"
     connect_hub
+fi
+
+if [ "$ENGINE_OP" = update ] && ! have_deploy_target; then
+    uncap_panel_cpu
 fi
 
 if have_deploy_target; then
