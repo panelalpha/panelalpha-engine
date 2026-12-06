@@ -47,6 +47,14 @@ final class PushAttempt
     /** Whether the push staged volume data in the target's home, which a rollback puts back or drops. */
     public bool $volumesStaged = false;
 
+    /**
+     * The home entries a push into a classic home replaces: the site's own directory, as staged and as the target had
+     * it. Null when the whole home was staged (a container project, or a site served from the home itself).
+     *
+     * @var ?list<string>
+     */
+    public ?array $siteEntries = null;
+
     public bool $volumesSwapStarted = false;
 
     /** Whether the target started on what the push copied, so a rollback starts it again on its own data. */

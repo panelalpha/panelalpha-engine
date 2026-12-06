@@ -561,12 +561,27 @@ class Projects
             Privileged::files()->makeDirectories($push->incomingDir),
             'Failed to create .incoming directory'
         );
-        $this->rsyncHomeIntoIncoming($push->fromHome, $push->incomingDir, $push->isDindDest);
+        $sourceEntry = $this->pushedSiteEntry($push);
+        if ($sourceEntry === null) {
+            $this->rsyncHomeIntoIncoming($push->fromHome, $push->incomingDir, $push->isDindDest);
+        } else {
+            $this->runPushProcess(
+                Privileged::files()->mirror($push->fromHome.'/'.$sourceEntry, $push->incomingDir.'/'.$sourceEntry.'/'),
+                'Failed to rsync source home into .incoming',
+            );
+        }
         $push->toProject->handStagedHomeToAccount($push->incomingDir);
         if ($push->isDindDest) {
             $this->keepTargetRunFileValues($push->from, $push->to, $push->toProject, $push->incomingDir, $push->provisioned);
         } else {
             $this->rebaseIncomingDocumentRoot($push->from, $push->to, $push->incomingDir);
+        }
+        if ($sourceEntry !== null) {
+            $staged = self::rebasedDocumentRoot('/'.$sourceEntry.'/', (string) $push->from->domain, (string) $push->to->domain);
+            $push->siteEntries = array_values(array_unique(array_filter(
+                [trim($staged, '/'), OtherDomainRoots::siteEntry($push->to)],
+                static fn (?string $entry): bool => $entry !== null && $entry !== '',
+            )));
         }
         $push->volumesStaged = $push->isDindDest && $push->databases;
         $push->result = $push->result->withWarnings(
@@ -578,7 +593,14 @@ class Projects
     /** The target's home and volumes go aside into .pre-push and the staged copy takes their place. */
     private function swapInPushedFiles(PushAttempt $push): void
     {
-        $push->homeSwap->swap($push->incomingDir, $push->prePushDir, self::PUSH_SWAP_SKIP_ENTRIES, 'push swap', $push->isDindDest ? [] : OtherDomainRoots::entries($push->to));
+        $push->homeSwap->swap(
+            $push->incomingDir,
+            $push->prePushDir,
+            self::PUSH_SWAP_SKIP_ENTRIES,
+            'push swap',
+            $push->isDindDest ? [] : OtherDomainRoots::entries($push->to),
+            $push->siteEntries,
+        );
         $push->volumesSwapStarted = true;
         $push->toProject->copyVolumesForClone()?->swapIncomingVolumes();
         $push->toProject->fixPermissions();
@@ -1071,6 +1093,21 @@ class Projects
         $toProject->provideCopiedImages(self::incomingRunFile($incomingDir));
 
         return $heldImage;
+    }
+
+    /**
+     * The source home entry a push into a classic home carries: the main site's own directory, so the target keeps its
+     * other domains' document roots and every other file in its home. Null stages the whole home, as for a container
+     * project or a site served from the home itself (or one whose directory is missing).
+     */
+    private function pushedSiteEntry(PushAttempt $push): ?string
+    {
+        if ($push->isDindDest) {
+            return null;
+        }
+        $entry = OtherDomainRoots::siteEntry($push->from);
+
+        return $entry !== null && $this->pathIsDirectoryAsRoot($push->fromHome.'/'.$entry) ? $entry : null;
     }
 
     private function rsyncHomeIntoIncoming(

@@ -36,6 +36,15 @@ final class OtherDomainRoots
         return array_values(array_unique($entries));
     }
 
+    /**
+     * The home entry the project's main site lives in (~/<entry>/...), as its document root names it; null when the
+     * site is served from the home itself or a hidden entry, where the whole home is the site.
+     */
+    public static function siteEntry(User $account): ?string
+    {
+        return self::topEntry($account->getMainDomain()?->getDocumentRoot() ?? "/{$account->domain}/public_html");
+    }
+
     /** The first path segment of a home-relative document root; null for the home itself or a hidden entry. */
     private static function topEntry(string $documentRoot): ?string
     {

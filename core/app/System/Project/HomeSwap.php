@@ -33,9 +33,17 @@ final class HomeSwap
      * @param  list<string>  $skipEntries  home entries never moved aside
      * @param  list<string>  $keepUnlessIncoming  home entries left where they are unless the incoming files bring their
      *                                            own: the directories of the project's other domains ({@see OtherDomainRoots})
+     * @param  ?list<string>  $onlyEntries  when given, the only home entries the swap replaces (the project's own site);
+     *                                      everything else in the home is left where it is, $keepUnlessIncoming aside
      */
-    public function swap(string $incomingDir, string $asideDir, array $skipEntries, string $label, array $keepUnlessIncoming = []): void
-    {
+    public function swap(
+        string $incomingDir,
+        string $asideDir,
+        array $skipEntries,
+        string $label,
+        array $keepUnlessIncoming = [],
+        ?array $onlyEntries = null,
+    ): void {
         $this->started = true;
         $this->run(
             Privileged::files()->makeDirectories($asideDir),
@@ -44,7 +52,16 @@ final class HomeSwap
 
         $incomingName = basename($incomingDir);
         $incoming = $this->list($incomingDir, "Failed to list {$incomingName} directory before {$label}.");
-        $this->kept = array_values(array_diff($keepUnlessIncoming, $incoming));
+        if ($onlyEntries !== null) {
+            $stray = array_values(array_diff($incoming, $onlyEntries));
+            if ($stray !== []) {
+                throw new RuntimeException("Refusing {$label}: the incoming files hold more than the site (".implode(', ', $stray).').');
+            }
+            $home = $this->list($this->home, "Failed to list target home before {$label}.");
+            $this->kept = array_values(array_diff($home, $onlyEntries, $skipEntries));
+        } else {
+            $this->kept = array_values(array_diff($keepUnlessIncoming, $incoming));
+        }
 
         $this->moveHomeAside($asideDir, [...$skipEntries, ...$this->kept], $label);
 
