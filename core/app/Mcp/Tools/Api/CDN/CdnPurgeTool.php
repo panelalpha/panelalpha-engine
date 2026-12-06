@@ -73,6 +73,7 @@ class CdnPurgeTool extends ApiTool
             'domain' => $schema->string()->description('One of the project\'s domains or aliases. The zone and DNS record are those of this exact name.')->required(),
             'everything' => $schema->boolean()->description('Purge the whole cache.'),
             'files' => $schema->array()->description('Up to 30 URLs on the project\'s own hostnames to purge instead of the whole cache.'),
+            'confirm' => $schema->boolean()->description('Must be true, and sent only once the operator agreed: this cannot be undone. Without it the call is refused with 422 confirm_required and nothing changes.')->required(),
         ];
     }
 }

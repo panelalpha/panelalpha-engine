@@ -64,6 +64,7 @@ class MysqlPrivilegesRevokeTool extends ApiTool
             'name' => $schema->string()->required(),
             'dbuser' => $schema->string()->required(),
             'dbname' => $schema->string()->required(),
+            'confirm' => $schema->boolean()->description('Must be true, and sent only once the operator agreed: this cannot be undone. Without it the call is refused with 422 confirm_required and nothing changes.')->required(),
         ];
     }
 }

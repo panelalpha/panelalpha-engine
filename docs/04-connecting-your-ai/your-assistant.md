@@ -70,6 +70,12 @@ These settings live in `/opt/panelalpha/shared-hosting/.env-core`. If you edit t
 MCP_PERMISSION_MODE=readonly
 ```
 
+### Deleting needs a yes
+
+Every tool that deletes, removes, revokes or purges something (every DELETE route, and `cdn_purge`) takes a `confirm` argument. The engine runs it only when the assistant sends `confirm: true`; without it the call is refused with 422 `confirm_required` and nothing is deleted. The assistant is told to send it only after you said yes to what will be lost, so expect it to ask you first.
+
+This is the assistant's door only. Your own software calling the engine's API directly, the panel included, deletes without it. To keep an assistant from deleting at all, use `modify` above or [Tools to take away](#tools-to-take-away).
+
 ### Which areas it can see
 
 A new install exposes every group. The group names the setting accepts are in the table on [Every tool](#every-tool). That is also the default:

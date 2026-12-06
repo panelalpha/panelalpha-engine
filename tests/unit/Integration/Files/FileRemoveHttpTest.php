@@ -182,6 +182,7 @@ class FileRemoveHttpTest extends TestCase
             'name' => 'alice',
             'path' => 'dir',
             'recursive' => true,
+            'confirm' => true,
         ]));
 
         $this->assertFalse($response->isError(), (string) $response->content());

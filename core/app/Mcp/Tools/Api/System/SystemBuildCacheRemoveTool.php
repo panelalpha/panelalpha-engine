@@ -52,6 +52,7 @@ class SystemBuildCacheRemoveTool extends ApiTool
         return [
             'repository' => $schema->string()->description('The clone URL the caches were built from.')->required(),
             'branch' => $schema->string()->description('Only this branch; every branch when omitted.'),
+            'confirm' => $schema->boolean()->description('Must be true, and sent only once the operator agreed: this cannot be undone. Without it the call is refused with 422 confirm_required and nothing changes.')->required(),
         ];
     }
 }

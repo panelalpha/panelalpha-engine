@@ -3,6 +3,7 @@
 namespace App\Console\Commands\Mcp;
 
 use App\Mcp\Generator\SchemaReferences;
+use App\Mcp\ToolPolicy;
 use App\Mcp\Tools\Api\DownloadWindow;
 use App\Mcp\Tools\Api\UploadArguments;
 use Illuminate\Console\Command;
@@ -113,6 +114,13 @@ class GenerateApiToolsCommand extends Command
         // Path `username` is the project, as everywhere; body `name` is the template's name in the store.
         'POST /projects/{username}/templates' => ['name' => 'template'],
     ];
+
+    /**
+     * What a destructive tool says about its `confirm` argument. Short: every
+     * client reads it on every connect, once per destructive tool.
+     */
+    public const CONFIRM_DESCRIPTION = 'Must be true, and sent only once the operator agreed: this cannot be undone. '
+        .'Without it the call is refused with 422 confirm_required and nothing changes.';
 
     /** Where a `$ref` property points: the document's component schemas. */
     private SchemaReferences $references;
@@ -548,6 +556,9 @@ class GenerateApiToolsCommand extends Command
         $seen = [];
         $argumentNames = [];
         $defaults = [];
+        // A destructive operation's `confirm` is required, whoever declares it.
+        $confirms = ToolPolicy::requiresConfirmation((string) $op['method'], (string) $op['path']);
+        $confirmed = fn (string $name, bool $required): bool => $required || ($confirms && $name === ToolPolicy::CONFIRM_ARGUMENT);
 
         foreach ((array) $op['parameters'] as $p) {
             if (! is_array($p) || ! isset($p['name'])) {
@@ -588,7 +599,7 @@ class GenerateApiToolsCommand extends Command
                 $op,
                 $name,
                 $definition,
-                (bool) ($p['required'] ?? $in === 'path'),
+                $confirmed($name, (bool) ($p['required'] ?? $in === 'path')),
                 $p['description'] ?? null,
                 $argumentNames
             );
@@ -616,7 +627,7 @@ class GenerateApiToolsCommand extends Command
                 $op,
                 $name,
                 is_array($prop) ? $prop : [],
-                in_array($name, $required, true),
+                $confirmed($name, in_array($name, $required, true)),
                 is_array($prop) ? ($prop['description'] ?? null) : null,
                 $argumentNames
             );
@@ -653,10 +664,16 @@ class GenerateApiToolsCommand extends Command
                 $op,
                 $name,
                 $prop,
-                in_array($name, $multipartRequired, true),
+                $confirmed($name, in_array($name, $multipartRequired, true)),
                 $prop['description'] ?? null,
                 $argumentNames
             );
+        }
+
+        // The tool's own `confirm`, checked by ApiTool and not sent to the API,
+        // unless the endpoint takes one of its own (then that one is required above).
+        if ($confirms && ! in_array(ToolPolicy::CONFIRM_ARGUMENT, [...$query, ...$body], true)) {
+            $schema[] = $this->schemaLine(ToolPolicy::CONFIRM_ARGUMENT, ['type' => 'boolean'], true, self::CONFIRM_DESCRIPTION);
         }
 
         // A file response is read one window at a time; see DownloadWindow.

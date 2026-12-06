@@ -73,6 +73,7 @@ class AppUserDeleteTool extends ApiTool
             'name' => $schema->string()->required(),
             'userId' => $schema->string()->required(),
             'reassign' => $schema->string()->description('WordPress: app user id that receives the deleted user\'s content. Omitted: the first other administrator.'),
+            'confirm' => $schema->boolean()->description('Must be true, and sent only once the operator agreed: this cannot be undone. Without it the call is refused with 422 confirm_required and nothing changes.')->required(),
         ];
     }
 }

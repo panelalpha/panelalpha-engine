@@ -71,6 +71,7 @@ class ProjectDeleteTool extends ApiTool
         return [
             'name' => $schema->string()->required(),
             'keep_backups' => $schema->boolean()->description('Set to keep the project\'s completed backups after the delete; kept_backup_list finds them by the project\'s name afterwards.'),
+            'confirm' => $schema->boolean()->description('Must be true, and sent only once the operator agreed: this cannot be undone. Without it the call is refused with 422 confirm_required and nothing changes.')->required(),
         ];
     }
 }

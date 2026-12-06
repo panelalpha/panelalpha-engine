@@ -3,6 +3,7 @@
 namespace App\Mcp\Tools\Api;
 
 use App\Lib\Findings\Hints\FindingPresenter;
+use App\Mcp\ToolPolicy;
 use App\Mcp\Tools\Concerns\OmitsTitle;
 use App\Rules\RuleExpectation;
 use Illuminate\Http\Request as HttpRequest;
@@ -90,6 +91,16 @@ abstract class ApiTool extends Tool
     public function operationKey(): string
     {
         return $this->httpMethod() . ' ' . $this->path();
+    }
+
+    /**
+     * Whether a call must carry `confirm: true` before anything runs: the
+     * operation deletes or purges something for good. See
+     * {@see ToolPolicy::requiresConfirmation()}.
+     */
+    public function requiresConfirmation(): bool
+    {
+        return ToolPolicy::requiresConfirmation($this->httpMethod(), $this->path());
     }
 
     /**
@@ -182,6 +193,10 @@ abstract class ApiTool extends Tool
     public function handle(Request $request): Response
     {
         $arguments = $request->all();
+        if (($refusal = $this->unconfirmedRefusal($arguments)) !== null) {
+            return $refusal;
+        }
+
         $validator = Validator::make($arguments, $this->rules());
         $problems = [...$this->unknownArgumentProblems($arguments), ...($validator->fails() ? RuleExpectation::problems($validator) : [])];
         if ($problems !== []) {
@@ -201,6 +216,31 @@ abstract class ApiTool extends Tool
         }
 
         return $this->toolResult($response, $input);
+    }
+
+    /**
+     * A destructive call without `confirm: true` is refused before its other
+     * arguments are even looked at, with the 422 `confirm_required` an API
+     * refusal comes back in (backup_restore's own). Only a JSON `true` counts:
+     * a model that sends "yes" or 1 has not been told what it is confirming.
+     *
+     * @param  array<string, mixed>  $arguments
+     */
+    private function unconfirmedRefusal(array $arguments): ?Response
+    {
+        $confirm = ToolPolicy::CONFIRM_ARGUMENT;
+        if (! $this->requiresConfirmation() || ($arguments[$confirm] ?? null) === true) {
+            return null;
+        }
+
+        return $this->argumentRefusal([[
+            'field' => $confirm,
+            'code' => $confirm . '_required',
+            'message' => "`{$this->name()}` cannot be undone, so it runs only with `{$confirm}: true`. "
+                . 'Tell the operator what will be lost, and call it again with `confirm: true` once they agree.',
+            'expected' => 'true',
+            'examples' => ['true'],
+        ]]);
     }
 
     /**
@@ -535,6 +575,11 @@ abstract class ApiTool extends Tool
         }
         if ($this->returnsFile()) {
             $rules = DownloadWindow::rules() + $rules;
+        }
+        // Checked in handle() before validation; listed so it is not refused as unknown.
+        // Not forwarded: it is the tool's argument, not the endpoint's, unless the endpoint declares it too.
+        if ($this->requiresConfirmation()) {
+            $rules[ToolPolicy::CONFIRM_ARGUMENT] ??= 'required|boolean';
         }
 
         return $rules;

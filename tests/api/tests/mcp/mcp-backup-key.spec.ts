@@ -52,6 +52,7 @@ test.describe('MCP backup key', () => {
 
       const missing = await session.call('system_backup_key_delete', {
         fingerprint: '0000000000000000',
+        confirm: true,
       });
       expectMcpToolError(missing, 'system_backup_key_delete');
       expect(mcpResultText(missing)).toContain('backup_key_not_found');
@@ -86,7 +87,10 @@ test.describe('MCP backup key', () => {
         'system_backup_key_set'
       );
       expectMcpToolError(
-        await session.call('system_backup_key_delete', { fingerprint: '0000000000000000' }),
+        await session.call('system_backup_key_delete', {
+          fingerprint: '0000000000000000',
+          confirm: true,
+        }),
         'system_backup_key_delete'
       );
     } finally {

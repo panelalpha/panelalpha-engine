@@ -50,6 +50,7 @@ class SystemBackupKeyDeleteTool extends ApiTool
     {
         return [
             'fingerprint' => $schema->string()->description('The key\'s fingerprint, as GET /system/backup-key lists it.')->required(),
+            'confirm' => $schema->boolean()->description('Must be true, and sent only once the operator agreed: this cannot be undone. Without it the call is refused with 422 confirm_required and nothing changes.')->required(),
         ];
     }
 }

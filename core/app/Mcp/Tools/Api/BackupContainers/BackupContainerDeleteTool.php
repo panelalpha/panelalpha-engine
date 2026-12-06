@@ -61,6 +61,7 @@ class BackupContainerDeleteTool extends ApiTool
         return [
             'id' => $schema->integer()->required(),
             'delete_backups' => $schema->boolean()->description('Set to remove the store and its backups together; without it a non-empty store is refused with 409.'),
+            'confirm' => $schema->boolean()->description('Must be true, and sent only once the operator agreed: this cannot be undone. Without it the call is refused with 422 confirm_required and nothing changes.')->required(),
         ];
     }
 }

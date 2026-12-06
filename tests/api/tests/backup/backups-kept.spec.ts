@@ -192,7 +192,11 @@ test.describe('backups kept from a deleted project', () => {
         'kept_backup_restore_into'
       );
 
-      const refused = await session.call('project_delete', { name: alice.username, keep_backups: true });
+      const refused = await session.call('project_delete', {
+        name: alice.username,
+        keep_backups: true,
+        confirm: true,
+      });
       expectMcpToolError(refused, 'project_delete');
       expect(mcpResultText(refused), 'the refusal names the field').toContain('keep_backups');
       await expectStatus(await api.getUserRaw(alice.username), 200, 'the project was not deleted');
