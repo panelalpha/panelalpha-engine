@@ -695,8 +695,12 @@ uninstall_csf() {
     elif [ -f "$CSF_SRC/uninstall.sh" ]; then
         sh "$CSF_SRC/uninstall.sh" >/dev/null 2>&1 || true
     fi
-    systemctl disable --now lfd csf >/dev/null 2>&1 || true
-    systemctl reset-failed lfd csf >/dev/null 2>&1 || true
+    # One unit per call: systemctl refuses a call naming a unit the host does not have, and csf would stay running.
+    local unit
+    for unit in lfd csf; do
+        systemctl disable --now "$unit" >/dev/null 2>&1 || true
+        systemctl reset-failed "$unit" >/dev/null 2>&1 || true
+    done
     rm -rf "$CSF_SRC" "$CSF_DIR" "${CSF_LEFTOVERS[@]}"
 }
 

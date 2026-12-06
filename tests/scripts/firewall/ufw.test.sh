@@ -42,8 +42,10 @@ flock -n "$LOCK" true 2>/dev/null || echo "fail2ban-client \$*" >>"$W/locked"
 FAKE
 # systemctl says fail2ban is stopped while $W/f2b-down exists.
 # csf and lfd are running while $W/running-<unit> exists, and loaded while $W/loaded-<unit> does.
+# A call naming a unit the host does not have ($W/missing-<unit>) is refused whole, as systemctl refuses it.
 cat >"$W/bin/systemctl" <<FAKE
 #!/bin/bash
+for a in "\$@"; do [ ! -f "$W/missing-\$a" ] || exit 5; done
 echo "systemctl \$*" >>"$W/calls"
 case "\$*" in *fail2ban*) flock -n "$LOCK" true 2>/dev/null || echo "systemctl \$*" >>"$W/locked" ;; esac
 case "\$*" in
@@ -150,7 +152,7 @@ reset() {
     rm -rf "$W/calls" "$W/unlocked" "$W/locked" "$W/chains" "$W/etc" "$W/engine" "$W/backups" "$W/src-csf" \
         "$W/src-csf.tgz" "$W/csget" "$W/configserver" \
         "$W/ufw-refuses" "$W/ufw-writes" "$W/ufw-closes" "$W/ufw-loads" "$W/dpkg-missing" "$W/apt-fails" "$W"/restore-* "$W"/iptables-* "$W"/ip6tables-* \
-        "$W/docker-ports" "$W/docker-subnets" "$W/f2b-down" "$W/no-wait" "$W"/running-* "$W"/loaded-* "$W/bin/csf"
+        "$W/docker-ports" "$W/docker-subnets" "$W/f2b-down" "$W/no-wait" "$W"/running-* "$W"/loaded-* "$W"/missing-* "$W/bin/csf"
     mkdir -p "$W/etc/ufw" "$W/etc/fail2ban" "$W/engine/scripts/firewall" "$W/engine/data" "$W/backups"
     printf 'IPV6=no\nDEFAULT_INPUT_POLICY="DROP"\nMANAGE_BUILTINS=yes\n' >"$W/etc/default-ufw"
     printf 'COMPOSE_PROFILES=full\nCSF_UI=0\nCSF_UI_PASSWORD=secret\n' >"$W/engine/.env"
@@ -330,6 +332,7 @@ expect "allow moved on top, after the denies" "1" "$([ "$(line_of "ufw prepend a
 expect "lfd's block left behind" "0" "$(calls "$PUB2_99")"
 expect "the docker line left behind" "0" "$(calls "${CONT2_NET%/*}")"
 expect "CSF's own uninstaller ran" "1" "$(calls csf-uninstall)"
+expect "csf is stopped and cleared" "1 1" "$(calls 'systemctl disable --now csf') $(calls 'systemctl reset-failed csf')"
 expect "CSF's config is backed up" "1" "$(ls "$W/backups" | grep -c '^panelalpha-csf-.*\.tgz$')"
 expect "and removed" "no" "$([ -d "$W/etc/csf" ] && echo yes || echo no)"
 expect "CSF UI settings leave .env" "0" "$(grep -c CSF_UI "$W/engine/.env")"
@@ -340,7 +343,7 @@ expect "ufw is configured before CSF goes" "1" "$([ "$(line_of 'ufw default deny
 expect "every ufw write, and CSF's uninstaller, holds the ufw lock" "" "$(cat "$W/unlocked" 2>/dev/null)"
 expect "and fail2ban is never driven while it is held" "" "$(cat "$W/locked" 2>/dev/null)"
 
-# The engine's ports and ufw's defaults.
+
 expect "every sshd port stays open" "2" "$(grep -cE 'ufw allow proto tcp from any to any port (22|2200) comment panelalpha: ssh' "$W/calls")"
 for p in "80 comment panelalpha: http" "443 comment panelalpha: https" "2011 comment panelalpha: engine api" "21 comment panelalpha: ftp" "30000:30009 comment panelalpha: ftp passive" "2222 comment panelalpha: sftp"; do
     expect "port ${p%% *} is opened and marked" "1" "$(calls "ufw allow proto tcp from any to any port $p")"
@@ -1154,6 +1157,13 @@ expect "usage text" "1" "$(grep -c '^Usage:' "$W/out")"
 
 expect "an unknown command is refused" "1" "$(run frobnicate)"
 expect "with the usage" "1" "$(grep -c '^Usage:' "$W/out")"
+
+# CSF without an lfd unit: a call naming lfd too would be refused whole, and csf would keep running.
+reset
+csf "$PUB14\n" ''
+touch "$W/missing-lfd"
+expect "a CSF host without lfd: installed" "0" "$(run install)"
+expect "  csf is still stopped and cleared" "1 1" "$(calls 'systemctl disable --now csf') $(calls 'systemctl reset-failed csf')"
 
 echo
 [ "$failures" = 0 ] && echo "All passed." || echo "$failures failed."

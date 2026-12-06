@@ -329,6 +329,14 @@ check "a host without the quota unit (no quota_v2) still stops the home mounts u
     "$(logged 'systemctl disable --now panelalpha-home-mounts.service') $(logged 'systemctl reset-failed panelalpha-home-mounts.service')"
 rm -f "$STUB_DIR/missing-units"
 
+# fresh7 on .118: the -bind unit file is normally gone by then, and a call naming both left tenant-guard "not-found active".
+reset
+echo panelalpha-tenant-bind.service >"$STUB_DIR/missing-units"
+remove_docker_network >/dev/null
+check "a host without the tenant-bind unit still stops and clears tenant-guard" "yes yes" \
+    "$(logged 'systemctl disable --now panelalpha-tenant-guard.service') $(logged 'systemctl reset-failed panelalpha-tenant-guard.service')"
+rm -f "$STUB_DIR/missing-units"
+
 reset
 stack
 mkdir -p "$FAIL2BAN_DIR/jail.d" "$FAIL2BAN_DIR/action.d"
