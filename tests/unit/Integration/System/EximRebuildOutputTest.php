@@ -132,6 +132,8 @@ class EximRebuildOutputTest extends TestCase
             "read {$templates}/exim-transport.blade.php",
             "read {$exim}/transport.conf",
             "write {$exim}/transport.conf",
+            "read {$exim}/router.conf",
+            "write {$exim}/router.conf",
             "write {$exim}/panelalpha/senders",
             'exec compose.eximUpdateConfig',
             'exec compose.eximRestart',
@@ -169,6 +171,7 @@ class EximRebuildOutputTest extends TestCase
             $implicitTls !== '' ? "REMOTE_SMTP_SMARTHOST_PROTOCOL = smtps\n" : '',
             file_get_contents("{$exim}/transport.conf")
         );
+        $this->assertSame('', file_get_contents("{$exim}/router.conf"), 'no name under panelalpha.direct: no router');
     }
 
     public function test_a_missing_template_stops_before_anything_is_written(): void
