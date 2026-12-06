@@ -94,8 +94,8 @@ class Webserver implements WebserverInterface
     }
 
     /**
-     * Forget what this process read about the proxy server and the PHP webserver. A queue worker lives across a
-     * `webserver.sh --php-webserver` switch: without this, a project it creates afterwards gets the PHP stack of the
+     * Forget what this process read about the proxy server, the PHP webserver and edge mode. A queue worker lives
+     * across a `webserver.sh --php-webserver` or `--proxy-server` switch: without this, a project it creates afterwards gets the PHP stack of the
      * webserver before the switch and no vhost in the shared one, while nginx-proxy (which reads the link afresh)
      * already routes the site there.
      */
@@ -103,6 +103,7 @@ class Webserver implements WebserverInterface
     {
         self::$currentWebserver = null;
         self::$currentPhpServer = null;
+        self::$edge = null;
     }
 
     /**
@@ -209,8 +210,9 @@ class Webserver implements WebserverInterface
     }
 
     /**
-     * The front's driver and, behind it, the shared PHP server's, for the calls that render or drop a domain's
-     * configuration or reload it. A Docker or git project's domain never reaches the PHP server, so it is left out.
+     * The front's driver and, behind it, the shared PHP server's and the internal nginx-proxy's, for the calls that
+     * render or drop a domain's configuration or reload it. A Docker or git project's domain never reaches the shared
+     * PHP server, so it is left out; the front always gets it, and at the edge the front is what routes it inward.
      *
      * @return list<WebserverInterface>
      */
@@ -372,6 +374,26 @@ class Webserver implements WebserverInterface
     {
         foreach ($this->domainDrivers() as $driver) {
             $driver->rebuildConfig($domains);
+        }
+    }
+
+    /**
+     * A certificate or an ACME challenge of $domain made visible. Only the front (and, behind an edge, the internal
+     * proxy on the extra HTTPS ports) answers ACME and terminates TLS; a shared PHP server behind the front does
+     * neither, so it is neither rendered nor restarted here. On (Open)LiteSpeed that restart takes seconds, and an
+     * issuance publishes three times: the panel's certificate order outran its 30-second wait for the engine and
+     * answered 503 while the certificate was being installed.
+     */
+    public function publishCertificate(Domain $domain): void
+    {
+        $front = $this->driver();
+        $front->rebuildDomainConfig($domain);
+        $front->reload();
+        // Behind an edge, the internal proxy still terminates TLS on the extra HTTPS ports (8443 and its siblings).
+        $internal = $this->internalProxyDriver();
+        if ($internal !== null) {
+            $internal->rebuildDomainConfig($domain);
+            $this->reloadPhpServer($internal);
         }
     }
 

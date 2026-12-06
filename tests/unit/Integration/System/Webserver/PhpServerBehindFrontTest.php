@@ -350,6 +350,41 @@ class PhpServerBehindFrontTest extends TestCase
         $this->assertArrayHasKey('/opt/engine/webserver-config/apache/vhosts/alice.test.conf', $this->host->files);
     }
 
+    /**
+     * The .118 run: on OpenLiteSpeed and LiteSpeed the panel's Let's Encrypt order answered 503 although the
+     * certificate was issued. Each of an issuance's three publishes (challenge on, challenge off, certificate) also
+     * rendered and restarted the PHP server, which answers neither ACME nor TLS behind the front.
+     */
+    public function test_a_certificate_publish_renders_and_reloads_the_front_alone(): void
+    {
+        foreach (['openlitespeed', 'litespeed', 'apache', 'nginx'] as $phpServer) {
+            $this->facadeState('nginx-proxy', $phpServer);
+            $php = $this->domainWithCertificate("u{$phpServer}", "{$phpServer}.test", 'pem');
+            $front = $this->createMock(WebserverInterface::class);
+            $front->expects($this->once())->method('rebuildDomainConfig')->with($php);
+            $front->expects($this->once())->method('reload');
+            $webserver = new class($this->host, $front) extends Webserver
+            {
+                public function __construct(System $system, private WebserverInterface $front)
+                {
+                    parent::__construct($system);
+                }
+
+                public function driver(?string $slug = null): WebserverInterface
+                {
+                    return $slug === null || $slug === 'nginx-proxy' ? $this->front : parent::driver($slug);
+                }
+            };
+            $this->host->journal = [];
+            $configsBefore = $this->host->files;
+
+            $webserver->publishCertificate($php);
+
+            $this->assertSame([], $this->host->journal, "{$phpServer}: no restart or reload of the PHP server");
+            $this->assertSame($configsBefore, $this->host->files, "{$phpServer}: its configuration is not rendered");
+        }
+    }
+
     public function test_a_deleted_domain_leaves_no_vhost_file_with_the_webservers_switched_off(): void
     {
         $this->facadeState('nginx-proxy', 'apache');

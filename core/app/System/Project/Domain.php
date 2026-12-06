@@ -719,8 +719,7 @@ class Domain implements IssuableDomain
 
     public function publishCertificateToHostWebserver(): void
     {
-        $this->hostWebserver()->rebuildDomainConfig($this->model);
-        $this->hostWebserver()->reload();
+        $this->hostWebserver()->publishCertificate($this->model);
     }
 
     /**
