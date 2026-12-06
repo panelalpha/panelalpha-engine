@@ -45,6 +45,9 @@ SYSTEMD_UNIT_DIR="${SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
 CRON_DIR="${CRON_DIR:-/etc/cron.d}"
 LOCAL_BIN_DIR="${LOCAL_BIN_DIR:-/usr/local/bin}"
 ENGINE_CONF_DIR="${ENGINE_CONF_DIR:-/etc/panelalpha}"
+FAIL2BAN_DIR="${FAIL2BAN_DIR:-/etc/fail2ban}"
+# When the engine directory was made: anonymous volumes left dangling since then are the engine's.
+ENGINE_SINCE=''
 DOCKER_NETWORK_NAME="pash-default-network"
 TENANT_NETWORK_NAME="pash-tenants"
 BUILD_NETWORK_NAME="panelalpha-build"
@@ -237,7 +240,17 @@ uninstall_firewall() {
         bash "$ENGINE_DIR/scripts/firewall.sh" --uninstall || true
     else
         bash "$ENGINE_DIR/scripts/firewall.sh" --unhook || true
+        remove_fail2ban_jail
     fi
+}
+
+# The engine's login bans watch logs and run an action that go with it, so its
+# jail goes even when ufw and fail2ban stay.
+remove_fail2ban_jail() {
+    [ -f "$FAIL2BAN_DIR/jail.d/panelalpha.local" ] || [ -f "$FAIL2BAN_DIR/action.d/panelalpha-ufw.conf" ] || return 0
+    rm -f "$FAIL2BAN_DIR/jail.d/panelalpha.local" "$FAIL2BAN_DIR/action.d/panelalpha-ufw.conf"
+    systemctl restart fail2ban >/dev/null 2>&1 || true
+    echo_info "Removed the engine's fail2ban jail"
 }
 
 uninstall_sysbox_if_requested() {
@@ -378,6 +391,7 @@ uninstall_engine_stack() {
         return 0
     fi
 
+    ENGINE_SINCE=$(engine_dir_since)
     # Firewall/Sysbox scripts live under shared-hosting — run before rm -rf.
     uninstall_firewall
     uninstall_engine_users
@@ -393,6 +407,34 @@ uninstall_engine_stack() {
     uninstall_sysbox_if_requested
     rm -rf "$ENGINE_DIR"
     echo_info "Removed $ENGINE_DIR"
+}
+
+# Epoch seconds the engine directory was made (its birth time, else its oldest
+# file's change time); empty when it cannot be told.
+engine_dir_since() {
+    local born
+    born=$(stat -c %W "$ENGINE_DIR" 2>/dev/null || echo 0)
+    if [ -z "$born" ] || [ "$born" = 0 ] || [ "$born" = - ]; then
+        born=$(find "$ENGINE_DIR" -maxdepth 1 -printf '%C@\n' 2>/dev/null | cut -d. -f1 | sort -n | head -n 1)
+    fi
+    printf '%s' "$born"
+}
+
+# Anonymous volumes nothing uses that appeared since the engine was installed:
+# its containers' (`compose run`, recreated services). A named volume, or one
+# from before the engine, is somebody else's and stays (warn_leftovers names it).
+remove_engine_anonymous_volumes() {
+    command -v docker >/dev/null 2>&1 || return 0
+    [ -n "$ENGINE_SINCE" ] || return 0
+    local volume created removed=0
+    while IFS= read -r volume; do
+        [ -n "$volume" ] || continue
+        created=$(docker volume inspect --format '{{.CreatedAt}}' "$volume" 2>/dev/null) || continue
+        created=$(date -d "$created" +%s 2>/dev/null) || continue
+        [ "$created" -ge "$ENGINE_SINCE" ] || continue
+        docker volume rm "$volume" >/dev/null 2>&1 && removed=$((removed + 1))
+    done < <(docker volume ls -q --filter dangling=true --filter label=com.docker.volume.anonymous 2>/dev/null || true)
+    [ "$removed" = 0 ] || echo_info "Removed ${removed} anonymous Docker volumes the engine left"
 }
 
 # The images the engine's compose files name, read while the tree is still there.
@@ -475,17 +517,23 @@ remove_docker_network() {
     command -v nft >/dev/null 2>&1 && nft delete table bridge pa_tenants 2>/dev/null || true
     command -v nft >/dev/null 2>&1 && nft delete table inet pa_egress 2>/dev/null || true
     rm -f /opt/panelalpha/log/tenant-egress.json /opt/panelalpha/log/tenant-egress.json.lock
-    systemctl disable panelalpha-tenant-guard.service panelalpha-tenant-bind.service >/dev/null 2>&1 || true
+    # Stopped too: removed while active, they stayed listed as "not-found active".
+    # A oneshot with no ExecStop: stopping it undoes nothing it did.
+    systemctl disable --now panelalpha-tenant-guard.service panelalpha-tenant-bind.service >/dev/null 2>&1 || true
     rm -f "$SYSTEMD_UNIT_DIR/panelalpha-tenant-guard.service" "$SYSTEMD_UNIT_DIR/panelalpha-tenant-bind.service"
     systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl reset-failed panelalpha-tenant-guard.service panelalpha-tenant-bind.service >/dev/null 2>&1 || true
 }
 
 # The homes' nosuid,nodev mount (harden-home-mounts.sh) and their quota
 # (configure-quota.sh) are gone from the next boot on; the live ones are left to it.
+# The units are stopped as well, or they stay listed as "not-found active": both
+# are oneshots with no ExecStop, so stopping one unmounts and turns off nothing.
 remove_boot_units() {
-    systemctl disable panelalpha-home-mounts.service panelalpha-quota.service >/dev/null 2>&1 || true
+    systemctl disable --now panelalpha-home-mounts.service panelalpha-quota.service >/dev/null 2>&1 || true
     rm -f "$SYSTEMD_UNIT_DIR/panelalpha-home-mounts.service" "$SYSTEMD_UNIT_DIR/panelalpha-quota.service"
     systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl reset-failed panelalpha-home-mounts.service panelalpha-quota.service >/dev/null 2>&1 || true
 }
 
 restore_systemd_resolved_if_requested() {
@@ -648,6 +696,7 @@ remove_boot_units
 clean_engine_sidecars
 remove_engine_daemon_json
 restore_systemd_resolved_if_requested
+remove_engine_anonymous_volumes
 purge_engine_images_if_requested
 remove_docker_if_requested
 warn_leftovers

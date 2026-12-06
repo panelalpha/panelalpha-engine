@@ -21,7 +21,7 @@ export STUB_DIR
 
 # uninstall.sh uninstalls when sourced, so cut out the functions. The settings
 # they read are the script's defaults, pointed at this temporary root.
-for fn in has_panel compose_down uninstall_firewall uninstall_sysbox_if_requested engine_core_running collect_engine_usernames \
+for fn in has_panel compose_down uninstall_firewall remove_fail2ban_jail engine_dir_since remove_engine_anonymous_volumes uninstall_sysbox_if_requested engine_core_running collect_engine_usernames \
     delete_engine_user_via_artisan delete_engine_user_manually uninstall_engine_users deconfigure_engine \
     uninstall_engine_stack collect_engine_images clean_engine_sidecars remove_shared_installer_files remove_empty_backup_stores remove_engine_state remove_docker_network \
     remove_boot_units engine_image_refs purge_engine_images_if_requested remove_engine_daemon_json warn_leftovers; do
@@ -41,6 +41,8 @@ export SYSTEMD_UNIT_DIR="$TMP/etc/systemd/system"
 export CRON_DIR="$TMP/etc/cron.d"
 export LOCAL_BIN_DIR="$TMP/usr/local/bin"
 export ENGINE_CONF_DIR="$TMP/etc/panelalpha"
+export FAIL2BAN_DIR="$TMP/etc/fail2ban"
+ENGINE_SINCE=''
 DOCKER_NETWORK_NAME="pash-default-network"
 TENANT_NETWORK_NAME="pash-tenants"
 BUILD_NETWORK_NAME="panelalpha-build"
@@ -98,6 +100,10 @@ case "$args" in
 "volume ls "*)
     cat "$STUB_DIR/volumes" 2>/dev/null
     ;;
+"volume inspect --format "*)
+    # <name> <created> per line in volume-dates
+    awk -v v="${args##* }" '$1 == v { print $2 }' "$STUB_DIR/volume-dates"
+    ;;
 esac
 exit 0
 EOF
@@ -134,6 +140,7 @@ reset() {
     : >"$STUB_DIR/images"
     : >"$STUB_DIR/containers"
     : >"$STUB_DIR/volumes"
+    : >"$STUB_DIR/volume-dates"
     rm -f "$STUB_DIR/core-running" "$STUB_DIR/core-delete-fails"
 }
 
@@ -300,6 +307,47 @@ check "a container or volume left behind is named" "yes yes" \
 check "so is a home directory" "yes" "$(grep -qF "$HOME_DIR/alice" <<<"$out" && echo yes || echo no)"
 KEEP_PROJECTS=1
 check "kept projects are not reported as leftovers" "no" "$(warn_leftovers 2>&1 | grep -qF 'Home directories' && echo yes || echo no)"
+
+# PA-394: what the engine set up on the host goes with it.
+reset
+remove_boot_units >/dev/null
+remove_docker_network >/dev/null
+check "the boot units are stopped as well as disabled, so none stays 'not-found active'" "yes yes" \
+    "$(logged 'systemctl disable --now panelalpha-home-mounts.service panelalpha-quota.service') $(logged 'systemctl disable --now panelalpha-tenant-guard.service panelalpha-tenant-bind.service')"
+check "  and their state is cleared" "yes yes" \
+    "$(logged 'systemctl reset-failed panelalpha-home-mounts.service panelalpha-quota.service') $(logged 'systemctl reset-failed panelalpha-tenant-guard.service panelalpha-tenant-bind.service')"
+
+reset
+stack
+mkdir -p "$FAIL2BAN_DIR/jail.d" "$FAIL2BAN_DIR/action.d"
+touch "$FAIL2BAN_DIR/jail.d/panelalpha.local" "$FAIL2BAN_DIR/action.d/panelalpha-ufw.conf" "$FAIL2BAN_DIR/jail.d/other.local"
+REMOVE_FIREWALL=0
+uninstall_firewall >/dev/null
+check "with ufw kept, the engine's fail2ban jail and action still go" "no no" \
+    "$(there "$FAIL2BAN_DIR/jail.d/panelalpha.local") $(there "$FAIL2BAN_DIR/action.d/panelalpha-ufw.conf")"
+check "  another jail stays, and fail2ban is restarted" "yes yes" "$(there "$FAIL2BAN_DIR/jail.d/other.local") $(logged 'systemctl restart fail2ban')"
+check "  and ufw is only unhooked" "yes" "$(logged 'firewall --unhook')"
+reset
+uninstall_firewall >/dev/null
+check "no jail, no fail2ban restart" "no" "$(logged 'systemctl restart fail2ban')"
+
+reset
+mkdir -p "$ENGINE_DIR"
+since=$(engine_dir_since)
+check "the engine directory's age is read" "yes" "$([ -n "$since" ] && [ "$since" -gt 0 ] && echo yes || echo no)"
+ENGINE_SINCE=1765000000
+printf '%s\n' oldvol newvol1 newvol2 >"$STUB_DIR/volumes"
+printf '%s\n' 'oldvol 2025-12-01T00:00:00Z' 'newvol1 2026-12-06T01:00:00Z' 'newvol2 2026-12-06T02:00:00+01:00' >"$STUB_DIR/volume-dates"
+out=$(remove_engine_anonymous_volumes)
+check "only anonymous, dangling volumes are listed" "yes" "$(logged 'docker volume ls -q --filter dangling=true --filter label=com.docker.volume.anonymous')"
+check "the ones made since the engine came go" "yes yes" "$(logged 'docker volume rm newvol1') $(logged 'docker volume rm newvol2')"
+check "one from before stays" "no" "$(logged 'docker volume rm oldvol')"
+check "and it says how many" "info:Removed 2 anonymous Docker volumes the engine left" "$out"
+reset
+ENGINE_SINCE=''
+printf '%s\n' newvol1 >"$STUB_DIR/volumes"
+remove_engine_anonymous_volumes >/dev/null
+check "with no install time nothing is removed" "0" "$(grep -c '^docker volume rm' "$STUB_DIR/calls")"
 
 echo
 echo "$PASS passed, $FAIL failed"
