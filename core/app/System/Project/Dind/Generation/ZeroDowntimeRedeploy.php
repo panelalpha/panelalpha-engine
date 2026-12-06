@@ -96,6 +96,9 @@ final class ZeroDowntimeRedeploy
     /** @var list<int> */
     private array $movedRules = [];
 
+    /** The port the panel's own front sent this project's traffic to before the switch, when it was one: null otherwise. */
+    private ?int $appLiteFrom = null;
+
     /** @var ?array{primary: int, alternatives: list<int>} the guess made again on the copy; null once the last deploy's port was kept */
     private ?array $choice = null;
 
@@ -420,11 +423,32 @@ final class ZeroDowntimeRedeploy
         if ($this->movedRules === []) {
             return $this->inPlace("no proxy rule sends traffic to port {$this->servedPort}");
         }
-        $state->put(GenerationState::NEXT, ['project' => $nextProject, 'routed' => $this->routedPort, 'routes' => $this->switched, 'rules' => $this->movedRules]);
+        // The engine's own panel is reached by the front's catch-all, not by a rule: an address, as a rule names a
+        // domain. It follows the copy with the rules, or the panel answers 502 while its container is replaced.
+        $this->appLiteFrom ??= (new AppLiteUpstream($this->project->system()->webserver(), $this->project->username()))->port();
+        if ($this->appLiteFrom !== null) {
+            $this->moveAppLite($this->switched[$this->servedPort]);
+        }
+        $state->put(GenerationState::NEXT, ['project' => $nextProject, 'routed' => $this->routedPort, 'routes' => $this->switched, 'rules' => $this->movedRules]
+            + ($this->appLiteFrom === null ? [] : ['app_lite' => $this->appLiteFrom]));
         $this->logger->info("Traffic moved to the new version on port {$port}; the running one finishes its requests");
         sleep(self::DRAIN_SECONDS);
 
         return self::SWITCHED;
+    }
+
+    /**
+     * The panel's catch-all -- and its Admin Area vhost -- pointed at the copy, while the container they named is
+     * being replaced. A failure here is not a failed deploy: the panel's rules are on the copy and its own address
+     * keeps the old container until that is replaced, so the panel waits rather than the site moving to nothing.
+     */
+    private function moveAppLite(int $port): void
+    {
+        try {
+            (new AppLiteUpstream($this->project->system()->webserver(), $this->project->username()))->moveTo($port);
+        } catch (\Throwable $e) {
+            $this->logger->warn('The panel\'s own address could not be pointed at the second copy: '.AppHealth::trimReason($e->getMessage()));
+        }
     }
 
     /**
@@ -1251,6 +1275,11 @@ final class ZeroDowntimeRedeploy
             return;
         }
         (new RouteSwitch($this->project->system(), $this->project->username()))->move($map, $this->movedRules);
+        if ($this->appLiteFrom !== null) {
+            // Before the copy goes: the replaced container answers here, and the front names it again.
+            $this->moveAppLite($this->appLiteFrom);
+            $this->appLiteFrom = null;
+        }
         $this->movedRules = [];
         $this->updateNext(['rules' => []]);
         sleep(self::DRAIN_SECONDS);
