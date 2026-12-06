@@ -30,10 +30,17 @@ test.describe('webserver information', () => {
     ).toBe(true);
   });
 
-  test('system info lists the webservers of the mode, each running, with its ports', async ({ api }) => {
+  test('system info lists the webservers of the mode, each running, with its ports', async ({
+    api,
+  }) => {
     const { webserver } = (await api.getSystemInfo()).data;
-    test.skip(typeof webserver === 'string' || webserver.servers === undefined, 'This engine predates `servers`.');
-    if (typeof webserver === 'string' || webserver.servers === undefined) return;
+    test.skip(
+      typeof webserver === 'string' || webserver.servers === undefined,
+      'This engine predates `servers`.'
+    );
+    if (typeof webserver === 'string' || webserver.servers === undefined) {
+      return;
+    }
 
     const configured = webserver.servers.filter((server) => server.configured);
     const roles = configured.map((server) => server.role);
@@ -42,7 +49,8 @@ test.describe('webserver information', () => {
     } else {
       expect(roles[0]).toBe('front');
       // A shared PHP server sits only behind nginx-proxy; a 1.x front not moved yet serves PHP itself.
-      const shared = webserver.proxy_server === 'nginx-proxy' && webserver.php_webserver !== 'account';
+      const shared =
+        webserver.proxy_server === 'nginx-proxy' && webserver.php_webserver !== 'account';
       expect(roles.slice(1)).toEqual(shared ? ['php_webserver'] : []);
     }
     expect(configured[0].slug).toBe(webserver.proxy_server);
