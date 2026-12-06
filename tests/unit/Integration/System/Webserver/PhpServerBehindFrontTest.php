@@ -193,8 +193,8 @@ class PhpServerBehindFrontTest extends TestCase
 
     /**
      * A fresh engine with only the panel (a Docker project) has no PHP site: the switch from an (Open)LiteSpeed edge
-     * back to nginx-proxy waits for 127.0.0.1:8098, so the listener is there with the fallback alone, or the switch
-     * rolls back after 60 s.
+     * back to nginx-proxy waits for the loopback port 8098, so the listener is there with the fallback alone, or the
+     * switch rolls back after 60 s.
      */
     public function test_openlitespeed_behind_the_front_listens_on_loopback_with_no_php_site(): void
     {
