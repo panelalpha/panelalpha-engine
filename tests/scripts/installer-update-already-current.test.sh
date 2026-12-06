@@ -62,10 +62,11 @@ peek_target_engine_identity() {
     PEEK_TARGET_COMMIT="$TARGET_SHA"
 }
 resolve_engine_version() { :; }
+update_progress() { printf 'progress:%s %s\n' "$1" "$2" >>"$W/progress"; }
 
 # One run of the stop check: its exit code, and whether the run went on to the update.
 attempt() {
-    rm -f "$RUN_DIR"/*
+    rm -f "$RUN_DIR"/* "$W/progress"
     (stop_if_update_is_pointless && echo continued) >"$W/out" 2>&1
     printf 'exit:%s' "$?"
     grep -qx continued "$W/out" && printf ' continued'
@@ -96,6 +97,7 @@ check "and says which version and commit is running" "yes" \
 check "the run's record says up to date" "up_to_date" "$(field result)"
 check "with the reason an operator reads" "yes" "$(yesno grep -q '^Engine is already at 2.5.0 (2b68c7a8)' "$RUN_DIR/reason")"
 check "and the ready screen shows it" "yes" "$(yesno grep -q '^Engine is already at 2.5.0' "$RUN_DIR/outro")"
+check "the TUI bar completes, named after the running commit" "progress:100 Engine already at 2b68c7a8" "$(cat "$W/progress")"
 check "nothing was downloaded or replaced" "no" "$(there "$INSTALL_DIR")"
 check "the stack was asked whether migrations are pending first" "yes" "$(yesno grep -q '^migrate:status --no-ansi$' "$W/core")"
 check "no update was recorded" "" "$(field from_version)"

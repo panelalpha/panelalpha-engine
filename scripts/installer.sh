@@ -4431,6 +4431,7 @@ stop_if_update_is_pointless() {
     [ -n "$target_sha" ] || return 0
     engine_update_available "$installed" "$installed_sha" "$target" "$target_sha" && return 0
 
+    update_progress 100 "Engine already at ${installed_sha}"
     stop_update 0 up_to_date "Engine is already at $(engine_identity_label "$installed" "$installed_sha"): ${PANELALPHA_ENGINE_VERSION} is the same commit. Nothing was changed. Pass --reinstall to install it again."
 }
 
@@ -4754,11 +4755,12 @@ fi
 
 resolve_engine_version
 
+set_installer_phase engine
+
 # --update-engine on an engine already at the target commit: say so instead of
 # redoing the whole pipeline (apt, images, composer, migrations, stack restart).
 stop_if_update_is_pointless
 
-set_installer_phase engine
 if [ "$ENGINE_OP" = update ]; then
     update_progress 5 "Preparing update"
     echo_info "Preparing update"
