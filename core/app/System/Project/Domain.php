@@ -233,7 +233,9 @@ class Domain implements IssuableDomain
         $domainDir = $home.'/'.$this->model->domain;
         $domainRootDir = $home.$this->model->getDocumentRoot();
 
-        $this->makeAccountDir($home, $domainDir, $uid, $gid);
+        if (! self::rootsElsewhere($home, $domainDir, $domainRootDir)) {
+            $this->makeAccountDir($home, $domainDir, $uid, $gid);
+        }
 
         $documentRootMissing = ! $system->filesystem()->isDir($domainRootDir);
         $this->makeAccountDir($home, $domainRootDir, $uid, $gid);
@@ -241,6 +243,16 @@ class Domain implements IssuableDomain
         if ($documentRootMissing) {
             $this->fillDocumentRootFromTemplate($domainRootDir, Privileged::accountFiles($uid, $gid));
         }
+    }
+
+    /**
+     * A main domain renamed keeps its old document root, as 1.x did, so the new name gets no empty folder of its own.
+     */
+    private static function rootsElsewhere(string $home, string $domainDir, string $domainRootDir): bool
+    {
+        $entry = HomeEntry::under($home, substr($domainRootDir, strlen($home)));
+
+        return $entry !== null && $entry !== $domainDir;
     }
 
     /**
