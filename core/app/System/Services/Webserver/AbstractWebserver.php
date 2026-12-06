@@ -59,12 +59,19 @@ abstract class AbstractWebserver implements WebserverInterface
         ];
     }
 
+    /**
+     * The catch-all's route to the panel. It answers the host's addresses and the names in `fallback_proxy_names`
+     * ({@see PanelHostNames}); every other name it gets is one no site claims any more, and answers 404.
+     *
+     * @return array<string, mixed>
+     */
     protected function getFallbackVars(): array
     {
         $default = [
             'fallback_proxy' => false,
             'fallback_proxy_host' => 'localhost',
             'fallback_proxy_port' => 8080,
+            'fallback_proxy_names' => [],
         ];
 
         if (! config('env.APP_LITE_PROXY_ENABLED')) {
@@ -79,6 +86,7 @@ abstract class AbstractWebserver implements WebserverInterface
             'fallback_proxy' => true,
             'fallback_proxy_host' => config('env.APP_LITE_PROXY_CA_HOST'),
             'fallback_proxy_port' => config('env.APP_LITE_PROXY_CA_PORT'),
+            'fallback_proxy_names' => PanelHostNames::current(),
         ];
     }
 

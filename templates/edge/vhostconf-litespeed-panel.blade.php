@@ -1,6 +1,7 @@
 <?php echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n"; ?>
 {{-- The edge server's catch-all for the bare host IP, the panel and every name no site claims (LiteSpeed): the --}}
-{{-- listeners map `fallback *` here, and everything goes to the internal nginx-proxy. --}}
+{{-- listeners map `fallback *` here, and everything goes to the internal nginx-proxy, which answers a name no site --}}
+{{-- claims any more with a 404. --}}
 <virtualHostConfig>
   <docRoot>/opt/panelalpha/shared-hosting/webserver-config/document-root</docRoot>
   <security>

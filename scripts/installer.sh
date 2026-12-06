@@ -3415,7 +3415,8 @@ panel_drop_admin_https_port() {
 }
 
 # The panel answers on this host's own address, as PanelAlpha 1.X did: the
-# engine's catch-all on 80/443 (any name, the bare IP) proxies to the panel, and
+# engine's catch-all on 80/443 (the bare IP and the engine's own names; any other
+# name answers 404) proxies to the panel, and
 # a paid edition's Admin Area answers on PANEL_ADMIN_PORT (8443) of every name.
 # It is the engine's 1.X front (APP_LITE_PROXY_*, core's .env-core) pointed at
 # the self-project; the engine opens the Admin Area port in the firewall.
@@ -3439,7 +3440,7 @@ ensure_panel_host_routing() {
     core_artisan queue:restart >/dev/null 2>&1 || true
     if core_artisan system:domain:rebuild >/dev/null 2>&1; then
         [ -n "${PANEL_ADMIN_PORT:-}" ] && PANEL_ADMIN_PORT_OPEN=1
-        echo_info "Any name or address of this host on 80/443 leads to the panel; open it at ${PANEL_URL}${PANEL_ADMIN_PORT:+, its Admin Area on port ${PANEL_ADMIN_PORT}}"
+        echo_info "This host's address on 80/443 leads to the panel; open it at ${PANEL_URL}${PANEL_ADMIN_PORT:+, its Admin Area on port ${PANEL_ADMIN_PORT}}"
     else
         echo_warning "Could not point this host's address at the panel (try: pae system:domain:rebuild); it answers at ${PANEL_URL}"
     fi

@@ -176,6 +176,17 @@ final class DomainPlan
     }
 
     /**
+     * The engine's own name: the base its projects are named under directly, `<cert_domain>` or
+     * `<dashed IPv4>.panelalpha.direct`, or null when there is neither.
+     *
+     * @param  array{cert_domain?: ?string, default_ipv4?: ?string}  $settings
+     */
+    public static function engineName(array $settings): ?string
+    {
+        return self::directBase($settings);
+    }
+
+    /**
      * `<cert_domain>`, else the dashed-address zone (any address, private included), else nothing.
      *
      * @param  array{cert_domain?: ?string, default_ipv4?: ?string}  $settings

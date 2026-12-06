@@ -1,6 +1,6 @@
 {{-- The edge server's catch-all for the bare host IP, the panel and every name no site claims (OpenLiteSpeed): the --}}
 {{-- listeners map `fallback *` here, and everything goes to the internal nginx-proxy, which routes the panel exactly --}}
-{{-- as it did when nginx-proxy held 80/443 itself. --}}
+{{-- as it did when nginx-proxy held 80/443 itself; a name no site claims any more gets nginx-proxy's 404. --}}
 docRoot                   /opt/panelalpha/shared-hosting/webserver-config/document-root
 
 errorlog /opt/panelalpha/shared-hosting/webserver-logs/{{ $slug }}/fallback/error.log {

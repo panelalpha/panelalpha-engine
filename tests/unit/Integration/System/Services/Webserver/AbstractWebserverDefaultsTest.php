@@ -4,6 +4,7 @@ namespace Tests\Integration\System\Services\Webserver;
 
 use App\Lib\Deploy\DeployLog\StepWatchdog;
 use App\Models\Domain;
+use App\Models\Setting;
 use App\System;
 use App\System\Filesystem;
 use App\System\Services\Webserver;
@@ -12,6 +13,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Process;
 use Tests\Support\FakeProcess;
 use Tests\Support\LocalRoot;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
@@ -120,12 +122,22 @@ class AbstractWebserverDefaultsTest extends TestCase
         config([
             'env.APP_LITE_PROXY_ENABLED' => true, 'env.APP_LITE_CA_PORT' => null, 'env.APP_LITE_CA_DOMAIN' => null,
             'env.APP_LITE_PROXY_CA_HOST' => 'panel-client', 'env.APP_LITE_PROXY_CA_PORT' => 9090,
+            'app.url' => 'https://engine.example.test:2011',
         ]);
+        Setting::setRuntimeSettings(['cert_domain' => null, 'default_ipv4' => TestNetwork::DOCUMENTATION_3]);
 
-        $this->assertSame(
-            ['fallback_proxy' => true, 'fallback_proxy_host' => 'panel-client', 'fallback_proxy_port' => 9090],
-            $this->driver($this->host())->fallback()
-        );
+        try {
+            $this->assertSame(
+                [
+                    'fallback_proxy' => true, 'fallback_proxy_host' => 'panel-client', 'fallback_proxy_port' => 9090,
+                    // The names besides the host's addresses that still reach the panel; any other gets a 404.
+                    'fallback_proxy_names' => ['localhost', 'engine.example.test', str_replace('.', '-', TestNetwork::DOCUMENTATION_3).'.panelalpha.direct'],
+                ],
+                $this->driver($this->host())->fallback()
+            );
+        } finally {
+            Setting::clearRuntimeSettings();
+        }
     }
 
     public function test_acme_challenges_are_off_without_their_directory(): void
@@ -160,10 +172,10 @@ class AbstractWebserverDefaultsTest extends TestCase
         $this->assertTrue($this->driver($host)->acme(new Domain(['domain' => 'alice.test']))['http_acme_challenges_enabled']);
     }
 
-    /** @return array{fallback_proxy: bool, fallback_proxy_host: string, fallback_proxy_port: int} */
+    /** @return array{fallback_proxy: bool, fallback_proxy_host: string, fallback_proxy_port: int, fallback_proxy_names: list<string>} */
     private static function noFallback(): array
     {
-        return ['fallback_proxy' => false, 'fallback_proxy_host' => 'localhost', 'fallback_proxy_port' => 8080];
+        return ['fallback_proxy' => false, 'fallback_proxy_host' => 'localhost', 'fallback_proxy_port' => 8080, 'fallback_proxy_names' => []];
     }
 
     private function driver(System $host): AbstractWebserver

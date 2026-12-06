@@ -109,6 +109,18 @@ http {
     absolute_redirect off;
 @endif
     include /etc/nginx/conf.d/*.conf;
+@if ($fallback_proxy)
+    # The catch-all below hands the panel only this host's addresses and own names. Any other name reaching it has no
+    # site here (a domain that was removed, or renamed by Change Domain), and gets a 404 rather than the panel.
+    map $host $pa_panel_host {
+        default 0;
+        "~^[0-9]{1,3}(\.[0-9]{1,3}){3}$" 1;
+        "~^\[[0-9a-f:.]+\]$" 1;
+@foreach ($fallback_proxy_names ?? [] as $name)
+        "{{ $name }}" 1;
+@endforeach
+    }
+@endif
 
     server {
 @if (!empty($edge_internal))
@@ -134,6 +146,9 @@ http {
         error_page 404 /404.html;
         location / {
 @if ($fallback_proxy)
+            if ($pa_panel_host = 0) {
+                return 404;
+            }
             resolver 127.0.0.54 valid=30s;
             # The panel behind this catch-all builds its links, picks the SPA
             # (the Admin Area on its port) and upgrades /ws from these.
@@ -184,6 +199,9 @@ http {
         error_page 404 /404.html;
         location / {
 @if ($fallback_proxy)
+            if ($pa_panel_host = 0) {
+                return 404;
+            }
             resolver 127.0.0.54 valid=30s;
             # The panel behind this catch-all builds its links, picks the SPA
             # (the Admin Area on its port) and upgrades /ws from these.

@@ -76,6 +76,19 @@ http {
     include /opt/panelalpha/shared-hosting/webserver-config/nginx/cloudflare-realip[.]conf;
 @endif
     include /etc/nginx/conf.d/*.conf;
+@if ($fallback_proxy && empty($edge_upstream))
+    # The catch-all below hands the panel only this host's addresses and own names. Any other name reaching it has no
+    # site here (a domain that was removed, or renamed by Change Domain), and gets a 404 rather than the panel. As the
+    # edge server it forwards every name to the internal nginx-proxy instead, whose own catch-all decides the same way.
+    map $host $pa_panel_host {
+        default 0;
+        "~^[0-9]{1,3}(\.[0-9]{1,3}){3}$" 1;
+        "~^\[[0-9a-f:.]+\]$" 1;
+@foreach ($fallback_proxy_names ?? [] as $name)
+        "{{ $name }}" 1;
+@endforeach
+    }
+@endif
 
     server {
 @forelse ($ips_v4 as $ip)
@@ -90,6 +103,11 @@ http {
         error_page 404 /404.html;
         location / {
 @if ($fallback_proxy)
+@if (empty($edge_upstream))
+            if ($pa_panel_host = 0) {
+                return 404;
+            }
+@endif
             resolver 127.0.0.54 valid=30s;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header Upgrade $http_upgrade;
@@ -134,6 +152,11 @@ http {
         error_page 404 /404.html;
         location / {
 @if ($fallback_proxy)
+@if (empty($edge_upstream))
+            if ($pa_panel_host = 0) {
+                return 404;
+            }
+@endif
             resolver 127.0.0.54 valid=30s;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header Upgrade $http_upgrade;
