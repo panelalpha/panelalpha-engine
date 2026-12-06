@@ -24,6 +24,9 @@ sed -n '/^repo_label() {/,/^finish_installation() {/p' "${SCRIPT_DIR}/installer.
 source "${WORK_DIR}/funcs.sh"
 # The edition-image half of the same functions reads these; a --repo run has none.
 DEPLOY_IMAGE=''
+# A finished install: its pae commands are there (engine_install_unfinished).
+PAE_ARTISAN_PATH="${WORK_DIR}/pae-artisan"
+printf '#!/bin/sh\n' >"$PAE_ARTISAN_PATH" && chmod +x "$PAE_ARTISAN_PATH"
 PANEL_EDITION_PAID=0
 
 failures=0

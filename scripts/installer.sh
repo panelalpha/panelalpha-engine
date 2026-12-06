@@ -147,6 +147,10 @@ PANEL_IMAGE_BEFORE=''
 PANEL_IMAGE_AFTER=''
 # Short reason from a failed project:create (stderr/stdout), for logs + outro.
 DEPLOY_ERROR=''
+# Deployed, but the panel did not stay up (panel_health_problem): not "not deployed".
+DEPLOY_UNHEALTHY=0
+# What a deploy that finished with warnings said, for the outro.
+DEPLOY_WARNING=''
 # Site password for the --repo project. Empty + DEPLOY_NO_PASSWORD=0 → generate.
 DEPLOY_SITE_PASSWORD=''
 DEPLOY_NO_PASSWORD=0
@@ -1079,6 +1083,9 @@ resolve_engine_version() {
 }
 
 define_variables() {
+    # Before anything is written: run as another user, the first mkdir/chmod
+    # failed with a raw "Operation not permitted" instead of this.
+    check_root
     LOG_DIR="/opt/panelalpha/log"
     mkdir -p $LOG_DIR
     PANELALPHA_DIR="/opt/panelalpha"
@@ -3626,10 +3633,10 @@ deploy_panel_image() {
         [ -n "$PANEL_DOMAIN" ] && create_args+=("--domain=${PANEL_DOMAIN}")
         [ -n "$INSTALL_EMAIL" ] && create_args+=("--email=${INSTALL_EMAIL}")
         local create_out
-        if ! create_out=$(core_artisan "${create_args[@]}" 2>/dev/null); then
+        if ! create_out=$(core_artisan "${create_args[@]}" 2>&1); then
             DEPLOY_FAILED=1
-            DEPLOY_ERROR="could not create the panel self-project ${PANEL_PROJECT}"
-            echo_warning "Could not create the panel self-project ${PANEL_PROJECT} (try: pae project:create --template=dind --full-privileges --project=${PANEL_PROJECT}${PANEL_DOMAIN:+ --domain=${PANEL_DOMAIN}})"
+            DEPLOY_ERROR="could not create the panel self-project ${PANEL_PROJECT}: $(printf '%s\n' "$create_out" | grep -v '^[[:space:]]*$' | tail -n 1)"
+            echo_warning "Could not create the panel self-project ${PANEL_PROJECT}: ${DEPLOY_ERROR#*: } (try: pae project:create --template=dind --full-privileges --project=${PANEL_PROJECT}${PANEL_DOMAIN:+ --domain=${PANEL_DOMAIN}})"
             rm -f "$archive"
             return 0
         fi
@@ -3665,6 +3672,7 @@ deploy_panel_image() {
     problem=$(panel_health_problem)
     if [ -n "$problem" ]; then
         DEPLOY_FAILED=1
+        DEPLOY_UNHEALTHY=1
         DEPLOY_ERROR="${DEPLOY_TARGET_LABEL} was deployed into ${PANEL_PROJECT}, but ${problem}"
         echo_warning "$DEPLOY_ERROR"
     fi
@@ -3678,6 +3686,12 @@ deploy_panel_image() {
     ensure_panel_url_domain
     ensure_panel_admin_domain
     ensure_panel_host_routing
+}
+
+# What the deploy log's finish line says after "Deploy finished with warnings: ",
+# the last one; empty for a deploy that finished cleanly.
+deploy_warning_of() { # <deploy output>
+    printf '%s\n' "$1" | sed -n 's/.*Deploy finished with warnings: *//p' | tail -n 1
 }
 
 deploy_repository() {
@@ -3757,6 +3771,7 @@ deploy_repository() {
         return 0
     fi
     DEPLOY_PROJECT_URL="https://${domain}"
+    DEPLOY_WARNING=$(deploy_warning_of "$result")
     if printf '%s' "$json" | grep -q '"updated":true'; then
         # Its admin, environment and Hub pairing stay: what this run gave a new one was not applied.
         DEPLOY_UPDATED=1
@@ -3911,6 +3926,22 @@ forget_secrets_of_earlier_runs() {
 report_deployed_project() {
     have_deploy_target || return 0
 
+    if [ "$DEPLOY_FAILED" = 1 ] && [ "${DEPLOY_UNHEALTHY:-0}" = 1 ]; then
+        # Deployed, so "was not deployed" would be wrong; it is not running.
+        echo_warning "$DEPLOY_ERROR"
+        echo_warning "Its logs: pae project:deploy:log ${DEPLOY_PROJECT_NAME}. Try again with: $(deploy_retry_command)"
+        outro_say 221 "${DEPLOY_REPO_LABEL} is deployed, but not running:"
+        outro_say 196 "  ${DEPLOY_ERROR#*, but }"
+        outro_c 247 'Its logs: '
+        outro_c 15 "pae project:deploy:log ${DEPLOY_PROJECT_NAME}"
+        outro_nl
+        outro_c 247 'Try again: '
+        outro_c 15 "$(deploy_retry_command)"
+        outro_nl
+        outro_nl
+        return 0
+    fi
+
     if [ "$DEPLOY_FAILED" = 1 ]; then
         echo_warning "${DEPLOY_REPO_LABEL} was not deployed."
         if [ -n "$DEPLOY_ERROR" ]; then
@@ -3937,6 +3968,10 @@ report_deployed_project() {
         echo_info "$(panel_update_summary); its admin and settings unchanged"
     elif [ "${DEPLOY_UPDATED:-0}" = 1 ]; then
         echo_info "${DEPLOY_REPO_LABEL} was already deployed as ${DEPLOY_PROJECT_NAME}: updated it, its admin and settings unchanged"
+    fi
+    if [ -n "${DEPLOY_WARNING:-}" ]; then
+        echo_warning "${DEPLOY_REPO_LABEL} was deployed with warnings: ${DEPLOY_WARNING}"
+        outro_say 221 "Deployed with warnings: ${DEPLOY_WARNING}"
     fi
     echo_info "${DEPLOY_REPO_LABEL} available at: ${DEPLOY_PROJECT_URL}"
     echo_info "Project: ${DEPLOY_PROJECT_NAME}    logs: pae project:deploy:log ${DEPLOY_PROJECT_NAME}"
@@ -4070,7 +4105,7 @@ stop_update() { # <exit code> <result> <reason>
 # Once the clone is in and before the live tree is touched: a newer release, or a newer commit of the running one,
 # is installed; an older release only when allowed, and the very same commit only when asked for again.
 check_update_target() {
-    local running target running_commit target_commit
+    local running target running_commit target_commit unfinished
     running=$(normalize_version "$(detect_installed_engine_version)")
     target=$(normalize_version "$(version_from_system_php "$(cat "$INSTALL_DIR/src/core/config/system.php" 2>/dev/null)")")
     running_commit=$(detect_installed_engine_commit)
@@ -4095,6 +4130,9 @@ check_update_target() {
         if [ -z "$running_commit" ] || [ "$running_commit" != "$target_commit" ]; then
             UPDATE_NOTE="Updating within ${running}: ${running_commit:-unknown} → ${target_commit:-unknown} (${PANELALPHA_ENGINE_VERSION})"
             echo_info "$UPDATE_NOTE"
+        elif [ "$REINSTALL" != 1 ] && [ "$UPDATE_ENGINE" != 1 ] && unfinished=$(engine_install_unfinished) && [ -n "$unfinished" ]; then
+            # The same commit, but an earlier run stopped before the end: run it again.
+            echo_warning "The engine's install did not finish (${unfinished}); installing it again"
         elif [ "$REINSTALL" != 1 ] && [ "$UPDATE_ENGINE" != 1 ]; then
             stop_update 0 up_to_date "Already up to date: ${running} (${running_commit}) is running and ${PANELALPHA_ENGINE_VERSION} is the same commit. Nothing was changed. Pass --reinstall to install it again."
         fi
@@ -4192,6 +4230,21 @@ decide_repo_deploy_mode() {
 
     resolve_engine_version
 
+    local unfinished
+    unfinished=$(engine_install_unfinished)
+    if [ -n "$unfinished" ] && [ "${FORCE_DEPLOY_ONLY:-0}" != 1 ]; then
+        # An install stopped after the engine came up: deploying alone would
+        # fail on it (no tables, no pae), so the install runs again first.
+        ENGINE_OP=update
+        DEPLOY_ONLY=0
+        REINSTALL=1
+        echo_warning "The engine's install did not finish (${unfinished}); installing it again before deploying ${DEPLOY_REPO_LABEL}"
+        _persist_repo_deploy_choice
+        return 0
+    fi
+    [ -z "$unfinished" ] ||
+        echo_warning "The engine's install did not finish (${unfinished}); --deploy-only deploys anyway. Run the installer without --deploy-only to finish it."
+
     if [ "${UPDATE_ENGINE:-0}" = 1 ]; then
         ENGINE_OP=update
         DEPLOY_ONLY=0
@@ -4228,6 +4281,25 @@ decide_repo_deploy_mode() {
     DEPLOY_ONLY=1
     echo_warning "Engine update available (${from_label} → ${to_label}); deploying ${DEPLOY_REPO_LABEL} only. Re-run with --update-engine to update the engine too."
     _persist_repo_deploy_choice
+}
+
+# Why an engine whose stack is here did not finish installing: its database
+# has migrations to run (none at all when the run stopped right after the
+# engine came up) or the pae commands were never installed. Empty when it did,
+# or when core does not answer, so nothing is decided on a guess.
+engine_install_unfinished() {
+    local status why=()
+    if status=$(core_artisan migrate:status --no-ansi 2>&1); then
+        printf '%s\n' "$status" | grep -q 'Pending' && why+=("database migrations pending")
+    elif printf '%s\n' "$status" | grep -qi 'migration table not found\|no such table\|table .* doesn.t exist'; then
+        why+=("database not migrated")
+    else
+        return 0
+    fi
+    [ -x "${PAE_ARTISAN_PATH:-/usr/local/bin/pae-artisan}" ] || why+=("pae not installed")
+    [ "${#why[@]}" -gt 0 ] || return 0
+    local IFS=','
+    printf '%s' "${why[*]}" | sed 's/,/, /g'
 }
 
 _persist_repo_deploy_choice() {
@@ -4292,6 +4364,13 @@ finish_installation() {
             echo_warning "PanelAlpha engine has been updated, but the panel is not running; see below."
         else
             echo_warning "PanelAlpha engine has been installed, but the panel is not running; see below."
+        fi
+    elif [ "${DEPLOY_FAILED:-0}" = 1 ] || [ -n "${DEPLOY_WARNING:-}" ]; then
+        # The engine is fine; what the run deployed is not, or not quite.
+        if [ "$ENGINE_OP" = update ]; then
+            echo_warning "PanelAlpha engine has been updated; ${DEPLOY_REPO_LABEL} needs a look, see below."
+        else
+            echo_warning "PanelAlpha engine has been installed; ${DEPLOY_REPO_LABEL} needs a look, see below."
         fi
     elif [ "$ENGINE_OP" = update ]; then
         echo_info "PanelAlpha engine has been successfully updated!"
