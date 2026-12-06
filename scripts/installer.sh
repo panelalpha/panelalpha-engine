@@ -2408,7 +2408,7 @@ prepare_engine_images() {
             echo_error "Could not build the ${service} image; the engine was not changed"
     done <<<"$images"
     prepare_kept_webserver_images "$images" "${compose[@]}"
-    rm -f "$src/docker-compose.yml-webserver" "$src/docker-compose.yml-php-server"
+    rm -f "$src/docker-compose.yml-webserver" "$src/docker-compose.yml-php-server" "$src/docker-compose.yml-proxy-internal"
     if [ "$ENGINE_IMAGES_CHANGED" = 0 ]; then
         echo_info "Engine images: nothing to rebuild"
     else
@@ -3166,31 +3166,81 @@ panel_adopt_domain() {
     [ -n "$PANEL_URL" ] || PANEL_URL="https://${d}"
 }
 
-# The address the panel answers on when no --panel-url names one: this host's
-# own, the source address of the default route, as default_ipv4 records it
-# (set_default_ip). The address the internet sees only with --no-local-ip, which
-# says that address forwards here: behind NAT it otherwise names a router that
-# never reaches this host, and a panel whose APP_URL is an origin no browser
-# uses logs no one in (Sanctum starts no session for another origin: "session
-# expired" on every login). Empty when no address can be read.
+# The address the panel answers on when no --panel-url names one: the source
+# address of the default route when it is public. Behind NAT (a private one) the
+# address the internet sees, when it leads back to this host: bound here, or
+# serving this host's own certificate on 443 (a 1:1 NAT or a port forward);
+# with --no-local-ip, which says it forwards here, without asking. Otherwise this
+# host's own address, as default_ipv4 records it (set_default_ip): a public
+# address that does not lead here names a router, and a panel whose APP_URL is an
+# origin no browser uses finishes no setup and logs no one in (Sanctum starts no
+# session for another origin). Empty when no address can be read.
 panel_host_address() {
-    local ip
-    ip=$(ip route get 8.8.8.8 2>/dev/null | sed -n '/src/{s/.*src *\([^ ]*\).*/\1/p;q}')
-    if [ "${NO_LOCAL_IP:-0}" = 1 ] && { [ -z "$ip" ] || ipcalc "$ip" 2>/dev/null | grep -q 'Private Internet'; }; then
-        ip=$(curl --proto '=https' -s4 --max-time 10 https://icanhazip.com 2>/dev/null | tr -d '[:space:]' || true)
+    local ip public
+    ip=$(panel_route_address)
+    if [ -z "$ip" ] || ipcalc "$ip" 2>/dev/null | grep -q 'Private Internet'; then
+        public=$(panel_public_address)
+        if [ -n "$public" ] && { [ "${NO_LOCAL_IP:-0}" = 1 ] || [ -z "$ip" ] || address_leads_here "$public"; }; then
+            ip=$public
+        fi
     fi
     printf '%s' "$ip"
 }
 
-# Say how to give the panel a name when it was given a private address: the
-# install prints that address as the panel's, and nothing else pointed at
-# --panel-url. The URL is kept in the engine's own record of the panel's env, so
-# set it with a re-run, not in the project's .env, which every webserver switch
-# renders again.
-panel_private_address_hint() { # <address>
-    [ -n "$1" ] || return 0
-    ipcalc "$1" 2>/dev/null | grep -q 'Private Internet' || return 0
-    echo_info "The panel answers on ${1}, a private address. To give it a name others reach, run the installer again with --panel-url https://<name> (or with --no-local-ip when this host's public address forwards here)."
+# The source address of the default route.
+panel_route_address() {
+    ip route get 8.8.8.8 2>/dev/null | sed -n '/src/{s/.*src *\([^ ]*\).*/\1/p;q}'
+}
+
+# The address the internet sees this host as.
+panel_public_address() {
+    curl --proto '=https' -s4 --max-time 10 https://icanhazip.com 2>/dev/null | tr -d '[:space:]' || true
+}
+
+# Whether <address> reaches this host: bound on one of its interfaces, or
+# answering 443 with the certificate this host's own 443 answers with.
+address_leads_here() { # <address>
+    local here
+    ip -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -qxF -- "$1" && return 0
+    here=$(tls_fingerprint 127.0.0.1)
+    [ -n "$here" ] && [ "$(tls_fingerprint "$1")" = "$here" ]
+}
+
+tls_fingerprint() { # <address>
+    echo | timeout 8 openssl s_client -connect "${1}:443" 2>/dev/null |
+        openssl x509 -noout -fingerprint -sha256 2>/dev/null || true
+}
+
+# The command that moves the panel to another address: the install one-liner run
+# again with --panel-url. The URL is kept in the engine's own record of the
+# panel's env, which every render of its .env reads, so a re-run, not an edit of
+# that .env, changes it.
+panel_move_command() { # <url>
+    if [ -n "$DEPLOY_EDITION" ]; then
+        printf "curl --proto '=https' -fsSL https://get.panelalpha.com/%s | sh -s -- --panel-url %s" "$DEPLOY_EDITION" "$1"
+    else
+        printf 'installer.sh --image %s --image-tag %s --panel-url %s' "$DEPLOY_IMAGE" "$DEPLOY_IMAGE_TAG" "$1"
+    fi
+}
+
+# Say which address the panel was given and why, when it is not simply the
+# public address of this host's network card.
+panel_address_note() { # <address chosen>
+    local chosen="$1" route public
+    [ -n "$chosen" ] || return 0
+    route=$(panel_route_address)
+    [ -n "$route" ] && ! ipcalc "$route" 2>/dev/null | grep -q 'Private Internet' && return 0
+    if [ "$chosen" != "$route" ]; then
+        echo_info "The panel answers on ${chosen}, the public address this host is reached at (its own is ${route:-unknown})."
+        return 0
+    fi
+    public=$(panel_public_address)
+    if [ -n "$public" ] && [ "$public" != "$chosen" ]; then
+        echo_info "The panel answers on ${chosen}, this host's own address: ${public}, the address its network is seen at from the internet, does not lead back to this host (NAT with no forward of 443)."
+    else
+        echo_info "The panel answers on ${chosen}, a private address."
+    fi
+    echo_info "To move it to a name or address others reach, run: $(panel_move_command 'https://<name or address>')"
 }
 
 # Whether <host> is an IPv4 or IPv6 address rather than a name.
@@ -3463,7 +3513,7 @@ deploy_panel_image() {
         local host_address
         host_address=$(panel_host_address)
         [ -n "$host_address" ] && PANEL_URL="https://${host_address}"
-        panel_private_address_hint "$host_address"
+        panel_address_note "$host_address"
     fi
     # A host whose address could not be read reuses the existing project's domain.
     panel_resolve_existing_url
