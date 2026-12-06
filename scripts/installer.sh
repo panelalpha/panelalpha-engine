@@ -3193,6 +3193,58 @@ panel_private_address_hint() { # <address>
     echo_info "The panel answers on ${1}, a private address. To give it a name others reach, run the installer again with --panel-url https://<name> (or with --no-local-ip when this host's public address forwards here)."
 }
 
+# Whether <host> is an IPv4 or IPv6 address rather than a name.
+is_ip_address() { # <host>
+    case "$1" in
+    *:*) return 0 ;;
+    *[!0-9.]* | '') return 1 ;;
+    *) return 0 ;;
+    esac
+}
+
+# This host's addresses: its own (hostname -I) and the one the internet sees.
+this_host_addresses() {
+    hostname -I 2>/dev/null | tr ' ' '\n'
+    curl --proto '=https' -s4 --max-time 10 https://icanhazip.com 2>/dev/null | tr -d '[:space:]' || true
+    echo
+}
+
+# Warn when --panel-url names a host that does not lead here: the panel only
+# finishes its setup and logs in at that URL (APP_URL), so a name that does not
+# resolve, or resolves elsewhere, leaves a panel no one can open.
+check_panel_url_host() { # <host>
+    local host="$1" resolved mine
+    [ -n "$host" ] || return 0
+    is_ip_address "$host" && return 0
+    resolved=$(getent ahosts "$host" 2>/dev/null | awk '{print $1}' | sort -u)
+    if [ -z "$resolved" ]; then
+        echo_warning "--panel-url ${host} does not resolve. The panel finishes its setup and logs in only at https://${host}: point its DNS at this host before opening it."
+        return 0
+    fi
+    mine=$(this_host_addresses | sort -u)
+    if [ -z "$(comm -12 <(printf '%s\n' "$resolved") <(printf '%s\n' "$mine"))" ]; then
+        echo_warning "--panel-url ${host} resolves to $(printf '%s' "$resolved" | paste -sd, -), not to this host. The panel finishes its setup and logs in only at https://${host}: point its DNS here before opening it."
+    fi
+}
+
+# The panel answers on the name --panel-url gave: a domain of the panel project
+# for it, added when the project was made before with another one (create makes
+# it the main domain). Not for an address: the catch-all serves those.
+ensure_panel_url_domain() {
+    [ -n "$PANEL_DOMAIN" ] || return 0
+    is_ip_address "$PANEL_DOMAIN" && return 0
+    if core_artisan domain:show "$PANEL_DOMAIN" >/dev/null 2>&1; then
+        return 0
+    fi
+    local out
+    if out=$(core_artisan domain:create "$PANEL_DOMAIN" "--project=${PANEL_PROJECT}" \
+        --type=addon --proxy-to=80 --force 2>&1); then
+        echo_info "Panel hostname ${PANEL_DOMAIN} -> ${PANEL_PROJECT}:80"
+    else
+        echo_warning "Could not add the panel hostname ${PANEL_DOMAIN}: $(printf '%s' "$out" | tail -n 1) (try: pae domain:create ${PANEL_DOMAIN} --project=${PANEL_PROJECT} --type=addon --proxy-to=80 --force)"
+    fi
+}
+
 # The host of a URL, without scheme, path or port.
 url_host() { # <url>
     local h="${1#*://}"
@@ -3297,7 +3349,7 @@ ensure_panel_host_routing() {
     core_artisan queue:restart >/dev/null 2>&1 || true
     if core_artisan system:domain:rebuild >/dev/null 2>&1; then
         [ -n "${PANEL_ADMIN_PORT:-}" ] && PANEL_ADMIN_PORT_OPEN=1
-        echo_info "This host's own address serves the panel${PANEL_ADMIN_PORT:+; its Admin Area on port ${PANEL_ADMIN_PORT}}"
+        echo_info "Any name or address of this host on 80/443 leads to the panel; open it at ${PANEL_URL}${PANEL_ADMIN_PORT:+, its Admin Area on port ${PANEL_ADMIN_PORT}}"
     else
         echo_warning "Could not point this host's address at the panel (try: pae system:domain:rebuild); it answers at ${PANEL_URL}"
     fi
@@ -3404,6 +3456,7 @@ ensure_panel_admin_domain() {
 # Create the panel self-project if it is not here yet, then deploy (or redeploy)
 # the edition image into it. Idempotent: a second run updates the one panel.
 deploy_panel_image() {
+    check_panel_url_host "$PANEL_DOMAIN"
     # No --panel-url: the panel answers on this host's own address, as in 1.X.
     # The project still gets an engine-allocated domain of its own below.
     if [ -z "$PANEL_URL" ]; then
@@ -3472,6 +3525,7 @@ deploy_panel_image() {
         PANEL_HUB_CODE=''
     fi
 
+    ensure_panel_url_domain
     ensure_panel_admin_domain
     ensure_panel_host_routing
 }
