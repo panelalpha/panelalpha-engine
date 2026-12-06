@@ -1,9 +1,8 @@
 #!/bin/bash
 #
-# --update-engine at the running commit: the installer used to redo the whole update (apt, images, composer, sysbox,
-# certificate, migrations, stack restart) for a commit that was already installed -- four minutes of work and risk
-# for no change, 4 m 03 s on the PA-416 VM against 4 m 37 s for a real update. It now says so and stops before any of
-# it; --reinstall still runs the update, and a run that was asked for something else (a deploy, a Hub connection, an
+# --update-engine at the running commit says so and stops before the update (apt, images, composer, sysbox,
+# certificate, migrations, stack restart), about four minutes of work and risk for no change; --reinstall
+# still runs the update, and a run that was asked for something else (a deploy, a Hub connection, an
 # account or network setting) or whose stack does not answer still gets the full run.
 #
 #   bash tests/scripts/installer-update-already-current.test.sh
@@ -82,7 +81,10 @@ host() {
     TARGET_VERSION='2.5.0' TARGET_SHA='2b68c7a8'
     CORE_ANSWERS=1 UNFINISHED=''
     ENGINE_OP=update UPDATE_ENGINE=1 REINSTALL=0 ALLOW_DOWNGRADE=0 FORCE_DEPLOY_ONLY=0
-    HUB_CODE='' DIND_RUNTIME='' DOCKER_NETWORK_MTU=''
+    HUB_CODE=''
+    # What installer.sh leaves after its load-time defaults on every run (the guard must not read the 1500
+    # default as "an MTU was asked for").
+    DIND_RUNTIME='' DOCKER_NETWORK_MTU='1500' ASKED_DIND_RUNTIME=0 ASKED_NETWORK_MTU=0
     DEPLOY_REPO='' DEPLOY_IMAGE='' DEPLOY_REPO_LABEL='owner/app'
     PANELALPHA_ENGINE_VERSION='develop-2-5-0'
     ENGINE_ROLLBACK='' ENGINE_ROLLBACK_RESULT='' PEEK_TARGET_VERSION='' PEEK_TARGET_COMMIT=''
@@ -124,9 +126,16 @@ check "an install an earlier run left unfinished is finished" "exit:0 continued"
 host
 check "a Hub code is delivered" "exit:0 continued" "$(HUB_CODE='code-123' attempt | tr '\n' ' ' | sed 's/ $//')"
 host
-check "an account isolation setting is applied" "exit:0 continued" "$(DIND_RUNTIME='privileged' attempt | tr '\n' ' ' | sed 's/ $//')"
+check "an account isolation setting is applied" "exit:0 continued" \
+    "$(DIND_RUNTIME='privileged' ASKED_DIND_RUNTIME=1 attempt | tr '\n' ' ' | sed 's/ $//')"
 host
-check "a network MTU is applied" "exit:0 continued" "$(DOCKER_NETWORK_MTU='1400' attempt | tr '\n' ' ' | sed 's/ $//')"
+check "a network MTU is applied" "exit:0 continued" \
+    "$(DOCKER_NETWORK_MTU='1400' ASKED_NETWORK_MTU=1 attempt | tr '\n' ' ' | sed 's/ $//')"
+host
+check "the load-time MTU default alone does not count as asked" "exit:0" "$(DOCKER_NETWORK_MTU='1500' attempt)"
+host
+check "nor do the in-container defaults (privileged, 1400)" "exit:0" \
+    "$(DIND_RUNTIME='privileged' DOCKER_NETWORK_MTU='1400' attempt)"
 host
 check "a repo to deploy is deployed" "exit:0 continued" \
     "$(DEPLOY_REPO='https://git.example.test/owner/app.git' attempt | tr '\n' ' ' | sed 's/ $//')"
@@ -217,6 +226,18 @@ check "and the choice is kept for the wrapper" "1" "$(cat "$RUN_DIR/repo_deploy_
 host
 TARGET_SHA='d1e2f3a4' persisted
 check "a persisted update with a newer commit updates, then deploys" "0 update" "$(choice)"
+
+echo
+echo "the real script: only the command line sets the asked-for flags"
+# The function checks above run on extracted copies, which never see installer.sh's load-time defaults; this reads
+# the script itself so a default that sets one of the flags cannot hide again.
+for flag in ASKED_DIND_RUNTIME ASKED_NETWORK_MTU; do
+    check "$flag is set to 1 in exactly one place" "1" "$(grep -cE "^[[:space:]]*${flag}=1\$" "$SCRIPT_DIR/installer.sh")"
+done
+check "--dind-runtime sets it" "yes" "$(yesno grep -qzP -- '--dind-runtime\)\n\s+DIND_RUNTIME="\$2"\n\s+ASKED_DIND_RUNTIME=1\n' "$SCRIPT_DIR/installer.sh")"
+check "--mtu sets it" "yes" "$(yesno grep -qzP -- '--mtu\)\n\s+DOCKER_NETWORK_MTU="\$2"\n\s+ASKED_NETWORK_MTU=1\n' "$SCRIPT_DIR/installer.sh")"
+check "the guard reads the flags, not the defaulted values" "no" \
+    "$(yesno grep -qE '\[ -z "\$\{(DOCKER_NETWORK_MTU|DIND_RUNTIME):-\}" \] \|\| return 0' "$W/funcs.sh")"
 
 echo
 echo "$PASS passed, $FAIL failed"

@@ -120,6 +120,10 @@ UPGRADE=''
 QUOTA="${PANELALPHA_QUOTA:-}"
 DIND_RUNTIME=''
 DOCKER_NETWORK_MTU=''
+# 1 when the command line names --dind-runtime / --mtu. The two values above get
+# load-time defaults on every run, so only these say the operator asked for one.
+ASKED_DIND_RUNTIME=0
+ASKED_NETWORK_MTU=0
 IN_CONTAINER=0
 # Populated by the TUI wrapper (panelalpha-installer.sh). Empty = no progress UI.
 RUN_DIR=''
@@ -645,11 +649,13 @@ while true; do
         ;;
     --dind-runtime)
         DIND_RUNTIME="$2"
+        ASKED_DIND_RUNTIME=1
         shift
         shift
         ;;
     --mtu)
         DOCKER_NETWORK_MTU="$2"
+        ASKED_NETWORK_MTU=1
         shift
         shift
         ;;
@@ -4412,8 +4418,9 @@ stop_if_update_is_pointless() {
     [ "${REINSTALL:-0}" != 1 ] || return 0
     have_deploy_target && return 0
     [ -z "${HUB_CODE:-}" ] || return 0
-    [ -z "${DIND_RUNTIME:-}" ] || return 0
-    [ -z "${DOCKER_NETWORK_MTU:-}" ] || return 0
+    # Asked on the command line, not the load-time defaults (DOCKER_NETWORK_MTU is 1500 on every run).
+    [ "${ASKED_DIND_RUNTIME:-0}" != 1 ] || return 0
+    [ "${ASKED_NETWORK_MTU:-0}" != 1 ] || return 0
 
     local installed installed_sha target target_sha unfinished
     installed=$(normalize_version "$(detect_installed_engine_version)")
