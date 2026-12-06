@@ -223,7 +223,7 @@ curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --domai
 ```
 
 **The panel's setup wizard refuses the address I opened, or the panel is at an address no one reaches (NAT).**
-The panel finishes its setup and logs in only at its own address (`APP_URL`), the one the install printed. With no `--panel-url`, a server behind NAT gets the public address of its network only when that address leads back to the server (443 forwarded to it, or a 1:1 NAT); otherwise it gets the server's own address, and the install says which one it chose and why. To move the panel to another name or address, run its install line again with `--panel-url`; the panel and its data stay as they are:
+The panel finishes its setup and logs in only at its own address (`APP_URL`), the one the install printed. With no `--panel-url`, a server behind NAT gets the public address of its network only when that address leads back to the server (443 forwarded to it, or a 1:1 NAT); otherwise it gets the server's own address, and the install says which one it chose and why. A later run without `--panel-url` (an update or redeploy of the panel) keeps the address the panel already has. To move the panel to another name or address, run its install line again with `--panel-url`; the panel and its data stay as they are:
 
 ```bash
 curl --proto '=https' -fsSL https://get.panelalpha.com/single-server-community | sh -s -- --panel-url https://panel.example.com

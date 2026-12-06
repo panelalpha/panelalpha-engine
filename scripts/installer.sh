@@ -3283,6 +3283,26 @@ panel_address_note() { # <address chosen>
     echo_info "To move it to a name or address others reach, run: $(panel_move_command 'https://<name or address>')"
 }
 
+# PANEL_URL when no --panel-url names one. A redeploy keeps the URL the running
+# panel has (its APP_URL), whichever way it was set: the address is the
+# operator's, and one worked out again here can differ from the one the install
+# chose (behind NAT, a public address that leads here only from outside reads
+# as not leading here, and the panel moved to the private one). A first
+# install, or a panel whose APP_URL cannot be read: this host's own address.
+# Sets PANEL_URL, so not to be called inside $().
+panel_default_url() {
+    local kept host_address
+    kept=$(panel_running_url)
+    if [ -n "$kept" ]; then
+        PANEL_URL=$kept
+        echo_info "The panel keeps its address ${kept}. To move it, run: $(panel_move_command 'https://<name or address>')"
+        return 0
+    fi
+    host_address=$(panel_host_address)
+    [ -n "$host_address" ] && PANEL_URL="https://${host_address}"
+    panel_address_note "$host_address"
+}
+
 # Whether <host> is an IPv4 or IPv6 address rather than a name.
 is_ip_address() { # <host>
     case "$1" in
@@ -3679,14 +3699,10 @@ panel_update_summary() {
 # the edition image into it. Idempotent: a second run updates the one panel.
 deploy_panel_image() {
     check_panel_url_host "$PANEL_DOMAIN"
-    # No --panel-url: the panel answers on this host's own address, as in 1.X.
-    # The project still gets an engine-allocated domain of its own below.
-    if [ -z "$PANEL_URL" ]; then
-        local host_address
-        host_address=$(panel_host_address)
-        [ -n "$host_address" ] && PANEL_URL="https://${host_address}"
-        panel_address_note "$host_address"
-    fi
+    # No --panel-url: the address the panel has, or on a first install this
+    # host's own, as in 1.X. The project still gets an engine-allocated domain of
+    # its own below.
+    [ -n "$PANEL_URL" ] || panel_default_url
     # A host whose address could not be read reuses the existing project's domain.
     panel_resolve_existing_url
 

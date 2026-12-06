@@ -16,7 +16,7 @@ W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
 for fn in panel_host_address panel_route_address panel_public_address address_leads_here tls_fingerprint \
-    panel_move_command panel_address_note; do
+    panel_move_command panel_address_note panel_default_url; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -127,7 +127,39 @@ check "an image with no edition: the installer re-run" \
     "installer.sh --image ghcr.io/panelalpha/single-server-community --image-tag e2e --panel-url https://x" "$(panel_move_command https://x)"
 
 check "the deploy says which address it chose" "1" \
-    "$(grep -A4 'host_address=$(panel_host_address)' "$SCRIPT_DIR/installer.sh" | grep -c 'panel_address_note "$host_address"')"
+    "$(grep -A2 'host_address=$(panel_host_address)' "$SCRIPT_DIR/installer.sh" | grep -c 'panel_address_note "$host_address"')"
+
+echo "panel_default_url"
+# A redeploy behind NAT (443 forwarded, no hairpin) keeps APP_URL on the public address, not the private one.
+RUNNING_URL=''
+panel_running_url() { printf '%s' "$RUNNING_URL"; }
+DEPLOY_EDITION=single-server-business
+ROUTE_SRC=$TN_PRIVATE_10 NO_LOCAL_IP=0
+certs "$TN_LOOPBACK"
+
+RUNNING_URL="https://${TN_DOCUMENTATION_3}"
+: >"$W/asked"
+PANEL_URL=''
+panel_default_url >"$W/out"
+check "a redeploy keeps the running panel's APP_URL" "https://${TN_DOCUMENTATION_3}" "$PANEL_URL"
+check "  and asks the internet nothing" "0" "$(grep -c curl "$W/asked" || true)"
+check "  and says so, with the command that moves it" \
+    "The panel keeps its address https://${TN_DOCUMENTATION_3}. To move it, run: curl --proto '=https' -fsSL https://get.panelalpha.com/single-server-business | sh -s -- --panel-url https://<name or address>" \
+    "$(cat "$W/out")"
+
+RUNNING_URL='https://panel.example.test'
+PANEL_URL=''
+panel_default_url >/dev/null
+check "a name the operator gave is kept too" "https://panel.example.test" "$PANEL_URL"
+
+RUNNING_URL=''
+PANEL_URL=''
+panel_default_url >"$W/out"
+check "a first install (no running panel): this host's own address" "https://${TN_PRIVATE_10}" "$PANEL_URL"
+check "  with the note on which address and why" "1" "$(grep -c "The panel answers on ${TN_PRIVATE_10}, this host's own address" "$W/out")"
+
+check "the deploy asks panel_default_url only when no --panel-url was given" "1" \
+    "$(grep -c '^    \[ -n "\$PANEL_URL" \] || panel_default_url$' "$SCRIPT_DIR/installer.sh")"
 
 echo
 echo "$PASS passed, $FAIL failed"
