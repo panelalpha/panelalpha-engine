@@ -142,6 +142,9 @@ DEPLOY_FAILED=0
 # 1 when project:create --update-existing found the project already deploying --repo and
 # deployed it again instead of creating another (a second run of the same install).
 DEPLOY_UPDATED=0
+# The image IDs the panel's container ran before and after an update of an edition image (deploy_panel_image).
+PANEL_IMAGE_BEFORE=''
+PANEL_IMAGE_AFTER=''
 # Short reason from a failed project:create (stderr/stdout), for logs + outro.
 DEPLOY_ERROR=''
 # Site password for the --repo project. Empty + DEPLOY_NO_PASSWORD=0 → generate.
@@ -3503,6 +3506,44 @@ ensure_panel_admin_domain() {
     fi
 }
 
+# The image ID the panel's running container was started from, read from the
+# Docker inside its project; empty when none runs (or the project has no Docker
+# to ask). An ID, not the tag: a moving tag names a different image each build.
+panel_running_image_id() {
+    docker exec "$PANEL_PROJECT" sh -c \
+        'id=$(docker ps -q --filter label=com.docker.compose.service=panel | head -n 1); [ -n "$id" ] && docker inspect --format "{{.Image}}" "$id"' \
+        2>/dev/null | tr -d '\r' | tail -n 1 || true
+}
+
+# sha256:<first 12>, for messages.
+short_image_id() {
+    local id="${1#sha256:}"
+    printf 'sha256:%s' "${id:0:12}"
+}
+
+# On an update, the edition image's tag is pulled again inside the panel's
+# project: its Docker keeps the copy it pulled first, and the deploy pulls only
+# an image it is missing, so a moving tag (develop, e2e, latest) would start the
+# old build again while the run said it updated the panel.
+refresh_panel_image() {
+    local err
+    err=$(docker exec "$PANEL_PROJECT" docker pull -q "${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}" 2>&1 >/dev/null) && return 0
+    echo_warning "Could not pull ${DEPLOY_TARGET_LABEL} again; the deploy starts the copy this host already has: $(printf '%s' "$err" | tail -n 1)"
+}
+
+# The update's outcome in one line: the image it now runs, and whether that changed.
+panel_update_summary() {
+    if [ -z "$PANEL_IMAGE_AFTER" ]; then
+        printf '%s' "Redeployed ${DEPLOY_TARGET_LABEL} in ${DEPLOY_PROJECT_NAME}; could not read which image it runs"
+    elif [ "$PANEL_IMAGE_BEFORE" = "$PANEL_IMAGE_AFTER" ]; then
+        printf '%s' "${DEPLOY_PROJECT_NAME} is already up to date: ${DEPLOY_TARGET_LABEL} is still $(short_image_id "$PANEL_IMAGE_AFTER")"
+    elif [ -z "$PANEL_IMAGE_BEFORE" ]; then
+        printf '%s' "Updated ${DEPLOY_PROJECT_NAME} to ${DEPLOY_TARGET_LABEL} ($(short_image_id "$PANEL_IMAGE_AFTER"))"
+    else
+        printf '%s' "Updated ${DEPLOY_PROJECT_NAME}: ${DEPLOY_TARGET_LABEL} $(short_image_id "$PANEL_IMAGE_BEFORE") → $(short_image_id "$PANEL_IMAGE_AFTER")"
+    fi
+}
+
 # Create the panel self-project if it is not here yet, then deploy (or redeploy)
 # the edition image into it. Idempotent: a second run updates the one panel.
 deploy_panel_image() {
@@ -3523,7 +3564,10 @@ deploy_panel_image() {
     build_panel_compose_archive "$archive"
 
     local creating=0 pair
-    if ! panel_project_exists; then
+    if panel_project_exists; then
+        PANEL_IMAGE_BEFORE=$(panel_running_image_id)
+        refresh_panel_image
+    else
         creating=1
         # The empty self-project shell. --domain only when the panel URL settled
         # one; with none the engine allocates the default and prints it in the
@@ -3573,6 +3617,7 @@ deploy_panel_image() {
         # An update: the admin and the Hub pairing were settled on the first boot.
         DEPLOY_UPDATED=1
         PANEL_HUB_CODE=''
+        PANEL_IMAGE_AFTER=$(panel_running_image_id)
     fi
 
     ensure_panel_url_domain
@@ -3833,7 +3878,9 @@ report_deployed_project() {
         return 0
     fi
 
-    if [ "${DEPLOY_UPDATED:-0}" = 1 ]; then
+    if [ "${DEPLOY_UPDATED:-0}" = 1 ] && [ -n "$DEPLOY_IMAGE" ]; then
+        echo_info "$(panel_update_summary); its admin and settings unchanged"
+    elif [ "${DEPLOY_UPDATED:-0}" = 1 ]; then
         echo_info "${DEPLOY_REPO_LABEL} was already deployed as ${DEPLOY_PROJECT_NAME}: updated it, its admin and settings unchanged"
     fi
     echo_info "${DEPLOY_REPO_LABEL} available at: ${DEPLOY_PROJECT_URL}"
@@ -3852,7 +3899,9 @@ report_deployed_project() {
         echo_info "Open $(panel_setup_url) to create your admin account in the panel's setup wizard."
     fi
     echo_info ""
-    if [ "${DEPLOY_UPDATED:-0}" = 1 ]; then
+    if [ "${DEPLOY_UPDATED:-0}" = 1 ] && [ -n "$DEPLOY_IMAGE" ]; then
+        outro_say 247 "$(panel_update_summary); its admin and settings are unchanged."
+    elif [ "${DEPLOY_UPDATED:-0}" = 1 ]; then
         outro_say 247 "Updated ${DEPLOY_PROJECT_NAME}, which already ran it; its admin and settings are unchanged."
     fi
     outro_c 15 "${DEPLOY_REPO_LABEL}"
