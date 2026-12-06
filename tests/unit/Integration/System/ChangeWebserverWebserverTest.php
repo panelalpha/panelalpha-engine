@@ -5,9 +5,9 @@ namespace Tests\Integration\System;
 use App\System;
 use App\System\Filesystem;
 use App\System\Services\Webserver;
-use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
 use Tests\Support\LocalRoot;
+use Tests\TestCase;
 
 class ChangeWebserverWebserverTest extends TestCase
 {
@@ -65,6 +65,40 @@ class ChangeWebserverWebserverTest extends TestCase
         $this->assertSame('litespeed', $info['to_version']);
         // The fixture is read through a mapped filesystem; the path reported is the host's.
         $this->assertSame('/opt/panelalpha/log/change-webserver/latest', $info['logs_path']);
+    }
+
+    /**
+     * retest 6 on .118: /system/info spent half a second on this, a root broker call per file. A finished run is read
+     * once; afterwards only its pid file's time is, until a new run writes a new one.
+     */
+    public function test_a_finished_run_is_read_once_and_a_new_run_read_afresh(): void
+    {
+        $latest = $this->logRoot . '/latest';
+        mkdir($latest, 0777, true);
+        file_put_contents("{$latest}/pid", "4242\n");
+        file_put_contents("{$latest}/exit_code", "0\n");
+        file_put_contents("{$latest}/stdout", "done\n");
+        touch("{$latest}/pid", time() - 120);
+        touch("{$latest}/exit_code", time() - 60);
+        $system = $this->systemWithLogRoot($this->logRoot);
+
+        $first = $system->webserver()->getLatestChangeWebserverInfo();
+        $reads = count($system->fsCalls);
+        $second = $system->webserver()->getLatestChangeWebserverInfo();
+
+        $this->assertSame($first, $second);
+        $this->assertSame(['mtime /opt/panelalpha/log/change-webserver/latest/pid'], array_slice($system->fsCalls, $reads));
+
+        file_put_contents("{$latest}/pid", "5151\n");
+        touch("{$latest}/pid", time() - 30);
+        unlink("{$latest}/exit_code");
+        $running = $system->webserver()->getLatestChangeWebserverInfo();
+
+        $this->assertSame(5151, $running['pid']);
+        $this->assertNull($running['exit_code']);
+        $reads = count($system->fsCalls);
+        $system->webserver()->getLatestChangeWebserverInfo();
+        $this->assertGreaterThan(1, count($system->fsCalls) - $reads, 'a run still going is read every time');
     }
 
     /** The run directory's own time moves as files are written into it; the pid file's does not. */
@@ -212,6 +246,9 @@ class ChangeWebserverWebserverTest extends TestCase
     private function systemWithLogRoot(string $logRoot, ?int $killZeroExitCode = null): System
     {
         return new class ($logRoot, $killZeroExitCode) extends System {
+            /** @var list<string> */
+            public array $fsCalls = [];
+
             public function __construct(
                 private string $logRoot,
                 private ?int $killZeroExitCode,
@@ -227,14 +264,15 @@ class ChangeWebserverWebserverTest extends TestCase
             {
                 return new class ($this, $this->logRoot) extends Filesystem {
                     public function __construct(
-                        System $system,
+                        private System $owner,
                         private string $logRoot,
                     ) {
-                        parent::__construct($system);
+                        parent::__construct($owner);
                     }
 
                     public function directoryExists(string $path): bool
                     {
+                        $this->owner->fsCalls[] = "directoryExists {$path}";
                         if ($path === '/opt/panelalpha/log/change-webserver/latest') {
                             return is_dir($this->logRoot . '/latest');
                         }
@@ -244,6 +282,7 @@ class ChangeWebserverWebserverTest extends TestCase
 
                     public function cat(string $path): ?string
                     {
+                        $this->owner->fsCalls[] = "cat {$path}";
                         $mapped = $this->mapPath($path);
                         if ($mapped === null || !is_file($mapped)) {
                             return null;
@@ -254,6 +293,7 @@ class ChangeWebserverWebserverTest extends TestCase
 
                     public function tail(string $path, int $lines): ?string
                     {
+                        $this->owner->fsCalls[] = "tail {$path}";
                         $mapped = $this->mapPath($path);
                         if ($mapped === null || !is_file($mapped)) {
                             return null;
@@ -268,6 +308,7 @@ class ChangeWebserverWebserverTest extends TestCase
 
                     public function mtime(string $path): ?int
                     {
+                        $this->owner->fsCalls[] = "mtime {$path}";
                         $mapped = $this->mapPath($path);
                         if ($mapped === null || !file_exists($mapped)) {
                             return null;

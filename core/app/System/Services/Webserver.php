@@ -14,6 +14,7 @@ use App\System\Services\Webserver\Openlitespeed;
 use App\System\Services\Webserver\PhpServer;
 use App\System\Services\Webserver\ProxyServer;
 use App\System\Services\Webserver\WebserverInterface;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -30,6 +31,11 @@ use Illuminate\Support\Str;
  */
 class Webserver implements WebserverInterface
 {
+    /** A finished switch's report, keyed by when it started (see getLatestChangeWebserverInfo()). */
+    public const CHANGE_INFO_CACHE_PREFIX = 'webserver-change:';
+
+    public const CHANGE_INFO_CACHE_SECONDS = 86400;
+
     protected static ?string $currentWebserver = null;
 
     protected static ?string $currentPhpServer = null;
@@ -562,6 +568,50 @@ class Webserver implements WebserverInterface
     public function getLatestChangeWebserverInfo(): ?array
     {
         $latestLink = '/opt/panelalpha/log/change-webserver/latest';
+        $fs = $this->system->filesystem();
+
+        // A finished run's files no longer change, and each read is a call to the root broker: it is read once, then
+        // found by the time its pid file was written, which a new run (from the API or a shell) writes anew.
+        $startedAt = $fs->mtime("$latestLink/pid");
+        $key = $startedAt === null ? null : self::CHANGE_INFO_CACHE_PREFIX.$startedAt;
+        $cached = $key === null ? null : Cache::get($key);
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        $info = $this->readLatestChange($latestLink);
+        if ($key !== null && $info !== null && self::finishedAWhileAgo($info)) {
+            Cache::put($key, $info, self::CHANGE_INFO_CACHE_SECONDS);
+        }
+
+        return $info;
+    }
+
+    /**
+     * The script writes exit_code, then one last line to stdout: a run read in the same moments is read again.
+     *
+     * @param  array{finished_at: ?int, exit_code: ?int}  $info
+     */
+    private static function finishedAWhileAgo(array $info): bool
+    {
+        return $info['exit_code'] !== null && $info['finished_at'] !== null && $info['finished_at'] <= time() - 5;
+    }
+
+    /**
+     * @return ?array{
+     *   started_at: ?int,
+     *   finished_at: ?int,
+     *   pid: ?int,
+     *   exit_code: ?int,
+     *   tail_stdout: ?string,
+     *   tail_stderr: ?string,
+     *   from_version: ?string,
+     *   to_version: ?string,
+     *   logs_path: string
+     * }
+     */
+    private function readLatestChange(string $latestLink): ?array
+    {
         $fs = $this->system->filesystem();
         if (! $fs->directoryExists($latestLink)) {
             return null;

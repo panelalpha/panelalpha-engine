@@ -26,15 +26,17 @@ use App\Models\Ipv4NatMap;
 use App\Models\Setting;
 use App\Models\User;
 use App\Rules\AcmeDirectoryUrl;
+use App\Support\ServerTiming;
 use App\System;
 use App\System\AccountContainers;
 use App\System\HostScriptReport;
 use App\System\Network;
 use App\System\Services\Webserver\Litespeed;
-use App\Support\ServerTiming;
+use App\System\Services\Webserver\PhpServer;
+use App\System\Services\Webserver\ProxyServer;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
 
@@ -44,6 +46,9 @@ class SystemController extends Controller
     public const INFO_CACHE_SECONDS = 60;
 
     public const INFO_CACHE_PREFIX = 'system-info:';
+
+    /** The served certificate's facts, keyed by its contents: a new certificate is a new key. */
+    public const CERTIFICATE_FACTS_CACHE_SECONDS = 3600;
 
     #[OA\Get(
         path: '/system/info',
@@ -88,6 +93,7 @@ class SystemController extends Controller
             'orphan_account_containers' => $timing->measure('orphans', fn () => self::orphanAccountContainers($system, $caller)),
             'tenant_network_firewall' => $timing->measure('tenant_firewall', fn () => (new HostScriptReport($system, HostScriptReport::TENANT_NETWORK_FIREWALL))->reportFor($caller)),
             'host_firewall' => $timing->measure('host_firewall', fn () => (new HostScriptReport($system, HostScriptReport::HOST_FIREWALL))->reportFor($caller)),
+            'quota_module' => $timing->measure('quota_module', fn () => (new HostScriptReport($system, HostScriptReport::QUOTA_MODULE))->reportFor($caller)),
         ];
 
         // What each part took, for a client (or a test) to see which one is slow without a profiler.
@@ -243,8 +249,13 @@ class SystemController extends Controller
             return null;
         }
 
-        $facts = CertificateFacts::fromPem($pem);
-        if ($facts === null) {
+        // Parsing and checking the chain against the trust store is the cost: the same certificate gives the same facts.
+        $facts = Cache::remember(
+            self::INFO_CACHE_PREFIX.'certificate:'.sha1($pem),
+            self::CERTIFICATE_FACTS_CACHE_SECONDS,
+            static fn (): ?array => CertificateFacts::fromPem($pem),
+        );
+        if (! is_array($facts)) {
             return null;
         }
 
