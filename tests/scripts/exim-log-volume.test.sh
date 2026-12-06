@@ -78,6 +78,14 @@ check "an update of a host from before logs/exim creates it" yes "$(yes_if test 
 check "a source bootstrap copies the rotation too" 1 \
     "$(grep -cxF '    cp templates/config/logrotate/exim.conf config/logrotate/' "$REPO_DIR/scripts/bootstrap-from-source.sh")"
 
+# --- the sending name's router on a fresh install --------------------------------------------------------------------
+# set_default_ip and request_certificates give exim the name it sends as; the rebuild that writes the router dropping
+# mail to that name has to come after both, or a fresh install queues every bounce to it until its first update.
+post=$(sed -n '/^post_install_config() {/,/^}$/p' "$REPO_DIR/scripts/installer.sh")
+order=$(grep -nE '^    (set_default_ip|request_certificates)$|^    docker compose .*system:exim:rebuild --networks' <<<"$post" | sed -E 's/^[0-9]+:\s*//; s/.*system:exim:rebuild.*/rebuild/' | paste -sd' ')
+check "a fresh install rebuilds exim once its address and certificate name are known" \
+    "set_default_ip request_certificates rebuild" "$order"
+
 # --- the rotation ----------------------------------------------------------------------------------------------------
 conf="$REPO_DIR/templates/config/logrotate/exim.conf"
 check "the rotation names exim's logs where the broker sees them" 3 \

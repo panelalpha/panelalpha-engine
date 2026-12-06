@@ -3276,6 +3276,11 @@ post_install_config() {
     # After set_default_ip: the certificate name is a core setting, so the
     # database has to answer first.
     request_certificates
+    # The name exim sends as comes from default_ipv4 or the certificate name, neither of which a fresh install had when
+    # install_panelalpha_engine rebuilt exim: without this its own-sender router stays empty until the first update, and
+    # every bounce to that name is frozen in the queue instead of dropped.
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:exim:rebuild --networks ||
+        echo_warning "Could not rebuild the mail config for this server's sending name; 'pae system:exim:rebuild --networks' retries"
     bash /opt/panelalpha/shared-hosting/scripts/pae-command.sh register || echo_warning "Could not install the pae command"
     if [ -n "$INSTALL_EMAIL" ]; then
         docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan settings:set email "$INSTALL_EMAIL" >/dev/null \
