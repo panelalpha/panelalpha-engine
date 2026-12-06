@@ -345,6 +345,9 @@ class EdgeProxyServerTest extends TestCase
         $this->currentWebserver('openlitespeed');
         $domain = $this->dockerDomain('shop', 'shop.test', ['pem', 'key']);
         $this->host->files['/opt/engine/data/webserver/acme-challenges/shop.test/token'] = 'token.content';
+        // What a phase as the shared PHP server behind the front left (with the key OpenLiteSpeed never read).
+        $this->host->files[self::OLS.'/httpd_config.conf'] .= "\n# panelalpha-cloudflare-realip-begin\nserver {\n  useIpInProxy 2\n}\n"
+            ."accessControl {\n  allow ALL, ".TestNetwork::LOOPBACK."T\n}\n# panelalpha-cloudflare-realip-end\n";
 
         (new Openlitespeed($this->host))->edge()->rebuildConfig([$domain]);
 
@@ -364,13 +367,20 @@ class EdgeProxyServerTest extends TestCase
         $panel = $this->host->files[self::OLS.'/vhosts/fallback.conf'];
         $this->assertStringContainsString('handler                 proxy-nginx-proxy', $panel);
         $this->assertStringContainsString('websocket / {', $panel);
-        // A client's own X-Forwarded-For or X-Real-IP never reaches the internal proxy, which trusts loopback: only the
-        // peer OpenLiteSpeed accepted, on 80 and 443 alike (one vhost serves both), for a project and for the panel.
+        // A client's own X-Forwarded-For never reaches the internal proxy, which trusts it from loopback: only the peer
+        // OpenLiteSpeed accepted, on 80 and 443 alike (one vhost serves both), for a project and for the panel. The
+        // internal proxy writes X-Real-IP itself.
         $dropped = "  extraHeaders            <<<END_extraHeaders\nRequestHeader unset X-Forwarded-For\nRequestHeader unset X-Real-IP\n  END_extraHeaders\n}";
         $this->assertStringContainsString("handler                 proxy-nginx-proxy\n  addDefaultCharset       off\n".$dropped, $vhost);
         $this->assertStringContainsString("handler                 proxy-nginx-proxy\n  addDefaultCharset       off\n".$dropped, $panel);
         // The listener maps the project's name to its vhost.
         $this->assertStringContainsString('map shop.test shop.test', $main);
+        // And the edge believes no forwarded address: PHP's REMOTE_ADDR and the peer above are the connection's own,
+        // also for a request from one of the server's addresses, which OpenLiteSpeed trusts when nothing is set.
+        $this->assertStringContainsString("useIpInProxyHeader 0\naccessControl {\n  allow ALL\n}", $main);
+        $this->assertStringNotContainsString('useIpInProxy ', $main);
+        $this->assertStringNotContainsString(TestNetwork::LOOPBACK.'T', $main);
+        $this->assertSame(1, substr_count($main, 'accessControl'));
     }
 
     public function test_a_litespeed_edge_vhost_is_the_same_pair_in_xml(): void
@@ -395,6 +405,8 @@ class EdgeProxyServerTest extends TestCase
         $main = $this->host->files[self::LS.'/httpd_config.xml'];
         $this->assertStringContainsString('<name>proxy-nginx-proxy</name>', $main);
         $this->assertStringContainsString('<address>'.TestNetwork::LOOPBACK.':8099</address>', $main);
+        $this->assertStringContainsString('<useIpInProxyHeader>0</useIpInProxyHeader>', $main, 'the edge believes no forwarded address');
+        $this->assertStringNotContainsString(TestNetwork::LOOPBACK.'T', $main);
     }
 
     // ---------------------------------------------------------------- the internal nginx-proxy
