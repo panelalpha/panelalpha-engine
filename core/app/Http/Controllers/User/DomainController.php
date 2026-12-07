@@ -575,7 +575,7 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'SSL cert installed', content: new OA\JsonContent(ref: '#/components/schemas/Domain')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'The key does not match the certificate, or the certificate does not cover the domain', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'The key does not match the certificate, the certificate is expired or not valid yet, it does not cover the domain, or the CA bundle is not certificates or lacks the issuer of the certificate', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
