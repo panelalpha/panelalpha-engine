@@ -2,6 +2,7 @@
 
 namespace App\Lib\Deploy\Platform\RecipeSource;
 
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 
 /**
@@ -10,19 +11,37 @@ use Symfony\Component\Process\Process;
  */
 final class GitRecipeFetcher implements RecipeFetcher
 {
-    private const HEAD_TIMEOUT = 60;
+    /** An answer to `ls-remote` takes a second or two; a source that drops packets is given up on well before a minute. */
+    private const HEAD_TIMEOUT = 15;
+
+    /** A transfer moving under 1 KB/s for this long has stalled; git gives up instead of waiting for the whole timeout. */
+    private const STALL_SECONDS = 20;
 
     private const POLL_MICROSECONDS = 250_000;
+
+    /**
+     * Seconds coreutils `timeout` waits after its TERM before it KILLs. It signals git's whole process group: stopping
+     * git alone leaves git-remote-http stuck in connect() holding the pipes, and the run then waits out the kernel's
+     * ~130 s connect timeout however short ours is.
+     */
+    private const KILL_GRACE = 2;
+
+    /** `timeout`'s exit codes: 124 after its TERM, 137 when the KILL was needed. */
+    private const TIMED_OUT = [124, 137];
 
     /**
      * @param  int  $timeout  seconds the clone may take
      * @param  int  $maxBytes  the most the clone may write, its history included
      * @param  list<string>  $protocols  the transports git may use
+     * @param  int  $headTimeout  seconds the `ls-remote` may take
+     * @param  string  $gitBinary  the git to run
      */
     public function __construct(
         private readonly int $timeout = 300,
         private readonly int $maxBytes = 256 * 1024 * 1024,
         private readonly array $protocols = ['https', 'http'],
+        private readonly int $headTimeout = self::HEAD_TIMEOUT,
+        private readonly string $gitBinary = 'git',
     ) {}
 
     public static function fromConfig(): self
@@ -35,14 +54,19 @@ final class GitRecipeFetcher implements RecipeFetcher
 
     public function head(string $url, string $branch): string
     {
-        $process = $this->git(['ls-remote', '--heads', '--', $url, 'refs/heads/'.$branch], self::HEAD_TIMEOUT);
+        $process = $this->git(['ls-remote', '--heads', '--', $url, 'refs/heads/'.$branch], $this->headTimeout);
         try {
             $process->run();
+        } catch (ProcessTimedOutException $e) {
+            throw new RecipeFetchFailed('Could not check '.$url.': '.self::host($url)." did not answer within {$this->headTimeout} s.", 0, $e);
         } catch (\Throwable $e) {
-            throw new RecipeFetchFailed('git ls-remote did not finish: '.$e->getMessage(), 0, $e);
+            throw new RecipeFetchFailed('Could not check '.$url.': git did not run ('.$e->getMessage().').', 0, $e);
+        }
+        if (in_array($process->getExitCode(), self::TIMED_OUT, true)) {
+            throw new RecipeFetchFailed('Could not check '.$url.': '.self::host($url)." did not answer within {$this->headTimeout} s.");
         }
         if (! $process->isSuccessful()) {
-            throw new RecipeFetchFailed('git ls-remote failed: '.self::reason($process));
+            throw new RecipeFetchFailed('Could not check '.$url.': '.self::explain($process->getErrorOutput(), $url, $process->getExitCode()));
         }
         foreach (preg_split('/\R/', $process->getOutput()) ?: [] as $line) {
             if (preg_match('#^([0-9a-f]{40}|[0-9a-f]{64})\s+refs/heads/(\S+)$#', $line, $m) === 1 && $m[2] === $branch) {
@@ -61,7 +85,7 @@ final class GitRecipeFetcher implements RecipeFetcher
             'clone', '--quiet', '--depth', '1', '--single-branch', '--no-tags', '--template=',
             '--branch', $branch, '--', $url, $target,
         ], $this->timeout);
-        $this->runCapped($process, $target);
+        $this->runCapped($process, $target, $url);
 
         $rev = $this->git(['-C', $target, 'rev-parse', 'HEAD'], 30);
         $rev->run();
@@ -75,7 +99,7 @@ final class GitRecipeFetcher implements RecipeFetcher
     }
 
     /** Runs the clone, stopping it once it has written more than the cap or run past the timeout. */
-    private function runCapped(Process $process, string $target): void
+    private function runCapped(Process $process, string $target, string $url): void
     {
         try {
             $process->start();
@@ -89,12 +113,18 @@ final class GitRecipeFetcher implements RecipeFetcher
             }
         } catch (RecipeFetchFailed $e) {
             throw $e;
+        } catch (ProcessTimedOutException $e) {
+            $process->stop(1);
+            throw new RecipeFetchFailed("The download did not finish within {$this->timeout} s.", 0, $e);
         } catch (\Throwable $e) {
             $process->stop(1);
-            throw new RecipeFetchFailed('git clone did not finish: '.$e->getMessage(), 0, $e);
+            throw new RecipeFetchFailed('The download did not run ('.$e->getMessage().').', 0, $e);
+        }
+        if (in_array($process->getExitCode(), self::TIMED_OUT, true)) {
+            throw new RecipeFetchFailed("The download did not finish within {$this->timeout} s.");
         }
         if (! $process->isSuccessful()) {
-            throw new RecipeFetchFailed('git clone failed: '.self::reason($process));
+            throw new RecipeFetchFailed('The download failed: '.self::explain($process->getErrorOutput(), $url, $process->getExitCode()));
         }
         if (self::treeSize($target) > $this->maxBytes) {
             throw new RecipeFetchFailed('The download was larger than '.intdiv($this->maxBytes, 1024 * 1024).' MB.');
@@ -105,7 +135,7 @@ final class GitRecipeFetcher implements RecipeFetcher
     private function git(array $args, int $timeout): Process
     {
         return new Process(
-            ['git', '-c', 'credential.helper=', '-c', 'core.askpass=', ...$args],
+            ['timeout', '--kill-after='.self::KILL_GRACE, (string) $timeout, $this->gitBinary, '-c', 'credential.helper=', '-c', 'core.askpass=', '-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime='.self::STALL_SECONDS, ...$args],
             sys_get_temp_dir(),
             [
                 'GIT_ALLOW_PROTOCOL' => implode(':', $this->protocols),
@@ -117,7 +147,8 @@ final class GitRecipeFetcher implements RecipeFetcher
                 'LANG' => 'C',
             ],
             null,
-            $timeout
+            // Only a backstop: `timeout` ends git first.
+            $timeout + self::KILL_GRACE + 5
         );
     }
 
@@ -142,10 +173,40 @@ final class GitRecipeFetcher implements RecipeFetcher
         return $total;
     }
 
-    private static function reason(Process $process): string
+    /**
+     * What git's stderr says went wrong, in one sentence an operator can act on: the host, whether it answered, and
+     * whether the repository is there. Anything else is git's own last line, without its `fatal:` prefix.
+     */
+    public static function explain(string $stderr, string $url, ?int $exitCode = null): string
     {
-        $lines = array_filter(array_map('trim', preg_split('/\R/', $process->getErrorOutput()) ?: []));
+        $host = self::host($url);
+        $rules = [
+            '~too slow|low speed~i' => "the transfer from {$host} stalled.",
+            '~Could not resolve host~i' => "{$host} could not be resolved (no DNS answer).",
+            '~(Connection|Operation) timed out|timed out after~i' => "{$host} did not answer in time.",
+            '~Failed to connect|Couldn\'t connect|Could not connect|Connection refused|No route to host|Network is unreachable~i' => "{$host} is unreachable (the connection was refused or dropped).",
+            '~SSL|certificate~i' => "the TLS connection to {$host} failed (certificate or handshake).",
+            '~not found|returned error: 40[34]|could not read Username|Authentication failed|does not appear to be a git repository~i' => 'the repository was not found, or it is private.',
+        ];
+        foreach ($rules as $pattern => $sentence) {
+            if (preg_match($pattern, $stderr) === 1) {
+                return $sentence;
+            }
+        }
+        $lines = array_values(array_filter(array_map('trim', preg_split('/\R/', $stderr) ?: [])));
+        if ($lines === []) {
+            return 'git exited with code '.($exitCode ?? '?').'.';
+        }
+        $last = (string) preg_replace('/^(fatal|error):\s*/i', '', (string) end($lines));
 
-        return $lines === [] ? 'exit code '.$process->getExitCode() : mb_substr((string) end($lines), 0, 300);
+        return rtrim(mb_substr($last, 0, 200), '.').'.';
+    }
+
+    /** The host part of a source URL, for messages; the URL itself when it has none (a file:// one in tests). */
+    private static function host(string $url): string
+    {
+        $host = parse_url($url, PHP_URL_HOST);
+
+        return is_string($host) && $host !== '' ? $host : $url;
     }
 }

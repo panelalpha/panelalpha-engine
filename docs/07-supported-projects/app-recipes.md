@@ -26,7 +26,7 @@ The download is an anonymous HTTPS Git download of the branch's newest commit, n
 
 Before the engine switches to a downloaded set it reads every recipe in it the way a deploy would. A recipe it cannot read is left out; if the set in use had a working copy of it, that copy is kept. A download that is no recipe set at all (empty, another layout, or a link pointing outside it) is refused whole. Either way the set in use stays until a good one replaces it.
 
-**Offline, or when the download fails**, the engine keeps the set it has and tries again the next day. An engine that never downloaded one has only your own recipes, and deploys every other repository by what it detects in its files. A failed download never fails an install, an update or a deploy.
+**Offline, or when the download fails**, the engine keeps the set it has and tries again the next day. An engine that never downloaded one has only your own recipes, and deploys every other repository by what it detects in its files. A failed download never fails an install, an update or a deploy. A source that does not answer is given up on after 15 seconds, and `pae recipes:update` and `pae recipes:status` say in one sentence what failed: the name did not resolve, the host did not answer or refused, or the repository was not found or is private.
 
 The engine keeps the set in use and the one before it in its storage, under `recipes/sets/<commit>/`, and switches between them in one step: a deploy reads either the old set or the new one, never half of each.
 
