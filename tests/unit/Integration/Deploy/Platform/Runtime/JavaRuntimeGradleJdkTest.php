@@ -71,6 +71,68 @@ class JavaRuntimeGradleJdkTest extends TestCase
                 'build.gradle.kts' => '',
                 'build-logic/src/main/kotlin/Plugin.kt' => 'class Plugin { fun apply() { println("x") } }',
             ], false, [21, ''], '21-gradle'],
+            // axelix pins Java 27 as a constant inside a buildSrc convention plugin, which neither a
+            // gradle.properties lookup nor a numeric argument can follow.
+            'toolchain from a script constant' => [
+                [
+                    'build.gradle.kts' => 'plugins { `java-library` }',
+                    'buildSrc/src/main/kotlin/master-runtime.gradle.kts' => "val masterJavaVersion = 27\n\njava {\n    toolchain {\n        languageVersion = JavaLanguageVersion.of(masterJavaVersion)\n    }\n}\n",
+                ],
+                false,
+                [27, 'toolchain 27'],
+                '27-gradle',
+            ],
+            'uncatalogued script constant' => [
+                ['build.gradle.kts' => 'val javaVersion = 19\njava { toolchain { languageVersion = JavaLanguageVersion.of(javaVersion) } }'],
+                false,
+                [21, ''],
+                '21-gradle',
+            ],
+            'typed script constant' => [
+                ['build.gradle.kts' => 'val javaVersion: Int = 25\njava { toolchain { languageVersion = JavaLanguageVersion.of(javaVersion) } }'],
+                false,
+                [25, 'toolchain 25'],
+                '25-gradle',
+            ],
+            'properties win over a script constant' => [
+                [
+                    'build.gradle.kts' => 'val javaVersion = 27\njava { toolchain { languageVersion = JavaLanguageVersion.of(javaVersion) } }',
+                    'gradle.properties' => "javaVersion=17\n",
+                ],
+                false,
+                [17, 'toolchain 17'],
+                '17-gradle',
+            ],
+            // MarginaliaSearch sets `jvmVersion = 27` in the root `ext { }` and reads it through
+            // `rootProject.ext.jvmVersion`, which the gradle.properties lookup took for a name `rootProject`.
+            'toolchain through a project property' => [
+                [
+                    'build.gradle' => "ext {\n    jvmVersion = 27\n}\n",
+                    'third-party/symspell/build.gradle' => "java {\n    toolchain {\n        languageVersion.set(JavaLanguageVersion.of(rootProject.ext.jvmVersion))\n    }\n}\n",
+                ],
+                false,
+                [27, 'toolchain 27'],
+                '27-gradle',
+            ],
+            'properties win over a project property' => [
+                [
+                    'build.gradle' => "ext {\n    jvmVersion = 27\n}\n",
+                    'app/build.gradle' => 'java { toolchain { languageVersion = JavaLanguageVersion.of(project.jvmVersion) } }',
+                    'gradle.properties' => "jvmVersion=17\n",
+                ],
+                false,
+                [17, 'toolchain 17'],
+                '17-gradle',
+            ],
+            'uncatalogued project property' => [
+                [
+                    'build.gradle' => "ext {\n    jvmVersion = 19\n}\n",
+                    'app/build.gradle' => 'java { toolchain { languageVersion = JavaLanguageVersion.of(project.ext.jvmVersion) } }',
+                ],
+                false,
+                [21, ''],
+                '21-gradle',
+            ],
             'old wrapper' => [['build.gradle' => 'sourceCompatibility = 11', 'gradlew' => '#!/bin/sh', 'gradle/wrapper/gradle-wrapper.jar' => 'jar', 'gradle/wrapper/gradle-wrapper.properties' => "distributionUrl=https\\://services.gradle.org/distributions/gradle-7.6.4-bin.zip\n"], false, [17, 'Gradle wrapper 7.6.4'], '17-gradle'],
             'ancient wrapper' => [['build.gradle' => '', 'gradlew' => '#!/bin/sh', 'gradle/wrapper/gradle-wrapper.jar' => 'jar', 'gradle/wrapper/gradle-wrapper.properties' => "distributionUrl=https\\://services.gradle.org/distributions/gradle-6.9-all.zip\n"], false, [17, 'Gradle wrapper 6.9'], '17-gradle'],
             'current wrapper' => [['build.gradle' => '', 'gradlew' => '#!/bin/sh', 'gradle/wrapper/gradle-wrapper.jar' => 'jar', 'gradle/wrapper/gradle-wrapper.properties' => "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.14.3-bin.zip\n"], false, [21, ''], '21-gradle'],

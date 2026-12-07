@@ -441,6 +441,10 @@ runtimes:
         # Gradle 8 cannot run on JDK 25; 9.1 is the first that can.
         "25-gradle":
           from: "gradle:9-jdk25"
+        # A Gradle 9 image, which is what runs on JDK 27; a project pinning a
+        # toolchain this new ships a wrapper that matches anyway.
+        "27-gradle":
+          from: "gradle:9-jdk27"
     # Only the 21 pair is the everyday case; the rest are pulled on demand.
     versions:
       - version: "8-maven"
@@ -459,6 +463,8 @@ runtimes:
         why: "Java builds under Gradle"
       - version: "25-gradle"
         why: "Gradle projects compiling for Java 22+"
+      - version: "27-gradle"
+        why: "Gradle projects whose toolchain names Java 27"
 
   dotnet:
     # The target framework a project declares, not an SDK release: a .csproj
