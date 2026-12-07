@@ -380,7 +380,7 @@ ENGINE_OP='update'
 UPDATE_ENGINE=0
 DEPLOY_ONLY=0
 
-# retest 7 on .118: the target read "unknown (29ff31a4)". The real peek, against a local repository.
+# The real peek, against a local repository: a branch ref reads its version, not "unknown (<sha>)".
 if command -v git >/dev/null 2>&1; then
     PEEK_REPO="${WORK_DIR}/engine-src"
     mkdir -p "${PEEK_REPO}/core/config"

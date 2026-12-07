@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# installer.sh after a run that stopped part way (PA-394): an engine whose stack came up but whose database was never
+# installer.sh after a run that stopped part way: an engine whose stack came up but whose database was never
 # migrated, or whose pae commands were never installed, is installed again by the next run instead of taking the
 # "already installed, deploy only" path that failed on it ("no such table: users", hidden by 2>/dev/null). The run
 # checks root before it writes anything, and its last words say what happened: a panel that was deployed but does

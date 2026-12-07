@@ -328,7 +328,7 @@ touch "$TMP/no-image" "$TMP/unpublished"
 run openlitespeed
 check "  and built there, labelled with its sources, when the registry has no such build" \
     "build-image:openlitespeed:src-Dockerfile-openlitespeed sites-backend,seed:openlitespeed,render-php-webserver:openlitespeed,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
-# retest 3 (.118): an engine update left the image the host had built earlier; its lswsctrl fix never arrived.
+# An image the host built from older sources is rebuilt, or an engine update's fixes to it never arrive.
 engine nginx-proxy nginx
 touch "$TMP/stale-image" "$TMP/unpublished"
 run openlitespeed

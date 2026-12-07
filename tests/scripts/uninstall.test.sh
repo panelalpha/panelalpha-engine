@@ -318,7 +318,7 @@ check "so is a home directory" "yes" "$(grep -qF "$HOME_DIR/alice" <<<"$out" && 
 KEEP_PROJECTS=1
 check "kept projects are not reported as leftovers" "no" "$(warn_leftovers 2>&1 | grep -qF 'Home directories' && echo yes || echo no)"
 
-# PA-394: what the engine set up on the host goes with it.
+# What the engine set up on the host goes with it.
 reset
 remove_boot_units >/dev/null
 remove_docker_network >/dev/null
@@ -335,7 +335,7 @@ check "a host without the quota unit (no quota_v2) still stops the home mounts u
     "$(logged 'systemctl disable --now panelalpha-home-mounts.service') $(logged 'systemctl reset-failed panelalpha-home-mounts.service')"
 rm -f "$STUB_DIR/missing-units"
 
-# fresh7 on .118: the -bind unit file is normally gone by then, and a call naming both left tenant-guard "not-found active".
+# The -bind unit file is normally gone by then, and a call naming both would leave tenant-guard "not-found active".
 reset
 echo panelalpha-tenant-bind.service >"$STUB_DIR/missing-units"
 remove_docker_network >/dev/null
@@ -343,7 +343,7 @@ check "a host without the tenant-bind unit still stops and clears tenant-guard" 
     "$(logged 'systemctl disable --now panelalpha-tenant-guard.service') $(logged 'systemctl reset-failed panelalpha-tenant-guard.service')"
 rm -f "$STUB_DIR/missing-units"
 
-# retest 6 on .118: a unit already "not-found active" is not stopped by disable --now; stop reaches it.
+# A unit already "not-found active" is not stopped by disable --now; stop reaches it.
 reset
 echo panelalpha-tenant-guard.service >"$STUB_DIR/not-found-units"
 remove_docker_network >/dev/null

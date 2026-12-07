@@ -1,8 +1,7 @@
 #!/bin/bash
 #
 # configure-monit.sh notes whether it brought monit to the host, and deconfigure-monit.sh (run by uninstall.sh) then
-# removes that monit again; a monit the host had before keeps running with only the engine's file gone. An uninstall
-# used to leave the engine's monit running.
+# removes that monit again; a monit the host had before keeps running with only the engine's file gone.
 #
 #   bash tests/scripts/monit-uninstall.test.sh
 

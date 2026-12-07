@@ -1,6 +1,6 @@
 #!/bin/bash
-# webserver.sh keeps the newest change-webserver run directories and removes the rest (PA-396: each switch left
-# about 200 KB under /opt/panelalpha/log/change-webserver, and nothing removed them).
+# webserver.sh keeps the newest change-webserver run directories and removes the rest (each switch
+# leaves about 200 KB under /opt/panelalpha/log/change-webserver).
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../scripts" && pwd)"
