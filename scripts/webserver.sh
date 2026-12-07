@@ -831,9 +831,11 @@ switch_proxy_server() {
         link_internal_proxy nginx-proxy
     fi
 
-    # A first (Open)LiteSpeed has no httpd_config yet; the render below edits it, and the server would crash-loop.
+    # A first (Open)LiteSpeed has no httpd_config yet; the render below edits it, and the server would crash-loop. Behind
+    # nginx-proxy that is the shared PHP webserver's.
     case $server in
     litespeed | openlitespeed) seed_litespeed_config "$server" sites-http || rollback ;;
+    nginx-proxy) seed_litespeed_config "$(php_server_link)" || rollback ;;
     esac
 
     render_vhosts || rollback
@@ -888,6 +890,23 @@ switch_proxy_server() {
     fi
     switch_mark "${server} answers on 80/443"
 
+    # Behind nginx-proxy the PHP sites are proxied to the shared PHP webserver on 127.0.0.1:8098. It starts now, before
+    # the rebuild: started after it, every PHP site answered 502 for the whole rebuild (40 s with 8 PHP projects, more
+    # with each one), and the rebuild's reloads of it failed. Now each site is down only while its own project is
+    # rebuilt, as in --php-webserver. Its configuration was rendered above; 8098 is not a port the front holds.
+    local backend='' backend_addresses=''
+    [ "$server" = nginx-proxy ] && backend=$(php_server_link)
+    if [ -n "$backend" ] && [ "$backend" != account ]; then
+        resolves_once "$backend" && backend_addresses=$(tenant_addresses)
+        docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-backend || rollback
+        # One that already ran (nginx-proxy in front before, a new serial number) reads the new configuration.
+        if [ "$previous" = nginx-proxy ]; then
+            docker compose -f $ENGINE_DIR/docker-compose.yml restart sites-backend >/dev/null 2>&1 || rollback
+        fi
+        wait_php_webserver_listening "$backend" || rollback
+        switch_mark "the '${backend}' PHP webserver listens on 127.0.0.1:8098"
+    fi
+
     # Every project is rebuilt on the PHP stack its webserver talks to: php-fpm for apache and nginx at the edge, lsphp
     # for the LiteSpeed pair, Apache plus php-fpm when nginx-proxy serves PHP sites through the account containers. The
     # front is up by now, so this rebuild also reloads it onto the configuration written above.
@@ -903,14 +922,14 @@ switch_proxy_server() {
         fi
     fi
 
-    if [ "$server" = nginx-proxy ]; then
-        local backend
-        backend=$(php_server_link)
-        if [ "$backend" != account ]; then
-            seed_litespeed_config "$backend" || rollback
-            docker compose -f $ENGINE_DIR/docker-compose.yml up -d sites-backend || rollback
-            docker compose -f $ENGINE_DIR/docker-compose.yml restart sites-backend >/dev/null 2>&1 || rollback
+    # The shared PHP webserver started before the rebuild keeps the addresses it resolved then, as the edge does above.
+    if [ -n "$backend_addresses" ]; then
+        moved=$(moved_tenant_addresses "$backend_addresses")
+        if [ -n "$moved" ]; then
+            echo "Restarting '$backend': it keeps the addresses it resolved at its start, and the rebuild moved $moved"
+            docker compose -f $ENGINE_DIR/docker-compose.yml restart sites-backend || rollback
             wait_php_webserver_listening "$backend" || rollback
+            switch_mark "${backend} restarted onto the projects' new addresses"
         fi
     fi
 

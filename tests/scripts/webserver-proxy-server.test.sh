@@ -158,8 +158,8 @@ out=$( (switch_proxy_server nginx-proxy) 2>&1)
 check "apache back to nginx-proxy: nginx-proxy takes the front" "nginx-proxy" "$(front_link)"
 check "and apache becomes the shared PHP server behind it" "apache" "$(php_server_link)"
 check "with no internal proxy any more" "none" "$(internal_link)"
-check "render, then the PHP server, then the front, and the internal one goes" \
-    "render,wait-deploys,rm-internal,down-front,up-front,rebuild,up-backend,restart-backend" "$(calls)"
+check "render, the internal one goes, the front, then the PHP server before the projects are rebuilt" \
+    "render,wait-deploys,rm-internal,down-front,up-front,up-backend,rebuild" "$(calls)"
 check "and it says what serves what" "1" "$(grep -c "The proxy server is now 'nginx-proxy' on 80/443; 'apache' serves PHP sites behind it" <<<"$out")"
 
 engine nginx-proxy account
@@ -303,6 +303,37 @@ printf 'fresh7wp 10.200.128.4/16\n' >"$TMP/addresses-after"
 (switch_proxy_server apache) >/dev/null 2>&1
 check "apache resolves a handler per request: a moved project does not restart it" \
     "render,wait-deploys,rm-backend,down-front,up-internal,up-front,rebuild,report-php-sites:apache" "$(calls)"
+
+# Back from an (Open)LiteSpeed edge it becomes the shared PHP webserver: it listens on 8098 before the rebuild, so a PHP
+# site is down only while its own project is rebuilt, not for the whole rebuild (PA-587: 40 s of 502 with 8 projects).
+# It resolves the handlers' addresses once, so a project the rebuild moved restarts it afterwards.
+for ls in litespeed openlitespeed; do
+    engine "$ls" account nginx-proxy
+    cp "$TMP/tenants-before" "$TMP/addresses"
+    printf 'fresh7dck 10.200.128.2/16\nfresh7wp 10.200.128.4/16\n' >"$TMP/addresses-after"
+    out=$( (switch_proxy_server nginx-proxy) 2>&1)
+    check "$ls back to nginx-proxy: the PHP webserver starts before the rebuild, a moved project restarts it" \
+        "seed:sites-backend,render,wait-deploys,rm-internal,down-front,up-front,up-backend,rebuild,restart-backend" "$(calls)"
+    check "  and says which" "1" "$(grep -c "Restarting '$ls': it keeps the addresses it resolved at its start, and the rebuild moved fresh7wp" <<<"$out")"
+    check "  and logs when it listens" "1" "$(grep -c "\] the '$ls' PHP webserver listens on 127.0.0.1:8098" <<<"$out")"
+done
+
+engine openlitespeed account nginx-proxy
+cp "$TMP/tenants-before" "$TMP/addresses"
+(switch_proxy_server nginx-proxy) >/dev/null 2>&1
+check "  no project moved: no restart after the rebuild" \
+    "seed:sites-backend,render,wait-deploys,rm-internal,down-front,up-front,up-backend,rebuild" "$(calls)"
+
+# nginx-proxy in front already (a new LiteSpeed serial number): the running PHP webserver is restarted onto its new
+# configuration, still before the rebuild.
+engine nginx-proxy litespeed
+mkdir -p "$ENGINE_DIR/webserver-config/litespeed" && touch "$ENGINE_DIR/webserver-config/litespeed/httpd_config.xml"
+prepare_litespeed_serial() { :; }
+SERIAL_NO=TEST-SERIAL
+(switch_proxy_server nginx-proxy) >/dev/null 2>&1
+check "nginx-proxy again with a new serial: the PHP webserver restarts before the rebuild" \
+    "render,wait-deploys,rm-internal,down-front,up-front,up-backend,restart-backend,rebuild" "$(calls)"
+SERIAL_NO=""
 
 check "the moved containers are those on another address now" "b c" \
     "$(tenant_addresses() { printf 'a 1\nb 5\nc 6\nd 4\n'; }; moved_tenant_addresses "$(printf 'a 1\nb 2\nc 3\ne 9\n')")"
