@@ -433,4 +433,64 @@ class DependencyFailureTest extends TestCase
         $this->assertStringNotContainsString('% Total', $message);
         $this->assertStringContainsString('Its health check said: curl: (7) Failed to connect to localhost port 80 after 0 ms: Could not connect to server.', $message);
     }
+
+    /** The line the container's own output gave: startup lines, then the fatal seed error that stopped it. */
+    private const PLATYPUS_LOGS = <<<'TXT'
+        ./apps/backend/.env not found. Continuing without it.
+        {"level":30,"time":1795872067355,"pid":1,"hostname":"27b6c5858ee5","msg":"Serving on port: 4000"}
+        {"level":60,"time":1795872067560,"pid":1,"hostname":"27b6c5858ee5","err":{"type":"NonRetryableSeedError","message":"ADMIN_PASSWORD environment variable is required to seed the initial admin user. Set ADMIN_PASSWORD and restart."}}
+        TXT;
+
+    /**
+     * A JSON logger keeps the level and the message in fields, where the plain-text pattern never sees them, and prints
+     * its startup notes the same way: quoting the last lines alone left the missing variable out of the message.
+     */
+    public function test_a_json_log_record_at_error_level_is_the_cause(): void
+    {
+        $cause = DependencyFailure::cause(self::PLATYPUS_LOGS);
+
+        $this->assertStringStartsWith('{"level":60', $cause);
+        $this->assertStringContainsString('ADMIN_PASSWORD environment variable is required', $cause);
+    }
+
+    /** An info-level record is a startup note, and several of them are still not a cause. */
+    public function test_info_level_records_are_not_picked_as_the_cause(): void
+    {
+        $logs = '';
+        for ($i = 1; $i <= 8; $i++) {
+            $logs .= "{\"level\":30,\"msg\":\"note {$i}\"}\n";
+        }
+
+        $this->assertSame(
+            implode("\n", array_map(static fn (int $i): string => "{\"level\":30,\"msg\":\"note {$i}\"}", range(3, 8))),
+            DependencyFailure::cause($logs)
+        );
+    }
+
+    /**
+     * The message for the production payload: the error record that names the missing variable leads it, not the
+     * startup notes.
+     */
+    public function test_the_message_quotes_the_error_record_instead_of_the_startup_notes(): void
+    {
+        $line = DependencyFailure::describe(
+            'project-backend-1',
+            'unhealthy',
+            DependencyFailure::cause(self::PLATYPUS_LOGS),
+            DependencyFailure::probe(['Status' => 'unhealthy', 'FailingStreak' => 5, 'Log' => [
+                ['Start' => '2026-11-28T13:21:07Z', 'End' => '2026-11-28T13:21:12Z', 'ExitCode' => 1, 'Output' => ''],
+            ]]),
+        );
+        $stderr = $line."\ndependency failed to start: container project-backend-1 is unhealthy";
+
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+        $this->assertStringContainsString('The service project-backend-1 did not start (unhealthy)', $message);
+        $this->assertStringContainsString('It printed: {"level":60', $message);
+        $this->assertStringContainsString('ADMIN_PASSWORD environment variable is required', $message);
+        $this->assertStringNotContainsString('Serving on port: 4000', $message);
+        $this->assertStringEndsWith('The full output is in the deploy log.', $message);
+        $this->assertLessThan(600, mb_strlen($message), 'the reason has to survive the 600-byte telemetry clamp');
+        $this->assertSame('dependency-failed', DeployFailureExplainer::match($stderr)['rule']);
+    }
 }

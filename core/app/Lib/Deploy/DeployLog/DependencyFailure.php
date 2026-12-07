@@ -24,6 +24,12 @@ final class DependencyFailure
     private const CAUSE = '/(?:^|\s|\[)(?:error|fatal|panic|exception|traceback|critical|emerg)\b[:\]\s]/i';
 
     /**
+     * A JSON log record at error level or above: pino and bunyan write `"level":50` (error) or `60` (fatal), other
+     * loggers a named level.
+     */
+    private const ERROR_RECORD = '/"level"\s*:\s*(?:[5-9]\d\b|"(?:error|fatal)")/i';
+
+    /**
      * The containers or services compose gave up on, with what it said about
      * them, in the order it said it.
      *
@@ -73,7 +79,29 @@ final class DependencyFailure
             }
         }
 
+        $record = self::lastErrorRecord($window);
+        if ($record !== null) {
+            return $record;
+        }
+
         return implode("\n", array_slice($window, -self::CAUSE_LINES));
+    }
+
+    /**
+     * The newest JSON log record that carries an error. Such a logger puts the level and the message in fields, so the
+     * plain-text pattern never sees the word, and its last lines are the startup notes printed before the failure.
+     *
+     * @param  list<string>  $window
+     */
+    private static function lastErrorRecord(array $window): ?string
+    {
+        foreach (array_reverse($window) as $line) {
+            if (preg_match(self::ERROR_RECORD, $line) === 1) {
+                return $line;
+            }
+        }
+
+        return null;
     }
 
     /**
