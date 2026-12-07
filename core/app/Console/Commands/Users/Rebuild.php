@@ -23,7 +23,8 @@ class Rebuild extends ProjectFleetCommand
     protected $signature = 'project:rebuild'.ProjectOptions::SIGNATURE.' {--wipe-vhosts-dir}'
         .' {--webserver-switch : For webserver.sh: PHP hosting projects first, several at a time, and a container project left running as it is}'
         .' {--concurrency= : With --webserver-switch, how many PHP hosting projects are rebuilt at a time (default: deploy.webserver_switch_concurrency)}'
-        .' {--switch-member : Internal: one project of a --webserver-switch run, which does the host-wide steps itself}';
+        .' {--switch-member : Internal: one project of a --webserver-switch run, which does the host-wide steps itself}'
+        .' {--wait-for-deploys : For webserver.sh: only the wait a --webserver-switch run starts with, for the PHP hosting projects that are deploying; nothing is rebuilt}';
 
     /** Held while a project of a webserver switch writes or reloads the webservers' shared configuration. */
     public const WEBSERVER_CONFIG_LOCK = 'project-rebuild:webserver-config';
@@ -58,6 +59,11 @@ class Rebuild extends ProjectFleetCommand
      */
     public function handle(): int
     {
+        // webserver.sh waits for deploying projects before it stops the PHP webserver it replaces, so the sites keep
+        // being served while it waits; the rebuild that follows waits again, for a deploy started in between.
+        if ($this->option('wait-for-deploys')) {
+            return $this->selectedProjects() === null ? 1 : 0;
+        }
         if (! $this->option('webserver-switch') || $this->option('switch-member') || $this->concurrency() <= 1) {
             return parent::handle();
         }
@@ -199,7 +205,7 @@ class Rebuild extends ProjectFleetCommand
     protected function selectedProjects(): array|Collection|null
     {
         $projects = parent::selectedProjects();
-        if ($projects === null || ! $this->option('webserver-switch')) {
+        if ($projects === null || ! ($this->option('webserver-switch') || $this->option('wait-for-deploys'))) {
             return $projects;
         }
         $php = [];

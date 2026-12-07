@@ -55,12 +55,26 @@ docker() {
         log "render-php-webserver:$(php_server_link)"
         [ ! -f "$TMP/fail-render" ]
         ;;
+    *" exec core php artisan users:rebuild --all --wait-for-deploys"*)
+        # $TMP/deploying: a project deploys for longer than the wait; $TMP/deploy-ends: it is done within it.
+        log "wait-deploys"
+        # What was serving PHP sites while it waited.
+        cat "$TMP/backend" >"$TMP/served-while-waiting" 2>/dev/null || echo account >"$TMP/served-while-waiting"
+        if [ -f "$TMP/deploying" ] || [ -f "$TMP/deploy-ends" ]; then
+            echo "Waiting for project 'qa12wp' to finish deploying before rebuilding it for the PHP webserver switch"
+        fi
+        rm -f "$TMP/deploy-ends"
+        if [ -f "$TMP/deploying" ]; then
+            echo "Project 'qa12wp' is still deploying after waiting 120 s (A deployment is already running for this user); not rebuilding any project for the PHP webserver switch." >&2
+            return 1
+        fi
+        ;;
     *" exec core php artisan users:rebuild"*)
         log "rebuild:$(php_server_link)"
-        if [ -f "$TMP/deploying" ]; then
-            # As the fleet command prints it: the project, and why it could not be rebuilt. The project has finished
-            # deploying by the time the rollback switch rebuilds it, so only this first attempt is refused.
-            rm -f "$TMP/deploying"
+        if [ -f "$TMP/deploy-starts-late" ]; then
+            # A deploy started after the wait: as the fleet command prints it, the project and why it could not be
+            # rebuilt. It has finished by the time the rollback switch rebuilds it, so only this attempt is refused.
+            rm -f "$TMP/deploy-starts-late"
             echo "Waiting for project 'qa12wp' to finish deploying before rebuilding it for the PHP webserver switch"
             echo "Project 'qa12wp' is still deploying after waiting 120 s (A deployment is already running for this user); not rebuilding any project for the PHP webserver switch."
             return 1
@@ -143,7 +157,8 @@ engine() { # <running front> <php webserver> [a PHP site routed to it]
     ln -s "$ENGINE_DIR/docker-compose.yml-php-server-$2" "$ENGINE_DIR/docker-compose.yml-php-server"
     echo "$1" >"$TMP/front"
     rm -f "$TMP/calls" "$TMP/fail-render" "$TMP/fail-rebuild" "$TMP/never-listens" "$TMP/listening" "$TMP/backend" "$TMP"/bad-* \
-        "$TMP/no-image" "$TMP/no-account-image" "$TMP/unpublished" "$TMP/deploying"
+        "$TMP/no-image" "$TMP/no-account-image" "$TMP/unpublished" "$TMP/deploying" "$TMP/deploy-ends" "$TMP/deploy-starts-late" \
+        "$TMP/served-while-waiting"
     [ "$2" = account ] || { echo up >"$TMP/listening"; echo "$2" >"$TMP/backend"; }
     touch "$TMP/calls"
     SERIAL_NO=""
@@ -165,14 +180,14 @@ engine nginx-proxy account
 run apache
 check "account -> apache: the link names apache" "apache" "$(php_server_link)"
 check "apache is rendered and listening before the projects are rebuilt" \
-    "render-php-webserver:apache,start:apache,rebuild:apache" "$(calls)"
+    "render-php-webserver:apache,wait-deploys,start:apache,rebuild:apache" "$(calls)"
 check "and it says so" "0 1" "$code $(grep -c "The PHP webserver is now 'apache', behind the nginx-proxy proxy server" <<<"$out")"
 
 engine nginx-proxy apache
 run nginx-proxy
 check "nginx-proxy means Apache in each account container again" "account" "$(php_server_link)"
 check "the shared one keeps serving until every project is back in its container" \
-    "rebuild:account,stop-php-webserver" "$(calls)"
+    "wait-deploys,rebuild:account,stop-php-webserver" "$(calls)"
 
 engine nginx-proxy nginx
 run account
@@ -192,14 +207,14 @@ for ls in litespeed openlitespeed; do
     engine nginx-proxy account
     run "$ls"
     check "a first $ls is seeded from its image although its directory is not empty" \
-        "seed:$ls,render-php-webserver:$ls,start:$ls,rebuild:$ls" "$(calls)"
+        "seed:$ls,render-php-webserver:$ls,wait-deploys,start:$ls,rebuild:$ls" "$(calls)"
 done
 
 engine nginx-proxy account
 echo '<httpServerConfig/>' >"$ENGINE_DIR/webserver-config/litespeed/httpd_config.xml"
 run litespeed
 check "a LiteSpeed that has its config is not seeded again" \
-    "render-php-webserver:litespeed,start:litespeed,rebuild:litespeed" "$(calls)"
+    "render-php-webserver:litespeed,wait-deploys,start:litespeed,rebuild:litespeed" "$(calls)"
 
 engine apache account
 run apache
@@ -207,7 +222,7 @@ check "a 1.x apache front moves behind nginx-proxy" "nginx-proxy apache" \
     "$(sed -n 's/.*webserver=//p' "$ENGINE_DIR/docker-compose.yml-webserver" 2>/dev/null || readlink "$ENGINE_DIR/docker-compose.yml-webserver") $(php_server_link)"
 check "its compose copy is kept" "apache" "$(sed -n 's/.*webserver=//p' "$ENGINE_DIR/docker-compose.yml-webserver.pre-php-server")"
 check "the front is taken down and nginx-proxy started before the PHP webserver" \
-    "down sites-http,up -d sites-http,render-php-webserver:apache,start:apache,rebuild:apache" "$(calls)"
+    "down sites-http,up -d sites-http,render-php-webserver:apache,wait-deploys,start:apache,rebuild:apache" "$(calls)"
 
 # A PHP site is asked through the proxy server once the switch is done.
 engine nginx-proxy account site
@@ -247,11 +262,45 @@ check "with a message, said when it fails and again as the run's last line" "2" 
     "$(grep -c "Rebuilding the projects for the nginx PHP webserver failed" <<<"$out")"
 check "  which is the last line of all" "Rebuilding the projects for the nginx PHP webserver failed" "$(tail -n1 <<<"$out")"
 
-# B5: the rebuild failed on a project that was deploying. The panel and the operator see only the last lines of each
-# stream, so the last one on stderr has to name the project and say why, after the rollback's own compose output too
-# (PA-481: on a VM the panel read " Container shared-hosting-sites-backend-1 Started ").
-engine nginx-proxy apache site
+# A project that is deploying is waited for while the previous PHP webserver still serves its sites; waiting in the
+# rebuild, after the previous one stopped, would answer 502 on every PHP site for the whole wait.
+engine nginx-proxy litespeed site
+touch "$TMP/deploy-ends"
+run nginx
+check "a deploy is waited for before the previous PHP webserver stops, while it still serves" \
+    "render-php-webserver:nginx,wait-deploys,stop-php-webserver,start:nginx,rebuild:nginx litespeed" \
+    "$(calls | sed 's/,probe$//') $(cat "$TMP/served-while-waiting")"
+check "  and the switch goes on once the deploy is over" "0 nginx 1" \
+    "$code $(php_server_link) $(grep -c "Waiting for project 'qa12wp' to finish deploying" <<<"$out")"
+
+engine nginx-proxy litespeed site
 touch "$TMP/deploying"
+run_split nginx
+check "a deploy that outlasts the wait refuses the switch with nothing stopped, started or rebuilt" \
+    "1 litespeed litespeed 0 0 0" \
+    "$code $(php_server_link) $(cat "$TMP/backend") $(grep -c 'stop-php-webserver' "$TMP/calls") $(grep -c 'start:' "$TMP/calls") $(grep -c 'rebuild:' "$TMP/calls")"
+check "  its last stderr line names the project and the reason" \
+    "The PHP webserver was not switched to nginx: project 'qa12wp' is still deploying after waiting 120 s (A deployment is already running for this user); not rebuilding any project for the PHP webserver switch." \
+    "$(tail -n1 "$TMP/stderr")"
+check "  and it says the previous one still serves" "1" "$(grep -c "The PHP webserver is still 'litespeed'; nothing was stopped" <<<"$out")"
+
+engine nginx-proxy litespeed site
+touch "$TMP/deploying"
+run account
+check "going back to account waits too, with the shared one still running" "1 litespeed litespeed litespeed 0 0" \
+    "$code $(cat "$TMP/served-while-waiting") $(php_server_link) $(cat "$TMP/backend") $(grep -c 'stop-php-webserver' "$TMP/calls") $(grep -c 'rebuild:' "$TMP/calls")"
+
+engine nginx-proxy account site
+touch "$TMP/deploying"
+run apache
+check "account to a shared one starts nothing while it waits" "1 account 0 0" \
+    "$code $(php_server_link) $(grep -c 'start:' "$TMP/calls") $(grep -c 'rebuild:' "$TMP/calls")"
+
+# The rebuild failed on a project that started deploying after the wait. The panel and the operator see only the
+# last lines of each stream, so the last one on stderr has to name the project and say why, after the rollback's own
+# compose output too (not " Container shared-hosting-sites-backend-1 Started ").
+engine nginx-proxy apache site
+touch "$TMP/deploy-starts-late"
 run_split nginx
 check "a project that is deploying fails the switch" "1 apache" "$code $(php_server_link)"
 check "and its last stderr line names the project and the reason" \
@@ -350,18 +399,18 @@ engine nginx-proxy nginx
 touch "$TMP/no-image"
 run openlitespeed
 check "a missing PHP webserver image is pulled before the running one stops (and before its config is seeded from it)" \
-    "pull-image:openlitespeed,seed:openlitespeed,render-php-webserver:openlitespeed,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
+    "pull-image:openlitespeed,seed:openlitespeed,render-php-webserver:openlitespeed,wait-deploys,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
 engine nginx-proxy nginx
 touch "$TMP/no-image" "$TMP/unpublished"
 run openlitespeed
 check "  and built there, labelled with its sources, when the registry has no such build" \
-    "build-image:openlitespeed:src-Dockerfile-openlitespeed sites-backend,seed:openlitespeed,render-php-webserver:openlitespeed,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
-# An image the host built from older sources is rebuilt, or an engine update's fixes to it never arrive.
+    "build-image:openlitespeed:src-Dockerfile-openlitespeed sites-backend,seed:openlitespeed,render-php-webserver:openlitespeed,wait-deploys,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
+# retest 3 (.118): an engine update left the image the host had built earlier; its lswsctrl fix never arrived.
 engine nginx-proxy nginx
 touch "$TMP/stale-image" "$TMP/unpublished"
 run openlitespeed
 check "a copy the host built from older sources is rebuilt before the running one stops" \
-    "build-image:openlitespeed:src-Dockerfile-openlitespeed sites-backend,seed:openlitespeed,render-php-webserver:openlitespeed,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
+    "build-image:openlitespeed:src-Dockerfile-openlitespeed sites-backend,seed:openlitespeed,render-php-webserver:openlitespeed,wait-deploys,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
 check "  and it says why" "1" "$(grep -c 'was built from other sources; building it from this engine' <<<"$out")"
 engine nginx-proxy nginx
 touch "$TMP/stale-image"
@@ -379,7 +428,7 @@ touch "$TMP/no-account-image"
 run account
 check "  and Apache's for account" "pull-account:user-fpm-apache:1" "$(head -n1 "$TMP/calls")"
 
-# PA-481: run_with_logging runs a switch as `(parse_args) > >(tee stdout) 2> >(tee stderr)`, so those tees are
+# run_with_logging runs a switch as `(parse_args) > >(tee stdout) 2> >(tee stderr)`, so those tees are
 # children of the subshell the rebuild runs in. A bare `wait` there waited for them too, and they for the subshell's
 # end: every `webserver.sh --proxy-server` from a shell hung for good after "the projects are rebuilt".
 engine nginx-proxy nginx

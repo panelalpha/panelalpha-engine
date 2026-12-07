@@ -139,17 +139,29 @@ core_artisan() {
 # What it wrote is kept as it runs through, both streams as they are, because the panel reads only the last lines of
 # each and the project that failed has to be named in the last one: REBUILD_FAILED_PROJECT is that suffix.
 rebuild_vhosts() {
+    switch_rebuild --wipe-vhosts-dir --webserver-switch -v
+}
+
+# Only the wait the rebuild starts with, for the PHP hosting projects that are deploying (up to
+# WEBSERVER_SWITCH_DEPLOY_WAIT_SECONDS, two minutes by default). A PHP webserver switch runs it before it stops anything,
+# so the sites keep being served while it waits; the rebuild waits again, for a deploy started in between.
+wait_for_deploys() {
+    switch_rebuild --wait-for-deploys
+}
+
+# users:rebuild --all with these options. REBUILD_FAILED_PROJECT is set as rebuild_vhosts describes.
+switch_rebuild() {
     local dir status
     REBUILD_FAILED_PROJECT=""
     if ! dir=$(mktemp -d 2>/dev/null); then
         # Nowhere to keep the output: the switch still runs, it just cannot name the project it failed on.
-        core_artisan users:rebuild --all --wipe-vhosts-dir --webserver-switch -v
+        core_artisan users:rebuild --all "$@"
         return
     fi
     # In a subshell of its own, so `wait` waits for these two tees alone: run_with_logging's own tees are children of
     # the shell this runs in, and they end only after it does.
     (
-        core_artisan users:rebuild --all --wipe-vhosts-dir --webserver-switch -v \
+        core_artisan users:rebuild --all "$@" \
             > >(tee "$dir/stdout") 2> >(tee "$dir/stderr" >&2)
         status=$?
         # The run is over, the tees are not necessarily done writing.
@@ -332,9 +344,12 @@ switch_php_webserver() {
         prepare_php_webserver_image || { echo "The $server image could not be pulled or built" >&2; return 1; }
         seed_litespeed_config "$server" || return 1
         render_php_webserver || { echo "The $server configuration could not be rendered" >&2; return 1; }
+        refuse_while_deploying "$server" || return 1
         stop_php_webserver
         compose up -d sites-backend || return 1
         wait_php_webserver_listening "$server" || return 1
+    else
+        refuse_while_deploying "$server" || return 1
     fi
 
     PROJECTS_REBUILT=1
@@ -348,6 +363,17 @@ switch_php_webserver() {
         stop_php_webserver
     fi
     check_php_site "$server"
+}
+
+# A project that is deploying is waited for while the PHP webserver it is on still serves its sites: the rebuild would
+# wait for it too, but by then the previous PHP webserver has stopped and every PHP site answered 502 for the whole
+# wait. When the wait runs out, the switch is refused with nothing stopped (SWITCH_REFUSED).
+refuse_while_deploying() { # <PHP webserver>
+    wait_for_deploys && return 0
+    SWITCH_REFUSED=1
+    SWITCH_FAILURE="The PHP webserver was not switched to $1${REBUILD_FAILED_PROJECT:-: waiting for the projects that are deploying failed}"
+    echo "$SWITCH_FAILURE" >&2
+    return 1
 }
 
 # The shared PHP webserver's image, pulled or built while the one it replaces still serves: `compose up` after the
@@ -444,9 +470,19 @@ set_webserver() {
     previous=$(current_php_server)
     PROJECTS_REBUILT=0
     SWITCH_FAILURE=""
+    SWITCH_REFUSED=0
     if ! switch_php_webserver "$server"; then
         # Why it failed, kept for the end: putting the previous one back writes compose's progress to stderr too.
         local failure=$SWITCH_FAILURE
+        if [ "$SWITCH_REFUSED" = 1 ]; then
+            # Nothing was stopped or rebuilt: the previous PHP webserver still serves, only its link goes back.
+            ln -sfn $ENGINE_DIR/docker-compose.yml-php-server-$previous $ENGINE_DIR/docker-compose.yml-php-server
+            echo ""
+            echo "The PHP webserver is still '$previous'; nothing was stopped. Switch again once the deploy is over."
+            echo ""
+            echo "$failure" >&2
+            exit 1
+        fi
         echo ""
         echo "Switching the PHP webserver to '$server' failed; PHP sites did not answer through it."
         if [ "$previous" != "$server" ]; then

@@ -319,7 +319,7 @@ class RebuildCommandTest extends TestCase
         $this->assertSame('host vhosts', $this->calls[array_key_last($this->calls)]);
     }
 
-    /** B5: a switch that failed on one project says which one failed, and why, in one line. */
+    /** A switch that failed on one project says which one failed, and why, in one line. */
     public function test_a_failed_project_process_is_reported_with_its_reason(): void
     {
         $this->makeUser('carol');
@@ -378,6 +378,46 @@ class RebuildCommandTest extends TestCase
         );
         $this->assertSame([], $this->calls, 'no project is touched, and the host vhosts are not rendered');
         $this->assertSame([], $this->started, 'and no process is started for one');
+    }
+
+    /**
+     * webserver.sh waits for deploying projects before it stops the PHP webserver it replaces, so the sites keep
+     * being served while it waits. The wait alone rebuilds nothing.
+     */
+    public function test_wait_for_deploys_waits_for_a_deploying_project_and_rebuilds_nothing(): void
+    {
+        $this->lockHeld = ['alice' => 2];
+
+        [$code, $printed] = $this->runCommand(['--all' => true, '--wait-for-deploys' => true]);
+
+        $this->assertSame(0, $code);
+        $this->assertStringContainsString("Waiting for project 'alice' to finish deploying before rebuilding it for the PHP webserver switch", $printed);
+        $this->assertSame(0, $this->lockHeld['alice'], 'it looked again until the deploy was over');
+        $this->assertSame([], $this->calls, 'no project is touched');
+        $this->assertSame([], $this->started, 'and no process is started for one');
+        $this->assertStringNotContainsString('Rebuilding', $printed);
+    }
+
+    public function test_wait_for_deploys_refuses_with_the_project_still_deploying_when_the_wait_runs_out(): void
+    {
+        $lock = DeployLock::acquireFor('alice', 'deploy');
+
+        try {
+            putenv(Rebuild::DEPLOY_WAIT_SECONDS_ENV.'=0');
+            [$code, $printed] = $this->runCommand(['--all' => true, '--wait-for-deploys' => true]);
+        } finally {
+            putenv(Rebuild::DEPLOY_WAIT_SECONDS_ENV);
+            $lock->release();
+            DeployLogger::deleteUserLogs('alice');
+        }
+
+        $this->assertSame(1, $code);
+        $this->assertStringContainsString(
+            "Project 'alice' is still deploying after waiting 0 s (A deployment is already running for this user); not rebuilding any project for the PHP webserver switch.",
+            $printed,
+        );
+        $this->assertSame([], $this->calls);
+        $this->assertSame([], $this->started);
     }
 
     public function test_one_project_of_a_switch_leaves_the_host_wide_steps_to_the_switch(): void
