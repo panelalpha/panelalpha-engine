@@ -10,7 +10,6 @@ use Symfony\Component\Process\Process;
  */
 class ProcessPool
 {
-    /** How often a running command is looked at. */
     private const POLL_MICROSECONDS = 100_000;
 
     /**

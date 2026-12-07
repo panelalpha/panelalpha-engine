@@ -52,10 +52,9 @@ final class MustUsePlugin implements EnsuresMustUsePlugin
 
     /**
      * What a WP-CLI run is told before WordPress loads: {@see WEBSERVER_CONTEXT_ON_LOAD}, and for a project whose main
-     * domain is served over HTTPS that the request came over HTTPS, as a visitor's does. Without a request WordPress
-     * keeps the scheme the site was saved with, so a site saved as http:// that visitors reach over https sent the
-     * cron run a WP-CLI command spawns to http://<site>/wp-cron.php: the front answered 301, the run never happened,
-     * and its lock kept visits from spawning cron for a minute.
+     * domain is served over HTTPS that the request came over HTTPS, as a visitor's does. Without it, a site saved as
+     * http:// spawns WP-CLI's cron run at http://<site>/wp-cron.php, which the front answers 301: cron never runs, and
+     * its lock keeps visits from spawning it for a minute.
      */
     public static function webserverContext(?User $user): string
     {

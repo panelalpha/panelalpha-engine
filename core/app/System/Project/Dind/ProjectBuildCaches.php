@@ -8,7 +8,7 @@ use App\System\Project\Dind;
 
 /**
  * Every container project builds in its own Docker, whose BuildKit cache lives under /home and is never pruned while
- * the project exists: twenty projects held ~30 GB of it on a 60 GB server, and the next deploy was refused for disk.
+ * the project exists, so across projects it can fill the disk.
  * A running application never reads its build cache; only the next build of the same project does, and that build
  * reuses the most recently used layers. So after a deploy each project keeps up to DEPLOY_PROJECT_BUILD_CACHE_MAX of
  * it, and when the server runs low the caches go: first down to that size, then whole.

@@ -10,11 +10,9 @@ use Illuminate\Support\Facades\Config;
  * every name the host does not serve elsewhere to `APP_LITE_PROXY_CA_HOST:APP_LITE_PROXY_CA_PORT`, and the Admin Area
  * port's vhost to `APP_LITE_PROXY_AA_HOST:APP_LITE_PROXY_AA_PORT`.
  *
- * {@see RouteSwitch} moves proxy rules, so a redeploy that keeps a site served from its second copy left the panel's
- * own address -- an IP, usually, which is this catch-all and no rule at all -- pointing at the container being
- * replaced: 502 on every request for as long as that container takes to answer again. Moving these two ports with the
- * rules keeps the panel served from the copy, and moving them back before the copy goes does the same for the
- * container that replaced it.
+ * {@see RouteSwitch} moves only proxy rules, and the panel's own address (usually an IP, so this catch-all and no
+ * rule) would answer 502 while its container is replaced. These two ports move to the copy with the rules, and back
+ * before the copy goes.
  */
 final class AppLiteUpstream
 {

@@ -136,7 +136,7 @@ final class HomeMerge
 
     /**
      * A directory the account does not own is left as it is: the account cannot write into it, and its tar would fail
-     * the whole merge setting the directory's mode. One the engine cannot see is merged as before.
+     * the whole merge setting the directory's mode. One the engine cannot see is merged.
      */
     private function ownedByAnotherUser(string $path): bool
     {

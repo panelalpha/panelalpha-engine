@@ -54,7 +54,6 @@ class WordPressReader
         return $result['exit_code'] === 0 && $version !== '' ? $version : null;
     }
 
-    /** The installed WooCommerce's version, null when it is not installed. */
     public function woocommerceVersion(User $user): ?string
     {
         $result = $this->wordPress($user)->cli()->run(['plugin', 'get', self::WOOCOMMERCE, '--field=version']);

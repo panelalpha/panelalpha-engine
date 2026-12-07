@@ -237,12 +237,11 @@ final class Core
 
     /**
      * WordPress turns pretty permalinks on while it installs only when a request from the new site to itself answers
-     * (wp_install_maybe_enable_pretty_permalinks). On a host whose name has a self-signed certificate, or that cannot
-     * reach itself, that request fails, the install keeps plain links and /sample-page/ answers 404, while the same
-     * install on a public host gets them. On PHP hosting every engine webserver rewrites (nginx sends a missing path
-     * to index.php, the engine's WP-CLI writes .htaccess for Apache and LiteSpeed), so an install left plain gets the
-     * structure WordPress picks when its own check passes. Not in a project's own containers, whose webserver is the
-     * app's. A failure here leaves the install as WordPress made it.
+     * (wp_install_maybe_enable_pretty_permalinks); on a host with a self-signed certificate, or that cannot reach
+     * itself, the install keeps plain links and /sample-page/ answers 404. On PHP hosting every engine webserver
+     * rewrites (nginx sends a missing path to index.php, the engine's WP-CLI writes .htaccess for Apache and
+     * LiteSpeed), so an install left plain gets the structure WordPress picks when its own check passes. Not in a
+     * project's own containers, whose webserver is the app's. A failure here leaves the install as WordPress made it.
      */
     private function prettyPermalinksIfLeftPlain(): void
     {
