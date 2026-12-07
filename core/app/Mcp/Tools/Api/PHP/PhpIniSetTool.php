@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'MARKDOWN'
     Update custom PHP INI settings of a project
 
-    PHP hosting projects only: a dind app reads php.ini from its own image, and a dind project answers 422. A directive whose type is known (a size such as memory_limit, a whole number such as max_execution_time, On/Off, display_errors, session.cookie_samesite, date.timezone) is refused with a 422 naming it when PHP could not read the value; a value already stored for that directive is kept as it is. Each setting is written to the version's php.ini as given; the engine does not check the directive name, and PHP ignores a name it does not know without an error, so read the value back with `ini_get()` on the site.
+    PHP hosting projects only: a dind app reads php.ini from its own image, and a dind project answers 422. A directive whose type is known (a size such as memory_limit, a whole number such as max_execution_time, On/Off, display_errors, session.cookie_samesite, date.timezone) is refused with a 422 naming it when PHP could not read the value; a value already stored for that directive is kept as it is. auto_prepend_file and auto_append_file take a file inside the project as its PHP sees it (/var/www/...). A directive name PHP does not know is refused with 422 unknown_field; a name already stored, and one of an extension the engine's own PHP does not load (xdebug.mode), are written as given. The named directives change and the others stay; null removes one. With replace true, settings is the whole set instead, and {} clears it.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]
@@ -51,6 +51,7 @@ class PhpIniSetTool extends ApiTool
         return [
             'php_version',
             'settings',
+            'replace',
         ];
     }
 
@@ -72,7 +73,8 @@ class PhpIniSetTool extends ApiTool
         return [
             'name' => $schema->string()->required(),
             'php_version' => $schema->string()->description('Example: 8.2.')->required(),
-            'settings' => $schema->object()->description('Example: {"memory_limit":"256M"}.')->required(),
+            'settings' => $schema->object()->description('Example: {"memory_limit":"256M","max_execution_time":null}.')->required(),
+            'replace' => $schema->boolean()->description('Replace the whole set with settings instead of changing only the directives it names.'),
         ];
     }
 }

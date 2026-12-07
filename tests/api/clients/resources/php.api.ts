@@ -32,13 +32,15 @@ export class PhpApi extends DomainsApi {
     return response.json();
   }
 
+  /** Changes the named directives and keeps the others; `replace` makes `settings` the whole set. */
   async setCustomIniSettings(
     username: string,
     version: PhpVersion,
-    settings: Record<string, string>
+    settings: Record<string, string>,
+    { replace = false }: { replace?: boolean } = {}
   ): Promise<void> {
     const response = await this.api.put(`projects/${username}/php/custom-ini-settings`, {
-      data: { php_version: version, settings },
+      data: { php_version: version, settings, ...(replace ? { replace: true } : {}) },
     });
     await this.assertStatus(response, 204);
   }

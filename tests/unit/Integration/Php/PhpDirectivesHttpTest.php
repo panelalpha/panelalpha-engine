@@ -285,7 +285,7 @@ class PhpDirectivesHttpTest extends TestCase
         ]);
 
         $response->assertNoContent();
-        $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
+        $this->assertSame("display_errors=0\nmemory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
         $this->assertSame("display_errors=1\n", file_get_contents($this->accountIni('8.3')));
         $this->assertSame(1, $this->restartCount('8.2'));
         $this->assertSame(0, $this->restartCount('8.3'));
@@ -300,12 +300,83 @@ class PhpDirectivesHttpTest extends TestCase
         $this->putJson('/api/projects/alice/php/custom-ini-settings', [
             'php_version' => '8.2',
             'settings' => [],
+            'replace' => true,
         ])->assertNoContent();
 
         $this->assertSame('', file_get_contents($this->accountIni('8.2')));
         $this->assertSame("memory_limit=128M\n", file_get_contents($this->accountIni('8.3')));
         $this->assertSame(1, $this->restartCount('8.2'));
         $this->assertSame(0, $this->restartCount('8.3'));
+    }
+
+    /** One directive used to replace the whole set: `{}` cleared every directive the project had. */
+    public function test_account_directives_change_only_the_ones_named_and_null_removes_one(): void
+    {
+        $this->account();
+        $this->writeAccountIni('8.2', "memory_limit=256M\nmax_execution_time=60\n");
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', ['php_version' => '8.2', 'settings' => []])
+            ->assertNoContent();
+        $this->assertSame("memory_limit=256M\nmax_execution_time=60\n", file_get_contents($this->accountIni('8.2')));
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+            'php_version' => '8.2',
+            'settings' => ['memory_limit' => '512M', 'max_execution_time' => null, 'max_input_vars' => '3000'],
+        ])->assertNoContent();
+        $this->assertSame("memory_limit=512M\nmax_input_vars=3000\n", file_get_contents($this->accountIni('8.2')));
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+            'php_version' => '8.2',
+            'settings' => ['upload_max_filesize' => '64M'],
+            'replace' => true,
+        ])->assertNoContent();
+        $this->assertSame("upload_max_filesize=64M\n", file_get_contents($this->accountIni('8.2')));
+    }
+
+    public function test_an_account_directive_name_php_does_not_know_is_a_422_unknown_field_and_writes_nothing(): void
+    {
+        $this->account();
+        $this->writeAccountIni('8.2', "memory_limit=256M\n");
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+            'php_version' => '8.2',
+            'settings' => ['zz_bad_directive' => '1', 'max_execution_time' => '120'],
+        ])->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'settings.zz_bad_directive')
+            ->assertJsonPath('problems.0.code', 'unknown_field')
+            ->assertJsonCount(1, 'problems');
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+            'php_version' => '8.2',
+            'settings' => ['memory_limit' => '128M'],
+            'replce' => true,
+        ])->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'replce')
+            ->assertJsonPath('problems.0.code', 'unknown_field');
+
+        $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
+        $this->assertSame(0, $this->restartCount('8.2'));
+    }
+
+    /** A prepended file that is not there stops every request with a fatal error. */
+    public function test_a_prepended_or_appended_file_must_be_inside_the_project(): void
+    {
+        $this->account();
+        $this->writeAccountIni('8.2', '');
+
+        foreach (['/nonexistent/x.php', '/var/www/../../etc/passwd', '/var/www/', 'prepend.php'] as $path) {
+            $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+                'php_version' => '8.2',
+                'settings' => ['auto_prepend_file' => $path],
+            ])->assertStatus(422)->assertJsonValidationErrors(['settings.auto_prepend_file']);
+        }
+        $this->assertSame('', file_get_contents($this->accountIni('8.2')));
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+            'php_version' => '8.2',
+            'settings' => ['auto_prepend_file' => '/var/www/public_html/prepend.php', 'auto_append_file' => 'none'],
+        ])->assertNoContent();
+        $this->assertSame("auto_prepend_file=/var/www/public_html/prepend.php\nauto_append_file=none\n", file_get_contents($this->accountIni('8.2')));
     }
 
     public function test_unknown_account_php_version_and_invalid_ini_do_not_write(): void

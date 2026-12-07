@@ -92,7 +92,7 @@ test.describe('PHP custom INI settings', () => {
     } finally {
       await cleanup.run(
         'restore the custom INI settings',
-        () => api.setCustomIniSettings(setupUser.username, version, original),
+        () => api.setCustomIniSettings(setupUser.username, version, original, { replace: true }),
         {
           verify: async () => {
             const current = asIniMap(
@@ -169,7 +169,7 @@ test.describe('PHP custom INI settings', () => {
     } finally {
       await cleanup.run(
         'restore the custom INI settings',
-        () => api.setCustomIniSettings(setupUser.username, version, original),
+        () => api.setCustomIniSettings(setupUser.username, version, original, { replace: true }),
         {
           verify: async () => {
             const current = asIniMap(

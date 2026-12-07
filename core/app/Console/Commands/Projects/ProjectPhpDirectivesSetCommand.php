@@ -68,7 +68,7 @@ class ProjectPhpDirectivesSetCommand extends Command
         )->validate();
 
         $user = User::findByUsernameOrFail($username);
-        (new CustomIniSettings(app(System::class)))->replace($user, $version, $settings);
+        (new CustomIniSettings(app(System::class)))->update($user, $version, $settings, replace: true);
 
         return 0;
     }

@@ -50,11 +50,14 @@ class Php
      * @param  array<string, string>  $settings
      *
      * @throws \InvalidArgumentException
+     * @throws ValidationException a name PHP does not know, or a value it cannot read
      */
     public function updateCustomIniSettings(string $phpVersion, array $settings): void
     {
         $contents = $this->encodeIniMap($settings);
-        PhpDirectiveValues::refuseUnreadable($settings, $this->storedCustomIniSettings($phpVersion));
+        $stored = $this->storedCustomIniSettings($phpVersion);
+        PhpDirectiveValues::refuseUnknownNames($settings, $stored);
+        PhpDirectiveValues::refuseUnreadable($settings, $stored);
         $this->applyPhpErrorLogConfig();
         file_put_contents($this->customIniFilePath($phpVersion), $contents);
         $this->restartPhpHandler($phpVersion);

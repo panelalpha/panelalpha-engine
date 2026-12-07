@@ -32,6 +32,9 @@ class PhpDirectiveValuesTest extends TestCase
             'untyped directive' => ['error_reporting', 'E_ALL & ~E_DEPRECATED'],
             'unknown directive' => ['my.extension_setting', 'banana'],
             'name PHP does not know in this case' => ['Memory_Limit', 'banana'],
+            'prepend in the project' => ['auto_prepend_file', '/var/www/public_html/prepend.php'],
+            'append none' => ['auto_append_file', 'None'],
+            'prepend empty' => ['auto_prepend_file', ''],
         ];
     }
 
@@ -55,6 +58,10 @@ class PhpDirectiveValuesTest extends TestCase
             'display_errors word' => ['display_errors', 'loud', 'stderr or stdout'],
             'samesite' => ['session.cookie_samesite', 'Sometimes', 'Strict, Lax, None'],
             'timezone' => ['date.timezone', 'Mars/Olympus', 'timezone identifier'],
+            'prepend outside the project' => ['auto_prepend_file', '/nonexistent/x.php', 'a PHP file inside the project'],
+            'prepend stepping out' => ['auto_prepend_file', '/var/www/../../etc/passwd', 'a PHP file inside the project'],
+            'append relative' => ['auto_append_file', 'append.php', 'a PHP file inside the project'],
+            'prepend the home itself' => ['auto_prepend_file', '/var/www/', 'a PHP file inside the project'],
         ];
     }
 

@@ -26,17 +26,28 @@ class CustomIniSettings
     }
 
     /**
+     * Changes the named directives and keeps the others; null removes one. With $replace the settings are the whole
+     * set instead, so an empty one clears it. A call that names one directive used to clear every other one.
      * The version is the identity of the set: other installed versions keep theirs.
      *
-     * @param  array<string, string>  $settings
+     * @param  array<string, ?string>  $settings
      */
-    public function replace(User $user, string $phpVersion, array $settings): void
+    public function update(User $user, string $phpVersion, array $settings, bool $replace = false): void
     {
         $this->requirePhpHosting($user);
         $this->requireInstalledVersion($phpVersion);
+        $php = $user->project($this->system)->php();
+
+        $set = $replace ? [] : $php->getCustomIniSettings($phpVersion);
+        foreach ($settings as $directive => $value) {
+            unset($set[$directive]);
+            if ($value !== null) {
+                $set[$directive] = $value;
+            }
+        }
 
         try {
-            $user->project($this->system)->php()->updateCustomIniSettings($phpVersion, $settings);
+            $php->updateCustomIniSettings($phpVersion, $set);
         } catch (ValidationException $e) {
             throw $e;
         } catch (\Exception $e) {

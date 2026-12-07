@@ -26,6 +26,11 @@ final class PhpDirectiveValues
 
     private const TIMEZONE = 'timezone';
 
+    private const SCRIPT = 'script';
+
+    /** The project's home as its own PHP container mounts it. */
+    private const HOME_IN_CONTAINER = '/var/www/';
+
     /** @var array<string, string> */
     private const TYPES = [
         'memory_limit' => self::SIZE,
@@ -70,6 +75,11 @@ final class PhpDirectiveValues
         'display_errors' => self::DISPLAY_ERRORS,
         'session.cookie_samesite' => self::SAMESITE,
         'date.timezone' => self::TIMEZONE,
+
+        // Included before or after every script: a file that is not there stops every request with a fatal error, and
+        // one outside the project is not the project's to run.
+        'auto_prepend_file' => self::SCRIPT,
+        'auto_append_file' => self::SCRIPT,
     ];
 
     /** The words PHP's INI reader takes as a boolean, besides 1 and 0. */
@@ -164,6 +174,7 @@ final class PhpDirectiveValues
             self::DISPLAY_ERRORS => self::isBool($trimmed) || in_array(strtolower($trimmed), ['stderr', 'stdout'], true),
             self::SAMESITE => in_array(strtolower($trimmed), ['', 'strict', 'lax', 'none'], true),
             self::TIMEZONE => self::isTimezone($trimmed),
+            self::SCRIPT => self::isProjectScript($trimmed),
         };
 
         return $valid ? null : "{$directive}: \"{$value}\" is not a valid value. ".self::accepted($directive, $type);
@@ -178,6 +189,8 @@ final class PhpDirectiveValues
             self::BOOL => 'It takes On or Off (also 1/0, true/false, yes/no).',
             self::DISPLAY_ERRORS => 'It takes On or Off (also 1/0, true/false, yes/no), stderr or stdout.',
             self::SAMESITE => 'It takes Strict, Lax, None or an empty value.',
+            self::SCRIPT => 'It takes a PHP file inside the project, as its PHP sees it ('.self::HOME_IN_CONTAINER
+                .'public_html/prepend.php), or an empty value.',
             default => 'It takes a timezone identifier, for example Europe/Warsaw or UTC.',
         };
     }
@@ -191,6 +204,19 @@ final class PhpDirectiveValues
     private static function isBool(string $value): bool
     {
         return $value === '' || $value === '0' || $value === '1' || in_array(strtolower($value), self::BOOL_WORDS, true);
+    }
+
+    /** Empty (nothing included), or an absolute path below the project's home with no step out of it. */
+    private static function isProjectScript(string $value): bool
+    {
+        if ($value === '' || strtolower($value) === 'none') {
+            return true;
+        }
+        if (! str_starts_with($value, self::HOME_IN_CONTAINER) || strlen($value) === strlen(self::HOME_IN_CONTAINER)) {
+            return false;
+        }
+
+        return ! in_array('..', explode('/', $value), true);
     }
 
     private static function isTimezone(string $value): bool
