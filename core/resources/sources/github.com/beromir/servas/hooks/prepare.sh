@@ -94,10 +94,8 @@ chmod 600 "${DATA_HOME}/app.key"
 # panelalpha/servas-install.php, from the login the engine generates
 # (`credentials:` in panelalpha.yaml, SERVAS_EMAIL / SERVAS_PASSWORD in
 # ~/.panelalpha/app-credentials.env), and the .env below closes registration.
-# This hook used to generate that password itself into
-# ~/.panelalpha/servas/credentials, where nobody deploying it was told it; the
-# file is left alone, because the engine adopts an existing account's login
-# from it (`adopt_from:`).
+# A ~/.panelalpha/servas/credentials an older deploy wrote is left alone: the
+# engine adopts an existing account's login from it (`adopt_from:`).
 
 # ---------------------------------------------------------------------------
 # 4. Writable directories

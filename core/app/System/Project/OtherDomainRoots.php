@@ -8,7 +8,7 @@ use App\Models\User;
 /**
  * The home entries that hold the document roots of a project's other domains: an addon domain or a subdomain served
  * from ~/<name>/public_html. A restore that replaces the home, or a push that overwrites it, is about the site it is
- * offered for; it used to move these aside with the rest, so those sites answered 403 while their domains were still
+ * offered for; moving these aside with the rest leaves those sites answering 403 while their domains are still
  * listed as healthy. Each entry is left where it is unless the incoming files bring their own (a backup taken while
  * the domain existed).
  */

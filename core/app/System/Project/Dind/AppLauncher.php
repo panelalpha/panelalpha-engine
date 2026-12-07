@@ -237,7 +237,7 @@ final class AppLauncher
     }
 
     /**
-     * An `image:` docker cannot parse (`app:$TAG` with TAG unset, a placeholder digest) used to reach `compose up` and
+     * An `image:` docker cannot parse (`app:$TAG` with TAG unset, a placeholder digest) would reach `compose up` and
      * come back as the daemon's "invalid reference format", which names neither the service nor the variable: said
      * here, before a build, with both.
      *

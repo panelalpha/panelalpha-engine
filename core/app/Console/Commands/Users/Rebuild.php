@@ -162,8 +162,7 @@ class Rebuild extends ProjectFleetCommand
     /**
      * A webserver switch moves only what serves PHP sites, so the PHP hosting projects, whose sites are down until each
      * is rebuilt on the new stack, come first; a container project (Docker or git) has no PHP stack and keeps running,
-     * its domains routed by the host-wide render at the end. It used to be redeployed first, a new container for the
-     * panel included, while every PHP site waited behind it.
+     * its domains routed by the host-wide render at the end, so no PHP site waits behind a container's redeploy.
      */
     protected function selectedProjects(): array|Collection|null
     {

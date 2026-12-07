@@ -931,7 +931,7 @@ class DeployFailureExplainer
 
             // A project's own build backend runs a Node step while pip installs it, and the image
             // has no Node that satisfies it: omnigent's setup.py builds a pnpm web UI and aborts
-            // with "Node.js not found on PATH" (Monitoring f9a207085901222b8ce2a4be5a09f05e), and
+            // with "Node.js not found on PATH", and
             // a Jupyter package's hatch-jupyter-builder says "Please install Node.js and npm".
             // The image only carries a Node for projects whose manifest asks for one, and a
             // distribution's Node is usually older than such a project's floor.

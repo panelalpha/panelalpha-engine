@@ -664,8 +664,8 @@ class DindDeployTest
 
     /** The real Project and Dind runtime over TestSystem; user id 1 because AppDatabase rejects a null user_id. */
     /**
-     * The host's side of a DinD deploy, checked once up front: each of these used to surface as a deep exception
-     * halfway through creation, one run at a time.
+     * The host's side of a DinD deploy, checked once up front, so a missing piece is not a deep exception halfway
+     * through creation, one run at a time.
      */
     private function assertPrerequisites(): bool
     {
