@@ -16,12 +16,35 @@ use Tests\Support\TestNetwork;
  */
 class PortMappingTest extends TestCase
 {
-    public function test_a_bare_integer_publishes_that_port(): void
+    public function test_a_bare_integer_names_no_host_port(): void
     {
         $mapping = PortMapping::parse(8080);
 
         $this->assertSame(8080, $mapping->hostPort);
         $this->assertNull($mapping->containerPort);
+        $this->assertFalse($mapping->hostPortNamed);
+    }
+
+    /**
+     * `ports: - "8000"` is a container port only: Docker publishes it on an ephemeral host port, so the number is
+     * not the one the account proxy reaches. The same applies to a container port in the long syntax or with an
+     * unset-variable default.
+     */
+    public function test_a_container_port_only_names_no_host_port(): void
+    {
+        foreach (['8000', '8000/tcp', '${PORT:-8000}', ['target' => 8000]] as $entry) {
+            $mapping = PortMapping::parse($entry);
+
+            $this->assertNotNull($mapping, json_encode($entry));
+            $this->assertFalse($mapping->hostPortNamed, json_encode($entry));
+        }
+    }
+
+    public function test_a_written_host_port_is_named(): void
+    {
+        foreach (['8000:8000', '8080:8000', ['target' => 8000, 'published' => 8000]] as $entry) {
+            $this->assertTrue(PortMapping::parse($entry)->hostPortNamed, json_encode($entry));
+        }
     }
 
     public function test_a_host_and_container_pair(): void
@@ -30,6 +53,7 @@ class PortMappingTest extends TestCase
 
         $this->assertSame(8080, $mapping->hostPort);
         $this->assertSame(80, $mapping->containerPort);
+        $this->assertTrue($mapping->hostPortNamed);
     }
 
     public function test_a_protocol_suffix_is_ignored(): void

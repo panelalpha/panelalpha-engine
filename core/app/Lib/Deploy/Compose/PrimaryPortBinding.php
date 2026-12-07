@@ -6,8 +6,9 @@ use App\Lib\Deploy\Port\ComposePortScan;
 use App\Lib\Deploy\Port\PortMapping;
 
 /**
- * Publishes the detected primary port on a service that only `expose:`s it, which binds nothing the DinD
- * proxy can reach; left alone when a service already publishes it.
+ * Publishes the detected primary port on a service that only `expose:`s it or publishes it on an ephemeral host
+ * port (`ports: - "8000"`), which binds nothing the DinD proxy can reach; left alone when a service publishes it
+ * on a host port it names.
  *
  * A service that publishes it on loopback (`127.0.0.1:8080:80`, or a host whose env-var default is one,
  * `${HOST_PORT:-127.0.0.1:8080}:80`) is the same port the proxy has to reach, so the loopback address is
@@ -79,7 +80,7 @@ final class PrimaryPortBinding
     }
 
     /**
-     * A `ports:` entry that publishes $port on the host (account container).
+     * A `ports:` entry that publishes $port on the host (account container) on a host port its author chose.
      *
      * @param  array<string, mixed>  $service
      */
@@ -87,7 +88,7 @@ final class PrimaryPortBinding
     {
         foreach (self::entries($service['ports'] ?? null) as $entry) {
             $mapping = PortMapping::parse($entry);
-            if ($mapping !== null && $mapping->hostPort === $port) {
+            if ($mapping !== null && $mapping->hostPortNamed && $mapping->hostPort === $port) {
                 return true;
             }
         }

@@ -44,7 +44,7 @@ final class DeclaredPortBinding
         foreach ($services as $service) {
             foreach (is_array($service) ? self::entries($service['ports'] ?? null) : [] as $entry) {
                 $mapping = PortMapping::parse($entry);
-                if ($mapping !== null && $mapping->hostPort === $port->to && self::protocolOf($entry) === $port->transport) {
+                if ($mapping !== null && $mapping->hostPortNamed && $mapping->hostPort === $port->to && self::protocolOf($entry) === $port->transport) {
                     return true;
                 }
             }
