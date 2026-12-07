@@ -188,6 +188,15 @@ How big is each database of tshop?
 
 Mode: read. Tools: `mysql_database_list`. Check: a database that holds data reports a size above 0, not 0.
 
+**Import a dump**
+
+```text
+Upload shop.sql to tshop and import it into the database shop. Then list the
+tables it holds.
+```
+
+Mode: modify. Tools: `file_upload`, `mysql_database_import`, `task_get`. Check: the import runs as a task and finishes, the dump's tables are in shop, and a file outside the project's home, or a database of another project, is refused before anything runs. The dump is read as the project's own account and imported with the project's phpMyAdmin account, which every DEFINER in it is given to, so it cannot reach another project's databases; a compressed `.sql.gz` has to be unpacked first, which `file_unzip` does.
+
 **Remove**
 
 ```text
