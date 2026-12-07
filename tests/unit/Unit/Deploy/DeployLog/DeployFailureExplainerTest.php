@@ -2408,6 +2408,29 @@ OUT;
         $this->assertStringNotContainsString('ERROR', $message);
     }
 
+    /**
+     * Automattic/wp-calypso: the registry that never answered is named only by BuildKit's manifest URL, since neither
+     * the step's `#N ERROR:` nor the `failed to solve:` line puts a reference before `failed to do request`.
+     */
+    public function test_a_manifest_url_names_an_unreachable_base_image(): void
+    {
+        $request = 'failed to do request: Head "https://registry.example.com/v2/acme/cache-seed/manifests/latest": '
+            . 'dial tcp ' . TestNetwork::public(41) . ':443: connect: connection refused';
+        $output = "#6 ERROR: {$request}\n"
+            . self::BUILDKIT_GIT_WARNING . "\n"
+            . "Dockerfile:18\n--------------------\n"
+            . "18 | >>> FROM \${cache_seed_image} AS cache-seed-source\n--------------------\n"
+            . "failed to solve: {$request}";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('base-image-unavailable', $match['rule'] ?? null);
+        $this->assertStringStartsWith(
+            'The base image registry.example.com/acme/cache-seed:latest could not be downloaded: its registry could not be reached',
+            $match['message'] ?? ''
+        );
+    }
+
     /** Livebook: `FROM ${BASE_IMAGE}` that only its CI fills in. */
     public function test_an_unset_build_arg_in_from_is_named(): void
     {

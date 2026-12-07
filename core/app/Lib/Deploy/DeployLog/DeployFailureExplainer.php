@@ -546,12 +546,9 @@ class DeployFailureExplainer
                 return (string) preg_replace('#^docker\.io/(?:library/)?#', '', $m[1]);
             }
         }
-        if (preg_match('#https?://([^/\s"]+)/v2/(\S+?)/manifests/([^\s"]+)#', $line, $m) === 1) {
-            $host = in_array($m[1], ['registry-1.docker.io', 'index.docker.io'], true) ? '' : $m[1].'/';
-            $path = $host === '' ? (string) preg_replace('#^library/#', '', $m[2]) : $m[2];
-            $ref = str_starts_with($m[3], 'sha256:') ? '@'.$m[3] : ':'.$m[3];
-
-            return $host.$path.$ref;
+        $url = self::manifestUrlImage($line);
+        if ($url !== '') {
+            return $url;
         }
         // BuildKit asks a registry for an anonymous pull token before it requests any manifest, and a
         // registry that refuses that token (gcr.io answers 403, dhi.io 401) prints no manifest URL at
@@ -623,7 +620,26 @@ class DeployFailureExplainer
         return null;
     }
 
-    /** The image a registry error line names, or ''; `failed to solve:` and BuildKit's `#N ERROR:` put a word there instead. */
+    /**
+     * The image a registry's own manifest URL in $line names, or ''; Docker Hub's host is dropped, and a digest is kept
+     * as one. BuildKit prints the reference nowhere else when the step is a `FROM` an argument fills in.
+     */
+    private static function manifestUrlImage(string $line): string
+    {
+        if (preg_match('#https?://([^/\s"]+)/v2/(\S+?)/manifests/([^\s"]+)#', $line, $m) !== 1) {
+            return '';
+        }
+        $host = in_array($m[1], ['registry-1.docker.io', 'index.docker.io'], true) ? '' : $m[1].'/';
+        $path = $host === '' ? (string) preg_replace('#^library/#', '', $m[2]) : $m[2];
+        $ref = str_starts_with($m[3], 'sha256:') ? '@'.$m[3] : ':'.$m[3];
+
+        return $host.$path.$ref;
+    }
+
+    /**
+     * The image a registry error line names, or ''; `failed to solve:` and BuildKit's `#N ERROR:` put a word there
+     * instead, and a `FROM` an argument fills in names the image only in the URL of the request that failed.
+     */
     private static function registryErrorRef(string $line): string
     {
         $ref = '';
@@ -642,7 +658,7 @@ class DeployFailureExplainer
             }
         }
 
-        return $ref;
+        return $ref !== '' ? $ref : self::manifestUrlImage($line);
     }
 
     /**
