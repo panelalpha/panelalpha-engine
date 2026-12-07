@@ -80,6 +80,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'apt-mirror-unreachable',
             'apt-package-not-in-release',
             'native-build-headers-download-failed',
+            'google-fonts-download-failed',
             'dependency-download-failed',
             'package-registry-auth-required',
             'undeclared-package-import',

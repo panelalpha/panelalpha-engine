@@ -1568,6 +1568,70 @@ OUT;
         }
     }
 
+    /**
+     * prompts.chat on Next.js 16 (Turbopack): one Google Fonts family did not download, and each of its font files became a
+     * module Next.js could not resolve.
+     */
+    public function test_a_failed_google_fonts_download_under_turbopack_is_a_network_failure(): void
+    {
+        $output = "#15 116.9 Error while requesting resource\n"
+            . "#15 116.9 There was an issue establishing a connection while requesting https://fonts.gstatic.com/s/notosansarabic/v33/a.woff2\n"
+            . "#15 116.9 Module not found: Can't resolve '@vercel/turbopack-next/internal/font/google/font'\n"
+            . "#15 116.9 - next/font/google queries have exactly one entry\n"
+            . "#15 116.9 Import trace:\n"
+            . "#15 116.9   Server Component:\n"
+            . "#15 116.9     [next]/internal/font/google/noto_sans_arabic_6296071f.module.css\n"
+            . "#15 116.9     ./src/app/layout.tsx\n"
+            . "#15 116.9 https://nextjs.org/docs/messages/module-not-found\n"
+            . "#15 116.9     at <unknown> ([next]/internal/font/google/noto_sans_arabic_6296071f.module.css:9:9)\n"
+            . "#15 116.9     at <unknown> ([next]/internal/font/google/noto_sans_arabic_6296071f.module.css:19:9)\n"
+            . '#15 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('google-fonts-download-failed', $match['rule']);
+        $this->assertStringContainsString('(Noto Sans Arabic)', $match['message']);
+        $this->assertStringContainsString('next/font/local', $match['message']);
+    }
+
+    /** The tail Monitoring keeps may hold only the stack lines, without the `Can't resolve` line. */
+    public function test_the_turbopack_font_stack_alone_is_a_failed_google_fonts_download(): void
+    {
+        $output = "#15 116.9     at <unknown> ([next]/internal/font/google/inter_59dee874.module.css:9:9)\n"
+            . "#15 116.9     at <unknown> (https://nextjs.org/docs/messages/module-not-found)\n"
+            . "#15 116.9     at <unknown> ([next]/internal/font/google/geist_mono_8d43a2aa.module.css:19:9)\n"
+            . '#15 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('google-fonts-download-failed', $match['rule']);
+        $this->assertStringContainsString('(Inter, Geist Mono)', $match['message']);
+    }
+
+    /** Webpack builds (Next.js 13 to 15) word it themselves. */
+    public function test_a_failed_google_fonts_download_under_webpack_is_a_network_failure(): void
+    {
+        foreach ([
+            "`next/font` error:\nFailed to fetch font `Inter`.\nURL: https://fonts.googleapis.com/css2?family=Inter\n\nPlease check if the network is available.",
+            "`next/font` error:\nFailed to fetch `Roboto Mono` from Google Fonts.",
+        ] as $output) {
+            $match = DeployFailureExplainer::match($output."\n> Build failed because of webpack errors");
+
+            $this->assertSame('google-fonts-download-failed', $match['rule'], $output);
+        }
+        $this->assertStringContainsString('(Roboto Mono)', DeployFailureExplainer::match("Failed to fetch `Roboto Mono` from Google Fonts.")['message']);
+    }
+
+    /** A module of the project's own that does not resolve is not a font download. */
+    public function test_an_unresolved_project_module_is_not_a_failed_font_download(): void
+    {
+        $output = "Module not found: Can't resolve '@/components/missing'\n"
+            . "    at <unknown> (./src/app/layout.tsx:3:1)\n"
+            . '#15 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1';
+
+        $this->assertNotSame('google-fonts-download-failed', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
     /** make running without a compiler is the missing toolchain. */
     public function test_a_missing_compiler_under_node_gyp_is_explained(): void
     {

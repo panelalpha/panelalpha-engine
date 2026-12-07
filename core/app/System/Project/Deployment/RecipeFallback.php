@@ -60,6 +60,7 @@ final class RecipeFallback
         'build-daemon-lost',
         'layer-digest-mismatch',
         'native-build-headers-download-failed',
+        'google-fonts-download-failed',
         'repo-read-interrupted',
         'repo-auth-failed',
         'repo-not-found',

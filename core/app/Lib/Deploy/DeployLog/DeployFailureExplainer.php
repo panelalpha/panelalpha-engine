@@ -2039,6 +2039,22 @@ class DeployFailureExplainer
                 },
             ],
 
+            'google-fonts-download-failed' => [
+                '/(?:Can\'t resolve \'@vercel\/turbopack-next\/internal\/font\/google\/font\''
+                    .'|at <unknown> \(\[next\]\/internal\/font\/google\/[a-z0-9_]+\.module\.css'
+                    .'|Failed to fetch (?:font )?`[^`\n]+`)/',
+                static function (array $m, string $output = ''): string {
+                    $fonts = self::googleFonts($output);
+                    $named = $fonts === [] ? '' : ' ('.implode(', ', $fonts).')';
+
+                    return "The build downloads its Google Fonts through next/font/google{$named}, and the download "
+                        .'from fonts.googleapis.com or fonts.gstatic.com failed, so Next.js could not resolve the font '
+                        .'files. This is a network failure during the build, not a fault in the project. Deploy again; '
+                        .'if it keeps failing, the server cannot reach Google Fonts, and the project can ship the font '
+                        .'files itself with next/font/local.';
+                },
+            ],
+
             'dependency-download-failed' => [
                 self::DEPENDENCY_DOWNLOAD_FAILURE,
                 static fn (array $m, string $output = ''): string => self::dependencyDownloadFailure($output),
@@ -2052,6 +2068,27 @@ class DeployFailureExplainer
                 ),
             ],
         ];
+    }
+
+    /**
+     * The families a failed next/font/google build names: Turbopack in its module paths (`noto_sans_arabic_6296071f.module.css`),
+     * webpack between backticks.
+     *
+     * @return list<string>
+     */
+    private static function googleFonts(string $output): array
+    {
+        $fonts = [];
+        if (preg_match_all('/\[next\]\/internal\/font\/google\/([a-z0-9_]+)_[0-9a-f]{8}\.module\.css/', $output, $m) > 0) {
+            foreach ($m[1] as $slug) {
+                $fonts[] = ucwords(str_replace('_', ' ', $slug));
+            }
+        }
+        if (preg_match_all('/Failed to fetch (?:font )?`([^`\n]+)`/', $output, $m) > 0) {
+            array_push($fonts, ...$m[1]);
+        }
+
+        return array_slice(array_values(array_unique($fonts)), 0, 4);
     }
 
     /**

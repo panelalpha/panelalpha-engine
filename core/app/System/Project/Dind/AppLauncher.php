@@ -75,6 +75,9 @@ final class AppLauncher
     /** A swap that gave up beside the running version for a volume both copies write to: it gates the in-place start. */
     private ?ZeroDowntimeRedeploy $inPlaceFor = null;
 
+    /** Explainer rules for a download that failed during the build and usually succeeds on the next try. */
+    private const FLAKY_DOWNLOAD_RULES = ['google-fonts-download-failed'];
+
     public function __construct(
         private DindProject $project,
     ) {}
@@ -344,7 +347,7 @@ final class AppLauncher
         $announce = 'Starting application (docker compose up -d)';
 
         return $this->retryOnceIfPortTaken(
-            $this->retryOnceIfDiskFull($this->run($command, $announce), $command, $reload),
+            $this->retryOnce($this->run($command, $announce), $command, $reload),
             $command,
             $announce
         );
@@ -711,7 +714,7 @@ final class AppLauncher
     private function buildForRelease(array $services, ?bool $ranBefore, \Closure $reload): ?array
     {
         $buildCommand = $this->composeWithLogins()->build(...$services);
-        $build = $this->retryOnceIfDiskFull(
+        $build = $this->retryOnce(
             $this->run(
                 $buildCommand,
                 'Building the image the Procfile release runs in (docker compose build '.implode(' ', $services).')'
@@ -942,7 +945,7 @@ final class AppLauncher
             $this->project->shell()->logger()?->info($announce);
         } else {
             $command = $this->composeWithLogins()->build();
-            $process = $this->retryOnceIfDiskFull($this->run($command, $announce.': docker compose build'), $command, $reload);
+            $process = $this->retryOnce($this->run($command, $announce.': docker compose build'), $command, $reload);
             if ($process->getExitCode() !== 0) {
                 return self::previousKept($process);
             }
@@ -1264,6 +1267,48 @@ final class AppLauncher
         if (! $afterReclaim) {
             $this->project->strategy()->serveBuilt($this->project->hostCompile()->run());
         }
+    }
+
+    /**
+     * The one retry a failed build gets: after an ENOSPC reclaim, or else after a download that failed mid-build.
+     *
+     * @param  list<string>  $command
+     * @param  \Closure(): void  $preload  puts back the images the reclaim deletes
+     */
+    private function retryOnce(Process $process, array $command, \Closure $preload): Process
+    {
+        $retried = $this->retryOnceIfDiskFull($process, $command, $preload);
+
+        return $retried !== $process ? $retried : $this->retryOnceIfDownloadFailed($process, $command);
+    }
+
+    /**
+     * Builds once more when the build failed on a download that usually succeeds the next time (next/font/google
+     * fetches each font file once, and one failed request fails `next build`). BuildKit keeps every finished
+     * layer, so only the failed step runs again.
+     *
+     * @param  list<string>  $command
+     */
+    private function retryOnceIfDownloadFailed(Process $process, array $command): Process
+    {
+        if ($process->getExitCode() === 0) {
+            return $process;
+        }
+        $rule = DeployFailureExplainer::match($process->getErrorOutput()."\n".$process->getOutput())['rule'] ?? null;
+        if (! in_array($rule, self::FLAKY_DOWNLOAD_RULES, true)) {
+            return $process;
+        }
+
+        $this->project->shell()->logger()?->info(
+            'A download during the build failed ('.$rule.'); building once more'
+        );
+        Telemetry::signal(
+            $this->project->userModel()->username,
+            'download-retry',
+            'A download during the build failed ('.$rule.'); built once more'
+        );
+
+        return $this->run($command);
     }
 
     /**
