@@ -453,6 +453,33 @@ class DindProjectEnvironmentTest extends TestCase
         $this->assertSame(TestNetwork::LOOPBACK, $env['DB_HOST']);
     }
 
+    /**
+     * A PHP project's frontend compiles before the env stage. TuraIDC's site package asserts
+     * VITE_CONSOLE_SITE_URL, which its own frontend-user-v3-www/.env.example sets: the nested
+     * copies come first, the root .env is still made from its template by apply().
+     */
+    public function test_nested_copies_for_a_build_leave_the_root_env_to_apply(): void
+    {
+        file_put_contents($this->projectDir . '/.env.example', "APP_NAME=Root\n");
+        mkdir($this->projectDir . '/www');
+        file_put_contents($this->projectDir . '/www/.env.example', "VITE_CONSOLE_SITE_URL=http://127.0.0.1:5173/console\n");
+
+        $dind = $this->dind($this->dindModel());
+        $dind->environment()->materializeNestedEnvExamplesForBuild($this->projectDir, null);
+
+        $this->assertSame(
+            'http://127.0.0.1:5173/console',
+            $this->vars((string) file_get_contents($this->projectDir . '/www/.env'))['VITE_CONSOLE_SITE_URL']
+        );
+        $this->assertFileDoesNotExist($this->projectDir . '/.env');
+
+        file_put_contents($this->projectDir . '/www/.env', "VITE_CONSOLE_SITE_URL=https://console.example.test\n");
+        $dind->applyProjectEnvVars();
+
+        $this->assertSame('Root', $this->vars((string) file_get_contents($this->projectDir . '/.env'))['APP_NAME']);
+        $this->assertSame("VITE_CONSOLE_SITE_URL=https://console.example.test\n", file_get_contents($this->projectDir . '/www/.env'));
+    }
+
     /** A nested file copied from a real .env (not a template) is left exactly as it is. */
     public function test_a_nested_copy_of_a_real_env_is_not_rewritten(): void
     {

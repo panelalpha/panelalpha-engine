@@ -1246,6 +1246,22 @@ class ProjectEnvironment
         $this->materializeComposeEnvFiles($this->dind->userAppDirPath(), $this->dind->userModel()->getChownString());
     }
 
+    /**
+     * The nested `.env` copies alone, for a build that runs before {@see apply()}: a PHP project's frontend is
+     * compiled while its strategy is applied, and a Vite or Next.js package in it reads its own `.env`. The root
+     * `.env` is left to apply(), which would take one already there for the checkout's own. apply() skips the
+     * copies made here, so each is written once.
+     */
+    public function materializeNestedEnvExamplesForBuild(string $projectDir, ?string $chown): void
+    {
+        $logger = $this->dind->shell()->logger();
+        foreach (EnvFile::nestedEnvExampleCopies($projectDir) as $copy) {
+            if (str_contains($copy['relative'], '/')) {
+                $this->materializeNestedEnvExample($copy, $projectDir, $chown, $logger);
+            }
+        }
+    }
+
     private function materializeNestedEnvExamples(string $projectDir, ?string $chown): void
     {
         $logger = $this->dind->shell()->logger();
