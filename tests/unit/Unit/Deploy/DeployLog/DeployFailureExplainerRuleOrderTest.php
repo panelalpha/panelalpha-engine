@@ -80,6 +80,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'native-build-toolchain-missing',
             'vite-unresolved-import',
             'vite-unloadable-dependency',
+            'build-env-missing',
             'missing-embedded-assets',
             'go-cgo-required',
             'go-package-excluded',

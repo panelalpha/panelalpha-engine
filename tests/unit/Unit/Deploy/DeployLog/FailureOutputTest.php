@@ -55,6 +55,19 @@ class FailureOutputTest extends TestCase
         $this->assertStringNotContainsString('telemetry', $reason);
         $this->assertStringNotContainsString('command finished with error', $reason);
         $this->assertStringStartsWith('web:build: Error: No GITHUB_ID has been provided.', FailureOutput::select($reason));
+        $this->assertSame('build-env-missing', DeployFailureExplainer::match($reason)['rule'] ?? null);
+        $this->assertStringContainsString('needs GITHUB_ID while it builds', (string) DeployFailureExplainer::explain($reason));
+    }
+
+    /** Next 16's newer wording of the same stop: Turbopack wraps the cause, so it sits below the line that leads. */
+    public function test_a_wrapped_cause_still_names_the_variable_the_app_needs(): void
+    {
+        $output = "web:build: Error: Failed to collect configuration for /_not-found\n"
+            ."web:build:     at ignore-listed frames {\n"
+            ."web:build:   [cause]: Error: No GITHUB_ID has been provided.\n"
+            ."web:build:       at module evaluation (.next/server/chunks/ssr/_1mr0doo._.js:412:60748)\n";
+
+        $this->assertSame('build-env-missing', DeployFailureExplainer::match($output)['rule'] ?? null);
     }
 
     /**

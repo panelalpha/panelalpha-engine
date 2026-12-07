@@ -1815,6 +1815,16 @@ class DeployFailureExplainer
                         .'step that generates it before the build, or copy it into the image, then deploy again.';
                 },
             ],
+            // The app evaluates its own configuration while it builds (next-auth, t3-env, a `throw` in a config module),
+            // so a value it insists on stops the build, not the start. Reported as a failed build step it read as a
+            // compile error in code nobody had touched.
+            'build-env-missing' => [
+                '/Error: No ([A-Z][A-Z0-9_]{2,}) has been provided/',
+                static fn (array $m): string => "The application needs {$m[1]} while it builds: it reads its configuration at "
+                        .'build time and stopped because nothing set it, so the code never reached the point of failing. '
+                        ."Set {$m[1]}, and the other values the repository's .env.example lists, under the application's "
+                        .'environment variables and deploy again.',
+            ],
         ];
     }
 
