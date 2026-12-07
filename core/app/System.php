@@ -486,6 +486,8 @@ class System implements ProcessRunner
      *   tail_stderr: ?string,
      *   from_version: ?string,
      *   to_version: ?string,
+     *   progress: ?int,
+     *   step: ?string,
      *   logs_path: string
      * }
      */
