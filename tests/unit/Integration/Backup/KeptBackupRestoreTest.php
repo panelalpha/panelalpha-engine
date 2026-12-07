@@ -445,7 +445,7 @@ class KeptRestoreRecordingProject extends Project
                 parent::__construct($project, $domain);
             }
 
-            public function create(): void
+            public function create(bool $renderOnHost = true): void
             {
                 $this->recorder->steps[] = 'createDomain:'.$this->domain->domain;
             }

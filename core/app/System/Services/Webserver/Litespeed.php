@@ -37,6 +37,11 @@ class Litespeed extends AbstractWebserver implements WebserverInterface
         $this->rebuildConfig();
     }
 
+    public function rewritesEverySite(): bool
+    {
+        return true;
+    }
+
     public function deleteDomainConfig(string $domainName): void
     {
         /** @var Collection<array-key, Domain> */

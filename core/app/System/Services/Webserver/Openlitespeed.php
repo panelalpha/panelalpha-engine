@@ -41,6 +41,11 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
         $this->rebuildConfig();
     }
 
+    public function rewritesEverySite(): bool
+    {
+        return true;
+    }
+
     public function deleteDomainConfig(string $domainName): void
     {
         $domains = Domain::getAll();

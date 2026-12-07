@@ -2,6 +2,7 @@
 
 namespace App\System\Services\Webserver;
 
+use App\Lib\Domains\MainDomainRename;
 use App\Lib\Helpers\Config;
 use App\Models\Domain;
 use App\Models\User;
@@ -498,6 +499,17 @@ abstract class AbstractWebserver implements WebserverInterface
     public function addDomain(Domain $domain): void
     {
         throw new \Exception('Method '.__METHOD__.' not implemented for class '.get_called_class());
+    }
+
+    /**
+     * Whether adding or deleting one name rewrites every site's configuration from the saved rows: the (Open)LiteSpeed
+     * pair do, one file for the whole host, and each rewrite is followed by a restart. A main domain rename renders
+     * the host once, after its rows are swapped, so the calls before that pass no render to them
+     * ({@see MainDomainRename}).
+     */
+    public function rewritesEverySite(): bool
+    {
+        return false;
     }
 
     /**

@@ -252,12 +252,12 @@ class DomainRenameVhostRollbackTest extends TestCase
                         parent::__construct($project, $domain);
                     }
 
-                    public function create(): void
+                    public function create(bool $renderOnHost = true): void
                     {
                         ($this->onCreate)($this->model()->domain);
                     }
 
-                    public function delete(bool $keepCertificate = false): void
+                    public function delete(bool $keepCertificate = false, bool $renderOnHost = true): void
                     {
                         ($this->onDelete)($this->model()->domain);
                     }

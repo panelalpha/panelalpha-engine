@@ -2,6 +2,7 @@
 
 namespace App\System\Services;
 
+use App\Lib\Domains\MainDomainRename;
 use App\Models\Domain;
 use App\System as EngineSystem;
 use App\System\Privileged;
@@ -466,9 +467,12 @@ class Webserver implements WebserverInterface
         $this->driver()->restart();
     }
 
-    public function addDomain(Domain $domain): void
+    public function addDomain(Domain $domain, bool $render = true): void
     {
         foreach ($this->domainDrivers($domain) as $driver) {
+            if (! $render && $driver instanceof AbstractWebserver && $driver->rewritesEverySite()) {
+                continue;
+            }
             $driver->addDomain($domain);
         }
     }
@@ -481,9 +485,16 @@ class Webserver implements WebserverInterface
         return $this->driver()->listDomains();
     }
 
-    public function deleteDomainConfig(string $domainName): void
+    /**
+     * @param  bool  $render  false while a main domain rename is under way: it renders the host once, after its rows are
+     *                        swapped ({@see MainDomainRename}).
+     */
+    public function deleteDomainConfig(string $domainName, bool $render = true): void
     {
         foreach ($this->domainDrivers() as $driver) {
+            if (! $render && $driver instanceof AbstractWebserver && $driver->rewritesEverySite()) {
+                continue;
+            }
             $driver->deleteDomainConfig($domainName);
         }
         $this->deleteFromIdleServers([$domainName]);

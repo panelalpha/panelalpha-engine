@@ -310,7 +310,7 @@ final class ContainerCopyProject extends Project
     public function domain(DomainModel $domainModel): DomainProject
     {
         return new class ($this, $domainModel) extends DomainProject {
-            public function create(): void
+            public function create(bool $renderOnHost = true): void
             {
             }
         };

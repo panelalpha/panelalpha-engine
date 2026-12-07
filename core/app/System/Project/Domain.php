@@ -58,8 +58,11 @@ class Domain implements IssuableDomain
     /**
      * The name keeps a certificate only when a rename kept it moments ago ({@see KeptCertificate}); any other material
      * left under the name is discarded, so a name added again later never serves a certificate it had once.
+     *
+     * @param  bool  $renderOnHost  A main domain rename renders the host once, after its rows are swapped
+     *                              ({@see MainDomainRename}), so it puts the name there without that render.
      */
-    public function create(): void
+    public function create(bool $renderOnHost = true): void
     {
         $carried = $this->carriesKeptCertificate();
         try {
@@ -74,8 +77,10 @@ class Domain implements IssuableDomain
             $this->project->createDomainConfig($this->model);
             $this->project->reloadWebserver();
 
-            $this->hostWebserver()->addDomain($this->model);
-            $this->hostWebserver()->reload(false);
+            $this->hostWebserver()->addDomain($this->model, $renderOnHost);
+            if ($renderOnHost) {
+                $this->hostWebserver()->reload(false);
+            }
             $this->syncStatisticsConfig();
         } catch (\Exception $e) {
             $this->deleteAfterFailedCreate(keepCertificate: $carried);
@@ -136,8 +141,8 @@ class Domain implements IssuableDomain
     }
 
     /**
-     * The host webserver renders this name again from its saved row and reloads: a main domain rename
-     * ({@see MainDomainRename}) saves the new row only after {@see create()} put the name on the host.
+     * A rename renders the host once, after the rows are swapped ({@see MainDomainRename}): until then the old name is
+     * taken off the host without a render, so the site is not rendered away between the two names.
      */
     public function republishOnHost(): void
     {
@@ -163,14 +168,16 @@ class Domain implements IssuableDomain
     /**
      * @param  bool  $keepCertificate  The name keeps the certificate material it has, which a rename needs: the name may
      *                                 be added again and must keep the certificate installed on it.
+     * @param  bool  $renderOnHost  A main domain rename renders the host once, after the old row is gone and the new one
+     *                              is saved ({@see MainDomainRename}), so the name is taken off the host without it.
      */
-    public function delete(bool $keepCertificate = false): void
+    public function delete(bool $keepCertificate = false, bool $renderOnHost = true): void
     {
         $this->forgetAcmeChallenges();
         $this->tearDownTunnel();
         $this->deleteOwnProxyRules();
         $this->forgetStatistics();
-        $this->deleteFromHostWebserver();
+        $this->deleteFromHostWebserver($renderOnHost);
 
         $this->project->deleteDomainConfig($this->model->domain);
         $this->project->reloadWebserver();
@@ -226,13 +233,15 @@ class Domain implements IssuableDomain
         }
     }
 
-    private function deleteFromHostWebserver(): void
+    private function deleteFromHostWebserver(bool $renderOnHost = true): void
     {
-        $this->hostWebserver()->deleteDomainConfig($this->model->domain);
+        $this->hostWebserver()->deleteDomainConfig($this->model->domain, $renderOnHost);
         if (! config('env.KEEP_WEBSERVER_LOGS_FOR_DELETED_DOMAINS')) {
             $this->hostWebserver()->deleteDomainLogsDir($this->model->domain);
         }
-        $this->hostWebserver()->reload();
+        if ($renderOnHost) {
+            $this->hostWebserver()->reload();
+        }
     }
 
     public function createDomainRootDir(): void
