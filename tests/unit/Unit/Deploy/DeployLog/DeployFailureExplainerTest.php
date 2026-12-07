@@ -2583,6 +2583,34 @@ OUT;
         ];
     }
 
+    /**
+     * Musable, and any GO! preview on a host whose address spent its anonymous GitHub quota: youtube-dl-exec's postinstall
+     * asks GitHub's API for the yt-dlp release and gets GitHub's refusal back, which would otherwise read as a bare failed step.
+     */
+    public function test_a_postinstalls_github_download_refused_by_an_anonymous_rate_limit_is_named(): void
+    {
+        $address = TestNetwork::public(132);
+        $output = <<<OUT
+#15 22.63 npm error code 1
+#15 22.63 npm error path /app/backend/node_modules/youtube-dl-exec
+#15 22.63 npm error command failed
+#15 22.63 npm error command sh -c node scripts/postinstall.js
+#15 22.63 npm error /app/backend/node_modules/youtube-dl-exec/scripts/postinstall.js:32
+#15 22.63 npm error     if (!response.ok) throw new Error(JSON.stringify(payload, null, 2))
+#15 22.63 npm error Error: {
+#15 22.63 npm error   "message": "API rate limit exceeded for {$address}. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)",
+#15 22.63 npm error }
+#15 ERROR: process "/bin/sh -c npm ci && npm cache clean --force" did not complete successfully: exit code: 1
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('github-rate-limited', $match['rule'] ?? null);
+        $this->assertStringContainsString("GitHub's API", $match['message'] ?? '');
+        $this->assertStringContainsString('GITHUB_TOKEN', $match['message'] ?? '');
+        $this->assertStringNotContainsString($address, $match['message'] ?? '');
+    }
+
     /** kibitzr: lxml's sdist build names the headers it lacks. */
     public function test_lxml_missing_its_headers_is_a_headers_problem(): void
     {

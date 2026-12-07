@@ -1089,6 +1089,29 @@ NPMUSAGE;
         $this->assertSame($rule, DeployFailureExplainer::match($region)['rule'] ?? null);
     }
 
+    /**
+     * Musable: the failed step's own npm error block carries GitHub's refusal of
+     * youtube-dl-exec's postinstall download, so the region has to reach that block and not stop at the exit code.
+     */
+    public function test_a_step_whose_install_script_was_rate_limited_leads_with_the_refusal(): void
+    {
+        $address = TestNetwork::public(132);
+        $output = "#15 22.53 npm error code 1\n"
+            . "#15 22.63 npm error path /app/backend/node_modules/youtube-dl-exec\n"
+            . "#15 22.63 npm error command sh -c node scripts/postinstall.js\n"
+            . "#15 22.63 npm error Error: {\n"
+            . '#15 22.63 npm error   "message": "API rate limit exceeded for '.$address
+            . '. (But here\'s the good news: Authenticated requests get a higher rate limit)",'."\n"
+            . "#15 22.63 npm error }\n"
+            . "#15 22.63 npm error A complete log of this run can be found in: /root/.npm/_logs/2026-12-02T12_12_45_000Z-debug-0.log\n"
+            . "#15 ERROR: process \"/bin/sh -c npm ci && npm cache clean --force\" did not complete successfully: exit code: 1\n";
+
+        $region = FailureOutput::select($output);
+
+        $this->assertStringContainsString('API rate limit exceeded', $region);
+        $this->assertSame('github-rate-limited', DeployFailureExplainer::match($region)['rule'] ?? null);
+    }
+
     public function test_a_step_whose_output_names_nothing_keeps_the_error_line_region(): void
     {
         $output = "#7 1.2 doing things\n#7 1.3 still doing things\n"

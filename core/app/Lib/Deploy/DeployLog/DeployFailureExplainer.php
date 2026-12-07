@@ -1671,6 +1671,15 @@ class DeployFailureExplainer
     private static function packageDownloadRules(): array
     {
         return [
+            'github-rate-limited' => [
+                '/API rate limit exceeded for [^\n]+/i',
+                static fn (): string => "A dependency's install script downloads a file from GitHub's API while the project is "
+                        ."built, and GitHub refused it: the server's address has used up the anonymous quota GitHub allows "
+                        .'per hour, which every project on the server shares. Deploying again after that quota resets (within '
+                        .'the hour) usually works, and a build that hands the script a GitHub token is not rate-limited '
+                        .'(`youtube-dl-exec` reads GITHUB_TOKEN).',
+            ],
+
             'package-archive-gone' => [
                 '/(E: Failed to fetch \S+\s+404\s+Not Found|Could not resolve host: mirrorlist\.centos\.org)/i',
                 static fn (): string => "A package install in the project's Dockerfile could not download its packages: the base "

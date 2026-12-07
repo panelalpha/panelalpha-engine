@@ -70,6 +70,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'base-image-rebuild-failed',
             'base-image-not-found',
             'base-image-unavailable',
+            'github-rate-limited',
             'package-archive-gone',
             'native-build-headers-download-failed',
             'dependency-download-failed',
