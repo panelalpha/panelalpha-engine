@@ -22,6 +22,7 @@ die() {
     ! declare -F rollback_migration >/dev/null || rollback_migration "$exit_code" || true
     ! declare -F rollback_import_1x >/dev/null || rollback_import_1x "$exit_code" || true
     ! declare -F record_run_outcome >/dev/null || record_run_outcome "$exit_code" || true
+    ! declare -F finish_shell_run_record >/dev/null || finish_shell_run_record "$exit_code" || true
     ! declare -F send_update_status >/dev/null || send_update_status "$exit_code" || true
 }
 
@@ -1119,10 +1120,34 @@ send_update_status() {
 # engine | deploy — TUI two-step chrome for --repo install/update.
 INSTALLER_PHASE=engine
 
-# One field of this run's record in --run-dir, which core reads back as latest_update.
+# One field of this run's record in --run-dir, or in the record a shell update keeps itself (start_shell_run_record),
+# which core reads back as latest_update.
 record_run() { # <name> <value>
-    [ -n "${RUN_DIR:-}" ] && [ -d "$RUN_DIR" ] || return 0
-    printf '%s' "$2" >"$RUN_DIR/$1"
+    local dir=${RUN_DIR:-${SHELL_RUN_DIR:-}}
+    [ -n "$dir" ] && [ -d "$dir" ] || return 0
+    printf '%s' "$2" >"$dir/$1"
+}
+
+# An update run from a shell has no wrapper to keep its record, so core would go on reporting the last update the
+# API started as the engine's latest one. It keeps the same record the wrapper does, in the same place: the pid
+# (its start), the fields record_run writes, and the exit code (finish_shell_run_record). An update still running
+# keeps `latest`.
+SHELL_RUN_DIR=''
+start_shell_run_record() {
+    [ "${ENGINE_OP:-}" = update ] && [ -z "${RUN_DIR:-}" ] || return 0
+    local logs="$LOG_DIR/engine-updates" pid run
+    if [ -d "$logs/latest" ] && [ ! -e "$logs/latest/exit_code" ] &&
+        pid=$(tr -d '\r\n' <"$logs/latest/pid" 2>/dev/null) && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        return 0
+    fi
+    run="$logs/$(date +%s)-$$"
+    { mkdir -p "$run" && echo "$$" >"$run/pid" && ln -sfn "$run" "$logs/latest"; } 2>/dev/null || return 0
+    SHELL_RUN_DIR=$run
+}
+
+finish_shell_run_record() { # <exit code>
+    [ -n "${SHELL_RUN_DIR:-}" ] && [ -d "$SHELL_RUN_DIR" ] || return 0
+    echo "$1" >"$SHELL_RUN_DIR/exit_code"
 }
 
 # What the run did, beside the exit code the wrapper writes: installed, updated, rolled_back or failed, and why.
@@ -4633,6 +4658,7 @@ stop_update() { # <exit code> <result> <reason>
     else
         echo -e ">>> ${red_color}$3${default_color}"
     fi
+    finish_shell_run_record "$1"
     clean_installer
     trap - EXIT
     exit "$1"
@@ -5212,6 +5238,7 @@ if [ "$DEPLOY_ONLY" = 1 ]; then
     exit $((DEPLOY_FAILED | HUB_FAILED))
 fi
 
+start_shell_run_record
 resolve_engine_version
 
 set_installer_phase engine

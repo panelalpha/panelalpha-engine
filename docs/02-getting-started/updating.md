@@ -145,7 +145,7 @@ curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --versi
 An update started from the engine (the API or your assistant) is already in progress, and only one can run at a time. Wait for it to finish.
 
 **The version number did not change.**
-You already had the newest version (`Already up to date`), the newest release is older than yours (`Refusing to install`), or the update failed. The log is in `/opt/panelalpha/log/engine-updates/`. If you start updates from your assistant, the engine information it reads reports what the last update did, the version it ran on and the version it was installing, and for a run that failed or never finished, the reason and the last lines of the updater's output.
+You already had the newest version (`Already up to date`), the newest release is older than yours (`Refusing to install`), or the update failed. The log is in `/opt/panelalpha/log/engine-updates/`. The engine information your assistant reads reports what the last update did, whether it was started from your assistant or on the VPS: the version it ran on and the version it was installing, and for a run that failed or never finished, the reason. For an update started from your assistant it also shows the last lines of the updater's output.
 
 **Support asked me to install an older version, or the same one again.**
 The updater refuses both unless you say so:
