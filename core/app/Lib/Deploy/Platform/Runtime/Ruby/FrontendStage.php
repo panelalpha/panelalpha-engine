@@ -2,6 +2,9 @@
 
 namespace App\Lib\Deploy\Platform\Runtime\Ruby;
 
+use App\Lib\Deploy\Platform\Dockerfile\BuildRecipe;
+use App\Lib\Deploy\Platform\Dockerfile\NodeInstallLayer;
+use App\Lib\Deploy\Platform\PlatformManifest;
 use App\Lib\Deploy\Platform\Runtime\JsPackageManager;
 use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 use App\Lib\Deploy\Template\Template;
@@ -71,9 +74,36 @@ final class FrontendStage
 
         return Template::named('dockerfile/ruby-assets')->render([
             'node_image' => NodeRuntime::defaultImage(),
-            'install_command' => $this->installCommand(),
+            'install_layer' => $this->installLayer(),
             'build_command' => $build,
         ]);
+    }
+
+    /**
+     * The install is rendered by the layer every Node recipe uses, not by copies
+     * spelled out in this stage's template.
+     *
+     * pnpm reads `overrides`, `patchedDependencies` and `allowBuilds` from
+     * `pnpm-workspace.yaml`, and checks them against the lockfile: an install
+     * that copies only `package.json` and the lockfile sees an empty setting and
+     * dies on ERR_PNPM_LOCKFILE_CONFIG_MISMATCH (exercism/website,
+     * discourse/discourse). `.npmrc` matters for the same reason, and a
+     * workspace needs every package manifest before pnpm can link at all.
+     */
+    private function installLayer(): string
+    {
+        $install = $this->installCommand();
+        $recipe = new BuildRecipe(
+            [
+                'runtime' => PlatformManifest::RUNTIME_NODE,
+                'package_manager' => $this->packageManager,
+                'install_command' => $install,
+            ],
+            $this->app->project->files,
+            $this->app->project->projectDir
+        );
+
+        return rtrim((new NodeInstallLayer($recipe, $install))->render(), "\n");
     }
 
     /**

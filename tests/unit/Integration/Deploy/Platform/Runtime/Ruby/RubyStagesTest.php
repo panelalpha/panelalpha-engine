@@ -147,6 +147,36 @@ class RubyStagesTest extends TestCase
         $this->assertLessThan(strpos($stage, 'COPY . .'), strpos($stage, 'COPY package.json ./'));
     }
 
+    public function test_the_frontend_stage_copies_pnpm_settings_before_installing(): void
+    {
+        // pnpm checks `overrides` from pnpm-workspace.yaml against the lockfile,
+        // so an install that sees only package.json and the lockfile dies on
+        // ERR_PNPM_LOCKFILE_CONFIG_MISMATCH (exercism/website). The
+        // shared layer treats any pnpm-workspace.yaml as a workspace root and
+        // copies the tree first, settings included.
+        $this->write('Gemfile', 'source "https://rubygems.org"');
+        $this->write('package.json', (string) json_encode(['scripts' => ['build' => 'vite build']]));
+        $this->write('pnpm-lock.yaml', "lockfileVersion: '9.0'\n");
+        $this->write('pnpm-workspace.yaml', "overrides:\n  lodash: ^4.18.1\n");
+
+        $stage = FrontendStage::render($this->app());
+
+        $this->assertLessThan(strpos($stage, 'pnpm install'), strpos($stage, 'COPY . .'));
+    }
+
+    public function test_the_frontend_stage_copies_the_npmrc_before_installing(): void
+    {
+        $this->write('Gemfile', 'source "https://rubygems.org"');
+        $this->write('package.json', (string) json_encode(['scripts' => ['build' => 'vite build']]));
+        $this->write('package-lock.json', '{}');
+        $this->write('.npmrc', "engine-strict=true\n");
+
+        $stage = FrontendStage::render($this->app());
+
+        $this->assertStringContainsString('COPY .npmrc ./', $stage);
+        $this->assertLessThan(strpos($stage, 'npm ci'), strpos($stage, 'COPY .npmrc ./'));
+    }
+
     private function removeTree(string $dir): void
     {
         if (!is_dir($dir)) {
