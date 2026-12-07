@@ -11,6 +11,7 @@ use App\System\Project\Backup\HomeFiles;
 use App\System\Project\Backup\ProjectFiles;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
+use Tests\Support\FakeProcess;
 use Tests\Support\HostCommand;
 use Tests\Support\LocalRoot;
 
@@ -88,6 +89,11 @@ class BackupCleanupBudgetTest extends TestCase
 
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
             {
+                if (is_array($cmd) && str_starts_with((string) LocalRoot::action($cmd), 'files.createArchive')) {
+                    $this->execOnHost($cmd, $env, $timeout);
+
+                    return FakeProcess::ok();
+                }
                 $this->processTimeouts[] = $timeout;
 
                 return new class (in_array('ls', (array) $cmd, true) ? "project\n" : '') extends Process {
