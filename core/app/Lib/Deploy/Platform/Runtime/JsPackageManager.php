@@ -69,8 +69,8 @@ class JsPackageManager
 
     /**
      * The lockfile's manager (bun, pnpm, yarn, npm, in that order), then package.json's `packageManager`,
-     * then a pnpm-workspace.yaml, then npm. A Bun lockfile beside package-lock.json is npm's unless the project
-     * asks for Bun.
+     * then a pnpm-workspace.yaml, then a project that asks for Bun, then npm. A Bun lockfile beside
+     * package-lock.json is npm's unless the project asks for Bun.
      *
      * @param  array<string, true>  $files
      * @param  array<string, mixed>  $package
@@ -107,6 +107,12 @@ class JsPackageManager
         // (certd/certd): installed with npm, its workspaces' dev dependencies trip npm's strict peer resolution.
         if (isset($files['pnpm-workspace.yaml'])) {
             return 'pnpm';
+        }
+
+        // A Bun project that gitignores bun.lock (tealios/errata: `"build": "bun install --frozen-lockfile && vite
+        // build"`): npm's fresh install refuses the peer ranges bun accepts (ERESOLVE), and its build runs bun anyway.
+        if (self::asksForBun($package)) {
+            return 'bun';
         }
 
         return 'npm';
