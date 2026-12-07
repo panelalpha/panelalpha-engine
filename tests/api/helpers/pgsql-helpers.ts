@@ -10,7 +10,6 @@ export const PGSQL_OFF_SKIP =
 export const PGSQL_ON_SKIP =
   'PostgreSQL is enabled on this engine; the pgsql_not_enabled refusal is only checked while it is off.';
 
-/** True when a response body carries the `pgsql_not_enabled` problem. */
 export function isPgsqlNotEnabled(body: unknown): boolean {
   const problems = (body as { problems?: { code?: unknown }[] } | null)?.problems;
   return Array.isArray(problems) && problems.some((problem) => problem.code === PGSQL_NOT_ENABLED);
@@ -41,7 +40,6 @@ async function probe(api: EngineApi, username: string): Promise<boolean> {
   );
 }
 
-/** Skips the calling test while PostgreSQL is off on the engine. */
 export async function skipUnlessPgsqlEnabled(api: EngineApi, username: string): Promise<void> {
   test.skip(!(await pgsqlEnabled(api, username)), PGSQL_OFF_SKIP);
 }

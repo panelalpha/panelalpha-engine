@@ -114,7 +114,7 @@ out=$(resolve '' ghcr.io/acme/panel '' https://panel.example '' '' '')
 check "--image without --edition uses the given image" "ghcr.io/acme/panel" "$(field image "$out")"
 check "--image without --edition gets no admin host" "" "$(field admin "$out")"
 
-# No --panel-url / --domain is now accepted: the URL, main domain and Admin Area
+# No --panel-url / --domain is accepted: the URL, main domain and Admin Area
 # host are deferred to deploy time, where the engine allocates the domain.
 out=$(resolve single-server-pro '' '' '' '' '' '')
 check "no panel url is accepted (not refused)" "" "$(field panelurl "$out")"

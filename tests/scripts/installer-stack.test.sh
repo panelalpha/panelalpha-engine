@@ -243,8 +243,8 @@ check "a single file replaced after its container started restarts the service" 
 check "and says why" \
     "info:Restarted metrics: it mounts scripts/server_metrics.py, which changed after its container started" "$out"
 
-# No replaced-files list is needed: the file is newer than the container, which is
-# what an earlier update left behind on a host that ran this bug.
+# No replaced-files list is needed: the file is newer than the container, as an
+# earlier update can leave it.
 stack "metrics c4 running 1"
 mounted c4 "$ENGINE/scripts/server_metrics.py"
 started c4 '2026-12-06T09:30:00Z'

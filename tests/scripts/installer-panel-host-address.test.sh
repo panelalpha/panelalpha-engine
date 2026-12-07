@@ -3,7 +3,6 @@
 # installer.sh's panel address with no --panel-url: the default route's source when it is public. Behind NAT the
 # address the internet sees only when it leads back to this host (bound here, or 443 answering with this host's own
 # certificate), or with --no-local-ip; else this host's own address, said, with the command that moves the panel.
-# A NAT'd VM whose public address named a router printed and set that address, and its setup wizard never finished.
 #
 #   bash tests/scripts/installer-panel-host-address.test.sh
 

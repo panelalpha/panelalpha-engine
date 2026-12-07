@@ -204,7 +204,7 @@ run apache
 check "the PHP webserver already running is not switched again" "0 " "$code $(calls)"
 check "and says so" "1" "$(grep -c "The PHP webserver is already 'apache'" <<<"$out")"
 
-# PA-490: a switch whose rollback failed too left a stray nginx sites-backend on 127.0.0.1:8098 behind `account`, and
+# A switch whose rollback failed too left a stray nginx sites-backend on 127.0.0.1:8098 behind `account`, and
 # the switch back to account answered "already active": the API and the CLI could not put it right.
 engine nginx-proxy account site
 echo nginx >"$TMP/backend"
@@ -393,7 +393,7 @@ engine nginx-proxy account
 (main --set apache) >/dev/null 2>&1
 check "main --set stays an alias" "apache" "$(php_server_link)"
 
-# N3: going to account stops the shared PHP webserver by its container, although account's compose file has none.
+# Going to account stops the shared PHP webserver by its container, although account's compose file has none.
 engine nginx-proxy apache
 run account
 check "account stops the shared PHP webserver" "0 no no" \
@@ -403,7 +403,7 @@ run nginx
 check "a shared one replacing another stops it first" "stop-php-webserver,start:nginx" \
     "$(grep -E '^(stop-php-webserver|start:)' "$TMP/calls" | paste -sd,)"
 
-# N4: OpenLiteSpeed's config backups go, in its config and admin directories; the config itself stays.
+# OpenLiteSpeed's config backups go, in its config and admin directories; the config itself stays.
 engine nginx-proxy openlitespeed
 ols="$ENGINE_DIR/webserver-config/openlitespeed"
 mkdir -p "$ols/templates" "$ENGINE_DIR/webserver-config/openlitespeed-admin"
@@ -418,7 +418,7 @@ engine nginx-proxy account
 run caddy
 check "an unknown webserver is refused" "1 0" "$code $(grep -c . "$TMP/calls")"
 
-# N2: the listen check is bash's /dev/tcp, so it works where the root broker runs the script: no ss on PATH there.
+# The listen check is bash's /dev/tcp, so it works where the root broker runs the script: no ss on PATH there.
 unset -f php_webserver_listening
 eval "$(sed -n '/^php_webserver_listening() {/,/^}$/p' "$ROOT/scripts/webserver.sh")"
 port=$(python3 -c 'import socket,sys; s=socket.socket(); s.bind((sys.argv[1], 0)); print(s.getsockname()[1]); s.close()' "$TN_LOOPBACK")
@@ -430,7 +430,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do (exec 3<>"/dev/tcp/$TN_LOOPBACK/$port") 2>/dev
 check "a listener on the port: listening, with no ss on PATH" "0" "$( (PATH=/nonexistent; php_webserver_listening); echo $?)"
 kill "$listener" 2>/dev/null; wait "$listener" 2>/dev/null
 
-# N1: the run log records the switch's own exit code, foreground and background, so the API sees a failed switch.
+# The run log records the switch's own exit code, foreground and background, so the API sees a failed switch.
 export CHANGE_WEBSERVER_LOGS_DIR="$TMP/change-webserver"
 parse_args() { echo "switching"; [ "$1" = ok ] && exit 0; exit 1; }
 ( run_with_logging 0 fail ) >/dev/null 2>&1
@@ -485,8 +485,8 @@ run account
 check "  and Apache's for account" "pull-account:user-fpm-apache:1" "$(head -n1 "$TMP/calls")"
 
 # run_with_logging runs a switch as `(parse_args) > >(tee stdout) 2> >(tee stderr)`, so those tees are
-# children of the subshell the rebuild runs in. A bare `wait` there waited for them too, and they for the subshell's
-# end: every `webserver.sh --proxy-server` from a shell hung for good after "the projects are rebuilt".
+# children of the subshell the rebuild runs in. A bare `wait` there waits for them too, and they for the subshell's
+# end: a switch from a shell hangs after "the projects are rebuilt".
 engine nginx-proxy nginx
 rm -f "$TMP/rebuilt"
 ( (

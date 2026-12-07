@@ -2,8 +2,7 @@
 #
 # An engine update run from a shell (installer.sh --update-engine, no wrapper and so no --run-dir) keeps the record
 # core reads back as latest_update, where an update the API started keeps it: a run directory under
-# engine-updates that `latest` names, with its pid, result, reason and exit code. Without it, GET /system/info went on
-# reporting the last update the API had started.
+# engine-updates that `latest` names, with its pid, result, reason and exit code.
 #
 #   bash tests/scripts/installer-shell-update-record.test.sh
 #

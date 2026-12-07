@@ -1,8 +1,7 @@
 #!/bin/bash
 #
-# ensure_service_image() reads a compose service's spec before the service starts, so a spec it cannot read stops the
-# caller. In the root broker, whose image had no jq, an empty spec looked like a service without an image: a webserver
-# switch logged "jq: command not found" and still answered success, skipping the image check at every call site.
+# ensure_service_image() reads a compose service's spec before the service starts, so a spec it cannot read (no jq,
+# as in the root broker) stops the caller instead of passing as a service without an image.
 #
 #   bash tests/scripts/engine-images.test.sh
 
@@ -88,7 +87,6 @@ check "the root broker image installs jq" "1" \
     "$(sed -n '/apt-get install -y --no-install-recommends/,/docker-ce-cli/p' "$REPO_DIR/dockerfiles/Dockerfile-root-broker" |
         awk '$1 == "jq" { n++ } END { print n + 0 }')"
 
-# The spec of a service the tree builds, for the cases that need one.
 # The spec of a service the tree builds, for the cases that need one.
 BUILD_SPEC=$(printf '{"services":{"sites-http":{"image":"ghcr.io/panelalpha/app-nginx:v2.5.0","build":{"context":"%s","dockerfile":"Dockerfile"}}}}' "$TMP/context")
 spec "$BUILD_SPEC"

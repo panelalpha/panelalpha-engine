@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # installer.sh's update outro: it names the panel a browser opens (the running panel's APP_URL) when the run deployed
-# no panel, and the engine's version and commit. It printed only the engine's API and MCP addresses.
+# no panel, and the engine's version and commit.
 #
 #   bash tests/scripts/installer-update-outro.test.sh
 

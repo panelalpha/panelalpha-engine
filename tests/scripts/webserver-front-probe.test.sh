@@ -3,8 +3,7 @@
 # webserver.sh's check that the front answers on 80/443, run the way the root broker runs a proxy-server switch from
 # the panel: a clean environment (the broker's PATH and HOME only), the host's network, and the broker container's own
 # tools, which have curl but no `ip`. The front binds the host's addresses, not loopback, so the check has to find
-# them without `ip`; it read none there and probed loopback alone, and every switch from the API failed and rolled
-# back while the same switch from a shell worked.
+# them without `ip`.
 #
 #   bash tests/scripts/webserver-front-probe.test.sh
 #

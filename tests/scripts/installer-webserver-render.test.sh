@@ -2,7 +2,7 @@
 #
 # installer.sh's render_webserver_config() restarts sites-http only where a reload is not enough: on an install, and on
 # an update whose render failed, that finds it stopped, or that moves its listeners. A changed vhost is the render's
-# own reload (an update restarted sites-http for it, 5-6 s with the panel and every site off 80/443).
+# own reload (a restart takes the panel and every site off 80/443 for 5-6 s).
 #
 #   bash tests/scripts/installer-webserver-render.test.sh
 #

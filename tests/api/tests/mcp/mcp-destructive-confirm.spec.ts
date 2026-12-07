@@ -13,10 +13,10 @@ import { skipUnless } from '@/helpers/test-helpers';
  * A destructive MCP tool runs only with `confirm: true`.
  *
  * `IsDestructive` and the server instructions only ask an assistant to check
- * with the operator; an assistant that did not still deleted the project. Every
- * DELETE tool (and `cdn_purge`) now takes a required `confirm`, and a call
- * without `confirm: true` is refused with 422 `confirm_required` before the
- * endpoint runs. The REST API is unchanged: the panel calls it directly.
+ * with the operator, so every DELETE tool (and `cdn_purge`) takes a required
+ * `confirm`, and a call without `confirm: true` is refused with 422
+ * `confirm_required` before the endpoint runs. The REST API is unchanged: the
+ * panel calls it directly.
  *
  * The positive path (a confirmed delete reaches the endpoint) is in
  * firewall-mcp.spec.ts and mcp-backup-key.spec.ts.

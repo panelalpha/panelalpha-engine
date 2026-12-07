@@ -230,7 +230,7 @@ check "a persisted update with a newer commit updates, then deploys" "0 update" 
 echo
 echo "the real script: only the command line sets the asked-for flags"
 # The function checks above run on extracted copies, which never see installer.sh's load-time defaults; this reads
-# the script itself so a default that sets one of the flags cannot hide again.
+# the script itself so a default that sets one of the flags cannot hide.
 for flag in ASKED_DIND_RUNTIME ASKED_NETWORK_MTU; do
     check "$flag is set to 1 in exactly one place" "1" "$(grep -cE "^[[:space:]]*${flag}=1\$" "$SCRIPT_DIR/installer.sh")"
 done
