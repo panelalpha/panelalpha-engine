@@ -194,6 +194,46 @@ class ProjectFtpTest extends TestCase
         $this->assertContains('du -shm -- '.$home.'/public_html', $system->execJournal);
     }
 
+    public function test_disk_usage_counts_what_the_account_can_read_when_a_folder_is_unreadable(): void
+    {
+        // A cache store another user owns, or the engine's root-only ~/.panelalpha, made every FTP call answer 500.
+        $system = $this->recordingSystem(
+            duOutput: "42\t/home/alice\n",
+            duError: "du: cannot read directory '/home/alice/.panelalpha': Permission denied\n"
+                ."du: cannot read directory '/home/alice/site/.lscache': Permission denied\n",
+            duExitCode: 1,
+        );
+        $project = new Project($system, $this->userModel('alice', 1001, 1001, 'php'));
+
+        $this->assertSame('42', $project->ftp()->diskUsage('/'));
+    }
+
+    public function test_disk_usage_still_fails_when_du_fails_for_another_reason(): void
+    {
+        $system = $this->recordingSystem(
+            duOutput: "42\t/home/alice\n",
+            duError: "du: cannot read directory '/home/alice/a': Permission denied\ndu: fts_read failed: Input/output error\n",
+            duExitCode: 1,
+        );
+        $project = new Project($system, $this->userModel('alice', 1001, 1001, 'php'));
+
+        $this->expectExceptionMessage('fts_read failed');
+        $project->ftp()->diskUsage('/');
+    }
+
+    public function test_disk_usage_without_a_total_fails(): void
+    {
+        $system = $this->recordingSystem(
+            duOutput: '',
+            duError: "du: cannot access '/home/alice': Permission denied\n",
+            duExitCode: 1,
+        );
+        $project = new Project($system, $this->userModel('alice', 1001, 1001, 'php'));
+
+        $this->expectExceptionMessage('Permission denied');
+        $project->ftp()->diskUsage('/');
+    }
+
     public function test_disk_usage_creates_missing_directory_and_returns_zero(): void
     {
         $system = $this->recordingSystem();
@@ -245,9 +285,14 @@ class ProjectFtpTest extends TestCase
     /**
      * @return System&object{execJournal: list<string>, processJournal: list<string>, requests: list<list<string>>}
      */
-    private function recordingSystem(int $userExistsExitCode = 0, string $duOutput = "0\tpath\n", ?string $addUserError = null): System
-    {
-        return new class ($this->tmpRoot, $userExistsExitCode, $duOutput, $addUserError) extends System {
+    private function recordingSystem(
+        int $userExistsExitCode = 0,
+        string $duOutput = "0\tpath\n",
+        ?string $addUserError = null,
+        string $duError = '',
+        int $duExitCode = 0,
+    ): System {
+        return new class ($this->tmpRoot, $userExistsExitCode, $duOutput, $addUserError, $duError, $duExitCode) extends System {
             /** @var list<string> */
             public array $execJournal = [];
             /** @var list<array<string, string>> */
@@ -264,6 +309,8 @@ class ProjectFtpTest extends TestCase
                 private int $userExistsExitCode,
                 private string $duOutput,
                 private ?string $addUserError,
+                private string $duError,
+                private int $duExitCode,
             ) {
             }
 
@@ -313,6 +360,15 @@ class ProjectFtpTest extends TestCase
             {
                 $this->requests[] = (array) $cmd;
                 $this->processJournal[] = is_array($cmd) ? implode(' ', $cmd) : $cmd;
+
+                if (is_array($cmd) && LocalRoot::action($cmd) === 'account.diskUsageInMegabytes') {
+                    // du runs as a process: its total is on stdout also when it exits 1.
+                    $this->execJournal[] = implode(' ', LocalRoot::plain($cmd));
+                    $du = new Process(['sh', '-c', 'printf %s "$OUT"; printf %s "$ERR" >&2; exit "$CODE"']);
+                    $du->run(null, ['OUT' => $this->duOutput, 'ERR' => $this->duError, 'CODE' => (string) $this->duExitCode]);
+
+                    return $du;
+                }
 
                 if (is_array($cmd) && LocalRoot::action($cmd) === 'compose.ftpShowUser') {
                     return new class ($this->userExistsExitCode) extends Process {
