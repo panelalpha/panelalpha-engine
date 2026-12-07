@@ -265,6 +265,29 @@ class RuntimeSidecarsFromProjectTest extends TestCase
         $this->assertArrayHasKey('db', $result['services']);
     }
 
+    /**
+     * todo-list-app (PA-598): `app` is `node:22-alpine` on `./:/app`, no `build:`. The Dockerfile build in its
+     * place needs its MYSQL_DB, or it exits with ER_NO_DB_ERROR; the credentials are the kept mysql's.
+     */
+    public function test_a_stock_image_app_service_gives_the_build_its_database_name(): void
+    {
+        $result = $this->sidecarsFromFiles([
+            'compose.yaml' => (string) file_get_contents(dirname(__DIR__, 4) . '/fixtures/compose/todo-list-app-compose.yaml'),
+        ]);
+
+        $this->assertSame(['mysql'], array_keys($result['services']));
+        $decision = (new RuntimeSidecars($this->stubbedDind($this->stubbedSystem([]))))
+            ->mergeRuntimeSidecars(['env' => []], $result);
+
+        $env = $decision['env'];
+        $this->assertSame('todos', $env['MYSQL_DB'] ?? null);
+        $this->assertSame('mysql', $env['MYSQL_HOST'] ?? null);
+        $this->assertSame($result['env']['MYSQL_USER'], $env['MYSQL_USER'] ?? null);
+        $this->assertSame($result['env']['MYSQL_PASSWORD'], $env['MYSQL_PASSWORD'] ?? null);
+        $this->assertNotSame('root', $env['MYSQL_USER']);
+        $this->assertNotSame('secret', $env['MYSQL_PASSWORD']);
+    }
+
     private const KANBOARD_APP = "services:\n  app:\n    image: kanboard/kanboard:latest\n    volumes:\n      - data:/var/www/app/data\n";
 }
 
