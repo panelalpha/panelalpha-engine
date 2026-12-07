@@ -1370,7 +1370,7 @@ final class NodeRuntime implements Runtime
      * The app built through the repository's turbo task graph, when that graph is the only thing that
      * builds the workspace packages it imports.
      *
-     * GROWI (`github.com/growilabs/growi`, Monitoring group `ac374869ee97cba6`): `apps/app` imports
+     * GROWI (`github.com/growilabs/growi`): `apps/app` imports
      * `@growi/core` and friends, which are `workspace:` dependencies whose package.json points at
      * `dist/index.cjs` — written by their own `build`. The root package.json has no `build` script, so
      * the recipe fell back to `next build` inside `apps/app`; Next loads `next.config.ts` before any
