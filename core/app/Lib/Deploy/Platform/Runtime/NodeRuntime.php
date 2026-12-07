@@ -597,6 +597,7 @@ final class NodeRuntime implements Runtime
     /**
      * Does the pnpm build allowlist name a native dependency? pnpm's lock records no install scripts.
      * Read from package.json `pnpm` and pnpm-workspace.yaml; an unreadable one is no evidence either way.
+     * An entry may pin versions (`better-sqlite3@11.10.0`, `esbuild@0.21.5 || 0.25.3`); the name before them counts.
      *
      * @param  array<string, mixed>  $package
      */
@@ -621,13 +622,25 @@ final class NodeRuntime implements Runtime
                 }
             }
             foreach ($names as $name) {
-                if (is_string($name) && self::isNativeName(strtolower($name))) {
+                if (is_string($name) && self::isNativeName(self::pnpmPolicyPackage($name))) {
                     return true;
                 }
             }
         }
 
         return false;
+    }
+
+    /**
+     * The package a pnpm build-policy entry names, without the versions it may pin: `better-sqlite3@11.10.0` and
+     * `@scope/pkg@1.0.0 || 1.0.1` are `better-sqlite3` and `@scope/pkg`. A scope's leading `@` is not a version.
+     */
+    private static function pnpmPolicyPackage(string $entry): string
+    {
+        $entry = strtolower(trim($entry));
+        $at = strpos($entry, '@', 1);
+
+        return $at === false ? $entry : substr($entry, 0, $at);
     }
 
     /**
