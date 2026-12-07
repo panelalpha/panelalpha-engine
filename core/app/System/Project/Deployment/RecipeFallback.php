@@ -53,6 +53,7 @@ final class RecipeFallback
         'submodule-fetch-failed',
         'sysbox-fs-connection-lost',
         'sysbox-not-running',
+        'sysbox-fuse-mount-refused',
         'registry-rate-limited',
         'build-dns-unavailable',
         'build-daemon-fault',

@@ -3641,6 +3641,39 @@ OUT, 'failed to solve: failed to read dockerfile: failed to mount'],
         ];
     }
 
+    /**
+     * sysbox-fs refused the FUSE mount it makes for a container, which is what an Ubuntu 25.10+ fusermount3
+     * AppArmor profile does to /var/lib/sysboxfs; the account container then only reports the initialization error.
+     */
+    public function test_a_refused_sysbox_fs_fuse_mount_is_the_host_apparmor_profile(): void
+    {
+        $output = <<<'OUT'
+ Container shop  Creating 
+ Container shop  Created 
+ Container shop  Starting 
+ Container shop  Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: failed to pre-register with sysbox-fs: failed to pre-register container with sysbox-fs: rpc error: code = Internal desc = Initialization error for container-id 14eae9cf03e8d5b2cf82edaf803bceeea568f7768b883f2b6a752e4925fdecaf 
+Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: failed to pre-register with sysbox-fs: failed to pre-register container with sysbox-fs: rpc error: code = Internal desc = Initialization error for container-id 14eae9cf03e8d5b2cf82edaf803bceeea568f7768b883f2b6a752e4925fdecaf
+OUT;
+
+        foreach ([$output, FailureOutput::select($output)] as $given) {
+            $match = DeployFailureExplainer::match($given);
+
+            $this->assertSame('sysbox-fuse-mount-refused', $match['rule'] ?? null);
+            $this->assertStringContainsString('fusermount3 AppArmor profile', $match['message'] ?? '');
+            $this->assertStringContainsString('install-sysbox.sh', $match['message'] ?? '');
+            $this->assertStringContainsString('This is a problem on the server, not in the project', $match['message'] ?? '');
+        }
+    }
+
+    /** A container id in some other sentence is not sysbox-fs's initialization error. */
+    public function test_a_container_id_without_a_sysbox_fs_initialization_error_is_not_this_rule(): void
+    {
+        $this->assertNotSame(
+            'sysbox-fuse-mount-refused',
+            DeployFailureExplainer::match('Error: cannot find container-id a1b2c3 in the compose project')['rule'] ?? null
+        );
+    }
+
     /** Node's own ENOSYS is the application's, not a mount the runtime refused. */
     public function test_an_applications_function_not_implemented_is_not_a_lost_sysbox_fs(): void
     {

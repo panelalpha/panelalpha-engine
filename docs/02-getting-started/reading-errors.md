@@ -71,6 +71,14 @@ In the second case, recreate the project's container instead:
 pae project:dind:recover --project=<name> --recreate
 ```
 
+A third sentence there, "The account container could not start: sysbox-fs failed to set up its FUSE mount for it", is the same kind of host problem: the container runtime's FUSE helper (`fusermount3`) is confined by an AppArmor profile that does not allow the mount sysbox-fs makes under `/var/lib/sysboxfs`. Ubuntu 25.10 and later ship that profile. The engine's sysbox installer allows the path; run it again as `root` on the VPS, then deploy again:
+
+```bash
+bash /opt/panelalpha/shared-hosting/scripts/install-sysbox.sh
+```
+
+If the deploy still fails the same way, `dmesg | grep fusermount3` shows the denial (`apparmor="DENIED" ... failed mntpnt match`), and the sentence is not this cause: [tell PanelAlpha](what-happens.md#step-5-tell-panelalpha-the-engine-got-it-wrong).
+
 ## The repository
 
 | The message | What it means | What to do |

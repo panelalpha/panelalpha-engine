@@ -26,6 +26,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'port-held-in-account',
             'sysbox-not-running',
             'sysbox-fs-connection-lost',
+            'sysbox-fuse-mount-refused',
             'go-toolchain-too-old',
             'java-release-too-new',
             'gradle-toolchain-missing',

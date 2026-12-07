@@ -1041,6 +1041,21 @@ class DeployFailureExplainer
                         .'alone does not fix it: restart sysbox on the engine host (`systemctl restart sysbox`), then '
                         .'recreate the project\'s container and deploy it again.',
             ],
+
+            // sysbox-fs sets up one FUSE mount per container before the container can start, through the host's
+            // fusermount3. Ubuntu 25.10 and later ship an AppArmor profile for fusermount3 that confines FUSE mounts
+            // to $HOME, /mnt, /media and /tmp, and sysbox-fs mounts under /var/lib/sysboxfs: the kernel denies the
+            // mount and sysbox-runc only reports the initialization error it got back. install-sysbox.sh writes the
+            // allowance for that path, so this is a host that has not had it applied.
+            'sysbox-fuse-mount-refused' => [
+                '/failed to pre-register with sysbox-fs|Initialization error for container-id/i',
+                static fn (): string => 'The account container could not start: sysbox-fs failed to set up its FUSE mount '
+                        .'for it. On Ubuntu 25.10 and later the fusermount3 AppArmor profile confines FUSE mounts and '
+                        .'refuses the one sysbox-fs makes under /var/lib/sysboxfs. This is a problem on the server, not '
+                        .'in the project: on the engine host run `bash /opt/panelalpha/shared-hosting/scripts/install-sysbox.sh` '
+                        .'(it allows that path through the profile and reloads it), then deploy again. '
+                        .'`dmesg | grep fusermount3` shows the denial if that is the cause.',
+            ],
         ];
     }
 
