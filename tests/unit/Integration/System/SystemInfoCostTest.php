@@ -12,9 +12,8 @@ use Tests\Support\RecordingSystem;
 use Tests\TestCase;
 
 /**
- * GET /system/info took 1.4 s alone and 3.4 s median for 20 at once: the host's facts (`docker info`) and the
- * account-container list (`docker ps`) went through the broker on every call. Both are kept a minute, and the
- * response says what each part took (Server-Timing) so the next slow part is found without a profiler.
+ * GET /system/info keeps the host's facts (`docker info`) and the account-container list (`docker ps`), each a broker
+ * call, for a minute, and says what each part took (Server-Timing) so the next slow part is found without a profiler.
  */
 class SystemInfoCostTest extends TestCase
 {

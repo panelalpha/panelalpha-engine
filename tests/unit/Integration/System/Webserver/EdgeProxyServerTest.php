@@ -18,7 +18,7 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * Design C against an in-memory host: a customer's webserver at the edge on 80/443, one generic vhost per Docker
+ * Edge mode against an in-memory host: a customer's webserver at the edge on 80/443, one generic vhost per Docker
  * project and one for the panel forwarding to nginx-proxy on loopback, and nginx-proxy itself in internal mode
  * for those Docker projects only.
  */
@@ -491,7 +491,6 @@ class EdgeProxyServerTest extends TestCase
     public function test_a_community_panel_without_an_admin_area_port_rebuilds_both_fronts(): void
     {
         // A Community panel has no Admin Area, so APP_LITE_AA_PORT is empty and Config::getIntValue() is null.
-        // Every full rebuild threw a TypeError in appLiteAaPorts(), so switches rolled back and panel deploys failed.
         $this->currentWebserver('nginx-proxy');
         config(['env.APP_LITE_PROXY_ENABLED' => true, 'env.APP_LITE_AA_PORT' => '', 'env.APP_LITE_CA_PORT' => null, 'env.APP_LITE_CA_DOMAIN' => 'client.test']);
         $this->appLiteTemplate();

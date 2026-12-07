@@ -20,12 +20,9 @@ use Laravel\Mcp\Request;
 use Tests\TestCase;
 
 /**
- * `project_delete {"name": "x"}` deleted the project at once. The
- * `IsDestructive` annotation and the server's instructions only ask an
- * assistant to check with the operator; nothing enforced it. Every DELETE tool,
- * and cdn_purge, now takes a required `confirm` and refuses a call without
- * `confirm: true` with 422 `confirm_required` before the endpoint runs. The
- * REST API does not change: the panel calls it and asks its own user.
+ * The `IsDestructive` annotation and the server's instructions only ask an assistant to check with the operator, so
+ * every DELETE tool, and cdn_purge, takes a required `confirm` and refuses a call without `confirm: true` with 422
+ * `confirm_required` before the endpoint runs. The REST API does not change: the panel calls it and asks its own user.
  */
 class DestructiveToolConfirmTest extends TestCase
 {

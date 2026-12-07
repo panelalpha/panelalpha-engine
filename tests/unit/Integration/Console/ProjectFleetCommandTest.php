@@ -110,7 +110,7 @@ class ProjectFleetCommandTest extends TestCase
         $this->assertStringContainsString('bob exploded', $output);
     }
 
-    /** B5: the line that reports a failed project names it and carries the reason, in one line. */
+    /** The line that reports a failed project names it and carries the reason, in one line. */
     public function test_a_failed_project_names_the_project_and_the_reason(): void
     {
         $this->makeUser('bob');

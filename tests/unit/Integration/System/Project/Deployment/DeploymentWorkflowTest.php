@@ -842,8 +842,8 @@ class DeploymentWorkflowTest extends TestCase
     }
 
     /**
-     * The serving housekeeping (the build cache trim) ran only on a create or a checkout redeploy: two archive deploys
-     * and a rebuild of a Docker project left 2.6 GB of build cache under a 2G cap. Every way a deploy serves ends with it.
+     * Every way a deploy serves ends with the serving housekeeping (the build cache trim), not only a create or a
+     * checkout redeploy.
      */
     public function test_an_archive_deploy_and_a_rebuild_that_serve_end_with_the_serving_housekeeping(): void
     {

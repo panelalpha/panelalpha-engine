@@ -41,7 +41,6 @@ class RestoreBackupIntoJobTest extends TestCase
         $this->assertSame($target->id, $target->fresh()->id);
     }
 
-    /** Its task said nothing ("This task wrote no log lines"): the restore's steps are its task log, as a restore in place's. */
     public function test_the_restores_steps_and_its_failure_are_written_to_the_task_log(): void
     {
         $source = $this->user('alice');

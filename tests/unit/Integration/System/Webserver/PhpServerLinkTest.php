@@ -93,9 +93,9 @@ class PhpServerLinkTest extends TestCase
     }
 
     /**
-     * Whichever serves PHP behind it, nginx-proxy never hands out a site's logs, database dumps, backups or PHP settings:
-     * WordPress's wp-content/debug.log, with stack traces and absolute paths, was a 200 to anyone. Checked on nginx 1.29:
-     * those answer 404, and uploads, the site and the ACME challenge are served as before.
+     * Whichever serves PHP behind it, nginx-proxy never hands out a site's logs, database dumps, backups or PHP settings
+     * (WordPress's wp-content/debug.log holds stack traces and absolute paths). Checked on nginx 1.29: those answer
+     * 404, and uploads, the site and the ACME challenge are still served.
      */
     public function test_a_php_site_never_serves_its_logs_dumps_backups_or_php_settings(): void
     {

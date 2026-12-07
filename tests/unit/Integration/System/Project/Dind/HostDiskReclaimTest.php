@@ -13,8 +13,7 @@ use Tests\TestCase;
 
 /**
  * Before a deploy is refused for host disk, what no running application needs goes: the host's build cache, then the
- * container projects' own build caches under /home, the deploying project's last. Twenty projects' caches had filled a
- * 60 GB server, and `docker builder prune -af` in each freed 17 GB a refused deploy then used.
+ * container projects' own build caches under /home, the deploying project's last.
  */
 class HostDiskReclaimTest extends TestCase
 {

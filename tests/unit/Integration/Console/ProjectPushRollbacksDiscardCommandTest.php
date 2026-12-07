@@ -8,8 +8,7 @@ use Tests\TestCase;
 
 /**
  * A push that could not restore its target's databases keeps their dumps, and every later push to that target refuses
- * to run until they are gone: `project:push-rollbacks:discard` is the way out, where an operator had to remove them
- * by hand inside the core container.
+ * to run until they are gone: `project:push-rollbacks:discard` is the way out.
  */
 class ProjectPushRollbacksDiscardCommandTest extends TestCase
 {

@@ -55,8 +55,8 @@ class DindDeployMechanicsBehaviourTest extends TestCase
     }
 
     /**
-     * A project's own build cache was never pruned while it existed: twenty projects filled a 60 GB server with it. Once a
-     * deploy serves, the project keeps the most recently used DEPLOY_PROJECT_BUILD_CACHE_MAX of it for its next build.
+     * Once a deploy serves, the project keeps only the most recently used DEPLOY_PROJECT_BUILD_CACHE_MAX of its own
+     * build cache for its next build.
      */
     public function test_a_deploy_that_serves_trims_the_projects_build_cache_to_the_cap(): void
     {

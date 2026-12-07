@@ -16,10 +16,9 @@ use Tests\Support\ScriptedBroker;
 use Tests\TestCase;
 
 /**
- * Two creates of a counted resource sent together both counted the project's rows before either added one, so a
- * project ended over its limit (four projects' worth of domains, databases or accounts on a limit of three). A create
- * now counts and adds its row while it holds the project's lock for that kind: a second one waits, and one that
- * cannot get the lock in time is answered 409 without creating anything.
+ * A create counts and adds its row while it holds the project's lock for that kind, so two creates sent together cannot
+ * both pass the limit: a second one waits, and one that cannot get the lock in time is answered 409 without creating
+ * anything.
  */
 class CreateLockHttpTest extends TestCase
 {

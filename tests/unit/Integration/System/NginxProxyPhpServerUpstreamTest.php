@@ -8,7 +8,7 @@ use Tests\TestCase;
 
 /**
  * The nginx-proxy front sends a PHP hosting site to the shared PHP server behind it, over plain HTTP on loopback, on
- * both listeners; without one, to Apache in the account container as before.
+ * both listeners; without one, to Apache in the account container.
  */
 class NginxProxyPhpServerUpstreamTest extends TestCase
 {

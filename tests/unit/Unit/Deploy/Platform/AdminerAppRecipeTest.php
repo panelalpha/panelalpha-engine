@@ -10,8 +10,7 @@ use Symfony\Component\Process\Process;
 /**
  * vrana/adminer has no entry point in the repository: the recipe's build compiles one into public/, the document root, where it is the only file. compile.php names its output
  * after Adminer\VERSION, adminer.php on a -dev version and adminer-<version>.php on a release commit, which is where
- * the default branch sits right after a release. A build that only knew adminer.php failed there, the deploy fell
- * back to the plain PHP recipe, and the site answered 403.
+ * the default branch sits right after a release.
  */
 class AdminerAppRecipeTest extends TestCase
 {

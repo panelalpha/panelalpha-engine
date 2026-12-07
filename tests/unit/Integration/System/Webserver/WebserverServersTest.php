@@ -14,9 +14,8 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * GET /system/info named the configured webservers only: whether each runs, the internal nginx-proxy behind an edge
- * and the shared PHP server's own entry were missing. `servers` is one entry per webserver container of the mode, a
- * stopped or missing one as such, then any other webserver container the engine still has.
+ * `servers` in GET /system/info is one entry per webserver container of the mode, a stopped or missing one as such,
+ * then any other webserver container the engine still has.
  */
 class WebserverServersTest extends TestCase
 {

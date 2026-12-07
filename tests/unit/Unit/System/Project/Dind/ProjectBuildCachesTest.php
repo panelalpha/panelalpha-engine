@@ -11,8 +11,7 @@ use Mockery;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Container projects' own BuildKit caches under /home: twenty of them held ~30 GB on a 60 GB server and the next
- * deploy was refused for disk, because nothing pruned them while the projects existed.
+ * Container projects' own BuildKit caches under /home, pruned while the projects exist so they cannot fill the disk.
  */
 class ProjectBuildCachesTest extends TestCase
 {

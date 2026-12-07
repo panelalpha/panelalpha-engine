@@ -52,7 +52,7 @@ class WebserverIsActiveTest extends TestCase
         $this->assertFalse($this->system(sitesHttpRunning: true)->isWebserverActive('nginx-proxy'));
     }
 
-    /** PA-490: a switch whose rollback failed too left nginx running on 127.0.0.1:8098 behind `account`. */
+    /** A switch whose rollback failed too left nginx running on loopback port 8098 behind `account`. */
     public function test_account_with_a_shared_php_webserver_still_running_is_not_active(): void
     {
         $this->selectWebserver('nginx-proxy');

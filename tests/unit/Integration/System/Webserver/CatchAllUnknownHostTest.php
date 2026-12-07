@@ -16,9 +16,8 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * The catch-all on 80/443 handed every name the server had no vhost for to the panel, so a domain that was deleted,
- * renamed by Change Domain or left with its project answered 200 with the panel's SPA. It now hands the panel only
- * the host's addresses and own names, and answers any other name with the 404 page. On every edge server the
+ * The catch-all on 80/443 hands the panel only the host's addresses and own names, and answers any other name with the
+ * 404 page, so a deleted, renamed or orphaned domain does not answer 200 with the panel's SPA. On every edge server the
  * catch-all forwards the name, kept, to the internal nginx-proxy, whose catch-all is the one that decides.
  */
 class CatchAllUnknownHostTest extends TestCase

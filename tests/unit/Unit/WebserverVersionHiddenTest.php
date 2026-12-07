@@ -5,9 +5,9 @@ namespace Tests\Unit;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The front and every webserver that answers visitors name themselves without a version: sites sent
- * `server: nginx/1.31.9`. (Open)LiteSpeed's own default, showVersionNumber 0, already does. No security header is added
- * to customers' sites here: HSTS or X-Frame-Options set for them can break a site that relies on the opposite.
+ * The front and every webserver that answers visitors name themselves without a version. (Open)LiteSpeed's own
+ * default, showVersionNumber 0, already does. No security header is added to customers' sites here: HSTS or
+ * X-Frame-Options set for them can break a site that relies on the opposite.
  */
 class WebserverVersionHiddenTest extends TestCase
 {

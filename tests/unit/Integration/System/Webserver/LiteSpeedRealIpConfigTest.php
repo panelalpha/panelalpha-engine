@@ -22,7 +22,7 @@ class LiteSpeedRealIpConfigTest extends TestCase
         ."   <security>\n        <accessDenyDir>\n            <dir>/</dir>\n        </accessDenyDir>\n        <accessControl>\n"
         ."            <allow>ALL</allow>\n            <deny></deny>\n        </accessControl>\n    </security>\n</httpServerConfig>\n";
 
-    /** A design A phase left this, with the unread key and a second accessControl the server never reads. */
+    /** An earlier engine left this, with the unread key and a second accessControl the server never reads. */
     private const OLS_OLD_FRONT_BLOCK = "\n# panelalpha-cloudflare-realip-begin\nserver {\n  useIpInProxy 2\n}\naccessControl {\n  allow ALL, "
         .TestNetwork::LOOPBACK."T\n}\n# panelalpha-cloudflare-realip-end\n";
 
