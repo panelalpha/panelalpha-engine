@@ -310,12 +310,13 @@ check "apache resolves a handler per request: a moved project does not restart i
 for ls in litespeed openlitespeed; do
     engine "$ls" account nginx-proxy
     cp "$TMP/tenants-before" "$TMP/addresses"
-    printf 'fresh7dck 10.200.128.2/16\nfresh7wp 10.200.128.4/16\n' >"$TMP/addresses-after"
+    # fresh7wp on another address after the rebuild, fresh7dck where it was.
+    sed 's#^\(fresh7wp\) .*#\1 another-address#' "$TMP/tenants-before" >"$TMP/addresses-after"
     out=$( (switch_proxy_server nginx-proxy) 2>&1)
     check "$ls back to nginx-proxy: the PHP webserver starts before the rebuild, a moved project restarts it" \
         "seed:sites-backend,render,wait-deploys,rm-internal,down-front,up-front,up-backend,rebuild,restart-backend" "$(calls)"
     check "  and says which" "1" "$(grep -c "Restarting '$ls': it keeps the addresses it resolved at its start, and the rebuild moved fresh7wp" <<<"$out")"
-    check "  and logs when it listens" "1" "$(grep -c "\] the '$ls' PHP webserver listens on 127.0.0.1:8098" <<<"$out")"
+    check "  and logs when it listens" "1" "$(grep -c "\] the '$ls' PHP webserver listens on $PHP_WEBSERVER_HOST:$PHP_WEBSERVER_PORT" <<<"$out")"
 done
 
 engine openlitespeed account nginx-proxy
