@@ -1,6 +1,7 @@
 FROM alpine:3
 
 ARG VERSION
+ARG SHA256
 
 ENV PUBLIC_HOST=localhost \
     MIN_PASV_PORT=30000 \
@@ -10,7 +11,9 @@ ENV PUBLIC_HOST=localhost \
 
 COPY rootfs /
 # Upstream moves a release from releases/ to releases/obsolete/ once a newer
-# one ships, so the pinned VERSION is fetched from whichever holds it.
+# one ships, so the pinned VERSION is fetched from whichever holds it. Either
+# mirror path must serve the exact tarball pinned by SHA256 (checked against
+# upstream's minisign signature when it was pinned).
 RUN set -ex && \
     apk upgrade --no-cache && \
     apk add --no-cache \
@@ -22,6 +25,8 @@ RUN set -ex && \
     cd /tmp && \
     { curl --proto '=https' -fsSL -o pure-ftpd.tar.gz https://download.pureftpd.org/pub/pure-ftpd/releases/pure-ftpd-$VERSION.tar.gz || \
       curl --proto '=https' -fsSL -o pure-ftpd.tar.gz https://download.pureftpd.org/pub/pure-ftpd/releases/obsolete/pure-ftpd-$VERSION.tar.gz; } && \
+    test -n "$SHA256" && \
+    echo "$SHA256  pure-ftpd.tar.gz" | sha256sum -c - && \
     tar xzf pure-ftpd.tar.gz --strip 1 && \
     patch -p1 src/ftpd.c minimal.patch && \
     patch -p1 src/ftpd.c skip_no_anonymous_login_reply.patch && \
