@@ -1112,6 +1112,37 @@ expect "unhook takes the hook down" "1" "$(calls 'iptables -X PA-PUBLISHED')"
 expect "and leaves ufw on" "0" "$(calls 'ufw --force disable')"
 
 reset
+rules "allow tcp 22 $TN_ANY_CIDR any $TN_ANY_CIDR in comment=$(hex 'panelalpha: ssh')" \
+    "allow tcp 2011 $TN_ANY_CIDR any $TN_ANY_CIDR in comment=$(hex 'panelalpha: engine api')" \
+    "allow tcp 30000:30009 $TN_ANY_CIDR any $TN_ANY_CIDR in comment=$(hex 'panelalpha: ftp passive')" \
+    "allow tcp 8444 $TN_ANY_CIDR any $TN_ANY_CIDR in comment=$(hex 'panelalpha: proxy rule 7')" \
+    "deny any any $TN_ANY_CIDR any $PUB3_9 in comment=$(hex 'by Fail2Ban after 5 attempts against sshd')" \
+    "allow tcp 8080 $TN_ANY_CIDR any $TN_ANY_CIDR in comment=$(hex 'my app')" \
+    "allow tcp 2011 $TN_ANY_CIDR any $PUB7 in" \
+    "${ENGINE_ROUTES[0]}"
+rules6 "allow tcp 2011 ::/0 any ::/0 in comment=$(hex 'panelalpha: engine api')"
+rm -f "$W/calls" "$W/unlocked"
+run unhook >/dev/null
+expect "unhook deletes the engine's rules by their comment" "1" "$(calls "^ufw delete allow proto tcp from any to any port 2011 comment panelalpha: engine api$")"
+expect "  its passive FTP range" "1" "$(calls "^ufw delete allow proto tcp from any to any port 30000:30009 comment panelalpha: ftp passive$")"
+expect "  a proxy rule's port" "1" "$(calls "^ufw delete allow proto tcp from any to any port 8444 comment panelalpha: proxy rule 7$")"
+expect "  its route rules" "1" "$(calls "^ufw route delete allow proto tcp from any to any port 2011 comment panelalpha: engine api$")"
+expect "  and its jail's bans" "1" "$(calls "^ufw delete deny from $PUB3_9 to any comment by Fail2Ban after 5 attempts against sshd$")"
+expect "  each once, though ufw lists an IPv6 copy" "4" "$(calls '^ufw delete ')"
+expect "  under the lock" "" "$(cat "$W/unlocked" 2>/dev/null)"
+expect "the SSH allow stays" "0" "$(calls 'ufw delete allow proto tcp from any to any port 22 ')"
+expect "an operator's rules stay, one on an engine port too" "0" "$(calls 'port 8080\|from '"$PUB7")"
+expect "and ufw stays on" "0" "$(calls 'ufw --force disable')"
+
+reset
+mkdir -p "$W/etc/fail2ban/jail.d" "$W/etc/fail2ban/filter.d" "$W/etc/fail2ban/action.d"
+touch "$W/etc/fail2ban/jail.d/panelalpha.local" "$W/etc/fail2ban/filter.d/panelalpha-sshd.conf" \
+    "$W/etc/fail2ban/filter.d/panelalpha-api.conf" "$W/etc/fail2ban/filter.d/sshd.conf" "$W/etc/fail2ban/panelalpha-ignoreip"
+run uninstall >/dev/null
+expect "uninstall removes the jail's filters and trusted list" "" "$(ls "$W/etc/fail2ban/filter.d" "$W/etc/fail2ban" 2>/dev/null | grep panelalpha)"
+expect "  and leaves fail2ban's own" "1" "$(ls "$W/etc/fail2ban/filter.d" | grep -c '^sshd.conf$')"
+
+reset
 run published-off >/dev/null
 expect "published-off takes the hook down" "1" "$(calls 'iptables -X PA-PUBLISHED')"
 

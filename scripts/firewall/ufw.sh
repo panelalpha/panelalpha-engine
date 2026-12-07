@@ -1440,10 +1440,59 @@ apply() {
 
 # Without the engine the hooks would call a script that is gone, and ufw cannot
 # reload while the Docker hook still jumps into its chains. ufw stays on.
+# The ufw words that delete a rule read by tuples(), into DELETE_ARGS.
+DELETE_ARGS=()
+delete_args_for() { # <action> <proto> <dport> <dst> <sport> <src>
+    DELETE_ARGS=()
+    case "$1" in route:*) DELETE_ARGS+=(route) ;; esac
+    DELETE_ARGS+=(delete "${1#route:}")
+    [ "$2" = any ] || DELETE_ARGS+=(proto "$2")
+    DELETE_ARGS+=(from "$(any "$6")")
+    [ "$5" = any ] || DELETE_ARGS+=(port "$5")
+    DELETE_ARGS+=(to "$(any "$4")")
+    [ "$3" = any ] || DELETE_ARGS+=(port "$3")
+    return 0
+}
+
+# The engine's own rules and its jail's bans, when the engine goes and ufw stays:
+# they kept ports open that nothing answers on any more (the API, FTP and its
+# passive range, SFTP, 80/443, the Admin Area, a proxy rule's port), and a ban
+# whose jail is gone is never lifted. The SSH allows stay, so the host stays
+# reachable. Each rule is deleted by its comment, as the jail lifts a ban: an
+# operator's rule for the same port is left alone.
+remove_engine_rules() {
+    local action proto dport dst sport src dir hex comment key removed=0
+    local -A seen=()
+    while read -r action proto dport dst sport src dir hex; do
+        [ -n "$hex" ] && [ "$hex" != - ] || continue
+        comment=$(unhex "$hex")
+        case "$comment" in
+        "$MANAGED ssh") continue ;;
+        "$MANAGED"* | 'by Fail2Ban'*) ;;
+        *) continue ;;
+        esac
+        delete_args_for "$action" "$proto" "$dport" "$dst" "$sport" "$src"
+        key="${DELETE_ARGS[*]} $comment"
+        [ -z "${seen[$key]:-}" ] || continue
+        seen[$key]=1
+        ufw "${DELETE_ARGS[@]}" comment "$comment" </dev/null >/dev/null 2>&1 && removed=$((removed + 1))
+    done <<<"$(tuples)"
+    [ "$removed" = 0 ] || say "removed the engine's $removed ufw rule(s) and its bans; the SSH allows stay"
+}
+
+# The engine's jail, its action, the filters the jail used and the address lists
+# it trusted: none of it means anything without the engine.
+remove_fail2ban_files() {
+    rm -f "$F2B_DIR/jail.d/panelalpha.local" "$F2B_DIR/action.d/panelalpha-ufw.conf" \
+        "$F2B_DIR"/filter.d/panelalpha-*.conf "$F2B_DIR/panelalpha-ignoreip" "$F2B_DIR/panelalpha-api-ignoreip"
+    systemctl restart fail2ban >/dev/null 2>&1 || true
+}
+
 unhook() {
     published_off
     rm -f "$UFW_DIR/before.init" "$UFW_DIR/after.init"
-    say "the engine's ufw hooks removed; ufw and its rules are left as they are"
+    command -v ufw >/dev/null 2>&1 && with_ufw_lock remove_engine_rules
+    say "the engine's ufw hooks removed; ufw stays on with the operator's own rules"
 }
 
 ufw_off() { ufw --force disable >/dev/null 2>&1 || true; }
@@ -1451,8 +1500,7 @@ ufw_off() { ufw --force disable >/dev/null 2>&1 || true; }
 uninstall() {
     unhook
     with_ufw_lock ufw_off
-    rm -f "$F2B_DIR/jail.d/panelalpha.local" "$F2B_DIR/action.d/panelalpha-ufw.conf"
-    systemctl restart fail2ban >/dev/null 2>&1 || true
+    remove_fail2ban_files
     say "ufw disabled and the engine's fail2ban jail removed"
 }
 

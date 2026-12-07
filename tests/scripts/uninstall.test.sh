@@ -24,7 +24,8 @@ export STUB_DIR
 for fn in has_panel compose_down uninstall_firewall remove_fail2ban_jail engine_dir_since remove_engine_anonymous_volumes uninstall_sysbox_if_requested engine_core_running collect_engine_usernames \
     delete_engine_user_via_artisan delete_engine_user_manually uninstall_engine_users deconfigure_engine \
     uninstall_engine_stack collect_engine_images clean_engine_sidecars remove_shared_installer_files remove_empty_backup_stores remove_engine_state remove_docker_network \
-    remove_boot_units remove_units engine_image_refs purge_engine_images_if_requested remove_engine_daemon_json warn_leftovers; do
+    remove_boot_units remove_units engine_image_refs purge_engine_images_if_requested remove_engine_daemon_json warn_leftovers \
+    remove_daemon_json_backups report_kept; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/uninstall.sh" >>"$TMP/funcs.sh"
 done
 
@@ -42,6 +43,10 @@ export CRON_DIR="$TMP/etc/cron.d"
 export LOCAL_BIN_DIR="$TMP/usr/local/bin"
 export ENGINE_CONF_DIR="$TMP/etc/panelalpha"
 export FAIL2BAN_DIR="$TMP/etc/fail2ban"
+export LETSENCRYPT_DIR="$TMP/etc/letsencrypt"
+LE_IP_CERT_NAME="panelalpha-engine-ip-cert"
+REMOVE_SYSBOX=0
+REMOVE_DOCKER=0
 ENGINE_SINCE=''
 DOCKER_NETWORK_NAME="pash-default-network"
 TENANT_NETWORK_NAME="pash-tenants"
@@ -366,6 +371,48 @@ check "  and ufw is only unhooked" "yes" "$(logged 'firewall --unhook')"
 reset
 uninstall_firewall >/dev/null
 check "no jail, no fail2ban restart" "no" "$(logged 'systemctl restart fail2ban')"
+
+reset
+stack
+mkdir -p "$FAIL2BAN_DIR/filter.d"
+touch "$FAIL2BAN_DIR/filter.d/panelalpha-sshd.conf" "$FAIL2BAN_DIR/filter.d/panelalpha-api.conf" \
+    "$FAIL2BAN_DIR/filter.d/sshd.conf" "$FAIL2BAN_DIR/panelalpha-ignoreip" "$FAIL2BAN_DIR/panelalpha-api-ignoreip"
+uninstall_firewall >/dev/null
+check "the jail's filters and trusted lists go too, though the jail file was gone" "no no no no" \
+    "$(there "$FAIL2BAN_DIR/filter.d/panelalpha-sshd.conf") $(there "$FAIL2BAN_DIR/filter.d/panelalpha-api.conf") $(there "$FAIL2BAN_DIR/panelalpha-ignoreip") $(there "$FAIL2BAN_DIR/panelalpha-api-ignoreip")"
+check "  fail2ban's own filter stays" "yes" "$(there "$FAIL2BAN_DIR/filter.d/sshd.conf")"
+
+reset
+mkdir -p "$(dirname "$DOCKER_DAEMON_JSON")"
+echo '{}' >"$DOCKER_DAEMON_JSON"
+for t in 1765000001 1765000002 1765000003; do echo '{}' >"$DOCKER_DAEMON_JSON.bak.$t"; done
+out=$(remove_daemon_json_backups)
+check "the copies the Sysbox setup kept of daemon.json go" "0" "$(find "$(dirname "$DOCKER_DAEMON_JSON")" -name 'daemon.json.bak.*' | wc -l)"
+check "  daemon.json stays" "yes" "$(there "$DOCKER_DAEMON_JSON")"
+check "  and it says how many" "info:Removed 3 copies of $DOCKER_DAEMON_JSON the Sysbox setup kept" "$out"
+check "none, nothing said" "" "$(remove_daemon_json_backups)"
+
+reset
+mkdir -p "$LETSENCRYPT_DIR/live/$LE_IP_CERT_NAME"
+printf '#!/bin/bash\nexit 0\n' >"$BIN/sysbox-runc"
+printf '#!/bin/bash\nexit 0\n' >"$BIN/ufw"
+chmod +x "$BIN/sysbox-runc" "$BIN/ufw"
+REMOVE_FIREWALL=0
+REMOVE_SYSBOX=0
+out=$(report_kept 2>&1)
+check "what stays is listed: the address's certificate" "1" "$(grep -c "certbot delete --cert-name $LE_IP_CERT_NAME" <<<"$out")"
+check "  Sysbox and the flag that removes it" "1" "$(grep -c 'Sysbox (sysbox-ce.*--remove-sysbox' <<<"$out")"
+check "  ufw, on" "1" "$(grep -c 'ufw, on, with the SSH allow' <<<"$out")"
+check "  the installer's packages" "1" "$(grep -c 'packages the installer added' <<<"$out")"
+REMOVE_SYSBOX=1
+REMOVE_FIREWALL=1
+rm -rf "$LETSENCRYPT_DIR"
+out=$(report_kept 2>&1)
+check "what was removed is not listed" "0 0 0" \
+    "$(grep -c 'Sysbox' <<<"$out") $(grep -c 'ufw, on' <<<"$out") $(grep -c 'certbot' <<<"$out")"
+rm -f "$BIN/sysbox-runc" "$BIN/ufw"
+REMOVE_SYSBOX=0
+REMOVE_FIREWALL=0
 
 reset
 mkdir -p "$ENGINE_DIR"
