@@ -28,8 +28,8 @@ class SitePasswordGateController extends Controller
             return new Response('', 200);
         }
 
-        $password = SitePasswordProtection::passwordFromBasicHeader($request->header('Authorization'));
-        if ($password !== null && SitePasswordProtection::verifyPassword($user, $password)) {
+        $credentials = SitePasswordProtection::credentialsFromBasicHeader($request->header('Authorization'));
+        if ($credentials !== null && SitePasswordProtection::verifyCredentials($user, $credentials[0], $credentials[1])) {
             return new Response('', 200);
         }
 
@@ -47,7 +47,7 @@ class SitePasswordGateController extends Controller
         }
 
         $error = $request->query('error') === '1';
-        $html = $this->formHtml($error);
+        $html = $this->formHtml($error, SitePasswordProtection::username($user) !== null);
 
         return new Response($html, 401, [
             'Content-Type' => 'text/html; charset=UTF-8',
@@ -66,13 +66,14 @@ class SitePasswordGateController extends Controller
         }
 
         $password = (string) $request->input('password', '');
+        $siteUsername = $request->input('username');
         $redirect = (string) $request->input('redirect', '/');
         if ($redirect === '' || ! str_starts_with($redirect, '/') || str_starts_with($redirect, '//')) {
             $redirect = '/';
         }
 
-        if (! SitePasswordProtection::verifyPassword($user, $password)) {
-            return new Response($this->formHtml(true), 401, [
+        if (! SitePasswordProtection::verifyCredentials($user, is_string($siteUsername) ? $siteUsername : null, $password)) {
+            return new Response($this->formHtml(true, SitePasswordProtection::username($user) !== null), 401, [
                 'Content-Type' => 'text/html; charset=UTF-8',
                 'Cache-Control' => 'no-store',
             ]);
@@ -96,11 +97,15 @@ class SitePasswordGateController extends Controller
         return redirect($redirect)->withCookie($cookie);
     }
 
-    private function formHtml(bool $error): string
+    private function formHtml(bool $error, bool $askUsername = false): string
     {
         $errorHtml = $error
-            ? '<p class="error">Incorrect password.</p>'
+            ? ($askUsername ? '<p class="error">Incorrect username or password.</p>' : '<p class="error">Incorrect password.</p>')
             : '';
+        $usernameField = $askUsername
+            ? '<input type="text" name="username" placeholder="Username" autocomplete="username" autofocus required>'
+            : '';
+        $passwordAutofocus = $askUsername ? '' : ' autofocus';
 
         return <<<HTML
 <!DOCTYPE html>
@@ -116,10 +121,11 @@ class SitePasswordGateController extends Controller
         h1 { font-size: 28px; margin: 0 0 12px; }
         p { margin: 0 0 20px; line-height: 1.4; }
         .error { color: #b42318; }
-        input[type=password] {
+        input[type=password], input[type=text] {
             width: 100%; box-sizing: border-box; padding: 12px 14px;
             border: 1px solid #cfd3e0; border-radius: 4px; font-size: 16px;
         }
+        input[type=text] { margin-bottom: 10px; }
         button {
             margin-top: 14px; width: 100%; padding: 12px 14px; border: 0; border-radius: 4px;
             background: #49495f; color: #fff; font-size: 16px; cursor: pointer;
@@ -135,7 +141,8 @@ class SitePasswordGateController extends Controller
             {$errorHtml}
             <form method="post" action="/_pa_site_password" autocomplete="current-password">
                 <input type="hidden" name="redirect" id="pa-redirect" value="/">
-                <input type="password" name="password" placeholder="Password" autofocus required>
+                {$usernameField}
+                <input type="password" name="password" placeholder="Password" autocomplete="current-password"{$passwordAutofocus} required>
                 <button type="submit">Continue</button>
             </form>
         </div>

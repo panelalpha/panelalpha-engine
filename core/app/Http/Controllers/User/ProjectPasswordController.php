@@ -13,7 +13,7 @@ class ProjectPasswordController extends Controller
     #[OA\Put(
         path: '/projects/{username}/password',
         summary: 'Set site password protection for a project',
-        description: 'Protects all domains of the project (nginx-proxy). Username in Basic Auth is ignored; only the password matters. Host-wide UX is SITE_PASSWORD_AUTH_MODE=custom|basic.',
+        description: 'Protects all domains of the project (nginx-proxy). With `site_username`, Basic Auth and the password form need that username and the password; without it any username passes and only the password matters, and a username set before is removed. Host-wide UX is SITE_PASSWORD_AUTH_MODE=custom|basic.',
         security: [['bearerAuth' => []]],
         tags: ['Projects'],
         parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -23,6 +23,7 @@ class ProjectPasswordController extends Controller
                 required: ['password'],
                 properties: [
                     new OA\Property(property: 'password', type: 'string', minLength: 1, description: 'Site password.', example: 's3cret'),
+                    new OA\Property(property: 'site_username', type: 'string', minLength: 1, maxLength: 64, nullable: true, description: 'The username visitors must give, without a colon. Omit it to accept any username.', example: 'client'),
                 ],
             ),
         ),
@@ -36,7 +37,8 @@ class ProjectPasswordController extends Controller
     {
         $user = $this->projectOr404($username);
 
-        SitePasswordProtection::set($user, (string) $request->validated('password'));
+        $siteUsername = $request->validated('site_username');
+        SitePasswordProtection::set($user, (string) $request->validated('password'), is_string($siteUsername) && $siteUsername !== '' ? $siteUsername : null);
         $user->refresh();
 
         return new UserResource($user);

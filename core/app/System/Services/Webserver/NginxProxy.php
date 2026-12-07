@@ -13,6 +13,7 @@ use App\Models\Setting;
 use App\Models\User;
 use App\System\Privileged;
 use App\System\Project\Domain as ProjectDomain;
+use App\System\Project\SiteIpAccess;
 use App\System\Project\SitePasswordProtection;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Log;
@@ -540,6 +541,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         $templateVars = array_merge(
             $domainVars,
             SitePasswordProtection::nginxTemplateVars($user),
+            SiteIpAccess::nginxTemplateVars($user),
             OverlayDirectives::templateVars((new OverlayStore)->effective($user)),
             CookieIsolation::forDomain($domain, $user, $domainVars['trusted_fronts'] !== []),
             $this->httpAcmeChallengeTemplateVars($domain),

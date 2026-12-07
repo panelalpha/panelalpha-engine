@@ -27,8 +27,17 @@ server {
     access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/access.log combined;
     access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/bytes.log bytes;
     error_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/error.log error;
+@if (!empty($ip_access_enabled))
+    # The project's IP rules; the ACME challenge and the error pages stay open (allow all there).
+@foreach ($ip_access_directives as $directive)
+    {!! $directive !!}
+@endforeach
+@endif
 @if (!empty($http_acme_challenges_enabled))
     location ^~ /.well-known/acme-challenge/ {
+@if (!empty($ip_access_enabled))
+        allow all;
+@endif
         alias {{ $http_acme_challenges_dir }}/;
         default_type text/plain;
     }
@@ -99,6 +108,9 @@ server {
 {!! $site_password_locations !!}
 @endif
     location /{{ $user }}-error-pages/ {
+@if (!empty($ip_access_enabled))
+        allow all;
+@endif
         alias /opt/panelalpha/shared-hosting/webserver-config/error-pages/;
         internal;
     }
@@ -197,6 +209,12 @@ server {
         access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/access.log combined;
         access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/bytes.log bytes;
         error_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/error.log error;
+@if (!empty($ip_access_enabled))
+        # The project's IP rules; the ACME challenge and the error pages stay open (allow all there).
+@foreach ($ip_access_directives as $directive)
+        {!! $directive !!}
+@endforeach
+@endif
         # Connection: upgrade only when the client asked to upgrade. Set per server,
         # not in a main-config map, so a vhost never needs a newer nginx.conf.
         set $pa_connection_upgrade "";
@@ -284,6 +302,9 @@ server {
 {!! $site_password_locations !!}
 @endif
         location /{{ $user }}-error-pages/ {
+@if (!empty($ip_access_enabled))
+            allow all;
+@endif
             alias /opt/panelalpha/shared-hosting/webserver-config/error-pages/;
             internal;
         }
@@ -361,6 +382,12 @@ server {
 @endif
     access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/access.log combined;
     error_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/error.log error;
+@if (!empty($ip_access_enabled))
+    # The project's IP rules; the ACME challenge and the error pages stay open (allow all there).
+@foreach ($ip_access_directives as $directive)
+    {!! $directive !!}
+@endforeach
+@endif
     # Connection: upgrade only when the client asked to upgrade. Set per server,
     # not in a main-config map, so a vhost never needs a newer nginx.conf.
     set $pa_connection_upgrade "";

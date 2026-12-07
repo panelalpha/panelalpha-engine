@@ -24,6 +24,11 @@ class SitePasswordProtection
 
     public const string DETAIL_VERSION = 'site_password_version';
 
+    /** When set, Basic auth and the password form must name exactly this user; otherwise any username passes. */
+    public const string DETAIL_USERNAME = 'site_password_username';
+
+    public const int USERNAME_MAX_LENGTH = 64;
+
     public const string MODE_CUSTOM = 'custom';
 
     public const string MODE_BASIC = 'basic';
@@ -57,6 +62,21 @@ class SitePasswordProtection
         return is_string($hash) && $hash !== '' ? $hash : null;
     }
 
+    public static function username(User $user): ?string
+    {
+        $username = $user->getDetails()[self::DETAIL_USERNAME] ?? null;
+
+        return is_string($username) && $username !== '' ? $username : null;
+    }
+
+    /** A Basic auth user-id cannot hold a colon, and control characters would break the header. */
+    public static function isValidUsername(string $username): bool
+    {
+        return $username !== ''
+            && mb_strlen($username) <= self::USERNAME_MAX_LENGTH
+            && preg_match('/[:\x00-\x1F\x7F]/', $username) !== 1;
+    }
+
     public static function version(User $user): int
     {
         $version = $user->getDetails()[self::DETAIL_VERSION] ?? 1;
@@ -65,13 +85,17 @@ class SitePasswordProtection
     }
 
     /**
-     * Set or replace the project site password and rebuild nginx-proxy vhosts.
+     * Set or replace the project site password and rebuild nginx-proxy vhosts. Without a username any username
+     * passes, and one stored before is forgotten.
      */
-    public static function set(User $user, string $password): void
+    public static function set(User $user, string $password, ?string $username = null): void
     {
         $password = self::normalizePassword($password);
         if ($password === '') {
             throw new \InvalidArgumentException('Password must not be empty.');
+        }
+        if ($username !== null && ! self::isValidUsername($username)) {
+            throw new \InvalidArgumentException('Username must be 1-'.self::USERNAME_MAX_LENGTH.' characters without a colon or control characters.');
         }
 
         $version = self::version($user);
@@ -84,6 +108,13 @@ class SitePasswordProtection
             self::DETAIL_HASH => password_hash($password, PASSWORD_BCRYPT),
             self::DETAIL_VERSION => $version,
         ]);
+        $details = $user->getDetails();
+        if ($username === null) {
+            unset($details[self::DETAIL_USERNAME]);
+        } else {
+            $details[self::DETAIL_USERNAME] = $username;
+        }
+        $user->details = $details;
         $user->save();
 
         self::enforce($user);
@@ -109,6 +140,7 @@ class SitePasswordProtection
             $details[self::DETAIL_ENABLED],
             $details[self::DETAIL_HASH],
             $details[self::DETAIL_VERSION],
+            $details[self::DETAIL_USERNAME],
         );
         $user->details = $details;
     }
@@ -116,9 +148,21 @@ class SitePasswordProtection
     /** Rebuilds the vhosts and tunnel origins so the current password state applies. */
     private static function enforce(User $user): void
     {
-        self::applyWebserver($user);
-        self::syncCloudflareOrigins($user);
+        self::rebuildVhosts($user, 'Site password protection');
+        self::syncTunnelOrigins($user);
         self::reclaimFrameworkCacheOwnership();
+    }
+
+    /** Whether the host proxy in front of this project applies its vhost gates (the password, the IP rules). */
+    public static function enforcedFor(User $user): bool
+    {
+        $webserver = (new System)->webserver();
+        if ($webserver->getCurrentWebserver() === 'nginx-proxy') {
+            return true;
+        }
+
+        // Behind an edge server the internal nginx-proxy still fronts the Docker projects.
+        return $user->getTemplate() === 'dind' && $webserver->isEdge();
     }
 
     public static function verifyPassword(User $user, string $password): bool
@@ -131,10 +175,29 @@ class SitePasswordProtection
         return password_verify($password, $hash);
     }
 
+    /** The password, and the username when the project has one. */
+    public static function verifyCredentials(User $user, ?string $username, string $password): bool
+    {
+        $expected = self::username($user);
+        if ($expected !== null && ($username === null || ! hash_equals($expected, $username))) {
+            return false;
+        }
+
+        return self::verifyPassword($user, $password);
+    }
+
     /**
      * Extract password from an Authorization: Basic header; the username is ignored and may be empty.
      */
     public static function passwordFromBasicHeader(?string $authorization): ?string
+    {
+        return self::credentialsFromBasicHeader($authorization)[1] ?? null;
+    }
+
+    /**
+     * @return array{0: string, 1: string}|null username and password of an Authorization: Basic header
+     */
+    public static function credentialsFromBasicHeader(?string $authorization): ?array
     {
         if ($authorization === null || $authorization === '') {
             return null;
@@ -151,7 +214,7 @@ class SitePasswordProtection
             return null;
         }
 
-        return substr($decoded, $pos + 1);
+        return [substr($decoded, 0, $pos), substr($decoded, $pos + 1)];
     }
 
     public static function cookieValue(User $user): string
@@ -266,13 +329,14 @@ NGINX;
             .'        proxy_set_header Content-Length "";';
     }
 
-    private static function applyWebserver(User $user): void
+    /** Rewrites every vhost of the project and reloads the proxy, so a gate change applies before the call answers. */
+    public static function rebuildVhosts(User $user, string $what): void
     {
         $system = new System;
         $webserver = $system->webserver()->getCurrentWebserver();
         if ($webserver !== 'nginx-proxy') {
             Log::warning(
-                "Site password protection is configured for project '{$user->username}', "
+                "{$what} is configured for project '{$user->username}', "
                 ."but webserver is '{$webserver}' (only nginx-proxy enforces it)."
             );
         }
@@ -296,10 +360,10 @@ NGINX;
     }
 
     /**
-     * Cloudflare tunnels bypass host nginx; when a password is set, hairpin
-     * origin through host.docker.internal so the same vhost auth applies.
+     * Cloudflare tunnels bypass host nginx; while a vhost gate is on, the origin
+     * hairpins through the host proxy so the same gate applies.
      */
-    private static function syncCloudflareOrigins(User $user): void
+    public static function syncTunnelOrigins(User $user): void
     {
         if ($user->getTemplate() !== 'dind') {
             return;
@@ -315,7 +379,7 @@ NGINX;
             }
         } catch (\Throwable $e) {
             Log::warning(
-                "Failed to sync Cloudflare tunnel origins after site password change for {$user->username}: "
+                "Failed to sync Cloudflare tunnel origins after a site gate change for {$user->username}: "
                 .$e->getMessage()
             );
         }

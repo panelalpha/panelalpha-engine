@@ -12,6 +12,7 @@ use App\Models\User;
 use App\System;
 use App\System\Privileged;
 use App\System\Project\Dind;
+use App\System\Project\SiteIpAccess;
 use App\System\Project\SitePasswordProtection;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Collection;
@@ -320,9 +321,9 @@ class Cloudflare
             throw new CloudflareException('Upstream port must be 1-65535.');
         }
 
-        $passwordOn = SitePasswordProtection::isEnabled($user);
-        if ($passwordOn) {
-            // Hairpin through host nginx-proxy so the site password gate applies.
+        $gated = SitePasswordProtection::isEnabled($user) || SiteIpAccess::hasRules($user);
+        if ($gated) {
+            // Hairpin through host nginx-proxy so the site password and IP rules apply.
             [$origin, $originRequest] = self::hostProxyIngress($user, $domain, $rules);
         } else {
             $origin = CloudflareApi::originServiceUrl($upstreamPort);

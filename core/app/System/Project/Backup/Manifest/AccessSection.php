@@ -8,9 +8,10 @@ use App\Models\BackupSchedule;
 use App\Models\ProxyRule;
 use App\Models\User;
 use App\System\Project as UserProject;
+use App\System\Project\SiteIpAccess;
 use App\System\Project\SitePasswordProtection;
 
-/** How the project is reached and kept: site password, overlay, public routing, its own proxy rules, its backup schedule, its settings. */
+/** How the project is reached and kept: site password, IP rules, overlay, public routing, its own proxy rules, its backup schedule, its settings. */
 final class AccessSection implements ManifestSection
 {
     public function name(): string
@@ -25,6 +26,7 @@ final class AccessSection implements ManifestSection
 
         return [
             'site_password' => $this->sitePassword($user),
+            'ip_access' => SiteIpAccess::rules($user),
             'overlay' => $details[OverlayStore::DETAIL_OVERLAY] ?? null,
             'overlay_show_global' => $details[OverlayStore::DETAIL_SHOW_GLOBAL] ?? null,
             'public_routing' => $details[ProjectPublicRouting::DETAIL] ?? null,
@@ -34,13 +36,14 @@ final class AccessSection implements ManifestSection
         ];
     }
 
-    /** @return array{enabled: bool, hash: ?string, version: int} */
+    /** @return array{enabled: bool, hash: ?string, version: int, username: ?string} */
     private function sitePassword(User $user): array
     {
         return [
             'enabled' => SitePasswordProtection::isEnabled($user),
             'hash' => SitePasswordProtection::passwordHash($user),
             'version' => SitePasswordProtection::version($user),
+            'username' => SitePasswordProtection::username($user),
         ];
     }
 

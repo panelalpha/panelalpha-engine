@@ -64,6 +64,7 @@ use App\Http\Controllers\User\Pgsql\PrivilegesController as PgsqlPrivilegesContr
 use App\Http\Controllers\User\Pgsql\UserController as PgsqlUserController;
 use App\Http\Controllers\User\PgsqlController;
 use App\Http\Controllers\User\PhpController as UserPhpController;
+use App\Http\Controllers\User\ProjectIpAccessController;
 use App\Http\Controllers\User\ProjectMetricsController;
 use App\Http\Controllers\User\ProjectOverlayController;
 use App\Http\Controllers\User\ProjectPasswordController;
@@ -227,6 +228,9 @@ $projectRoutes = function (): void {
     Route::put('/{username}/unsuspend', [UserController::class, 'unsuspend']);
     Route::put('/{username}/password', [ProjectPasswordController::class, 'update']);
     Route::delete('/{username}/password', [ProjectPasswordController::class, 'destroy']);
+    Route::get('/{username}/ip-access', [ProjectIpAccessController::class, 'index']);
+    Route::post('/{username}/ip-access/rules', [ProjectIpAccessController::class, 'store']);
+    Route::delete('/{username}/ip-access/rules/{id}', [ProjectIpAccessController::class, 'destroy']);
     Route::get('/{username}/overlay', [ProjectOverlayController::class, 'show']);
     Route::put('/{username}/overlay', [ProjectOverlayController::class, 'update']);
     Route::delete('/{username}/overlay', [ProjectOverlayController::class, 'destroy']);

@@ -73,6 +73,12 @@ final class ApiFeatures
     /** GET /projects/{username}/metrics/history carries the project's disk use per hour beside its CPU and memory. */
     public const PROJECT_DISK_HISTORY = 'project_disk_history';
 
+    /** GET /projects/{username}/ip-access, POST /projects/{username}/ip-access/rules and DELETE /projects/{username}/ip-access/rules/{id} exist. */
+    public const SITE_IP_ACCESS = 'site_ip_access';
+
+    /** PUT /projects/{username}/password takes `site_username`, which visitors must then give with the password. */
+    public const SITE_PASSWORD_USERNAME = 'site_password_username';
+
     /** @var list<string> */
     public const ALL = [
         self::PROJECT_SOURCE,
@@ -90,5 +96,7 @@ final class ApiFeatures
         self::BACKUP_KEY_READING_ONLY,
         self::PGSQL_DATABASES,
         self::PROJECT_DISK_HISTORY,
+        self::SITE_IP_ACCESS,
+        self::SITE_PASSWORD_USERNAME,
     ];
 }

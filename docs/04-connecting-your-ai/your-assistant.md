@@ -114,7 +114,7 @@ A tool has to be in an enabled group (or named in `MCP_TOOLS`), allowed by the p
 
 ### How many tools the assistant loads
 
-The full list is 354 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
+The full list is 357 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
 
 - `search_tools` finds any other tool by what it does, for example `mysql user` or `cron`.
 - `execute_tools` runs the tool it found.
@@ -413,7 +413,10 @@ pae mcp:tool:list
 | `project_get` | Get a project |
 | `project_list` | List projects (paginated) |
 | `project_list_all` | List all projects (no pagination) |
-| `project_password_set` | Set a password visitors must type before they see the site |
+| `project_ip_access_list` | List the addresses a project lets in or keeps out |
+| `project_ip_access_rule_add` | Let an address or range in, or keep it out, on every domain of a project |
+| `project_ip_access_rule_delete` | Remove one of those rules |
+| `project_password_set` | Set a password visitors must type before they see the site, optionally with a username |
 | `project_password_unset` | Remove that password |
 | `project_overlay_delete` | Remove a project's own overlay and show the global one on it again |
 | `project_overlay_get` | Read a project's overlay and whether the global one reaches it |

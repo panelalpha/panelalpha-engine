@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'MARKDOWN'
     Set site password protection for a project
 
-    Protects all domains of the project (nginx-proxy). Username in Basic Auth is ignored; only the password matters. Host-wide UX is SITE_PASSWORD_AUTH_MODE=custom|basic.
+    Protects all domains of the project (nginx-proxy). With `site_username`, Basic Auth and the password form need that username and the password; without it any username passes and only the password matters, and a username set before is removed. Host-wide UX is SITE_PASSWORD_AUTH_MODE=custom|basic.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]
@@ -50,6 +50,7 @@ class ProjectPasswordSetTool extends ApiTool
     {
         return [
             'password',
+            'site_username',
         ];
     }
 
@@ -71,6 +72,7 @@ class ProjectPasswordSetTool extends ApiTool
         return [
             'name' => $schema->string()->required(),
             'password' => $schema->string()->min(1)->description('Site password. Example: s3cret.')->required(),
+            'site_username' => $schema->string()->min(1)->max(64)->description('The username visitors must give, without a colon. Omit it to accept any username. Example: client.'),
         ];
     }
 }

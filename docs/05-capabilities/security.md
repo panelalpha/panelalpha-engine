@@ -18,7 +18,7 @@ Remove the password from this project.
 
 The site opens with no prompt.
 
-The password box is the usual prompt. The whole engine can use the browser's own login window instead. Both accept the same password. In the browser window the name beside the password is ignored. That choice is one setting, `SITE_PASSWORD_AUTH_MODE`: `custom` is the page, and it is the default, and `basic` is the browser window. Changing a setting: [Install](../02-getting-started/install.md#change-a-setting).
+The password box is the usual prompt. The whole engine can use the browser's own login window instead. Both accept the same password. In the browser window the name beside the password is ignored, unless you gave the password a username too: then the page asks for both, and the browser window needs exactly that name. That choice is one setting, `SITE_PASSWORD_AUTH_MODE`: `custom` is the page, and it is the default, and `basic` is the browser window. Changing a setting: [Install](../02-getting-started/install.md#change-a-setting).
 
 A monitor that checks the site without sending the password gets "not allowed" and reports the site as down. Give the monitor the password.
 
@@ -27,6 +27,18 @@ Let's Encrypt can still confirm you control the domain. That check is not behind
 A Cloudflare tunnel on the project is checked the same way. This is enforced on the webserver a normal install uses.
 
 Every wrong password, on any site, is written with the visitor's address to one file, `/opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/site-password.log`. A first visit, the password page itself and a correct password are not. After 10 wrong passwords in 10 minutes, fail2ban bans that address for an hour, the same kind of ban as below. Behind Cloudflare this ban does not stop anyone. Through a proxied DNS record the log names the real visitor, but their requests reach the server from Cloudflare's addresses, which the ban does not block. Through a Cloudflare tunnel every visitor arrives from the project's own address on the server, which is never banned, since that would cut the project off.
+
+## Who may open a site
+
+Besides a password, a project can let in or keep out addresses: single addresses or whole ranges, IPv4 and IPv6. They cover every address of the project, like the password.
+
+```text
+Let only 203.0.113.0/24 open this project, and keep 203.0.113.9 out.
+```
+
+What you should see: a visitor from an address that is not let in, or that is kept out, gets "forbidden" (403). Keeping an address out always wins. As long as nothing is let in, everyone else still opens the site; the first address you let in turns the project into a list, and from then on only the addresses on it get in. Let's Encrypt can still confirm the domain, so certificates keep renewing.
+
+Behind Cloudflare with a proxied DNS record the rules see the real visitor. Through a Cloudflare tunnel they do not: every visitor arrives from the project's own address on the server, so an address kept out still gets in that way, and a project that lets in only some addresses refuses every tunnel visitor. Limit a tunnel hostname in Cloudflare (Cloudflare Access) instead. Like the password, this is enforced on the webserver a normal install uses.
 
 ## The most important setting on this page
 
