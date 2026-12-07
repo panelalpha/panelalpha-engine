@@ -1106,7 +1106,7 @@ OUT;
     /**
      * remix-project names `image: remixproject/remix-ide:$TAG` and ships no .env, so compose
      * interpolates an empty tag and the daemon answers for it -- on every install, with nothing a
-     * reader can act on (Monitoring problem group f47946fab190e629).
+     * reader can act on.
      */
     public function test_an_image_left_with_an_empty_tag_is_named(): void
     {
@@ -3278,7 +3278,7 @@ OUT;
     }
 
     /**
-     * PanelAlpha Monitoring problem group 0065926dc25056e1: `npm ci` for a Nuxt project could not read a tarball from
+     * `npm ci` for a Nuxt project could not read a tarball from
      * the mirror the repository's own package-lock.json pins, and the log quoted npm's block with no cause.
      */
     public function test_a_dependency_the_mirror_would_not_serve_names_the_registry_the_project_pins(): void

@@ -1041,7 +1041,7 @@ NPMUSAGE;
      * compiler: cmd/go names it on a line of its own, with no `imports` in
      * front, and no CAUSE pattern knew that line -- so the region stayed on
      * the whole tail and the deploy reported a raw go error (ongrid, engine
-     * 2.3.0, Monitoring problem group 542df6bd91ce567c).
+     * 2.3.0).
      */
     public function test_a_go_dependency_excluded_by_a_build_constraint_leads(): void
     {
