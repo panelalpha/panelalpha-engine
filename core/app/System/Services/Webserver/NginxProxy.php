@@ -209,10 +209,13 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         return $vars;
     }
 
-    /** A port an app-lite area listens on by itself: anything but 80 and 443, which belong to the front. */
-    private static function isOwnAppLitePort(int $port): bool
+    /**
+     * A port an app-lite area listens on by itself: anything but 80 and 443, which belong to the front. No port at
+     * all (a Community panel has no Admin Area, so APP_LITE_AA_PORT is empty) is not one.
+     */
+    private static function isOwnAppLitePort(?int $port): bool
     {
-        return $port >= 1 && $port <= 65535 && ! in_array($port, self::LISTEN_PORTS, true);
+        return $port !== null && $port >= 1 && $port <= 65535 && ! in_array($port, self::LISTEN_PORTS, true);
     }
 
     /**

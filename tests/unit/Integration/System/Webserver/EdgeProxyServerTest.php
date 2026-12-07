@@ -441,7 +441,7 @@ class EdgeProxyServerTest extends TestCase
 
     public function test_the_internal_nginx_proxy_keeps_the_admin_area_on_its_own_port(): void
     {
-        // PA-467: behind an edge server the main config leaves :8443 to the app-lite vhost, so that vhost has to stay.
+        // Behind an edge server the main config leaves :8443 to the app-lite vhost, so that vhost has to stay.
         $this->currentWebserver('nginx-proxy');
         config(['env.APP_LITE_PROXY_ENABLED' => true, 'env.APP_LITE_AA_PORT' => 8443, 'env.APP_LITE_CA_PORT' => null]);
         $this->appLiteTemplate();
@@ -486,6 +486,28 @@ class EdgeProxyServerTest extends TestCase
         $this->assertStringContainsString('listen '.$this->address().':8443 ssl default_server;', $appLite);
         $this->assertStringContainsString('listen '.$this->address().':443 ssl;', $appLite);
         $this->assertStringContainsString('server_name client.test;', $appLite);
+    }
+
+    public function test_a_community_panel_without_an_admin_area_port_rebuilds_both_fronts(): void
+    {
+        // A Community panel has no Admin Area, so APP_LITE_AA_PORT is empty and Config::getIntValue() is null.
+        // Every full rebuild threw a TypeError in appLiteAaPorts(), so switches rolled back and panel deploys failed.
+        $this->currentWebserver('nginx-proxy');
+        config(['env.APP_LITE_PROXY_ENABLED' => true, 'env.APP_LITE_AA_PORT' => '', 'env.APP_LITE_CA_PORT' => null, 'env.APP_LITE_CA_DOMAIN' => 'client.test']);
+        $this->appLiteTemplate();
+
+        (new NginxProxy($this->host))->rebuildConfig([]);
+
+        $appLite = $this->host->files[self::PROXY.'/vhosts/app-lite.conf'];
+        $this->assertStringContainsString('listen '.$this->address().':443 ssl;', $appLite);
+        $this->assertDoesNotMatchRegularExpression('/^\s*listen \S*:?8443\b/m', $appLite);
+        $this->assertDoesNotMatchRegularExpression('/^\s*listen \S*:?8443\b/m', $this->host->files[self::PROXY.'/nginx.conf']);
+
+        // Behind an edge the client area is the edge's and there is no Admin Area port, so no app-lite vhost is left.
+        (new NginxProxy($this->host))->internal()->rebuildConfig([]);
+
+        $this->assertArrayNotHasKey(self::PROXY.'/vhosts/app-lite.conf', $this->host->files);
+        $this->assertDoesNotMatchRegularExpression('/^\s*listen \S*:?8443\b/m', $this->host->files[self::PROXY.'/nginx.conf']);
     }
 
     public function test_an_internal_docker_vhost_is_plain_loopback_and_passes_the_visitors_scheme_on(): void
