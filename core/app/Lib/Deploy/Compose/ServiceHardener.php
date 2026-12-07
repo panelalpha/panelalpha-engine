@@ -58,6 +58,16 @@ final class ServiceHardener
     ];
 
     /**
+     * Capabilities outside {@see DEFAULT_CAPABILITIES} with a default one that covers what a service uses them
+     * for. DAC_READ_SEARCH (read and search past file permissions) is left out of Docker's defaults for
+     * open_by_handle_at(2), not for file access, which DAC_OVERRIDE already grants: a database image that drops
+     * everything and adds it back (postgres scanning its data directory at start) runs on DAC_OVERRIDE instead.
+     *
+     * @var array<string, string>
+     */
+    private const DEFAULT_STAND_INS = ['DAC_READ_SEARCH' => 'DAC_OVERRIDE'];
+
+    /**
      * Sysctls scoped to the service's own network namespace; every other one
      * is removed ({@see withNamespacedSysctls()}).
      *
@@ -811,7 +821,8 @@ final class ServiceHardener
 
     /**
      * Keeps the `cap_add` entries in {@see DEFAULT_CAPABILITIES}, so a service that drops everything and
-     * adds back CHOWN/SETUID/SETGID can still drop to its own user. ALL, SYS_ADMIN and the rest go.
+     * adds back CHOWN/SETUID/SETGID can still drop to its own user; one with a {@see DEFAULT_STAND_INS}
+     * entry is replaced by it. ALL, SYS_ADMIN and the rest go.
      *
      * @param  array<string, mixed>  $service
      * @return array<string, mixed>
@@ -840,11 +851,13 @@ final class ServiceHardener
             }
             $bare = preg_replace('/^CAP_/', '', strtoupper(trim($capability)));
             if (in_array($bare, self::DEFAULT_CAPABILITIES, true)) {
-                $kept[] = trim($capability);
+                $kept[$bare] ??= trim($capability);
+            } elseif (isset(self::DEFAULT_STAND_INS[$bare])) {
+                $kept[self::DEFAULT_STAND_INS[$bare]] ??= self::DEFAULT_STAND_INS[$bare];
             }
         }
 
-        return $kept;
+        return array_values($kept);
     }
 
     /**

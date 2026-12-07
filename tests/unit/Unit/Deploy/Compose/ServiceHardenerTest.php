@@ -278,6 +278,24 @@ class ServiceHardenerTest extends TestCase
         );
     }
 
+    /**
+     * jawanndenn's postgres drops everything and adds DAC_READ_SEARCH back; without it the entrypoint's
+     * `find /var/lib/postgresql/data` is denied and the database restarts forever.
+     */
+    public function test_dac_read_search_is_replaced_by_dac_override(): void
+    {
+        $service = ServiceHardener::harden('postgres', [
+            'image' => 'postgres:17.5-alpine3.21',
+            'cap_drop' => ['ALL'],
+            'cap_add' => ['CHOWN', 'DAC_READ_SEARCH', 'FOWNER', 'SETGID', 'SETUID'],
+        ]);
+
+        $this->assertSame(['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETGID', 'SETUID'], $service['cap_add']);
+        // Asked for both, it is listed once.
+        $both = ServiceHardener::harden('db', ['image' => 'postgres', 'cap_add' => ['CAP_DAC_OVERRIDE', 'CAP_DAC_READ_SEARCH']]);
+        $this->assertSame(['CAP_DAC_OVERRIDE'], $both['cap_add']);
+    }
+
     public function test_a_single_capability_written_as_a_string_is_kept_as_a_list(): void
     {
         $service = ServiceHardener::harden('app', ['image' => 'acme/app', 'cap_add' => 'NET_BIND_SERVICE']);

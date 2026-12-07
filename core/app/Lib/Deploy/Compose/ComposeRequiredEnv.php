@@ -263,8 +263,9 @@ final class ComposeRequiredEnv
     }
 
     /**
-     * Variables a datastore's other init settings are written as, bare (`POSTGRES_USER=${DB_USER}`), which
-     * nothing sets: the database falls back to its default while the app connects as nobody.
+     * Variables a datastore's other init settings are written as, bare (`POSTGRES_USER=${DB_USER}`) or required
+     * (`POSTGRES_DB: ${JAWANNDENN_POSTGRES_NAME:?}`), which nothing sets: bare, the database falls back to its
+     * default while the app connects as nobody; required, compose refuses to interpolate and nothing starts.
      *
      * @return list<string>
      */
@@ -291,7 +292,8 @@ final class ComposeRequiredEnv
     }
 
     /**
-     * Only the bare form: a default or a `:?` is the author's own choice.
+     * The bare and the required (`:?` / `?`) forms: a default is the author's own choice, while a required
+     * user or database name is only a value nobody filled in, and any name works for a database this file creates.
      *
      * @param  array<string, mixed>  $service
      * @return list<string>
@@ -303,7 +305,7 @@ final class ComposeRequiredEnv
         $declared = self::environmentOf($service['environment'] ?? null);
         foreach (array_diff(SidecarDialects::initVariablesFor($engine), $passwords) as $key) {
             if (preg_match(self::WHOLE_REFERENCE, trim((string) ($declared[$key] ?? '')), $m) === 1
-                && ($m[2] ?? '') === ''
+                && in_array($m[2] ?? '', ['', ':?', '?'], true)
             ) {
                 $names[] = $m[1];
             }

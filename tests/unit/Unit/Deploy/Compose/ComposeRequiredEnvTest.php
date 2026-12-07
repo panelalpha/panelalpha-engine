@@ -250,6 +250,41 @@ YAML;
         ));
     }
 
+    /**
+     * jawanndenn: the database's user and name are required (`${JAWANNDENN_POSTGRES_USER:?}`) and nothing in
+     * the repository sets them, so compose refused to interpolate the file and the deploy failed at running.
+     */
+    public function test_a_databases_required_user_and_name_variables_get_the_engines_defaults(): void
+    {
+        $yaml = <<<'YAML'
+services:
+  postgres:
+    image: postgres:17.5-alpine3.21
+    environment:
+      POSTGRES_USER: ${JAWANNDENN_POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${JAWANNDENN_POSTGRES_PASSWORD:?}
+      POSTGRES_DB: ${JAWANNDENN_POSTGRES_NAME?set the database name}
+  jawanndenn:
+    build: .
+    environment:
+      JAWANNDENN_POSTGRES_NAME: ${JAWANNDENN_POSTGRES_NAME:?}
+      JAWANNDENN_POSTGRES_USER: ${JAWANNDENN_POSTGRES_USER:?}
+      JAWANNDENN_POSTGRES_PASSWORD: ${JAWANNDENN_POSTGRES_PASSWORD:?}
+YAML;
+
+        $missing = ComposeRequiredEnv::missing([['dir' => '', 'yaml' => $yaml]], [], self::SEED);
+
+        $this->assertSame('app', $missing['JAWANNDENN_POSTGRES_USER']);
+        $this->assertSame('app', $missing['JAWANNDENN_POSTGRES_NAME']);
+        $this->assertSame(ComposePlaceholders::requiredSecretValue('JAWANNDENN_POSTGRES_PASSWORD', self::SEED), $missing['JAWANNDENN_POSTGRES_PASSWORD']);
+        // The project's own values win.
+        $this->assertSame(['JAWANNDENN_POSTGRES_PASSWORD'], array_keys(ComposeRequiredEnv::missing(
+            [['dir' => '', 'yaml' => $yaml]],
+            ['JAWANNDENN_POSTGRES_USER' => 'poll', 'JAWANNDENN_POSTGRES_NAME' => 'poll'],
+            self::SEED
+        )));
+    }
+
     public function test_another_way_in_the_author_chose_is_kept(): void
     {
         $trust = "services:\n  db:\n    image: postgres\n    env_file: .env\n    environment:\n      POSTGRES_HOST_AUTH_METHOD: trust\n";
