@@ -371,6 +371,11 @@ class Dind implements DeployableDindProject, Runtime
         $this->accountTeardown()->cancelRunningDeploy();
     }
 
+    public function takeDownFirstDeployStack(): bool
+    {
+        return $this->accountTeardown()->takeDownFirstDeployStack();
+    }
+
     public function preCheckFromSources(): void
     {
         $this->assertHostHasRoomToDeploy();
