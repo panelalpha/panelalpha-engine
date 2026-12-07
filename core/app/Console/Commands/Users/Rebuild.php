@@ -352,7 +352,20 @@ class Rebuild extends ProjectFleetCommand
             $this->withWebserverConfig(fn () => $project->rebuildDomains());
             $project->waitForAllRunning();
             $this->withWebserverConfig(fn () => $project->reloadWebserver());
+            if ($this->option('webserver-switch')) {
+                $this->withWebserverConfig(fn () => $this->routeOwnSitesOnFront($user));
+            }
         }
+    }
+
+    /**
+     * This project's sites on the front, right after its rebuild: the PHP webserver it moved to serves them now, and
+     * without this the front keeps sending them to the one the switch replaced until the host-wide render at the end,
+     * which on a fleet of a hundred projects is minutes of 502 for every site rebuilt early.
+     */
+    private function routeOwnSitesOnFront(User $user): void
+    {
+        $this->system->webserver()->routeOnFront(...$user->getDomains());
     }
 
     protected function finished(User $user): string

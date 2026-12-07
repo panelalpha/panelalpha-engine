@@ -7,6 +7,7 @@ use App\Exceptions\DeployAlreadyRunningException;
 use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Source\ArchiveImportMode;
+use App\Models\Domain as DomainModel;
 use App\Models\User;
 use App\System;
 use App\System\Project;
@@ -81,6 +82,21 @@ class RebuildCommandTest extends TestCase
                     public function rebuildDomains(): void
                     {
                         $this->test->calls[] = 'host vhosts';
+                    }
+
+                    public function routeOnFront(DomainModel ...$domains): void
+                    {
+                        $lock = Cache::lock(Rebuild::WEBSERVER_CONFIG_LOCK, 1);
+                        $held = $lock->get();
+                        if ($held) {
+                            $lock->release();
+                        }
+                        foreach ($domains as $domain) {
+                            $this->test->calls[] = 'route '.$domain->domain;
+                            if (! $held) {
+                                $this->test->lockedDuring[] = 'route '.$domain->domain;
+                            }
+                        }
                     }
                 };
             }
@@ -261,7 +277,7 @@ class RebuildCommandTest extends TestCase
         $this->assertSame(0, $this->rebuild(['--all' => true, '--webserver-switch' => true, '--concurrency' => '1']));
 
         $this->assertSame([
-            'alice rebuild', 'alice domains', 'alice wait', 'alice reload',
+            'alice rebuild', 'alice domains', 'alice wait', 'alice reload', 'route alice.example.test',
             'bob rebuild',
             'carol rebuild',
             'host vhosts',
@@ -274,6 +290,20 @@ class RebuildCommandTest extends TestCase
             strpos($this->printed, "Rebuilding project 'carol'"),
             'every PHP project before any container project',
         );
+    }
+
+    /**
+     * A site is down only while its own project is rebuilt: the front routes it through the new PHP webserver as soon
+     * as that project is done, not when the whole fleet is, which on a hundred projects is minutes of 502.
+     */
+    public function test_a_webserver_switch_routes_each_project_as_soon_as_it_is_rebuilt(): void
+    {
+        $this->assertSame(0, $this->rebuild(['--all' => true, '--webserver-switch' => true, '--concurrency' => '1']));
+
+        $calls = array_values(array_filter($this->calls, static fn ($call): bool => is_string($call)));
+        $this->assertSame('route alice.example.test', $calls[4], 'right after its own project is rebuilt and reloaded');
+        $this->assertSame('bob rebuild', $calls[5], 'before the next project is started');
+        $this->assertSame('host vhosts', $calls[array_key_last($calls)], 'the host-wide render still ends the switch');
     }
 
     /**
@@ -424,14 +454,17 @@ class RebuildCommandTest extends TestCase
     {
         $this->assertSame(0, $this->rebuild(['--project' => 'alice', '--webserver-switch' => true, '--switch-member' => true, '--wipe-vhosts-dir' => true]));
 
-        $this->assertSame(['alice wipe configs', 'alice rebuild', 'alice domains', 'alice wait', 'alice reload'], $this->calls);
+        $this->assertSame(
+            ['alice wipe configs', 'alice rebuild', 'alice domains', 'alice wait', 'alice reload', 'route alice.example.test'],
+            $this->calls,
+        );
     }
 
     public function test_one_project_of_a_switch_writes_and_reloads_the_webserver_config_only_while_it_holds_the_lock(): void
     {
         $this->assertSame(0, $this->rebuild(['--project' => 'alice', '--webserver-switch' => true, '--switch-member' => true, '--wipe-vhosts-dir' => true]));
 
-        $this->assertSame(['alice wipe configs', 'alice domains', 'alice reload'], $this->lockedDuring);
+        $this->assertSame(['alice wipe configs', 'alice domains', 'alice reload', 'route alice.example.test'], $this->lockedDuring);
         $lock = Cache::lock(Rebuild::WEBSERVER_CONFIG_LOCK, 1);
         $this->assertTrue($lock->get(), 'and it is let go');
         $lock->release();

@@ -392,6 +392,26 @@ class Webserver implements WebserverInterface
     }
 
     /**
+     * One project's sites on the front, which a PHP webserver switch asks of each project as it finishes: a site is
+     * down only while its own project is rebuilt, not until the whole fleet is. The PHP backend is left out, since the
+     * project's rebuild has just rendered and reloaded it; a whole-host rewrite of a shared (Open)LiteSpeed backend per
+     * project would restart it for every one of them.
+     */
+    public function routeOnFront(Domain ...$domains): void
+    {
+        $front = $this->driver();
+        if ($domains === [] || ($front instanceof AbstractWebserver && $front->rewritesEverySite())) {
+            return;
+        }
+        $internal = $this->internalProxyDriver();
+        foreach ($domains as $domain) {
+            $front->rebuildDomainConfig($domain);
+            $internal?->rebuildDomainConfig($domain);
+        }
+        $this->reloadRouting();
+    }
+
+    /**
      * @param  ?array<Domain>  $domains
      */
     public function rebuildConfig(?array $domains = null): void
