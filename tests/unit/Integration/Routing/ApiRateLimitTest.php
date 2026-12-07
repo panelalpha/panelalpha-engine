@@ -2,13 +2,19 @@
 
 namespace Tests\Integration\Routing;
 
+use App\Auth\TokenAbilities;
+use App\Models\Admin;
+use App\Support\RateLimitWindow;
+use Illuminate\Cache\RateLimiter as CacheRateLimiter;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Cache\RateLimiting\Unlimited;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Http\Request;
-use Illuminate\Routing\Middleware\ThrottleRequests;
+use App\Http\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Route;
+use Tests\Support\InMemoryDatabase;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
@@ -18,6 +24,14 @@ use Tests\TestCase;
  */
 class ApiRateLimitTest extends TestCase
 {
+    use InMemoryDatabase;
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
     public function test_the_api_group_is_throttled(): void
     {
         $group = $this->app->make(HttpKernel::class)->getMiddlewareGroups()['api'];
@@ -62,6 +76,71 @@ class ApiRateLimitTest extends TestCase
 
         // Another address has its own bucket.
         $this->assertSame(404, $this->exchangeFrom(TestNetwork::public2(24)));
+    }
+
+    public function test_a_window_opened_while_the_clock_ran_ahead_ends_when_the_clock_is_set_back(): void
+    {
+        // The licence offline tests move the clock days ahead and back. The cache
+        // keeps the window's absolute end, so without the check the address stayed
+        // at 429 until the clock caught up again.
+        config(['auth.api_rate_limit.per_ip' => 2]);
+        $address = TestNetwork::public2(31);
+
+        Carbon::setTestNow(Carbon::now()->addDays(3));
+        $this->exchangeFrom($address);
+        $this->exchangeFrom($address);
+        $this->assertSame(429, $this->exchangeFrom($address));
+
+        Carbon::setTestNow();
+        $this->assertSame(404, $this->exchangeFrom($address));
+    }
+
+    public function test_a_window_still_running_under_this_clock_is_kept(): void
+    {
+        config(['auth.api_rate_limit.per_ip' => 2]);
+        $address = TestNetwork::public2(32);
+
+        $this->exchangeFrom($address);
+        $this->exchangeFrom($address);
+        Carbon::setTestNow(Carbon::now()->addSeconds(30));
+
+        $this->assertSame(429, $this->exchangeFrom($address));
+    }
+
+    public function test_only_a_window_longer_than_its_own_length_is_forgotten(): void
+    {
+        $limiter = $this->app->make(CacheRateLimiter::class);
+        $limiter->hit('clock-check', 60);
+
+        RateLimitWindow::forgetIfFromAnotherClock($limiter, 'clock-check', 60);
+        $this->assertSame(1, $limiter->attempts('clock-check'));
+
+        RateLimitWindow::forgetIfFromAnotherClock($limiter, 'clock-check', 30);
+        $this->assertSame(0, $limiter->attempts('clock-check'));
+    }
+
+    public function test_the_panels_token_is_never_counted_against_its_address(): void
+    {
+        // The panel calls from one address all day: a token's calls go to the
+        // token's own budget, never to the 120 a minute an address gets.
+        $this->bootInMemoryDatabase();
+        config(['auth.api_rate_limit.per_ip' => 1]);
+        $address = TestNetwork::public2(33);
+        $token = Admin::rootAccount()->createToken('panel', TokenAbilities::build(api: true, mcp: false))->plainTextToken;
+
+        foreach (range(1, 3) as $call) {
+            $this->withServerVariables(['REMOTE_ADDR' => $address])
+                ->withToken($token)
+                ->getJson('/api/api-tokens')
+                ->assertOk()
+                ->assertHeader('X-RateLimit-Limit', '3000');
+        }
+
+        // The same address without a token still has its own, small budget.
+        $this->withoutToken();
+        $this->app['auth']->forgetGuards();
+        $this->assertSame(404, $this->exchangeFrom($address));
+        $this->assertSame(429, $this->exchangeFrom($address));
     }
 
     private function exchangeFrom(string $address): int
