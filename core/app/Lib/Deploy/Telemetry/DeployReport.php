@@ -107,7 +107,8 @@ class DeployReport
      *   packages?: list<AppPackage>,
      *   domains?: list<array<string, mixed>>,
      *   server_names?: list<?string>,
-     *   log_tail?: list<string>
+     *   log_tail?: list<string>,
+     *   build_memory_mb?: ?int
      * } $input
      * @return array<string, mixed>
      */
@@ -201,6 +202,7 @@ class DeployReport
             'limits' => [
                 'cpu' => ResourceLimit::enforced(self::floatOrNull($details['cpu_limit'] ?? null)),
                 'memory_mb' => self::intOrNull($details['memory_limit'] ?? null),
+                'build_memory_mb' => self::intOrNull($input['build_memory_mb'] ?? null),
             ],
         ];
     }

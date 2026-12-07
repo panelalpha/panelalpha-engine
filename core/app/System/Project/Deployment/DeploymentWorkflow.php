@@ -567,7 +567,7 @@ final class DeploymentWorkflow
             }
             $raw = $result['stderr'] ?: $result['stdout'];
             $deployLogger?->recordFailureOutput($raw);
-            $message = $this->failureSentence($raw);
+            $message = $this->failureSentence($raw, $deployLogger);
             $region = trim(FailureOutput::select($raw));
             $match = ($region !== '' ? DeployFailureExplainer::match($region, $raw) : null) ?? DeployFailureExplainer::match($raw);
             $hint = self::customEnvHint($mechanics, $match);
@@ -641,7 +641,7 @@ final class DeploymentWorkflow
     {
         $logger?->recordFailureOutput($output);
 
-        return self::startFailure($this->failureSentence($output), $hostBuildFailed || DeployFailureExplainer::imageBuildFailed($output));
+        return self::startFailure($this->failureSentence($output, $logger), $hostBuildFailed || DeployFailureExplainer::imageBuildFailed($output));
     }
 
     /** A new version the switch refused for an empty page did start: only the sentence is said. One never built says so. */
@@ -656,16 +656,17 @@ final class DeploymentWorkflow
 
     /**
      * The explainer's sentence, else the failing region, as the first deploy reports it ({@see UserController}):
-     * the whole output of a compose up is mostly pull progress.
+     * the whole output of a compose up is mostly pull progress. An image build that ran out of memory says the figure
+     * it had, which only the deploy's logger knows.
      */
-    private function failureSentence(string $output): string
+    private function failureSentence(string $output, ?DeployLogger $logger = null): string
     {
         $verdict = WorkerSettle::verdictIn($output);
-        if ($verdict === null) {
-            return $this->outputSentence($output);
-        }
+        $sentence = $verdict === null
+            ? $this->outputSentence($output)
+            : $verdict."\n".$this->outputSentence(str_replace($verdict, '', $output));
 
-        return $verdict."\n".$this->outputSentence(str_replace($verdict, '', $output));
+        return DeployFailureExplainer::withImageBuildMemory($sentence, $logger?->imageBuildMemory());
     }
 
     /** What the output says went wrong: the explainer's sentence, else the failing region. */

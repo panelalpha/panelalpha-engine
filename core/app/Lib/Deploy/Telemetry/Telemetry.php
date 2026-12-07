@@ -274,6 +274,7 @@ class Telemetry
             'error' => $error,
             'signal' => self::healthSignal($outcome, $details) ?? self::warningSignal($outcome, $latest),
             'log_tail' => self::deployLogTail($fields, $logger, $tier, $outcome),
+            'build_memory_mb' => $logger->imageBuildMemory(),
         ] + self::projectFacts($fields, $details);
     }
 

@@ -43,6 +43,10 @@ class DeployFailureExplainer
     /** Failures of the account's own Docker daemon: no project setting, environment variables included, causes one. */
     public const DAEMON_FAULT_RULES = ['build-daemon-fault', 'build-daemon-lost'];
 
+    /** How an image build's memory is chosen, the end of both of its out-of-memory sentences ({@see withImageBuildMemory()}). */
+    private const IMAGE_BUILD_MEMORY_CHOICE = 'project\'s memory limit or the server\'s build memory (DEPLOY_BUILD_MEMORY, '
+        .'8 GB or half its RAM by default), whichever is lower.';
+
     private const REGISTRY_ERROR = '/(?:manifest unknown|manifest for \S+ not found|pull access denied'
         .'|error from registry:\s*denied|failed to resolve source metadata|failed to do request|failed to fetch anonymous token'
         .'|failed to resolve reference (?:"([^"\n]+)"|(\S+)))/i';
@@ -1539,8 +1543,7 @@ class DeployFailureExplainer
                                 .'build output is in the deploy log.'
                             : 'Next.js ran out of memory while Turbopack compiled the app. Turbopack keeps its working memory '
                                 .'outside Node\'s heap, so the build\'s heap limit does not bound it. The build may use the '
-                                .'project\'s memory limit or the server\'s build memory (DEPLOY_BUILD_MEMORY, 8 GB or half its '
-                                .'RAM by default), whichever is lower.';
+                                .self::IMAGE_BUILD_MEMORY_CHOICE;
                     }
 
                     return $host
@@ -1548,8 +1551,7 @@ class DeployFailureExplainer
                             .'the server (DEPLOY_BUILD_MEMORY, 8 GB or half its RAM by default), not by the plan. '
                             .'Raising the project\'s memory limit does not change it. The full build output is '
                             .'in the deploy log.'
-                        : 'The build ran out of memory. It may use the project\'s memory limit or the server\'s build '
-                            .'memory (DEPLOY_BUILD_MEMORY, 8 GB or half its RAM by default), whichever is lower.';
+                        : 'The build ran out of memory. It may use the '.self::IMAGE_BUILD_MEMORY_CHOICE;
                 },
             ],
         ];
@@ -2841,6 +2843,20 @@ class DeployFailureExplainer
                 static fn (array $m): string => "A build step failed (exit code {$m[1]}). The full output is in the deploy log.",
             ],
         ];
+    }
+
+    /**
+     * The figure an image build that ran out of memory was held to, after its sentence: the deploy log's `Image build
+     * memory` line is long gone from the tail a report or a client keeps, and without it "whichever is lower" leaves the
+     * reader to guess which limit to raise. A host build's sentence, or no figure, is returned as it is.
+     */
+    public static function withImageBuildMemory(string $sentence, ?int $megabytes): string
+    {
+        if ($megabytes === null || $megabytes <= 0 || ! str_contains($sentence, self::IMAGE_BUILD_MEMORY_CHOICE)) {
+            return $sentence;
+        }
+
+        return rtrim($sentence).' This build had '.$megabytes.' MB.';
     }
 
     /** A failed image build never got as far as starting a container. */

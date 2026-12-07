@@ -177,6 +177,34 @@ class DeploymentWorkflowTest extends TestCase
         }
     }
 
+    /**
+     * Flowplan on a GO! host: an image build killed for memory says the figure it had, on a first deploy and
+     * on an archive deploy alike, as the guard recorded it on the deploy's logger.
+     */
+    public function test_an_image_build_out_of_memory_names_the_figure_it_had(): void
+    {
+        $oom = 'failed to solve: ResourceExhausted: process "/bin/sh -c npm run build" did not complete successfully: cannot allocate memory';
+        foreach (['source', 'archive'] as $path) {
+            $model = $this->dindModel(['deploy_strategy' => 'compose']);
+            $domain = new DomainModel();
+            $domain->domain = 'alice.example.test';
+            $mechanics = new RecordingDeployMechanics($model, $domain);
+            $mechanics->startResult = ['exit_code' => 1, 'stdout' => '', 'stderr' => $oom];
+            $logger = $this->silentDeployLogger(4096);
+            $workflow = new DeploymentWorkflow(new StubDindProject($model), $mechanics);
+
+            try {
+                $path === 'source'
+                    ? $workflow->rebuildFromSource($logger, null)
+                    : $workflow->deployFromArchive($logger, '/home/alice/project/app.zip');
+                $this->fail('Expected ProblemException');
+            } catch (ProblemException $e) {
+                $this->assertStringStartsWith(DeploymentWorkflow::BUILD_FAILED.'The build ran out of memory.', $e->getMessage(), $path);
+                $this->assertStringEndsWith('whichever is lower. This build had 4096 MB.', $e->getMessage(), $path);
+            }
+        }
+    }
+
     /** An app that built and then exited did not start. */
     public function test_an_app_that_built_and_exited_did_not_start(): void
     {
@@ -1234,11 +1262,12 @@ class DeploymentWorkflowTest extends TestCase
     /**
      * DeployLogger with no filesystem I/O — enough for rebuildFromSource orchestration tests.
      */
-    private function silentDeployLogger(): DeployLogger
+    private function silentDeployLogger(?int $imageBuildMemory = null): DeployLogger
     {
         $logger = $this->createStub(DeployLogger::class);
         $logger->method('readLatest')->willReturn(['stage' => null]);
         $logger->method('isRunning')->willReturn(false);
+        $logger->method('imageBuildMemory')->willReturn($imageBuildMemory);
 
         $lock = new \App\Lib\Deploy\DeployLog\DeployLock(
             new \App\Lib\Deploy\DeployLog\DeployLogPaths('workflow-test'),
