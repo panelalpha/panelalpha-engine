@@ -1095,6 +1095,11 @@ until it is checked in both.
     `account` is Apache plus php-fpm inside the container. A switch that skips `users:rebuild
     --all` leaves the edge's vhost pointing at a port nothing listens on (a 502/503), so the
     switch rebuilds the projects after the front is up.
+- **The `*.panelalpha.online` relay connects to the origin without SNI** (HTTP/1.1, `Host: <name>`), so
+  its handshake gets the default vhost of `:443` and the Host header another. Apache 2.4.64+ answers that
+  with 421 under its default `SSLVHostSNIPolicy secure` when the two certificates differ; the main template
+  sets `authonly`. Reproduce it without the relay: `curl -k https://<server IP>/ -H 'Host: <name>'`
+  (an IP URL sends no SNI).
 - **LiteSpeed Enterprise's stock `httpd_config.xml` has no `<extProcessorList>`**, so the proxy
   handler an internal-mode vhost names must be added with the list created when it is missing;
   else every context answers 403 and the vhost looks correct.

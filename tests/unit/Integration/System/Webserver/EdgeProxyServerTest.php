@@ -331,6 +331,28 @@ class EdgeProxyServerTest extends TestCase
         $this->assertArrayHasKey(self::APACHE.'/vhosts/abc.test.conf', $this->host->files);
     }
 
+    public function test_an_apache_on_443_lets_a_client_without_sni_reach_a_site_with_its_own_certificate(): void
+    {
+        $this->currentWebserver('apache');
+        $shop = $this->dockerDomain('shop', 'abc.test', ['crt', 'key']);
+        (new Apache($this->host))->edge()->rebuildConfig([$shop]);
+        $edge = $this->host->files[self::APACHE.'/httpd.conf'];
+
+        (new Apache($this->host))->rebuildConfig([]);
+        $front = $this->host->files[self::APACHE.'/httpd.conf'];
+
+        // The relay's handshake (no SNI) gets the catch-all's certificate and its Host another vhost's: Apache's
+        // default `secure` policy answers that with 421 Misdirected Request.
+        foreach (['edge' => $edge, 'front' => $front] as $mode => $main) {
+            $this->assertMatchesRegularExpression(
+                '~<IfModule ssl_module>.*<IfDirective SSLVHostSNIPolicy>\s*SSLVHostSNIPolicy authonly\s*</IfDirective>.*</IfModule>~s',
+                $main,
+                $mode
+            );
+            $this->assertStringNotContainsString('SSLVHostSNIPolicy insecure', $main, $mode);
+        }
+    }
+
     public function test_apache_as_nginx_proxys_php_server_keeps_its_fallback(): void
     {
         (new Apache($this->host))->placeBehindFront()->rebuildConfig([]);
@@ -338,6 +360,8 @@ class EdgeProxyServerTest extends TestCase
         $main = $this->host->files[self::APACHE.'/httpd.conf'];
         $this->assertStringContainsString('ServerAlias *', $main);
         $this->assertStringNotContainsString(':8099/', $main);
+        // Plain HTTP on loopback: no TLS, so no SNI policy either.
+        $this->assertStringNotContainsString('SSLVHostSNIPolicy', $main);
     }
 
     public function test_an_openlitespeed_edge_vhost_has_the_two_generic_entries_and_the_access_control(): void

@@ -171,6 +171,14 @@ IncludeOptional conf.d/*.conf
 <IfModule ssl_module>
     SSLRandomSeed startup builtin
     SSLRandomSeed connect builtin
+@if (empty($behind_front))
+    # The *.panelalpha.online relay connects without SNI: its handshake gets the default vhost of :443 and its Host
+    # header picks the site's. Since 2.4.64 the default `secure` policy answers 421 when the two vhosts' certificates
+    # differ; `authonly` still refuses the switch when their client-certificate settings differ.
+    <IfDirective SSLVHostSNIPolicy>
+        SSLVHostSNIPolicy authonly
+    </IfDirective>
+@endif
 </IfModule>
 
 @if (!empty($modsecurity_enabled))
