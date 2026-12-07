@@ -13,6 +13,8 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
 ENTRYPOINT="$ROOT/templates/config/pure-ftpd/entrypoint.sh"
+# shellcheck source=test-network.sh
+. "$ROOT/tests/scripts/test-network.sh"
 TMP="$(mktemp -d)"
 trap 'pkill -f "$TMP/pure-ftpd" 2>/dev/null; rm -rf "$TMP"' EXIT
 
@@ -57,7 +59,7 @@ run
 check "a pair pure-ftpd loads: explicit TLS, plain FTP still accepted" \
     "0 [-Y 1 -2 $TMP/crt/server.cert,$TMP/crt/server.key]" "$code $tls"
 check "  tried first on a loopback port, without the account database" \
-    "-S 127.0.0.1,2121 -E -Y 1 -2 $TMP/crt/server.cert,$TMP/crt/server.key" "$(cat "$CALLS")"
+    "-S $TN_LOOPBACK,2121 -E -Y 1 -2 $TMP/crt/server.cert,$TMP/crt/server.key" "$(cat "$CALLS")"
 check "  and the trial copy is gone" "" "$(pgrep -f "$TMP/pure-ftpd" || true)"
 
 echo bad >"$TMP/crt/server.cert"
