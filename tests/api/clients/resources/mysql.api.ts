@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { type APIResponse } from '@playwright/test';
 import {
   type ApiListResponse,
   type ApiResponse,
@@ -44,11 +45,31 @@ export class MySqlApi extends PhpApi {
       `projects/${username}/mysql/databases/${encodeURIComponent(database)}/rename`,
       { data: { name: newName } }
     );
+    return this.completedTask(response, 'mysql database rename');
+  }
+
+  /**
+   * POST .../import answers 202 with the task that loads the dump. Polls it
+   * until it is terminal and throws unless it completed.
+   */
+  async importMySqlDatabase(
+    username: string,
+    database: string,
+    file: string
+  ): Promise<TaskSnapshot> {
+    const response = await this.api.post(
+      `projects/${username}/mysql/databases/${encodeURIComponent(database)}/import`,
+      { data: { file } }
+    );
+    return this.completedTask(response, 'mysql database import');
+  }
+
+  private async completedTask(response: APIResponse, operation: string): Promise<TaskSnapshot> {
     await this.assertStatus(response, 202);
     const body: unknown = await response.json();
     const taskId = taskIdFromBody(body);
     if (taskId === undefined) {
-      throw new Error('PUT mysql database rename returned 202 without a task id');
+      throw new Error(`${operation} returned 202 without a task id`);
     }
     const task = await waitForTask(
       { getTaskRaw: async (id) => this.rawCall(await this.api.get(`tasks/${id}`)) },
@@ -57,7 +78,7 @@ export class MySqlApi extends PhpApi {
     );
     if (task.status !== 'completed') {
       throw new Error(
-        `mysql database rename task ${taskId} ended ${task.status}: ${JSON.stringify(task.details)}`
+        `${operation} task ${taskId} ended ${task.status}: ${JSON.stringify(task.details)}`
       );
     }
     return task;

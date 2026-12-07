@@ -180,6 +180,30 @@ async function resolveHostExecUncached(): Promise<HostExec | null> {
 
 const ENGINE_COMPOSE_FILE = '/opt/panelalpha/shared-hosting/docker-compose.yml';
 
+/** A single-quoted argument for the shell that runs inside sites-db. */
+function sqlQuote(sql: string): string {
+  return `'${sql.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Runs one SQL statement in the shared sites-db as root and returns its tab-separated rows. */
+export async function runSitesDbSql(hostExec: HostExec, sql: string): Promise<string> {
+  const result = await hostExec.run('docker', [
+    'compose',
+    '-f',
+    ENGINE_COMPOSE_FILE,
+    'exec',
+    '-T',
+    'sites-db',
+    'sh',
+    '-c',
+    `mariadb -uroot -p"$MYSQL_ROOT_PASSWORD" -N -B -e ${sqlQuote(sql)}`,
+  ]);
+  if (result.exitCode !== 0) {
+    throw new Error(`sites-db refused ${sql}: ${result.stderr || result.stdout}`);
+  }
+  return result.stdout.trim();
+}
+
 /**
  * Writes a small file where `project:file:upload` can see it: inside the
  * engine `core` container when artisan is wrapped by compose, otherwise on
