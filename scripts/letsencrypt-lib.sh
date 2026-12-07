@@ -319,6 +319,11 @@ le_install_lineage() {
         docker compose -f "$LE_COMPOSE_FILE" exec -T core nginx -s reload >/dev/null 2>&1 \
             || docker compose -f "$LE_COMPOSE_FILE" exec -T core s6-svc -r /run/service/nginx >/dev/null 2>&1 \
             || le_warn "Could not reload core's nginx; the new certificate is served after the next reload"
+        # pure-ftpd offers the same pair for FTPS and reads it only when it starts (config/pure-ftpd/entrypoint.sh).
+        if [ -n "$(docker compose -f "$LE_COMPOSE_FILE" ps -q ftp 2>/dev/null)" ]; then
+            docker compose -f "$LE_COMPOSE_FILE" restart ftp >/dev/null 2>&1 \
+                || le_warn "Could not restart ftp; FTPS offers the new certificate after its next start"
+        fi
     fi
     return 0
 }

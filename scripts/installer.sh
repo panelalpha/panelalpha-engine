@@ -2403,6 +2403,8 @@ prepare_config_files() {
         echo_warning "Could not bring the webserver image tag up to date"
     mkdir -p /opt/panelalpha/shared-hosting/config/pure-ftpd
     copy_missing /opt/panelalpha/shared-hosting/templates/config/pure-ftpd /opt/panelalpha/shared-hosting/config/pure-ftpd
+    # The entry point is engine code (it turns on FTPS), not host state: copy_missing would keep the installed copy.
+    cp /opt/panelalpha/shared-hosting/templates/config/pure-ftpd/entrypoint.sh /opt/panelalpha/shared-hosting/config/pure-ftpd/
     chmod +x /opt/panelalpha/shared-hosting/config/pure-ftpd/entrypoint.sh
     # Until the first FTP account there is no password database, and pure-ftpd
     # answers every login 421 without logging it, so fail2ban's ftp jail sees

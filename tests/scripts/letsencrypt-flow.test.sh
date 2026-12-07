@@ -59,6 +59,7 @@ if [ "$1" = "compose" ]; then
     shift; shift; shift   # -f FILE
     case "$1 ${2:-}" in
     "ps --services") echo core ;;
+    "ps -q") [ "$3" = ftp ] && [ "${FAKE_FTP_RUNNING:-0}" = 1 ] && echo ftp-container-id ;;
     "exec -T")
         # exec -T core php artisan settings:get|set NAME [VALUE]
         case "$6" in
@@ -157,6 +158,7 @@ check "certbot answers the challenge on the host network, not a published port" 
 check "core's nginx reloaded so it loads the new pair" "grep -q 'exec -T core nginx -s reload' '$FAKE_DOCKER_LOG'"
 check "the new key announced to PanelAlpha Connect before the reload" \
     "grep -n -e 'hub:tls-announce /root/crt/server.cert' -e 'nginx -s reload' '$FAKE_DOCKER_LOG' | head -1 | grep -q hub:tls-announce"
+check "no ftp container: nothing restarted for FTPS" "! grep -q 'restart ftp' '$FAKE_DOCKER_LOG'"
 check "core is never restarted" "! grep -qE 'restart( [a-z-]+)* core( |\$)' '$FAKE_DOCKER_LOG'"
 check "queue workers told to reread APP_URL" "grep -q 'exec -T core php artisan queue:restart' '$FAKE_DOCKER_LOG'"
 check "renewal scheduled" "grep -q 'letsencrypt-renew.sh' '$LE_CRON_FILE'"
@@ -191,6 +193,15 @@ check "served pair untouched by the IP request" "[ \"\$(md5sum <'$(crt server.ce
 : >"$FAKE_DOCKER_LOG"
 run_as_root letsencrypt-request-ip-cert.sh "$ADDRESS" --install
 check "--install serves the IP cert" "same_file '$(live panelalpha-engine-ip-cert)/fullchain.pem' '$(crt server.cert)'"
+
+# FTPS offers the served pair too, and pure-ftpd reads it only at its start.
+: >"$FAKE_DOCKER_LOG"
+FAKE_FTP_RUNNING=1 run_as_root letsencrypt-request-ip-cert.sh "$ADDRESS" --install --force-renewal
+check "a running ftp is restarted onto the newly served pair" \
+    "grep -q 'restart ftp' '$FAKE_DOCKER_LOG' && same_file '$(live panelalpha-engine-ip-cert)/fullchain.pem' '$(crt server.cert)'"
+: >"$FAKE_DOCKER_LOG"
+FAKE_FTP_RUNNING=1 run_as_root letsencrypt-request-ip-cert.sh "$ADDRESS" --install
+check "  and not when the served pair did not change" "! grep -q 'restart ftp' '$FAKE_DOCKER_LOG'"
 
 # --- 4. a failed request leaves the served pair alone ---------------------------------------------
 

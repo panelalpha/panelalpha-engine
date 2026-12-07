@@ -294,6 +294,7 @@ seed_config_dirs() {
         config/{pure-ftpd,sftp,logrotate,exim}
     copy_missing templates/webserver-config webserver-config
     copy_missing templates/config/pure-ftpd config/pure-ftpd
+    cp templates/config/pure-ftpd/entrypoint.sh config/pure-ftpd/
     chmod +x config/pure-ftpd/entrypoint.sh
     mkdir -p pureftpd
     touch pureftpd/pureftpd.passwd
