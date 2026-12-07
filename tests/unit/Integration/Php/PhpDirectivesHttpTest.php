@@ -422,6 +422,61 @@ class PhpDirectivesHttpTest extends TestCase
         $this->assertSame(0, $this->restartCount('8.2'));
     }
 
+    /** PHP ignores a name it does not know without a word, so a typo would be stored and do nothing (PA-587 O-2). */
+    public function test_a_directive_name_php_does_not_know_is_a_422_unknown_field_and_writes_nothing(): void
+    {
+        $this->account();
+        $this->domain('a.example', '/a.example/public_html');
+        $this->makeDocumentRoot('a.example');
+        $path = $this->userIni('a.example');
+        file_put_contents($path, "memory_limit=256M\n");
+
+        $this->putJson('/api/domains/a.example/php-directives', [
+            'settings' => ['memroy_limit' => '512M', 'session.gc_maxlifetme' => '60', 'max_execution_time' => '120'],
+        ])->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'settings.memroy_limit')
+            ->assertJsonPath('problems.0.code', 'unknown_field')
+            ->assertJsonPath('problems.1.field', 'settings.session.gc_maxlifetme')
+            ->assertJsonCount(2, 'problems');
+
+        $this->assertSame("memory_limit=256M\n", file_get_contents($path));
+    }
+
+    public function test_a_body_key_other_than_settings_is_a_422_unknown_field(): void
+    {
+        $this->account();
+        $this->domain('a.example', '/a.example/public_html');
+        $this->makeDocumentRoot('a.example');
+
+        $this->putJson('/api/domains/a.example/php-directives', [
+            'settings' => ['memory_limit' => '256M'],
+            'bogus' => 1,
+        ])->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'bogus')
+            ->assertJsonPath('problems.0.code', 'unknown_field');
+
+        $this->assertFileDoesNotExist($this->userIni('a.example'));
+    }
+
+    /**
+     * A name already in the file is saved again as it is, so a map read back with one change still saves; a directive
+     * of an extension the engine's own PHP does not load may be one the account's PHP has.
+     */
+    public function test_a_stored_name_and_one_of_an_extension_the_engine_lacks_are_written(): void
+    {
+        $this->account();
+        $this->domain('a.example', '/a.example/public_html');
+        $this->makeDocumentRoot('a.example');
+        $path = $this->userIni('a.example');
+        file_put_contents($path, "legacy_typo=1\n");
+
+        $this->putJson('/api/domains/a.example/php-directives', [
+            'settings' => ['legacy_typo' => '1', 'zzpaext.mode' => 'debug', 'memory_limit' => '256M'],
+        ])->assertNoContent();
+
+        $this->assertSame("legacy_typo=1\nzzpaext.mode=debug\nmemory_limit=256M\n", file_get_contents($path));
+    }
+
     public function test_a_domain_value_php_cannot_read_is_a_422_naming_the_directive_and_writes_nothing(): void
     {
         $this->account();

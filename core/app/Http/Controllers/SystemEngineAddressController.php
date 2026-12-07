@@ -64,7 +64,7 @@ class SystemEngineAddressController extends Controller
                 properties: [new OA\Property(property: 'data', ref: '#/components/schemas/EngineAddress')],
             )),
             new OA\Response(response: 403, description: 'The caller\'s token is scoped to some projects', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, or a body key that is not one of these settings (`unknown_field`)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function update(EngineAddressUpdateRequest $request): JsonResponse

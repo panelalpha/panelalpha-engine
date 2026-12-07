@@ -2,12 +2,15 @@
 
 namespace App\System\Project;
 
+use App\Exceptions\ProblemException;
 use Illuminate\Validation\ValidationException;
 
 /**
  * PHP answers a value it cannot read for a typed directive with a log warning and its default, so a save would
- * report success and change nothing. The directives whose type is known are checked here; any other name is
- * written as given, as PHP ignores names it does not know.
+ * report success and change nothing. The directives whose type is known are checked here. PHP ignores a name it does
+ * not know without a word as well, so a mistyped name (`memroy_limit`) is refused too: the names are the engine's PHP's
+ * own (ini_get_all(), as the panel and 1.x checked them), and a directive of an extension that PHP does not load
+ * (`xdebug.mode`) is written as given, since the account's PHP may have it.
  */
 final class PhpDirectiveValues
 {
@@ -99,6 +102,49 @@ final class PhpDirectiveValues
 
         if ($errors !== []) {
             throw ValidationException::withMessages($errors);
+        }
+    }
+
+    /**
+     * Refuses each directive name PHP does not know, with `unknown_field`. A name already stored is left alone, so a
+     * map read back and saved again still saves; so is a dotted name whose extension the engine's PHP does not load.
+     *
+     * @param  array<array-key, mixed>  $settings
+     * @param  array<string, string>  $stored
+     * @param  list<string>|null  $known  PHP's directive names; null: this PHP's own
+     *
+     * @throws ProblemException
+     */
+    public static function refuseUnknownNames(array $settings, array $stored = [], ?array $known = null): void
+    {
+        $known ??= array_keys(ini_get_all(null, false) ?: []);
+        $names = array_flip($known) + self::TYPES;
+        $extensions = [];
+        foreach ($known as $name) {
+            if (($dot = strpos($name, '.')) !== false) {
+                $extensions[substr($name, 0, $dot)] = true;
+            }
+        }
+
+        $problems = [];
+        foreach (array_keys($settings) as $directive) {
+            $directive = (string) $directive;
+            if (isset($names[$directive]) || array_key_exists($directive, $stored)) {
+                continue;
+            }
+            $dot = strpos($directive, '.');
+            if ($dot !== false && $dot > 0 && ! isset($extensions[substr($directive, 0, $dot)])) {
+                continue;
+            }
+            $problems[] = [
+                'field' => 'settings.'.$directive,
+                'code' => 'unknown_field',
+                'message' => "`{$directive}` is not a PHP directive; PHP would ignore it. Check the name, for example memory_limit.",
+            ];
+        }
+
+        if ($problems !== []) {
+            throw ProblemException::of($problems);
         }
     }
 

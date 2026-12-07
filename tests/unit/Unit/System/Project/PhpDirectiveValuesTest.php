@@ -73,4 +73,19 @@ class PhpDirectiveValuesTest extends TestCase
         $this->assertStringContainsString('-1 for no limit', (string) PhpDirectiveValues::problem('memory_limit', 'banana'));
         $this->assertStringNotContainsString('-1', (string) PhpDirectiveValues::problem('upload_max_filesize', 'banana'));
     }
+
+    /**
+     * Accepted without asking PHP: its own names, the typed ones, a name already stored and a dotted name of an
+     * extension it does not load. (The refusals, a ProblemException, are in Integration\Php\PhpDirectivesHttpTest.)
+     */
+    public function test_known_stored_and_foreign_extension_names_pass(): void
+    {
+        PhpDirectiveValues::refuseUnknownNames(
+            ['error_reporting' => 'E_ALL', 'date.timezone' => 'UTC', 'legacy_typo' => '1', 'xdebug.mode' => 'debug'],
+            ['legacy_typo' => '1'],
+            ['error_reporting', 'session.gc_maxlifetime'],
+        );
+
+        $this->addToAssertionCount(1);
+    }
 }

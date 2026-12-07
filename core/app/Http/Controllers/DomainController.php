@@ -112,8 +112,10 @@ class DomainController extends Controller
         summary: 'Replace domain PHP directives (PHP hosting projects only)',
         description: 'PHP hosting projects only: a dind app runs PHP from its own image and reads neither the domain file nor php.ini, so a dind project answers 422. Set the directive in the image instead. '
             .'A directive whose type is known (a size such as memory_limit, a whole number such as max_execution_time, On/Off, display_errors, session.cookie_samesite, date.timezone) is refused with a 422 naming it when PHP could not read the value; a value already stored for that directive is kept as it is. '
-            .'Each setting is written to the document root\'s .user.ini as given; the engine does not check the directive name, and PHP '
-            .'ignores, without an error, a name it does not know and one it takes only from php.ini, so read the value back with `ini_get()` on the site.',
+            .'A directive name PHP does not know (a typo such as memroy_limit) is refused with a 422 `unknown_field` naming it, as is a body key other than `settings`; '
+            .'a name already stored, and one of a PHP extension the engine\'s own PHP does not load (xdebug.mode), is written as given. '
+            .'Each setting is written to the document root\'s .user.ini; PHP ignores, without an error, a directive it takes only from php.ini, '
+            .'so read the value back with `ini_get()` on the site.',
         security: [['bearerAuth' => []]],
         tags: ['Domain PHP'],
         parameters: [new OA\Parameter(name: 'domain', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -126,7 +128,7 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 204, description: 'Domain PHP directives replaced'),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error: a value PHP cannot read, or an unknown directive name or body key (`unknown_field`)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function setPhpDirectives(string $domain, DomainReplacePhpDirectivesRequest $request, System $system): JsonResponse

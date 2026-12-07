@@ -16,12 +16,17 @@ use Closure;
  */
 trait ValidatesCronJobFields
 {
+    use RefusesUnknownFields;
+
     /**
      * TrimStrings does this for REST; an MCP tool dispatches to the router
      * without it, so the ends are trimmed here to make both callers equal.
+     * A key the job does not have is refused first: a mistyped `servcie`
+     * would otherwise be dropped and the job made without it.
      */
     protected function prepareForValidation(): void
     {
+        $this->refuseUnknownFields();
         $trimmed = [];
         foreach (['command', 'service', 'minute', 'hour', 'day_of_month', 'month', 'day_of_week'] as $field) {
             $value = $this->input($field);

@@ -102,7 +102,9 @@ class Php
             $this->removeDirectivesFile($system, $path);
         } else {
             $contents = $this->encodedDirectives($settings);
-            PhpDirectiveValues::refuseUnreadable($settings, $this->storedDomainDirectives($system, $path));
+            $stored = $this->storedDomainDirectives($system, $path);
+            PhpDirectiveValues::refuseUnknownNames($settings, $stored);
+            PhpDirectiveValues::refuseUnreadable($settings, $stored);
             $this->installDirectivesFile($contents, $path);
         }
 

@@ -98,6 +98,23 @@ class CronLineBreakTest extends TestCase
             ->assertJsonValidationErrors('command');
     }
 
+    /** A key the job does not have is refused rather than dropped: a mistyped `servcie` made the job without it (PA-587 O-2). */
+    public function test_create_and_update_answer_422_unknown_field_for_a_key_the_job_does_not_have(): void
+    {
+        $this->user();
+        $job = $this->job(['bogus' => 'x']);
+
+        foreach ([
+            $this->postJson('/api/projects/alice/cron-jobs', $job),
+            $this->putJson('/api/projects/alice/cron-jobs/abc', $job),
+        ] as $response) {
+            $response->assertStatus(422)
+                ->assertJsonPath('problems.0.field', 'bogus')
+                ->assertJsonPath('problems.0.code', 'unknown_field')
+                ->assertJsonCount(1, 'problems');
+        }
+    }
+
     /** @return array<string, array{string, string, string}> */
     public static function badSchedules(): array
     {
