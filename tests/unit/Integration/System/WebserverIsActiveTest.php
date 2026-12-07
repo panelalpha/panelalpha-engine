@@ -19,6 +19,7 @@ class WebserverIsActiveTest extends TestCase
     protected function tearDown(): void
     {
         @unlink($this->engineDir . '/docker-compose.yml-webserver');
+        @unlink($this->engineDir . '/docker-compose.yml-php-server');
         rmdir($this->engineDir);
         parent::tearDown();
     }
@@ -50,6 +51,32 @@ class WebserverIsActiveTest extends TestCase
         $this->assertFalse($this->system(sitesHttpRunning: true)->isWebserverActive('nginx-proxy'));
     }
 
+    /** PA-490: a switch whose rollback failed too left nginx running on 127.0.0.1:8098 behind `account`. */
+    public function test_account_with_a_shared_php_webserver_still_running_is_not_active(): void
+    {
+        $this->selectWebserver('nginx-proxy');
+
+        $this->assertFalse($this->system(sitesHttpRunning: true, sitesBackendRunning: true)->isWebserverActive('account'));
+        $this->assertTrue($this->system(sitesHttpRunning: true)->isWebserverActive('account'));
+    }
+
+    public function test_a_shared_php_webserver_is_active_only_while_it_runs(): void
+    {
+        $this->selectWebserver('nginx-proxy');
+        $this->selectPhpServer('nginx');
+
+        $this->assertTrue($this->system(sitesHttpRunning: true, sitesBackendRunning: true)->isWebserverActive('nginx'));
+        $this->assertFalse($this->system(sitesHttpRunning: true)->isWebserverActive('nginx'));
+    }
+
+    private function selectPhpServer(string $phpServer): void
+    {
+        file_put_contents(
+            $this->engineDir . '/docker-compose.yml-php-server',
+            "services:\n  sites-backend:\n    labels:\n      - com.panelalpha.php-server={$phpServer}\n"
+        );
+    }
+
     private function selectWebserver(string $webserver): void
     {
         file_put_contents(
@@ -58,10 +85,10 @@ class WebserverIsActiveTest extends TestCase
         );
     }
 
-    private function system(bool $sitesHttpRunning): System
+    private function system(bool $sitesHttpRunning, bool $sitesBackendRunning = false): System
     {
-        return new class ($this->engineDir, $sitesHttpRunning) extends System {
-            public function __construct(private string $engineDir, private bool $sitesHttpRunning)
+        return new class ($this->engineDir, $sitesHttpRunning, $sitesBackendRunning) extends System {
+            public function __construct(private string $engineDir, private bool $sitesHttpRunning, private bool $sitesBackendRunning)
             {
             }
 
@@ -72,7 +99,11 @@ class WebserverIsActiveTest extends TestCase
 
             public function isComposeServiceRunning(string $service): bool
             {
-                return $service === 'sites-http' && $this->sitesHttpRunning;
+                return match ($service) {
+                    'sites-http' => $this->sitesHttpRunning,
+                    'sites-backend' => $this->sitesBackendRunning,
+                    default => false,
+                };
             }
 
             public function exec(string|array $cmd, array $env = [], int $timeout = 600): string

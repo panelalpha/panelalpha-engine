@@ -719,7 +719,15 @@ class Webserver implements WebserverInterface
                 return false;
             }
 
-            return $this->phpServer() === ($webserver === 'nginx-proxy' ? PhpServer::ACCOUNT : $webserver);
+            $phpServer = $this->phpServer();
+            if ($phpServer !== ($webserver === 'nginx-proxy' ? PhpServer::ACCOUNT : $webserver)) {
+                return false;
+            }
+
+            // A shared PHP webserver runs exactly when the host state names one. A switch whose rollback failed too can
+            // leave one running behind `account` on 127.0.0.1:8098, or none behind a shared one (PA-490); switching
+            // again is what puts that right, so it is not "already active".
+            return PhpServer::isShared($phpServer) === $this->system->isComposeServiceRunning(PhpServer::SERVICE);
         } catch (\Throwable) {
             return false;
         }

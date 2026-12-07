@@ -71,6 +71,14 @@ docker() {
         ;;
     *" exec core php artisan users:rebuild"*)
         log "rebuild:$(php_server_link)"
+        if [ -f "$TMP/deploy-starts-late" ]; then
+            # A deploy started after the wait: as the fleet command prints it, the project and why it could not be
+            # rebuilt. It has finished by the time the rollback switch rebuilds it, so only this attempt is refused.
+            rm -f "$TMP/deploy-starts-late"
+            echo "Waiting for project 'qa12wp' to finish deploying before rebuilding it for the PHP webserver switch"
+            echo "Project 'qa12wp' is still deploying after waiting 120 s (A deployment is already running for this user); not rebuilding any project for the PHP webserver switch."
+            return 1
+        fi
         [ ! -f "$TMP/addresses-after" ] || mv "$TMP/addresses-after" "$TMP/addresses"
         [ ! -f "$TMP/fail-rebuild" ]
         ;;
@@ -88,6 +96,8 @@ docker() {
         rm -f "$TMP/listening" "$TMP/backend"
         ;;
     "ps -aq "*"service=sites-backend"*) [ -f "$TMP/backend" ] && echo backend-id ;;
+    # The running sites-backend's label: what $TMP/backend says runs.
+    "ps --filter "*"service=sites-backend --format "*) [ ! -f "$TMP/backend" ] || cat "$TMP/backend" ;;
     "rm -f backend-id")
         log "stop-php-webserver"
         rm -f "$TMP/listening" "$TMP/backend"
@@ -153,7 +163,8 @@ engine() { # <running front> <php webserver> [a PHP site routed to it]
     ln -s "$ENGINE_DIR/docker-compose.yml-php-server-$2" "$ENGINE_DIR/docker-compose.yml-php-server"
     echo "$1" >"$TMP/front"
     rm -f "$TMP/calls" "$TMP/fail-render" "$TMP/fail-rebuild" "$TMP/never-listens" "$TMP/listening" "$TMP/backend" "$TMP"/bad-* \
-        "$TMP/no-image" "$TMP/no-account-image" "$TMP/unpublished" "$TMP/addresses" "$TMP/addresses-after"
+        "$TMP/no-image" "$TMP/no-account-image" "$TMP/unpublished" "$TMP/deploying" "$TMP/addresses" "$TMP/addresses-after" \
+        "$TMP/deploy-ends" "$TMP/deploy-starts-late" "$TMP/served-while-waiting"
     [ "$2" = account ] || { echo up >"$TMP/listening"; echo "$2" >"$TMP/backend"; }
     touch "$TMP/calls"
     SERIAL_NO=""
@@ -193,6 +204,37 @@ run apache
 check "the PHP webserver already running is not switched again" "0 " "$code $(calls)"
 check "and says so" "1" "$(grep -c "The PHP webserver is already 'apache'" <<<"$out")"
 
+# PA-490: a switch whose rollback failed too left a stray nginx sites-backend on 127.0.0.1:8098 behind `account`, and
+# the switch back to account answered "already active": the API and the CLI could not put it right.
+engine nginx-proxy account site
+echo nginx >"$TMP/backend"
+echo up >"$TMP/listening"
+echo x >"$ENGINE_DIR/webserver-config/nginx/vhosts/shop.test.conf"
+run account
+check "a stray PHP webserver behind account is not 'already active'" "0 0" \
+    "$code $(grep -c "The PHP webserver is already 'account'" <<<"$out")"
+check "  it says what runs" "1" \
+    "$(grep -c "The PHP webserver is 'account', but 'nginx' runs on 127.0.0.1:8098 (a switch that failed)" <<<"$out")"
+check "  the projects are rebuilt for account and the stray one is stopped" "rebuild:account,stop-php-webserver" \
+    "$(grep -E '^(rebuild:|stop-php-webserver)' "$TMP/calls" | paste -sd,)"
+check "  and nothing runs on the loopback port any more" "account no" \
+    "$(php_server_link) $([ -f "$TMP/backend" ] && echo yes || echo no)"
+check "  its vhosts are removed" "0" "$(find "$ENGINE_DIR/webserver-config/nginx/vhosts" -type f | wc -l)"
+run account
+check "  after which account is already active" "0 1" "$code $(grep -c "The PHP webserver is already 'account'" <<<"$out")"
+
+engine nginx-proxy nginx site
+rm -f "$TMP/backend" "$TMP/listening"
+run nginx
+check "a shared PHP webserver whose container is gone is started again, not 'already active'" "0 nginx nginx" \
+    "$code $(php_server_link) $(cat "$TMP/backend" 2>/dev/null)"
+check "  it says nothing runs" "1" "$(grep -c "but nothing runs on 127.0.0.1:8098" <<<"$out")"
+
+engine nginx-proxy nginx site
+echo litespeed >"$TMP/backend"
+run nginx
+check "another shared one than the link names is replaced" "0 nginx" "$code $(cat "$TMP/backend")"
+
 engine nginx-proxy apache
 SERIAL_NO=ABC
 (set_webserver apache) >/dev/null 2>&1
@@ -221,7 +263,7 @@ for ls in litespeed openlitespeed; do
     printf 'fresh7wp 10.200.128.4/16\n' >"$TMP/addresses-after"
     out=$(run "$ls" 2>&1)
     check "$ls behind nginx-proxy: a project the rebuild moved restarts it" \
-        "render-php-webserver:$ls,start:$ls,rebuild:$ls,restart sites-backend" "$(calls | sed 's/,probe//g')"
+        "render-php-webserver:$ls,wait-deploys,start:$ls,rebuild:$ls,restart sites-backend" "$(calls | sed 's/,probe//g')"
 done
 
 engine nginx-proxy account
@@ -419,7 +461,7 @@ touch "$TMP/no-image" "$TMP/unpublished"
 run openlitespeed
 check "  and built there, labelled with its sources, when the registry has no such build" \
     "build-image:openlitespeed:src-Dockerfile-openlitespeed sites-backend,seed:openlitespeed,render-php-webserver:openlitespeed,wait-deploys,stop-php-webserver,start:openlitespeed,rebuild:openlitespeed" "$(calls)"
-# retest 3 (.118): an engine update left the image the host had built earlier; its lswsctrl fix never arrived.
+# An image the host built from older sources is rebuilt, or an engine update's fixes to it never arrive.
 engine nginx-proxy nginx
 touch "$TMP/stale-image" "$TMP/unpublished"
 run openlitespeed

@@ -50,7 +50,20 @@ current_php_server() {
 # Switching to what already serves PHP sites would rebuild every project for nothing. A serial number is a change of
 # its own, so it always runs.
 already_active() {
-    [ -z "$SERIAL_NO" ] && [ "$(running_webserver)" = nginx-proxy ] && [ "$(current_php_server)" = "$1" ]
+    [ -z "$SERIAL_NO" ] && [ "$(running_webserver)" = nginx-proxy ] && [ "$(current_php_server)" = "$1" ] &&
+        [ "$(running_php_webserver)" = "$1" ]
+}
+
+# What really runs as the shared PHP webserver: the label of the sites-backend container, `account` when none runs.
+# It differs from current_php_server after a switch whose rollback failed too: a stray sites-backend left on
+# 127.0.0.1:8098 behind `account`, say (PA-490). Several, or one without a label, print as they are, so they match
+# nothing and the switch runs again.
+running_php_webserver() {
+    local labels
+    labels=$(docker ps --filter "label=com.docker.compose.project=shared-hosting" \
+        --filter "label=com.docker.compose.service=sites-backend" \
+        --format '{{.Label "com.panelalpha.php-server"}}' 2>/dev/null | sort -u | paste -sd, -)
+    echo "${labels:-account}"
 }
 
 # What holds 80/443, from the host-state link's own label: nginx-proxy, or a customer's edge server.
@@ -455,7 +468,7 @@ refuse_php_webserver_in_edge_mode() {
 }
 
 set_webserver() {
-    local server=$1 previous
+    local server=$1 previous running
     refuse_php_webserver_in_edge_mode
     case $server in
     nginx-proxy | account)
@@ -478,6 +491,15 @@ set_webserver() {
     fi
 
     previous=$(current_php_server)
+    running=$(running_php_webserver)
+    if [ "$running" != "$previous" ]; then
+        # The switch below stops it, and its vhosts go once the switch is done.
+        if [ "$running" = account ]; then
+            echo "The PHP webserver is '$previous', but nothing runs on $PHP_WEBSERVER_HOST:$PHP_WEBSERVER_PORT (a switch that failed); switching to '$server' puts that right."
+        else
+            echo "The PHP webserver is '$previous', but '$running' runs on $PHP_WEBSERVER_HOST:$PHP_WEBSERVER_PORT (a switch that failed); switching to '$server' puts that right."
+        fi
+    fi
     PROJECTS_REBUILT=0
     SWITCH_FAILURE=""
     SWITCH_REFUSED=0
@@ -511,6 +533,7 @@ set_webserver() {
         exit 1
     fi
     clean_php_webserver_vhosts "$previous" "$server"
+    [ "$running" = "$previous" ] || clean_php_webserver_vhosts "$running" "$server"
     echo ""
     echo "The PHP webserver is now '$server', behind the nginx-proxy proxy server"
     echo ""
