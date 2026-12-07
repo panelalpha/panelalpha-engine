@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'MARKDOWN'
     Set how certificates for project sites are obtained
 
-    Only the fields present are changed. `issuer` self_signed (the default) means the engine signs each project domain's certificate itself; acme means it obtains one from an authority over HTTP-01 as each domain is created, which needs the domain to resolve to this host. `sites_base_domain` is what a project without a domain of its own is named under: <project>.<that>.
+    Only the fields present are changed. `issuer` self_signed (the default) means the engine signs each project domain's certificate itself as the domain is created; acme means it obtains one from an authority over HTTP-01 right then, which needs the domain to resolve to this host. Either way `auto_issuance` replaces a self-signed one later, once the DNS points here. `sites_base_domain` is what a project without a domain of its own is named under: <project>.<that>.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]
@@ -44,6 +44,7 @@ class SystemSslConfigSetTool extends ApiTool
             'acme_directory_url',
             'acme_email',
             'shared_zone_issuance',
+            'auto_issuance',
         ];
     }
 
@@ -58,6 +59,7 @@ class SystemSslConfigSetTool extends ApiTool
             'acme_directory_url' => $schema->string()->description('Any RFC 8555 directory URL. \'staging\' and \'live\' are shorthands for Let\'s Encrypt\'s. Empty restores the default.'),
             'acme_email' => $schema->string()->description('ACME account contact; empty clears it.'),
             'shared_zone_issuance' => $schema->boolean()->description('Whether to obtain certificates for names on a wildcard zone the whole fleet shares (panelalpha.direct, nip.io, sslip.io). Off by default: those are one registered domain each for every engine, and Let\'s Encrypt counts 50 new certificates per registered domain per week across all of them. On, a project on the default name gets a real certificate like any other; off, it keeps the self-signed one and the reason is logged. Domains a customer owns are never affected either way.'),
+            'auto_issuance' => $schema->boolean()->description('Whether a project domain still on the engine\'s self-signed certificate is given a Let\'s Encrypt one once its DNS points here, checked every five minutes with a growing wait per name. On by default; the shared-zone rule above still applies.'),
         ];
     }
 }

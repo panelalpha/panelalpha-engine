@@ -21,10 +21,8 @@ use Illuminate\Support\Facades\Log;
  * new-certificate rate limit, so running this daily costs nothing.
  *
  * It renews only what it already issued: a domain still on the self-signed
- * certificate is left alone, because the reason it never got a real one
- * (DNS not pointing here, a shared wildcard zone) is not something a renewal
- * loop can fix and retrying it daily would spend the failure limit forever.
- * `ssl:project-cert:request` is the deliberate first attempt.
+ * certificate is left to `ssl:project-cert:auto`, which waits for its DNS and
+ * backs off, or to `ssl:project-cert:request`, the deliberate first attempt.
  *
  * A name the engine's own certificate covers, the server's own name first, gets that certificate again: the
  * engine renews it, even in a shared zone the project issuer refuses.

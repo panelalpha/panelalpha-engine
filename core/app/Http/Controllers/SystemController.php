@@ -155,7 +155,7 @@ class SystemController extends Controller
      * Where a project created without a domain of its own lands (<name>.<sites_base_domain>), and whether
      * sites there can hold a real certificate: a caller cannot know either without it.
      *
-     * @return array{sites_base_domain: mixed, project_domain_bases: list<array<string, mixed>>, sites_certificates: array{issuer: string, shared_zone: bool, shared_zone_issuance: bool}}
+     * @return array{sites_base_domain: mixed, project_domain_bases: list<array<string, mixed>>, sites_certificates: array{issuer: string, shared_zone: bool, shared_zone_issuance: bool, auto_issuance: bool}}
      */
     private static function sitesDomain(): array
     {
@@ -168,6 +168,7 @@ class SystemController extends Controller
                 'issuer' => Issuers::configured()->id(),
                 'shared_zone' => $base === null || SharedZones::covers((string) $base),
                 'shared_zone_issuance' => Issuers::sharedZoneIssuanceAllowed(),
+                'auto_issuance' => Issuers::automaticIssuanceEnabled(),
             ],
         ];
     }
@@ -301,9 +302,9 @@ class SystemController extends Controller
         path: '/system/ssl-config',
         summary: 'Set how certificates for project sites are obtained',
         description: 'Only the fields present are changed. `issuer` self_signed (the default) means '
-            ."the engine signs each project domain's certificate itself; acme means it obtains one "
-            .'from an authority over HTTP-01 as each domain is created, which needs the domain to '
-            .'resolve to this host. `sites_base_domain` is what a project without a domain of its '
+            ."the engine signs each project domain's certificate itself as the domain is created; acme means it "
+            .'obtains one from an authority over HTTP-01 right then, which needs the domain to resolve to this '
+            .'host. Either way `auto_issuance` replaces a self-signed one later, once the DNS points here. `sites_base_domain` is what a project without a domain of its '
             .'own is named under: <project>.<that>.',
         security: [['bearerAuth' => []]],
         tags: ['System'],
@@ -338,6 +339,14 @@ class SystemController extends Controller
                         .'self-signed one and the reason is logged. Domains a customer owns are never '
                         .'affected either way.'
                 ),
+                new OA\Property(
+                    property: 'auto_issuance',
+                    type: 'boolean',
+                    nullable: true,
+                    description: "Whether a project domain still on the engine's self-signed certificate is "
+                        ."given a Let's Encrypt one once its DNS points here, checked every five minutes "
+                        .'with a growing wait per name. On by default; the shared-zone rule above still applies.'
+                ),
             ],
         )),
         responses: [
@@ -349,13 +358,14 @@ class SystemController extends Controller
     )]
     public function updateSslConfig(Request $request): JsonResponse
     {
-        /** @var array{issuer?: ?string, sites_base_domain?: ?string, acme_directory_url?: ?string, acme_email?: ?string} $params */
+        /** @var array{issuer?: ?string, sites_base_domain?: ?string, acme_directory_url?: ?string, acme_email?: ?string, shared_zone_issuance?: ?bool, auto_issuance?: ?bool} $params */
         $params = $request->validate([
             'issuer' => 'string|nullable|in:self_signed,acme',
             'sites_base_domain' => 'string|nullable|max:253',
             'acme_directory_url' => ['nullable', 'string', 'max:2048', new AcmeDirectoryUrl],
             'acme_email' => 'email|nullable|max:255',
             'shared_zone_issuance' => 'boolean|nullable',
+            'auto_issuance' => 'boolean|nullable',
         ]);
 
         if (array_key_exists('sites_base_domain', $params)) {
@@ -370,6 +380,10 @@ class SystemController extends Controller
 
         if (array_key_exists('shared_zone_issuance', $params)) {
             Setting::set('ssl_shared_zone_issuance', $params['shared_zone_issuance'] ? '1' : '0');
+        }
+
+        if (array_key_exists('auto_issuance', $params)) {
+            Setting::set('ssl_auto_issuance', $params['auto_issuance'] === false ? '0' : '1');
         }
 
         return new JsonResponse(['data' => self::sslConfig()]);
@@ -414,6 +428,7 @@ class SystemController extends Controller
             'sites_base_domain' => $base !== null && $base !== '' ? $base : null,
             'shared_zone' => $base === null || $base === '' || SharedZones::covers((string) $base),
             'shared_zone_issuance' => Issuers::sharedZoneIssuanceAllowed(),
+            'auto_issuance' => Issuers::automaticIssuanceEnabled(),
             'acme_directory_url' => Issuers::directoryUrl(),
             'acme_email' => Issuers::email(),
         ];

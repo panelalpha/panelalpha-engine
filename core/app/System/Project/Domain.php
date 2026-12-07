@@ -527,6 +527,16 @@ class Domain implements IssuableDomain
         return $this->isSelfSignedByTheEngine($info) || $this->isTheServersCertificate((string) $info['certificate']);
     }
 
+    /** Whether the name still carries the certificate the engine signed itself, which nobody chose over a trusted one. */
+    public function carriesSelfSignedCertificate(): bool
+    {
+        if (! $this->hasSslCertificate() || $this->fileExists($this->certFile(self::ISSUED_MARK))) {
+            return false;
+        }
+
+        return $this->isSelfSignedByTheEngine($this->getSslCertificateInfo());
+    }
+
     /** `custom` (installed), `issued` (by an authority through the engine), `engine` (self-signed or the server's) or `none`. */
     public function certificateKind(): string
     {

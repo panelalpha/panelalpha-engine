@@ -208,9 +208,11 @@ class Kernel extends ConsoleKernel
     /**
      * Renewals are exempt from Let's Encrypt's new-certificate rate limit; off-peak, never two at once.
      * Proxy rules follow the server's certificates hourly, since certbot changes those outside the engine.
+     * A new domain's first certificate is tried every five minutes, each name on its own backoff.
      */
     private function scheduleCertificateRenewal(Schedule $schedule): void
     {
+        $schedule->command('ssl:project-cert:auto')->everyFiveMinutes()->withoutOverlapping(self::MUTEX_LONG_RUNNING);
         $schedule->command('ssl:project-cert:renew')->dailyAt('03:10')->withoutOverlapping(self::MUTEX_DAILY);
         $schedule->command('proxy:rule:refresh-certificates')->hourly()->withoutOverlapping(self::MUTEX_HOURLY);
     }

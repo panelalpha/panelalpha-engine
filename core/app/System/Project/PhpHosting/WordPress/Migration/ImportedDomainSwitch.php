@@ -2,10 +2,9 @@
 
 namespace App\System\Project\PhpHosting\WordPress\Migration;
 
+use App\Lib\Ssl\EngineAddresses;
 use App\Lib\Ssl\ProjectCertificate;
 use App\Models\Domain;
-use App\Models\Setting;
-use App\Models\User;
 use App\Models\WordpressMigration;
 use Closure;
 use Illuminate\Support\Facades\Log;
@@ -27,7 +26,7 @@ final class ImportedDomainSwitch
         private ?Closure $requestCertificate = null,
         private ?PreviewTunnel $preview = null,
     ) {
-        $this->resolveIpv4 ??= self::systemResolver(...);
+        $this->resolveIpv4 ??= EngineAddresses::systemResolver(...);
         $this->probe ??= new DestinationProbe;
         $this->requestCertificate ??= self::requestEligibleCertificate(...);
         $this->preview ??= new PreviewTunnel;
@@ -77,20 +76,7 @@ final class ImportedDomainSwitch
 
     private function pointsHere(Domain $domain): bool
     {
-        $resolved = ($this->resolveIpv4)((string) $domain->domain);
-
-        return array_intersect($resolved, self::engineAddresses($domain)) !== [];
-    }
-
-    /**
-     * @return list<string>
-     */
-    private static function engineAddresses(Domain $domain): array
-    {
-        $user = $domain->user;
-        $public = $user instanceof User ? $user->getIpAddresses()['ipv4'] : [];
-
-        return array_values(array_filter([...$public, trim((string) Setting::get('default_ipv4'))]));
+        return EngineAddresses::pointsHere($domain, $this->resolveIpv4);
     }
 
     /** A name no authority issues for (a shared zone) stays on its current certificate. */
@@ -101,15 +87,5 @@ final class ImportedDomainSwitch
         }
 
         ProjectCertificate::request($domain);
-    }
-
-    /**
-     * @return list<string>
-     */
-    private static function systemResolver(string $host): array
-    {
-        $addresses = gethostbynamel($host);
-
-        return $addresses === false ? [] : $addresses;
     }
 }

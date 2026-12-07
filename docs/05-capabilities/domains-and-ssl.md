@@ -19,6 +19,12 @@ certificate for it.
 
 Open `https://shop.example.com/` in a browser. You want a padlock with no warning.
 
+### The certificate comes by itself
+
+A domain starts on a certificate the engine signs itself, so adding it never waits for Let's Encrypt. Every five minutes the engine looks for domains still on that certificate, and once a domain resolves to this server and answers on port 80, it requests a Let's Encrypt certificate for it, the same one a manual request gets. A domain added before its DNS was ready gets one minutes after the DNS takes effect, with nobody pressing anything.
+
+A domain that does not resolve here yet is checked again after 5 minutes, then 10, 20 and so on, up to once a day, so a name whose DNS never moves here costs nothing and spends no Let's Encrypt allowance. A domain under a zone every engine shares (`panelalpha.online`, `panelalpha.direct`, `sslip.io`, `nip.io`) is left on the self-signed certificate while `ssl_shared_zone_issuance` is off ([below](#troubleshooting)). A certificate you installed yourself is never replaced. `pae ssl:project-cert:auto` runs the check now; `pae settings:set ssl_auto_issuance 0` turns it off for the whole server, and an operator who does that requests each certificate with `pae ssl:project-cert:request`.
+
 ## The name you get if you do not supply one
 
 If you create a project without naming a domain, the engine picks the best public name it can. It tries, in order:
@@ -196,7 +202,7 @@ A certificate you install on a domain yourself (`install-ssl-cert`, or the panel
 
 The new certificate replaces all four files of the domain's (`crt`, `key`, `ca`, `pem`), so the installed key is gone, and any ACME challenge state of the name is forgotten. The webserver is reloaded and the answer is the certificate the domain carries now, the same shape `installed-ssl-cert` returns. A domain already on a certificate the engine made (one it issued, its self-signed one or the server's own) keeps it: the call answers with it and nothing is issued again, so repeating it spends no Let's Encrypt rate limit. A domain with SSL turned off has no certificate to put back and is refused.
 
-A self-signed certificate is what browsers warn about, and `ssl:project-cert:renew` leaves a self-signed certificate alone: once the name resolves here, `pae ssl:project-cert:request shop.example.com` is what gets a trusted one back.
+A self-signed certificate is what browsers warn about, and `ssl:project-cert:renew` leaves a self-signed certificate alone: once the name resolves here, the engine requests a trusted one by itself within its next checks ([the certificate comes by itself](#the-certificate-comes-by-itself)), and `pae ssl:project-cert:request shop.example.com` gets one at once.
 
 ## Checking what visitors really get
 

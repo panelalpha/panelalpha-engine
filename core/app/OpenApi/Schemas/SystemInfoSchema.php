@@ -79,6 +79,7 @@ use OpenApi\Attributes as OA;
                 new OA\Property(property: 'issuer', type: 'string', example: 'letsencrypt'),
                 new OA\Property(property: 'shared_zone', type: 'boolean', example: false),
                 new OA\Property(property: 'shared_zone_issuance', type: 'boolean', example: false),
+                new OA\Property(property: 'auto_issuance', type: 'boolean', example: true),
             ],
             type: 'object',
         ),

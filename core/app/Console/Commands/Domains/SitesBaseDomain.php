@@ -71,9 +71,8 @@ class SitesBaseDomain extends Command
         $this->line('');
         $this->line('For sites there to answer and to be issued certificates:');
         $this->line("  1. point *.{$domain} at this host (a wildcard A record)");
-        $this->line('  2. `pae-artisan settings:set ssl_issuer acme` to turn issuance on');
-        $this->line('  3. new projects get a real certificate as they are created;');
-        $this->line('     `pae-artisan ssl:project-cert:request <domain>` does an existing one');
+        $this->line('  2. sites get a real certificate within minutes of their name resolving here;');
+        $this->line('     `pae-artisan ssl:project-cert:request <domain>` does one at once');
 
         return self::SUCCESS;
     }

@@ -445,12 +445,6 @@ parameters:
 			path: app/Http/Controllers/SecretVaultController.php
 
 		-
-			message: '#^Call to function array_key_exists\(\) with ''shared_zone_issuance'' and array\{issuer\?\: string\|null, sites_base_domain\?\: string\|null, acme_directory_url\?\: string\|null, acme_email\?\: string\|null\} will always evaluate to false\.$#'
-			identifier: function.impossibleType
-			count: 1
-			path: app/Http/Controllers/SystemController.php
-
-		-
 			message: '#^Method App\\Http\\Controllers\\TaskController\:\:since\(\) never returns int so it can be removed from the return type\.$#'
 			identifier: return.unusedType
 			count: 1

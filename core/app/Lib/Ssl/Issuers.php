@@ -7,8 +7,9 @@ use App\System\Project\Domain;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Which issuer a domain gets (`ssl_issuer`, self_signed by default so a stock engine behaves as before), once per domain as
- * {@see Domain::rebuild()} enforces; a failure leaves a self-signed one until `ssl:project-cert:request`: no certificate, no :443.
+ * Which issuer a domain gets as it is created (`ssl_issuer`, self_signed by default so creating a domain never waits on an
+ * authority), once per domain as {@see Domain::rebuild()} enforces: no certificate, no :443. A self-signed one is replaced
+ * later by {@see AutomaticCertificates} unless `ssl_auto_issuance` is off.
  */
 final class Issuers
 {
@@ -30,6 +31,20 @@ final class Issuers
             null,
             self::sharedZoneIssuanceAllowed()
         );
+    }
+
+    /**
+     * Whether a project domain on the engine's self-signed certificate is given a trusted one once its DNS points here;
+     * on unless an operator turns it off, as every site is expected to answer HTTPS without a warning.
+     */
+    public static function automaticIssuanceEnabled(): bool
+    {
+        $value = Setting::get('ssl_auto_issuance');
+        if ($value === null || trim((string) $value) === '') {
+            return true;
+        }
+
+        return filter_var($value, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE) !== false;
     }
 
     /**

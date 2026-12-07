@@ -239,6 +239,7 @@ A remote store needs its own connection details. `pae backup:container:create --
 | `pae project:domain:main {domain} --project={project}` | Makes an addon domain of a container project its main domain; the old main domain stays as an addon. Redeploys the project so its application is told the new address. |
 | `pae project:domain:https-ports {domain} --project={project} --ports=443,8443 --main=8443` | Shows or changes the ports a container project's domain answers HTTPS on, and the one its address names. A port other than 443 needs `system:public-routing:allow --ports`. |
 | `pae ssl:project-cert:request {domain}` | Requests a Let's Encrypt certificate for a site. |
+| `pae ssl:project-cert:auto` | Requests a Let's Encrypt certificate for every site still on a self-signed one whose DNS points here; runs every five minutes on its own. |
 | `pae ssl:project-cert:remove {domain}` | Removes the certificate installed on a site and puts it back on the engine's own. |
 | `pae ssl:project-cert:renew --domain={domain} --force` | Renews a site's certificate now. |
 | `pae ssl:check {domain}` | Connects to the site over HTTPS and reports the certificate it really serves. Exits 1 unless visitors get a trusted one. `--json` prints everything. |
