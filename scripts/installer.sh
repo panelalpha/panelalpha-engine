@@ -2834,6 +2834,11 @@ ensure_engine_image_now() { # <service> <image> <sources> <compose command...>
     fi
     engine_image_built_from "$image" "$sources" && return 0
     engine_retag_built_from "$image" "$sources" && return 0
+    "$@" build --build-arg "PANELALPHA_SOURCES=${sources}" "$service" && return 0
+    # A build pulls its base images and packages from several upstreams, and one dropped connection would otherwise
+    # end the whole install. A second failure is real and stops it.
+    echo_warning "Building the ${service} image failed; trying once more"
+    sleep "${ENGINE_IMAGE_BUILD_RETRY_DELAY:-15}"
     "$@" build --build-arg "PANELALPHA_SOURCES=${sources}" "$service"
 }
 

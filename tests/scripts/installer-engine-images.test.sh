@@ -39,6 +39,7 @@ echo_error() {
 echo_warning() { echo "warning:$1"; }
 echo_info() { echo "info:$1"; }
 ENGINE_IMAGES_CHANGED=0
+ENGINE_IMAGE_BUILD_RETRY_DELAY=0
 
 INSTALL_DIR="$TMP/install"
 PANELALPHA_DIR="$TMP/opt"
@@ -79,6 +80,11 @@ docker() {
             ;;
         *" build "*)
             grep -qx "$service" "$TMP/unbuildable" && return 1
+            if grep -qx "$service" "$TMP/flaky"; then
+                grep -vx "$service" "$TMP/flaky" >"$TMP/flaky.new"
+                mv "$TMP/flaky.new" "$TMP/flaky"
+                return 1
+            fi
             printf '%s' "${args[*]}" | sed -n 's/.* --build-arg PANELALPHA_SOURCES=\([^ ]*\) .*/\1/p' >"$TMP/local/$image"
             ;;
         esac
@@ -135,6 +141,7 @@ host() {
     echo 'apache' >"$PANELALPHA_DIR/shared-hosting/docker-compose.yml-webserver"
     echo 'COMPOSE_PROFILES=full' >"$PANELALPHA_DIR/shared-hosting/.env"
     : >"$TMP/unbuildable"
+    : >"$TMP/flaky"
     : >"$TMP/calls"
     rm -f "$TMP/tags" "$TMP/running"
     ENGINE_IMAGES_CHANGED=0
@@ -231,7 +238,14 @@ host
 echo mail >"$TMP/unbuildable"
 out=$(prepare_engine_images)
 check "a failed build stops the update" "101" "$?"
-check "and says which" "error:Could not build the mail image; the engine was not changed" "$out"
+check "and says which" "error:Could not build the mail image; the engine was not changed" "$(grep error <<<"$out")"
+check "after trying the build twice" "2" "$(grep -c ' build .* mail$' "$TMP/calls")"
+
+host
+echo mail >"$TMP/flaky"
+out=$(prepare_engine_images)
+check "a build that fails once (a dropped download) is tried again and the update goes on" "0|$MAIL" "$?|$(label mail)"
+check "and the retry is said" "warning:Building the mail image failed; trying once more" "$(grep warning <<<"$out")"
 
 host
 rm "$PANELALPHA_DIR/shared-hosting/.env"
@@ -301,7 +315,8 @@ touch "$TMP/unreadable"
 echo sites-http >"$TMP/unbuildable"
 out=$(prepare_engine_images)
 check "a kept webserver image that fails to build only warns: the switch to it builds it" \
-    "0|warning:Could not rebuild the sites-http image image-openlitespeed; a switch to openlitespeed builds it" "$?|$(grep warning <<<"$out")"
+    "0|warning:Building the sites-http image failed; trying once more|warning:Could not rebuild the sites-http image image-openlitespeed; a switch to openlitespeed builds it" \
+    "$?|$(grep warning <<<"$out" | paste -sd'|')"
 release
 
 host
