@@ -462,13 +462,13 @@ class DindProjectEnvironmentTest extends TestCase
     {
         file_put_contents($this->projectDir . '/.env.example', "APP_NAME=Root\n");
         mkdir($this->projectDir . '/www');
-        file_put_contents($this->projectDir . '/www/.env.example', "VITE_CONSOLE_SITE_URL=http://127.0.0.1:5173/console\n");
+        file_put_contents($this->projectDir . '/www/.env.example', "VITE_CONSOLE_SITE_URL=http://localhost:5173/console\n");
 
         $dind = $this->dind($this->dindModel());
         $dind->environment()->materializeNestedEnvExamplesForBuild($this->projectDir, null);
 
         $this->assertSame(
-            'http://127.0.0.1:5173/console',
+            'http://localhost:5173/console',
             $this->vars((string) file_get_contents($this->projectDir . '/www/.env'))['VITE_CONSOLE_SITE_URL']
         );
         $this->assertFileDoesNotExist($this->projectDir . '/.env');
