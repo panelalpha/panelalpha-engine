@@ -724,10 +724,17 @@ class Webserver implements WebserverInterface
                 return false;
             }
 
-            // A shared PHP webserver runs exactly when the host state names one. A switch whose rollback failed too can
-            // leave one running behind `account` on 127.0.0.1:8098, or none behind a shared one (PA-490); switching
-            // again is what puts that right, so it is not "already active".
-            return PhpServer::isShared($phpServer) === $this->system->isComposeServiceRunning(PhpServer::SERVICE);
+            // A switch whose rollback failed too can leave a shared PHP webserver running behind `account`, none
+            // behind a shared one, or another shared one than the link names (link openlitespeed, litespeed on
+            // 127.0.0.1:8098). Switching again is what puts that right, so none of these is "already active".
+            $backendRunning = $this->system->isComposeServiceRunning(PhpServer::SERVICE);
+            if (! PhpServer::isShared($phpServer)) {
+                return ! $backendRunning;
+            }
+
+            return $backendRunning && PhpServer::runningFromListing(
+                $this->system->exec(Privileged::docker()->containersLabelled(PhpServer::LABEL))
+            ) === [$phpServer];
         } catch (\Throwable) {
             return false;
         }

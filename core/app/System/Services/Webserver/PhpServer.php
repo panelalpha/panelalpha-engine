@@ -87,6 +87,28 @@ final class PhpServer
         return self::fromLinkTarget(is_link($file) ? readlink($file) : false);
     }
 
+    /**
+     * The shared PHP webservers that run, from `docker.containersLabelled` with {@see LABEL}: a line per container,
+     * name, state and label value tab-separated. Sorted and without repeats; a value that names no shared webserver
+     * is kept as it is, so it matches none.
+     *
+     * @return list<string>
+     */
+    public static function runningFromListing(string $listing): array
+    {
+        $running = [];
+        foreach (preg_split('/\R/', trim($listing)) ?: [] as $line) {
+            $fields = explode("\t", $line);
+            if (count($fields) === 3 && $fields[1] === 'running') {
+                $running[strtolower(trim($fields[2]))] = true;
+            }
+        }
+        $running = array_map('strval', array_keys($running));
+        sort($running);
+
+        return $running;
+    }
+
     /** `docker-compose.yml-php-server-<server>`, the variant a link points at, as the server; `account` otherwise. */
     public static function fromLinkTarget(string|false $target): string
     {

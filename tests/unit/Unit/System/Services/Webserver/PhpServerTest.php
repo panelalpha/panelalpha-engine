@@ -70,4 +70,23 @@ class PhpServerTest extends TestCase
         $this->assertFalse(PhpServer::isShared('nginx-proxy'));
         $this->assertSame(TestNetwork::LOOPBACK.':8098', PhpServer::upstream());
     }
+
+    /** @return iterable<string, array{string, list<string>}> */
+    public static function listings(): iterable
+    {
+        yield 'none' => ['', []];
+        yield 'the one the link names' => ["shared-hosting-sites-backend-1\trunning\topenlitespeed\n", ['openlitespeed']];
+        yield 'another one' => ["shared-hosting-sites-backend-1\trunning\tlitespeed\n", ['litespeed']];
+        yield 'a stopped one is not running' => ["old\texited\tlitespeed\nshared-hosting-sites-backend-1\trunning\tnginx\n", ['nginx']];
+        yield 'two at once' => ["a\trunning\tnginx\nb\trunning\tapache\nc\trunning\tnginx\n", ['apache', 'nginx']];
+        yield 'upper case' => ["a\trunning\tLiteSpeed\n", ['litespeed']];
+        yield 'a line that is not one' => ["garbage\n", []];
+    }
+
+    /** @param  list<string>  $expected */
+    #[DataProvider('listings')]
+    public function test_the_running_shared_php_webservers_are_read_from_their_containers(string $listing, array $expected): void
+    {
+        $this->assertSame($expected, PhpServer::runningFromListing($listing));
+    }
 }
