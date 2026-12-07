@@ -577,14 +577,20 @@ final class AppLauncher
         return $this->run($command, $announce);
     }
 
-    /** The host port Docker refused to publish, from its own error line. */
+    /**
+     * The host port Docker refused to publish, from its own error line: `Bind for 0.0.0.0:8080 failed: port is
+     * already allocated` up to Docker 29.9, `failed to bind host port 127.0.0.1:42617/tcp: address already in use`
+     * from there.
+     */
     public static function portAlreadyAllocated(string $output): ?int
     {
-        if (preg_match('/Bind for \S*?:(\d+) failed: port is already allocated/i', $output, $m) !== 1) {
+        $pattern = '/Bind for \S*?:(\d+) failed: port is already allocated'
+            .'|failed to bind host port (?:\S*?:)?(\d+)(?:\/(?:tcp|udp|sctp))?: address already in use/i';
+        if (preg_match($pattern, $output, $m) !== 1) {
             return null;
         }
 
-        return (int) $m[1];
+        return (int) ($m[2] ?? $m[1]);
     }
 
     /**
