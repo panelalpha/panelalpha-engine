@@ -31,7 +31,6 @@ class RestoreIntoCommand extends Command
 
     protected $description = 'Make a new project from a project backup in a backup store, whichever engine wrote it, in-process';
 
-    /** The new project's limits, with the options `project:limit:set` takes. */
     public function __construct()
     {
         $this->signature .= self::limitOptions();

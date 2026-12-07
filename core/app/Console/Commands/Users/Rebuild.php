@@ -37,7 +37,6 @@ class Rebuild extends ProjectFleetCommand
 
     private const DEPLOY_WAIT_SECONDS_DEFAULT = 120;
 
-    /** How often a project's deploy lock is looked at while waiting for it. */
     private const DEPLOY_WAIT_POLL_SECONDS = 2;
 
     private const WEBSERVER_CONFIG_LOCK_SECONDS = 600;
@@ -54,8 +53,7 @@ class Rebuild extends ProjectFleetCommand
 
     /**
      * A webserver switch rebuilds its PHP hosting projects several at a time, each in a process of its own: every PHP
-     * site is down from the moment the old server stops until its own project is on the new stack, so one at a time
-     * left the last site down for the whole run (74 s for five projects on a test host, ~15 s each).
+     * site is down from the moment the old server stops until its own project is on the new stack.
      */
     public function handle(): int
     {
@@ -281,7 +279,6 @@ class Rebuild extends ProjectFleetCommand
         return (new DeployLock(new DeployLogPaths($username)))->isHeld();
     }
 
-    /** How long to wait for a deploying project: WEBSERVER_SWITCH_DEPLOY_WAIT_SECONDS, two minutes by default. */
     private function deployWaitSeconds(): int
     {
         $seconds = getenv(self::DEPLOY_WAIT_SECONDS_ENV);
@@ -289,13 +286,11 @@ class Rebuild extends ProjectFleetCommand
         return max(0, (int) ($seconds === false || $seconds === '' ? self::DEPLOY_WAIT_SECONDS_DEFAULT : $seconds));
     }
 
-    /** How often a deploying project is looked at again while the switch waits for it. */
     protected function deployWaitPollSeconds(): int
     {
         return self::DEPLOY_WAIT_POLL_SECONDS;
     }
 
-    /** The line that refuses the switch over a project still holding its deploy lock. */
     private function stillDeployingLine(string $username, int $seconds): string
     {
         $holder = DeployLock::heldBy($username);

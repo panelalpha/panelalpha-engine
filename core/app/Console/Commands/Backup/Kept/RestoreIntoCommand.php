@@ -24,7 +24,6 @@ class RestoreIntoCommand extends Command
 
     protected $description = 'Restore a backup kept from a deleted project into a new project, in-process';
 
-    /** The new project's limits, with the options `project:limit:set` takes. */
     public function __construct()
     {
         $this->signature .= self::limitOptions();

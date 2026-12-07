@@ -93,11 +93,6 @@ abstract class ApiTool extends Tool
         return $this->httpMethod() . ' ' . $this->path();
     }
 
-    /**
-     * Whether a call must carry `confirm: true` before anything runs: the
-     * operation deletes or purges something for good. See
-     * {@see ToolPolicy::requiresConfirmation()}.
-     */
     public function requiresConfirmation(): bool
     {
         return ToolPolicy::requiresConfirmation($this->httpMethod(), $this->path());
@@ -169,16 +164,9 @@ abstract class ApiTool extends Tool
     }
 
     /**
-     * Former names of this tool's arguments, still accepted: alias => the
-     * argument that replaced it. Emitted by mcp:tool:generate from the
-     * generator's LEGACY_ARGUMENT_NAMES, for the operations that renamed
-     * something a client may already be sending.
-     *
-     * Not advertised: the schema keeps one name per thing, and the alias is
-     * only there so a client written against the old schema keeps working.
-     * Explicit per tool on purpose -- accepting every API parameter name
-     * everywhere would take `username` on a tool that takes `name`, which is
-     * exactly the confusion the renames remove.
+     * Former names of this tool's arguments, still accepted so a client written
+     * against the old schema keeps working, but not advertised: alias => the
+     * argument that replaced it. See the generator's LEGACY_ARGUMENT_NAMES.
      *
      * @return array<string, string>
      */
