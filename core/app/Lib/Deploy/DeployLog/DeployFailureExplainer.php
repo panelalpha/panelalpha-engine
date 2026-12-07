@@ -4,6 +4,8 @@ namespace App\Lib\Deploy\DeployLog;
 
 use App\Lib\Deploy\CacheManager\BuiltImage;
 use App\Lib\Deploy\Compose\ComposeProjectName;
+use App\Lib\Deploy\Dind\DindHostBuilder;
+use App\Lib\Deploy\Dind\InnerBuildLimit;
 use App\Lib\Deploy\Dind\RegistryAuth;
 use App\Lib\Deploy\Platform\DockerfileBuilder;
 use App\Lib\Deploy\Platform\Runtime\GoRuntime;
@@ -154,6 +156,9 @@ class DeployFailureExplainer
         .'|Invalid (?:key|environment variables?)|set in the project.?s environment variables?'
         .'|missing (?:project )?environment variables?|must specify \S+ to a non-empty value'
         .'|need(?:s)? to set \S+ non-empty)/i';
+
+    /** V8's heap report under BuildKit's `#<step> <seconds> ` prefix: the Node that ran out of heap is an image build's `RUN` step. */
+    private const NODE_HEAP_IN_IMAGE_BUILD = '/^#\d+ \d+(?:\.\d+)? +(?:FATAL ERROR:|<--- Last few GCs --->)/m';
 
     /** A variable name as an application prints it: upper case with at least one underscore, so `DEBUG` is not one. */
     private const CONFIG_NAME = '/\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/';
@@ -1325,10 +1330,10 @@ class DeployFailureExplainer
                     .'(?:required:\s*\{?\s*node:\s*\'?([^\'",}]+)|notsup Required:\s*(\{[^\n]*\}))'
                     .'|(?:^|[\s:])error [^\n]*: The engine "node" is incompatible with this module\.'
                     .' Expected version "([^"\n]+)"\. Got "([^"\n]+)"/im',
-                static fn (array $m, string $output = ''): ?string => match (true) {
+                static fn (array $m, string $output = '', string $context = ''): ?string => match (true) {
                     ($m[1] ?? '') !== '' => 'This project needs Node '.trim($m[1]).', which does not match the version used to build it.',
                     ($m[2] ?? '') !== '' => self::strictEngineMismatch($m[2], $output),
-                    default => self::yarnNodeEngineMessage(trim($m[3]), trim($m[4]), $output),
+                    default => self::yarnNodeEngineMessage(trim($m[3]), trim($m[4]), $output, $context),
                 },
             ],
         ];
@@ -1348,6 +1353,25 @@ class DeployFailureExplainer
         }
 
         return $sentence;
+    }
+
+    /**
+     * The repository's own Dockerfile or Containerfile a failed BuildKit step came from: BuildKit's `<file>:<line>` under the
+     * step, looked for in the explained region, then in the whole output it was selected from (a `#N ERROR:` region is the
+     * step's own lines and stops above it: fxt-yarn's `Dockerfile:4`). Null outside such a build,
+     * and for the engine's own generated {@see DockerfileBuilder::FILENAME}, whose base image the engine chose.
+     */
+    private static function repositoryBuildFile(string $output, string $context): ?string
+    {
+        foreach ([$output, $context] as $text) {
+            if (preg_match('/^(?:#\d+ )?(\S*(?:[Dd]ockerfile|[Cc]ontainerfile)\S*):\d+\s*$/m', $text, $file) === 1) {
+                $name = basename($file[1]);
+
+                return $name === DockerfileBuilder::FILENAME ? null : $name;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -1445,12 +1469,33 @@ class DeployFailureExplainer
                 '/FATAL ERROR:\s*(?:Ineffective mark-compacts near heap limit'
                     .'|Reached heap limit|CALL_AND_RETRY_LAST Allocation failed)'
                     .'|JavaScript heap out of memory/',
-                static fn (): string => 'The Node build ran out of heap: the build was given less memory than this '
-                        .'project needs. The build container had more to give — the heap is sized '
-                        .'from it — so this is an engine limit, not the plan. The full build output '
-                        .'is in the deploy log.',
+                static fn (array $m, string $output = ''): string => self::nodeHeapSentence($output),
             ],
         ];
+    }
+
+    /**
+     * Only a host build gets a heap the engine sized ({@see DindHostBuilder}); an image build's `RUN` steps see none of the
+     * engine's NODE_OPTIONS (a compose `environment:` one reaches the running container only), so their heap is the one
+     * the project's build sets, or Node's own default of about 4 GB. Their image build is held to the project's memory
+     * limit as well ({@see InnerBuildLimit}), so that limit is the plan's, not the engine's. Told apart by BuildKit's
+     * `#<step> <seconds> ` in front of V8's report, which a host build's raw output never carries.
+     */
+    private static function nodeHeapSentence(string $output): string
+    {
+        if (preg_match(self::NODE_HEAP_IN_IMAGE_BUILD, $output) !== 1) {
+            return 'The Node build ran out of heap: the build was given less memory than this '
+                .'project needs. The build container had more to give — the heap is sized '
+                .'from it — so this is an engine limit, not the plan. The full build output '
+                .'is in the deploy log.';
+        }
+
+        return 'The Node build in the project\'s image ran out of heap: it needs more JavaScript memory than its heap '
+            .'limit, which is the --max-old-space-size the build sets, or Node\'s default of about 4 GB when it sets none. '
+            .'The engine does not size the heap of an image build, and the image build is held to the project\'s memory '
+            .'limit. Give the build step a larger heap (NODE_OPTIONS=--max-old-space-size=<MB>) that still fits the '
+            .'project\'s memory limit, raising the limit if it does not, or make the build need less memory. The full '
+            .'build output is in the deploy log.';
     }
 
     /**

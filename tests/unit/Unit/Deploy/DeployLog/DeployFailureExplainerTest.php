@@ -1878,6 +1878,76 @@ OUT;
     }
 
     /**
+     * A host build's heap is the engine's: sized from the host build
+     * container, whose raw output carries no BuildKit prefix.
+     */
+    public function test_a_host_build_out_of_heap_is_the_engines_limit(): void
+    {
+        $output = "> next build\n\n<--- Last few GCs --->\n\n"
+            . "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory";
+
+        $message = DeployFailureExplainer::match($output)['message'] ?? '';
+
+        $this->assertStringContainsString('engine limit, not the plan', $message);
+    }
+
+    /**
+     * ansvisor/ansvisor: `RUN npm run build` in the project's own Dockerfile,
+     * Next.js's type check out of heap at about 4 GB. The engine sets no heap
+     * for an image build's RUN step and holds the build to the project's
+     * memory limit, so "an engine limit, not the plan" sent the user the
+     * wrong way.
+     */
+    public function test_an_image_build_out_of_node_default_heap_is_not_called_an_engine_limit(): void
+    {
+        $output = "#23 [web builder 4/4] RUN npm run build\n"
+            . "#23 121.2   Running TypeScript ...\n"
+            . "#23 303.9 <--- Last few GCs --->\n"
+            . "#23 303.9 [154:0x7aa45bc7b650]   175641 ms: Mark-Compact 4029.4 (4129.5) -> 4014.1 (4130.3) MB, 2925.80 / 0.00 ms  (average mu = 0.081, current mu = 0.031) allocation failure; scavenge might not succeed\n"
+            . "#23 303.9 FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n"
+            . "#23 312.6 Failed to type check.\n"
+            . "#23 ERROR: process \"/bin/sh -c npm run build\" did not complete successfully: exit code: 1\n"
+            . 'Dockerfile:22';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('node-heap-space', $match['rule'] ?? null);
+        $this->assertStringNotContainsString('engine limit', $match['message']);
+        $this->assertStringContainsString('Node\'s default of about 4 GB', $match['message']);
+        $this->assertStringContainsString('project\'s memory limit', $match['message']);
+        $this->assertStringContainsString('--max-old-space-size', $match['message']);
+    }
+
+    /**
+     * RandyChen1985/nanzi-ai-agent-platform: the Dockerfile's own
+     * `NODE_OPTIONS="--max-old-space-size=4096" npx vite build`, through the
+     * region a real deploy hands the explainer. That region starts at V8's
+     * report (FailureOutput::stepCause()), so the RUN line naming the cap is
+     * not in it: the sentence has to hold whether the build set a cap or not.
+     */
+    public function test_an_image_build_that_sets_its_own_heap_cap_gets_the_image_build_sentence(): void
+    {
+        $stderr = "#14 [frontend-builder 6/6] RUN if [ \"0\" = \"1\" ]; then echo prebuilt; else NODE_OPTIONS=\"--max-old-space-size=4096\" VITE_APP_VERSION=\"dev\" npx vite build; fi\n"
+            . "#14 328.5 \u{2713} 11989 modules transformed.\n"
+            . "#14 351.6 rendering chunks...\n"
+            . "#14 386.9\n"
+            . "#14 386.9 <--- Last few GCs --->\n"
+            . "#14 386.9 [76:0x257df1c0]   382527 ms: Scavenge (reduce) 3986.5 (4132.1) -> 3986.3 (4132.1) MB, 7.74 / 0.00 ms  (average mu = 0.160, current mu = 0.100) allocation failure;\n"
+            . "#14 386.9 FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n"
+            . "#14 386.9 ----- Native stack trace -----\n"
+            . "#14 386.9  1: 0xb78db3 node::OOMErrorHandler(char const*, v8::OOMDetails const&) [node]\n"
+            . "#14 ERROR: process \"/bin/sh -c if [ \\\"0\\\" = \\\"1\\\" ]; then echo prebuilt; else NODE_OPTIONS=\\\"--max-old-space-size=4096\\\" npx vite build; fi\" did not complete successfully: exit code: 134\n"
+            . 'ERROR: failed to solve: process "/bin/sh -c ..." did not complete successfully: exit code: 134';
+
+        $match = DeployFailureExplainer::match(FailureOutput::fromStreams($stderr, ''));
+
+        $this->assertSame('node-heap-space', $match['rule'] ?? null);
+        $this->assertStringContainsString('project\'s image ran out of heap', $match['message']);
+        $this->assertStringContainsString('--max-old-space-size the build sets', $match['message']);
+        $this->assertStringNotContainsString('engine limit', $match['message']);
+    }
+
+    /**
      * A Node heap failure that also names the kernel needs the heap to win,
      * exactly as the Java one does.
      */
