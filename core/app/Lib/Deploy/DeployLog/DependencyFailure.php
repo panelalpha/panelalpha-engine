@@ -11,6 +11,15 @@ final class DependencyFailure
     /** Marks the lines this class writes; the explainer rule keys on it. */
     public const PREFIX = 'error: service ';
 
+    /** Compose's `is unhealthy`: the container is up and its own health check is what compose gave up on. */
+    public const UNHEALTHY = 'unhealthy';
+
+    /**
+     * How a dependency that is still running is named, instead of "did not start": compose abandoned its health
+     * check, not the container, so what it printed says nothing about why the deploy stopped.
+     */
+    public const RUNNING = 'started, but the health check its image or compose file defines never passed';
+
     /** How much of a container's own output to quote. */
     private const CAUSE_LINES = 6;
 
@@ -28,6 +37,13 @@ final class DependencyFailure
      * loggers a named level.
      */
     private const ERROR_RECORD = '/"level"\s*:\s*(?:[5-9]\d\b|"(?:error|fatal)")/i';
+
+    /**
+     * A line that says what went wrong without the word "error": a runtime's own exception name (`RuntimeError:`,
+     * `ImproperlyConfigured:`), or a traceback frame, whose indented `raise` line is where the reason is.
+     */
+    private const EXCEPTION = '/(?:^|[\s\[])\.?[A-Za-z_][\w.]*(?:Error|Exception|Failure):\s'
+        .'|^\s*File "[^"]+", line \d+|^\s*raise\s|^Traceback \(most recent call last\)/m';
 
     /**
      * The containers or services compose gave up on, with what it said about
@@ -55,14 +71,18 @@ final class DependencyFailure
     /** `is unhealthy` -> `unhealthy`, `exited (1)` / `exit code 1` -> `exited with code 1`. */
     private static function state(string $said): string
     {
-        return preg_match('/(\d+)/', $said, $m) === 1 ? "exited with code {$m[1]}" : 'unhealthy';
+        return preg_match('/(\d+)/', $said, $m) === 1 ? "exited with code {$m[1]}" : self::UNHEALTHY;
     }
 
     /**
      * The part of a container's output that says why: from the first error line in its last WINDOW lines, else
      * the last few lines, without compose's `name  | ` prefix and docker's timestamps.
+     *
+     * `$fallback` is off for a container that is still running: its last lines are startup notes (a banner, a
+     * web server's `ServerName` warning), and quoting them names the dependency without saying anything about
+     * it. Then only output that really names an error is quoted, and none when it names none.
      */
-    public static function cause(string $logs): string
+    public static function cause(string $logs, bool $fallback = true): string
     {
         $lines = [];
         foreach (preg_split('/\R/', $logs) ?: [] as $line) {
@@ -74,7 +94,7 @@ final class DependencyFailure
         }
         $window = array_slice($lines, -self::WINDOW);
         foreach ($window as $i => $line) {
-            if (preg_match(self::CAUSE, $line) === 1) {
+            if (preg_match(self::CAUSE, $line) === 1 || preg_match(self::EXCEPTION, $line) === 1) {
                 return implode("\n", array_slice($window, $i, self::CAUSE_LINES));
             }
         }
@@ -84,7 +104,7 @@ final class DependencyFailure
             return $record;
         }
 
-        return implode("\n", array_slice($window, -self::CAUSE_LINES));
+        return $fallback ? implode("\n", array_slice($window, -self::CAUSE_LINES)) : '';
     }
 
     /**
@@ -156,7 +176,9 @@ final class DependencyFailure
     {
         $cause = self::oneLine($cause);
         $probe = str_replace(']', ')', self::oneLine($probe));
-        $head = self::PREFIX."{$name} did not start ({$state})";
+        $head = $state === self::UNHEALTHY
+            ? self::PREFIX."{$name} ".self::RUNNING
+            : self::PREFIX."{$name} did not start ({$state})";
         if ($probe !== '') {
             $head .= " [health check: {$probe}]";
         }

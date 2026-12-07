@@ -1311,8 +1311,9 @@ final class AppLauncher
         $described = [];
         foreach (DependencyFailure::failed($composeOutput) as $failed) {
             $logs = $this->failedDependencyLogs($failed['kind'], $failed['name']);
-            $probe = $failed['state'] === 'unhealthy' ? DependencyFailure::probe($this->failedDependencyHealth($failed['name'])) : '';
-            $line = DependencyFailure::describe($failed['name'], $failed['state'], DependencyFailure::cause($logs), $probe);
+            $probe = $failed['state'] === DependencyFailure::UNHEALTHY ? DependencyFailure::probe($this->failedDependencyHealth($failed['name'])) : '';
+            $cause = DependencyFailure::cause($logs, $failed['state'] !== DependencyFailure::UNHEALTHY);
+            $line = DependencyFailure::describe($failed['name'], $failed['state'], $cause, $probe);
             $shell->logger()?->info($line);
             $described[] = $line;
         }

@@ -100,7 +100,7 @@ class DependencyFailureTest extends TestCase
         $message = DeployFailureExplainer::explain(FailureOutput::select($stderr));
 
         $this->assertNotNull($message);
-        $this->assertStringContainsString('The service project-limbas_pgsql-1 did not start (unhealthy)', $message);
+        $this->assertStringContainsString('The service project-limbas_pgsql-1 '.DependencyFailure::RUNNING, $message);
         $this->assertStringContainsString('Error: in 18+, these Docker images are configured to store database data in a format', $message);
         $this->assertSame('dependency-failed', DeployFailureExplainer::match($stderr)['rule']);
 
@@ -168,7 +168,7 @@ class DependencyFailureTest extends TestCase
 
         $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
 
-        $this->assertStringContainsString('The service project-db-1 did not start (unhealthy)', $message);
+        $this->assertStringContainsString('The service project-db-1 '.DependencyFailure::RUNNING, $message);
         $this->assertStringContainsString("Its health check said: ERROR 1045 (28000): Access denied for user 'wordpress'@'localhost' (using password: YES). It printed: ", $message);
         $this->assertStringContainsString('It printed: ', $message);
         $this->assertSame('dependency-failed', DeployFailureExplainer::match($stderr)['rule']);
@@ -192,7 +192,7 @@ class DependencyFailureTest extends TestCase
 
         $message = (string) DeployFailureExplainer::explain(FailureOutput::select($line));
 
-        $this->assertStringContainsString('did not start (unhealthy)', $message);
+        $this->assertStringContainsString(DependencyFailure::RUNNING, $message);
         $this->assertStringNotContainsString('old password', $message);
     }
 
@@ -213,7 +213,7 @@ class DependencyFailureTest extends TestCase
         $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
 
         $this->assertSame('dependency-failed', DeployFailureExplainer::match($stderr)['rule']);
-        $this->assertStringContainsString('The service project-sandbox-1 did not start (unhealthy)', $message);
+        $this->assertStringContainsString('The service project-sandbox-1 '.DependencyFailure::RUNNING, $message);
         $this->assertStringContainsString('a service that still needs CAP_SYS_PTRACE cannot start here', $message);
         $this->assertStringContainsString('It printed: The sandbox needs CAP_SYS_PTRACE', $message);
         // Ahead of the quote, which a long one would push past the 600 bytes the failure message keeps.
@@ -287,7 +287,7 @@ class DependencyFailureTest extends TestCase
     {
         $line = DependencyFailure::describe('project-db-1', 'unhealthy', 'started', 'failed [code 2] here');
 
-        $this->assertSame('error: service project-db-1 did not start (unhealthy) [health check: failed [code 2) here]: started', $line);
+        $this->assertSame('error: service project-db-1 '.DependencyFailure::RUNNING.' [health check: failed [code 2) here]: started', $line);
     }
 
     /**
@@ -485,12 +485,100 @@ class DependencyFailureTest extends TestCase
 
         $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
 
-        $this->assertStringContainsString('The service project-backend-1 did not start (unhealthy)', $message);
+        $this->assertStringContainsString('The service project-backend-1 '.DependencyFailure::RUNNING, $message);
         $this->assertStringContainsString('It printed: {"level":60', $message);
         $this->assertStringContainsString('ADMIN_PASSWORD environment variable is required', $message);
         $this->assertStringNotContainsString('Serving on port: 4000', $message);
         $this->assertStringEndsWith('The full output is in the deploy log.', $message);
-        $this->assertLessThan(600, mb_strlen($message), 'the reason has to survive the 600-byte telemetry clamp');
+        $reasonEnd = strpos($message, 'ADMIN_PASSWORD environment variable is required') + strlen('ADMIN_PASSWORD environment variable is required');
+        $this->assertLessThan(600, $reasonEnd, 'the reason has to survive the 600-byte telemetry clamp');
         $this->assertSame('dependency-failed', DeployFailureExplainer::match($stderr)['rule']);
+    }
+
+    /** Monica's app container, which started Apache and stayed up. */
+    private const MONICA_LOGS = <<<'TXT'
+        INFO Clearing the compiled events.
+        INFO Cached events cleared successfully.
+        AH00558: apache2: Could not reliably determine the server's fully qualified domain name, using the host's address. Set the 'ServerName' directive globally to suppress this message
+        [mpm_prefork:notice] [pid 1] AH00163: Apache/2.4.71 (Debian) PHP/8.4.28 configured -- resuming normal operations
+        TXT;
+
+    /** SpacetimeDB, which printed its banner and listened. */
+    private const SPACETIMEDB_LOGS = <<<'TXT'
+         ___  ___  ___   ___ _____ ___ _____ ___  ___   ___
+        / __|| _ \\/ __| / __|_   _| __|_   _| _ \\|   \\ / _ \\
+        \\__ \\|  _/ (__ | (__  | | | _|  | | |   /| |) |  _/
+        |___/|_|  \\___| \\___| |_| |___| |_| |_|_\\|___/ \\___|
+        spacetimedb-standalone version: 2.16.3
+        spacetimedb-standalone path: /opt/spacetime/spacetimedb-standalone
+        Starting SpacetimeDB listening on localhost:3000
+        TXT;
+
+    /**
+     * Compose gave up on the health check of a container that is still running. Saying it "did not start" and
+     * quoting a web server's startup notes sends the user to the wrong place; the health check is the thing.
+     */
+    public function test_a_dependency_that_is_still_running_is_not_said_to_have_not_started(): void
+    {
+        foreach ([self::MONICA_LOGS, self::SPACETIMEDB_LOGS] as $logs) {
+            $cause = DependencyFailure::cause($logs, false);
+            $line = DependencyFailure::describe('monica-app-1', DependencyFailure::UNHEALTHY, $cause);
+            $stderr = $line."\nContainer monica-app-1 Error dependency app failed to start\ndependency failed to start: container monica-app-1 is unhealthy";
+
+            $message = (string) DeployFailureExplainer::explain(FailureOutput::select($stderr));
+
+            $this->assertSame('', $cause);
+            $this->assertSame('error: service monica-app-1 '.DependencyFailure::RUNNING, $line);
+            $this->assertStringContainsString('The service monica-app-1 '.DependencyFailure::RUNNING.', so the application was not started.', $message);
+            $this->assertStringContainsString('never passed and printed nothing, so the reason is not in it', $message);
+            $this->assertStringNotContainsString('It printed:', $message);
+            $this->assertStringNotContainsString('AH00558', $message);
+            $this->assertStringNotContainsString('spacetimedb-standalone', $message);
+            $this->assertSame('dependency-failed', DeployFailureExplainer::match($stderr)['rule']);
+        }
+    }
+
+    /** A line written before this wording still reads as a running dependency whose health check failed. */
+    public function test_the_earlier_unhealthy_wording_is_still_explained(): void
+    {
+        $message = (string) DeployFailureExplainer::explain(FailureOutput::select('error: service db did not start (unhealthy)'));
+
+        $this->assertStringContainsString('The service db '.DependencyFailure::RUNNING, $message);
+    }
+
+    /** ScyllaDB's own output names its exception without the word "error": that line is still the cause. */
+    public function test_a_running_dependency_that_names_an_exception_is_still_quoted(): void
+    {
+        $cause = DependencyFailure::cause(
+            "Traceback (most recent call last):\n"
+            ."  File \"/usr/bin/scylla\", line 8, in <module>\n"
+            ."RuntimeError: Failed to get \"http://localhost:10000/storage_service/scylla_release_version\" due to the following error: <urlopen error [Errno 111] Connection refused>\n",
+            false,
+        );
+
+        $this->assertStringStartsWith('Traceback (most recent call last):', $cause);
+        $this->assertStringContainsString('RuntimeError: Failed to get', $cause);
+    }
+
+    /** A Django traceback: the indented `raise` line says what the app refuses to start without. */
+    public function test_a_traceback_frame_is_a_cause_too(): void
+    {
+        $cause = DependencyFailure::cause(
+            "File \"<frozen importlib._bootstrap>\", line 690, in _load_unlocked\n"
+            ."File \"/app/backend/settings.py\", line 65, in <module>\n"
+            ."    raise ImproperlyConfigured('SECRET_KEY must be set when DEBUG is off.')\n"
+            ."django.core.exceptions.ImproperlyConfigured: SECRET_KEY must be set when DEBUG is off.\n",
+            false,
+        );
+
+        $this->assertStringContainsString("raise ImproperlyConfigured('SECRET_KEY must be set when DEBUG is off.')", $cause);
+        $this->assertStringContainsString('django.core.exceptions.ImproperlyConfigured: SECRET_KEY must be set when DEBUG is off.', $cause);
+    }
+
+    /** A one-shot that exited says why it exited: its last lines are still quoted when nothing names an error. */
+    public function test_an_exited_service_still_quotes_its_last_lines(): void
+    {
+        $this->assertSame("a\nb", DependencyFailure::cause("a\nb\n", true));
+        $this->assertSame('', DependencyFailure::cause("a\nb\n", false));
     }
 }

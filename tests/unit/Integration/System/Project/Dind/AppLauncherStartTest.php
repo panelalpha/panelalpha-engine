@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Project\Dind;
 
+use App\Lib\Deploy\DeployLog\DependencyFailure;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\StepWatchdog;
 use App\Lib\Deploy\Plan\DeployOutcome;
@@ -221,7 +222,7 @@ class AppLauncherStartTest extends TestCase
     {
         $this->deploying();
         $this->scripts['up'] = 'echo "dependency failed to start: container project-db-1 is unhealthy" >&2; exit 1';
-        $this->tails['project-db-1'] = "mysqld: Access denied for user 'app'\n";
+        $this->tails['project-db-1'] = "mysqld: [ERROR] Access denied for user 'app'\n";
         $this->inspects['project-db-1'] = ['State' => ['Health' => ['Status' => 'unhealthy', 'FailingStreak' => 3, 'Log' => [
             ['Start' => '', 'End' => '', 'ExitCode' => 1, 'Output' => 'ERROR 1045 (28000): Access denied'],
         ]]]];
@@ -230,12 +231,12 @@ class AppLauncherStartTest extends TestCase
 
         $this->assertSame(1, $result['exit_code']);
         $this->assertStringStartsWith(
-            "error: service project-db-1 did not start (unhealthy) [health check: ERROR 1045 (28000): Access denied]: mysqld: Access denied for user 'app'\n",
+            'error: service project-db-1 '.DependencyFailure::RUNNING." [health check: ERROR 1045 (28000): Access denied]: mysqld: [ERROR] Access denied for user 'app'\n",
             $result['stderr']
         );
         $this->assertStringEndsWith("dependency failed to start: container project-db-1 is unhealthy\n", $result['stderr']);
         $this->assertContains(
-            "[info] error: service project-db-1 did not start (unhealthy) [health check: ERROR 1045 (28000): Access denied]: mysqld: Access denied for user 'app'",
+            '[info] error: service project-db-1 '.DependencyFailure::RUNNING." [health check: ERROR 1045 (28000): Access denied]: mysqld: [ERROR] Access denied for user 'app'",
             $this->lines()
         );
     }
@@ -248,7 +249,7 @@ class AppLauncherStartTest extends TestCase
         $result = $this->launcher()->start();
 
         $this->assertSame(1, $result['exit_code']);
-        $this->assertStringStartsWith('error: service project-db-1 did not start (unhealthy)', $result['stderr']);
+        $this->assertStringStartsWith('error: service project-db-1 '.DependencyFailure::RUNNING, $result['stderr']);
     }
 
     public function test_an_image_the_new_version_needs_that_cannot_be_pulled_keeps_the_running_one(): void

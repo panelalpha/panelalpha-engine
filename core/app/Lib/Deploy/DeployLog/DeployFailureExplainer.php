@@ -959,17 +959,23 @@ class DeployFailureExplainer
             ],
 
             'dependency-failed' => [
-                '/^'.preg_quote(DependencyFailure::PREFIX, '/').'(\S+) did not start \(([^)]*)\)(?: \[health check: ([^\]\n]*)\])?(?:: ([^\n]*))?/m',
+                '/^'.preg_quote(DependencyFailure::PREFIX, '/').'(\S+) (?:did not start \(([^)]*)\)|'
+                    .preg_quote(DependencyFailure::RUNNING, '/').')'
+                    .'(?: \[health check: ([^\]\n]*)\])?(?:: ([^\n]*))?/m',
                 static function (array $m): string {
+                    $state = trim($m[2] ?? '');
+                    $running = $state === '' || $state === DependencyFailure::UNHEALTHY;
                     $probe = trim($m[3] ?? '');
                     $said = trim($m[4] ?? '');
                     // The advice lines that say what to do with this dependency go ahead of what it printed,
                     // so a long quote cannot push them past the length the failure message keeps.
-                    $sentence = "The service {$m[1]} did not start ({$m[2]}), so the application was not started either."
+                    $sentence = ($running
+                        ? "The service {$m[1]} ".DependencyFailure::RUNNING.', so the application was not started.'
+                        : "The service {$m[1]} did not start ({$state}), so the application was not started either.")
                         .self::capabilityAdvice($said)
                         .self::databaseMajorAdvice($said)
                         .self::missingConfigAdvice($probe.' '.$said);
-                    if ($m[2] === 'unhealthy' && $probe === '') {
+                    if ($running && $probe === '') {
                         $sentence .= self::HEALTH_CHECK_SAID_NOTHING;
                     }
                     if ($probe !== '') {
