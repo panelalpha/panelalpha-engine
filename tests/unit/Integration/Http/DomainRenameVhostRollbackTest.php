@@ -140,6 +140,67 @@ class DomainRenameVhostRollbackTest extends TestCase
         $this->assertSame(['old.test'], ProxyRule::query()->pluck('server_name')->all());
     }
 
+    /**
+     * (Open)LiteSpeed render every site from the saved rows, and the new row is saved only after the old name's delete
+     * rendered the host without it: the renamed site had no vhost and, as the only PHP site, left the shared PHP
+     * server with no listener. The new name is rendered once more after the rows are swapped.
+     */
+    public function test_a_rename_renders_the_new_name_again_once_its_row_is_saved(): void
+    {
+        $alice = $this->makeUser('alice', [], 'old.test');
+        $this->makeMainDomain($alice, 'old.test');
+        $calls = [];
+        $this->bindVhosts(
+            $alice,
+            onCreate: static function (string $name) use (&$calls): void {
+                $calls[] = ['create', $name];
+            },
+            onDelete: static function (string $name) use (&$calls): void {
+                $calls[] = ['delete', $name];
+            },
+            onRebuild: static function (string $name) use (&$calls): void {
+                $calls[] = ['rebuild', $name];
+            },
+            onRepublish: static function (string $name) use (&$calls): void {
+                $calls[] = ['republish', $name, DomainModel::query()->pluck('domain')->all()];
+            },
+        );
+
+        MainDomainRename::apply($alice, 'new.test');
+
+        $this->assertSame(
+            [['create', 'new.test'], ['delete', 'old.test'], ['republish', 'new.test', ['new.test']]],
+            $calls,
+            'the new name is rendered from its saved row, after the old one is gone'
+        );
+    }
+
+    public function test_a_failed_render_after_the_rename_is_logged_and_the_rename_stands(): void
+    {
+        $alice = $this->makeUser('alice', [], 'old.test');
+        $this->makeMainDomain($alice, 'old.test');
+        $this->bindVhosts(
+            $alice,
+            onCreate: static fn (string $name): null => null,
+            onDelete: static fn (string $name): null => null,
+            onRebuild: static fn (string $name): null => null,
+            onRepublish: static function (string $name): void {
+                throw new \RuntimeException('the reload timed out');
+            },
+        );
+        Log::spy();
+
+        MainDomainRename::apply($alice, 'new.test');
+
+        $this->assertSame('new.test', User::findByUsernameOrFail('alice')->domain);
+        $this->assertSame(['new.test'], DomainModel::query()->pluck('domain')->all());
+        Log::shouldHaveReceived('error')->once()->withArgs(
+            static fn (string $message): bool => str_contains($message, 'new.test')
+                && str_contains($message, 'pae project:domain:rebuild')
+                && str_contains($message, 'the reload timed out')
+        );
+    }
+
     public function test_a_failed_rename_answers_with_the_reason(): void
     {
         $alice = $this->makeUser('alice', ['template' => 'dind'], 'old.test');
@@ -162,27 +223,31 @@ class DomainRenameVhostRollbackTest extends TestCase
         callable $onCreate,
         callable $onDelete,
         callable $onRebuild,
+        ?callable $onRepublish = null,
     ): void {
-        $project = new class (new System(), $user, $onCreate, $onDelete, $onRebuild) extends Project {
+        $onRepublish ??= static fn (string $name): null => null;
+        $project = new class (new System(), $user, $onCreate, $onDelete, $onRebuild, $onRepublish) extends Project {
             public function __construct(
                 System $system,
                 User $user,
                 private $onCreate,
                 private $onDelete,
                 private $onRebuild,
+                private $onRepublish,
             ) {
                 parent::__construct($system, $user);
             }
 
             public function domain(DomainModel $domain): ProjectDomain
             {
-                return new class ($this, $domain, $this->onCreate, $this->onDelete, $this->onRebuild) extends ProjectDomain {
+                return new class ($this, $domain, $this->onCreate, $this->onDelete, $this->onRebuild, $this->onRepublish) extends ProjectDomain {
                     public function __construct(
                         Project $project,
                         DomainModel $domain,
                         private $onCreate,
                         private $onDelete,
                         private $onRebuild,
+                        private $onRepublish,
                     ) {
                         parent::__construct($project, $domain);
                     }
@@ -200,6 +265,11 @@ class DomainRenameVhostRollbackTest extends TestCase
                     public function rebuild(): void
                     {
                         ($this->onRebuild)($this->model()->domain);
+                    }
+
+                    public function republishOnHost(): void
+                    {
+                        ($this->onRepublish)($this->model()->domain);
                     }
                 };
             }

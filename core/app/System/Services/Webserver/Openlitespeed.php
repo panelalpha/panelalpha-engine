@@ -84,6 +84,7 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
         $virtualHostConfigTemplate = $this->system->filesystem()->fileGetContents($this->system->templatesDirPath().'/virtualHostConfig-openlitespeed.blade.php');
 
         [$listeners, $allDomains] = $this->listenersByIp(User::getAll(), $domains);
+        $listeners = $this->neverWithoutListener($listeners);
         [$otherListenerMaps, $otherListeners, $otherVhosts] = $this->appLiteListeners();
         $listenersString = $this->listenersString($listenerTemplate, $listeners, $otherListenerMaps, $otherListeners);
         $virtualHosts = $this->domainVirtualHosts($allDomains, $virtualHostTemplate, $virtualHostConfigTemplate);

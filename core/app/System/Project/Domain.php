@@ -4,6 +4,7 @@ namespace App\System\Project;
 
 use App\Integrations\Statistics\Statistics;
 use App\Integrations\Tunnels\TunnelManager;
+use App\Lib\Domains\MainDomainRename;
 use App\Lib\HttpAcmeChallengeStore;
 use App\Lib\Project\AccountFile;
 use App\Lib\Project\PhpErrorLog;
@@ -132,6 +133,16 @@ class Domain implements IssuableDomain
         }
         $this->project->rebuildDomain($this->model);
         $this->hostWebserver()->rebuildDomainConfig($this->model);
+    }
+
+    /**
+     * The host webserver renders this name again from its saved row and reloads: a main domain rename
+     * ({@see MainDomainRename}) saves the new row only after {@see create()} put the name on the host.
+     */
+    public function republishOnHost(): void
+    {
+        $this->hostWebserver()->rebuildDomainConfig($this->model);
+        $this->hostWebserver()->reload(false);
     }
 
     /**

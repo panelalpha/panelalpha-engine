@@ -224,6 +224,29 @@ trait LiteSpeedTrait
     }
 
     /**
+     * (Open)LiteSpeed stops when its config has no listener ("No listener is available, stop server!"), and every site
+     * it serves goes down with it. A render with no domain to put on a listener (the last site moved away, or a rename
+     * between its steps) keeps one with the fallback alone: loopback behind the front, the default addresses otherwise.
+     *
+     * @param  array<string, array<string, array<string>>>  $listeners
+     * @return array<string, array<string, array<string>>>
+     */
+    private function neverWithoutListener(array $listeners): array
+    {
+        if ($listeners !== []) {
+            return $listeners;
+        }
+        $ips = $this->behindFront()
+            ? ['ipv4' => [PhpServer::LISTEN_HOST], 'ipv6' => []]
+            : User::defaultBindIpAddresses();
+        foreach ([...$ips['ipv4'], ...$ips['ipv6']] as $ip) {
+            $listeners[$ip] = [];
+        }
+
+        return $listeners;
+    }
+
+    /**
      * The app proxy's listener maps, its own listeners and its virtual hosts, empty while it is off.
      *
      * @return array{0: array<string, array<string>>, 1: array<string>, 2: array<string>}

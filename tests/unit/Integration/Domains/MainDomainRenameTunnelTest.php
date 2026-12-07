@@ -168,6 +168,7 @@ class MainDomainRenameTunnelTest extends TestCase
         $projectDomain = Mockery::mock(ProjectDomain::class);
         $projectDomain->allows('create');
         $projectDomain->allows('delete');
+        $projectDomain->allows('republishOnHost');
         $project = Mockery::mock(Project::class);
         $project->allows('domain')->andReturn($projectDomain);
         $owner = new class ($project) extends User {
