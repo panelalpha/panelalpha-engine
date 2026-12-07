@@ -40,13 +40,31 @@ docker() {
     *" ps sites-http --format"*) printf 'com.panelalpha.webserver=%s\n' "$(current_proxy_server)" ;;
     *" ps -a sites-http"*) return 0 ;;
     *" exec core php artisan system:webserver:render"*) echo "render" >>"$TMP/calls" ;;
+    *" exec core php artisan users:rebuild --all --wait-for-deploys"*)
+        # $TMP/deploying: a project deploys for longer than the wait; $TMP/deploy-ends: it is done within it.
+        echo "wait-deploys" >>"$TMP/calls"
+        # Whether the old front still served the sites while it waited.
+        if [ -f "$TMP/front-down" ]; then echo down; else echo serving; fi >"$TMP/front-while-waiting"
+        if [ -f "$TMP/deploying" ] || [ -f "$TMP/deploy-ends" ]; then
+            echo "Waiting for project 'qa12wp' to finish deploying before rebuilding it for the PHP webserver switch"
+        fi
+        rm -f "$TMP/deploy-ends"
+        if [ -f "$TMP/deploying" ]; then
+            echo "Project 'qa12wp' is still deploying after waiting 120 s (A deployment is already running for this user); not rebuilding any project for the PHP webserver switch." >&2
+            return 1
+        fi
+        ;;
     *" exec core php artisan users:rebuild"*) echo "rebuild" >>"$TMP/calls" ;;
     *" up -d --no-deps sites-http"*)
         echo "up-front" >>"$TMP/calls"
+        rm -f "$TMP/front-down"
         [ -f "$TMP/fail-front" ] && return 1
         return 0
         ;;
-    *" down sites-http"*) echo "down-front" >>"$TMP/calls" ;;
+    *" down sites-http"*)
+        echo "down-front" >>"$TMP/calls"
+        touch "$TMP/front-down"
+        ;;
     *" up -d --no-deps sites-proxy"*)
         echo "up-internal" >>"$TMP/calls"
         [ -f "$TMP/fail-internal" ] && return 1
@@ -110,7 +128,7 @@ engine() { # <front webserver> <php server> [internal proxy]
     ln -sfn "$ENGINE_DIR/docker-compose.yml-php-server-$2" "$ENGINE_DIR/docker-compose.yml-php-server"
     ln -sfn "$ENGINE_DIR/docker-compose.yml-proxy-internal-${3:-none}" "$ENGINE_DIR/docker-compose.yml-proxy-internal"
     rm -f "$TMP/calls" "$TMP/fail-front" "$TMP/fail-internal" "$TMP/fail-answer"-* "$TMP/fail-internal-answer" "$TMP/fail-backend" \
-        "$TMP/fail-internal-port"
+        "$TMP/fail-internal-port" "$TMP/deploying" "$TMP/deploy-ends" "$TMP/front-down" "$TMP/front-while-waiting"
     touch "$TMP/calls"
     SERIAL_NO=""
 }
@@ -125,7 +143,7 @@ check "nginx-proxy to apache: apache takes the front" "apache" "$(front_link)"
 check "nginx-proxy works internally for Docker projects" "nginx-proxy" "$(internal_link)"
 check "the edge serves the PHP sites itself: no shared PHP server" "account" "$(php_server_link)"
 check "render, then the internal proxy, then the front, the backend goes, and the PHP sites are asked" \
-    "render,rm-backend,down-front,up-internal,up-front,rebuild,report-php-sites:apache" "$(calls)"
+    "render,wait-deploys,rm-backend,down-front,up-internal,up-front,rebuild,report-php-sites:apache" "$(calls)"
 check "and it says what serves what" "1" "$(grep -c "The proxy server is now 'apache' on 80/443, serving the PHP sites itself" <<<"$out")"
 
 engine apache account
@@ -134,7 +152,7 @@ check "apache back to nginx-proxy: nginx-proxy takes the front" "nginx-proxy" "$
 check "and apache becomes the shared PHP server behind it" "apache" "$(php_server_link)"
 check "with no internal proxy any more" "none" "$(internal_link)"
 check "render, then the PHP server, then the front, and the internal one goes" \
-    "render,rm-internal,down-front,up-front,rebuild,up-backend,restart-backend" "$(calls)"
+    "render,wait-deploys,rm-internal,down-front,up-front,rebuild,up-backend,restart-backend" "$(calls)"
 check "and it says what serves what" "1" "$(grep -c "The proxy server is now 'nginx-proxy' on 80/443; 'apache' serves PHP sites behind it" <<<"$out")"
 
 engine nginx-proxy account
@@ -239,7 +257,7 @@ engine nginx-proxy account
 touch "$TMP/no-image"
 out=$( (switch_proxy_server openlitespeed) 2>&1)
 check "the images the swap starts are fetched while the old front still serves" \
-    "seed:sites-http,render,pull:sites-http,pull:sites-proxy,rm-backend,down-front,up-internal,up-front,rebuild,report-php-sites:openlitespeed" "$(calls)"
+    "seed:sites-http,render,pull:sites-http,pull:sites-proxy,wait-deploys,rm-backend,down-front,up-internal,up-front,rebuild,report-php-sites:openlitespeed" "$(calls)"
 rm -f "$TMP/no-image" "$TMP"/have-*
 
 # A host that ran the edge server before an update changed its image: the copy it keeps is rebuilt from this engine.
@@ -247,10 +265,44 @@ engine nginx-proxy account
 touch "$TMP/stale-image" "$TMP/unpublished"
 out=$( (switch_proxy_server openlitespeed) 2>&1)
 check "an edge image built from other sources is rebuilt before the front comes down" \
-    "seed:sites-http,render,build --build-arg PANELALPHA_SOURCES=src-Dockerfile-edge sites-http,rm-backend,down-front" \
+    "seed:sites-http,render,build --build-arg PANELALPHA_SOURCES=src-Dockerfile-edge sites-http,wait-deploys,rm-backend" \
     "$(calls | cut -d, -f1-5)"
 check "and says why" "1" "$(grep -c "The sites-http image img-sites-http was built from other sources; building it from this engine" <<<"$out")"
 rm -f "$TMP/stale-image" "$TMP/unpublished"
+
+# A project that is deploying is waited for while the current front still serves its sites: the rebuild after the
+# swap waits for it too, but by then every PHP site would answer 503 for the whole wait.
+engine nginx-proxy account
+touch "$TMP/deploy-ends"
+out=$( (switch_proxy_server apache) 2>&1)
+code=$?
+check "a deploy that ends within the wait is waited for before the front goes down" \
+    "0 serving render,wait-deploys,rm-backend,down-front,up-internal,up-front,rebuild,report-php-sites:apache" \
+    "$code $(cat "$TMP/front-while-waiting") $(calls)"
+check "  and says which project it waits for" "1" "$(grep -c "Waiting for project 'qa12wp' to finish deploying" <<<"$out")"
+
+engine nginx-proxy account
+touch "$TMP/deploying"
+(switch_proxy_server apache) >"$TMP/out" 2>"$TMP/err"
+code=$?
+out=$(cat "$TMP/out")
+err=$(tail -n1 "$TMP/err")
+check "a deploy that outlasts the wait refuses the switch before anything stops" \
+    "1 render,wait-deploys,render" "$code $(calls)"
+check "  the front, PHP webserver and internal links are as they were" "nginx-proxy account none" \
+    "$(front_link) $(php_server_link) $(internal_link)"
+check "  it says the front still serves, and no success" "1 0" \
+    "$(grep -c "The proxy server is still 'nginx-proxy'; nothing was stopped" <<<"$out") $(grep -c "The proxy server is now" <<<"$out")"
+check "  the last stderr line names the project" \
+    "The proxy server was not switched to apache: project 'qa12wp' is still deploying after waiting 120 s (A deployment is already running for this user); not rebuilding any project for the PHP webserver switch." \
+    "$err"
+
+# From an edge back to nginx-proxy the refusal keeps the edge, its internal nginx-proxy and the account PHP stack.
+engine apache account nginx-proxy
+touch "$TMP/deploying"
+code=$( (switch_proxy_server nginx-proxy) >/dev/null 2>&1; echo $?)
+check "a refused switch back to nginx-proxy leaves the edge as it was" "1 apache account nginx-proxy render,wait-deploys,render" \
+    "$code $(front_link) $(php_server_link) $(internal_link) $(calls)"
 
 # In the window with nothing on 80/443 compose starts only the servers swapped in: core and the rest already run, and a
 # check or recreation of a dependency would be downtime. (The stub records an `up` without --no-deps as itself.)

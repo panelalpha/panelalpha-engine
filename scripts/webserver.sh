@@ -654,6 +654,24 @@ wait_for() { # <function> <seconds>
     "$check"
 }
 
+# The rebuild after the swap waits for a deploying project too, but by then the old front is gone and every PHP site
+# answers 503 until the deploy ends. Waiting here keeps the current front serving them. Only the links and the
+# rendered configuration have changed so far, so a wait that runs out puts those back and the switch stops there.
+refuse_proxy_switch_while_deploying() { # <server> <previous> <previous PHP webserver> <previous internal proxy>
+    wait_for_deploys && return 0
+    local failure="The proxy server was not switched to $1${REBUILD_FAILED_PROJECT:-: waiting for the projects that are deploying failed}"
+    ln -sfn "$ENGINE_DIR/docker-compose.yml-$2" "$ENGINE_DIR/docker-compose.yml-webserver"
+    ln -sfn "$ENGINE_DIR/docker-compose.yml-php-server-$3" "$ENGINE_DIR/docker-compose.yml-php-server"
+    link_internal_proxy "$4"
+    render_vhosts >/dev/null || echo "The vhosts could not be rendered for '$2' again; its running configuration is unchanged."
+    echo ""
+    echo "The proxy server is still '$2'; nothing was stopped. Switch again once the deploy is over."
+    echo ""
+    # The panel shows the last lines of each stream: the reason is the last one on stderr.
+    echo "$failure" >&2
+    exit 1
+}
+
 # Both servers are rendered before either is started, the internal one first, and the front is the last thing to
 # move: a broken template or a container that refuses to start leaves the old front where it was.
 switch_proxy_server() {
@@ -771,6 +789,8 @@ switch_proxy_server() {
         ensure_service_image sites-proxy || rollback
         pull_account_image "$server"
     fi
+
+    refuse_proxy_switch_while_deploying "$server" "$previous" "$php_previous" "$internal_previous"
 
     # The two servers never share a host port, so exactly one of them is up while they swap. Nothing is discovered in
     # that window that the render above did not already produce: the configuration is written, and the only steps left
