@@ -3832,6 +3832,28 @@ ensure_panel_url_domain() {
     fi
 }
 
+# The panel's name gets its trusted certificate during the install, not up to five
+# minutes later from the scheduler: the panel and the Hub send the owner straight
+# to it, and a browser refuses the self-signed certificate a new domain starts on.
+# A name whose DNS does not lead here yet stays self-signed and is said so; the
+# engine tries again every few minutes. Not for an address.
+ensure_panel_url_certificate() {
+    [ -n "$PANEL_DOMAIN" ] || return 0
+    is_ip_address "$PANEL_DOMAIN" && return 0
+    local out line
+    out=$(core_artisan ssl:project-cert:auto "--domain=${PANEL_DOMAIN}" 2>&1) || true
+    line=$(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n 1)
+    case "$line" in
+    "issued ${PANEL_DOMAIN}")
+        echo_info "Panel hostname ${PANEL_DOMAIN} has a trusted certificate" ;;
+    "skipped ${PANEL_DOMAIN}: it already has a certificate"*) : ;;
+    *"Automatic certificates are off"*)
+        echo_info "Panel hostname ${PANEL_DOMAIN} is on a self-signed certificate: automatic certificates are off (request one: pae ssl:project-cert:request ${PANEL_DOMAIN})" ;;
+    *)
+        echo_warning "Panel hostname ${PANEL_DOMAIN} is on a self-signed certificate for now: ${line#*"${PANEL_DOMAIN}": }. The engine tries again every few minutes (now: pae ssl:project-cert:request ${PANEL_DOMAIN})" ;;
+    esac
+}
+
 # The host of a URL, without scheme, path or port.
 url_host() { # <url>
     local h="${1#*://}"
@@ -4262,6 +4284,7 @@ deploy_panel_image() {
     ensure_panel_url_domain
     ensure_panel_admin_domain
     ensure_panel_host_routing
+    ensure_panel_url_certificate
 }
 
 # What the deploy log's finish line says after "Deploy finished with warnings: ",

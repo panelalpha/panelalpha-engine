@@ -251,6 +251,46 @@ class AutomaticCertificatesTest extends TestCase
         $this->assertSame(0, CertificateAttempt::query()->count());
     }
 
+    public function test_one_named_domain_is_tried_now_whatever_its_wait_and_no_other(): void
+    {
+        // The installer asks for the panel's name as soon as the panel answers on it.
+        $this->project('panel', 'panel.example.com');
+        $this->project('shop', 'shop.example.com');
+        $this->dns['panel.example.com'] = [TestNetwork::public2(99)];
+        $this->certificates()->run();
+        $this->assertSame(['shop.example.com'], $this->ordered);
+
+        unset($this->dns['panel.example.com']);
+        $result = $this->certificates()->run('panel.example.com');
+
+        $this->assertSame(['shop.example.com', 'panel.example.com'], $this->ordered);
+        $this->assertSame(['panel.example.com'], $result['issued']);
+        $this->assertNull(CertificateAttempt::for('panel.example.com'));
+    }
+
+    public function test_the_command_says_in_one_line_what_became_of_the_named_domain(): void
+    {
+        $this->project('panel', 'panel.example.com');
+        $this->project('shop', 'shop.example.com');
+        $this->trusted = ['shop.example.com'];
+        $this->app->instance(AutomaticCertificates::class, $this->certificates());
+
+        $this->dns['panel.example.com'] = [TestNetwork::public2(99)];
+        $this->assertSame(0, Artisan::call('ssl:project-cert:auto', ['--domain' => 'panel.example.com']));
+        $this->assertSame('waiting panel.example.com: panel.example.com does not resolve to this server yet', trim(Artisan::output()));
+
+        unset($this->dns['panel.example.com']);
+        $this->assertSame(0, Artisan::call('ssl:project-cert:auto', ['--domain' => 'Panel.Example.com']));
+        $this->assertSame('issued panel.example.com', trim(Artisan::output()));
+
+        $this->assertSame(0, Artisan::call('ssl:project-cert:auto', ['--domain' => 'shop.example.com']));
+        $this->assertStringStartsWith('skipped shop.example.com: it already has a certificate', trim(Artisan::output()));
+
+        $this->assertSame(1, Artisan::call('ssl:project-cert:auto', ['--domain' => 'nowhere.example.com']));
+        $this->assertSame('nowhere.example.com is not a domain on this engine', trim(Artisan::output()));
+        $this->assertSame(['panel.example.com'], $this->ordered);
+    }
+
     private function certificates(): AutomaticCertificates
     {
         return new AutomaticCertificates(

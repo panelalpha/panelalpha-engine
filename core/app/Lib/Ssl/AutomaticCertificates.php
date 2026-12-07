@@ -60,13 +60,16 @@ final class AutomaticCertificates
     }
 
     /**
-     * One pass over every domain. One domain's failure is recorded and does not stop the next.
+     * One pass over every domain, or only the one named, then whatever its wait: the installer asks for the panel's
+     * name the moment the panel answers on it, rather than leaving it self-signed until the next scheduled run. One
+     * domain's failure is recorded and does not stop the next. Each failure is "<domain>: <reason>"; skipped maps a
+     * name to why it was not tried.
      *
-     * @return array{issued: list<string>, waiting: list<string>, failures: list<string>} each failure is "<domain>: <reason>"
+     * @return array{issued: list<string>, waiting: list<string>, failures: list<string>, skipped: array<string, string>}
      */
-    public function run(): array
+    public function run(?string $only = null): array
     {
-        $result = ['issued' => [], 'waiting' => [], 'failures' => []];
+        $result = ['issued' => [], 'waiting' => [], 'failures' => [], 'skipped' => []];
         if (! Issuers::automaticIssuanceEnabled()) {
             return $result;
         }
@@ -75,27 +78,41 @@ final class AutomaticCertificates
         $issuer = ProjectCertificate::issuer(false);
         $now = Carbon::now();
         $orders = 0;
+        $domains = Domain::query();
+        if ($only !== null) {
+            $domains->where('domain', $only);
+        }
 
         // Pages, not a cursor: an open cursor pins SQLite's read snapshot, and issuing writes details.ssl.
-        foreach (Domain::query()->lazyById() as $domain) {
+        foreach ($domains->lazyById() as $domain) {
             $name = (string) $domain->domain;
-            if (! $domain->sslEnabled() || $issuer->ineligibleReason($name) !== null) {
+            if (! $domain->sslEnabled()) {
+                $result['skipped'][$name] = 'TLS is off for it';
+
+                continue;
+            }
+            $ineligible = $issuer->ineligibleReason($name);
+            if ($ineligible !== null) {
+                $result['skipped'][$name] = $ineligible;
+
                 continue;
             }
 
             $attempt = CertificateAttempt::for($name);
-            if ($attempt !== null && ! $attempt->isDue($now)) {
+            if ($only === null && $attempt !== null && ! $attempt->isDue($now)) {
                 continue;
             }
 
             try {
                 if (! ($this->onSelfSigned)($domain)) {
                     $attempt?->delete();
+                    $result['skipped'][$name] = 'it already has a certificate other than the engine\'s self-signed one';
 
                     continue;
                 }
             } catch (Throwable $e) {
                 Log::warning("Could not read the certificate of {$name}: ".$e->getMessage());
+                $result['skipped'][$name] = 'its certificate could not be read';
 
                 continue;
             }

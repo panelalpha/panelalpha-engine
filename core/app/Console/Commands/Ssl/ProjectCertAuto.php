@@ -4,6 +4,7 @@ namespace App\Console\Commands\Ssl;
 
 use App\Lib\Ssl\AutomaticCertificates;
 use App\Lib\Ssl\Issuers;
+use App\Models\CertificateAttempt;
 use Illuminate\Console\Command;
 
 /**
@@ -11,7 +12,8 @@ use Illuminate\Console\Command;
  */
 class ProjectCertAuto extends Command
 {
-    protected $signature = 'ssl:project-cert:auto';
+    protected $signature = 'ssl:project-cert:auto
+                            {--domain= : Only this name, now, whatever its wait}';
 
     protected $description = 'Obtain certificates for project domains still on a self-signed one whose DNS points here';
 
@@ -23,7 +25,13 @@ class ProjectCertAuto extends Command
             return self::SUCCESS;
         }
 
-        $result = $certificates->run();
+        $only = $this->option('domain');
+        $only = is_string($only) && trim($only) !== '' ? strtolower(trim($only)) : null;
+        $result = $certificates->run($only);
+        if ($only !== null) {
+            return $this->reportOne($only, $result);
+        }
+
         foreach ($result['issued'] as $name) {
             $this->info("issued {$name}");
         }
@@ -33,5 +41,37 @@ class ProjectCertAuto extends Command
         $this->line(count($result['issued']).' issued, '.count($result['waiting']).' waiting for DNS, '.count($result['failures']).' failed');
 
         return $result['failures'] === [] ? self::SUCCESS : self::FAILURE;
+    }
+
+    /**
+     * One line saying what became of the name, for the installer to repeat.
+     *
+     * @param  array{issued: list<string>, waiting: list<string>, failures: list<string>, skipped: array<string, string>}  $result
+     */
+    private function reportOne(string $name, array $result): int
+    {
+        if (in_array($name, $result['issued'], true)) {
+            $this->info("issued {$name}");
+
+            return self::SUCCESS;
+        }
+        if (in_array($name, $result['waiting'], true)) {
+            $this->line("waiting {$name}: ".(CertificateAttempt::for($name)->last_reason ?? 'not ready yet'));
+
+            return self::SUCCESS;
+        }
+        if (isset($result['skipped'][$name])) {
+            $this->line("skipped {$name}: {$result['skipped'][$name]}");
+
+            return self::SUCCESS;
+        }
+        foreach ($result['failures'] as $failure) {
+            $this->error("could not issue {$failure}");
+
+            return self::FAILURE;
+        }
+        $this->error("{$name} is not a domain on this engine");
+
+        return self::FAILURE;
     }
 }
