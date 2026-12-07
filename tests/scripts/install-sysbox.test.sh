@@ -244,6 +244,8 @@ SYSBOX_ARCH="amd64"
 SYSBOX_RELEASES="https://example.invalid/releases"
 SYSBOX_DEB_URL="https://example.invalid/sysbox.deb"
 SYSBOX_DEB_SHA256=""
+# The release-query checks below run without the pinned table; the pinned path has its own checks at the end.
+SYSBOX_PINNED_SHA256=""
 PACKAGE_SHA256="$(printf '%s' 'a sysbox package' | sha256sum | cut -d' ' -f1)"
 publish_release() {
     printf '{"assets":[{"name":"sysbox-ce_%s.linux_arm64.deb","digest":"sha256:%s"},{"name":"sysbox-ce_%s.linux_amd64.deb","digest":"sha256:%s"}]}' \
@@ -295,6 +297,31 @@ publish_release 0.7.2 "$PACKAGE_SHA256"
 (SYSBOX_VERSION="0.7.1"; upgrade_sysbox 0.7.0) >"$TMP/old.out" 2>&1
 check "a version older than the minimum is refused before any download" "0|yes" \
     "$(grep -c '^curl ' "$STUB_DIR/calls")|$(grep -q 'older than 0.7.2, the oldest release' "$TMP/old.out" && echo yes || echo no)"
+
+: >"$STUB_DIR/calls"
+(SYSBOX_PINNED_SHA256="0.7.2 arm64 $(printf x | sha256sum | cut -d' ' -f1)
+0.7.2 amd64 $PACKAGE_SHA256"; rm -f "$STUB_DIR/release"; upgrade_sysbox 0.7.1) >/dev/null 2>&1
+check "a pinned sha256 for this version and architecture is used without asking the release" "0|1" \
+    "$(grep -c 'releases/tags' "$STUB_DIR/calls")|$(grep -c '^apt-get install -y .*\.deb$' "$STUB_DIR/calls")"
+publish_release 0.7.2 "$PACKAGE_SHA256"
+
+: >"$STUB_DIR/calls"
+(SYSBOX_PINNED_SHA256="0.7.2 amd64 $(printf x | sha256sum | cut -d' ' -f1)"; upgrade_sysbox 0.7.1) >"$TMP/pinbad.out" 2>&1
+check "a package that does not match its pinned sha256 is not installed" "0|yes" \
+    "$(grep -c '^apt-get install' "$STUB_DIR/calls")|$(grep -q 'does not match its checksum' "$TMP/pinbad.out" && echo yes || echo no)"
+
+: >"$STUB_DIR/calls"
+publish_release 0.7.3 "$PACKAGE_SHA256"
+(SYSBOX_PINNED_SHA256="0.7.2 amd64 $(printf x | sha256sum | cut -d' ' -f1)"; SYSBOX_VERSION="0.7.3"; upgrade_sysbox 0.7.2) >/dev/null 2>&1
+check "a version the table does not pin still asks its release" "curl https://example.invalid/releases/tags/v0.7.3|1" \
+    "$(grep -m1 '^curl ' "$STUB_DIR/calls")|$(grep -c '^apt-get install -y .*\.deb$' "$STUB_DIR/calls")"
+publish_release 0.7.2 "$PACKAGE_SHA256"
+
+# The shipped table: each entry is the digest GitHub publishes for that asset.
+shipped=$(sed -n '/^SYSBOX_PINNED_SHA256=/,/}"$/p' "$SCRIPT_DIR/install-sysbox.sh" | sed 's/^SYSBOX_PINNED_SHA256="${SYSBOX_PINNED_SHA256-//; s/}"$//')
+check "the shipped table pins the minimum release for amd64 and arm64" "amd64 arm64" \
+    "$(awk -v v=0.7.2 '$1 == v { print $2 }' <<<"$shipped" | sort | paste -sd' ')"
+check "every pinned sha256 is 64 hex digits" "0" "$(awk '$3 !~ /^[0-9a-f]{64}$/' <<<"$shipped" | wc -l)"
 
 echo
 echo "$PASS passed, $FAIL failed"

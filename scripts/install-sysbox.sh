@@ -15,6 +15,10 @@ SYSBOX_ARCH="${SYSBOX_ARCH:-$(dpkg --print-architecture 2>/dev/null || echo amd6
 SYSBOX_RELEASES="${SYSBOX_RELEASES:-https://api.github.com/repos/nestybox/sysbox/releases}"
 SYSBOX_DEB_URL="${SYSBOX_DEB_URL:-https://github.com/nestybox/sysbox/releases/download/v${SYSBOX_VERSION}/sysbox-ce_${SYSBOX_VERSION}.linux_${SYSBOX_ARCH}.deb}"
 SYSBOX_DEB_SHA256="${SYSBOX_DEB_SHA256:-}"
+# The default release's packages, checked by hand against GitHub's published digests: an install must not depend
+# on the GitHub API, whose 60 anonymous requests an hour per address a shared NAT or a busy host uses up.
+SYSBOX_PINNED_SHA256="${SYSBOX_PINNED_SHA256-0.7.2 amd64 50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9
+0.7.2 arm64 b565c1ae4fbd4df4892e771edf121e4308db5b4699402b45768d00cda52ea2e9}"
 DAEMON_JSON="${DAEMON_JSON:-/etc/docker/daemon.json}"
 SYSTEMD_UNIT_DIR="${SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
 USER_HOME_DIR="${USER_HOME_DIR:-/home}"
@@ -234,10 +238,17 @@ EOF
     fi
 }
 
-# The sha256 GitHub publishes for the release's package, unless SYSBOX_DEB_SHA256 names one.
+# The package's sha256: SYSBOX_DEB_SHA256, else the pinned one for this version and architecture, else the one GitHub
+# publishes for the release.
 sysbox_package_sha256() {
+    local pinned
     if [ -n "$SYSBOX_DEB_SHA256" ]; then
         echo "$SYSBOX_DEB_SHA256"
+        return 0
+    fi
+    pinned=$(awk -v v="$SYSBOX_VERSION" -v a="$SYSBOX_ARCH" '$1 == v && $2 == a { print $3; exit }' <<<"$SYSBOX_PINNED_SHA256")
+    if [ -n "$pinned" ]; then
+        echo "$pinned"
         return 0
     fi
     curl --proto '=https' -sSfL "${SYSBOX_RELEASES}/tags/v${SYSBOX_VERSION}" 2>/dev/null |
