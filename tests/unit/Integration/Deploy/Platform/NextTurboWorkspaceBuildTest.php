@@ -1,6 +1,6 @@
 <?php
 
-namespace Tests\Unit\Deploy\Platform;
+namespace Tests\Integration\Deploy\Platform;
 
 use App\Lib\Deploy\DetectProjectStrategy;
 use PHPUnit\Framework\TestCase;
@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
  * (@growi/core, @growi/ui, …) that only exist as `dist/` after their own build.
  * The root package.json has no `build` script, so the recipe fell back to
  * `next build` in apps/app, Next loaded next.config.ts, that file imported
+ *
  * @growi/core, and the deploy died on
  *
  *   Cannot find module '/app/apps/app/node_modules/@growi/core/dist/index.cjs'
