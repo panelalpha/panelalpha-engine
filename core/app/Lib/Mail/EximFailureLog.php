@@ -22,7 +22,6 @@ final class EximFailureLog
     /** How far back a read without `since` looks. */
     public const DEFAULT_WINDOW_SECONDS = 7 * 86400;
 
-    /** The log can be read. */
     public const LOG_READABLE = 'readable';
 
     /** No main log yet: the mail container still writes inside itself (not recreated since the update), or mail is off. */

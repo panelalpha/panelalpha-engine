@@ -19,7 +19,6 @@ final readonly class TemplateLocation implements StoredLocation
         public string $name,
     ) {}
 
-    /** The folder every template of $container is in. */
     public static function folder(BackupContainer $container): string
     {
         return BackupTransfer::credentialPrefix($container).self::FOLDER.'/';

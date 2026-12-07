@@ -10,9 +10,8 @@ use Illuminate\Support\Facades\Cache;
 /**
  * One create of a counted resource (domains, databases, FTP and SFTP accounts) of a project at a time.
  *
- * A limit is checked by counting the project's rows and then adding one. Two creates sent together both counted
- * before either added its row, so both passed and the project ended over its limit. The count and the row it allows
- * are made under this lock, so the second create counts the first one's row.
+ * A limit is checked by counting the project's rows and then adding one; without this lock two creates sent together
+ * both pass and leave the project over its limit.
  */
 final class CreateLock
 {

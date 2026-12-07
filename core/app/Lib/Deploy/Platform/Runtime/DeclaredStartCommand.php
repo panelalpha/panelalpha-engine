@@ -10,8 +10,7 @@ use App\Lib\Deploy\Platform\TomlTable;
  * `start` script does: Railway's config as code (`railway.json`, then `railway.toml`, `[deploy] startCommand`), then
  * `nixpacks.toml` (`[start] cmd`), then a Procfile's `web:` line, the order Railway itself reads them in.
  *
- * tinykit's `start` was `node build/index.js`, its railway.toml started `deploy/railway/start.sh`, which first runs the
- * PocketBase the app keeps its data in: started from `start`, the app showed its setup page and nothing worked.
+ * tinykit, for one, starts the PocketBase it keeps its data in only from its railway.toml's script.
  */
 final class DeclaredStartCommand
 {

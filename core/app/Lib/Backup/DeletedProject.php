@@ -103,7 +103,6 @@ final readonly class DeletedProject implements CopiedFrom
         return User::copiedDeploySnapshot($this->details);
     }
 
-    /** The domain it answered on. */
     public function domain(): string
     {
         return (string) ($this->document['project']['domain'] ?? '');

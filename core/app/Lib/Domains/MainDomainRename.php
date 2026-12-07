@@ -116,11 +116,10 @@ final class MainDomainRename
     }
 
     /**
-     * The new name was put on the host before its row was saved, and the old name's delete rendered the host again
-     * without it. (Open)LiteSpeed renders every site from the saved rows, so the renamed site had no vhost, and a site
-     * that was the only one on its listener left the shared PHP server with none, which stops it for every site. The
-     * row is saved now; the name is rendered once more. The rename itself is done, so a failure is reported and left
-     * to `pae project:domain:rebuild` rather than undoing it.
+     * The old name's delete renders the host before the new name's row was saved, and (Open)LiteSpeed renders every
+     * site from the saved rows, so the new name is rendered once more: without it the site has no vhost, and the only
+     * site on a listener leaves the shared PHP server with none, which stops it for every site. The rename itself is
+     * done, so a failure is reported and left to `pae project:domain:rebuild` rather than undoing it.
      */
     private static function republishOnHost(ProjectDomain $vhost, string $newFqdn): void
     {
