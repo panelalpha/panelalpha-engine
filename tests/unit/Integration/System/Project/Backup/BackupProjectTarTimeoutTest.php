@@ -78,6 +78,10 @@ class BackupProjectTarTimeoutTest extends TestCase
 
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): \Symfony\Component\Process\Process
             {
+                if (is_array($cmd) && LocalRoot::isRequest($cmd)) {
+                    $this->ran[] = [(array) HostCommand::argv($cmd), $timeout];
+                }
+
                 return new class () extends \Symfony\Component\Process\Process {
                     public function __construct()
                     {

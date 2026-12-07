@@ -35,12 +35,11 @@ class AccountConfig extends AccountHome
         return $this->existsOnHost($this->path(self::DIRECTORY));
     }
 
-    public function archive(string $dest): void
+    /** @return list<string> {@see archiveTree()} */
+    public function archive(string $dest): array
     {
-        $this->project->system()->exec(
+        return $this->archiveTree(
             ArchivePriority::configured()->createArchive($this->home(), $dest, self::DIRECTORY, self::LEFT_OUT),
-            [],
-            $this->deadline->stepSeconds(),
         );
     }
 

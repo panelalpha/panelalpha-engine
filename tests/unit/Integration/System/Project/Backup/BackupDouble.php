@@ -39,6 +39,9 @@ final class BackupDouble extends Backup
 
     public bool $restoreAccountConfigThrows = false;
 
+    /** @var list<string> what the files archive's tar warned about, as a live site's writes make it */
+    public array $tarWarnings = [];
+
     /** The docker name of the one volume whose restore fails, beside $restoreVolumeThrows failing them all. */
     public ?string $failingVolume = null;
 
@@ -106,10 +109,13 @@ final class BackupDouble extends Backup
         return new BackupManifest($this->projectDouble, $this->model(), [], null, new FixedManifestKeys);
     }
 
-    public function tarAccountConfig(string $dest): void
+    /** @return list<string> */
+    public function tarAccountConfig(string $dest): array
     {
         $this->calls[] = 'tarAccountConfig';
         $this->writeStubFile($dest);
+
+        return [];
     }
 
     public function restoreAccountConfigInPlace(string $archivePath): void
@@ -228,16 +234,22 @@ final class BackupDouble extends Backup
         $this->restoredDumps['pgsql:' . $name] = $sqlGzPath;
     }
 
-    public function tarProject(string $dest): void
+    /** @return list<string> */
+    public function tarProject(string $dest): array
     {
         $this->calls[] = 'tarProject';
         $this->writeStubFile($dest);
+
+        return $this->tarWarnings;
     }
 
-    public function tarHome(string $dest): void
+    /** @return list<string> */
+    public function tarHome(string $dest): array
     {
         $this->calls[] = 'tarHome';
         $this->writeStubFile($dest);
+
+        return $this->tarWarnings;
     }
 
     public function extractHomeArchive(string $archivePath, string $targetDir): void
@@ -354,9 +366,9 @@ final class BackupDouble extends Backup
                 parent::__construct($project, $deadline);
             }
 
-            public function archive(string $dest): void
+            public function archive(string $dest): array
             {
-                $this->double->tarProject($dest);
+                return $this->double->tarProject($dest);
             }
 
             public function extract(string $archivePath, string $incomingDir): void
@@ -394,9 +406,9 @@ final class BackupDouble extends Backup
                 return $this->double->hasAccountConfig;
             }
 
-            public function archive(string $dest): void
+            public function archive(string $dest): array
             {
-                $this->double->tarAccountConfig($dest);
+                return $this->double->tarAccountConfig($dest);
             }
 
             public function restoreInPlace(string $archivePath, ProjectFiles $files): void
@@ -424,9 +436,9 @@ final class BackupDouble extends Backup
                 parent::__construct($project, $deadline);
             }
 
-            public function archive(string $dest): void
+            public function archive(string $dest): array
             {
-                $this->double->tarHome($dest);
+                return $this->double->tarHome($dest);
             }
 
             public function extract(string $archivePath, string $targetDir): void

@@ -13,6 +13,7 @@ use App\System\Project\Backup\HomeFiles;
 use App\System\Project\Backup\ProjectFiles;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Process\Process;
 
 /**
  * A backup asks the root broker for its `tar` at the priority the settings ask
@@ -106,11 +107,22 @@ class BackupArchivePriorityTest extends TestCase
 
             public function __construct() {}
 
-            public function exec(string|array $cmd, array $env = [], int $timeout = 600): string
+            public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
             {
                 $this->ran[] = (array) $cmd;
 
-                return '';
+                return new class extends Process
+                {
+                    public function __construct()
+                    {
+                        parent::__construct([]);
+                    }
+
+                    public function isSuccessful(): bool
+                    {
+                        return true;
+                    }
+                };
             }
         };
     }

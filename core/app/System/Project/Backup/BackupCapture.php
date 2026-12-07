@@ -59,20 +59,24 @@ final class BackupCapture
         return $files;
     }
 
-    public function write(string $stagingDir): void
+    /** @return list<string> what tar warned about while it archived files that were being written, {@see AccountHome::archiveTree()} */
+    public function write(string $stagingDir): array
     {
+        $warnings = [];
         foreach ($this->manifest($stagingDir) as $file) {
             $this->deadline->assertTimeLeft();
             match ($file['type']) {
-                'files' => ($file['scope'] ?? null) === 'home'
+                'files' => array_push($warnings, ...(($file['scope'] ?? null) === 'home'
                     ? $this->content->home->archive($file['path'])
-                    : $this->content->files->archive($file['path']),
-                'config' => $this->content->config->archive($file['path']),
+                    : $this->content->files->archive($file['path']))),
+                'config' => array_push($warnings, ...$this->content->config->archive($file['path'])),
                 'volume' => $this->content->volumes->archive($file['docker_name'], $file['path']),
                 'database' => $this->content->databases->dump($file['name'], $file['path']),
                 'pgsql_database' => $this->content->pgsqlDatabases->dump($file['name'], $file['path']),
             };
         }
+
+        return $warnings;
     }
 
     public function requiredBytes(): int

@@ -22,11 +22,14 @@ use App\System\Project\Backup\ProjectContent;
 use App\System\Project\Backup\RestoreCopy;
 use App\System\Project\Backup\StagingDirectory;
 use App\System\Project\Backup\StoppedStack;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /** Creates, restores and deletes one backup of a project, under the deploy lock. */
 class Backup
 {
+    private const int CHANGED_FILES_LOGGED = 20;
+
     private JobDeadline $deadline;
 
     private ?ProjectContent $content = null;
@@ -288,7 +291,34 @@ class Backup
     {
         $items = $this->capture()->manifest($stagingDir);
         $this->step('Capturing '.self::itemList($items));
-        $this->capture()->write($stagingDir);
+        $this->reportChangedFiles($this->capture()->write($stagingDir));
+    }
+
+    /**
+     * Files the site wrote while tar read them are in the backup as tar read them, so the log names them; a busy
+     * site's cache can change thousands of files, so the list is cut short.
+     *
+     * @param  list<string>  $warnings
+     */
+    private function reportChangedFiles(array $warnings): void
+    {
+        if ($warnings === []) {
+            return;
+        }
+        Log::warning('Backup archived files that changed while they were read', [
+            'backup_id' => $this->record->id,
+            'username' => $this->record->username,
+            'warnings' => array_slice($warnings, 0, self::CHANGED_FILES_LOGGED),
+            'count' => count($warnings),
+        ]);
+        $this->step('Warning: '.count($warnings).' file(s) changed while they were archived; the backup holds them as they were read');
+        foreach (array_slice($warnings, 0, self::CHANGED_FILES_LOGGED) as $warning) {
+            $this->step($warning);
+        }
+        $more = count($warnings) - self::CHANGED_FILES_LOGGED;
+        if ($more > 0) {
+            $this->step("... and {$more} more");
+        }
     }
 
     /** The items first, then the manifest that lists them with their checksums. */

@@ -217,6 +217,50 @@ class BackupCreateTest extends TestCase
         $this->assertCount(6, $steps);
     }
 
+    public function test_files_a_live_site_changed_during_the_backup_are_named_in_the_task_log_and_the_backup_completes(): void
+    {
+        $user = $this->makeUser('alice', template: 'default');
+        $record = BackupRecord::prepare($user, $this->makeContainer(), 'artisan');
+        $steps = [];
+        $backup = (new BackupDouble($this->project($user), $record, new FakeStorage()))
+            ->reportingSteps(static function (string $line) use (&$steps): void {
+                $steps[] = $line;
+            });
+        $backup->tarWarnings = ['tar: ./alice.example/public_html/loadtest: file changed as we read it'];
+
+        $backup->run();
+
+        $record = $backup->model()->fresh();
+        $this->assertSame('completed', $record->backupStatus());
+        $this->assertNull($record->error);
+        $warning = array_search('Warning: 1 file(s) changed while they were archived; the backup holds them as they were read', $steps, true);
+        $this->assertNotFalse($warning, implode("\n", $steps));
+        $this->assertSame('tar: ./alice.example/public_html/loadtest: file changed as we read it', $steps[$warning + 1]);
+    }
+
+    public function test_a_long_list_of_changed_files_is_cut_short_in_the_task_log(): void
+    {
+        $user = $this->makeUser('alice', template: 'default');
+        $record = BackupRecord::prepare($user, $this->makeContainer(), 'artisan');
+        $steps = [];
+        $backup = (new BackupDouble($this->project($user), $record, new FakeStorage()))
+            ->reportingSteps(static function (string $line) use (&$steps): void {
+                $steps[] = $line;
+            });
+        $backup->tarWarnings = array_map(
+            static fn (int $n): string => "tar: ./alice.example/public_html/cache/{$n}.html: file changed as we read it",
+            range(1, 25),
+        );
+
+        $backup->run();
+
+        $this->assertSame('completed', $backup->model()->fresh()->backupStatus());
+        $this->assertContains('Warning: 25 file(s) changed while they were archived; the backup holds them as they were read', $steps);
+        $this->assertContains('tar: ./alice.example/public_html/cache/20.html: file changed as we read it', $steps);
+        $this->assertNotContains('tar: ./alice.example/public_html/cache/21.html: file changed as we read it', $steps);
+        $this->assertContains('... and 5 more', $steps);
+    }
+
     public function test_postgresql_databases_are_items_of_their_own(): void
     {
         $user = $this->makeUser('alice', template: 'default');

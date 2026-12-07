@@ -14,13 +14,15 @@ class HomeFiles extends AccountHome
 {
     private ?HomeSwap $lastSwap = null;
 
-    /** The whole home, preserving ownership, with the push and restore scratch directories left out. */
-    public function archive(string $dest): void
+    /**
+     * The whole home, preserving ownership, with the push and restore scratch directories left out.
+     *
+     * @return list<string> {@see archiveTree()}
+     */
+    public function archive(string $dest): array
     {
-        $this->project->system()->exec(
+        return $this->archiveTree(
             ArchivePriority::configured()->createArchive($this->home(), $dest, '.', ['./.incoming', './.pre-push']),
-            [],
-            $this->deadline->stepSeconds(),
         );
     }
 
