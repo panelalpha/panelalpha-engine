@@ -4538,11 +4538,26 @@ show_screen_lines() {
     SCREEN_LINES=()
 }
 
+# Closes every descriptor above 2 this (sub)shell holds. A job left running after the installer
+# exits must not hold what it inherited: fd 200 is the wrapper's lock (held on, it would refuse
+# the next install), and fds 62/63 are the pipes of the wrapper's `> >(tee …)`, so
+# `curl … | sh | tee log` would not end until the job does.
+close_inherited_fds() {
+    local fd
+    for fd in /proc/$BASHPID/fd/*; do
+        fd=${fd##*/}
+        case "$fd" in '' | *[!0-9]* | 0 | 1 | 2) continue ;; esac
+        eval "exec ${fd}>&-" 2>/dev/null || true
+    done
+}
+
 # The wrapper paints its ready screen once it records the exit code, and never reads it again.
-# Fd 200 is the wrapper's lock: held on, it would refuse the next install.
 forget_screen_once_shown() { # <screen file>
-    setsid sh -c 'i=0; while [ ! -e "$1/exit_code" ] && [ "$i" -lt 600 ]; do sleep 1; i=$((i + 1)); done; sleep "$3"; rm -f "$2"' \
-        forget-screen "$RUN_DIR" "$1" "$SCREEN_KEEP_SECONDS" </dev/null >/dev/null 2>&1 200>&- &
+    (
+        close_inherited_fds
+        exec setsid sh -c 'i=0; while [ ! -e "$1/exit_code" ] && [ "$i" -lt 600 ]; do sleep 1; i=$((i + 1)); done; sleep "$3"; rm -f "$2"' \
+            forget-screen "$RUN_DIR" "$1" "$SCREEN_KEEP_SECONDS" </dev/null >/dev/null 2>&1
+    ) &
 }
 
 # Earlier runs kept the Claude Code token and the site password in their logs.
