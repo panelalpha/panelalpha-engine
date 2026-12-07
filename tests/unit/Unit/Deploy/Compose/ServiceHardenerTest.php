@@ -368,8 +368,9 @@ class ServiceHardenerTest extends TestCase
 
     public function test_a_healthcheck_naming_localhost_outside_a_url_is_left_as_written(): void
     {
-        $test = ['CMD', 'mysqladmin', 'ping', '-h', 'localhost'];
-        $service = ServiceHardener::harden('db', ['image' => 'mysql:8.4', 'healthcheck' => ['test' => $test]]);
+        // Not a MySQL ping: that one is moved to TCP on purpose, because MySQL's `localhost` means the socket.
+        $test = ['CMD', 'redis-cli', '-h', 'localhost', 'ping'];
+        $service = ServiceHardener::harden('cache', ['image' => 'redis:7.4', 'healthcheck' => ['test' => $test]]);
         $domain = ServiceHardener::harden('web', [
             'image' => 'nginx:1.27',
             'healthcheck' => ['test' => 'wget -qO- http://localhost.localdomain/'],
