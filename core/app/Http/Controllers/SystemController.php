@@ -9,6 +9,7 @@ use App\Http\Requests\EximConfigUpdateRequest;
 use App\Http\Requests\EximTestEmailSendRequest;
 use App\Http\Requests\System\Ipv4NatMapUpsertRequest;
 use App\Http\Requests\SystemUpdateCheckRequest;
+use App\Lib\Deploy\Platform\RecipeSource\RecipeUpdater;
 use App\Lib\Deploy\Telemetry\HostFacts;
 use App\Lib\Domains\DomainAllocator;
 use App\Lib\Domains\DomainPlan;
@@ -94,12 +95,27 @@ class SystemController extends Controller
             'tenant_network_firewall' => $timing->measure('tenant_firewall', fn () => (new HostScriptReport($system, HostScriptReport::TENANT_NETWORK_FIREWALL))->reportFor($caller)),
             'host_firewall' => $timing->measure('host_firewall', fn () => (new HostScriptReport($system, HostScriptReport::HOST_FIREWALL))->reportFor($caller)),
             'quota_module' => $timing->measure('quota_module', fn () => (new HostScriptReport($system, HostScriptReport::QUOTA_MODULE))->reportFor($caller)),
+            'recipes' => $timing->measure('recipes', fn () => self::recipes()),
         ];
 
         // What each part took, for a client (or a test) to see which one is slow without a profiler.
         return new JsonResponse([
             'data' => $data,
         ], 200, ['Server-Timing' => $timing->header()]);
+    }
+
+    /**
+     * Where the app recipes come from and what the last download found; null when the store cannot be read.
+     *
+     * @return ?array<string, mixed>
+     */
+    public static function recipes(): ?array
+    {
+        try {
+            return RecipeUpdater::fromConfig()->status();
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /** The configured default_tunnel, raw; null while unset. Only `none` changes the ladder. */

@@ -1015,6 +1015,14 @@ Record the command that produced the verdict.
 
 ### Before you ship the manifest
 
+A recipe for one repository (`<host>/<owner>/<repo>/panelalpha.yaml` and what sits beside it) is not shipped in
+this repository: open it in panelalpha/panelalpha-engine-recipes (GitLab, merged into `master`, synced to GitHub),
+which engines download at install, at update and daily. `core/resources/sources/` is the fallback copy and takes
+no new recipes. To try one on a test engine before it is merged, put it under
+`/var/www/html/storage/recipes/local/<host>/<owner>/<repo>/` in core: the operator's own recipes win over the
+downloaded and shipped ones ([docs](docs/07-supported-projects/app-recipes.md)).
+
+
 ```bash
 cd core
 ./vendor/bin/phpunit --filter Platform

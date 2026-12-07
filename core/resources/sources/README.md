@@ -1,5 +1,11 @@
 # PanelAlpha per-repository directories
 
+> **New and changed recipes go to [panelalpha/panelalpha-engine-recipes](https://github.com/panelalpha/panelalpha-engine-recipes)**
+> (branch `master`), not here. Engines download it at install, at every update and daily, and a downloaded recipe
+> replaces the one in this folder for the same repository; this folder is the fallback for an engine that has not
+> downloaded one. An operator's own recipes in core storage under `recipes/local/` win over both:
+> [App recipes](../../../docs/07-supported-projects/app-recipes.md).
+
 A directory here is hosting instructions for one upstream repository, found by
 the URL a project was cloned from: `<host>/<owner>/<repo>/`, the same shape a
 repository ships as its own `.panelalpha/`. When a project is created with a

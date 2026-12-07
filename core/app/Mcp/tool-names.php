@@ -408,6 +408,8 @@ return [
     'PUT /system/engine-address' => 'system_engine_address_set',
     'GET /system/prewarm' => 'system_prewarm_get',
     'PUT /system/prewarm' => 'system_prewarm_set',
+    'GET /system/recipes' => 'system_recipes_get',
+    'PUT /system/recipes' => 'system_recipes_set',
     'GET /system/sites-db' => 'system_sites_db_get',
     'PUT /system/sites-db' => 'system_sites_db_set',
     'GET /system/telemetry' => 'system_telemetry_get',

@@ -36,6 +36,26 @@ use OpenApi\Attributes as OA;
     type: 'object',
 )]
 #[OA\Schema(
+    schema: 'RecipeSourceSettings',
+    required: ['download', 'source', 'branch', 'status'],
+    properties: [
+        new OA\Property(property: 'download', type: 'object', properties: [
+            new OA\Property(property: 'value', type: 'boolean', example: true),
+            new OA\Property(property: 'source', ref: '#/components/schemas/SettingSource'),
+        ]),
+        new OA\Property(property: 'source', type: 'object', properties: [
+            new OA\Property(property: 'value', type: 'string', example: 'https://github.com/panelalpha/panelalpha-engine-recipes'),
+            new OA\Property(property: 'source', ref: '#/components/schemas/SettingSource'),
+        ]),
+        new OA\Property(property: 'branch', type: 'object', properties: [
+            new OA\Property(property: 'value', type: 'string', example: 'master'),
+            new OA\Property(property: 'source', ref: '#/components/schemas/SettingSource'),
+        ]),
+        new OA\Property(property: 'status', type: 'object', nullable: true, description: 'The set in use and the last check, as system/info reports them under `recipes`.'),
+    ],
+    type: 'object',
+)]
+#[OA\Schema(
     schema: 'PrewarmSettings',
     required: ['images', 'budget', 'reserve', 'available'],
     properties: [

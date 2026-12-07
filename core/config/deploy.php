@@ -131,4 +131,20 @@ return [
      * settle window is its only health gate.
      */
     'worker_settle_seconds' => (int) env('DEPLOY_WORKER_SETTLE_SECONDS', 30),
+
+    /*
+     * App recipes downloaded from a Git repository, so a new or fixed recipe reaches the engine without an engine
+     * update. `recipes:update` runs at install, at every engine update and once a day; a recipe it downloads wins
+     * over the one the engine ships for the same repository, and the operator's own in storage/recipes/local/ wins
+     * over both. `pae configure recipes` and PUT /api/system/recipes store download, source and branch in the engine
+     * database instead, where they win over these.
+     */
+    'recipes' => [
+        'download' => env('RECIPES_DOWNLOAD', true),
+        'source' => env('RECIPES_SOURCE', 'https://github.com/panelalpha/panelalpha-engine-recipes'),
+        'branch' => env('RECIPES_BRANCH', 'master'),
+        'store' => env('RECIPES_STORE', ''),
+        'timeout' => (int) env('RECIPES_TIMEOUT', 300),
+        'max_bytes' => (int) env('RECIPES_MAX_BYTES', 268435456),
+    ],
 ];

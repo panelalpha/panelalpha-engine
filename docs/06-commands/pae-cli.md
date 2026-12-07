@@ -18,7 +18,7 @@ Throughout this page, `{project}` means the project's name, the value shown as `
 
 | Command | What it does |
 |---|---|
-| `pae configure` | Opens the menu: address and certificate, assistant tokens, API tokens, the queue, backup priority, the Docker Hub login, prewarmed images, the site database caches, PostgreSQL, telemetry, and the projects allowed to call the engine's API. Pick one, do it, come back for the next. |
+| `pae configure` | Opens the menu: address and certificate, assistant tokens, API tokens, the queue, backup priority, the Docker Hub login, prewarmed images, the site database caches, PostgreSQL, app recipes, telemetry, and the projects allowed to call the engine's API. Pick one, do it, come back for the next. |
 | `pae configure address` | The address clients connect to, the certificate on that name, and whether a new project without a tunnel is published under a free PanelAlpha name or under the engine's own name. |
 | `pae configure api-access` | Let a project call the engine's API, rotate its token, or take that access away. Same as [Engine API for projects](#engine-api-for-projects). |
 | `pae configure mcp-tokens` | Connect an assistant, or change what assistants may use. |
@@ -29,6 +29,7 @@ Throughout this page, `{project}` means the project's name, the value shown as `
 | `pae configure prewarm` | Which base images are kept ready before a deploy asks, and the disk budget and reserve for them. None by default. |
 | `pae configure sites-db` | How much memory the database for hosted PHP sites keeps for its caches. Defaults are 32M, 8M and 8M. Changing one restarts that database for a few seconds. |
 | `pae configure pgsql` | Whether projects can have PostgreSQL databases. Off by default; while off, every PostgreSQL API call is refused. |
+| `pae configure recipes` | Whether app recipes are downloaded, and from which repository and branch. On, from [panelalpha-engine-recipes](https://github.com/panelalpha/panelalpha-engine-recipes) `master`, by default: [App recipes](../07-supported-projects/app-recipes.md). |
 | `pae configure telemetry` | Whether reports are sent, and how much they carry. |
 | `pae configure --dry-run` | Any of the above. Shows what it would write, and writes nothing. |
 
@@ -397,6 +398,8 @@ Context: [Security](../05-capabilities/security.md), [Limits on outbound connect
 
 | Command | What it does |
 |---|---|
+| `pae recipes:update` | Downloads the app recipes now when the recipes repository's branch moved; the engine also does this at install, at every update and daily. A failure keeps the recipes in use. |
+| `pae recipes:status` | Shows where app recipes come from, the commit in use, the last check and how many recipes are downloaded, left out, your own and shipped. |
 | `pae telemetry:status` | Shows whether reports are being sent, the notification email, and what is queued. |
 | `pae telemetry:disable` | Stops sending reports. Takes effect immediately. Monitoring is told to stop email probes. |
 | `pae telemetry:enable` | Turns sending back on and syncs preferences to monitoring. |

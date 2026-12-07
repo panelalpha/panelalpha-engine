@@ -2520,6 +2520,15 @@ ensure_default_backup_store() {
         echo_warning "Could not create the default backup store; 'pae backup:container:ensure-default' retries"
 }
 
+# The app recipes from the recipes repository, through core's `recipes:update`, the routine its daily job runs, into
+# the same store. A failed download fails neither an install nor an update: the engine keeps the recipes it has (the
+# ones it ships, on a new install) and the daily job tries again.
+update_recipes() {
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
+        php artisan recipes:update ||
+        echo_warning "Could not download the app recipes; the engine uses the ones it has and retries daily ('pae recipes:update' now)"
+}
+
 # A pre-broker core loops re-applying the tenant firewall; its process group stops before the copy.
 CORE_TENANT_NETWORK_STOPPED=0
 core_tenant_network() { # <script run in core's container>
@@ -3099,6 +3108,7 @@ EOF
     fi
     resume_core_background
     ensure_default_backup_store
+    update_recipes
     # Accounts from before it leave core's network for pash-tenants,
     # live. Already-moved and stopped ones are left alone, and one that cannot
     # move keeps working where it is, so it never fails the update.

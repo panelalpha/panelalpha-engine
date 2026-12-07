@@ -89,6 +89,24 @@ class Kernel extends ConsoleKernel
         $this->scheduleMonitoring($schedule);
         $this->scheduleHubReports($schedule);
         $this->scheduleAutomaticBackups($schedule);
+        $this->scheduleRecipeUpdates($schedule);
+    }
+
+    /**
+     * The app recipes, once a day: an hourly tick that runs only when the last check is a day old, so a new engine
+     * checks within the hour and a missed day is caught up. Each engine ticks at its own minute, from its app key, so
+     * engines do not reach the recipes repository all at once.
+     */
+    private function scheduleRecipeUpdates(Schedule $schedule): void
+    {
+        $schedule->command('recipes:update --if-due')->hourlyAt(self::recipeMinute((string) config('app.key')))
+            ->runInBackground()->withoutOverlapping(self::MUTEX_LONG_RUNNING);
+    }
+
+    /** The minute of the hour this engine checks for recipes. */
+    public static function recipeMinute(string $appKey): int
+    {
+        return crc32('recipes:'.$appKey) % 60;
     }
 
     /**

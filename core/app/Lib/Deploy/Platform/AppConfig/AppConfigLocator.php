@@ -6,8 +6,8 @@ use App\Lib\Deploy\Platform\SourceRecipes;
 use App\Lib\Deploy\Source\RepoUrl;
 
 /**
- * Where a project's app config lives: the repository wins over the engine's directory for it, as an upstream describing its own
- * hosting knows more. In each, `.panelalpha/` comes first, then markdown before YAML, the format existing pages are written in.
+ * Where a project's app config lives: the repository wins over the engine's recipe for it (the operator's own, the
+ * downloaded one, then the shipped one), as an upstream describing its own hosting knows more. In each, `.panelalpha/` comes first, then markdown before YAML, the format existing pages are written in.
  */
 final class AppConfigLocator
 {
@@ -45,7 +45,7 @@ final class AppConfigLocator
         }
 
         $candidates[] = [
-            'path' => SourceRecipes::defaultDirectory().'/'.$slug,
+            'path' => SourceRecipes::directoryFor($gitUrl) ?? SourceRecipes::defaultDirectory().'/'.$slug,
             'kind' => self::KIND_DIRECTORY,
             'origin' => self::ORIGIN_ENGINE,
         ];
@@ -103,7 +103,7 @@ final class AppConfigLocator
             return basename($path);
         }
 
-        foreach ([SourceRecipes::defaultDirectory(), PaemdPage::pagesDirectory()] as $root) {
+        foreach ([...SourceRecipes::roots(), PaemdPage::pagesDirectory()] as $root) {
             if (! str_starts_with($path, $root.'/')) {
                 continue;
             }

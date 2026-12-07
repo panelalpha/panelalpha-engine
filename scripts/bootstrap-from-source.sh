@@ -562,6 +562,9 @@ update_core_state() {
     step "Creating the default backup store when there is none"
     core_artisan backup:container:ensure-default || warn "Could not create the default backup store; 'pae backup:container:ensure-default' retries"
 
+    step "Downloading the app recipes"
+    core_artisan recipes:update || warn "Could not download the app recipes; the engine uses the ones it has and retries daily ('pae recipes:update' now)"
+
     step "Moving accounts onto the tenant network"
     core_artisan project:network:move --all || warn "Some accounts could not be moved onto the tenant network"
 
