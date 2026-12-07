@@ -611,7 +611,7 @@ class DeployFailureExplainer
             }
         }
 
-        foreach (['no-platform', 'missing', 'missing-or-private', 'private', 'mirror-failed', 'unreachable', 'unknown'] as $cause) {
+        foreach (['schema1', 'no-platform', 'missing', 'missing-or-private', 'private', 'mirror-failed', 'unreachable', 'unknown'] as $cause) {
             if (array_key_exists($cause, $found)) {
                 return [$cause, ...$found[$cause]];
             }
@@ -677,10 +677,14 @@ class DeployFailureExplainer
         return preg_match($tagged, $output, $t) === 1 ? $t[1] : $image;
     }
 
-    /** Which kind of failure a registry error line reports, in the daemon's own words. */
+    /**
+     * Which kind of failure a registry error line reports, in the daemon's own words. A tag published only as a Docker
+     * manifest v2 schema 1 exists and is reachable, but Docker refuses that format, so it is told apart before the rest.
+     */
     private static function registryErrorCause(string $line): string
     {
         return match (true) {
+            preg_match('/manifest version 2, schema 1 (?:support )?has been removed|deprecated-image-specs/i', $line) === 1 => 'schema1',
             preg_match('/no match for platform in manifest|does not match the specified platform/i', $line) === 1 => 'no-platform',
             preg_match(self::MIRROR_SERVER_ERROR, $line) === 1 => 'mirror-failed',
             preg_match('/:\s*not found\b|manifest unknown|manifest for \S+ not found|name unknown/i', $line) === 1 => 'missing',
@@ -698,6 +702,9 @@ class DeployFailureExplainer
         $image = $ref === '' ? 'A base image this project asks for' : "The base image {$ref}";
 
         return match ($cause) {
+            'schema1' => "{$image} could not be downloaded: it is published only in Docker's old image format (manifest "
+                .'v2 schema 1), which Docker has removed support for, so no server can pull it. The image exists; the '
+                .'project has to move to a newer tag of it, one published in the current format.',
             'missing' => $ref !== '' && BuiltImage::isOurs($ref)
                 ? self::prunedBaseImage($ref)
                 : "{$image} could not be downloaded: its registry says it does not exist. That tag or "

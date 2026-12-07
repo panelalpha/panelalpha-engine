@@ -2388,6 +2388,42 @@ OUT;
     }
 
     /**
+     * IonicaBizau/github-contributions: `FROM node:5.7.1-onbuild` exists, is public and its registry answers, but the tag is
+     * published only as a manifest v2 schema 1, which Docker no longer pulls. Not "may not exist, may be private, or unreachable".
+     */
+    public function test_a_base_image_in_the_removed_schema_1_format_says_so(): void
+    {
+        $output = <<<'OUT'
+Starting application (docker compose build, then up -d)
+Image project-app Building
+#1 reading from stdin 498B done
+#2 DONE 0.2s
+#3 ERROR: support Docker Image manifest version 2, schema 1 has been removed. More information at https://docs.docker.com/go/deprecated-image-specs/
+------
+> [internal] load metadata for docker.io/library/node:5.7.1-onbuild:
+------
+WARNING: current commit information was not captured by the build: git was not found in the system: exec: "git": executable file not found in $PATH
+Dockerfile:1
+--------------------
+1 | >>> FROM node:5.7.1-onbuild
+2 |
+3 |     ENV SERVER_ADDRESS=[ip]
+--------------------
+failed to solve: node:5.7.1-onbuild: failed to resolve source metadata for docker.io/library/node:5.7.1-onbuild: support Docker Image manifest version 2, schema 1 has been removed. More information at https://docs.docker.com/go/deprecated-image-specs/
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('base-image-unavailable', $match['rule'] ?? null);
+        $this->assertSame(
+            "The base image node:5.7.1-onbuild could not be downloaded: it is published only in Docker's old image format "
+                .'(manifest v2 schema 1), which Docker has removed support for, so no server can pull it. The image exists; '
+                .'the project has to move to a newer tag of it, one published in the current format.',
+            $match['message'] ?? null
+        );
+    }
+
+    /**
      * pelican-dev/panel: BuildKit's plain progress prints the step's own
      * `#N ERROR: failed to do request` before the `failed to solve` summary,
      * and the image was named "ERROR".
