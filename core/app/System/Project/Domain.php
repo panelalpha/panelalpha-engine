@@ -79,7 +79,7 @@ class Domain implements IssuableDomain
 
             $this->hostWebserver()->addDomain($this->model, $renderOnHost);
             if ($renderOnHost) {
-                $this->hostWebserver()->reload(false);
+                $this->reloadHostWebserver();
             }
             $this->syncStatisticsConfig();
         } catch (\Exception $e) {
@@ -240,7 +240,7 @@ class Domain implements IssuableDomain
             $this->hostWebserver()->deleteDomainLogsDir($this->model->domain);
         }
         if ($renderOnHost) {
-            $this->hostWebserver()->reload();
+            $this->reloadHostWebserver();
         }
     }
 
@@ -348,7 +348,7 @@ class Domain implements IssuableDomain
         $this->forgetAcmeChallenges();
 
         $this->project->reloadWebserver();
-        $this->hostWebserver()->reload();
+        $this->reloadHostWebserver();
     }
 
     /** The domain that answers for the server's bare IP serves the engine's own certificate. */
@@ -881,6 +881,16 @@ class Domain implements IssuableDomain
     private function hostWebserver(): Webserver
     {
         return $this->system()->webserver();
+    }
+
+    /**
+     * The vhost is already on disk when this is called, so a webserver that is down loads it when it comes
+     * back: deferring keeps a deploy, a delete or a certificate reset from failing just because the proxy is
+     * restarting or stopped ({@see System::reloadWebserver()}).
+     */
+    private function reloadHostWebserver(): void
+    {
+        $this->system()->reloadWebserver();
     }
 
     private function system(): System
