@@ -278,7 +278,7 @@ abstract class AbstractWebserver implements WebserverInterface
         return $files;
     }
 
-    /** The webserver this driver renders for; a driver of no known class renders for the front, as before. */
+    /** The webserver this driver renders for; a driver of no known class renders for the front. */
     public function slug(): string
     {
         return match (true) {

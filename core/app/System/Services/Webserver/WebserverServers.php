@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\Cache;
  * |---|---|---|---|
  * | nginx-proxy, `account` | `front` nginx-proxy | | |
  * | nginx-proxy, shared PHP server | `front` nginx-proxy | | `php_webserver` on 127.0.0.1:8098 |
- * | edge (design C) | `edge` apache, nginx, litespeed or openlitespeed | `internal_proxy` on 127.0.0.1:8099 | |
+ * | edge | `edge` apache, nginx, litespeed or openlitespeed | `internal_proxy` on 127.0.0.1:8099 | |
  * | 1.x front not moved yet | `front` apache, nginx, litespeed or openlitespeed | | |
  *
  * The containers' states are one broker call, kept a few seconds; a version is read only of a running container.

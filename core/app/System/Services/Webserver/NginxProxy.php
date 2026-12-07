@@ -614,7 +614,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
 
     /**
      * Where a PHP hosting site goes while a shared PHP server runs behind this front (127.0.0.1:8098, plain HTTP,
-     * TLS ended here); null sends it to Apache in its account container as before. Docker and git projects always go
+     * TLS ended here); null sends it to Apache in its account container. Docker and git projects always go
      * to their own container.
      */
     private function phpServerUpstream(User $user, bool $isDind): ?string
@@ -628,7 +628,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
 
     /**
      * The PHP server behind this front, resolved as the facade resolves it. The host-state file is a symlink, which
-     * the broker's file actions refuse: read through them, every engine looked like `account`.
+     * the broker's file actions refuse.
      */
     private function phpServer(): string
     {

@@ -348,9 +348,8 @@ class Webserver implements WebserverInterface
             $details['name'] = 'Nginx + '.$backendDetails['name'];
         }
 
-        // WebserverDetailsSchema says `metadata` is an object; a PHP [] encodes as a JSON array, which broke a client
-        // generated from the spec (and a validator). An object either way: empty most of the time, LiteSpeed's facts
-        // when it serves PHP.
+        // WebserverDetailsSchema says `metadata` is an object; a PHP [] encodes as a JSON array, which breaks clients
+        // generated from the spec.
         $details['metadata'] = (object) ($details['metadata'] ?? []);
 
         return [
@@ -405,8 +404,7 @@ class Webserver implements WebserverInterface
      * A certificate or an ACME challenge of $domain made visible. Only the front (and, behind an edge, the internal
      * proxy on the extra HTTPS ports) answers ACME and terminates TLS; a shared PHP server behind the front does
      * neither, so it is neither rendered nor restarted here. On (Open)LiteSpeed that restart takes seconds, and an
-     * issuance publishes three times: the panel's certificate order outran its 30-second wait for the engine and
-     * answered 503 while the certificate was being installed.
+     * issuance publishes three times, which outruns the panel's 30-second wait for the engine.
      */
     public function publishCertificate(Domain $domain): void
     {

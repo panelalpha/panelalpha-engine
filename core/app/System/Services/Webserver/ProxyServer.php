@@ -9,7 +9,7 @@ namespace App\System\Services\Webserver;
  * A request goes proxy server -> PHP webserver -> PHP. With nginx-proxy as the proxy server, nginx-proxy does all of
  * it: TLS, Docker projects, the panel, ModSecurity, site passwords, and PHP sites through the PHP webserver behind it.
  *
- * An edge server is the customer's own webserver at the edge, exactly as before Docker projects existed: it serves
+ * An edge server is the customer's own webserver at the edge: it serves
  * the PHP sites itself (docroot /home/<user>, PHP in the account container), and for every Docker project and for the
  * bare host IP it renders one generic vhost that terminates TLS and forwards everything to nginx-proxy on
  * 127.0.0.1:8099. That internal nginx-proxy keeps routing Docker projects (zero-downtime RouteSwitch, WebSockets, site

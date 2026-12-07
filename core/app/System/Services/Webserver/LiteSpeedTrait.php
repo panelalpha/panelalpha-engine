@@ -541,8 +541,8 @@ trait LiteSpeedTrait
      * the address it saw alone; anywhere else nobody: with the setting left out (Open)LiteSpeed believes the header
      * from any of its own addresses, so a request made on the server could name any visitor, and it takes the FIRST
      * address of the list, which a visitor writes even through Cloudflare, so Cloudflare's ranges are not trusted.
-     * The setting is `useIpInProxyHeader` (an earlier `useIpInProxy` was not a key either server reads), and the
-     * trusted address is the server-level accessControl's `T` entry: (Open)LiteSpeed reads the first accessControl.
+     * The setting is `useIpInProxyHeader`, and the trusted address is the server-level accessControl's `T` entry:
+     * (Open)LiteSpeed reads the first accessControl.
      */
     private function withRealIpConfig(string $config): string
     {
