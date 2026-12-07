@@ -81,6 +81,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'apt-package-not-in-release',
             'native-build-headers-download-failed',
             'dependency-download-failed',
+            'package-registry-auth-required',
             'undeclared-package-import',
             'webpack4-openssl-unsupported',
             'vite-plus-core-mismatch',

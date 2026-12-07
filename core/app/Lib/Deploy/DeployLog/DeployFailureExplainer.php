@@ -1307,7 +1307,8 @@ class DeployFailureExplainer
 
     /**
      * Only npm's error form: `npm warn EBADENGINE` reports what some transitive dependency asked for, and the tempered
-     * `(?!npm warn)` stops the scan at the next warning line.
+     * `(?!npm warn)` stops the scan at the next warning line. npm refuses (rather than warns) only under engine-strict, and
+     * then prints the ranges as JSON on `notsup Required:` / `notsup Actual:` lines, which is the form a real deploy shows.
      *
      * Yarn 1 refuses with one `error <package>@<version>: The engine "node" is incompatible with this module. Expected
      * version "<range>". Got "<version>"` line, which also names the Node that ran (github.com/23blocks-OS/ai-maestro:
@@ -1321,12 +1322,14 @@ class DeployFailureExplainer
         return [
             'node-engine-mismatch' => [
                 '/npm (?:error|ERR!)[^\n]*Unsupported engine(?:(?!npm warn)[\s\S])*?'
-                    .'required:\s*\{?\s*node:\s*\'?([^\'",}]+)'
+                    .'(?:required:\s*\{?\s*node:\s*\'?([^\'",}]+)|notsup Required:\s*(\{[^\n]*\}))'
                     .'|(?:^|[\s:])error [^\n]*: The engine "node" is incompatible with this module\.'
                     .' Expected version "([^"\n]+)"\. Got "([^"\n]+)"/im',
-                static fn (array $m, string $output = '', string $context = ''): string => ($m[1] ?? '') !== ''
-                    ? 'This project needs Node '.trim($m[1]).', which does not match the version used to build it.'
-                    : self::yarnNodeEngineMessage(trim($m[2]), trim($m[3]), $output, $context),
+                static fn (array $m, string $output = ''): ?string => match (true) {
+                    ($m[1] ?? '') !== '' => 'This project needs Node '.trim($m[1]).', which does not match the version used to build it.',
+                    ($m[2] ?? '') !== '' => self::strictEngineMismatch($m[2], $output),
+                    default => self::yarnNodeEngineMessage(trim($m[3]), trim($m[4]), $output),
+                },
             ],
         ];
     }
@@ -1348,22 +1351,49 @@ class DeployFailureExplainer
     }
 
     /**
-     * The repository's own Dockerfile or Containerfile a failed BuildKit step came from: BuildKit's `<file>:<line>` under the
-     * step, looked for in the explained region, then in the whole output it was selected from (a `#N ERROR:` region is the
-     * step's own lines and stops above it: fxt-yarn's `Dockerfile:4`). Null outside such a build,
-     * and for the engine's own generated {@see DockerfileBuilder::FILENAME}, whose base image the engine chose.
+     * npm's engine-strict refusal, from its JSON `Required:` and `Actual:` lines. npm checks only `node` and `npm`, so other
+     * keys (`bun`, `yarn`) are left out. An exact pin is the usual cause: the engine builds on the newest image of the Node
+     * major a project asks for, so a pin to one patch release fails as soon as a newer one ships.
      */
-    private static function repositoryBuildFile(string $output, string $context): ?string
+    private static function strictEngineMismatch(string $requiredJson, string $output): ?string
     {
-        foreach ([$output, $context] as $text) {
-            if (preg_match('/^(?:#\d+ )?(\S*(?:[Dd]ockerfile|[Cc]ontainerfile)\S*):\d+\s*$/m', $text, $file) === 1) {
-                $name = basename($file[1]);
+        $required = json_decode($requiredJson, true);
+        if (! is_array($required)) {
+            return null;
+        }
+        $actual = preg_match('/notsup Actual:\s*(\{[^\n]*\})/i', $output, $a) === 1 ? json_decode($a[1], true) : null;
+        $actual = is_array($actual) ? $actual : [];
 
-                return $name === DockerfileBuilder::FILENAME ? null : $name;
+        $wanted = [];
+        $ran = [];
+        $pin = null;
+        foreach (['node' => 'Node', 'npm' => 'npm'] as $key => $name) {
+            if (! is_string($required[$key] ?? null) || trim($required[$key]) === '') {
+                continue;
+            }
+            $range = trim($required[$key]);
+            $wanted[] = "{$name} {$range}";
+            if ($pin === null && preg_match('/^v?(\d+\.\d+\.\d+)$/', $range, $exact) === 1) {
+                $pin = $exact[1];
+            }
+            if (is_string($actual[$key] ?? null) && $actual[$key] !== '') {
+                $ran[] = $name.' '.ltrim($actual[$key], 'v');
             }
         }
+        if ($wanted === []) {
+            return null;
+        }
 
-        return null;
+        $package = preg_match('#Not compatible with your version of node/npm: (\S+)#i', $output, $p) === 1 ? $p[1] : 'This project';
+        $sentence = "{$package} requires ".implode(' and ', $wanted).' (package.json engines)'
+            .($ran === [] ? '' : ', but the build ran '.implode(' and ', $ran))
+            .', and the project\'s npm configuration (engine-strict, usually in .npmrc) makes npm refuse any difference.';
+
+        return $pin !== null
+            ? $sentence.' The engine builds on the newest release of the Node major the project asks for, so a pin to one '
+                ."exact version fails whenever a newer release ships. Allow a range in engines (for example \"^{$pin}\"), "
+                .'or remove engine-strict=true from .npmrc.'
+            : $sentence.' Make engines allow the Node version the project is built with, or remove engine-strict=true from .npmrc.';
     }
 
     /**
@@ -1968,6 +1998,14 @@ class DeployFailureExplainer
                 self::DEPENDENCY_DOWNLOAD_FAILURE,
                 static fn (array $m, string $output = ''): string => self::dependencyDownloadFailure($output),
             ],
+
+            'package-registry-auth-required' => [
+                '/npm (?:error|ERR!) code (E401|ENEEDAUTH)\b|(ERR_PNPM_FETCH_401)\b|HTTP status client error \((401) Unauthorized\)/',
+                static fn (array $m, string $output = ''): string => self::registryLoginRequired(
+                    ($m[1] ?? '') !== '' ? $m[1] : ((($m[2] ?? '') !== '') ? $m[2] : 'HTTP 401'),
+                    $output
+                ),
+            ],
         ];
     }
 
@@ -2023,6 +2061,31 @@ class DeployFailureExplainer
         };
 
         return $package === null ? null : "`{$package}`";
+    }
+
+    /**
+     * A registry that wants a login: the address is the project's own, from its lockfile's `resolved` URLs or its `.npmrc`,
+     * and a build gets no registry credentials, so the anonymous install is refused. npm's E401 names no URL at the default
+     * log level; pnpm (10's `ERR_PNPM_FETCH_401 GET <url>`, 12's `Failed to fetch metadata from <url>`) does, and its host
+     * is named.
+     */
+    private static function registryLoginRequired(string $code, string $output): string
+    {
+        $host = '';
+        foreach (preg_split('/\R/', $output) ?: [] as $line) {
+            if (preg_match('/\b401\b|Unauthorized/i', $line) === 1
+                && preg_match('#(?:GET|PUT|fetch \S+ from)\s+(https?://[^\s:/]+)#i', $line, $u) === 1) {
+                $host = (string) parse_url($u[1], PHP_URL_HOST);
+                break;
+            }
+        }
+        $registry = $host === '' ? 'A package registry the install reads from' : "The package registry {$host}";
+
+        return "{$registry} refused to serve the project's dependencies without a login ({$code}). That is the project's "
+            .'own setup: its lockfile\'s resolved URLs or its .npmrc point the install at a private registry or send it a '
+            .'token, and a deploy has no registry credentials. Point the project at a public '
+            .'registry — delete the lockfile, run the install against registry.npmjs.org and commit the result — and '
+            .'remove the private registry or _authToken line from .npmrc.';
     }
 
     /**

@@ -875,6 +875,109 @@ OUT;
     }
 
     /**
+     * What npm 11 really prints under engine-strict (Expensify/App, Monitoring f8412dab): the ranges are JSON on
+     * `notsup` lines, with `bun` first, so the old `required: { node: ... }` form never matched and the deploy was
+     * reported as a bare build-step failure.
+     */
+    public function test_explains_npm_engine_strict_refusal_of_an_exact_pin(): void
+    {
+        $output = <<<'OUT'
+#10 3.838 npm error code EBADENGINE
+#10 3.838 npm error engine Unsupported engine
+#10 3.839 npm error engine Not compatible with your version of node/npm: new.expensify@9.5.58-2
+#10 3.840 npm error notsup Not compatible with your version of node/npm: new.expensify@9.5.58-2
+#10 3.840 npm error notsup Required: {"bun":"1.4.4","node":"26.12.1","npm":"11.20.0"}
+#10 3.840 npm error notsup Actual:   {"node":"v26.14.0","npm":"11.21.3"}
+#10 3.841 npm error A complete log of this run can be found in: /root/.npm/_logs/2026-12-04T04_58_11_483Z-debug-0.log
+#10 ERROR: process "/bin/sh -c HUSKY=0 LEFTHOOK=0 CI=1 npm ci --no-audit --no-fund" did not complete successfully: exit code: 1
+OUT;
+
+        $this->assertSame([
+            'rule' => 'node-engine-mismatch',
+            'message' => 'new.expensify@9.5.58-2 requires Node 26.12.1 and npm 11.20.0 (package.json engines), but the build '
+                .'ran Node 26.14.0 and npm 11.21.3, and the project\'s npm configuration (engine-strict, usually in .npmrc) '
+                .'makes npm refuse any difference. The engine builds on the newest release of the Node major the project '
+                .'asks for, so a pin to one exact version fails whenever a newer release ships. Allow a range in engines '
+                .'(for example "^26.12.1"), or remove engine-strict=true from .npmrc.',
+        ], DeployFailureExplainer::match($output));
+    }
+
+    /** npm 6's `npm ERR!` form, with a range rather than a pin. */
+    public function test_explains_npm_engine_strict_refusal_of_a_range(): void
+    {
+        $output = <<<'OUT'
+npm ERR! code ENOTSUP
+npm ERR! notsup Unsupported engine for some-app@1.0.0: wanted: {"node":">=28"} (current: {"node":"26.14.0","npm":"11.21.3"})
+npm ERR! notsup Not compatible with your version of node/npm: some-app@1.0.0
+npm ERR! notsup Required: {"node":">=28"}
+npm ERR! notsup Actual:   {"npm":"11.21.3","node":"v26.14.0"}
+OUT;
+
+        $this->assertSame(
+            'some-app@1.0.0 requires Node >=28 (package.json engines), but the build ran Node 26.14.0, and the project\'s '
+                .'npm configuration (engine-strict, usually in .npmrc) makes npm refuse any difference. Make engines allow '
+                .'the Node version the project is built with, or remove engine-strict=true from .npmrc.',
+            DeployFailureExplainer::explain($output)
+        );
+    }
+
+    /**
+     * CodeverDotDev/codever (Monitoring 9fc18354): the committed package-lock.json resolves its tarballs from a private
+     * Azure Artifacts feed, so the anonymous `npm ci` gets E401, which npm words as an invalid token.
+     */
+    public function test_explains_an_npm_install_refused_by_a_private_registry(): void
+    {
+        $output = <<<'OUT'
+#10 1.893 npm error code E401
+#10 1.893 npm error Unable to authenticate, your authentication token seems to be invalid.
+#10 1.894 npm error To correct this please try logging in again with:
+#10 1.894 npm error   npm login
+#10 1.895 npm error A complete log of this run can be found in: /root/.npm/_logs/2026-12-04T05_55_17_228Z-debug-0.log
+#10 ERROR: process "/bin/sh -c HUSKY=0 LEFTHOOK=0 CI=1 npm ci --no-audit --no-fund" did not complete successfully: exit code: 1
+OUT;
+
+        $this->assertSame([
+            'rule' => 'package-registry-auth-required',
+            'message' => 'A package registry the install reads from refused to serve the project\'s dependencies without a '
+                .'login (E401). That is the project\'s own setup: its lockfile\'s resolved URLs or its .npmrc point the '
+                .'install at a private registry or send it a token, and a deploy has no registry credentials. Point the project at a public registry — delete the lockfile, run the install against '
+                .'registry.npmjs.org and commit the result — and remove the private registry or _authToken line from .npmrc.',
+        ], DeployFailureExplainer::match($output));
+    }
+
+    public function test_names_the_registry_host_when_the_refusal_quotes_a_url(): void
+    {
+        $output = "gyp http GET https://nodejs.org/download/release/v22.23.2/node-v22.23.2-headers.tar.gz\n"
+            ."npm error code E401\n"
+            ."npm error 401 Unauthorized - GET https://npm.pkg.github.com/@acme%2fwidgets - authentication token not provided\n";
+
+        $this->assertStringStartsWith(
+            'The package registry npm.pkg.github.com refused to serve the project\'s dependencies without a login (E401).',
+            (string) DeployFailureExplainer::explain($output)
+        );
+    }
+
+    /** pnpm 10 and pnpm 12 word the same refusal differently; both name the URL. */
+    public function test_explains_a_pnpm_install_refused_by_a_private_registry(): void
+    {
+        $pnpm10 = " ERR_PNPM_FETCH_401  GET https://pkgs.dev.azure.com/acme/web/_packaging/npm/npm/registry/@acme%2Fui: Unauthorized - 401\n"
+            ."\nNo authorization header was set for the request.\n";
+        $pnpm12 = "Error: ERR_PNPM_PACKAGE_MANAGER_ADD_RESOLVE_LATEST\n\n  × adding a new package\n"
+            ."  ╰─▶ Failed to resolve the latest version of @acme/ui: Failed to fetch metadata from "
+            ."https://pkgs.dev.azure.com/acme/web/_packaging/npm/npm/registry/@acme%2Fui: HTTP status client error (401 Unauthorized)\n";
+
+        $this->assertSame('package-registry-auth-required', DeployFailureExplainer::match($pnpm10)['rule'] ?? null);
+        $this->assertStringStartsWith(
+            'The package registry pkgs.dev.azure.com refused to serve the project\'s dependencies without a login (ERR_PNPM_FETCH_401).',
+            (string) DeployFailureExplainer::explain($pnpm10)
+        );
+        $this->assertStringStartsWith(
+            'The package registry pkgs.dev.azure.com refused to serve the project\'s dependencies without a login (HTTP 401).',
+            (string) DeployFailureExplainer::explain($pnpm12)
+        );
+    }
+
+    /**
      * A real npm error earlier in the log must not reach forward and borrow
      * the range out of an unrelated warning further down.
      */
