@@ -263,6 +263,80 @@ class NginxProxyDriverTest extends TestCase
         $this->assertStringContainsString('webserver-logs/nginx-proxy/app-lite', $this->host->snapshot());
     }
 
+    public function test_the_admin_area_port_serves_each_panel_name_its_own_certificate(): void
+    {
+        // https://<panel name>:8443 got the default server's certificate, made for the server's address.
+        $this->adminAreaOnItsPort();
+        $this->domain('panel', 'panel.example.test', []);
+        $certs = $this->host->projectDirPath('panel').'/ssl-certs';
+        $this->host->files["{$certs}/panel.example.test.pem"] = 'pem';
+        $this->host->files["{$certs}/panel.example.test.key"] = 'key';
+
+        $this->proxy()->rebuildConfig([]);
+
+        $servers = $this->adminAreaServers();
+        $this->assertCount(2, $servers);
+        $this->assertStringContainsString('listen '.TestNetwork::DOCUMENTATION_2.':8443 ssl default_server;', $servers[0]);
+        $this->assertStringContainsString('server_name _;', $servers[0]);
+        $this->assertStringContainsString('listen '.TestNetwork::DOCUMENTATION_2.':8443 ssl;', $servers[1]);
+        $this->assertStringContainsString('server_name panel.example.test;', $servers[1]);
+        $this->assertStringContainsString("ssl_certificate {$certs}/panel.example.test.pem;", $servers[1]);
+        $this->assertStringContainsString("ssl_certificate_key {$certs}/panel.example.test.key;", $servers[1]);
+        $this->assertStringContainsString('proxy_pass http://upstream-panel-80;', $servers[1]);
+        $this->assertSame(1, substr_count($this->host->files[self::APP_LITE_CONFIG], 'upstream upstream-panel-80 {'));
+    }
+
+    public function test_a_panel_name_added_or_removed_later_follows_on_the_admin_area_port(): void
+    {
+        $this->adminAreaOnItsPort();
+        $this->proxy()->rebuildConfig([]);
+        $this->assertCount(1, $this->adminAreaServers());
+
+        $domain = $this->domain('panel', 'panel.example.test', []);
+        $certs = $this->host->projectDirPath('panel').'/ssl-certs';
+        $this->host->files["{$certs}/panel.example.test.pem"] = 'pem';
+        $this->host->files["{$certs}/panel.example.test.key"] = 'key';
+        $this->proxy()->addDomain($domain);
+        $this->assertCount(2, $this->adminAreaServers());
+
+        // Removed before its row is: a block naming its certificate would fail every reload once the files go.
+        $this->proxy()->deleteDomainConfig('panel.example.test');
+        $this->assertCount(1, $this->adminAreaServers());
+        $this->assertStringNotContainsString('panel.example.test', $this->host->files[self::APP_LITE_CONFIG]);
+    }
+
+    public function test_another_projects_names_and_a_name_without_tls_stay_on_the_default_server(): void
+    {
+        $this->adminAreaOnItsPort();
+        $this->domain('panel', 'panel.example.test', ['ssl' => false]);
+        $this->domain('alice', 'alice.test', []);
+        $certs = $this->host->projectDirPath('alice').'/ssl-certs';
+        $this->host->files["{$certs}/alice.test.pem"] = 'pem';
+        $this->host->files["{$certs}/alice.test.key"] = 'key';
+
+        $this->proxy()->rebuildConfig([]);
+
+        $this->assertCount(1, $this->adminAreaServers());
+        $this->assertStringNotContainsString('alice.test', $this->host->files[self::APP_LITE_CONFIG]);
+    }
+
+    public function test_an_admin_area_on_443_adds_no_server_per_name(): void
+    {
+        // On 80/443 the panel's names have vhosts of their own; a second one there would conflict.
+        $this->adminAreaOnItsPort();
+        config(['env.APP_LITE_AA_PORT' => null, 'env.APP_LITE_AA_DOMAIN' => 'admin.example.test']);
+        $this->domain('panel', 'panel.example.test', []);
+        $certs = $this->host->projectDirPath('panel').'/ssl-certs';
+        $this->host->files["{$certs}/panel.example.test.pem"] = 'pem';
+        $this->host->files["{$certs}/panel.example.test.key"] = 'key';
+
+        $this->proxy()->rebuildConfig([]);
+
+        $servers = $this->adminAreaServers();
+        $this->assertCount(1, $servers);
+        $this->assertStringContainsString('server_name admin.example.test;', $servers[0]);
+    }
+
     public function test_the_app_lite_proxy_without_its_legacy_template_writes_no_vhost(): void
     {
         config(['env.APP_LITE_PROXY_ENABLED' => true]);
@@ -386,6 +460,33 @@ class NginxProxyDriverTest extends TestCase
         $this->assertNotSame([], $ids);
 
         return implode("\n", $ids)."\n";
+    }
+
+    private function adminAreaOnItsPort(): void
+    {
+        config([
+            'env.APP_LITE_PROXY_ENABLED' => true,
+            'env.APP_LITE_PROXY_CA_HOST' => 'panel',
+            'env.APP_LITE_PROXY_CA_PORT' => 80,
+            'env.APP_LITE_PROXY_AA_HOST' => 'panel',
+            'env.APP_LITE_PROXY_AA_PORT' => 80,
+            'env.APP_LITE_CA_PORT' => null,
+            'env.APP_LITE_CA_DOMAIN' => null,
+            'env.APP_LITE_AA_DOMAIN' => null,
+            'env.APP_LITE_AA_PORT' => 8443,
+        ]);
+        $this->host->files[self::APP_LITE_TEMPLATE] = (string) file_get_contents(dirname(base_path()).'/templates/virtualHost-nginx-proxy-app-lite.blade.php');
+    }
+
+    /** @return list<string> the Admin Area's server blocks in app-lite.conf, in order */
+    private function adminAreaServers(): array
+    {
+        $config = $this->host->files[self::APP_LITE_CONFIG];
+        $admin = substr($config, (int) strpos($config, 'upstream upstream-panel-80 {'));
+        $blocks = preg_split('/^server \{$/m', $admin) ?: [];
+        array_shift($blocks);
+
+        return array_values($blocks);
     }
 
     /**

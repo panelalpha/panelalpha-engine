@@ -171,7 +171,8 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         $this->system->filesystem()->filePutContents($confPath, $conf);
     }
 
-    private function rebuildAppProxyConfig(): void
+    /** @param  list<string>  $removedNames  panel names going away, left off the Admin Area's port */
+    private function rebuildAppProxyConfig(array $removedNames = []): void
     {
         $appLiteVars = config('env.APP_LITE_PROXY_ENABLED') ? $this->appLiteVars() : null;
         if ($appLiteVars === null) {
@@ -180,7 +181,7 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
             return;
         }
 
-        $this->renderAppLiteFromLegacyTemplate($appLiteVars);
+        $this->renderAppLiteFromLegacyTemplate($appLiteVars, $removedNames);
 
         $this->system->exec(Privileged::files()->makeDirectories($this->system->engineDirPath().'/webserver-logs/nginx-proxy/app-lite'));
     }
@@ -224,8 +225,9 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
      * system proxy rules the RoutingCompiler renders are meant to replace it.
      *
      * @param  array<string, mixed>  $appLiteVars
+     * @param  list<string>  $removedNames
      */
-    private function renderAppLiteFromLegacyTemplate(array $appLiteVars): void
+    private function renderAppLiteFromLegacyTemplate(array $appLiteVars, array $removedNames = []): void
     {
         $confTemplatePath = $this->system->engineDirPath().'/templates/virtualHost-nginx-proxy-app-lite.blade.php';
         if (! $this->system->filesystem()->fileExists($confTemplatePath)) {
@@ -233,13 +235,59 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
         }
 
         $confTemplate = $this->system->filesystem()->fileGetContents($confTemplatePath);
+        $sslCertVars = $this->getSslCertVars();
         $templateVars = [
             ...$appLiteVars,
             ...$this->getAllIpsVars(),
-            ...$this->getSslCertVars(),
+            ...$sslCertVars,
+            'aa_servers' => [
+                [
+                    'server_name' => (string) $appLiteVars['aa_server_name'],
+                    'cert' => $sslCertVars['ssl_cert_file'],
+                    'key' => $sslCertVars['ssl_cert_key_file'],
+                    'default' => true,
+                ],
+                ...$this->adminAreaNamedServers($appLiteVars, $removedNames),
+            ],
         ];
         $virtualHost = Blade::render($confTemplate, $templateVars);
         $this->system->filesystem()->filePutContents($this->appLiteConfigPath(), $virtualHost);
+    }
+
+    /**
+     * The panel's own names on the Admin Area's port, each with the certificate its domain has on 443. The default
+     * server there carries the engine's certificate, made for the server's address, so a browser opening the Admin
+     * Area on the panel's name (https://<name>:8443, where the Hub sends it back) got a certificate for another name.
+     * Only on a port of its own: on 80/443 the panel's domains have their own vhosts.
+     *
+     * @param  array<string, mixed>  $appLiteVars
+     * @param  list<string>  $removedNames
+     * @return list<array{server_name: string, cert: string, key: string, default: false}>
+     */
+    private function adminAreaNamedServers(array $appLiteVars, array $removedNames): array
+    {
+        if (($appLiteVars['admin_area'] ?? '') === '' || ! self::isOwnAppLitePort((int) ($appLiteVars['aa_port'] ?? 0))) {
+            return [];
+        }
+        $panel = User::findByUsername((string) ($appLiteVars['aa_proxy_host'] ?? ''));
+        if ($panel === null) {
+            return [];
+        }
+
+        $servers = [];
+        foreach ($panel->getDomains() as $domain) {
+            $name = (string) $domain->domain;
+            if ($name === (string) $appLiteVars['aa_server_name'] || in_array($name, $removedNames, true)) {
+                continue;
+            }
+            $ssl = $this->sslTemplateVars($this->system->project($panel)->domain($domain));
+            if ($ssl === []) {
+                continue;
+            }
+            $servers[] = ['server_name' => $name, 'cert' => $ssl['ssl_cert_pem_file'], 'key' => $ssl['ssl_cert_key_file'], 'default' => false];
+        }
+
+        return $servers;
     }
 
     private function appLiteConfigPath(): string
@@ -559,6 +607,11 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
 
         $domainConfigFile = "{$this->domainsConfigsDirPath()}/{$domainName}.conf";
         $this->system->filesystem()->makeFileFromTemplate($domainConfigFile, $this->domainTemplatePath($isDind), $templateVars);
+
+        // A name of the panel's is served on the Admin Area's port too, with this certificate.
+        if (config('env.APP_LITE_PROXY_ENABLED') && $user->username === Config::getStringValue('env.APP_LITE_PROXY_AA_HOST')) {
+            $this->rebuildAppProxyConfig();
+        }
     }
 
     /**
@@ -806,6 +859,20 @@ class NginxProxy extends AbstractWebserver implements WebserverInterface
     {
         $configFile = $this->domainsConfigsDirPath().'/'.$domainName.'.conf';
         $this->system->exec(Privileged::files()->removeIfExists($configFile));
+
+        // The Admin Area's port must not keep naming the certificate of a name that is going away: one missing
+        // certificate file fails every reload on the host.
+        if (config('env.APP_LITE_PROXY_ENABLED') && $this->appLiteServesName($domainName)) {
+            $this->rebuildAppProxyConfig([$domainName]);
+        }
+    }
+
+    private function appLiteServesName(string $domainName): bool
+    {
+        $fs = $this->system->filesystem();
+        $path = $this->appLiteConfigPath();
+
+        return $fs->fileExists($path) && str_contains($fs->fileGetContents($path), "server_name {$domainName};");
     }
 
     public function deleteDomainsConfigs(array $domainNames): void

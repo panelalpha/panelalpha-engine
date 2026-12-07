@@ -67,23 +67,26 @@ server {
 
 @if ($admin_area)
 {{-- The Admin Area answers every name on its port: the default server there (the main config leaves that port's 404 default out). --}}
+{{-- The panel's own names come after it, each with its domain's certificate, so a browser on https://<name>:8443 gets that name's. --}}
 upstream upstream-{{ $aa_proxy_host }}-{{ $aa_proxy_port }} {
   resolver 127.0.0.54 valid=30s;
   zone upstreams 64k;
   server {{ $aa_proxy_host }}:{{ $aa_proxy_port }} resolve;
 }
+@php($aa_servers ??= [['server_name' => $aa_server_name, 'cert' => $ssl_cert_file, 'key' => $ssl_cert_key_file, 'default' => true]])
+@foreach ($aa_servers as $aa_server)
 
 server {
 @forelse ($ips_v4 as $ip)
 @if ($aa_port)
-    listen {{ $ip }}:{{ $aa_port }} ssl default_server;
+    listen {{ $ip }}:{{ $aa_port }} ssl{{ $aa_server['default'] ? ' default_server' : '' }};
 @else
     listen {{ $ip }}:80;
     listen {{ $ip }}:443 ssl;
 @endif
 @empty
 @if ($aa_port)
-    listen {{ $aa_port }} ssl default_server;
+    listen {{ $aa_port }} ssl{{ $aa_server['default'] ? ' default_server' : '' }};
 @else
     listen 80;
     listen 443 ssl;
@@ -91,16 +94,16 @@ server {
 @endforelse
 @foreach ($ips_v6 as $ip)
 @if ($aa_port)
-    listen [{{ $ip }}]:{{ $aa_port }} ssl default_server;
+    listen [{{ $ip }}]:{{ $aa_port }} ssl{{ $aa_server['default'] ? ' default_server' : '' }};
 @else
     listen [{{ $ip }}]:80;
     listen [{{ $ip }}]:443 ssl;
 @endif
 @endforeach
     http2 on;
-    server_name {{ $aa_server_name }};
-    ssl_certificate {{ $ssl_cert_file }};
-    ssl_certificate_key {{ $ssl_cert_key_file }};
+    server_name {{ $aa_server['server_name'] }};
+    ssl_certificate {{ $aa_server['cert'] }};
+    ssl_certificate_key {{ $aa_server['key'] }};
     access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/app-lite/access.log combined;
     error_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/app-lite/error.log error;
 @if ($aa_port)
@@ -131,4 +134,5 @@ server {
         proxy_pass http://upstream-{{ $aa_proxy_host }}-{{ $aa_proxy_port }};
     }
 }
+@endforeach
 @endif
