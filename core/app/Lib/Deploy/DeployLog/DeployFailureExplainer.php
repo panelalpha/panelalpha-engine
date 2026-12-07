@@ -2613,6 +2613,15 @@ class DeployFailureExplainer
     private static function repositoryRules(): array
     {
         return [
+            'repo-connection-cut' => [
+                '/fatal: unable to access \'[^\']*\': (?:(?:Send|Recv) failure: )?(?:Connection reset by peer|Empty reply from server)'
+                    .'|kex_exchange_identification: read: Connection reset by peer'
+                    .'|HTTP\/2 stream \d+ was not closed cleanly/i',
+                static fn (): string => 'The connection to the git host was cut before it answered (a reset, not a refusal). '
+                        .'That is the network between this server and the git host, not the repository: it was never read. '
+                        .'Deploy again, and if it keeps happening check the path to the git host (firewall, proxy, MTU).',
+            ],
+
             'repo-read-interrupted' => [
                 '/expected flush after ref listing/i',
                 static fn (): string => 'The repository started answering and then stopped partway through the clone. '

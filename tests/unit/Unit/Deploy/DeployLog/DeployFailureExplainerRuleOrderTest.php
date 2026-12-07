@@ -120,6 +120,7 @@ class DeployFailureExplainerRuleOrderTest extends TestCase
             'python-dependency-resolution-exhausted',
             'dockerfile-no-from',
             'install-error-line',
+            'repo-connection-cut',
             'repo-read-interrupted',
             'repo-auth-failed',
             'repo-not-found',

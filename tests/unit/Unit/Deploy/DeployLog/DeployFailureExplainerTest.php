@@ -195,6 +195,19 @@ OUT;
         $this->assertStringNotContainsString('Check that it is public', $interrupted['message'] ?? '');
     }
 
+    /** GO!'s verified app Curatorr (github.com/MickyGX/curatorr), 2026-12-03 20:38 UTC: GitHub reset the TLS connection. */
+    public function test_a_connection_reset_is_the_network_not_the_repository(): void
+    {
+        $output = "Cloning into '/home/pvcpophvoy9sl1y/project'...\n"
+            . "fatal: unable to access 'https://github.com/MickyGX/curatorr/': Send failure: Connection reset by peer";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('repo-connection-cut', $match['rule'] ?? null);
+        $this->assertStringContainsString('not the repository', $match['message'] ?? '');
+        $this->assertStringNotContainsString('Check that it is public', $match['message'] ?? '');
+    }
+
     #[DataProvider('failureProvider')]
     public function test_recognises_common_failures(string $output, string $expectedFragment): void
     {
