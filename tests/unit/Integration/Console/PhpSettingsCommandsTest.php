@@ -201,6 +201,31 @@ class PhpSettingsCommandsTest extends TestCase
         $this->assertFileDoesNotExist($this->userIni('a.example'));
     }
 
+    public function test_domain_directives_set_refuses_a_value_php_cannot_read(): void
+    {
+        $this->account();
+        $this->domain('a.example');
+        $this->makeDocumentRoot('a.example');
+
+        $this->assertFails('memory_limit: "banana" is not a valid value. It takes a size: a whole number of bytes, '
+            . "optionally followed by K, M or G, for example 256M, or -1 for no limit.\n", 'domain:php-directives:set', [
+            'domain' => 'a.example', '--settings' => '{"memory_limit":"banana"}',
+        ]);
+        $this->assertFileDoesNotExist($this->userIni('a.example'));
+    }
+
+    public function test_project_directives_set_refuses_a_value_php_cannot_read(): void
+    {
+        $this->account();
+        $this->writeAccountIni('8.2', "memory_limit=256M\n");
+
+        $this->assertFails("max_execution_time: \"30s\" is not a valid value. It takes a whole number, for example 300.\n", 'project:php-directives:set', [
+            'username' => 'alice', 'version' => '8.2', '--settings' => '{"max_execution_time":"30s"}',
+        ]);
+        $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
+        $this->assertSame(0, $this->restartCount('8.2'));
+    }
+
     public function test_a_docker_failure_prints_its_message(): void
     {
         $this->account();

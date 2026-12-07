@@ -37,6 +37,8 @@ class CustomIniSettings
 
         try {
             $user->project($this->system)->php()->updateCustomIniSettings($phpVersion, $settings);
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             throw ValidationException::withMessages([
                 'settings' => 'Could not set php.ini directives. '.$e->getMessage(),

@@ -422,6 +422,68 @@ class PhpDirectivesHttpTest extends TestCase
         $this->assertSame(0, $this->restartCount('8.2'));
     }
 
+    public function test_a_domain_value_php_cannot_read_is_a_422_naming_the_directive_and_writes_nothing(): void
+    {
+        $this->account();
+        $this->domain('a.example', '/a.example/public_html', [], '8.2');
+        $this->makeDocumentRoot('a.example');
+        $path = $this->userIni('a.example');
+        file_put_contents($path, "memory_limit=256M\n");
+
+        $this->putJson('/api/domains/a.example/php-directives', [
+            'settings' => ['memory_limit' => 'banana', 'max_execution_time' => '120'],
+        ])->assertStatus(422)->assertJsonValidationErrors([
+            'settings.memory_limit' => 'memory_limit: "banana" is not a valid value. It takes a size: a whole number of bytes, '
+                . 'optionally followed by K, M or G, for example 256M, or -1 for no limit.',
+        ])->assertJsonMissingValidationErrors('settings.max_execution_time');
+
+        $this->assertSame("memory_limit=256M\n", file_get_contents($path));
+        $this->assertSame(0, $this->handlerSignals());
+        $this->assertSame(0, $this->scriptCount(FpmStack::reloadScript('8.2')));
+    }
+
+    public function test_an_account_value_php_cannot_read_is_a_422_naming_the_directive_and_writes_nothing(): void
+    {
+        $this->account();
+        $this->writeAccountIni('8.2', "memory_limit=256M\n");
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+            'php_version' => '8.2',
+            'settings' => ['memory_limit' => '512M', 'max_execution_time' => '30s', 'display_errors' => 'maybe'],
+        ])->assertStatus(422)->assertJsonValidationErrors([
+            'settings.max_execution_time' => 'max_execution_time: "30s" is not a valid value. It takes a whole number, for example 300.',
+            'settings.display_errors',
+        ])->assertJsonMissingValidationErrors('settings.memory_limit');
+
+        $this->assertSame("memory_limit=256M\n", file_get_contents($this->accountIni('8.2')));
+        $this->assertSame(0, $this->restartCount('8.2'));
+    }
+
+    /** A map read back and saved with one change must still save when it carries a value from before the check. */
+    public function test_a_value_already_stored_is_kept_and_a_changed_one_is_checked(): void
+    {
+        $this->account();
+        $this->domain('a.example', '/a.example/public_html');
+        $this->makeDocumentRoot('a.example');
+        $path = $this->userIni('a.example');
+        file_put_contents($path, "memory_limit=banana\n");
+        $this->writeAccountIni('8.2', "upload_max_filesize=64MB\n");
+
+        $this->putJson('/api/domains/a.example/php-directives', [
+            'settings' => ['memory_limit' => 'banana', 'max_execution_time' => '120'],
+        ])->assertNoContent();
+        $this->assertSame("memory_limit=banana\nmax_execution_time=120\n", file_get_contents($path));
+        $this->putJson('/api/domains/a.example/php-directives', [
+            'settings' => ['memory_limit' => 'apple'],
+        ])->assertStatus(422)->assertJsonValidationErrors('settings.memory_limit');
+
+        $this->putJson('/api/projects/alice/php/custom-ini-settings', [
+            'php_version' => '8.2',
+            'settings' => ['upload_max_filesize' => '64MB', 'post_max_size' => '128M'],
+        ])->assertNoContent();
+        $this->assertSame("upload_max_filesize=64MB\npost_max_size=128M\n", file_get_contents($this->accountIni('8.2')));
+    }
+
     /** @return array<string, string> */
     private static function valuesPhpNormalises(): array
     {
