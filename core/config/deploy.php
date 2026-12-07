@@ -133,11 +133,10 @@ return [
     'worker_settle_seconds' => (int) env('DEPLOY_WORKER_SETTLE_SECONDS', 30),
 
     /*
-     * App recipes downloaded from a Git repository, so a new or fixed recipe reaches the engine without an engine
-     * update. `recipes:update` runs at install, at every engine update and once a day; a recipe it downloads wins
-     * over the one the engine ships for the same repository, and the operator's own in storage/recipes/local/ wins
-     * over both. `pae configure recipes` and PUT /api/system/recipes store download, source and branch in the engine
-     * database instead, where they win over these.
+     * App recipes downloaded from a Git repository: the engine ships none. `recipes:update` runs at install, at every
+     * engine update and once a day; the operator's own in storage/recipes/local/ win over the downloaded ones.
+     * `pae configure recipes` and PUT /api/system/recipes store download, source and branch in the engine database
+     * instead, where they win over these.
      */
     'recipes' => [
         'download' => env('RECIPES_DOWNLOAD', true),

@@ -169,10 +169,10 @@ class ManifestCheckSkipTest extends TestCase
         $this->assertSame('node/no-stack-trace', $manifest->checkSkips[0]['covered_by']);
     }
 
-    /** The shipped consumer: Apaxy covers the listing check with its own theme check. */
-    public function test_the_apaxy_recipe_skips_the_listing_check_covered_by_its_own(): void
+    /** A recipe covering the listing check with its own theme check, as Apaxy's does. */
+    public function test_a_recipe_skips_the_listing_check_covered_by_its_own(): void
     {
-        $recipe = SourceRecipes::for('https://github.com/oupala/apaxy');
+        $recipe = SourceRecipes::for('https://github.com/oupala/apaxy', dirname(__DIR__, 3) . '/fixtures/recipe-store/local');
 
         $this->assertNotNull($recipe);
         $this->assertSame('_baseline/no-directory-listing', $recipe->checkSkips[0]['check'] ?? null);

@@ -31,11 +31,22 @@ class SourceRecipesLookupTest extends TestCase
         $this->assertNull(SourceRecipes::findById('acme-good', $missing));
     }
 
-    public function test_every_shipped_recipe_reads_without_the_tree_being_listed_first(): void
+    public function test_every_recipe_reads_without_the_tree_being_listed_first(): void
     {
-        SourceRecipes::flush();
+        $fixtures = dirname(__DIR__, 3).'/fixtures/recipe-store/local';
 
+        $this->assertSame([], SourceRecipes::skipped($fixtures));
+        $this->assertNotSame([], SourceRecipes::directories($fixtures));
+    }
+
+    /** The engine ships no recipes: with no recipe store, as here, no repository has one and nothing complains. */
+    public function test_without_a_recipe_store_there_are_no_recipes_and_no_complaint(): void
+    {
+        $this->assertSame([], SourceRecipes::roots());
+        $this->assertSame([], SourceRecipes::directories());
+        $this->assertSame([], SourceRecipes::all());
         $this->assertSame([], SourceRecipes::skipped());
-        $this->assertNotSame([], SourceRecipes::directories());
+        $this->assertNull(SourceRecipes::for('https://github.com/wordpress/wordpress'));
+        $this->assertNull(SourceRecipes::directoryFor('https://github.com/wordpress/wordpress'));
     }
 }

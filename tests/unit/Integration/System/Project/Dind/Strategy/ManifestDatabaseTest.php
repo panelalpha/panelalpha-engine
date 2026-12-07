@@ -17,9 +17,10 @@ use App\System\Project\Dind\Strategy\DockerfileStrategy;
 use App\System\Project\Dind\Strategy\EntrypointWriter;
 use App\System\Project\Dind\Strategy\FrameworkStrategy;
 use App\System\Project\Dind\Strategy\ManifestDatabase;
-use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
+use Tests\Support\RecipeFixtures;
 use Tests\Support\TestNetwork;
+use Tests\TestCase;
 
 /**
  * `database: mysql` outside the PHP strategy. The dockerfile and
@@ -28,6 +29,8 @@ use Tests\Support\TestNetwork;
  */
 class ManifestDatabaseTest extends TestCase
 {
+    use RecipeFixtures;
+
     private const CREDENTIALS = [
         'connection' => 'mysql',
         'host' => 'database-users.shared-hosting.palocal',
@@ -45,6 +48,8 @@ class ManifestDatabaseTest extends TestCase
 
     protected function setUp(): void
     {
+        parent::setUp();
+        $this->useRecipeFixtures();
         $this->dir = sys_get_temp_dir() . '/pa-manifest-db-' . bin2hex(random_bytes(6));
         mkdir($this->dir);
         $this->provisioned = 0;
@@ -60,6 +65,7 @@ class ManifestDatabaseTest extends TestCase
             }
         }
         @rmdir($this->dir);
+        parent::tearDown();
     }
 
     public function test_environment_is_a_percent_encoded_url_plus_db_variables(): void

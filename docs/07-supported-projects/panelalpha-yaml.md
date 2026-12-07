@@ -10,7 +10,7 @@ Put it at the top of the repository, in one of three forms. The engine reads the
 2. A `panelalpha.md` page at the top of the repository: [The markdown form](#the-markdown-form).
 3. A `panelalpha.yaml` at the top of the repository.
 
-Your repository's file wins over any recipe the engine has for the same repository: your own on the server, a downloaded one or one it ships. To give a repository you do not control a recipe of your own, see [App recipes](app-recipes.md#writing-your-own-recipe).
+Your repository's file wins over any recipe the engine has for the same repository: your own on the server or a downloaded one. To give a repository you do not control a recipe of your own, see [App recipes](app-recipes.md#writing-your-own-recipe).
 
 Inside `.panelalpha/`:
 

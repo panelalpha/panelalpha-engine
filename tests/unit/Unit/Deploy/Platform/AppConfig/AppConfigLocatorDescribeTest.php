@@ -6,7 +6,6 @@ use App\Lib\Deploy\Platform\AppConfig\AppConfigLocator;
 use App\Lib\Deploy\Platform\AppConfig\AppConfigSource;
 use App\Lib\Deploy\Platform\ManifestException;
 use App\Lib\Deploy\Platform\AppConfig\PaemdPage;
-use App\Lib\Deploy\Platform\SourceRecipes;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -17,14 +16,6 @@ class AppConfigLocatorDescribeTest extends TestCase
     public function test_a_repository_candidate_is_named_by_its_file(): void
     {
         $this->assertSame('panelalpha.yaml', AppConfigLocator::describe(['path' => '/home/a/project/panelalpha.yaml', 'origin' => AppConfigLocator::ORIGIN_REPOSITORY]));
-    }
-
-    public function test_an_engine_recipe_is_named_by_its_slug(): void
-    {
-        $this->assertSame('github.com/acme/app', AppConfigLocator::describe([
-            'path' => SourceRecipes::defaultDirectory().'/github.com/acme/app',
-            'origin' => AppConfigLocator::ORIGIN_ENGINE,
-        ]));
     }
 
     public function test_a_legacy_page_is_named_by_its_directory_not_its_file(): void
@@ -51,7 +42,7 @@ class AppConfigLocatorDescribeTest extends TestCase
             'origin' => AppConfigLocator::ORIGIN_ENGINE,
         ]));
         $this->assertSame(AppConfigLocator::ORIGIN_ENGINE, AppConfigLocator::origin([
-            'path' => SourceRecipes::defaultDirectory().'/github.com/acme/app',
+            'path' => '/var/www/html/storage/recipes/local/github.com/acme/app',
             'origin' => AppConfigLocator::ORIGIN_ENGINE,
         ]));
     }

@@ -3,7 +3,7 @@
 namespace Tests\Unit\Deploy\Platform\AppConfig;
 
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
-use App\Lib\Deploy\Platform\AppConfig\AppConfigLocator;
+use App\Lib\Deploy\Platform\AppConfig\AppConfigDirectory;
 use App\Lib\Deploy\Platform\AppConfig\AppConfigStack;
 use App\Lib\Deploy\Platform\AppConfig\LocalAppConfigSource;
 use App\Lib\Deploy\Platform\Strategies;
@@ -41,7 +41,7 @@ class AppConfigStackTest extends TestCase
     /** The digiquiz recipe is `ladigitale-spa-php`, an instance of `php-plain`: written for that base too. */
     public function test_a_declared_recipe_speaks_for_the_recipe_it_extends(): void
     {
-        $appConfig = AppConfigLocator::findShipped(new LocalAppConfigSource, 'https://codeberg.org/ladigitale/digiquiz');
+        $appConfig = AppConfigDirectory::read(new LocalAppConfigSource, dirname(__DIR__, 4) . '/fixtures/recipe-store/local/codeberg.org/ladigitale/digiquiz', true);
         $this->assertNotNull($appConfig);
 
         $this->assertTrue(AppConfigStack::fits($appConfig, ['platform' => 'ladigitale-spa-php', 'strategy' => Strategies::PHP]));

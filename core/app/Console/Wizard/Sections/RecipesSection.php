@@ -90,7 +90,7 @@ class RecipesSection implements Section
         }
 
         Screen::draw(self::label(), $status === null ? 'The recipe store could not be read.' : implode("\n", [
-            sprintf('In use:      %s', $status['commit'] === null ? 'the recipes the engine ships' : $status['downloaded'].' downloaded recipes at '.substr($status['commit'], 0, 12)),
+            sprintf('In use:      %s', $status['commit'] === null ? 'no downloaded recipes' : $status['downloaded'].' downloaded recipes at '.substr($status['commit'], 0, 12)),
             sprintf('Last check:  %s', $status['checked_at'] === null ? 'never' : $status['checked_at'].' — '.$status['result'].': '.$status['message']),
             sprintf('Local:       %d recipe(s) of your own', $status['local']),
         ]));
@@ -100,7 +100,7 @@ class RecipesSection implements Section
     {
         $on = $this->settings->enabled();
         note($on
-            ? 'Turning this off stops using the downloaded recipes at once; the ones the engine ships and your own remain.'
+            ? 'Turning this off stops using the downloaded recipes at once; only your own remain.'
             : 'Turning this on downloads the recipes within the hour, or now with `pae recipes:update`.');
         if (! confirm(label: $on ? 'Stop downloading recipes?' : 'Start downloading recipes?', default: false)) {
             return;

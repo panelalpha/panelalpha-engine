@@ -327,7 +327,7 @@ class WordPressCliTest extends TestCase
     /** The shipped must-use plugin tells a web request the same: PHP-FPM hides mod_rewrite from WordPress. */
     public function test_the_shipped_plugin_says_the_webserver_rewrites_urls(): void
     {
-        $plugin = dirname(__DIR__, 6).'/core/resources/sources/github.com/wordpress/wordpress/files/wp-content/mu-plugins/panelalpha-app.php';
+        $plugin = dirname(__DIR__, 6).'/core/resources/wordpress/panelalpha-app.php';
         file_put_contents($this->tmp.'/web.php', '<?php $f = []; function add_action() {} function add_filter($t, $c) { $GLOBALS["f"][$t] = $c; } include $argv[1]; echo json_encode([$f["got_rewrite"] ?? null, $f["got_url_rewrite"] ?? null]);');
 
         $loaded = new Process([PHP_BINARY, $this->tmp.'/web.php', $plugin]);
@@ -339,7 +339,7 @@ class WordPressCliTest extends TestCase
     /** WP-CLI loads the plugin as a must-use plugin; it must not take over the run. */
     public function test_the_shipped_plugin_runs_its_actions_only_as_the_main_script(): void
     {
-        $plugin = dirname(__DIR__, 6).'/core/resources/sources/github.com/wordpress/wordpress/files/wp-content/mu-plugins/panelalpha-app.php';
+        $plugin = dirname(__DIR__, 6).'/core/resources/wordpress/panelalpha-app.php';
         file_put_contents($this->tmp.'/host.php', '<?php function add_action() {} function add_filter() {} include $argv[1]; echo "host still running";');
 
         $loaded = new Process([PHP_BINARY, $this->tmp.'/host.php', $plugin, 'core', 'version']);

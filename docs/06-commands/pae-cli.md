@@ -399,7 +399,7 @@ Context: [Security](../05-capabilities/security.md), [Limits on outbound connect
 | Command | What it does |
 |---|---|
 | `pae recipes:update` | Downloads the app recipes now when the recipes repository's branch moved; the engine also does this at install, at every update and daily. A failure keeps the recipes in use. |
-| `pae recipes:status` | Shows where app recipes come from, the commit in use, the last check and how many recipes are downloaded, left out, your own and shipped. |
+| `pae recipes:status` | Shows where app recipes come from, the commit in use, the last check and how many recipes are downloaded, left out and your own. |
 | `pae telemetry:status` | Shows whether reports are being sent, the notification email, and what is queued. |
 | `pae telemetry:disable` | Stops sending reports. Takes effect immediately. Monitoring is told to stop email probes. |
 | `pae telemetry:enable` | Turns sending back on and syncs preferences to monitoring. |

@@ -14,8 +14,8 @@ use Symfony\Component\Yaml\Yaml;
 
 /**
  * The recipes found by a project's clone URL in `<host>/<owner>/<repo>/`, each shaped like a project's `.panelalpha/`: the
- * operator's own, the set downloaded from the recipes repository ({@see RecipeStore}) and the copy the engine ships in
- * `resources/sources/`, in that order, the first holding a repository's directory answering for it. Only the `platform:` half;
+ * operator's own and the set downloaded from the recipes repository ({@see RecipeStore}), in that order, the first holding a
+ * repository's directory answering for it. The engine ships none. Only the `platform:` half;
  * the scripts and files beside it are read by {@see AppConfigDirectory}, as for a repository's own.
  */
 final class SourceRecipes
@@ -38,23 +38,15 @@ final class SourceRecipes
      */
     private static array $skipped = [];
 
-    /** Where the shipped directories live: `core/resources/sources/`, the fallback for a repository no other tree has. */
-    public static function defaultDirectory(): string
-    {
-        $path = __DIR__.'/../../../../resources/sources';
-
-        return realpath($path) ?: $path;
-    }
-
     /**
-     * The trees recipes are read from, most specific first: $directory alone when given, else the operator's own, the
-     * downloaded set in use and the shipped one. Read again on every call, so a switched set reaches a running worker.
+     * The trees recipes are read from, most specific first: $directory alone when given, else the operator's own and the
+     * downloaded set in use. Read again on every call, so a switched set reaches a running worker.
      *
      * @return list<string>
      */
     public static function roots(?string $directory = null): array
     {
-        return $directory !== null ? [rtrim($directory, '/')] : [...RecipeStore::lookupRoots(), self::defaultDirectory()];
+        return $directory !== null ? [rtrim($directory, '/')] : RecipeStore::lookupRoots();
     }
 
     /**

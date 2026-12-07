@@ -157,29 +157,6 @@ class ComposeOverrideTest extends TestCase
         ComposeOverride::harden("include:\n  - evil.yml\n");
     }
 
-    /**
-     * None of the shipped recipes' overrides uses a forbidden key, so every one
-     * of them must still be written exactly as it is today.
-     */
-    public function test_every_shipped_recipe_override_is_unchanged(): void
-    {
-        $root = dirname(__DIR__, 5) . '/core/resources/sources';
-        $files = [];
-        $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS));
-        foreach ($it as $file) {
-            if ($file->getFilename() === 'docker-compose.override.yml' && str_contains($file->getPathname(), '/overrides/')) {
-                $files[] = $file->getPathname();
-            }
-        }
-        $this->assertGreaterThan(50, count($files));
-
-        // What a recipe's prepare hook writes to .env before the override is hardened.
-        $env = ['CRAFTY_DATA' => ['/home/acct/.panelalpha/crafty']];
-        foreach ($files as $path) {
-            $raw = (string) file_get_contents($path);
-            $this->assertSame(['yaml' => $raw, 'removed' => []], ComposeOverride::harden($raw, null, $env, 'acct', '/nonexistent-core-view/acct/project'), $path);
-        }
-    }
     public function test_an_interpolated_mount_source_is_checked_against_the_projects_env(): void
     {
         $raw = <<<'YAML'

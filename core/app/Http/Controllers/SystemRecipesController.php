@@ -42,8 +42,8 @@ class SystemRecipesController extends Controller
         summary: 'Change where this engine downloads its app recipes from',
         description: 'A field left out stays as it is; null puts .env-core (RECIPES_DOWNLOAD, RECIPES_SOURCE, '
             .'RECIPES_BRANCH) back in charge, then the default: on, https://github.com/panelalpha/panelalpha-engine-recipes, '
-            .'master. Turning `download` off stops using the downloaded recipes at once; the engine\'s shipped ones and '
-            .'the operator\'s own remain. A change makes the next hourly tick download (`pae recipes:update` does it '
+            .'master. Turning `download` off stops using the downloaded recipes at once; the operator\'s own '
+            .'remain. A change makes the next hourly tick download (`pae recipes:update` does it '
             .'now). The source is read anonymously over http(s). `pae configure recipes` saves the same. Refused with '
             .'403 for a token scoped to some projects.',
         security: [['bearerAuth' => []]],

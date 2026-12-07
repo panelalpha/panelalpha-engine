@@ -127,7 +127,7 @@ If a failure looks unrelated to your change, prove it: `git stash`, re-run, comp
 
 Changing detection, a recipe, or onboarding an application? Coding agents follow [`AGENTS.md`](AGENTS.md) — §2–§6 for the deploy tester, §11 for a new application.
 
-A recipe for one repository (`<host>/<owner>/<repo>/`) goes to the recipes repository, [panelalpha/panelalpha-engine-recipes](https://github.com/panelalpha/panelalpha-engine-recipes) (merge into `master`), which engines download at install, at update and daily. `core/resources/sources/` is the copy engines fall back on and takes no new recipes: [App recipes](docs/07-supported-projects/app-recipes.md).
+A recipe for one repository (`<host>/<owner>/<repo>/`) goes to the recipes repository, [panelalpha/panelalpha-engine-recipes](https://github.com/panelalpha/panelalpha-engine-recipes) (merge into `master`), which engines download at install, at update and daily. The engine ships none (`core/resources/sources/` holds only the schema): [App recipes](docs/07-supported-projects/app-recipes.md).
 
 ### Static analysis and code style
 

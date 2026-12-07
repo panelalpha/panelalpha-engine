@@ -60,7 +60,7 @@ final class RecipeUpdater
         if (! $this->settings->enabled()) {
             $this->store->deactivate();
 
-            return $this->record(self::DISABLED, 'Downloading recipes is turned off; the recipes the engine ships are used.');
+            return $this->record(self::DISABLED, 'Downloading recipes is turned off; only the operator\'s own recipes are used.');
         }
         if ($onlyIfDue && ! $this->due()) {
             return ['result' => self::NOT_DUE, 'message' => 'Checked less than a day ago.', 'commit' => $this->store->activeCommit()];
@@ -172,7 +172,7 @@ final class RecipeUpdater
      *
      * @return array{
      *     download: bool, url: string, branch: string, commit: ?string, checked_at: ?string, result: ?string,
-     *     message: ?string, downloaded: int, left_out: int, local: int, bundled: int
+     *     message: ?string, downloaded: int, left_out: int, local: int
      * }
      */
     public function status(): array
@@ -194,7 +194,6 @@ final class RecipeUpdater
             'downloaded' => $inUse && is_int($state['recipes'] ?? null) ? $state['recipes'] : 0,
             'left_out' => $inUse && is_array($state['left_out'] ?? null) ? count($state['left_out']) : 0,
             'local' => is_dir($local) ? count(SourceRecipes::directories($local)) : 0,
-            'bundled' => count(SourceRecipes::directories(SourceRecipes::defaultDirectory())),
         ];
     }
 }

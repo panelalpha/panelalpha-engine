@@ -108,24 +108,6 @@ class AppConfigDirectoryTest extends TestCase
         $this->assertStringContainsString('from-the-file', (string) $appConfig->setupCommands());
     }
 
-    /**
-     * Every directory the engine ships parses, says something, and carries a
-     * `panelalpha.yaml` — the one file that is not optional there, because it
-     * is where the description and any `platform:` live.
-     */
-    public function test_the_shipped_directories_load(): void
-    {
-        $source = $this->source();
-        $directories = SourceRecipes::directories();
-
-        $this->assertNotEmpty($directories);
-        foreach ($directories as $slug => $dir) {
-            $this->assertFileExists($dir . '/' . AppConfigDirectory::CONFIG, "{$slug} has no config");
-            $appConfig = AppConfigDirectory::read($source, $dir, true);
-            $this->assertNotNull($appConfig, "{$slug} holds no app config");
-        }
-    }
-
     /** In the engine's own tree the config is required, not optional. */
     public function test_a_directory_without_a_config_is_refused(): void
     {

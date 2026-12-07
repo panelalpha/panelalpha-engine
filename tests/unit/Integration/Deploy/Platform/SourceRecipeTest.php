@@ -5,16 +5,17 @@ namespace Tests\Integration\Deploy\Platform;
 use App\Lib\Deploy\Checkout\EngineArtifacts;
 use App\Lib\Deploy\Detect\DeployabilityCheck;
 use App\Lib\Deploy\DetectProjectStrategy;
-use App\Lib\Deploy\Platform\ManifestException;
-use App\Lib\Deploy\Platform\AppConfig\AppConfigDirectory;
 use App\Lib\Deploy\Platform\AppConfig\AppConfig;
-use App\Lib\Deploy\Platform\PlatformRegistry;
+use App\Lib\Deploy\Platform\AppConfig\AppConfigDirectory;
+use App\Lib\Deploy\Platform\ManifestException;
 use App\Lib\Deploy\Platform\PlatformManifest;
+use App\Lib\Deploy\Platform\PlatformRegistry;
 use App\Lib\Deploy\Platform\SourceRecipes;
 use App\Lib\Project\PublicRouting\PublicPort;
 use App\Lib\Project\PublicRouting\PublicRouting;
 use App\System\Services\Webserver\ProxyListenPort;
-use PHPUnit\Framework\TestCase;
+use Tests\Support\RecipeFixtures;
+use Tests\TestCase;
 
 /**
  * Recipes found by the URL a project was cloned from, rather than by reading
@@ -27,11 +28,14 @@ use PHPUnit\Framework\TestCase;
  */
 class SourceRecipeTest extends TestCase
 {
+    use RecipeFixtures;
+
     private string $tmpDir = '';
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->useRecipeFixtures();
         $this->tmpDir = sys_get_temp_dir() . '/pa-source-recipe-' . bin2hex(random_bytes(8));
         mkdir($this->tmpDir, 0777, true);
         SourceRecipes::flush();
@@ -204,94 +208,6 @@ class SourceRecipeTest extends TestCase
         );
     }
 
-    /** Every recipe in resources/sources/ parses, validates and inherits. */
-    public function test_the_shipped_tree_loads(): void
-    {
-        $recipes = SourceRecipes::all();
-
-        // `all()` skips what it cannot read so that one malformed directory
-        // does not take every app on a live host with it. Here, where the tree
-        // is the shipped one, a skip is a defect: this is the strict pass.
-        $this->assertSame(
-            [],
-            SourceRecipes::skipped(),
-            'a shipped recipe directory could not be read'
-        );
-        $this->assertNotEmpty($recipes, 'resources/sources/ shipped no recipes');
-        foreach ($recipes as $recipe) {
-            $this->assertNotSame('', $recipe->id);
-            $this->assertNotSame('', $recipe->label);
-            $this->assertSame([], $recipe->detect);
-        }
-    }
-
-    /**
-     * An id is what a deploy persists and what every later read resolves the
-     * manifest back through, so two recipes sharing one must be the same
-     * stack. Inheriting `app: matomo` deliberately keeps the id it inherited
-     * — that is how the decision stays resolvable — and what must not happen
-     * is a source recipe answering to an id that already means something
-     * else.
-     *
-     * Sharing an id on purpose is the other case, and it is legal: a recipe
-     * with its own `id` plus `extends` names a stack several repositories are
-     * instances of (the ladigitale SPA+PHP family, five repositories, one
-     * `ladigitale-spa-php`). What may not differ is the *stack* — strategy
-     * and runtime — so the walk now deduplicates by id and asserts that every
-     * recipe answering to one id agrees on both, instead of refusing the
-     * sharing outright.
-     */
-    public function test_no_shipped_source_recipe_shadows_a_different_stack(): void
-    {
-        /** @var array<string, PlatformManifest> $seen */
-        $seen = [];
-        foreach (SourceRecipes::all() as $recipe) {
-            $first = $seen[$recipe->id] ?? null;
-            if ($first !== null) {
-                $this->assertSame(
-                    $first->strategy,
-                    $recipe->strategy,
-                    "two source recipes claim id '{$recipe->id}' with different stacks: "
-                    . "{$first->source} vs {$recipe->source}"
-                );
-                $this->assertSame(
-                    $first->runtime,
-                    $recipe->runtime,
-                    "two source recipes claim id '{$recipe->id}' with different runtimes"
-                );
-
-                continue;
-            }
-            $seen[$recipe->id] = $recipe;
-
-            $shipped = PlatformRegistry::find($recipe->id);
-            if ($shipped !== null && $shipped->source !== $recipe->source) {
-                $this->assertSame(
-                    $shipped->strategy,
-                    $recipe->strategy,
-                    "source recipe {$recipe->source} answers to id '{$recipe->id}', which is a different stack"
-                );
-            }
-        }
-    }
-
-    /** A recipe is an app config, so the schema its editor line names is the app-config one, not the manifest one. */
-    public function test_every_shipped_recipe_names_the_app_config_schema(): void
-    {
-        $sources = dirname(__DIR__, 5) . '/core/resources/sources';
-        $wrong = [];
-        foreach (glob($sources . '/*/*/*/panelalpha.yaml') ?: [] as $file) {
-            if (preg_match('/^# yaml-language-server: \$schema=(\S+)/m', (string) file_get_contents($file), $m) !== 1) {
-                continue;
-            }
-            if (realpath(dirname($file) . '/' . $m[1]) !== realpath($sources . '/_schema.json')) {
-                $wrong[] = substr($file, strlen($sources) + 1) . ' -> ' . $m[1];
-            }
-        }
-
-        $this->assertSame([], $wrong);
-    }
-
     /**
      * An app config is a manifest with extra keys, and the schema an editor
      * validates it against has to say so: every manifest property, spelled the
@@ -408,17 +324,6 @@ class SourceRecipeTest extends TestCase
 
         $this->assertNotNull($recipe);
         $this->assertSame(9000, $recipe->port);
-    }
-
-    /** Shipped directories live at exactly <host>/<owner>/<repo>, never deeper. */
-    public function test_the_shipped_tree_is_addressed_by_url(): void
-    {
-        $slugs = array_keys(SourceRecipes::directories());
-
-        $this->assertNotEmpty($slugs);
-        foreach ($slugs as $slug) {
-            $this->assertCount(3, explode('/', $slug), "{$slug} is not <host>/<owner>/<repo>");
-        }
     }
 
     /**

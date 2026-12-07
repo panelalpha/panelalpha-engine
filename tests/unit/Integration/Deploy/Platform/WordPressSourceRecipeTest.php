@@ -16,6 +16,7 @@ use App\System\Project\Dind;
 use App\System\Project\Dind\AppManager;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
+use Tests\Support\RecipeFixtures;
 use Tests\TestCase;
 
 /**
@@ -24,6 +25,8 @@ use Tests\TestCase;
  */
 class WordPressSourceRecipeTest extends TestCase
 {
+    use RecipeFixtures;
+
     private const URL = 'https://github.com/WordPress/WordPress';
 
     private string $checkout = '';
@@ -31,6 +34,7 @@ class WordPressSourceRecipeTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->useRecipeFixtures();
         $this->checkout = sys_get_temp_dir().'/pa-wordpress-source-'.bin2hex(random_bytes(6));
         foreach (['wp-settings.php', 'wp-login.php', 'wp-includes/version.php', 'wp-admin/index.php'] as $file) {
             @mkdir(dirname($this->checkout.'/'.$file), 0777, true);

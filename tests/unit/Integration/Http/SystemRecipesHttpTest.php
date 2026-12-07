@@ -85,9 +85,8 @@ class SystemRecipesHttpTest extends TestCase
 
         $this->assertIsArray($recipes);
         $this->assertSame(
-            ['download', 'url', 'branch', 'commit', 'checked_at', 'result', 'message', 'downloaded', 'left_out', 'local', 'bundled'],
+            ['download', 'url', 'branch', 'commit', 'checked_at', 'result', 'message', 'downloaded', 'left_out', 'local'],
             array_keys($recipes)
         );
-        $this->assertGreaterThan(0, $recipes['bundled']);
     }
 }

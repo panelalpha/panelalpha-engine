@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/panelalpha/panelalpha-engine-recipes/master/_schema.json
+description: >-
+  Digiquiz is a Vue 3 + Vite single-page application for publishing H5P
+  content, with a small PHP backend in inc/ (SQLite stored in inc/, no
+  database server). Its build copies .env.production into the bundle and
+  fails without it, so the prepare hook writes a default one; the PHP
+  strategy then serves the built dist/ tree, which carries both the SPA and
+  the inc/ endpoints it calls.
+id: ladigitale-spa-php
+extends: php-plain
+docroot: dist

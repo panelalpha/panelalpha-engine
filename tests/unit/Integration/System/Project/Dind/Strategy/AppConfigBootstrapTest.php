@@ -11,9 +11,10 @@ use App\System\Project as ProjectAggregate;
 use App\System\Project\Dind;
 use App\System\Project\Dind\Strategy\AppConfigBootstrap;
 use App\System\Project\Dind\Strategy\EntrypointWriter;
-use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use Tests\Integration\System\Project\LocalHostSystem;
+use Tests\Support\RecipeFixtures;
+use Tests\TestCase;
 
 /**
  * ADR-0001 #06 — an app config's compose file is written under the engine's
@@ -22,6 +23,8 @@ use Tests\Integration\System\Project\LocalHostSystem;
  */
 class AppConfigBootstrapTest extends TestCase
 {
+    use RecipeFixtures;
+
     private string $tmpRoot;
 
     private string $homeRoot;
@@ -31,6 +34,7 @@ class AppConfigBootstrapTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->useRecipeFixtures();
         $this->tmpRoot = sys_get_temp_dir().'/pa-appconfig-'.bin2hex(random_bytes(4));
         $this->homeRoot = $this->tmpRoot.'/home';
         $this->projectDir = $this->homeRoot.'/alice/project';

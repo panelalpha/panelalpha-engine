@@ -64,7 +64,7 @@ Files and directories on the engine's own paths and the host's, each walked with
 | `files.parentsOfDirectoriesTwoLevelsDownNamed` | `RootFiles::parentsOfDirectoriesTwoLevelsDownNamed` | command |  | `find /home -mindepth 2 -maxdepth 2 -type d -name .project-prev -printf '%h\n'` |
 | `files.permissionBits` | `RootFiles::permissionBits` | command |  | `stat -c %a -- /home/u/project/.env` |
 | `files.read` | `RootFiles::read` | command |  | `cat -- /etc/letsencrypt/live/example.com/privkey.pem` |
-| `files.relativeFilePaths` | `RootFiles::relativeFilePaths` | command |  | `find /var/www/html/resources/sources/github.com/o/r/files -type f -printf '%P\n'` |
+| `files.relativeFilePaths` | `RootFiles::relativeFilePaths` | command |  | `find /var/www/html/storage/recipes/local/github.com/o/r/files -type f -printf '%P\n'` |
 | `files.remove` | `RootFiles::remove` | command |  | `rm -- '/opt/panelalpha/shared-hosting/users/u/apache-sites/my site.conf'` |
 | `files.removeEmptyDirectory` | `RootFiles::removeEmptyDirectory` | command |  | `rmdir -- /home/u/.project-next-ab12` |
 | `files.removeEntriesNamed` | `RootFiles::removeEntriesNamed` | command |  | `find /home/u -mindepth 1 -maxdepth 1 -name '.project-next*' -exec rm -rf -- '{}' +` |

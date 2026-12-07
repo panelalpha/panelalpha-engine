@@ -20,6 +20,7 @@ class ProjectOverviewTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['deploy.recipes.store' => dirname(__DIR__, 2) . '/fixtures/recipe-store']);
 
         config([
             'app.key' => 'base64:' . base64_encode(str_repeat('k', 32)),
@@ -135,17 +136,15 @@ class ProjectOverviewTest extends TestCase
 
     public function test_admin_sso_is_read_from_the_capability_list_not_from_any_mention(): void
     {
-        $this->assertTrue($this->shipped('https://github.com/wordpress/wordpress')->supportsAdminSso());
-        $this->assertTrue($this->shipped('https://github.com/chatwoot/chatwoot')->supportsAdminSso());
-        // Both scripts explain in a comment why they have no users:sso.
-        $this->assertFalse($this->shipped('https://github.com/alinto/sogo')->supportsAdminSso());
-        $this->assertFalse($this->shipped('https://github.com/magento/magento2')->supportsAdminSso());
+        $this->assertTrue($this->shipped('https://github.com/acme/sso-app')->supportsAdminSso());
+        // Its script says in a comment why it has no users:sso.
+        $this->assertFalse($this->shipped('https://github.com/acme/no-sso-app')->supportsAdminSso());
     }
 
     public function test_admin_sso_prefers_what_the_deploy_recorded(): void
     {
         $user = new User(['username' => 'wp']);
-        $user->setDetails(['git_repo' => 'https://github.com/wordpress/wordpress']);
+        $user->setDetails(['git_repo' => 'https://github.com/acme/sso-app']);
         $this->assertTrue(ProjectOverview::adminSso($user, $user->getDetails()));
 
         $user->setDetails(['deploy_admin_sso' => false]);

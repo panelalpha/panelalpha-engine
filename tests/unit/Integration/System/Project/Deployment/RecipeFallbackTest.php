@@ -17,6 +17,7 @@ use App\System\Project\Dind;
 use App\System\Project\Dind\Generation\ZeroDowntimeRedeploy;
 use App\System\Project\Dind\ShellOperations;
 use PHPUnit\Framework\MockObject\MockObject;
+use Tests\Support\RecipeFixtures;
 use Tests\TestCase;
 
 /**
@@ -25,6 +26,8 @@ use Tests\TestCase;
  */
 class RecipeFallbackTest extends TestCase
 {
+    use RecipeFixtures;
+
     private string $dir = '';
 
     private ModelsUser $model;
@@ -39,6 +42,7 @@ class RecipeFallbackTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->useRecipeFixtures();
         app(RecipeChoiceContext::class)->clear();
         $this->dir = sys_get_temp_dir() . '/pa-recipe-fallback-' . bin2hex(random_bytes(6));
         mkdir($this->dir, 0777, true);

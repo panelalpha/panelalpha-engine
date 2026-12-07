@@ -14,7 +14,7 @@ use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Strategies;
 
 /**
- * Detect how to run a project: `resources/sources/<host>/<owner>/<repo>/`, then the platform and app manifests by
+ * Detect how to run a project: the recipe for its repository (`<host>/<owner>/<repo>/`, {@see Platform\SourceRecipes}), then the platform and app manifests by
  * descending `priority`, then fallback. Railpack builds only a project whose request names it.
  */
 class DetectProjectStrategy

@@ -6,7 +6,7 @@ use App\Lib\Deploy\Platform\SourceRecipes;
 use Throwable;
 
 /**
- * The recipes this engine keeps beside the ones it ships, under core storage (`storage/recipes/`):
+ * The recipes this engine reads, under core storage (`storage/recipes/`):
  *
  * - `local/<host>/<owner>/<repo>/`: the operator's own, which nothing here writes, prunes or replaces;
  * - `sets/<commit>/<host>/<owner>/<repo>/`: each downloaded set, by the commit it came from;
@@ -40,8 +40,8 @@ final class RecipeStore
     }
 
     /**
-     * The trees that outrank the shipped one, most specific first: the operator's own, then the downloaded set
-     * while downloading is on. Never throws: a store it cannot read leaves the shipped recipes alone in use.
+     * The trees recipes are read from, most specific first: the operator's own, then the downloaded set while
+     * downloading is on. Never throws: a store it cannot read leaves the engine with no recipes, never a failed lookup.
      *
      * @return list<string>
      */

@@ -14,7 +14,7 @@ use Tests\TestCase;
 
 /**
  * The downloaded recipes: what a check downloads, keeps and refuses, and how lookups rank a downloaded recipe against
- * the operator's own, the shipped one and a project's own `.panelalpha/`. The repository is faked; nothing here
+ * the operator's own and a project's own `.panelalpha/`. The repository is faked; nothing here
  * reaches the network.
  */
 class RecipeUpdaterTest extends TestCase
@@ -35,10 +35,10 @@ class RecipeUpdaterTest extends TestCase
 
     private int $now = 1_800_000_000;
 
-    /** A repository the engine ships a recipe for, and another. */
-    private string $shipped = '';
+    /** Two repositories with recipes. */
+    private string $first = 'github.com/acme/first';
 
-    private string $alsoShipped = '';
+    private string $second = 'github.com/acme/second';
 
     protected function setUp(): void
     {
@@ -48,7 +48,6 @@ class RecipeUpdaterTest extends TestCase
         config(['deploy.recipes.store' => $this->root, 'deploy.recipes.download' => true]);
         $this->store = RecipeStore::fromConfig();
         $this->fetcher = new FakeRecipeFetcher;
-        [$this->shipped, $this->alsoShipped] = array_slice(array_keys(SourceRecipes::directories(SourceRecipes::defaultDirectory())), 0, 2);
         SourceRecipes::flush();
     }
 
@@ -60,16 +59,24 @@ class RecipeUpdaterTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_a_downloaded_recipe_replaces_the_shipped_one_for_its_repository_only(): void
+    public function test_a_downloaded_recipe_answers_for_its_repository_only(): void
     {
-        $this->fetcher->publish(self::A, [$this->shipped.'/panelalpha.yaml' => $this->recipe('downloaded-one', 'Downloaded')]);
+        $this->fetcher->publish(self::A, [$this->first.'/panelalpha.yaml' => $this->recipe('downloaded-one', 'Downloaded')]);
 
         $this->assertSame(RecipeUpdater::UPDATED, $this->updater()->run()['result']);
 
-        $this->assertSame('Downloaded', SourceRecipes::for($this->url($this->shipped))?->label);
-        $this->assertSame($this->store->setDirectory(self::A).'/'.$this->shipped, SourceRecipes::directoryFor($this->url($this->shipped)));
-        $this->assertSame(SourceRecipes::defaultDirectory().'/'.$this->alsoShipped, SourceRecipes::directoryFor($this->url($this->alsoShipped)));
+        $this->assertSame('Downloaded', SourceRecipes::for($this->url($this->first))?->label);
+        $this->assertSame($this->store->setDirectory(self::A).'/'.$this->first, SourceRecipes::directoryFor($this->url($this->first)));
+        $this->assertNull(SourceRecipes::directoryFor($this->url($this->second)));
         $this->assertSame('downloaded-one', SourceRecipes::findById('downloaded-one')?->id);
+    }
+
+    public function test_before_any_download_there_are_no_recipes(): void
+    {
+        $this->assertSame([], SourceRecipes::all());
+        $this->assertNull(SourceRecipes::for($this->url($this->first)));
+        [$config] = AppConfigLocator::find(new LocalAppConfigSource, $this->emptyProject(), $this->url($this->first));
+        $this->assertNull($config);
     }
 
     public function test_a_recipe_only_the_download_has_is_found(): void
@@ -86,14 +93,13 @@ class RecipeUpdaterTest extends TestCase
 
     public function test_turned_off_it_downloads_nothing_and_stops_using_what_it_downloaded(): void
     {
-        $this->fetcher->publish(self::A, [$this->shipped.'/panelalpha.yaml' => $this->recipe('downloaded-one', 'Downloaded')]);
+        $this->fetcher->publish(self::A, [$this->first.'/panelalpha.yaml' => $this->recipe('downloaded-one', 'Downloaded')]);
         $this->updater()->run();
 
         (new RecipeSourceSettings)->set(['download' => false]);
         SourceRecipes::flush();
 
-        $this->assertNotSame('Downloaded', SourceRecipes::for($this->url($this->shipped))?->label);
-        $this->assertStringStartsWith(SourceRecipes::defaultDirectory(), (string) SourceRecipes::directoryFor($this->url($this->shipped)));
+        $this->assertNull(SourceRecipes::directoryFor($this->url($this->first)));
         $this->assertSame(RecipeUpdater::DISABLED, $this->updater()->run()['result']);
         $this->assertSame(1, $this->fetcher->heads);
         $this->assertNull($this->store->activeCommit());
@@ -101,13 +107,13 @@ class RecipeUpdaterTest extends TestCase
 
     public function test_turned_off_in_env_alone_the_downloaded_set_is_not_read(): void
     {
-        $this->fetcher->publish(self::A, [$this->shipped.'/panelalpha.yaml' => $this->recipe('downloaded-one', 'Downloaded')]);
+        $this->fetcher->publish(self::A, [$this->first.'/panelalpha.yaml' => $this->recipe('downloaded-one', 'Downloaded')]);
         $this->updater()->run();
 
         config(['deploy.recipes.download' => 'false']);
 
         $this->assertNotNull($this->store->activeCommit());
-        $this->assertNotSame('Downloaded', SourceRecipes::for($this->url($this->shipped))?->label);
+        $this->assertNull(SourceRecipes::for($this->url($this->first)));
     }
 
     public function test_an_unchanged_head_downloads_nothing(): void
@@ -184,18 +190,18 @@ class RecipeUpdaterTest extends TestCase
         $this->assertSame(1, $this->updater()->status()['downloaded']);
     }
 
-    public function test_an_unreadable_recipe_is_left_out_and_the_shipped_one_answers(): void
+    public function test_an_unreadable_recipe_is_left_out(): void
     {
         $this->fetcher->publish(self::A, [
-            $this->shipped.'/panelalpha.yaml' => "id: broken\nlabel: Broken\nstrategy: no-such-strategy\n",
+            $this->first.'/panelalpha.yaml' => "id: broken\nlabel: Broken\nstrategy: no-such-strategy\n",
             'github.com/acme/app/panelalpha.yaml' => $this->recipe('acme-app', 'Good'),
         ]);
 
         $outcome = $this->updater()->run();
 
         $this->assertSame(RecipeUpdater::UPDATED, $outcome['result']);
-        $this->assertArrayHasKey($this->shipped, $this->store->state()['left_out']);
-        $this->assertStringStartsWith(SourceRecipes::defaultDirectory(), (string) SourceRecipes::directoryFor($this->url($this->shipped)));
+        $this->assertArrayHasKey($this->first, $this->store->state()['left_out']);
+        $this->assertNull(SourceRecipes::directoryFor($this->url($this->first)));
         $this->assertSame('Good', SourceRecipes::for('https://github.com/acme/app')?->label);
         $this->assertSame(['downloaded' => 1, 'left_out' => 1], array_intersect_key($this->updater()->status(), ['downloaded' => 0, 'left_out' => 0]));
     }
@@ -283,15 +289,6 @@ class RecipeUpdaterTest extends TestCase
         $this->assertSame('Mine', SourceRecipes::for('https://github.com/acme/app')?->label);
     }
 
-    public function test_a_local_recipe_outranks_the_shipped_one(): void
-    {
-        $local = $this->root.'/'.RecipeStore::LOCAL.'/'.$this->shipped;
-        mkdir($local, 0755, true);
-        file_put_contents($local.'/panelalpha.yaml', $this->recipe('mine', 'Mine'));
-
-        $this->assertSame('Mine', SourceRecipes::for($this->url($this->shipped))?->label);
-    }
-
     public function test_a_projects_own_panelalpha_directory_outranks_a_downloaded_recipe(): void
     {
         $this->fetcher->publish(self::A, ['github.com/acme/app/panelalpha.yaml' => $this->recipe('acme-app', 'Downloaded')]);
@@ -346,7 +343,6 @@ class RecipeUpdaterTest extends TestCase
         $this->assertSame(RecipeUpdater::UPDATED, $status['result']);
         $this->assertSame(1, $status['downloaded']);
         $this->assertSame(0, $status['local']);
-        $this->assertSame(count(SourceRecipes::directories(SourceRecipes::defaultDirectory())), $status['bundled']);
     }
 
     private function updater(): RecipeUpdater

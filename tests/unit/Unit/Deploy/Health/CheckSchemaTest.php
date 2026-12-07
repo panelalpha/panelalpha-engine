@@ -48,7 +48,7 @@ class CheckSchemaTest extends TestCase
         }
 
         // Recipe checks, which live under a `checks/` directory beside a recipe.
-        $sources = dirname(__DIR__, 5) . '/core/resources/sources';
+        $sources = dirname(__DIR__, 3) . '/fixtures/recipe-store/local';
         foreach (glob($sources . '/*/*/*/checks/*/*.yaml') ?: [] as $file) {
             $files[] = $file;
         }

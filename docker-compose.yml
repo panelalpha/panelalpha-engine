@@ -88,7 +88,6 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       # at core's paths
-      - ./core/resources/sources:/var/www/html/resources/sources:ro
       - ./tests/coverage:/var/www/tests/coverage
       - core-storage:/var/www/html/storage
       - root-broker-socket:/run/panelalpha

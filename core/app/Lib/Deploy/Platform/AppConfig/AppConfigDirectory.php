@@ -6,7 +6,7 @@ use App\Lib\Deploy\Platform\ManifestException;
 
 /**
  * A `.panelalpha/` directory, the app config as files: `hooks/` run between stages, `overrides/` replace a file the engine or
- * the project would supply, `files/` are copied in. The engine's own `resources/sources/` directories have the same shape.
+ * the project would supply, `files/` are copied in. The engine's recipe directories have the same shape.
  */
 final class AppConfigDirectory
 {

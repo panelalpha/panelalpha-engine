@@ -133,7 +133,7 @@ ACTIONS = {
         linkless=(0, 1),
     ),
     'copy': Action(
-        (path(COPY_SOURCE, ('exchange', 'engine', 'backup', 'core-sources', 'core-recipes')),
+        (path(COPY_SOURCE, ('exchange', 'engine', 'backup', 'core-recipes')),
          written(COPY_TARGET, ('exchange', 'engine', 'homes'))),
         lambda a, b: ['cp', '--', a, b],
     ),
@@ -163,9 +163,9 @@ ACTIONS = {
     'read': Action((path(EXISTING, ('engine', 'engine-log', 'letsencrypt')),), lambda p: ['cat', '--', p]),
     'lastLines': Action((plain(values.count), path(EXISTING, ENGINE_LOG)), lambda n, p: ['tail', '-n', n, '--', p]),
     'exists': Action((path(FOLLOW, HOMES),), lambda p: ['test', '-e', p]),
-    'isFile': Action((path(FOLLOW, ('homes', 'engine', 'core-sources', 'core-recipes')),), lambda p: ['test', '-f', p]),
+    'isFile': Action((path(FOLLOW, ('homes', 'engine', 'core-recipes')),), lambda p: ['test', '-f', p]),
     'isDirectory': Action(
-        (path(FOLLOW, ('homes', 'engine', 'engine-log', 'core-sources', 'core-recipes')),), lambda p: ['test', '-d', p],
+        (path(FOLLOW, ('homes', 'engine', 'engine-log', 'core-recipes')),), lambda p: ['test', '-d', p],
     ),
     'isSymlink': Action((path(ENTRY, HOMES_ENGINE),), lambda p: ['test', '-L', p]),
     'deviceNumbers': Action((every_path(ENTRY, HOMES),), on_paths('stat', '-c', '%d')),
@@ -217,7 +217,7 @@ ACTIONS = {
     'diskFree': Action((path(FOLLOW, HOMES),), lambda p: ['df', '-P', '--', p]),
     'listEntryTypes': Action((path(ENTRY, HOMES),), entry_types),
     'relativeFilePaths': Action(
-        (path(ENTRY, ('homes', 'engine', 'core-sources', 'core-recipes')),), lambda d: ['find', d, '-type', 'f', '-printf', '%P\\n'],
+        (path(ENTRY, ('homes', 'engine', 'core-recipes')),), lambda d: ['find', d, '-type', 'f', '-printf', '%P\\n'],
     ),
     'firstEntry': Action(
         (path(ENTRY, HOMES),), lambda d: ['find', d, '-mindepth', '1', '-maxdepth', '1', '-print', '-quit'],

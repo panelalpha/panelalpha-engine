@@ -1,7 +1,0 @@
-# Keep the checkout's git metadata and env files out of the image.
-.git
-.env
-.env.*
-.envrc
-.panelalpha
-docker-postgres-data

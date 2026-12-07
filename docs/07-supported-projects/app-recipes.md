@@ -9,7 +9,8 @@ For a project cloned from a repository the engine takes the first of these that 
 1. **The repository's own** `.panelalpha/`, `panelalpha.md` or `panelalpha.yaml`. An upstream that describes its own hosting knows more than anyone writing about it from outside, so nothing below ever replaces it.
 2. **Your own recipes** on this server, in `recipes/local/` of the engine's storage. Nothing the engine downloads or updates writes there.
 3. **The downloaded recipes** from the [recipes repository](https://github.com/panelalpha/panelalpha-engine-recipes).
-4. **The recipes the engine ships**, in `core/resources/sources/`. These are a fallback: they change only with an engine update.
+
+The engine itself ships no recipes. A repository none of these has a recipe for is deployed by what the engine detects in its files: [How detection works](how-detection-works.md).
 
 ## The downloaded recipes
 
@@ -23,9 +24,9 @@ The engine downloads it:
 
 The download is an anonymous HTTPS Git download of the branch's newest commit, nothing else: no token, no GitHub API. When the branch has not moved since the last check, nothing is downloaded.
 
-Before the engine switches to a downloaded set it reads every recipe in it the way a deploy would. A recipe it cannot read is left out (if the set in use had a working copy of it, that copy is kept), and the recipe the engine ships for that repository, if any, answers instead. A download that is no recipe set at all (empty, another layout, or a link pointing outside it) is refused whole. Either way the set in use stays until a good one replaces it.
+Before the engine switches to a downloaded set it reads every recipe in it the way a deploy would. A recipe it cannot read is left out; if the set in use had a working copy of it, that copy is kept. A download that is no recipe set at all (empty, another layout, or a link pointing outside it) is refused whole. Either way the set in use stays until a good one replaces it.
 
-**Offline, or when the download fails**, the engine keeps the set it has, or the recipes it ships if it never downloaded one, and tries again the next day. A failed download never fails an install, an update or a deploy.
+**Offline, or when the download fails**, the engine keeps the set it has and tries again the next day. An engine that never downloaded one has only your own recipes, and deploys every other repository by what it detects in its files. A failed download never fails an install, an update or a deploy.
 
 The engine keeps the set in use and the one before it in its storage, under `recipes/sets/<commit>/`, and switches between them in one step: a deploy reads either the old set or the new one, never half of each.
 
@@ -37,15 +38,15 @@ The engine keeps the set in use and the one before it in its storage, under `rec
 | Repository | `RECIPES_SOURCE` | `https://github.com/panelalpha/panelalpha-engine-recipes` |
 | Branch | `RECIPES_BRANCH` | `master` |
 
-Change them with `pae configure recipes` or `PUT /api/system/recipes`; both store them in the engine database, where they win over `.env-core`. Turned off, the downloaded recipes stop being used at once; your own and the shipped ones remain. Another repository must be an `http` or `https` Git address that can be read without a login, laid out like the recipes repository.
+Change them with `pae configure recipes` or `PUT /api/system/recipes`; both store them in the engine database, where they win over `.env-core`. Turned off, the downloaded recipes stop being used at once; your own remain. Another repository must be an `http` or `https` Git address that can be read without a login, laid out like the recipes repository.
 
 ### Checking what is in use
 
-`pae recipes:status`, `GET /api/system/recipes` and the `recipes` block of `GET /api/system/info` show the source, the commit in use, when it was last checked and how that went, and how many recipes are downloaded, left out, your own and shipped.
+`pae recipes:status`, `GET /api/system/recipes` and the `recipes` block of `GET /api/system/info` show the source, the commit in use, when it was last checked and how that went, and how many recipes are downloaded, left out and your own.
 
 ## Writing your own recipe
 
-To deploy a repository you do not control in a way of your own, write the recipe on the server instead of in the repository. It wins over the downloaded and the shipped one for that repository, and no download or engine update touches it.
+To deploy a repository you do not control in a way of your own, write the recipe on the server instead of in the repository. It wins over the downloaded one for that repository, and no download or engine update touches it.
 
 Inside the engine's core container the folder is `/var/www/html/storage/recipes/local/`. From the engine's directory on the host:
 
@@ -71,6 +72,6 @@ github.com/acme/app/
   checks/                                the recipe's own health checks
 ```
 
-Use no symbolic links inside it. The next deploy of a project cloned from that repository uses it; no restart is needed. A recipe of your own that cannot be read fails that deploy with a message naming it, rather than being passed over, so a typo does not go unnoticed. Remove the folder to go back to the downloaded or shipped recipe.
+Use no symbolic links inside it. The next deploy of a project cloned from that repository uses it; no restart is needed. A recipe of your own that cannot be read fails that deploy with a message naming it, rather than being passed over, so a typo does not go unnoticed. Remove the folder to go back to the downloaded recipe.
 
-To share a recipe with everyone, open a merge request in the recipes repository instead: that is where new and changed recipes go. The copy the engine ships is not updated with new recipes.
+To share a recipe with everyone, open a merge request in the recipes repository instead: that is where new and changed recipes go.

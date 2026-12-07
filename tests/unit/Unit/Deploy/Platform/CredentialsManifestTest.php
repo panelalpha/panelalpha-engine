@@ -10,7 +10,6 @@ use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\SourceRecipes;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Yaml\Yaml;
 
 /**
  * `credentials:` declares the login an application is seeded with; the engine
@@ -139,37 +138,6 @@ class CredentialsManifestTest extends TestCase
         $this->assertSame(['db', 'docker compose exec app app-cli reset-password admin'], [$back?->databaseVolume, $back?->passwordReset]);
     }
 
-    /** @return array<string, array{string, string, string, ?string}> */
-    public static function recipesSeededWithTheirDatabase(): array
-    {
-        return [
-            'peertube' => ['github.com/chocobozzz/peertube', 'db', 'postgres', 'npm run reset-password -- -u root'],
-            'quickshare' => ['github.com/ihexxa/quickshare', 'quickshare-root', 'app', null],
-            'opencloud' => ['github.com/opencloud-eu/opencloud', 'data', 'opencloud', 'opencloud idm resetpassword -u admin'],
-        ];
-    }
-
-    /**
-     * Each takes its admin password only while it creates its database, so the volume named is the one that holds it,
-     * declared by the recipe's compose file and mounted by the service that keeps the database.
-     */
-    #[DataProvider('recipesSeededWithTheirDatabase')]
-    public function test_a_recipe_seeded_with_its_database_names_that_volume(string $recipe, string $volume, string $service, ?string $reset): void
-    {
-        $dir = SourceRecipes::defaultDirectory() . '/' . $recipe;
-        $spec = AppConfig::fromYaml((string) file_get_contents($dir . '/panelalpha.yaml'))?->credentials();
-        $compose = Yaml::parse((string) file_get_contents($dir . '/overrides/docker-compose.yml'));
-
-        $this->assertSame($volume, $spec?->databaseVolume, $recipe);
-        $this->assertArrayHasKey($volume, $compose['volumes'] ?? [], $recipe);
-        $this->assertArrayNotHasKey('name', (array) $compose['volumes'][$volume], 'Its docker name is <project>_<key>.');
-        $mounted = array_map(static fn (string $m): string => explode(':', $m)[0], $compose['services'][$service]['volumes'] ?? []);
-        $this->assertContains($volume, $mounted, $recipe);
-        $reset === null
-            ? $this->assertNull($spec?->passwordReset, $recipe)
-            : $this->assertStringContainsString($reset, (string) $spec?->passwordReset, $recipe);
-    }
-
     public function test_a_compose_recipe_declares_it_without_describing_a_manifest(): void
     {
         $config = AppConfig::fromYaml(
@@ -211,114 +179,5 @@ class CredentialsManifestTest extends TestCase
         $this->assertNotNull($manifest);
         $this->assertSame('/admin', $manifest->credentials?->loginPath);
         $this->assertSame('email', $manifest->credentials?->fields['ADMIN_EMAIL']['kind']);
-    }
-
-    public function test_the_shipped_sonarr_recipe_declares_its_login(): void
-    {
-        $dir = SourceRecipes::defaultDirectory() . '/github.com/sonarr/sonarr';
-        $config = AppConfig::fromYaml((string) file_get_contents($dir . '/panelalpha.yaml'));
-
-        $this->assertSame('.panelalpha/sonarr/admin.env', $config?->credentials()?->adoptFrom);
-        $this->assertSame(
-            ['SONARR_ADMIN_USER', 'SONARR_ADMIN_PASSWORD'],
-            array_keys($config?->credentials()?->fields ?? [])
-        );
-        $this->assertStringContainsString(
-            '../.panelalpha/app-credentials.env',
-            (string) file_get_contents($dir . '/overrides/docker-compose.yml')
-        );
-        $this->assertStringNotContainsString('openssl rand', (string) file_get_contents($dir . '/hooks/prepare.sh'));
-    }
-
-    /** @return array<string, array{string, list<string>, string, string}> */
-    public static function lastMigratedRecipes(): array
-    {
-        return [
-            'pyfedi' => ['codeberg.org/rimu/pyfedi', ['ADMIN_USER', 'ADMIN_PASSWORD'], 'overrides/docker-compose.yml', 'ADMIN_PASSWORD='],
-            'jarr' => ['git.1pxsolidblack.pl/fcxs/jarr', ['JARR_ADMIN_LOGIN', 'JARR_ADMIN_PASSWORD'], 'overrides/docker-compose.yml', 'ADMIN_PASSWORD='],
-            'concretecms' => [
-                'github.com/concretecms/concretecms',
-                ['PA_CONCRETE_ADMIN_USER', 'PA_CONCRETE_ADMIN_EMAIL', 'PA_CONCRETE_ADMIN_PASSWORD'],
-                'overrides/docker-compose.override.yml',
-                'PA_CONCRETE_ADMIN_PASSWORD=',
-            ],
-            'galette' => ['github.com/galette/galette', ['username', 'password'], 'overrides/docker-compose.override.yml', 'urandom'],
-            'budibase' => ['github.com/budibase/budibase', ['BB_ADMIN_USER_EMAIL', 'BB_ADMIN_USER_PASSWORD'], 'overrides/docker-compose.yml', 'BB_ADMIN_USER_PASSWORD='],
-        ];
-    }
-
-    /**
-     * These recipes generated the admin password themselves and never told the
-     * customer; the engine now generates it and the app reads its env file.
-     *
-     * @param list<string> $fields
-     */
-    #[DataProvider('lastMigratedRecipes')]
-    public function test_the_last_seeding_recipes_take_their_login_from_the_engine(
-        string $recipe,
-        array $fields,
-        string $compose,
-        string $generatedHere
-    ): void {
-        $dir = SourceRecipes::defaultDirectory() . '/' . $recipe;
-        $config = AppConfig::fromYaml((string) file_get_contents($dir . '/panelalpha.yaml'));
-
-        $this->assertSame($fields, array_keys($config?->credentials()?->fields ?? []), $recipe);
-        $this->assertStringContainsString(
-            '../.panelalpha/app-credentials.env',
-            (string) file_get_contents($dir . '/' . $compose),
-            $recipe
-        );
-        foreach (glob($dir . '/{hooks,files/*,files/*/*,files/*/*/*}/*.sh', GLOB_BRACE) ?: [] as $script) {
-            $this->assertStringNotContainsString($generatedHere, (string) file_get_contents($script), $script);
-        }
-    }
-
-    /** @return array<string, array{string, list<string>}> */
-    public static function gatedRecipes(): array
-    {
-        return [
-            'langflow' => ['github.com/langflow-ai/langflow', ['LANGFLOW_SUPERUSER', 'LANGFLOW_SUPERUSER_PASSWORD']],
-            'photoprism' => ['github.com/photoprism/photoprism', ['PHOTOPRISM_ADMIN_USER', 'PHOTOPRISM_ADMIN_PASSWORD']],
-            'invoiceninja' => ['github.com/invoiceninja/invoiceninja', ['IN_USER_EMAIL', 'IN_PASSWORD']],
-            'pgadmin' => ['github.com/pgadmin-org/pgadmin4', ['PGADMIN_DEFAULT_EMAIL', 'PGADMIN_DEFAULT_PASSWORD']],
-            'leafwiki' => ['github.com/perber/leafwiki', ['LEAFWIKI_ADMIN_USERNAME', 'LEAFWIKI_ADMIN_PASSWORD']],
-            'peertube' => ['github.com/chocobozzz/peertube', ['PEERTUBE_ADMIN_EMAIL', 'PT_INITIAL_ROOT_PASSWORD']],
-            'rallly' => ['github.com/lukevella/rallly', ['SUPPORT_EMAIL']],
-            'timetagger' => ['github.com/almarklein/timetagger', ['TIMETAGGER_USERNAME', 'TIMETAGGER_PASSWORD']],
-        ];
-    }
-
-    /**
-     * A deploy without environment variables starts: the login the app refuses
-     * to start without comes from the engine's env file, which no
-     * `environment:` entry of the same name overrides.
-     *
-     * @param list<string> $fields
-     */
-    #[DataProvider('gatedRecipes')]
-    public function test_a_recipe_that_needs_a_login_to_start_takes_it_from_the_engine(string $recipe, array $fields): void
-    {
-        $dir = SourceRecipes::defaultDirectory() . '/' . $recipe;
-        $config = AppConfig::fromYaml((string) file_get_contents($dir . '/panelalpha.yaml'));
-        $raw = (string) file_get_contents($dir . '/overrides/docker-compose.yml');
-
-        $this->assertSame($fields, array_keys($config?->credentials()?->fields ?? []), $recipe);
-        $this->assertStringContainsString('../.panelalpha/app-credentials.env', $raw, $recipe);
-        foreach (Yaml::parse($raw)['services'] as $name => $service) {
-            $this->assertSame([], array_intersect($fields, array_keys($service['environment'] ?? [])), "{$recipe}: {$name}");
-        }
-        $this->assertStringNotContainsString('-check', $raw, $recipe);
-    }
-
-    public function test_pyfedi_seeds_its_admin_without_a_terminal(): void
-    {
-        // init-db reads the password through pwinput, which fails without a TTY.
-        $init = (string) file_get_contents(
-            SourceRecipes::defaultDirectory() . '/codeberg.org/rimu/pyfedi/files/panelalpha/pyfedi/init.sh'
-        );
-
-        $this->assertStringNotContainsString('| flask init-db', $init);
-        $this->assertStringContainsString('pwinput.pwinput = lambda prompt="", mask="*": input(prompt)', $init);
     }
 }

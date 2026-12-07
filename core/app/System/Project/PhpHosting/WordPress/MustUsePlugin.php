@@ -70,9 +70,7 @@ final class MustUsePlugin implements EnsuresMustUsePlugin
 
     public function sourcePath(): string
     {
-        return resource_path(
-            'sources/github.com/wordpress/wordpress/files/wp-content/mu-plugins/panelalpha-app.php'
-        );
+        return resource_path('wordpress/panelalpha-app.php');
     }
 
     /**

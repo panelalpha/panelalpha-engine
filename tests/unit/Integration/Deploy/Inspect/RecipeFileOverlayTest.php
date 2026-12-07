@@ -6,6 +6,7 @@ use App\Lib\Deploy\Checkout\EngineArtifacts;
 use App\Lib\Deploy\DetectProjectStrategy;
 use App\Lib\Deploy\Inspect\AppInspector;
 use App\Lib\Deploy\Inspect\RecipeFileOverlay;
+use Tests\Support\RecipeFixtures;
 use Tests\TestCase;
 
 /**
@@ -14,11 +15,14 @@ use Tests\TestCase;
  */
 class RecipeFileOverlayTest extends TestCase
 {
+    use RecipeFixtures;
+
     private string $dir;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->useRecipeFixtures();
         $this->dir = sys_get_temp_dir() . '/pa-overlay-' . bin2hex(random_bytes(4));
         mkdir($this->dir);
     }

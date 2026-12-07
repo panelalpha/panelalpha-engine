@@ -115,16 +115,16 @@ class AppConfigTest extends TestCase
 
         // Location outranks format: everything the repository could ship
         // comes before anything the engine wrote, and the directory leads
-        // each group.
-        $this->assertCount(6, $candidates);
+        // each group. With no recipe for the repository, the engine's own
+        // pages are all that is left on its side.
+        $this->assertCount(5, $candidates);
         $this->assertSame($this->tmpDir . '/project/.panelalpha', $paths[0]);
         $this->assertSame($this->tmpDir . '/project/panelalpha.md', $paths[1]);
         $this->assertSame($this->tmpDir . '/project/panelalpha.yaml', $paths[2]);
-        $this->assertStringContainsString('/sources/github.com/acme/app', $paths[3]);
-        $this->assertStringContainsString('/acme/app/panelalpha.md', $paths[4]);
-        $this->assertStringContainsString('/acme/app/panelalpha.yaml', $paths[5]);
+        $this->assertStringContainsString('/acme/app/panelalpha.md', $paths[3]);
+        $this->assertStringContainsString('/acme/app/panelalpha.yaml', $paths[4]);
         $this->assertSame(
-            ['repository', 'repository', 'repository', 'engine', 'engine', 'engine'],
+            ['repository', 'repository', 'repository', 'engine', 'engine'],
             array_column($candidates, 'origin')
         );
     }
