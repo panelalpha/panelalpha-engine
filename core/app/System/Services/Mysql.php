@@ -119,6 +119,19 @@ class Mysql
         );
     }
 
+    /**
+     * What the shell command $source prints, loaded into $database as $account with every DEFINER given to it: a copy
+     * whose source is the target itself, so no schema name is rewritten.
+     */
+    public function importInto(string $database, string $source, ImportAccount $account): void
+    {
+        self::assertDatabaseName($database);
+        $this->runInCore(
+            $source.' | '.$this->sitesDb()->sitesDbRestoreCopy($database, $database, $account->user),
+            'database import failed',
+        );
+    }
+
     private function pdo(): PDO
     {
         if ($this->pdo !== null) {

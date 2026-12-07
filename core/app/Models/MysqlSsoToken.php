@@ -5,13 +5,13 @@ namespace App\Models;
 use App\Lib\Traits\Models\HasDetails;
 use App\System;
 use App\System\Project\Dind\AppDatabase;
+use App\System\Services\Mysql\SsoAccount;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Prunable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Str;
 
 /**
  * @property int $user_id
@@ -69,36 +69,13 @@ class MysqlSsoToken extends Model
         return Carbon::now() > $this->expires_at;
     }
 
+    /**
+     * @return array{username: string, password: string, host: string}
+     */
     public function getCredentials(): array
     {
-        $username = 'sso_'.$this->user->username;
-        $password = Str::random(27);
-
-        $mysql = app(System::class)->mysql();
-
-        /** @var MysqlSsoUser */
-        $ssoUser = MysqlSsoUser::firstOrNew([
-            'user_id' => $this->user_id,
-            'username' => $username,
-        ]);
-
-        if (! $mysql->users()->userExists($username)) {
-            $mysql->users()->createUser($username, $password);
-        } else {
-            $mysql->users()->changeUserPassword($username, $password);
-        }
-
-        $mysql->privileges()->revokeAll($username);
-
-        foreach ($this->user->mysqlDatabases as $db) {
-            $mysql->privileges()->updatePrivileges($username, $db->database, 'ALL PRIVILEGES');
-        }
-
-        $ssoUser->save();
-
         return [
-            'username' => $username,
-            'password' => $password,
+            ...(new SsoAccount(app(System::class)->mysql()))->freshCredentials($this->user),
             'host' => AppDatabase::hostname(),
         ];
     }

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\User\Mysql;
 
 use App\Exceptions\ProblemException;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\MysqlDatabaseImportRequest;
 use App\Http\Requests\MysqlDatabaseRenameRequest;
 use App\Http\Requests\MysqlDatabaseStoreRequest;
 use App\Http\Resources\MysqlDatabaseCollection;
@@ -19,6 +20,7 @@ use App\Models\User;
 use App\System;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Projects;
+use App\System\Services\Mysql\DatabaseImporter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -304,6 +306,50 @@ class DatabaseController extends Controller
             ],
         );
         RenameMysqlDatabase::dispatch($user->username, $db->database, $newName)->attachTask($task);
+
+        return TaskResource::make($task)->response()->setStatusCode(202);
+    }
+
+    #[OA\Post(
+        path: '/projects/{username}/mysql/databases/{dbname}/import',
+        summary: 'Import a SQL dump into a MySQL database',
+        description: 'Loads a plain SQL file from the project home into one of the project\'s MySQL databases. '
+            .'The file is read as the project\'s Linux account, so a link to a file that account cannot read fails; '
+            .'every DEFINER in it is given to the project\'s own phpMyAdmin MySQL account (`sso_<username>`), which '
+            .'runs the statements and holds the project\'s databases and nothing else. The file is left as it was, '
+            .'and an open phpMyAdmin session stays signed in. A compressed dump must be unpacked first. A statement '
+            .'MySQL rejects fails the task, and what ran before it stays in the database. Returns HTTP 202 with the '
+            .'import Task; poll `GET /tasks/{id}`.',
+        security: [['bearerAuth' => []]],
+        tags: ['MySQL Databases'],
+        parameters: [
+            new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'dbname', in: 'path', required: true, schema: new OA\Schema(type: 'string')),
+        ],
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
+            required: ['file'],
+            properties: [new OA\Property(
+                property: 'file',
+                type: 'string',
+                example: '/home/alice/shop.sql',
+                description: 'Plain SQL file inside the project home, absolute or relative to the home.',
+            )],
+        )),
+        responses: [
+            new OA\Response(response: 202, description: 'Import accepted; `data` is the task to follow', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'data', type: 'object')],
+            )),
+            new OA\Response(response: 404, description: 'Project or database not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'Project busy with another job, or a push of its staging pair is in progress', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'No regular file at `file` inside the project home', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+        ],
+    )]
+    public function import(string $username, string $dbname, MysqlDatabaseImportRequest $request): JsonResponse
+    {
+        $user = $this->projectOr404($username);
+        $db = $this->databaseOr404($user, $dbname);
+        $this->assertIdle($user);
+        $task = DatabaseImporter::queue($user, $db, $request->dumpFile($user));
 
         return TaskResource::make($task)->response()->setStatusCode(202);
     }

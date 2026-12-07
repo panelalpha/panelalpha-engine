@@ -312,6 +312,7 @@ $projectRoutes = function (): void {
     Route::post('/{username}/mysql/databases', [DatabaseController::class, 'store']);
     Route::delete('/{username}/mysql/databases/{dbname}', [DatabaseController::class, 'destroy']);
     Route::put('/{username}/mysql/databases/{dbname}/rename', [DatabaseController::class, 'rename']);
+    Route::post('/{username}/mysql/databases/{dbname}/import', [DatabaseController::class, 'import']);
 
     Route::get('/{username}/mysql/users', [MysqlUserController::class, 'index']);
     Route::get('/{username}/mysql/users/{dbuser}', [MysqlUserController::class, 'show']);

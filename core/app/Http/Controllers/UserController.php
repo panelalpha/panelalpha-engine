@@ -50,6 +50,7 @@ use App\Rules\EnvVarValues;
 use App\System;
 use App\System\Project\Dind;
 use App\System\Project\Dind\CpuLimitDeferred;
+use App\System\Services\Mysql\SsoAccount;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -1347,7 +1348,7 @@ class UserController extends Controller
     private function rotatePhpMyAdminSsoPassword(System $system, User $user): void
     {
         try {
-            $sso = 'sso_'.$user->username;
+            $sso = SsoAccount::nameFor($user);
             if ($system->mysql()->users()->userExists($sso)) {
                 $system->mysql()->users()->changeUserPassword($sso, Str::random(27));
             }
