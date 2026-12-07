@@ -413,9 +413,9 @@ pae mcp:tool:list
 | `project_get` | Get a project |
 | `project_list` | List projects (paginated) |
 | `project_list_all` | List all projects (no pagination) |
-| `project_ip_access_list` | List the addresses a project lets in or keeps out |
-| `project_ip_access_rule_add` | Let an address or range in, or keep it out, on every domain of a project |
-| `project_ip_access_rule_delete` | Remove one of those rules |
+| `ip_access_list` | List the addresses a project lets in or keeps out |
+| `ip_access_rule_add` | Let an address or range in, or keep it out, on every domain of a project |
+| `ip_access_rule_delete` | Remove one of those rules |
 | `project_password_set` | Set a password visitors must type before they see the site, optionally with a username |
 | `project_password_unset` | Remove that password |
 | `project_overlay_delete` | Remove a project's own overlay and show the global one on it again |

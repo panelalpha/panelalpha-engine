@@ -452,7 +452,7 @@ Mode: modify to set it, full to remove it. Tools: `project_password_set`, `proje
 Let only my office, 203.0.113.0/24, open tshop. Then show the rules and remove them.
 ```
 
-Mode: modify to add a rule, full to remove one. Tools: `project_ip_access_rule_add`, `project_ip_access_list`, `project_ip_access_rule_delete`. Check: from another address the site answers 403, and `project_ip_access_list` reads `enforced: true`. After the removal it opens for everyone again.
+Mode: modify to add a rule, full to remove one. Tools: `ip_access_rule_add`, `ip_access_list`, `ip_access_rule_delete`. Check: from another address the site answers 403, and `ip_access_list` reads `enforced: true`. After the removal it opens for everyone again.
 
 **Banner on every site**
 

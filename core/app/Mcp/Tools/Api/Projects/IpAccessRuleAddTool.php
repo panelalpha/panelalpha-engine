@@ -12,14 +12,14 @@ use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 
-#[Name('project_ip_access_rule_add')]
+#[Name('ip_access_rule_add')]
 #[Description(<<<'MARKDOWN'
     Add an IP access rule to a project
 
     Allows or denies one address or CIDR range on every domain of the project; the vhosts are rewritten and the proxy reloaded before the call answers. The first allow rule turns the project into an allow list: only allowed addresses reach it from then on. A project holds at most 200 rules. A Cloudflare Tunnel hostname reaches the site through the host proxy while the project has rules, but the proxy then sees the tunnel connector, not the visitor: deny rules do not stop a tunnel visitor, and an allow list refuses every one. Use Cloudflare Access to limit a tunnel hostname.
     MARKDOWN)]
 #[IsDestructive]
-class ProjectIpAccessRuleAddTool extends ApiTool
+class IpAccessRuleAddTool extends ApiTool
 {
     protected function method(): string
     {

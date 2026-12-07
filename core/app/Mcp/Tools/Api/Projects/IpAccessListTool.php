@@ -13,7 +13,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Name('project_ip_access_list')]
+#[Name('ip_access_list')]
 #[Description(<<<'MARKDOWN'
     List a project's IP access rules
 
@@ -21,7 +21,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]
-class ProjectIpAccessListTool extends ApiTool
+class IpAccessListTool extends ApiTool
 {
     protected function method(): string
     {

@@ -79,7 +79,7 @@ class DestructiveToolConfirmTest extends TestCase
         $this->assertSame([], $wrong, 'Regenerate: php artisan l5-swagger:generate && php artisan mcp:tool:generate');
         $this->assertContains('project_delete', $gated);
         $this->assertContains('cdn_purge', $gated);
-        $this->assertCount(46, $gated, '45 DELETE operations and cdn_purge; update the count when the API changes.');
+        $this->assertCount(47, $gated, '46 DELETE operations and cdn_purge; update the count when the API changes.');
     }
 
     public function test_a_call_without_confirm_true_is_refused_and_never_reaches_the_api(): void

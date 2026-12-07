@@ -88,7 +88,8 @@ class ProjectIpAccessController extends Controller
     #[OA\Delete(
         path: '/projects/{username}/ip-access/rules/{id}',
         summary: 'Remove an IP access rule from a project',
-        description: 'Removing the last allow rule opens the project to every address the deny rules do not name.',
+        description: 'Removing the last allow rule opens the project to every address the deny rules do not name. The rule '
+            .'is not kept; this cannot be undone. Ask the operator to confirm first.',
         security: [['bearerAuth' => []]],
         tags: ['Projects'],
         parameters: [

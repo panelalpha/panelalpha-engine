@@ -13,15 +13,15 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
-#[Name('project_ip_access_rule_delete')]
+#[Name('ip_access_rule_delete')]
 #[Description(<<<'MARKDOWN'
     Remove an IP access rule from a project
 
-    Removing the last allow rule opens the project to every address the deny rules do not name.
+    Removing the last allow rule opens the project to every address the deny rules do not name. The rule is not kept; this cannot be undone. Ask the operator to confirm first.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]
-class ProjectIpAccessRuleDeleteTool extends ApiTool
+class IpAccessRuleDeleteTool extends ApiTool
 {
     protected function method(): string
     {
