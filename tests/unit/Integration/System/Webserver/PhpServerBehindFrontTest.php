@@ -352,9 +352,9 @@ class PhpServerBehindFrontTest extends TestCase
     }
 
     /**
-     * The .118 run: on OpenLiteSpeed and LiteSpeed the panel's Let's Encrypt order answered 503 although the
-     * certificate was issued. Each of an issuance's three publishes (challenge on, challenge off, certificate) also
-     * rendered and restarted the PHP server, which answers neither ACME nor TLS behind the front.
+     * On OpenLiteSpeed and LiteSpeed, rendering and restarting the PHP server on each of an issuance's three publishes
+     * (challenge on, challenge off, certificate) would answer the panel's Let's Encrypt order 503 although the
+     * certificate is issued: the PHP server answers neither ACME nor TLS behind the front.
      */
     public function test_a_certificate_publish_renders_and_reloads_the_front_alone(): void
     {
@@ -510,7 +510,7 @@ class PhpServerBehindFrontTest extends TestCase
     public function test_an_openlitespeed_domain_delete_removes_its_vhost_file_and_a_render_prunes_stale_ones(): void
     {
         $vhosts = '/opt/engine/webserver-config/openlitespeed/vhosts';
-        // On the host double only: the domain about to be deleted, one deleted before this fix, and the engine's own.
+        // On the host double only: the domain about to be deleted, one whose delete left its file behind, and the engine's own.
         foreach (['alice.test.conf', 'bob.test.conf', 'bob.test.conf0', 'gone.test.conf', 'gone.test.conf.txt', 'fallback.conf', 'app-lite-ca.conf'] as $file) {
             $this->host->files["{$vhosts}/{$file}"] = 'x';
         }

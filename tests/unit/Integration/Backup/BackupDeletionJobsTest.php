@@ -107,7 +107,7 @@ class BackupDeletionJobsTest extends TestCase
         $this->assertSame(0, BackupRecord::query()->count());
     }
 
-    /** retest 6 on .118: a delete wrote nothing to its task log. */
+    /** A delete writes what it deletes, and its result, to its task log. */
     public function test_a_delete_says_what_it_deletes_and_that_it_is_done(): void
     {
         $record = $this->backup($this->container('nas'), ['delete' => 'pending']);

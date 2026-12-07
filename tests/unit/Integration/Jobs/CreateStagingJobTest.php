@@ -132,7 +132,7 @@ class CreateStagingJobTest extends TestCase
         )->once();
     }
 
-    /** retest 6 on .118: the task log had only the database copies, no start and no result. */
+    /** The task log gets a start and a result, not only the database copies. */
     public function test_the_task_log_says_what_is_copied_into_what_and_why_it_failed(): void
     {
         $live = $this->makeUser('stg-live', ['template' => 'dind']);

@@ -719,7 +719,7 @@ class AppHealthTest extends TestCase
     }
 
     /**
-     * A caller that only has the plain-http answer keeps the old behaviour: the redirect goes to this domain, so the
+     * A caller that only has the plain-http answer keeps the plain-http verdict: the redirect goes to this domain, so the
      * site is not reported broken.
      */
     public function test_without_a_secure_probe_an_https_upgrade_keeps_its_old_verdict(): void

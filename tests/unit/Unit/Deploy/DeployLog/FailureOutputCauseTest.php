@@ -145,8 +145,7 @@ OUT;
     }
 
     /**
-     * UniVA's OpenCut: the cause is webpack's `Module not found`, which no rule knows, so the region stays the runner's own line — exactly
-     * what telemetry reported before this change.
+     * UniVA's OpenCut: the cause is webpack's `Module not found`, which no rule knows, so the region stays the runner's own line.
      */
     public function test_a_cause_no_rule_knows_keeps_the_runners_line(): void
     {

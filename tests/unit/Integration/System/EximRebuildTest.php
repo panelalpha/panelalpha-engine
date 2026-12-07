@@ -399,8 +399,8 @@ class EximRebuildTest extends TestCase
     }
 
     /**
-     * fresh7 on .118: bounces to no-reply@<address>.panelalpha.direct went to this host's public address, where Exim
-     * takes no mail, and sat in the queue. That name is a local domain now, and a router after Debian's drops its mail.
+     * Bounces to no-reply@<address>.panelalpha.direct would go to this host's public address, where Exim takes no
+     * mail, and sit in the queue. That name is a local domain, and a router after Debian's drops its mail.
      */
     public function test_mail_to_the_engines_own_sending_name_is_local_and_dropped(): void
     {

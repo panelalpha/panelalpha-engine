@@ -255,7 +255,7 @@ class ProjectDomainHttpTest extends TestCase
             ->assertExactJson(['message' => 'Domain not found']);
     }
 
-    /** fresh7 on .118: the panel offered Let's Encrypt for the auto domain the engine then refused as a shared zone. */
+    /** The panel can ask before it offers Let's Encrypt for an auto domain the engine refuses as a shared zone. */
     public function test_a_dry_run_says_whether_the_name_is_issuable(): void
     {
         $this->domain('alice-1-2-3-4.panelalpha.direct', 'addon');

@@ -451,7 +451,7 @@ OUT;
     }
 
     /**
-     * Fuobe and dify (Next.js 16, Monitoring c9b97adc): Turbopack's compiler was killed at the 8 GB host build cap
+     * Fuobe and dify (Next.js 16): Turbopack's compiler was killed at the 8 GB host build cap
      * before any page worker started. Its memory sits outside the V8 heap and ignores the CPU count, so the message
      * names the server's build memory and says the heap does not bound it.
      */
@@ -1933,7 +1933,6 @@ OUT;
     /**
      * camaleon-cms: gcr.io refuses the anonymous pull token with 403, so BuildKit never requests a
      * manifest and the repository is named only in the token scope (percent-encoded, slashes and all).
-     * The sentence used to say "An image this project uses".
      */
     public function test_a_registry_that_refuses_the_anonymous_token_names_the_repository_from_its_scope(): void
     {

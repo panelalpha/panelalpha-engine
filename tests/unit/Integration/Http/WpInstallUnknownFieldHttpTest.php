@@ -14,8 +14,8 @@ use Tests\TestCase;
 /**
  * POST /wp/plugins/install and /wp/themes/install take exactly one of slug, url
  * and file, then force, path, service and skip_plugins. A field they do not take
- * is a 422 that names it; it used to be dropped without a word, and the install
- * came from wordpress.org instead.
+ * is a 422 that names it, never dropped without a word while the install comes
+ * from wordpress.org instead.
  */
 class WpInstallUnknownFieldHttpTest extends TestCase
 {

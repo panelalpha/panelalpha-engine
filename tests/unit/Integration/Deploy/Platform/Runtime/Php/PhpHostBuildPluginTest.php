@@ -16,12 +16,10 @@ use Tests\Support\LocalRoot;
  * {@see PhpHostBuild::INSTALLER_PLUGINS}, and nothing else, whatever the
  * project says and whether or not it commits a lock.
  *
- * The rule used to be keyed on composer.lock and all-or-nothing, so a
- * lockless project was always installed `--no-plugins`:
- * composer/installers never placed anything, and symfony/runtime's
- * vendor/autoload_runtime.php appeared only if the later `run-script` step
- * happened to load it. Composer 2.2's `allow-plugins` is enforced per plugin,
- * so the engine now writes its own into the runtime manifest and lets
+ * Installed `--no-plugins`, composer/installers places nothing and
+ * symfony/runtime's vendor/autoload_runtime.php appears only if a later
+ * `run-script` step happens to load it. Composer 2.2 enforces `allow-plugins`
+ * per plugin, so the engine writes its own into the runtime manifest and lets
  * Composer refuse the rest.
  */
 class PhpHostBuildPluginTest extends TestCase

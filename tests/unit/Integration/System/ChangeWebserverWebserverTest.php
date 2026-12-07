@@ -68,7 +68,7 @@ class ChangeWebserverWebserverTest extends TestCase
     }
 
     /**
-     * retest 6 on .118: /system/info spent half a second on this, a root broker call per file. A finished run is read
+     * Each read is a root broker call per file, half a second of /system/info on a busy host. A finished run is read
      * once; afterwards only its pid file's time is, until a new run writes a new one.
      */
     public function test_a_finished_run_is_read_once_and_a_new_run_read_afresh(): void

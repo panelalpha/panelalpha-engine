@@ -513,7 +513,7 @@ class PruneHostImagesCommandTest extends TestCase
         $this->assertNotSame([], $this->removed());
     }
 
-    /** PA-396: a registry nothing was pushed to has no repositories directory, and the hourly run warned of it each time. */
+    /** A registry nothing was pushed to has no repositories directory: it is empty, not a warning every hour. */
     public function test_a_registry_with_no_repositories_yet_is_empty_and_not_warned_about(): void
     {
         $this->host->failing['docker.registryTagLinks'] = "find: '/var/lib/registry/docker/registry/v2/repositories': No such file or directory\n";

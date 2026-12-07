@@ -78,7 +78,7 @@ class HostCompileRustToolsTest extends TestCase
 
     public function test_a_system_library_crate_names_its_development_package(): void
     {
-        // Monitoring 2026-11-21 (problem group 76e59eb5f34931d2): sdroxide (alsa-sys),
+        // sdroxide (alsa-sys),
         // omnipanel/parsec-cloud (libdbus-sys), codetrial (webrtc-sys) failed in the
         // build script because rust:1-bookworm has the compiler but not the headers.
         $this->lock('alsa-sys', 'libdbus-sys', 'libudev-sys', 'capnpc', 'webrtc-sys', 'serde');

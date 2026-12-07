@@ -82,8 +82,8 @@ class ProjectsPushPhpDirectivesTest extends TestCase
     }
 
     /**
-     * Push to live with Overwrite files replaces the site, and only the site: the .118 run lost an addon domain's
-     * public_html and a directory the customer made in the home (~/qa-sibling-proof) on every push.
+     * Push to live with Overwrite files replaces the site, and only the site: an addon domain's public_html and a
+     * directory the customer made in the home (~/qa-sibling-proof) stay.
      */
     public function test_a_files_push_replaces_only_the_site_and_leaves_the_rest_of_the_live_home(): void
     {

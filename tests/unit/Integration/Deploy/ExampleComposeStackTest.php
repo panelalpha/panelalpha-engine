@@ -47,7 +47,7 @@ YAML);
         $this->assertNotContains('worker', $kept);
 
         // Everything else the author shipped is started, including the backup
-        // job. Dropping services we cannot identify is what used to deploy a
+        // job. Dropping services we cannot identify would deploy a
         // project without its database; an extra container is the cheaper
         // mistake of the two.
         $this->assertSame(['db', 'backup', 'redis'], $kept);

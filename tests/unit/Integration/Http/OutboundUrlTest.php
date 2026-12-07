@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\OutboundUrlFixtures;
 
 /**
- * engine#785: a token narrowed to file_upload / files fetch must not be able
+ * A token narrowed to file_upload / files fetch must not be able
  * to read the cloud metadata service, the cache registry, sites-phpmyadmin or
  * host services. The guard refuses every address TenantNetwork::refuses()
  * refuses, plus IPv6, and every A/AAAA record a hostname resolves to.

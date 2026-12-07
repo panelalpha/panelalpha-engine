@@ -8,11 +8,11 @@ use Symfony\Component\Process\Process;
 
 /**
  * The difference between "signed by somebody" and "signed by somebody anyone
- * trusts", which `status: trusted` used to miss.
+ * trusts", which `status: trusted` has to make.
  */
 class TrustStoreTest extends TestCase
 {
-    /** A leaf served without its chain used to read as "could not check", and so as trusted. */
+    /** A leaf served without its chain is not "could not check", which would read as trusted. */
     public function test_a_lone_leaf_from_an_unknown_authority_is_not_trusted(): void
     {
         if (TrustStore::defaultBundle() === null) {

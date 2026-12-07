@@ -24,7 +24,7 @@ class SystemPackagesTest extends TestCase
     // -------------------------------------------------------------------------
 
     /**
-     * The bug this fixes: a Flask quickstart's app.py ends in a bare
+     * A Flask quickstart's app.py ends in a bare
      * `app.run()`, which binds loopback port 5000. Started that way the container
      * comes up, stays up, and answers nothing on the port the recipe published
      * -- reported `partial`, with an application that looks healthy in `docker

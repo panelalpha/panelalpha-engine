@@ -131,9 +131,9 @@ class LiteSpeedConfigCharacterisationTest extends TestCase
     }
 
     /**
-     * The .118 run: on OpenLiteSpeed a saved PHP setting did not show for minutes. Each vhost turned LSCache's policy
-     * on, so every PHP response without Cache-Control headers was cached (an hour per visitor, twelve publicly), and
-     * phpinfo() answered from the cache. Only what the application marks cacheable is kept, as on LiteSpeed.
+     * A vhost that turns LSCache's policy on caches every PHP response without Cache-Control headers (an hour per
+     * visitor, twelve publicly), so on OpenLiteSpeed a saved PHP setting would not show for minutes and phpinfo()
+     * would answer from the cache. Only what the application marks cacheable is kept, as on LiteSpeed.
      */
     public function test_openlitespeed_caches_only_what_the_application_marks_cacheable(): void
     {

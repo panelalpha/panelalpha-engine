@@ -8,7 +8,7 @@ use Tests\Support\FakeWordPressSite;
 
 /**
  * The message a search-replace answers with is what WP-CLI said: its summary, or the warning it writes to stderr when
- * it skips the run, as for a replacement identical to the search, where the message used to be empty.
+ * it skips the run, as for a replacement identical to the search, where there is no summary.
  */
 class SearchReplaceMessageTest extends TestCase
 {

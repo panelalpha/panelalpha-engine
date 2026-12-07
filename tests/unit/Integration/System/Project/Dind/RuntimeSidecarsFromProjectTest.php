@@ -49,8 +49,7 @@ class RuntimeSidecarsFromProjectTest extends TestCase
 
     /**
      * Zerobyte: every service kept from its workstation file was
-     * its e2e suite. Dropping them must not drop the production variant's env
-     * too, which the app used to get with them.
+     * its e2e suite. Dropping them must not drop the production variant's env too.
      */
     public function test_a_workstation_file_left_with_only_a_test_suite_still_gives_the_app_its_env(): void
     {
