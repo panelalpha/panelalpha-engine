@@ -1,6 +1,6 @@
 {{-- An edge server's vhost for a Docker project: nginx terminates TLS with the project's own certificate and forwards --}}
 {{-- everything, WebSocket upgrades included, to the internal nginx-proxy on loopback. Nothing here is per path: one --}}
-{{-- generic location covers `/`, `/ws`, `/socket.io/` and any other path exactly as before Docker projects existed. --}}
+{{-- generic location covers `/`, `/ws`, `/socket.io/` and any other path. --}}
 server {
 @forelse ($ips_v4 as $ip)
     listen {{ $ip }}:80;

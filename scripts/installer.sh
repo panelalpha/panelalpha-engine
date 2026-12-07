@@ -1211,7 +1211,7 @@ resolve_engine_version() {
 
 define_variables() {
     # Before anything is written: run as another user, the first mkdir/chmod
-    # failed with a raw "Operation not permitted" instead of this.
+    # fails with a raw "Operation not permitted".
     check_root
     LOG_DIR="/opt/panelalpha/log"
     mkdir -p $LOG_DIR
@@ -2169,11 +2169,9 @@ discard_engine_snapshot() {
     rm -rf "$ENGINE_SNAPSHOT_DIR"
 }
 
-# The get.panelalpha.com wrapper saves this script as engine-installer.sh, and the documented way to update a host
-# again is to run that copy. The wrapper refreshes it only when the wrapper itself runs, so an update started from
-# the saved copy installed the new release and kept the install-time installer: the next update ran an old one
-# (the quick stop of an update at the running commit, for one, never fired). The release now installed carries the
-# installer that belongs to it. mv, not cp: this run may be that very file, and bash reads it while it runs.
+# The get.panelalpha.com wrapper saves this script as engine-installer.sh, the copy a host is updated with again, and
+# refreshes it only when the wrapper itself runs: without this the next update runs an old installer.
+# mv, not cp: this run may be that very file, and bash reads it while it runs.
 refresh_saved_installer() { # [<panelalpha dir>]
     local dir=${1:-$PANELALPHA_DIR} saved release tmp
     saved="$dir/engine-installer.sh"
@@ -3619,7 +3617,6 @@ core_create_updates_existing() {
 # proxies, and any first-admin / Hub pairing vars the caller gave).
 # ---------------------------------------------------------------------------
 
-# Run an artisan command inside the running core container.
 core_artisan() {
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
         php artisan "$@"
@@ -3765,7 +3762,6 @@ panel_default_url() {
     panel_address_note "$host_address"
 }
 
-# Whether <host> is an IPv4 or IPv6 address rather than a name.
 is_ip_address() { # <host>
     case "$1" in
     *:*) return 0 ;;
@@ -4752,8 +4748,8 @@ peek_target_engine_identity() {
 
     tmp=$(mktemp -d)
     export GIT_TERMINAL_PROMPT=0
-    # No checkout: the version is read out of the commit itself. A sparse checkout of the one file was refused
-    # (cone mode takes directories), so the target read as "unknown".
+    # No checkout: the version is read out of the commit itself (a sparse checkout of one file is refused: cone
+    # mode takes directories).
     if ! git clone --depth 1 --filter=blob:none --no-checkout --branch "$PANELALPHA_ENGINE_VERSION" \
         "$ENGINE_REPO" "$tmp/repo" >/dev/null 2>&1; then
         rm -rf "$tmp"

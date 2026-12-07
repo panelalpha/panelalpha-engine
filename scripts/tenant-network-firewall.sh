@@ -1,10 +1,9 @@
 #!/bin/sh
 # The network hosting accounts sit on, and what they may reach.
 #
-# Accounts used to share pash-default-network with core, SFTP and phpMyAdmin,
-# and the only filter was inside each account, where the tenant can remove it
-# with a privileged container of their own. Here they get their own bridge, and
-# the policy lives in the host's netfilter, out of the tenant's reach:
+# Accounts get their own bridge, and the policy lives in the host's netfilter,
+# out of the tenant's reach (a filter inside an account the tenant can remove
+# with a privileged container of their own):
 #   - account to account: dropped (enable_icc=false, and again below),
 #   - to the shared services on this bridge: sites-db 3306, sites-pgsql 5432
 #     and the image registries 5000 only, at addresses pinned in

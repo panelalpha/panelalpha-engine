@@ -56,7 +56,7 @@ already_active() {
 
 # What really runs as the shared PHP webserver: the label of the sites-backend container, `account` when none runs.
 # It differs from current_php_server after a switch whose rollback failed too: a stray sites-backend left on
-# 127.0.0.1:8098 behind `account`, say (PA-490). Several, or one without a label, print as they are, so they match
+# 127.0.0.1:8098 behind `account`, say. Several, or one without a label, print as they are, so they match
 # nothing and the switch runs again.
 running_php_webserver() {
     local labels
@@ -681,8 +681,8 @@ PY
 # (Open)LiteSpeed resolves the host name of a PHP site's handler (`<account>:<port>`, the account container on the
 # tenant network) once, when the server starts, and keeps that address through every graceful restart: `lswsctrl
 # restart` re-reads the configuration, not the name. A switch starts the server before it rebuilds the projects, and
-# Docker may give a rebuilt container another address; that site then answered 503 until the server itself was
-# restarted (44 minutes on a WordPress site: "No route to host" to the old address). These name every container on
+# Docker may give a rebuilt container another address; that site then answers 503 ("No route to host" to the old
+# address) until the server itself restarts. These name every container on
 # the tenant network with its address when the server starts, and the ones that moved once the projects are rebuilt.
 tenant_addresses() {
     docker network inspect "${TENANT_NETWORK:-pash-tenants}" \
@@ -817,8 +817,8 @@ switch_proxy_server() {
     SWITCH_STARTED=$SECONDS
     ln -sfn "$ENGINE_DIR/docker-compose.yml-$server" "$ENGINE_DIR/docker-compose.yml-webserver"
     if [ "$server" = nginx-proxy ]; then
-        # The edge server that held 80/443 becomes the shared PHP webserver behind nginx-proxy, as in design A; a
-        # switch that started from nginx-proxy keeps whichever PHP webserver it had.
+        # The edge server that held 80/443 becomes the shared PHP webserver behind nginx-proxy; a switch that
+        # started from nginx-proxy keeps whichever PHP webserver it had.
         if [ "$previous" != nginx-proxy ]; then
             ln -sfn "$ENGINE_DIR/docker-compose.yml-php-server-$previous" "$ENGINE_DIR/docker-compose.yml-php-server"
         else

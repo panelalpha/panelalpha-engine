@@ -152,9 +152,8 @@ def wait_for_db_file(path, timeout=60):
     return True
 
 # core's migrations create server_metrics, and this service starts beside core:
-# on a fresh install the first INSERT ran before the table was there and the
-# log got one "ERROR - Failed to insert metrics: no such table: server_metrics"
-# nobody could act on. Both backends say it differently.
+# on a fresh install the first INSERT can come before the table exists, an
+# error nobody can act on. Both backends say it differently.
 def missing_table(error):
     if isinstance(error, sqlite3.OperationalError):
         return "no such table" in str(error).lower()

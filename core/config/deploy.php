@@ -112,7 +112,7 @@ return [
      * under /home. After a deploy that serves, the project keeps this much of
      * it, the most recently used (what its next build reuses); a deploy that
      * would be refused for host disk first prunes every project's cache down
-     * to it, then whole. A size (2G); `off` keeps it all, as before.
+     * to it, then whole. A size (2G); `off` keeps it all.
      * See App\System\Project\Dind\ProjectBuildCaches.
      */
     'project_build_cache_max' => env('DEPLOY_PROJECT_BUILD_CACHE_MAX', '2G'),
