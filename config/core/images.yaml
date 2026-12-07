@@ -434,6 +434,10 @@ runtimes:
           from: "maven:3.9-eclipse-temurin-17"
         "25-maven":
           from: "maven:3.9-eclipse-temurin-25"
+        # A Gradle toolchain is matched exactly, so an 11 needs a JDK 11 image even though javac 17 could
+        # compile its sources (FitNesse's `languageVersion.set(11)`). Gradle 8 still runs on 11.
+        "11-gradle":
+          from: "gradle:8-jdk11"
         "17-gradle":
           from: "gradle:8-jdk17"
         "21-gradle":
@@ -457,6 +461,8 @@ runtimes:
         why: "Java builds under Maven"
       - version: "25-maven"
         why: "Maven projects compiling for Java 22+"
+      - version: "11-gradle"
+        why: "Gradle toolchain 11, which only a JDK 11 satisfies"
       - version: "17-gradle"
         why: "Gradle toolchain 17, or a wrapper older than Gradle 8.5"
       - version: "21-gradle"

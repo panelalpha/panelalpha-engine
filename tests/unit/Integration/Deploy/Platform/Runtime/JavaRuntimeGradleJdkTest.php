@@ -49,6 +49,10 @@ class JavaRuntimeGradleJdkTest extends TestCase
             'new source compatibility' => [['build.gradle.kts' => 'java { sourceCompatibility = "25" }'], false, [25, 'sourceCompatibility 25'], '25-gradle'],
             'underscored source compatibility' => [['build.gradle' => 'sourceCompatibility = JavaVersion.VERSION_1_8'], false, [21, ''], '21-gradle'],
             'uncatalogued toolchain' => [['build.gradle' => 'kotlin { jvmToolchain(19) }'], false, [21, ''], '21-gradle'],
+            // FitNesse pins `languageVersion.set(11)`, which only a JDK 11 image satisfies: Gradle matches a
+            // toolchain exactly, so neither 17 nor 21 would do.
+            'old toolchain' => [['build.gradle' => "java { toolchain { languageVersion.set(JavaLanguageVersion.of(11)) } }"], false, [11, 'toolchain 11'], '11-gradle'],
+            'old source compatibility is built on the default jdk' => [['build.gradle' => 'sourceCompatibility = 11'], false, [21, ''], '21-gradle'],
             'toolchain from properties' => [['build.gradle' => 'java { toolchain { languageVersion = JavaLanguageVersion.of(javaVersion) } }', 'gradle.properties' => "javaVersion=17\n"], false, [17, 'toolchain 17'], '17-gradle'],
             'toolchain through a script variable' => [[
                 'build.gradle.kts' => 'val javaSource = providers.gradleProperty("java_source").get().toInt()\n'
