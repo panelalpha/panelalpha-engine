@@ -4,6 +4,7 @@ namespace App\Lib\Deploy\Platform\Dockerfile;
 
 use App\Lib\Deploy\Checkout\EngineArtifacts;
 use App\Lib\Deploy\Platform\DockerfileBuilder;
+use App\Lib\Deploy\Platform\StageScript;
 
 /**
  * The `<Dockerfile>.dockerignore` BuildKit reads instead of the context's own (ADR-0001): the project's rules
@@ -62,6 +63,13 @@ final class BuildContextIgnore
             $lines[] = '# The project\'s .dockerignore, unchanged:';
             $lines[] = rtrim($projectIgnore, "\n");
             $lines[] = '';
+            if ($generated) {
+                $lines[] = '# The engine\'s Dockerfile copies these by name, whatever the rules above leave out:';
+                foreach (self::copiedByName() as $file) {
+                    $lines[] = '!'.$file;
+                }
+                $lines[] = '';
+            }
         } elseif ($generated) {
             $lines[] = rtrim(self::baseRules(), "\n");
             $lines[] = '';
@@ -85,7 +93,7 @@ final class BuildContextIgnore
 
     /**
      * Engine files in the context that no build reads, the 0600 base `.env` copy with its secrets included.
-     * The entrypoint and the nginx config are absent: the generated Dockerfile copies them by name.
+     * The entrypoint and the nginx config are absent: the generated Dockerfile copies them by name ({@see copiedByName()}).
      *
      * @return list<string>
      */
@@ -104,6 +112,17 @@ final class BuildContextIgnore
             self::pathFor(DockerfileBuilder::FILENAME),
             self::pathFor($dockerfile),
         ]));
+    }
+
+    /**
+     * The engine's files a generated Dockerfile copies by name. A project's `.dockerignore` written for its own
+     * Dockerfile (`*` followed by `!src/`) leaves them out of the context too, and the build stops at their `COPY`.
+     *
+     * @return list<string>
+     */
+    public static function copiedByName(): array
+    {
+        return [StageScript::FILENAME, NginxConfig::FILENAME];
     }
 
     /**

@@ -5,6 +5,9 @@ namespace Tests\Unit\Deploy\Platform\Dockerfile;
 use App\Lib\Deploy\Checkout\EngineArtifacts;
 use App\Lib\Deploy\Platform\Dockerfile\BuildContextIgnore;
 use App\Lib\Deploy\Platform\Dockerfile\DockerIgnore;
+use App\Lib\Deploy\Platform\Dockerfile\EntrypointInstall;
+use App\Lib\Deploy\Platform\Dockerfile\NginxConfig;
+use App\Lib\Deploy\Platform\StageScript;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -172,6 +175,51 @@ class BuildContextIgnoreTest extends TestCase
     public function test_no_env_means_nothing_to_leave_out(): void
     {
         $this->assertFalse(BuildContextIgnore::excludesEnv(null, 'COPY . .'));
+    }
+
+    /**
+     * FluentCMS's `.dockerignore` is `*` then `!src/`…, written for its own Dockerfile: on a generated build it left
+     * out the entrypoint the engine's Dockerfile copies, and the deploy stopped at `COPY panelalpha-entrypoint.sh`.
+     */
+    public function test_a_generated_build_takes_back_the_files_its_dockerfile_copies_after_the_projects_rules(): void
+    {
+        $lines = $this->lines(BuildContextIgnore::render("*\n!src/\n!global.json\n", 'panelalpha.Dockerfile', true, true));
+
+        foreach ([StageScript::FILENAME, NginxConfig::FILENAME] as $file) {
+            $this->assertContains('!'.$file, $lines);
+            $this->assertGreaterThan(
+                array_search('!global.json', $lines, true),
+                array_search('!'.$file, $lines, true),
+                'last match wins, so the re-include must follow the project\'s rules'
+            );
+            $this->assertNotContains($file, $lines, 'and nothing after it may leave the file out again');
+        }
+    }
+
+    /** A project's own Dockerfile copies no engine file, so its `.dockerignore` gets no exception. */
+    public function test_a_projects_own_dockerfile_gets_no_exception_to_its_rules(): void
+    {
+        $rendered = BuildContextIgnore::render("*\n!src/\n", 'Dockerfile', true, false);
+
+        $this->assertStringNotContainsString('!'.StageScript::FILENAME, $rendered);
+        $this->assertStringNotContainsString('!'.NginxConfig::FILENAME, $rendered);
+    }
+
+    /** The base rules leave neither file out, so a generated build without a `.dockerignore` needs no exception. */
+    public function test_the_base_rules_need_no_exception(): void
+    {
+        $rendered = BuildContextIgnore::render(null, 'panelalpha.Dockerfile', true, true);
+
+        $this->assertStringNotContainsString('!'.StageScript::FILENAME, $rendered);
+    }
+
+    /** The names taken back are the ones the generated Dockerfile copies, and both are the engine's own. */
+    public function test_the_files_taken_back_are_the_ones_the_generated_dockerfile_copies(): void
+    {
+        $this->assertStringContainsString('COPY '.StageScript::FILENAME.' ', EntrypointInstall::lines());
+        foreach (BuildContextIgnore::copiedByName() as $file) {
+            $this->assertContains($file, EngineArtifacts::reservedNames());
+        }
     }
 
     /** @return list<string> */
