@@ -235,6 +235,8 @@ UPDATE_NOTE=''
 # full-privileges system project (the self-project). --edition names a published
 # edition; --image/--image-tag override the image reference it maps to.
 DEPLOY_EDITION=''
+# --allow-edition-change: deploy another edition over a paid panel (refuse_edition_change).
+ALLOW_EDITION_CHANGE=0
 DEPLOY_IMAGE=''
 DEPLOY_IMAGE_TAG=''
 # The self-project's account name. Fixed so a second run updates the one panel
@@ -354,6 +356,10 @@ Usage: bash installer.sh [options]
                            ghcr.io/panelalpha/NAME unless --image overrides it.
                            Implies --full-privileges. Paid editions also get the
                            Admin Area on https://<panel host>:8443.
+      --allow-edition-change
+                           deploy another edition over a panel that runs a paid
+                           one (refused otherwise: Pro to Community loses the
+                           Admin Area). Community to a paid edition needs no flag.
       --image REF          image repository to deploy (overrides the edition's
                            default), e.g. ghcr.io/panelalpha/single-server-pro
       --image-tag TAG      image tag to deploy (default: the edition's released
@@ -517,6 +523,10 @@ while true; do
         ;;
     --edition=*)
         DEPLOY_EDITION="${1#*=}"
+        shift
+        ;;
+    --allow-edition-change)
+        ALLOW_EDITION_CHANGE=1
         shift
         ;;
     --image)
@@ -4047,6 +4057,47 @@ YAML
     rm -rf "$dir"
 }
 
+# The edition a panel image belongs to (single-server-pro), from its reference;
+# empty for an image that is no edition's.
+edition_of_image() { # <image reference>
+    local name="${1##*/}"
+    name="${name%%@*}"
+    name="${name%%:*}"
+    case "$name" in
+    single-server-community | single-server-pro | single-server-business | multi-server-business) printf '%s' "$name" ;;
+    esac
+}
+
+# The image reference the panel's container was created from, read from the
+# Docker inside its project; empty when there is none to read.
+panel_running_image_ref() {
+    docker exec "$PANEL_PROJECT" sh -c \
+        'docker ps -a --filter label=com.docker.compose.service=panel --format "{{.Image}}" | head -n 1' \
+        2>/dev/null | tr -d '\r' | tail -n 1 || true
+}
+
+# Another edition over a panel that runs a paid one is refused unless
+# --allow-edition-change says so: each edition entry is an image swap in place, so
+# the Community installer run on a Pro box turned it into Community without a word,
+# its Admin Area gone (its data left in the database). Community to a paid edition
+# is the upgrade path and needs no flag; an image of no edition is not judged.
+refuse_edition_change() {
+    [ -n "$DEPLOY_IMAGE" ] && [ "${ALLOW_EDITION_CHANGE:-0}" != 1 ] || return 0
+    panel_project_exists || return 0
+    local wanted running
+    wanted=$(edition_of_image "$DEPLOY_IMAGE")
+    [ -n "$wanted" ] || return 0
+    running=$(edition_of_image "$(panel_running_image_ref)")
+    [ -n "$running" ] && [ "$running" != "$wanted" ] && [ "$running" != single-server-community ] || return 0
+    if [ "$wanted" = single-server-community ]; then
+        echo "This host runs PanelAlpha ${running}. ${wanted} has no Admin Area: the Admin Area, its plans and limits would stop working (their data stays in the database until the paid edition is installed again)." >&2
+    else
+        echo "This host runs PanelAlpha ${running}, not ${wanted}: deploying ${wanted} over it changes what the panel offers and the licence it needs." >&2
+    fi
+    echo "To update it, run the ${running} installer. To switch anyway, run this again with --allow-edition-change." >&2
+    return 1
+}
+
 # A project of this name already exists on the engine (its account home is here).
 panel_project_exists() {
     [ -d "/opt/panelalpha/shared-hosting/users/${PANEL_PROJECT}" ]
@@ -5201,6 +5252,10 @@ if [ "$ENGINE_OP" = update ]; then
 fi
 
 refuse_engine_v1_to_v2_upgrade
+refuse_edition_change || {
+    trap - EXIT
+    exit 1
+}
 # The single-server panel 1.x keeps its database in Engine 1.0's database-core, which the move freezes and sets
 # aside: a panel on this host is exported (and set aside) first, while Engine 1.0 still runs.
 IMPORT_1X_PREPARED=0
