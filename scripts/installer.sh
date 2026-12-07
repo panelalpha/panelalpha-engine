@@ -1189,9 +1189,11 @@ update_progress() {
             ;;
         esac
     fi
-    if [ -n "$RUN_DIR" ] && [ -d "$RUN_DIR" ]; then
-        echo "$pct" >"$RUN_DIR/progress"
-        echo "$msg" >"$RUN_DIR/step"
+    # A shell update has no --run-dir; its own record is where core reads latest_update's progress and step from.
+    local dir=${RUN_DIR:-${SHELL_RUN_DIR:-}}
+    if [ -n "$dir" ] && [ -d "$dir" ]; then
+        echo "$pct" >"$dir/progress"
+        echo "$msg" >"$dir/step"
     fi
 }
 

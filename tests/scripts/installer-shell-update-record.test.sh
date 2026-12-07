@@ -2,7 +2,7 @@
 #
 # An engine update run from a shell (installer.sh --update-engine, no wrapper and so no --run-dir) keeps the record
 # core reads back as latest_update, where an update the API started keeps it: a run directory under
-# engine-updates that `latest` names, with its pid, result, reason and exit code.
+# engine-updates that `latest` names, with its pid, result, reason, exit code, and the installer's progress and step.
 #
 #   bash tests/scripts/installer-shell-update-record.test.sh
 #
@@ -17,7 +17,7 @@ trap 'rm -rf "$W"' EXIT
 # installer.sh installs an engine when sourced, so cut out the functions the record needs.
 : >"$W/funcs.sh"
 for fn in die installer_error_message installer_signal_name record_run record_run_outcome start_shell_run_record \
-    finish_shell_run_record stop_update; do
+    finish_shell_run_record stop_update update_progress; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$W/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -46,7 +46,7 @@ fresh() {
     rm -rf "$W/log"
     mkdir -p "$W/log"
     LOG_DIR="$W/log" RUN_DIR='' SHELL_RUN_DIR='' ENGINE_OP=update UPDATE_NOTE='' ENGINE_ROLLBACK='' ENGINE_ROLLBACK_RESULT=''
-    INSTALLER_ERROR=''
+    INSTALLER_ERROR='' DEPLOY_REPO='' DEPLOY_ONLY=0 INSTALLER_PHASE=engine
 }
 # An earlier update the API started, finished a day ago.
 api_run() {
@@ -72,6 +72,19 @@ check "  its pid, result, reason, versions and exit code" \
     "yes|updated|Updating within 2.5.0: aaaaaaaa → bbbbbbbb (test/x)|2.5.0|2.5.0|0" \
     "$([ -n "$(latest pid)" ] && echo yes || echo no)|$(latest result)|$(latest reason)|$(latest from_version)|$(latest to_version)|$(latest exit_code)"
 check "  the API's earlier run is kept" "updated" "$(cat "$LOGS/1000-1/result")"
+
+# While it runs, a shell update reports the installer's progress and step there, as the wrapper's run does.
+fresh
+api_run
+(
+    start_shell_run_record
+    update_progress 5 "Preparing update"
+    update_progress 25 "Download PanelAlpha engine package"
+) >/dev/null 2>&1
+check "a shell update writes progress and step into its own run" "25|Download PanelAlpha engine package" \
+    "$(latest progress)|$(latest step)"
+check "  and leaves the API's earlier run alone" "no|no" \
+    "$([ -e "$LOGS/1000-1/progress" ] && echo yes || echo no)|$([ -e "$LOGS/1000-1/step" ] && echo yes || echo no)"
 
 # One that fails: the reason and the exit code are recorded, as the wrapper would.
 fresh
@@ -107,6 +120,15 @@ mkdir -p "$W/wrapper-run"
 check "a run with --run-dir writes into that one only" "1000-1|updated|no" \
     "$(basename "$(readlink -f "$LOGS/latest")")|$(cat "$W/wrapper-run/result")|$([ -e "$W/wrapper-run/exit_code" ] && echo yes || echo no)"
 check "  and makes no run directory of its own" "1" "$(find "$LOGS" -mindepth 1 -maxdepth 1 -type d | wc -l)"
+fresh
+mkdir -p "$W/wrapper-run"
+(
+    RUN_DIR="$W/wrapper-run"
+    start_shell_run_record
+    update_progress 70 "Installing PanelAlpha engine"
+) >/dev/null 2>&1
+check "  its progress and step go into --run-dir" "70|Installing PanelAlpha engine|no" \
+    "$(cat "$W/wrapper-run/progress")|$(cat "$W/wrapper-run/step")|$([ -e "$LOGS" ] && echo yes || echo no)"
 
 # An install is not an update.
 fresh
@@ -136,6 +158,9 @@ main_flow=$(sed -n '/^if \[ "\$DEPLOY_ONLY" = 1 \]; then/,$p' "$SCRIPT_DIR/insta
 check "the main flow starts the record after the deploy-only path and before the engine version is resolved" \
     "start_shell_run_record,resolve_engine_version" \
     "$(grep -E '^(start_shell_run_record|resolve_engine_version)$' <<<"$main_flow" | paste -sd,)"
+
+check "  and before the first progress it reports" "start_shell_run_record,update_progress" \
+    "$(grep -oE '^(start_shell_run_record|update_progress)\b' <<<"$main_flow" | head -2 | paste -sd,)"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
