@@ -54,6 +54,59 @@ class PhpErrorLogConfigTest extends TestCase
         $this->assertContains(Privileged::files()->changeMode('755', $logDir), $system->commands);
     }
 
+    /** wp_mail() sets a From header and no envelope sender: msmtp took msmtprc's no-reply@localhost for every site. */
+    public function test_an_existing_project_sends_with_its_from_header_as_the_envelope_sender(): void
+    {
+        $this->account('8.3', "max_execution_time = 600\n", "[www]\n");
+        $this->account('8.2', "max_execution_time = 600\n", "[www]\n");
+        [$system, $project] = $this->hostingProject();
+
+        (new PhpErrorLogConfig())->apply($project);
+        (new PhpErrorLogConfig())->apply($project);
+
+        foreach (['8.3', '8.2'] as $version) {
+            $ini = $this->accountFile($version, 'default.ini');
+            $this->assertSame(1, substr_count($ini, "\nsendmail_path = \"/usr/sbin/sendmail -t -i --read-envelope-from\"\n"), $version);
+        }
+    }
+
+    public function test_a_sendmail_path_the_project_sets_itself_is_kept(): void
+    {
+        $this->account('8.3', "sendmail_path = /usr/sbin/sendmail -t -i -f me@example.com\n", "[www]\n");
+        [$system, $project] = $this->hostingProject();
+
+        (new PhpErrorLogConfig())->apply($project);
+
+        $ini = $this->accountFile('8.3', 'default.ini');
+        $this->assertSame(1, substr_count($ini, 'sendmail_path'));
+        $this->assertStringContainsString("sendmail_path = /usr/sbin/sendmail -t -i -f me@example.com\n", $ini);
+    }
+
+    /** msmtp runs as the account, and the project's log directory is the engine's: every send printed a refusal. */
+    public function test_msmtp_no_longer_logs_where_the_account_cannot_write(): void
+    {
+        $this->account('8.3', "max_execution_time = 600\n", "[www]\n");
+        $msmtprc = $this->root . '/engine/users/alice/msmtp/msmtprc';
+        mkdir(dirname($msmtprc), 0777, true);
+        file_put_contents($msmtprc, "defaults\nauth           off\ntls            off\nlogfile        /var/log/msmtp.log\naccount default\nhost host.docker.internal\nport 25\nfrom no-reply@localhost\n");
+        $inode = fileinode($msmtprc);
+        [$system, $project] = $this->hostingProject();
+
+        (new PhpErrorLogConfig())->apply($project);
+
+        $this->assertSame("defaults\nauth           off\ntls            off\naccount default\nhost host.docker.internal\nport 25\nfrom no-reply@localhost\n", file_get_contents($msmtprc));
+        clearstatcache();
+        $this->assertSame($inode, fileinode($msmtprc), 'the container mounts the file itself, so it is rewritten in place');
+    }
+
+    public function test_the_shipped_msmtprc_is_already_without_a_log_file(): void
+    {
+        $engine = dirname(__DIR__, 6);
+        foreach (['user/default/project', 'user/dind/project', 'user-config'] as $dir) {
+            $this->assertDoesNotMatchRegularExpression('/^\s*logfile\b/m', (string) file_get_contents("{$engine}/templates/{$dir}/msmtp/msmtprc"), $dir);
+        }
+    }
+
     public function test_php_8_4_gets_no_jit_buffer_and_older_versions_are_not_touched(): void
     {
         $this->account('8.4', "max_execution_time = 600\n", "[www]\n");
