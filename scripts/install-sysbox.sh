@@ -320,17 +320,37 @@ upgrade_sysbox() {
     log_info "Sysbox upgraded to ${SYSBOX_VERSION}"
 }
 
+# The engine's stacks again after the Docker restart, once the engine is
+# installed. On a fresh install this step runs before the installer writes .env
+# and picks the webserver, and `compose up` then printed an error for every
+# variable and included file it lacked ("USERS_MYSQL_ROOT_PASSWORD" variable is
+# not set, docker-compose.yml-webserver: no such file) and started nothing; the
+# installer starts the stack itself later.
 restart_panelalpha_stacks() {
-    if [ -f "/opt/panelalpha/shared-hosting/docker-compose.yml" ]; then
-        log_info "Restarting PanelAlpha containers after Docker restart..."
-        if [ -f "/opt/panelalpha/shared-hosting/scripts/container-manager.sh" ]; then
-            bash /opt/panelalpha/shared-hosting/scripts/container-manager.sh engine start
-            bash /opt/panelalpha/shared-hosting/scripts/container-manager.sh users up all
-        else
-            log_warn "Container manager script not found, starting containers manually..."
-            docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml up -d
-        fi
+    local dir=${PA_ENGINE_DIR:-/opt/panelalpha/shared-hosting}
+    [ -f "$dir/docker-compose.yml" ] || return 0
+    if ! engine_stack_installed "$dir"; then
+        log_info "The engine is not installed yet; the installer starts its containers"
+        return 0
     fi
+    log_info "Restarting PanelAlpha containers after Docker restart..."
+    if [ -f "$dir/scripts/container-manager.sh" ]; then
+        bash "$dir/scripts/container-manager.sh" engine start
+        bash "$dir/scripts/container-manager.sh" users up all
+    else
+        log_warn "Container manager script not found, starting containers manually..."
+        docker compose -f "$dir/docker-compose.yml" up -d
+    fi
+}
+
+# Whether compose can read the engine's stack: its .env and every file its
+# include: list names.
+engine_stack_installed() { # <engine dir>
+    local file
+    [ -f "$1/.env" ] || return 1
+    while read -r file; do
+        [ -f "$1/$file" ] || return 1
+    done < <(awk '/^include:/ { on = 1; next } on && /^[^[:space:]#-]/ { on = 0 } on && /^[[:space:]]*-[[:space:]]/ { sub(/^[[:space:]]*-[[:space:]]*/, ""); sub(/[[:space:]]+#.*/, ""); print }' "$1/docker-compose.yml")
 }
 
 # Main installation function

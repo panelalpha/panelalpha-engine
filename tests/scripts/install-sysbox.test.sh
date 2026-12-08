@@ -323,6 +323,35 @@ check "the shipped table pins the minimum release for amd64 and arm64" "amd64 ar
     "$(awk -v v=0.7.2 '$1 == v { print $2 }' <<<"$shipped" | sort | paste -sd' ')"
 check "every pinned sha256 is 64 hex digits" "0" "$(awk '$3 !~ /^[0-9a-f]{64}$/' <<<"$shipped" | wc -l)"
 
+# After a fresh Sysbox install the engine's stacks come back only once the
+# engine is installed: before the installer writes .env and the webserver's
+# compose file, `compose up` only printed errors for what it lacked.
+for fn in restart_panelalpha_stacks engine_stack_installed; do
+    sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/install-sysbox.sh" >>"$TMP/stacks.sh"
+done
+# shellcheck source=/dev/null
+source "$TMP/stacks.sh"
+ENGINE="$TMP/engine"
+mkdir -p "$ENGINE/scripts"
+cp "$SCRIPT_DIR/../docker-compose.yml" "$ENGINE/docker-compose.yml"
+printf '#!/bin/bash\nprintf "container-manager %%s\\n" "$*" >>"$STUB_DIR/calls"\n' >"$ENGINE/scripts/container-manager.sh"
+stacks() { : >"$STUB_DIR/calls"; (PA_ENGINE_DIR="$ENGINE" restart_panelalpha_stacks) >"$TMP/stacks.out" 2>&1; }
+stacks
+check "a fresh install (no .env yet) starts no stack" "0" "$(grep -c 'compose\|container-manager' "$STUB_DIR/calls")"
+check "and says the installer will" "1" "$(grep -c 'not installed yet' "$TMP/stacks.out")"
+touch "$ENGINE/.env"
+stacks
+check "nor before the installer has picked the webserver" "0" "$(grep -c 'compose\|container-manager' "$STUB_DIR/calls")"
+for f in docker-compose.yml-webserver docker-compose.yml-php-server docker-compose.yml-proxy-internal; do touch "$ENGINE/$f"; done
+stacks
+check "an installed engine gets its stack and accounts back" "container-manager engine start|container-manager users up all" "$(paste -sd'|' "$STUB_DIR/calls")"
+rm "$ENGINE/docker-compose.yml-proxy-internal"
+stacks
+check "any include missing holds it back" "0" "$(grep -c 'container-manager' "$STUB_DIR/calls")"
+rm "$ENGINE/docker-compose.yml"
+stacks
+check "no engine at all: nothing, as before" "0|0" "$(grep -c 'container-manager' "$STUB_DIR/calls")|$(grep -c . "$TMP/stacks.out")"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]
