@@ -1,0 +1,18 @@
+#!/bin/sh
+# Give each site's LSCache directory under /home back the group of the directory
+# it sits in: nobody:<that gid>. Only a real directory at the path the vhost
+# names: a link, or a path through one, is left alone, as an account owns the
+# directories around it.
+conf="${LSWS_CONF_DIR:-/usr/local/lsws/conf}"
+home="${LSCACHE_HOME:-/home}"
+grep -rhoE "^[[:space:]]*storagePath[[:space:]]+${home}/[^[:space:]]+" "$conf" 2>/dev/null |
+    awk '{ print $2 }' | sort -u |
+    while IFS= read -r dir; do
+        [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+        [ "$(readlink -f "$dir")" = "$dir" ] || continue
+        parent=$(dirname "$dir")
+        gid=$(stat -c %g "$parent") || continue
+        [ "$(stat -c %g "$dir")" = "$gid" ] && [ "$(stat -c %u "$dir")" = "$(id -u nobody)" ] && continue
+        chown -h "nobody:${gid}" "$dir"
+    done
+exit 0

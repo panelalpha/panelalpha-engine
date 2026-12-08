@@ -3,12 +3,17 @@
 namespace Tests\Integration\Console\Users;
 
 use App\Console\Commands\Users\Rebuild;
+use App\Exceptions\DeployAlreadyRunningException;
+use App\Lib\Deploy\DeployLog\DeployLock;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Source\ArchiveImportMode;
+use App\Models\Domain as DomainModel;
 use App\Models\User;
 use App\System;
 use App\System\Project;
 use App\System\Services\Webserver;
+use App\Support\ProcessPool;
+use Illuminate\Support\Facades\Cache;
 use RuntimeException;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -26,6 +31,12 @@ class RebuildCommandTest extends TestCase
 
     /** @var list<string> */
     public array $failing = [];
+
+    /** @var list<string> the steps that fail as a second deploy, the account's deploy lock being held */
+    public array $deploying = [];
+
+    /** @var array<string, int> how many more times the test says a project's deploy lock is held */
+    public array $lockHeld = [];
 
     public bool $wipeFails = false;
 
@@ -72,6 +83,21 @@ class RebuildCommandTest extends TestCase
                     {
                         $this->test->calls[] = 'host vhosts';
                     }
+
+                    public function routeOnFront(DomainModel ...$domains): void
+                    {
+                        $lock = Cache::lock(Rebuild::WEBSERVER_CONFIG_LOCK, 1);
+                        $held = $lock->get();
+                        if ($held) {
+                            $lock->release();
+                        }
+                        foreach ($domains as $domain) {
+                            $this->test->calls[] = 'route '.$domain->domain;
+                            if (! $held) {
+                                $this->test->lockedDuring[] = 'route '.$domain->domain;
+                            }
+                        }
+                    }
                 };
             }
         });
@@ -82,12 +108,35 @@ class RebuildCommandTest extends TestCase
         $this->calls[] = $call;
         foreach ($this->failing as $failing) {
             if ($call === $failing) {
+                if (in_array($call, $this->deploying, true)) {
+                    throw new DeployAlreadyRunningException('A deployment is already running for this user.');
+                }
                 throw new RuntimeException("{$call} failed");
             }
         }
     }
 
+    /** @var list<array{list<string>, int}> argv of each process a switch started, and its concurrency */
+    public array $started = [];
+
+    /** @var list<string> the steps taken while the webserver config lock was held */
+    public array $lockedDuring = [];
+
+    /** The usernames whose process exits non-zero. */
+    public array $memberFails = [];
+
     private function rebuild(array $input): int
+    {
+        [$code, $this->printed] = $this->runCommand($input);
+
+        return $code;
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @return array{int, string}
+     */
+    public function runCommand(array $input): array
     {
         $test = $this;
         $command = new class($test) extends Rebuild
@@ -95,6 +144,55 @@ class RebuildCommandTest extends TestCase
             public function __construct(private readonly RebuildCommandTest $test)
             {
                 parent::__construct();
+            }
+
+            /** Each process the switch would start runs here, in turn, as the command it would run. */
+            protected function pool(): ProcessPool
+            {
+                $test = $this->test;
+
+                return new class($test) extends ProcessPool
+                {
+                    public function __construct(private readonly RebuildCommandTest $test) {}
+
+                    public function run(array $commands, int $concurrency, callable $finished): void
+                    {
+                        foreach ($commands as $key => $argv) {
+                            $this->test->started[] = [$argv, $concurrency];
+                            $input = [];
+                            foreach (array_slice($argv, 3) as $arg) {
+                                [$name, $value] = array_pad(explode('=', $arg, 2), 2, true);
+                                $input[$name] = $value;
+                            }
+                            [$code, $output] = $this->test->runCommand($input);
+                            if (in_array($key, $this->test->memberFails, true)) {
+                                $code = 1;
+                            }
+                            $finished($key, $code, $output, 0.1);
+                        }
+                    }
+                };
+            }
+
+            /**
+             * The test's own answer to "is this project deploying": the lock is held for a while, then it is not.
+             * Whatever the test does not name is the real lock.
+             */
+            protected function projectIsDeploying(string $username): bool
+            {
+                if (($this->test->lockHeld[$username] ?? 0) > 0) {
+                    $this->test->lockHeld[$username]--;
+
+                    return true;
+                }
+
+                return parent::projectIsDeploying($username);
+            }
+
+            /** No two seconds between looks: the wait runs as fast as the test lets a project go. */
+            protected function deployWaitPollSeconds(): int
+            {
+                return 0;
             }
 
             protected function project(User $user): Project
@@ -110,6 +208,12 @@ class RebuildCommandTest extends TestCase
 
                     private function step(string $step): void
                     {
+                        $lock = Cache::lock(Rebuild::WEBSERVER_CONFIG_LOCK, 1);
+                        if ($lock->get()) {
+                            $lock->release();
+                        } else {
+                            $this->test->lockedDuring[] = $this->model()->username.' '.$step;
+                        }
                         $this->test->record($this->model()->username.' '.$step);
                     }
 
@@ -143,9 +247,8 @@ class RebuildCommandTest extends TestCase
         $command->setLaravel($this->app);
         $output = new BufferedOutput();
         $code = $command->run(new ArrayInput($input), $output);
-        $this->printed = $output->fetch();
 
-        return $code;
+        return [$code, $output->fetch()];
     }
 
     public function test_every_project_is_rebuilt_and_only_one_with_domains_has_them_redone(): void
@@ -158,7 +261,220 @@ class RebuildCommandTest extends TestCase
             'host vhosts',
         ], $this->calls);
         $this->assertStringContainsString("Rebuilding project 'alice'...", $this->printed);
-        $this->assertStringContainsString('  Finished rebuilding project.', $this->printed);
+        $this->assertMatchesRegularExpression('/  Finished rebuilding project in \d+\.\d s\./', $this->printed);
+    }
+
+    /**
+     * webserver.sh's rebuild: the PHP hosting projects first, as their sites are down until each is on the new stack,
+     * and a container project (the panel, a Docker or git project) left running, never redeployed.
+     */
+    public function test_a_webserver_switch_rebuilds_the_php_projects_first_and_leaves_container_projects_running(): void
+    {
+        $panel = $this->makeUser('apanel', ['template' => 'dind']);
+        $this->makeMainDomain($panel, 'panel.example.test');
+        $this->makeUser('carol');
+
+        $this->assertSame(0, $this->rebuild(['--all' => true, '--webserver-switch' => true, '--concurrency' => '1']));
+
+        $this->assertSame([
+            'alice rebuild', 'alice domains', 'alice wait', 'alice reload', 'route alice.example.test',
+            'bob rebuild',
+            'carol rebuild',
+            'host vhosts',
+        ], $this->calls);
+        $this->assertSame([], $this->started, 'one at a time: no process of its own');
+        $this->assertNotContains('apanel rebuild', $this->calls);
+        $this->assertStringContainsString("Leaving project 'apanel' running", $this->printed);
+        $this->assertLessThan(
+            strpos($this->printed, "Leaving project 'apanel'"),
+            strpos($this->printed, "Rebuilding project 'carol'"),
+            'every PHP project before any container project',
+        );
+    }
+
+    /**
+     * A site is down only while its own project is rebuilt: the front routes it through the new PHP webserver as soon
+     * as that project is done, not when the whole fleet is, which on a hundred projects is minutes of 502.
+     */
+    public function test_a_webserver_switch_routes_each_project_as_soon_as_it_is_rebuilt(): void
+    {
+        $this->assertSame(0, $this->rebuild(['--all' => true, '--webserver-switch' => true, '--concurrency' => '1']));
+
+        $calls = array_values(array_filter($this->calls, static fn ($call): bool => is_string($call)));
+        $this->assertSame('route alice.example.test', $calls[4], 'right after its own project is rebuilt and reloaded');
+        $this->assertSame('bob rebuild', $calls[5], 'before the next project is started');
+        $this->assertSame('host vhosts', $calls[array_key_last($calls)], 'the host-wide render still ends the switch');
+    }
+
+    /**
+     * Every PHP site is down until its own project is on the new stack, so a switch rebuilds them side by side, each
+     * in a process of its own; the host's vhosts are wiped and rendered once, by the switch, after all of them.
+     */
+    public function test_a_webserver_switch_rebuilds_its_php_projects_side_by_side_then_renders_the_host_once(): void
+    {
+        $panel = $this->makeUser('apanel', ['template' => 'dind']);
+        $this->makeMainDomain($panel, 'panel.example.test');
+        $this->makeUser('carol');
+        config(['deploy.webserver_switch_concurrency' => 2]);
+
+        $this->assertSame(0, $this->rebuild(['--all' => true, '--webserver-switch' => true, '--wipe-vhosts-dir' => true]));
+
+        $member = static fn (string $name): array => [[PHP_BINARY, base_path('artisan'), 'project:rebuild', "--project={$name}",
+            '--webserver-switch', '--switch-member', '--wipe-vhosts-dir'], 2];
+        $this->assertSame([$member('alice'), $member('bob'), $member('carol')], $this->started);
+        $dirs = array_values(array_filter($this->calls, static fn ($call): bool => is_string($call) && str_starts_with($call, 'rm -rf')));
+        $this->assertCount(1, $dirs, 'the vhosts directory is wiped once, by the switch');
+        $this->assertSame(1, count(array_keys($this->calls, 'host vhosts', true)), 'and the host rendered once');
+        $this->assertSame('host vhosts', $this->calls[array_key_last($this->calls)]);
+        $this->assertNotContains('apanel rebuild', $this->calls);
+        $this->assertStringContainsString('Rebuilding 3 PHP hosting projects, 2 at a time...', $this->printed);
+        $this->assertStringContainsString("Rebuilding project 'carol'...", $this->printed);
+        $this->assertStringNotContainsString('Waiting for project', $this->printed, 'nothing is deploying: the switch waits for nobody');
+        $this->assertLessThan(
+            strpos($this->printed, "Leaving project 'apanel'"),
+            strpos($this->printed, "Rebuilding project 'carol'"),
+            'every PHP project before any container project',
+        );
+    }
+
+    public function test_a_failed_project_process_fails_the_switch_and_the_rest_still_finish(): void
+    {
+        $this->makeUser('carol');
+        $this->memberFails = ['bob'];
+
+        $this->assertSame(1, $this->rebuild(['--all' => true, '--webserver-switch' => true]));
+
+        $this->assertCount(3, $this->started);
+        $this->assertStringContainsString("Rebuilding project 'bob' failed (exit 1).", $this->printed);
+        $this->assertSame('host vhosts', $this->calls[array_key_last($this->calls)]);
+    }
+
+    /** A switch that failed on one project says which one failed, and why, in one line. */
+    public function test_a_failed_project_process_is_reported_with_its_reason(): void
+    {
+        $this->makeUser('carol');
+        $this->failing = ['bob rebuild'];
+
+        $this->assertSame(1, $this->rebuild(['--all' => true, '--webserver-switch' => true]));
+
+        $this->assertCount(3, $this->started);
+        $this->assertStringContainsString("  Project 'bob' failed: bob rebuild failed", $this->printed);
+    }
+
+    /** A project rebuilt while it is deploying fails on the account's deploy lock: the line says which and why. */
+    public function test_a_project_that_is_deploying_is_named_with_the_reason_when_its_rebuild_fails(): void
+    {
+        $this->failing = ['alice rebuild'];
+        $this->deploying = ['alice rebuild'];
+
+        $this->assertSame(1, $this->rebuild(['--all' => true, '--webserver-switch' => true, '--concurrency' => '1']));
+
+        $this->assertStringContainsString("Project 'alice' is deploying (A deployment is already running for this user).", $this->printed);
+        $this->assertStringContainsString("Rebuilding project 'alice'...", $this->printed);
+    }
+
+    /** A project that is deploying is waited for before anything is rebuilt: its sites are never taken down for it. */
+    public function test_a_webserver_switch_waits_for_a_project_that_is_deploying_before_rebuilding_it(): void
+    {
+        $this->lockHeld = ['alice' => 1];
+
+        [$code, $printed] = $this->runCommand(['--all' => true, '--webserver-switch' => true]);
+
+        $this->assertSame(0, $code);
+        $this->assertStringContainsString("Waiting for project 'alice' to finish deploying before rebuilding it for the PHP webserver switch", $printed);
+        $this->assertCount(2, $this->started, 'both projects are rebuilt once the deploy is over');
+        $this->assertStringContainsString("Rebuilding project 'alice'...", $printed);
+    }
+
+    /** The wait is bounded: a project still deploying when it runs out refuses the switch before it touches anything. */
+    public function test_a_project_still_deploying_when_the_wait_runs_out_refuses_the_switch_before_any_rebuild(): void
+    {
+        $lock = DeployLock::acquireFor('alice', 'deploy');
+
+        try {
+            putenv(Rebuild::DEPLOY_WAIT_SECONDS_ENV.'=0');
+            [$code, $printed] = $this->runCommand(['--all' => true, '--webserver-switch' => true, '--wipe-vhosts-dir' => true]);
+        } finally {
+            putenv(Rebuild::DEPLOY_WAIT_SECONDS_ENV);
+            $lock->release();
+            DeployLogger::deleteUserLogs('alice');
+        }
+
+        $this->assertSame(1, $code);
+        $this->assertStringContainsString("Waiting for project 'alice' to finish deploying before rebuilding it for the PHP webserver switch", $printed);
+        $this->assertStringContainsString(
+            "Project 'alice' is still deploying after waiting 0 s (A deployment is already running for this user); not rebuilding any project for the PHP webserver switch.",
+            $printed,
+        );
+        $this->assertSame([], $this->calls, 'no project is touched, and the host vhosts are not rendered');
+        $this->assertSame([], $this->started, 'and no process is started for one');
+    }
+
+    /**
+     * webserver.sh waits for deploying projects before it stops the PHP webserver it replaces, so the sites keep
+     * being served while it waits. The wait alone rebuilds nothing.
+     */
+    public function test_wait_for_deploys_waits_for_a_deploying_project_and_rebuilds_nothing(): void
+    {
+        $this->lockHeld = ['alice' => 2];
+
+        [$code, $printed] = $this->runCommand(['--all' => true, '--wait-for-deploys' => true]);
+
+        $this->assertSame(0, $code);
+        $this->assertStringContainsString("Waiting for project 'alice' to finish deploying before rebuilding it for the PHP webserver switch", $printed);
+        $this->assertSame(0, $this->lockHeld['alice'], 'it looked again until the deploy was over');
+        $this->assertSame([], $this->calls, 'no project is touched');
+        $this->assertSame([], $this->started, 'and no process is started for one');
+        $this->assertStringNotContainsString('Rebuilding', $printed);
+    }
+
+    public function test_wait_for_deploys_refuses_with_the_project_still_deploying_when_the_wait_runs_out(): void
+    {
+        $lock = DeployLock::acquireFor('alice', 'deploy');
+
+        try {
+            putenv(Rebuild::DEPLOY_WAIT_SECONDS_ENV.'=0');
+            [$code, $printed] = $this->runCommand(['--all' => true, '--wait-for-deploys' => true]);
+        } finally {
+            putenv(Rebuild::DEPLOY_WAIT_SECONDS_ENV);
+            $lock->release();
+            DeployLogger::deleteUserLogs('alice');
+        }
+
+        $this->assertSame(1, $code);
+        $this->assertStringContainsString(
+            "Project 'alice' is still deploying after waiting 0 s (A deployment is already running for this user); not rebuilding any project for the PHP webserver switch.",
+            $printed,
+        );
+        $this->assertSame([], $this->calls);
+        $this->assertSame([], $this->started);
+    }
+
+    public function test_one_project_of_a_switch_leaves_the_host_wide_steps_to_the_switch(): void
+    {
+        $this->assertSame(0, $this->rebuild(['--project' => 'alice', '--webserver-switch' => true, '--switch-member' => true, '--wipe-vhosts-dir' => true]));
+
+        $this->assertSame(
+            ['alice wipe configs', 'alice rebuild', 'alice domains', 'alice wait', 'alice reload', 'route alice.example.test'],
+            $this->calls,
+        );
+    }
+
+    public function test_one_project_of_a_switch_writes_and_reloads_the_webserver_config_only_while_it_holds_the_lock(): void
+    {
+        $this->assertSame(0, $this->rebuild(['--project' => 'alice', '--webserver-switch' => true, '--switch-member' => true, '--wipe-vhosts-dir' => true]));
+
+        $this->assertSame(['alice wipe configs', 'alice domains', 'alice reload', 'route alice.example.test'], $this->lockedDuring);
+        $lock = Cache::lock(Rebuild::WEBSERVER_CONFIG_LOCK, 1);
+        $this->assertTrue($lock->get(), 'and it is let go');
+        $lock->release();
+    }
+
+    public function test_a_rebuild_outside_a_switch_takes_no_lock(): void
+    {
+        $this->assertSame(0, $this->rebuild(['--project' => 'alice', '--wipe-vhosts-dir' => true]));
+
+        $this->assertSame([], $this->lockedDuring);
     }
 
     public function test_wiping_the_vhosts_clears_each_projects_configs_and_the_webservers_directory(): void
@@ -166,7 +482,7 @@ class RebuildCommandTest extends TestCase
         $this->assertSame(0, $this->rebuild(['--project' => 'bob', '--wipe-vhosts-dir' => true]));
 
         $dir = app(System::class)->engineDirPath().'/webserver-config/nginx-proxy/vhosts';
-        $this->assertSame(['bob wipe configs', 'bob rebuild', "rm -rf {$dir}/* {$dir}/.*", 'host vhosts'], $this->calls);
+        $this->assertSame(['bob wipe configs', 'bob rebuild', "rm -rf {$dir}/* {$dir}/.[!.]* {$dir}/..?*", 'host vhosts'], $this->calls);
     }
 
     public function test_a_failed_wipe_of_the_directory_still_rebuilds_the_host_vhosts(): void

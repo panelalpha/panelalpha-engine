@@ -5,6 +5,7 @@ namespace App\Lib\Upload;
 use App\Exceptions\ProblemException;
 use App\Lib\Net\EgressGuard;
 use App\Lib\Project\ArchiveDrop;
+use App\Lib\Project\Image\ImageArchive;
 use App\Models\User;
 
 /**
@@ -19,6 +20,7 @@ class ArchiveSources
         private readonly Uploads $uploads,
         private readonly ArchiveFetch $fetch,
         private readonly ArchiveDrop $drop,
+        private readonly ImageArchive $images,
     ) {}
 
     /**
@@ -44,6 +46,7 @@ class ArchiveSources
         return match ($source->kind) {
             ArchiveSource::UPLOAD => $this->uploaded($user, $source->value),
             ArchiveSource::URL => $this->downloaded($user, $source->value),
+            ArchiveSource::IMAGE => $this->images->put($user, $source->imageSource() ?? throw new \LogicException('An image archive source without its image.')),
             default => $source->value,
         };
     }

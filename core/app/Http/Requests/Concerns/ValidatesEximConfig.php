@@ -2,12 +2,14 @@
 
 namespace App\Http\Requests\Concerns;
 
+use App\Lib\Mail\EximConfigSecrets;
 use App\Lib\Mail\MailDnsRecords;
 use App\Lib\Vault\RequestVault;
 use App\Rules\EximSecret;
 use App\Rules\EximUsername;
 use App\Rules\UpstreamHost;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 /**
  * The Exim config, saved by PUT /system/exim-config and by a test email's `config`.
@@ -87,6 +89,49 @@ trait ValidatesEximConfig
         }
 
         return $prefixed;
+    }
+
+    /**
+     * Refuses a field the rules do not name, at the top and inside `config`: `validated()` drops it,
+     * so `smtp` sent for `smtp_host` left the stored relay in place and the mail went out without it.
+     * The `<secret>_set` flags of the GET answer are known, so that answer can still be sent back as it is.
+     */
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(function (Validator $validator): void {
+            $known = array_map('strval', array_keys($this->rules()));
+            foreach ($known as $rule) {
+                foreach (EximConfigSecrets::HIDDEN_FIELDS as $secret) {
+                    if ($rule === $secret || str_ends_with($rule, '.'.$secret)) {
+                        $known[] = $rule.'_set';
+                    }
+                }
+            }
+            foreach (self::unknownFields($this->all(), $known) as $field) {
+                $validator->errors()->add($field, "The {$field} field is not accepted here.");
+            }
+        });
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $input
+     * @param  list<string>  $known  the rule keys
+     * @return list<string>
+     */
+    private static function unknownFields(array $input, array $known, string $prefix = ''): array
+    {
+        $unknown = [];
+        foreach ($input as $key => $value) {
+            $path = $prefix.$key;
+            $children = array_filter($known, static fn (string $rule): bool => str_starts_with($rule, $path.'.') && ! str_starts_with($rule, $path.'.*'));
+            if (! in_array($path, $known, true) && $children === []) {
+                $unknown[] = $path;
+            } elseif ($children !== [] && is_array($value) && ! array_is_list($value)) {
+                array_push($unknown, ...self::unknownFields($value, $known, $path.'.'));
+            }
+        }
+
+        return $unknown;
     }
 
     /** Senders are rewritten to this domain, and an IP address is not one. */

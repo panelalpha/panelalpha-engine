@@ -165,8 +165,23 @@ RewriteRule ^ - [R=503,L]
     <enable>1</enable>
     <logLevel>0</logLevel>
     <rules>
+# Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]
+@if (!empty($behind_front))
+RewriteCond %{HTTP:X-Forwarded-Port} ^[0-9]+$
+RewriteRule .* - [E=SERVER_PORT:%{HTTP:X-Forwarded-Port}]
+@endif
 @if (!empty($cookie_isolation_rewrite))
 {!! $cookie_isolation_rewrite !!}
+@endif
+@if (empty($suspended) && !empty($redirect_url))
+RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+{{-- A % in the target is a backreference to the rewrite engine; \% is the literal one. --}}
+RewriteRule ^ {{ str_replace('%', '\\%', $redirect_url) }} [R=301,L]
+@elseif (empty($suspended) && !empty($force_https_redirect))
+RewriteCond %{HTTPS} !on
+RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
 @endif
 RewriteCond %{QUERY_STRING} pmassotoken=
 RewriteRule .* - [E=pmapass:1]

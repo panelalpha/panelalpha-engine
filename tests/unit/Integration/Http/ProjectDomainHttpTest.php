@@ -82,7 +82,8 @@ class ProjectDomainHttpTest extends TestCase
 
         $this->postJson('/api/projects/alice/domains/plain.test/request-ssl-cert', ['dry_run' => true])
             ->assertOk()
-            ->assertJsonPath('data.ineligible_reason', 'plain.test has SSL turned off, so a certificate for it would never be served.');
+            ->assertJsonPath('data.ineligible_reason', 'plain.test has SSL turned off, so a certificate for it would never be served.')
+            ->assertJsonPath('data.issuable', false);
         $this->postJson('/api/projects/alice/domains/plain.test/request-ssl-cert', ['staging' => true])
             ->assertUnprocessable()
             ->assertJsonPath('message', 'Could not obtain a certificate for plain.test: plain.test has SSL turned off, so a certificate for it would never be served.');
@@ -254,6 +255,26 @@ class ProjectDomainHttpTest extends TestCase
             ->assertExactJson(['message' => 'Domain not found']);
     }
 
+    /** The panel can ask before it offers Let's Encrypt for an auto domain the engine refuses as a shared zone. */
+    public function test_a_dry_run_says_whether_the_name_is_issuable(): void
+    {
+        $this->domain('alice-1-2-3-4.panelalpha.direct', 'addon');
+        $this->domain('shop.example.com', 'addon');
+
+        $this->postJson('/api/projects/alice/domains/alice-1-2-3-4.panelalpha.direct/request-ssl-cert', ['dry_run' => true])
+            ->assertOk()
+            ->assertJsonPath('data.issuable', false)
+            ->assertJsonPath('data.ineligible_reason', fn (string $reason): bool => str_contains($reason, 'ssl_shared_zone_issuance'));
+        $this->postJson('/api/projects/alice/domains/shop.example.com/request-ssl-cert', ['dry_run' => true])
+            ->assertOk()
+            ->assertJsonPath('data.issuable', true)
+            ->assertJsonPath('data.ineligible_reason', null);
+
+        Setting::set('ssl_shared_zone_issuance', '1');
+        $this->postJson('/api/projects/alice/domains/alice-1-2-3-4.panelalpha.direct/request-ssl-cert', ['dry_run' => true])
+            ->assertJsonPath('data.issuable', true);
+    }
+
     public function test_a_certificate_whose_key_is_not_its_pair_is_refused(): void
     {
         $cert = TestCertificates::selfSigned(['shop.test']);
@@ -277,6 +298,83 @@ class ProjectDomainHttpTest extends TestCase
         $this->assertSame([], $this->broker->valuesOf('files.makeDirectories'));
     }
 
+    public function test_an_expired_certificate_is_refused_with_its_dates_before_anything_is_written(): void
+    {
+        $cert = TestCertificates::selfSigned(['shop.test'], 1);
+        [$from, $to] = $this->validity($cert['cert']);
+        $this->travel(2)->days();
+
+        $this->putJson('/api/projects/alice/domains/shop.test/install-ssl-cert', ['cert' => $cert['cert'], 'key' => $cert['key']])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.cert', ["The certificate is valid from {$from} to {$to}, so it expired on {$to}"]);
+
+        $this->assertSame([], $this->broker->valuesOf('files.makeDirectories'));
+    }
+
+    public function test_a_certificate_not_valid_yet_is_refused_with_its_dates(): void
+    {
+        $cert = TestCertificates::selfSigned(['shop.test']);
+        [$from, $to] = $this->validity($cert['cert']);
+        $this->travel(-1)->days();
+
+        $this->putJson('/api/projects/alice/domains/shop.test/install-ssl-cert', ['cert' => $cert['cert'], 'key' => $cert['key']])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.cert', ["The certificate is valid from {$from} to {$to}, so it is not valid until {$from}"]);
+
+        $this->assertSame([], $this->broker->valuesOf('files.makeDirectories'));
+    }
+
+    public function test_an_expired_certificate_for_another_name_is_refused_for_both(): void
+    {
+        $cert = TestCertificates::selfSigned(['example.com'], 1);
+        [$from, $to] = $this->validity($cert['cert']);
+        $this->travel(2)->days();
+
+        $this->putJson('/api/projects/alice/domains/shop.test/install-ssl-cert', ['cert' => $cert['cert'], 'key' => $cert['key']])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.cert', [
+                "The certificate is valid from {$from} to {$to}, so it expired on {$to}",
+                'The certificate is for example.com, which does not cover shop.test',
+            ]);
+    }
+
+    public function test_a_ca_bundle_that_is_not_certificates_is_refused(): void
+    {
+        $cert = TestCertificates::selfSigned(['shop.test']);
+        $broken = "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----\n";
+
+        foreach (['garbage', $broken] as $ca) {
+            $this->putJson('/api/projects/alice/domains/shop.test/install-ssl-cert', ['cert' => $cert['cert'], 'key' => $cert['key'], 'ca' => $ca])
+                ->assertUnprocessable()
+                ->assertJsonPath('errors.ca.0', 'The CA bundle is not a list of readable PEM certificates');
+        }
+
+        $this->assertSame([], $this->broker->valuesOf('files.makeDirectories'));
+    }
+
+    public function test_a_ca_bundle_without_the_issuer_is_refused(): void
+    {
+        $root = TestCertificates::authority();
+        $leaf = TestCertificates::signedPairBy(['shop.test'], TestCertificates::intermediate($root, 'Issuing Test CA'));
+
+        $this->putJson('/api/projects/alice/domains/shop.test/install-ssl-cert', ['cert' => $leaf['cert'], 'key' => $leaf['key'], 'ca' => $root['cert']])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.ca.0', 'The CA bundle does not hold Issuing Test CA, which signed this certificate');
+
+        $this->assertSame([], $this->broker->valuesOf('files.makeDirectories'));
+    }
+
+    public function test_a_ca_bundle_with_the_issuer_is_accepted_with_comment_lines_between_its_certificates(): void
+    {
+        $root = TestCertificates::authority();
+        $intermediate = TestCertificates::intermediate($root);
+        $leaf = TestCertificates::signedPairBy(['shop.test'], $intermediate);
+        $bundle = "# Issuing CA\n".$intermediate['cert']."subject=Throwaway Test Root\n".$root['cert'];
+
+        $this->putJson('/api/projects/alice/domains/shop.test/install-ssl-cert', ['cert' => $leaf['cert'], 'key' => $leaf['key'], 'ca' => $bundle])
+            ->assertOk();
+    }
+
     public function test_a_wildcard_certificate_covers_the_domain(): void
     {
         $cert = TestCertificates::selfSigned(['*.test']);
@@ -295,6 +393,18 @@ class ProjectDomainHttpTest extends TestCase
 
         $this->assertStringContainsString('/users/alice/ssl-certs', implode(' ', $this->broker->valuesOf('files.makeDirectories')[0]));
         $this->assertContains('compose.nginxReload', $this->broker->actions());
+    }
+
+    /** @return array{string, string} the certificate's notBefore and notAfter, as the refusal words them */
+    private function validity(string $cert): array
+    {
+        $parsed = openssl_x509_parse($cert);
+        $this->assertIsArray($parsed);
+
+        return [
+            gmdate('Y-m-d H:i:s', $parsed['validFrom_time_t']).' UTC',
+            gmdate('Y-m-d H:i:s', $parsed['validTo_time_t']).' UTC',
+        ];
     }
 
     /** @param array<string, mixed> $details */

@@ -58,35 +58,19 @@ export function containerServiceName(container: unknown): string | undefined {
   if (container === null || typeof container !== 'object') {
     return undefined;
   }
-  const record = container as { Service?: unknown; service?: unknown; Name?: unknown };
-  if (typeof record.Service === 'string' && record.Service.length > 0) {
-    return record.Service;
-  }
-  if (typeof record.service === 'string' && record.service.length > 0) {
-    return record.service;
-  }
-  return undefined;
+  const { service } = container as { service?: unknown };
+  return typeof service === 'string' && service.length > 0 ? service : undefined;
 }
 
-/** Compose `ps --format json` State, e.g. `running` / `exited`. */
+/** The Docker state of a listed container, e.g. `running` / `exited`. */
 export function containerState(container: unknown): string | undefined {
   if (container === null || typeof container !== 'object') {
     return undefined;
   }
-  const record = container as { State?: unknown; state?: unknown; Status?: unknown };
-  if (typeof record.State === 'string' && record.State.length > 0) {
-    return record.State.toLowerCase();
-  }
-  if (typeof record.state === 'string' && record.state.length > 0) {
-    return record.state.toLowerCase();
-  }
-  if (typeof record.Status === 'string' && record.Status.length > 0) {
-    return record.Status.toLowerCase();
-  }
-  return undefined;
+  const { status } = container as { status?: unknown };
+  return typeof status === 'string' && status.length > 0 ? status : undefined;
 }
 
 export function containerIsRunning(container: unknown): boolean {
-  const state = containerState(container);
-  return state === 'running' || Boolean(state?.startsWith('up'));
+  return containerState(container) === 'running';
 }

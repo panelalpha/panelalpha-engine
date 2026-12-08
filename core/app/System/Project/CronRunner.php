@@ -28,7 +28,9 @@ final class CronRunner
     /**
      * $1 the command in base64 (out of reach of cron's `%`): one run of a command at a time, the log rolled to cron.log.1
      * past MAX_LOG_BYTES, the command run as cron itself would run it and everything it printed appended to the log.
-     * Every note names the command, since the jobs of one project land in one log and may run together.
+     * Every note names the command, since the jobs of one project land in one log and may run together. PHP the job
+     * runs also reads the runner's ini, which shows its warnings on stderr, so a job that fails without failing its
+     * exit status says why in the log rather than only in the site's php_error.log.
      */
     public const RUNNER_SCRIPT = <<<'SH'
         set -u
@@ -41,8 +43,10 @@ final class CronRunner
         [ "$(stat -c %s "$log" 2>/dev/null || echo 0)" -lt __MAX_LOG_BYTES__ ] || mv -f "$log" "$log.1"
         exec 9> "$dir/$(printf '%s' "$encoded" | md5sum | cut -c1-32).lock"
         flock -n 9 || { note "skipped: the previous run has not finished: $command"; exit 0; }
+        ini=$dir/php
+        mkdir -p "$ini" && printf 'display_errors = stderr\n' > "$ini/panelalpha-cron.ini"
         note "start: $command"
-        sh -c "$command" >> "$log" 2>&1
+        PHP_INI_SCAN_DIR="${PHP_INI_SCAN_DIR:-}:$ini" sh -c "$command" >> "$log" 2>&1
         note "exit $?: $command"
         SH;
 

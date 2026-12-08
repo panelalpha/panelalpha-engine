@@ -39,7 +39,7 @@ class ThemesTest extends TestCase
         $data = $themes->list();
 
         $this->assertSame(
-            ['theme', 'list', '--format=json', '--path=/home/alice/example.test/public_html'],
+            ['theme', 'list', '--format=json', '--exec='.Themes::WPORG_VERSIONS_FROM_UPDATE_CHECK, '--path=/home/alice/example.test/public_html'],
             $captured
         );
         $this->assertSame(
@@ -56,7 +56,7 @@ class ThemesTest extends TestCase
         $themes->list();
 
         $this->assertSame(
-            ['theme', 'list', '--format=json', '--path=/home/alice/other.test/public_html'],
+            ['theme', 'list', '--format=json', '--exec='.Themes::WPORG_VERSIONS_FROM_UPDATE_CHECK, '--path=/home/alice/other.test/public_html'],
             $captured
         );
     }
@@ -126,7 +126,7 @@ class ThemesTest extends TestCase
         $themes->list('name,status,title', 'active');
 
         $this->assertSame(
-            ['theme', 'list', '--format=json', '--fields=name,status,title', '--status=active', '--path=/home/alice/example.test/public_html'],
+            ['theme', 'list', '--format=json', '--exec='.Themes::WPORG_VERSIONS_FROM_UPDATE_CHECK, '--fields=name,status,title', '--status=active', '--path=/home/alice/example.test/public_html'],
             $captured
         );
     }

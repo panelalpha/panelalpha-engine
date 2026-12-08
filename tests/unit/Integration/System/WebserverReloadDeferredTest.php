@@ -39,6 +39,11 @@ class WebserverReloadDeferredTest extends TestCase
                 return 'nginx-proxy';
             }
 
+            public function phpServer(): string
+            {
+                return 'account';
+            }
+
             public function scheduleWebserverReloadInBackground(bool $rebindIpListeners = false): void
             {
                 $this->scheduled[] = $rebindIpListeners;

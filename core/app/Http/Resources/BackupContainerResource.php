@@ -19,6 +19,7 @@ class BackupContainerResource extends JsonResource
             'location' => $container->location,
             'has_credentials' => $container->credentials !== null,
             'default' => (bool) $container->is_default,
+            'read_only' => (bool) $container->read_only,
             'created_at' => $container->created_at->toIso8601String(),
             'updated_at' => $container->updated_at->toIso8601String(),
         ];

@@ -19,6 +19,7 @@ use App\System\Project\Dind\Generation\GenerationSweep;
 use App\System\Project\Dind\Generation\RoutingSnapshot;
 use App\System\Project\Dind\Generation\ServingImages;
 use App\System\Project\Dind\ProjectBindMounts;
+use App\System\Project\Dind\ProjectBuildCaches;
 use App\System\Project\Dind\Source\EngineArtifactExclude;
 use App\System\Project\Dind\Source\GitRepository;
 use App\System\Project\Dind\SysboxDaemons;
@@ -448,6 +449,12 @@ final class DindDeployMechanics implements DeployMechanics
     {
         $this->user()->markDeploySucceeded();
         $this->user()->save();
+    }
+
+    /** The project keeps the most recent of its build cache up to the cap ({@see ProjectBuildCaches}). */
+    public function afterServing(): void
+    {
+        ProjectBuildCaches::trimAfterDeploy($this->dind, ProjectBuildCaches::configuredCap());
     }
 
     /**

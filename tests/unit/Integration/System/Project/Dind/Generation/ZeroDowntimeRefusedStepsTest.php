@@ -79,6 +79,8 @@ class ZeroDowntimeRefusedStepsTest extends TestCase
 
     private string $webserverName = 'nginx-proxy';
 
+    private bool $edge = false;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -282,6 +284,27 @@ class ZeroDowntimeRefusedStepsTest extends TestCase
         $this->assertContains('Replacing the running app in place, not beside it: the apache webserver is not one the engine switches between ports', $this->logged());
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function edgeServers(): iterable
+    {
+        foreach (['apache', 'nginx', 'openlitespeed', 'litespeed'] as $edge) {
+            yield $edge => [$edge];
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('edgeServers')]
+    public function test_behind_any_edge_server_the_internal_nginx_proxy_switches_the_ports(string $edge): void
+    {
+        // The edge forwards a Docker project's every request to the internal nginx-proxy, which routes it: that one
+        // moves the route, whatever serves 80/443.
+        $this->webserverName = $edge;
+        $this->edge = true;
+
+        $this->planned();
+
+        $this->assertSame([], array_values(array_filter($this->logged(), static fn (string $line): bool => str_contains($line, 'in place'))));
+    }
+
     public function test_a_running_version_that_cannot_be_probed_is_replaced_in_place(): void
     {
         $this->failing = ['for port in' => 'probe refused'];
@@ -364,6 +387,7 @@ class ZeroDowntimeRefusedStepsTest extends TestCase
         });
         $webserver = $this->createStub(Webserver::class);
         $webserver->method('getCurrentWebserver')->willReturnCallback(fn (): string => $this->webserverName);
+        $webserver->method('isEdge')->willReturnCallback(fn (): bool => $this->edge);
         $webserver->method('rebuildConfig')->willReturnCallback(function (): void {
             if ($this->reloadFailures > 0) {
                 $this->reloadFailures--;

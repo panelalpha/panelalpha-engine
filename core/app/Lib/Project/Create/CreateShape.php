@@ -24,16 +24,28 @@ final class CreateShape
 
     public const SOURCE_WORDPRESS = 'wordpress';
 
+    public const SOURCE_TEMPLATE = 'template';
+
+    public const SOURCE_BACKUP = 'backup';
+
+    public const SOURCE_IMAGE = 'image';
+
+    /** The sources read from a backup store: the restored project is of the kind its manifest says. */
+    public const STORED_SOURCE_TYPES = [self::SOURCE_TEMPLATE, self::SOURCE_BACKUP];
+
     public const SOURCE_TYPES = [
         self::SOURCE_NONE,
         self::SOURCE_GIT,
         self::SOURCE_ARCHIVE,
         self::SOURCE_PROJECT,
         self::SOURCE_WORDPRESS,
+        self::SOURCE_TEMPLATE,
+        self::SOURCE_BACKUP,
+        self::SOURCE_IMAGE,
     ];
 
     /** What an attach to an existing project takes: the source types that deploy into one. */
-    public const ATTACHABLE_SOURCE_TYPES = [self::SOURCE_GIT, self::SOURCE_ARCHIVE, self::SOURCE_PROJECT];
+    public const ATTACHABLE_SOURCE_TYPES = [self::SOURCE_GIT, self::SOURCE_ARCHIVE, self::SOURCE_PROJECT, self::SOURCE_TEMPLATE, self::SOURCE_BACKUP, self::SOURCE_IMAGE];
 
     public const AUTH_NONE = 'none';
 
@@ -71,6 +83,7 @@ final class CreateShape
             'device_write_bps' => 'device_write_bps',
             'bandwidth' => 'bandwidth_limit',
             'mysql_databases' => 'mysql_databases_limit',
+            'pgsql_databases' => 'pgsql_databases_limit',
             'ftp_accounts' => 'ftp_accounts_limit',
             'sftp_accounts' => 'sftp_accounts_limit',
             'addon_domains' => 'addon_domains_limit',
@@ -101,11 +114,17 @@ final class CreateShape
         self::SOURCE_ARCHIVE => ['upload_id', 'url', 'path'],
         self::SOURCE_PROJECT => ['from', 'copy_databases'],
         self::SOURCE_WORDPRESS => ['title', 'admin', 'locale', 'version'],
+        self::SOURCE_TEMPLATE => ['container', 'name', 'wordpress'],
+        self::SOURCE_BACKUP => ['container', 'project', 'backup'],
+        self::SOURCE_IMAGE => ['image', 'port', 'volumes', 'command', 'auth'],
     ];
 
     public const AUTH_KEYS = ['type', 'token', 'key'];
 
     public const WORDPRESS_ADMIN_KEYS = ['user', 'email', 'password'];
+
+    /** The administrator a WordPress made from a template gets. */
+    public const TEMPLATE_WORDPRESS_KEYS = ['admin_user', 'admin_email', 'admin_password'];
 
     /** The flat body's own spelling of a field the typed body has elsewhere. */
     public const LEGACY_FIELDS = [
@@ -121,6 +140,7 @@ final class CreateShape
         'device_write_bps' => 'limits.device_write_bps',
         'bandwidth_limit' => 'limits.bandwidth',
         'mysql_databases_limit' => 'limits.mysql_databases',
+        'pgsql_databases_limit' => 'limits.pgsql_databases',
         'ftp_accounts_limit' => 'limits.ftp_accounts',
         'sftp_accounts_limit' => 'limits.sftp_accounts',
         'addon_domains_limit' => 'limits.addon_domains',
@@ -177,7 +197,7 @@ final class CreateShape
     public static function impliedRuntime(string $sourceType): ?string
     {
         return match ($sourceType) {
-            self::SOURCE_GIT, self::SOURCE_ARCHIVE => self::RUNTIME_CONTAINER,
+            self::SOURCE_GIT, self::SOURCE_ARCHIVE, self::SOURCE_IMAGE => self::RUNTIME_CONTAINER,
             self::SOURCE_WORDPRESS => self::RUNTIME_PHP_HOSTING,
             default => null,
         };

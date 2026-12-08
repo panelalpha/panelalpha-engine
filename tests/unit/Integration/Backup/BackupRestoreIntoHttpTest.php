@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Queue;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\LocalRoot;
 use Tests\Support\RecordingMysql;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class BackupRestoreIntoHttpTest extends TestCase
@@ -223,6 +224,32 @@ class BackupRestoreIntoHttpTest extends TestCase
         $response->assertJsonPath('problems.0.code', 'restore_into_database_unsupported');
         $this->assertStringContainsString("Database '{$shop}'", (string) $response->json('problems.0.message'));
         $this->assertStringContainsString("'{$shop}user'", (string) $response->json('problems.0.message'));
+        $this->assertNull(User::findByUsername('copyproj'));
+        Queue::assertNothingPushed();
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function runtimes(): iterable
+    {
+        yield 'container' => [true];
+        yield 'php hosting' => [false];
+    }
+
+    /** A new project could not be given the PostgreSQL users that sign in to the backup's databases. */
+    #[DataProvider('runtimes')]
+    public function test_a_backup_holding_a_postgresql_database_is_refused_before_anything_is_created(bool $container): void
+    {
+        $source = $container ? $this->dindUser() : $this->classicUser();
+        $backup = $this->completedBackup($source, $this->localContainer());
+        $this->addDatabaseItem($backup, $source->getMysqlPrefix().'wp');
+        $this->addDatabaseItem($backup, $source->getMysqlPrefix().'app', 'pgsql_database');
+
+        $response = $this->postJson($this->uri($source, $backup), ['new_username' => 'copyproj', 'domain' => 'copyproj.test']);
+
+        $this->assertSame(422, $response->getStatusCode(), (string) $response->getContent());
+        $response->assertJsonPath('problems.0.field', 'backup');
+        $response->assertJsonPath('problems.0.code', 'restore_into_pgsql_unsupported');
+        $this->assertStringContainsString($source->getMysqlPrefix().'app', (string) $response->json('problems.0.message'));
         $this->assertNull(User::findByUsername('copyproj'));
         Queue::assertNothingPushed();
     }
@@ -507,13 +534,13 @@ class BackupRestoreIntoHttpTest extends TestCase
         return $backup->fresh(['container', 'items']);
     }
 
-    private function addDatabaseItem(BackupRecord $backup, string $name): void
+    private function addDatabaseItem(BackupRecord $backup, string $name, string $type = 'database'): void
     {
         $item = new BackupItem();
         $item->backup_id = $backup->id;
         $item->remote_path = $backup->username.'/'.$backup->id.'/'.$name.'.sql.gz';
         $item->size_bytes = 1;
-        $item->details = ['type' => 'database', 'name' => $name, 'sha256' => hash('sha256', $name)];
+        $item->details = ['type' => $type, 'name' => $name, 'sha256' => hash('sha256', $name)];
         $item->save();
         $backup->unsetRelation('items');
     }

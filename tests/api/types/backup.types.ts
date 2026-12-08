@@ -8,6 +8,8 @@ export interface BackupContainer {
   has_credentials: boolean;
   /** The store a backup that names none goes to. */
   default?: boolean;
+  /** The engine only reads from the store: nothing is written into it or deleted from it. */
+  read_only?: boolean;
   created_at?: string;
   updated_at?: string;
 }
@@ -17,6 +19,7 @@ export interface CreateBackupContainerRequest {
   driver: BackupDriver;
   location: string;
   credentials?: Record<string, unknown> | null;
+  read_only?: boolean;
 }
 
 export interface UpdateBackupContainerRequest {
@@ -24,6 +27,8 @@ export interface UpdateBackupContainerRequest {
   driver?: BackupDriver;
   location?: string;
   credentials?: Record<string, unknown> | null;
+  default?: boolean;
+  read_only?: boolean;
 }
 
 export interface BackupItem {
@@ -31,7 +36,7 @@ export interface BackupItem {
   remote_path: string;
   size_bytes: number;
   details: {
-    type?: 'files' | 'volume' | 'database';
+    type?: 'files' | 'config' | 'volume' | 'database' | 'manifest';
     name?: string;
     scope?: string;
     sha256?: string;
@@ -49,6 +54,8 @@ export interface BackupRecord {
   async_status: Record<string, unknown> | null;
   error: string | null;
   size_bytes?: number;
+  /** null: plain or no manifest; `{recorded: false}`: written before the engine recorded it, so unknown. */
+  encryption?: ManifestEncryption | { recorded: false } | null;
   created_at?: string;
   updated_at?: string;
   container?: BackupContainer;
@@ -61,6 +68,27 @@ export interface KeptBackupRecord extends BackupRecord {
   project_deleted_at: string;
   project_kind: 'container' | 'php_hosting' | null;
   expires_at: string | null;
+}
+
+/** GET /backup-containers/{container}/templates/{name}. */
+export interface BackupTemplate {
+  name: string;
+  container_id: number;
+  size_bytes: number;
+  created_at: string | null;
+  encryption: ManifestEncryption | null;
+  manifest: Record<string, unknown>;
+  items_present: string[];
+  missing: string[];
+}
+
+/** One row of GET /backup-containers/{container}/templates. */
+export interface BackupTemplateSummary {
+  name: string;
+  complete: boolean;
+  size_bytes: number;
+  encryption: ManifestEncryption | null;
+  error?: string;
 }
 
 export interface CreateProjectBackupRequest {
@@ -105,4 +133,44 @@ export interface SetBackupScheduleRequest {
   files?: boolean;
   databases?: boolean;
   enabled?: boolean;
+}
+
+/** How a manifest's secret values are sealed, and whether this engine holds the key. */
+export interface ManifestEncryption {
+  cipher: string;
+  key_fingerprint: string;
+  readable: boolean;
+}
+
+/** GET and PUT /system/backup-key, and DELETE /system/backup-key/{fingerprint}. */
+export interface BackupKey {
+  set: boolean;
+  fingerprint: string | null;
+  set_at: string | null;
+  cipher: string;
+  earlier: { fingerprint: string; set_at: string | null }[];
+  unreadable: boolean;
+}
+
+/** One row of GET /backup-containers/{container}/stored-backups. */
+export interface StoredBackupSummary {
+  project: string;
+  backup: number;
+  created_at: string | null;
+  kind: string | null;
+  contents: { files: boolean; databases: boolean } | null;
+  size_bytes: number;
+  runtime: string | null;
+  encryption: ManifestEncryption | null;
+  error?: string;
+}
+
+/** GET /backup-containers/{container}/stored-backups/{project}/{backup}. */
+export interface StoredBackup extends StoredBackupSummary {
+  container_id: number;
+  manifest: Record<string, unknown>;
+  items_present: string[];
+  missing: string[];
+  restorable: boolean;
+  refusal: { code: string; message: string } | null;
 }

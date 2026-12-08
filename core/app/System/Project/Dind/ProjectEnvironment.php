@@ -45,6 +45,12 @@ class ProjectEnvironment
      */
     private const NEW_NESTED_COPY = 0644;
 
+    /**
+     * Variables the image or Docker sets for the process itself. A template lists them to document what the app reads
+     * (`PATH=` in cookout's); empty through `env_file:`, `PATH` leaves runc no `docker-entrypoint.sh` to find.
+     */
+    private const PROCESS_VARIABLES = ['PATH', 'HOME', 'HOSTNAME', 'USER', 'SHELL', 'PWD', 'TMPDIR', 'LD_LIBRARY_PATH'];
+
     private DindProject $dind;
 
     public function __construct(DindProject $dind)
@@ -1120,7 +1126,8 @@ class ProjectEnvironment
 
     /**
      * A template's fill-in-the-blank values, commented out: through `env_file:` they would
-     * beat the image's own `ENV` default. Keys the account set are a person's answer and kept.
+     * beat the image's own `ENV` default. So is an empty process variable ({@see PROCESS_VARIABLES}),
+     * which would empty the image's `PATH` or `HOME`. Keys the account set are a person's answer and kept.
      *
      * @param  array<string, string>  $overrides
      * @return array{0: string, 1: list<string>} contents, the keys left out
@@ -1131,9 +1138,7 @@ class ProjectEnvironment
         $rows = [];
         foreach (EnvFile::parse($contents) as $row) {
             $key = self::variableKey($row);
-            if ($key !== '' && ! isset($overrides[$key])
-                && ComposePlaceholders::isTemplatePlaceholder((string) ($row['value'] ?? ''))
-            ) {
+            if ($key !== '' && ! isset($overrides[$key]) && self::isTemplateBlank($key, (string) ($row['value'] ?? ''))) {
                 $blanks[] = $key;
                 $rows[] = [
                     'type' => 'comment',
@@ -1147,6 +1152,12 @@ class ProjectEnvironment
         }
 
         return $blanks === [] ? [$contents, []] : [EnvFile::serialise($rows), $blanks];
+    }
+
+    private static function isTemplateBlank(string $key, string $value): bool
+    {
+        return ComposePlaceholders::isTemplatePlaceholder($value)
+            || (in_array($key, self::PROCESS_VARIABLES, true) && trim(trim($value), '"\'') === '');
     }
 
     /**
@@ -1235,6 +1246,22 @@ class ProjectEnvironment
         $this->materializeComposeEnvFiles($this->dind->userAppDirPath(), $this->dind->userModel()->getChownString());
     }
 
+    /**
+     * The nested `.env` copies alone, for a build that runs before {@see apply()}: a PHP project's frontend is
+     * compiled while its strategy is applied, and a Vite or Next.js package in it reads its own `.env`. The root
+     * `.env` is left to apply(), which would take one already there for the checkout's own. apply() skips the
+     * copies made here, so each is written once.
+     */
+    public function materializeNestedEnvExamplesForBuild(string $projectDir, ?string $chown): void
+    {
+        $logger = $this->dind->shell()->logger();
+        foreach (EnvFile::nestedEnvExampleCopies($projectDir) as $copy) {
+            if (str_contains($copy['relative'], '/')) {
+                $this->materializeNestedEnvExample($copy, $projectDir, $chown, $logger);
+            }
+        }
+    }
+
     private function materializeNestedEnvExamples(string $projectDir, ?string $chown): void
     {
         $logger = $this->dind->shell()->logger();
@@ -1261,9 +1288,13 @@ class ProjectEnvironment
             ? ''
             : (EnvFile::asUtf8((string) $fs->fileGetContents($copy['example'])) ?? '');
         $replaced = [];
+        $filled = [];
         if ($contents !== '' && self::isTemplateFile($copy['example'])) {
             [$contents, $replaced, $shaped] = $this->withTemplateSecretsReplaced($contents);
             self::logShapedSecrets($shaped, $copy['relative'], $logger);
+            // A blank the app signs with itself (Ignidash's BETTER_AUTH_SECRET) is set at the root the
+            // same way: an empty one reaches the container from env_file and fails its first service.
+            [$contents, $filled] = self::withBlankOwnSecretsFilled($contents, $this->secretSeed());
         }
         if ($contents !== '') {
             $contents = self::withoutComposeRejectedLines(
@@ -1273,14 +1304,15 @@ class ProjectEnvironment
             );
         }
         $fs->writeFileReplacingPath($copy['dest'], $contents, $chown, $this->envMode($copy['dest'], self::NEW_NESTED_COPY));
-        self::logNestedCopy($copy, $replaced, $logger);
+        self::logNestedCopy($copy, $replaced, $filled, $logger);
     }
 
     /**
      * @param  array{example: string, dest: string, relative: string}  $copy
      * @param  list<string>  $replaced
+     * @param  list<string>  $filled
      */
-    private static function logNestedCopy(array $copy, array $replaced, ?DeployLogger $logger): void
+    private static function logNestedCopy(array $copy, array $replaced, array $filled, ?DeployLogger $logger): void
     {
         $logger?->info(
             $copy['example'] === ''
@@ -1289,6 +1321,9 @@ class ProjectEnvironment
         );
         foreach ($replaced as $key) {
             $logger?->info("Replaced the published placeholder in {$key} of {$copy['relative']} with a generated secret");
+        }
+        if ($filled !== []) {
+            $logger?->info("Generated the app's own signing secrets {$copy['relative']} leaves empty: ".implode(', ', $filled));
         }
     }
 

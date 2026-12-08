@@ -16,6 +16,7 @@ use App\Lib\Deploy\Plan\PlanCorrection;
 use App\Lib\Deploy\Plan\PlanCorrections;
 use App\Lib\Deploy\Platform\DeployPlan;
 use App\Lib\Deploy\Platform\DeployPlanContext;
+use App\Lib\Deploy\Platform\Runtime\GoRuntime;
 use App\Lib\Deploy\Platform\Runtime\HostNodeBuild;
 use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 use App\Lib\Deploy\Platform\Runtime\RustRuntimeLibraries;
@@ -444,6 +445,39 @@ class HostCompileFallbacksTest extends TestCase
         $this->assertSame(['maven:3.9-eclipse-temurin-21', 'maven:3.9-eclipse-temurin-25'], array_column($system->builds, 2));
         $this->assertContains('The build refused the JDK in maven:3.9-eclipse-temurin-21; compiling again with'
             .' maven:3.9-eclipse-temurin-25, the JDK it asked for', $this->lines());
+    }
+
+    public function test_a_go_build_that_needs_cgo_is_compiled_again_and_run_on_the_debian_image(): void
+    {
+        $this->deploy = DeployLogger::start($this->username);
+        $this->write('go.mod', "module example.com/app\n\ngo 1.22\n");
+        $this->write('main.go', "package main\n\nimport _ \"github.com/bytecodealliance/wasmtime-go/v50\"\n\nfunc main() {}\n");
+        $writer = $this->createMock(ComposeWriter::class);
+        $writer->expects($this->once())->method('replaceAppImage')->with('golang:1.22-alpine', 'golang:1.22-bookworm', '1001:1001')->willReturn(true);
+
+        $system = $this->compile([
+            'exits' => [[1, "engine.go:12:2: undefined: Engine\n".GoRuntime::CGO_MARKER."github.com/bytecodealliance/wasmtime-go/v50"], [0, '']],
+            'composeWriter' => $writer,
+        ]);
+
+        $this->assertSame(['golang:1.22-alpine', 'golang:1.22-bookworm'], array_column($system->builds, 2));
+        $this->assertSame($system->builds[0][4], $system->builds[1][4]);
+        $this->assertContains('The Go build needs cgo for github.com/bytecodealliance/wasmtime-go/v50 and golang:1.22-alpine has no C compiler;'
+            .' compiling again in golang:1.22-bookworm, which the app then runs on', $this->lines());
+    }
+
+    public function test_a_go_build_failing_for_another_reason_is_not_compiled_again(): void
+    {
+        $this->deploy = DeployLogger::start($this->username);
+        $this->write('go.mod', "module example.com/app\n\ngo 1.22\n");
+        $this->write('main.go', "package main\n\nfunc main() { GetBuildTime() }\n");
+
+        try {
+            $this->compile(['exits' => [[1, 'main.go:3:15: undefined: GetBuildTime']]]);
+            $this->fail('the compile must fail');
+        } catch (\Exception $e) {
+            $this->assertSame('main.go:3:15: undefined: GetBuildTime', $e->getMessage());
+        }
     }
 
     public function test_a_php_project_without_a_package_json_has_no_frontend_to_build(): void

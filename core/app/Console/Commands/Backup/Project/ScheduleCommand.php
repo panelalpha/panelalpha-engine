@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Backup\Project;
 
+use App\Exceptions\BackupContainerReadOnlyException;
 use App\Models\BackupContainer;
 use App\Models\BackupSchedule;
 use App\Models\User;
@@ -74,6 +75,11 @@ class ScheduleCommand extends Command
 
         $container = $this->resolveContainer($schedule);
         if ($container === null) {
+            return 1;
+        }
+        if ($container->read_only) {
+            $this->error(BackupContainerReadOnlyException::of($container, "no automatic backup of '{$user->username}' can be taken into it")->getMessage());
+
             return 1;
         }
 

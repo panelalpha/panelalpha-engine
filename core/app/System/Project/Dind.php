@@ -371,6 +371,11 @@ class Dind implements DeployableDindProject, Runtime
         $this->accountTeardown()->cancelRunningDeploy();
     }
 
+    public function takeDownFirstDeployStack(): bool
+    {
+        return $this->accountTeardown()->takeDownFirstDeployStack();
+    }
+
     public function preCheckFromSources(): void
     {
         $this->assertHostHasRoomToDeploy();
@@ -385,14 +390,15 @@ class Dind implements DeployableDindProject, Runtime
 
     /**
      * Every deploy path passes through prepareFromSources(), and a git deploy through preCheckFromSources() before its
-     * clone. A full host is not the app's failure, so it is recorded as a refusal, not a broken deploy.
+     * clone. A full host is not the app's failure, so it is recorded as a refusal, not a broken deploy; build caches,
+     * which no running application needs, go first.
      */
     private function assertHostHasRoomToDeploy(): void
     {
         $refusal = (new HostDiskGuard(
             $this->system(),
             HostDiskGuard::minimumFrom(config('deploy.host_min_free'))
-        ))->refusal();
+        ))->refusalAfterReclaim($this, fn (string $line) => $this->shell()->logger()?->info($line));
         if ($refusal === null) {
             return;
         }

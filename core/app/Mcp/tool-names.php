@@ -58,6 +58,9 @@ return [
     'PUT /projects/{username}/overlay' => 'project_overlay_set',
     'DELETE /projects/{username}/overlay' => 'project_overlay_delete',
     'DELETE /projects/{username}/password' => 'project_password_unset',
+    'GET /projects/{username}/ip-access' => 'ip_access_list',
+    'POST /projects/{username}/ip-access/rules' => 'ip_access_rule_add',
+    'DELETE /projects/{username}/ip-access/rules/{id}' => 'ip_access_rule_delete',
     'GET /projects/{username}/usage' => 'project_usage',
     'GET /projects/{username}/metrics/history' => 'project_metrics_history',
     'GET /projects/{username}/bandwidth' => 'project_bandwidth',
@@ -163,6 +166,23 @@ return [
     'DELETE /projects/{username}/mysql/privileges/{dbuser}/{dbname}' => 'mysql_privileges_revoke',
     'GET /projects/{username}/mysql/server-info' => 'mysql_server_info',
     'POST /projects/{username}/mysql/phpmyadmin-sso-token' => 'phpmyadmin_sso_token_create',
+
+    // PostgreSQL. As above, these "users" are PostgreSQL accounts, not projects.
+    'GET /projects/{username}/pgsql/databases' => 'pgsql_database_list',
+    'POST /projects/{username}/pgsql/databases' => 'pgsql_database_create',
+    'GET /projects/{username}/pgsql/databases/{dbname}' => 'pgsql_database_get',
+    'DELETE /projects/{username}/pgsql/databases/{dbname}' => 'pgsql_database_delete',
+    'PUT /projects/{username}/pgsql/databases/{dbname}/rename' => 'pgsql_database_rename',
+    'GET /projects/{username}/pgsql/users' => 'pgsql_user_list',
+    'POST /projects/{username}/pgsql/users' => 'pgsql_user_create',
+    'GET /projects/{username}/pgsql/users/{dbuser}' => 'pgsql_user_get',
+    'DELETE /projects/{username}/pgsql/users/{dbuser}' => 'pgsql_user_delete',
+    'PUT /projects/{username}/pgsql/users/{dbuser}/rename' => 'pgsql_user_rename',
+    'PUT /projects/{username}/pgsql/users/{dbuser}/change-password' => 'pgsql_user_change_password',
+    'GET /projects/{username}/pgsql/privileges/{dbuser}/{dbname}' => 'pgsql_privileges_get',
+    'PUT /projects/{username}/pgsql/privileges/{dbuser}/{dbname}' => 'pgsql_privileges_set',
+    'DELETE /projects/{username}/pgsql/privileges/{dbuser}/{dbname}' => 'pgsql_privileges_revoke',
+    'GET /projects/{username}/pgsql/server-info' => 'pgsql_server_info',
 
     // Cron jobs
     'GET /projects/{username}/cron-jobs' => 'cron_job_list',
@@ -360,6 +380,10 @@ return [
     'DELETE /system/build-caches' => 'system_build_cache_remove',
     'GET /system/update' => 'system_update_check',
     'PUT /system/update' => 'system_update',
+    'GET /system/webserver' => 'system_webserver_get',
+    'PUT /system/proxy-server' => 'system_proxy_server_set',
+    'PUT /system/php-webserver' => 'system_php_webserver_set',
+    // Deprecated: PUT /system/php-webserver. Its name stays, as saved prompts and allow-lists use it.
     'PUT /system/change-webserver' => 'system_webserver_change',
     'PUT /system/webserver-config' => 'system_webserver_config_set',
     'PUT /system/reset-webserver-panel-password' => 'system_webserver_password_reset',
@@ -368,18 +392,24 @@ return [
     'DELETE /system/overlay' => 'system_overlay_delete',
     'GET /system/backup-settings' => 'system_backup_settings_get',
     'PUT /system/backup-settings' => 'system_backup_settings_set',
+    'GET /system/backup-key' => 'system_backup_key_get',
+    'PUT /system/backup-key' => 'system_backup_key_set',
+    'DELETE /system/backup-key/{fingerprint}' => 'system_backup_key_delete',
     'GET /system/ssl-config' => 'system_ssl_config_get',
     'PUT /system/ssl-config' => 'system_ssl_config_set',
     'PUT /system/engine-certificate' => 'system_engine_cert_request',
     'GET /system/exim-config' => 'system_exim_config_get',
     'PUT /system/exim-config' => 'system_exim_config_set',
     'POST /system/exim-send-test-email' => 'system_test_email_send',
+    'GET /system/mail/failures' => 'system_mail_failure_list',
     // What `pae configure` changes, one area each: in the engine database over .env-core, except the site database's
     // sizes, which compose reads and the root broker writes.
     'GET /system/engine-address' => 'system_engine_address_get',
     'PUT /system/engine-address' => 'system_engine_address_set',
     'GET /system/prewarm' => 'system_prewarm_get',
     'PUT /system/prewarm' => 'system_prewarm_set',
+    'GET /system/recipes' => 'system_recipes_get',
+    'PUT /system/recipes' => 'system_recipes_set',
     'GET /system/sites-db' => 'system_sites_db_get',
     'PUT /system/sites-db' => 'system_sites_db_set',
     'GET /system/telemetry' => 'system_telemetry_get',
@@ -460,6 +490,15 @@ return [
     'GET /backups/kept' => 'kept_backup_list',
     'GET /backups/kept/{id}' => 'kept_backup_get',
     'DELETE /backups/kept/{id}' => 'kept_backup_delete',
+    'POST /backups/kept/{id}/restore-into' => 'kept_backup_restore_into',
+    // Named templates in a backup store; no row of this engine records them.
+    'POST /projects/{username}/templates' => 'template_create',
+    'GET /backup-containers/{container}/templates' => 'template_list',
+    'GET /backup-containers/{container}/templates/{name}' => 'template_get',
+    'DELETE /backup-containers/{container}/templates/{name}' => 'template_delete',
+    // Project backups in a backup store, read by their manifests whichever engine wrote them.
+    'GET /backup-containers/{container}/stored-backups' => 'stored_backup_list',
+    'GET /backup-containers/{container}/stored-backups/{project}/{backup}' => 'stored_backup_get',
 
     // WordPress site migrations. username here is the wp-admin account on the
     // source site, not a hosting project name.

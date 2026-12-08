@@ -53,6 +53,7 @@ class McpActivityLog extends Model
         'access_key',
         'api_key',
         'license_key',
+        'encryption_key',
     ];
 
     /**

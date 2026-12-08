@@ -34,6 +34,14 @@ curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh
 
 A few minutes later the engine is running. It prints its addresses and a command to connect your assistant. For a name of your own, or a VPS the internet cannot reach by IP, read [Troubleshooting](#troubleshooting) before you install.
 
+**Choose the PHP webserver now.** PHP sites are served by Apache inside each project's container unless you pick one shared webserver for all of them. Picking it at install time costs nothing, because there are no projects yet. Switching later rebuilds every project, and each site is down while its own project is rebuilt. Add `--php-webserver` with `apache`, `nginx`, `litespeed` or `openlitespeed`:
+
+```bash
+curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --php-webserver openlitespeed
+```
+
+`account`, the default, keeps Apache in each container. LiteSpeed starts on its trial. On an engine that is already installed, the option changes nothing, and the installer prints the command that switches instead. How each choice serves a request: [Request flow](../05-capabilities/request-flow.md).
+
 ## One-line app installation command
 
 You can install the engine and put an application from a git repository online in one command. Use the web address of the repository, the one you would open in a browser. The installer finishes setting up the engine, then creates a new **project** from that repository. It picks the project name and the site's address for you.
@@ -214,6 +222,15 @@ This covers offices, home connections, some cloud providers and a VPS with only 
 curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --domain panel.example.com --no-local-ip --enable-nat
 ```
 
+**The panel's setup wizard refuses the address I opened, or the panel is at an address no one reaches (NAT).**
+The panel finishes its setup and logs in only at its own address (`APP_URL`), the one the install printed. With no `--panel-url`, a server behind NAT gets the public address of its network only when that address leads back to the server (443 forwarded to it, or a 1:1 NAT); otherwise it gets the server's own address, and the install says which one it chose and why. A later run without `--panel-url` (an update or redeploy of the panel) keeps the address the panel already has. To move the panel to another name or address, run its install line again with `--panel-url`; the panel and its data stay as they are:
+
+```bash
+curl --proto '=https' -fsSL https://get.panelalpha.com/single-server-community | sh -s -- --panel-url https://panel.example.com
+```
+
+Use your own edition in the address (`single-server-pro`, `single-server-business`, `multi-server-business`). Do not edit the panel's `.env` or run `docker compose up` for the panel on the server itself: the engine renders that `.env` again from its own record, and a `docker compose up` on the server starts a second panel container (`project-panel-1`) that cannot take ports 80 and 443. Remove such a leftover with `docker rm -f project-panel-1`.
+
 **I want a real certificate on an engine that is already self-signed.**
 Point a name of your own at the VPS at your DNS provider and wait until it resolves. **Getting the certificate stops the web server for every site while Let's Encrypt checks the name.** The engine stops a request that hangs after 600 seconds (120 for a renewal), and the sites come back. When the certificate already covers that name and is not due for renewal, the request changes nothing and the sites keep running.
 
@@ -230,7 +247,7 @@ The installer has a handful more, for testing and for support to point you at. S
 The engine itself is up. Read the message at the end of the install, or run `pae project:create --repo …` again with the same URL. For a private repository, include `--git-token`. If the deploy finished but the application does not look right, ask your assistant to read the deploy log, or see [Reading errors](reading-errors.md).
 
 **The installer warned that project disk limits will not be enforced.**
-The installer turns on disk quota for the disk that holds `/home`, so a project's disk and file-count limits actually stop it writing. It does this with its own service, `panelalpha-quota`, which turns quota back on at every boot before Docker starts the projects and keeps the limits already set; `/etc/fstab` is not changed, and a quota option an older version added there is left as it is. It only does this itself on ext4. On XFS the warning tells you the one setting to add and asks for a restart. On anything else, or inside a container, limits are recorded but not enforced. To leave quota off on purpose, install with `--no-quota`.
+The installer turns on disk quota for the disk that holds `/home`, so a project's disk and file-count limits actually stop it writing. It does this with its own service, `panelalpha-quota`, which turns quota back on at every boot before Docker starts the projects and keeps the limits already set; `/etc/fstab` is not changed, and a quota option an older version added there is left as it is. It only does this itself on ext4. On XFS the warning tells you the one setting to add and asks for a restart. On anything else, or inside a container, limits are recorded but not enforced. To leave quota off on purpose, install with `--no-quota`. Ubuntu's cloud kernels keep the quota module in `linux-modules-extra-<kernel>`, which cloud images leave out, so the installer adds that package for the running kernel (about 110 MB) when the module is missing. A kernel update does not bring the package along for the new kernel, so the engine checks at every start and daily, installs the package for the kernel it booted into, and turns quota back on; when it cannot, `system_info` reports `quota_module` as failing, with the reason.
 
 **The project homes are mounted `nosuid,nodev`.**
 The installer mounts `/home` with those two options, so a file a project leaves in its home can never run as a privileged program or act as a device on the server. Applications in projects are not affected. It does this with its own service, `panelalpha-home-mounts`, which runs at every boot before Docker starts the projects; `/etc/fstab` is not changed. When `/home` is a folder on the system disk, the service mounts it onto itself with the two options; when it is a disk of its own, the service remounts that disk with them. `systemctl status panelalpha-home-mounts` shows whether it worked. To leave `/home` as it is, run the installer with `PANELALPHA_HOME_HARDENING=0` set, for example `curl --proto '=https' -fsSL https://get.panelalpha.com/engine | PANELALPHA_HOME_HARDENING=0 sh`. The uninstaller removes the service.
@@ -258,7 +275,7 @@ The source site sends the import to the engine's default IPv4, or to the public 
 On traditional PHP hosting, git runs on the VPS itself, and the engine holds each pull to the address it has just checked, so a name that changes its answer cannot lead the pull into your server's own network. git older than 2.37 ignores that setting without saying so, so the engine refuses the pull rather than run it unchecked. Ubuntu 22.04 ships git 2.34, and the installer warns about it. Upgrade git on the VPS (the git-core PPA that git-scm.com lists for Ubuntu has a current one), or add the git host's name to `EGRESS_ALLOW_HOSTS` as above to pull from it without the hold. The engine notices an upgraded git within an hour. Projects that run in their own container are not affected.
 
 **I want a different webserver.**
-Not supported. Sites are served through nginx-proxy only.
+A request goes proxy server → PHP webserver → PHP. The proxy server, nginx-proxy, always answers on 80 and 443: it does TLS, the Docker projects and the panel. The PHP webserver behind it, which serves your PHP sites, is your choice. By default (`account`) that is Apache inside each project's container. To serve every PHP site with one Apache, nginx, LiteSpeed or OpenLiteSpeed instead, install with `--php-webserver <apache|nginx|litespeed|openlitespeed>`, or on an installed engine run `bash /opt/panelalpha/shared-hosting/webserver.sh --php-webserver <apache|nginx|litespeed|openlitespeed>` (`--php-webserver account` goes back), or use `PUT /api/system/php-webserver`. The site files and PHP stay in each project; only the webserver in between changes. LiteSpeed takes a serial number with `--serial-no=<serial>` and otherwise starts on its trial. An Engine 2.x that had another webserver on 80 and 443 keeps it this way on its update; an Engine 1.0 is not updated in place. If you would rather keep that webserver on 80 and 443 itself, as before 2.5, `bash /opt/panelalpha/shared-hosting/webserver.sh --proxy-server <apache|nginx|litespeed|openlitespeed>` does it, and nginx-proxy then works internally for Docker projects and the panel only; `--proxy-server nginx-proxy` goes back. The whole flow, and what a switch does: [Request flow](../05-capabilities/request-flow.md).
 
 **The installer refuses my operating system.**
 It is not one of the five listed in [Before you start](#before-you-start). Use a supported version.

@@ -3,6 +3,7 @@
 namespace App\System\Project\PhpHosting\WordPress;
 
 use Closure;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Named core operations for a PHP hosting WordPress install. Any is-installed exit other than 0 or 1 is a failure,
@@ -13,6 +14,9 @@ final class Core
     public const VERSION_FILE = 'wp-includes/version.php';
 
     private const DEFAULT_LOCALE = 'en_US';
+
+    /** The structure WordPress itself sets while it installs, when its check that pretty links work passes. */
+    public const PRETTY_PERMALINKS = '/%year%/%monthnum%/%day%/%postname%/';
 
     public const STATE_INSTALLED = 'installed';
 
@@ -108,7 +112,7 @@ final class Core
      */
     private function notInstalledState(array $result): string
     {
-        $output = $this->output($result);
+        $output = self::output($result);
         foreach (self::NOT_INSTALLED_REASONS as $message => $state) {
             if (str_contains($output, $message)) {
                 return $state;
@@ -129,12 +133,12 @@ final class Core
             return self::STATE_NO_DB_CLIENT;
         }
         if (($probe['exit_code'] ?? 1) === 0) {
-            return $this->withoutPhpDiagnostics($isInstalledOutput) === ''
+            return self::withoutPhpDiagnostics($isInstalledOutput) === ''
                 ? self::STATE_NOT_INSTALLED
                 : self::STATE_UNKNOWN;
         }
 
-        return preg_match(self::MYSQL_CLIENT_ERROR_PATTERN, $this->output($probe)) === 1
+        return preg_match(self::MYSQL_CLIENT_ERROR_PATTERN, self::output($probe)) === 1
             ? self::STATE_DB_UNREACHABLE
             : self::STATE_UNKNOWN;
     }
@@ -142,16 +146,16 @@ final class Core
     /**
      * @param  array{exit_code?: int, stdout?: string, stderr?: string}  $result
      */
-    private function output(array $result): string
+    public static function output(array $result): string
     {
         return trim(($result['stderr'] ?? '')."\n".($result['stdout'] ?? ''));
     }
 
-    private function withoutPhpDiagnostics(string $output): string
+    public static function withoutPhpDiagnostics(string $output): string
     {
         $lines = array_filter(
             preg_split('/\R/', $output) ?: [],
-            fn (string $line): bool => trim($line) !== '' && preg_match(self::PHP_DIAGNOSTIC_PATTERN, ltrim($line)) !== 1,
+            static fn (string $line): bool => trim($line) !== '' && preg_match(self::PHP_DIAGNOSTIC_PATTERN, ltrim($line)) !== 1,
         );
 
         return implode("\n", $lines);
@@ -222,10 +226,41 @@ final class Core
         }
         $result = $this->cli->runOrFail($args);
         $this->announceInstall($this->cli->installedPath());
+        if (! $this->cli->runsInContainer()) {
+            $this->prettyPermalinksIfLeftPlain();
+        }
 
         return [
             'message' => trim($result['stdout']),
         ];
+    }
+
+    /**
+     * WordPress turns pretty permalinks on while it installs only when a request from the new site to itself answers
+     * (wp_install_maybe_enable_pretty_permalinks); on a host with a self-signed certificate, or that cannot reach
+     * itself, the install keeps plain links and /sample-page/ answers 404. On PHP hosting every engine webserver
+     * rewrites (nginx sends a missing path to index.php, the engine's WP-CLI writes .htaccess for Apache and
+     * LiteSpeed), so an install left plain gets the structure WordPress picks when its own check passes. Not in a
+     * project's own containers, whose webserver is the app's. A failure here leaves the install as WordPress made it.
+     */
+    private function prettyPermalinksIfLeftPlain(): void
+    {
+        try {
+            $current = $this->cli->run(['option', 'get', 'permalink_structure']);
+            if ($current['exit_code'] !== 0 || trim($current['stdout']) !== '') {
+                return;
+            }
+            $set = $this->cli->run(['rewrite', 'structure', self::PRETTY_PERMALINKS, '--hard']);
+            $failure = $set['exit_code'] === 0 ? null : trim($set['stderr'] ?: $set['stdout']);
+        } catch (\Throwable $e) {
+            $failure = $e->getMessage();
+        }
+        if ($failure !== null) {
+            try {
+                Log::warning('WordPress was installed with plain permalinks; setting '.self::PRETTY_PERMALINKS." failed: {$failure}");
+            } catch (\Throwable) {
+            }
+        }
     }
 
     /**

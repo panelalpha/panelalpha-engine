@@ -224,7 +224,7 @@ class TokenAbilitiesTest extends TestCase
         $scoped = $this->toolNamesOf(TokenAbilities::build(api: false, mcp: true, projects: ['alice']));
         $unscoped = $this->toolNamesOf(TokenAbilities::build(api: false, mcp: true));
 
-        foreach (['kept_backup_list', 'kept_backup_get', 'kept_backup_delete'] as $tool) {
+        foreach (['kept_backup_list', 'kept_backup_get', 'kept_backup_delete', 'kept_backup_restore_into'] as $tool) {
             $this->assertNotContains($tool, $scoped);
             $this->assertContains($tool, $unscoped);
         }

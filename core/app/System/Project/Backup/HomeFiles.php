@@ -14,13 +14,15 @@ class HomeFiles extends AccountHome
 {
     private ?HomeSwap $lastSwap = null;
 
-    /** The whole home, preserving ownership, with the push and restore scratch directories left out. */
-    public function archive(string $dest): void
+    /**
+     * The whole home, preserving ownership, with the push and restore scratch directories left out.
+     *
+     * @return list<string> {@see archiveTree()}
+     */
+    public function archive(string $dest): array
     {
-        $this->project->system()->exec(
+        return $this->archiveTree(
             ArchivePriority::configured()->createArchive($this->home(), $dest, '.', ['./.incoming', './.pre-push']),
-            [],
-            $this->deadline->stepSeconds(),
         );
     }
 
@@ -42,9 +44,10 @@ class HomeFiles extends AccountHome
      * delete_existing_files=false: the live home stays writable by the account's PHP and cron, so
      * root never extracts into it. The account unpacks and merges the archive. {@see HomeMerge}
      */
-    public function merge(string $archivePath, string $incomingDir): void
+    /** @return list<string> the directories left as they were, {@see HomeMerge::merge()} */
+    public function merge(string $archivePath, string $incomingDir): array
     {
-        $this->homeMerge()->merge($archivePath, $this->path($incomingDir));
+        return $this->homeMerge()->merge($archivePath, $this->path($incomingDir));
     }
 
     /**
@@ -80,8 +83,9 @@ class HomeFiles extends AccountHome
 
     /**
      * @param  list<string>  $skipEntries
+     * @param  list<string>  $keepUnlessIncoming  {@see HomeSwap::swap()}
      */
-    public function swap(string $incomingDir, string $asideDir, array $skipEntries): void
+    public function swap(string $incomingDir, string $asideDir, array $skipEntries, array $keepUnlessIncoming = []): void
     {
         $this->lastSwap = $this->homeSwap($this->deadline->stepSeconds());
         $this->lastSwap->swap(
@@ -89,6 +93,7 @@ class HomeFiles extends AccountHome
             $this->path($asideDir),
             $skipEntries,
             'restore',
+            $keepUnlessIncoming,
         );
     }
 

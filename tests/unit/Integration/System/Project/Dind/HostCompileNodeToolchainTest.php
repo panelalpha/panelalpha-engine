@@ -97,6 +97,39 @@ class HostCompileNodeToolchainTest extends TestCase
         $this->assertSame([], $commands->built);
     }
 
+    /** bldrs-ai/Share's version stamp runs `git rev-parse`, and the bun image has no full variant to move to. */
+    public function test_a_bun_compile_missing_git_retries_in_the_bun_image_with_git(): void
+    {
+        $tag = (string) NodeBuildToolsImage::tag(HostNodeBuild::BUN_IMAGE, ['git']);
+
+        $this->assertSame($tag, $this->retryImage(
+            HostNodeBuild::BUN_IMAGE,
+            'Error: Executable not found in $PATH: "git"',
+            ['git'],
+            $tag
+        ));
+    }
+
+    /** The node-gyp toolchain the first compile needed stays in the image the retry builds. */
+    public function test_a_toolchain_bun_compile_missing_git_keeps_the_toolchain(): void
+    {
+        $toolchain = (string) NodeBuildToolsImage::tag(HostNodeBuild::BUN_IMAGE, HostNodeBuild::TOOLCHAIN_PACKAGES);
+        $packages = [...HostNodeBuild::TOOLCHAIN_PACKAGES, 'git'];
+        $tag = (string) NodeBuildToolsImage::tag(HostNodeBuild::BUN_IMAGE, $packages);
+
+        $this->assertSame($tag, $this->retryImage($toolchain, '/bin/sh: 1: git: not found', $packages, $tag));
+    }
+
+    public function test_a_bun_compile_failing_on_its_own_code_is_not_retried(): void
+    {
+        $this->assertNull($this->retryImage(HostNodeBuild::BUN_IMAGE, 'error: Could not resolve "./missing"', false, null));
+    }
+
+    public function test_a_bun_compile_stays_failed_when_the_image_with_the_tool_cannot_be_built(): void
+    {
+        $this->assertNull($this->retryImage(HostNodeBuild::BUN_IMAGE, 'sh: 1: xz: not found', ['xz-utils'], null));
+    }
+
     public function test_a_bad_package_name_creates_no_image(): void
     {
         $this->assertNull(NodeBuildToolsImage::dockerfile(HostNodeBuild::BUN_IMAGE, ['python3; rm -rf /']));
@@ -122,6 +155,31 @@ class HostCompileNodeToolchainTest extends TestCase
         $method = new \ReflectionMethod(HostCompile::class, 'withNodeToolchain');
 
         return $method->invoke(new HostCompile($project), HostNodeBuild::BUN_IMAGE, $this->dir);
+    }
+
+    /**
+     * The image a failed compile in $image is retried in.
+     *
+     * @param  list<string>|false  $packages  what ensureNodeBuildTools() is asked for; false = must not be asked
+     */
+    private function retryImage(string $image, string $failure, array|false $packages, ?string $tag): ?string
+    {
+        $bases = $this->createMock(SharedBaseImages::class);
+        if ($packages === false) {
+            $bases->expects($this->never())->method('ensureNodeBuildTools');
+        } else {
+            $bases->expects($this->once())->method('ensureNodeBuildTools')
+                ->with(HostNodeBuild::BUN_IMAGE, $packages)
+                ->willReturn($tag);
+        }
+        $inner = $this->createStub(InnerDocker::class);
+        $inner->method('bases')->willReturn($bases);
+        $project = $this->createStub(Dind::class);
+        $project->method('innerDocker')->willReturn($inner);
+
+        $method = new \ReflectionMethod(HostCompile::class, 'toolchainImageAfter');
+
+        return $method->invoke(new HostCompile($project), new \Exception($failure), $image);
     }
 
     /** @return array{SharedBaseImages, object} */

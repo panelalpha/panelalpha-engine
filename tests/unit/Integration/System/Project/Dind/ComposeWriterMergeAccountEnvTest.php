@@ -69,6 +69,27 @@ class ComposeWriterMergeAccountEnvTest extends TestCase
         $this->assertSame(['A'], ProjectEnvironment::appliedKeys($model));
     }
 
+    /**
+     * Applying env vars again after a deploy that started a Postgres for the account's localhost `DATABASE_URL`: the
+     * run file names the companion, and the account's literal localhost must not take it back (klaxon, b1090c6ba3dfa2d1).
+     */
+    public function test_a_localhost_url_the_run_file_moved_to_its_companion_stays_moved(): void
+    {
+        $path = $this->writeRunFile($this->generatedCompose([
+            'DATABASE_URL' => 'postgres://klaxon:se$$cret@db:5432/klaxon',
+            'APP_ENV' => 'production',
+        ]));
+
+        $this->dind()->composeWriter()->mergeAccountEnv([
+            'DATABASE_URL' => 'postgres://klaxon:se$cret@localhost/klaxon',
+            'APP_ENV' => 'staging',
+        ], ['DATABASE_URL', 'APP_ENV']);
+
+        $environment = $this->environment($path);
+        $this->assertSame('postgres://klaxon:se$$cret@db:5432/klaxon', $environment['DATABASE_URL']);
+        $this->assertSame('staging', $environment['APP_ENV']);
+    }
+
     public function test_a_generated_service_without_an_environment_map_gets_one(): void
     {
         $path = $this->writeRunFile($this->generatedComposeWithoutEnvironment());

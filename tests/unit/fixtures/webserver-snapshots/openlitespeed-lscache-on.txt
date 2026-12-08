@@ -38,7 +38,7 @@ module cache {
 
 <<< end of /opt/engine/webserver-config/openlitespeed/httpd_config.conf
 run ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/home/alice/alice.test/.lscache"]
-run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:alice","/home/alice/alice.test/.lscache"]
+run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:1003","/home/alice/alice.test/.lscache"]
 run ["test","-e","/opt/engine/users/alice/ssl-certs/alice.test.pem"]
 put /opt/engine/webserver-config/openlitespeed/vhosts/alice.test.conf 994:994
 docRoot                   /home/alice/alice.test/public_html
@@ -135,6 +135,9 @@ context / {
 context /alice-error-pages/ {
   location                /opt/panelalpha/shared-hosting/webserver-config/error-pages/
   allowBrowse             1
+  rewrite  {
+    enable                  0
+  }
 }
 
 rewrite  {
@@ -142,6 +145,8 @@ rewrite  {
   autoLoadHtaccess        1
   logLevel                0
   RewriteEngine On
+  # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+  RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]
   RewriteCond %{QUERY_STRING} pmassotoken=
   RewriteRule .* - [E=pmapass:1]
   RewriteCond %{HTTP_COOKIE} PMASignonSession
@@ -165,16 +170,16 @@ module cache {
   respCookieCache 1
   ignoreReqCacheCtrl 0
   ignoreRespCacheCtrl 0
-  enableCache 1
+  enableCache 0
   expireInSeconds 43200
-  enablePrivateCache 1
+  enablePrivateCache 0
   privateExpireInSeconds 3600
   ls_enabled 1
 }
 <<< end of /opt/engine/webserver-config/openlitespeed/vhosts/alice.test.conf
 exec ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/opt/engine/webserver-logs/openlitespeed/alice.test"]
 run ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/home/bob/bob.test/.lscache"]
-run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:bob","/home/bob/bob.test/.lscache"]
+run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody","/home/bob/bob.test/.lscache"]
 run ["test","-e","/opt/engine/users/bob/ssl-certs/bob.test.pem"]
 run ["test","-e","/opt/engine/users/bob/ssl-certs/bob.test.key"]
 put /opt/engine/webserver-config/openlitespeed/vhosts/bob.test.conf 994:994
@@ -280,6 +285,9 @@ context / {
 context /bob-error-pages/ {
   location                /opt/panelalpha/shared-hosting/webserver-config/error-pages/
   allowBrowse             1
+  rewrite  {
+    enable                  0
+  }
 }
 
 rewrite  {
@@ -287,6 +295,8 @@ rewrite  {
   autoLoadHtaccess        1
   logLevel                0
   RewriteEngine On
+  # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+  RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]
   RewriteCond %{QUERY_STRING} pmassotoken=
   RewriteRule .* - [E=pmapass:1]
   RewriteCond %{HTTP_COOKIE} PMASignonSession
@@ -314,9 +324,9 @@ module cache {
   respCookieCache 1
   ignoreReqCacheCtrl 0
   ignoreRespCacheCtrl 0
-  enableCache 1
+  enableCache 0
   expireInSeconds 43200
-  enablePrivateCache 1
+  enablePrivateCache 0
   privateExpireInSeconds 3600
   ls_enabled 1
 }
@@ -343,7 +353,7 @@ accesslog /opt/engine/webserver-logs/openlitespeed/fallback/access.log {
 rewrite  {
   enable                  1
   RewriteCond %{REQUEST_URI} !^/404\.html$
-  RewriteRule .* /404.html [L]
+  RewriteRule .* /.panelalpha-no-site [L]
 }
 <<< end of /opt/engine/webserver-config/openlitespeed/vhosts/fallback.conf
 exec ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/opt/engine/webserver-logs/openlitespeed/fallback"]
@@ -434,5 +444,18 @@ virtualhost fallback {
   enableScript            0
   restrained              1
 }
+
+# panelalpha-cloudflare-realip-begin
+useIpInProxyHeader 0
+accessControl {
+  allow ALL
+}
+# panelalpha-cloudflare-realip-end
+
 <<< end of /opt/engine/webserver-config/openlitespeed/httpd_config.conf
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed/vhosts"]
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed"]
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed-admin"]
 run ["/usr/local/lib/panelalpha/pa-root","compose.litespeedControl","--","/opt/engine/docker-compose.yml","condrestart"]
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed"]
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed-admin"]

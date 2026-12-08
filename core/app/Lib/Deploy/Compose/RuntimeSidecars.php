@@ -86,6 +86,14 @@ final class RuntimeSidecars
      */
     private array $variantEnv = [];
 
+    /**
+     * Variants in {@see $variantEnv} that run the checkout on a stock image rather than build it; their env is
+     * used only when no variant builds the app.
+     *
+     * @var array<string, true>
+     */
+    private array $imageOnlyVariants = [];
+
     /** @var list<string> services kept only for a test suite, left out */
     private array $droppedTestServices = [];
 
@@ -390,10 +398,29 @@ final class RuntimeSidecars
     {
         $this->dropped[strtolower($name)] = true;
         $this->harvested += SidecarCredentials::envFromDroppedAppService($service);
-        if (! DevServices::isDevSidecar($name, $service) && ! self::isTestVariant($name)
-            && ComposeFileInspector::isWorkstationAppService($service)) {
+        if (DevServices::isDevSidecar($name, $service) || self::isTestVariant($name)) {
+            return;
+        }
+        if (ComposeFileInspector::isWorkstationAppService($service)) {
+            $this->noteVariantEnv($name, $service);
+        } elseif ($this->runsTheCheckoutOnAStockImage($name, $service)) {
+            $this->imageOnlyVariants[$name] = true;
             $this->noteVariantEnv($name, $service);
         }
+    }
+
+    /**
+     * A stock image running the repository from the checkout it mounts (todo-list-app's `node:22-alpine` on
+     * `./:/app`): the app the Dockerfile build stands in for, as much as a `build:` service would be.
+     *
+     * @param  array<string, mixed>  $service
+     */
+    private function runsTheCheckoutOnAStockImage(string $name, array $service): bool
+    {
+        return ! isset($service['build'])
+            && ComposeFileInspector::mountsWholeProjectRoot($service)
+            && ! ServiceRole::isKnownDatastore($name, $service)
+            && ! $this->runsAnImageThisFileBuilds($service);
     }
 
     /**
@@ -407,12 +434,17 @@ final class RuntimeSidecars
     }
 
     /**
-     * The env of the app variants the build stands in for: production wins, else a dev one is skipped when
-     * another exists, else all merge. A literal in a variant whose env is not used reaches no deploy.
+     * The env of the app variants the build stands in for: a `build:` variant wins over a stock image running
+     * the checkout, then production wins, else a dev one is skipped when another exists, else all merge. A
+     * literal in a variant whose env is not used reaches no deploy.
      */
     private function chooseAppEnv(): void
     {
         $names = array_keys($this->variantEnv);
+        $built = array_values(array_filter($names, fn (string $n): bool => ! isset($this->imageOnlyVariants[$n])));
+        if ($built !== []) {
+            $names = $built;
+        }
         $production = array_values(array_filter($names, fn (string $n): bool => $this->variantSays($n, self::PRODUCTION_VARIANT_WORDS)));
         $notDev = array_values(array_filter($names, fn (string $n): bool => ! $this->variantSays($n, self::DEV_VARIANT_WORDS)));
         $chosen = match (true) {
@@ -937,13 +969,33 @@ final class RuntimeSidecars
             'app_mounts' => $this->appMounts,
             'app_aliases' => $this->appAliases,
             'dropped_mounts' => $this->ofKeptServices($this->droppedMounts),
-            'published_secrets' => $this->publishedSecrets,
+            'published_secrets' => $this->publishedSecretsNotIn($env),
             'replaced_mounts' => $this->ofKeptServices($this->replacedMounts),
             'dropped_proxies' => $this->droppedProxies,
             'dropped_test_services' => $this->droppedTestServices,
             'dropped_test_matrix' => $this->droppedTestMatrix,
             'hardening_removed' => $removed,
         ] + $this->declaredFilesOf($hardened, $services, $appSecrets);
+    }
+
+    /**
+     * A literal the kept datastores' own connection env replaces (todo-list-app's `MYSQL_PASSWORD: secret`, set
+     * to the generated password) never reaches the app, so it is not warned about.
+     *
+     * @param  array<string, string>  $env
+     * @return array<string, list<string>>
+     */
+    private function publishedSecretsNotIn(array $env): array
+    {
+        $out = [];
+        foreach ($this->publishedSecrets as $service => $keys) {
+            $left = array_values(array_filter($keys, static fn (string $key): bool => ! isset($env[$key])));
+            if ($left !== []) {
+                $out[$service] = $left;
+            }
+        }
+
+        return $out;
     }
 
     /**

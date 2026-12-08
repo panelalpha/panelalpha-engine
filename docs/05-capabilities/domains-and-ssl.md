@@ -19,6 +19,12 @@ certificate for it.
 
 Open `https://shop.example.com/` in a browser. You want a padlock with no warning.
 
+### The certificate comes by itself
+
+A domain starts on a certificate the engine signs itself, so adding it never waits for Let's Encrypt. Every five minutes the engine looks for domains still on that certificate, and once a domain resolves to this server and answers on port 80, it requests a Let's Encrypt certificate for it, the same one a manual request gets. A domain added before its DNS was ready gets one minutes after the DNS takes effect, with nobody pressing anything.
+
+A domain that does not resolve here yet is checked again after 5 minutes, then 10, 20 and so on, up to once a day, so a name whose DNS never moves here costs nothing and spends no Let's Encrypt allowance. A domain under a zone every engine shares (`panelalpha.online`, `panelalpha.direct`, `sslip.io`, `nip.io`) is left on the self-signed certificate while `ssl_shared_zone_issuance` is off ([below](#troubleshooting)). A certificate you installed yourself is never replaced. `pae ssl:project-cert:auto` runs the check now; `pae settings:set ssl_auto_issuance 0` turns it off for the whole server, and an operator who does that requests each certificate with `pae ssl:project-cert:request`.
+
 ## The name you get if you do not supply one
 
 If you create a project without naming a domain, the engine picks the best public name it can. It tries, in order:
@@ -166,6 +172,8 @@ Every deploy routes all of a container project's domains to its application agai
 
 A project's main domain cannot be deleted. To change it, make another domain the main one first ([above](#moving-a-project-to-another-domain-or-https-port)), or ask for it to be renamed. If the rename fails part way, the engine puts the routing back as it was. A name given with `www.` is taken as the name under it, the way adding a domain takes it: renaming to `www.shop.example.com` makes `shop.example.com` the main domain and keeps `www.shop.example.com` answering as its alias, never `www.www.shop.example.com`. The old main domain's own `www.` alias moves to the new name and its other aliases stay. A rename keeps the certificate of the old name for ten minutes, and so does deleting a domain: add that name again as a domain, or rename the main domain to it, within them, as a primary-domain switch and the switch back do, and it keeps the certificate it had. Added any later, the name gets a certificate of its own, never the one it had before. A main domain is not renamed to a name under `panelalpha.online`: add that name as a tunnel instead. Renaming a main domain that is a `panelalpha.online` name releases that name on PanelAlpha Online; any other tunnel of the main domain has to be deleted before the rename. A subdomain remembers the domain it belongs to, so the domain above it cannot be removed while the subdomain exists: remove the subdomain first.
 
+A name no project holds any more, once it is deleted, renamed or its project is gone, answers 404 on ports 80 and 443. It does not show the panel. The panel answers there only on the server's own addresses (any IP address in the `Host`), `localhost`, the host name in the engine's `APP_URL` and the engine's own name (`cert_domain`, else its `.panelalpha.direct` name), as well as on its own domains. This holds whichever webserver is at the edge: Apache, nginx, LiteSpeed and OpenLiteSpeed forward such names to nginx-proxy, which decides.
+
 Deleting a domain keeps its files. Its folder (`~/<domain>`) and its document root stay in the project home, because they may hold the site's files or be shared with another domain. The answer lists them in `files_kept`. Delete them with the file tools or over SFTP when you no longer need them.
 
 ## Cookies between projects under one parent name
@@ -194,7 +202,7 @@ A certificate you install on a domain yourself (`install-ssl-cert`, or the panel
 
 The new certificate replaces all four files of the domain's (`crt`, `key`, `ca`, `pem`), so the installed key is gone, and any ACME challenge state of the name is forgotten. The webserver is reloaded and the answer is the certificate the domain carries now, the same shape `installed-ssl-cert` returns. A domain already on a certificate the engine made (one it issued, its self-signed one or the server's own) keeps it: the call answers with it and nothing is issued again, so repeating it spends no Let's Encrypt rate limit. A domain with SSL turned off has no certificate to put back and is refused.
 
-A self-signed certificate is what browsers warn about, and `ssl:project-cert:renew` leaves a self-signed certificate alone: once the name resolves here, `pae ssl:project-cert:request shop.example.com` is what gets a trusted one back.
+A self-signed certificate is what browsers warn about, and `ssl:project-cert:renew` leaves a self-signed certificate alone: once the name resolves here, the engine requests a trusted one by itself within its next checks ([the certificate comes by itself](#the-certificate-comes-by-itself)), and `pae ssl:project-cert:request shop.example.com` gets one at once.
 
 ## Checking what visitors really get
 

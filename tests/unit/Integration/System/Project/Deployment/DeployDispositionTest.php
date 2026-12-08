@@ -55,7 +55,7 @@ class DeployDispositionTest extends TestCase
         $this->workflow($mechanics, $disposition)->run();
 
         $this->assertSame(
-            ['prepare', 'ingest', 'publish', 'start', 'persistSuccess'],
+            ['prepare', 'ingest', 'publish', 'start', 'persistSuccess', 'afterServing'],
             $mechanics->calls
         );
         $this->assertSame([], $disposition->calls);

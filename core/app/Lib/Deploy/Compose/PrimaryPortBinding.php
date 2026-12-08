@@ -6,8 +6,14 @@ use App\Lib\Deploy\Port\ComposePortScan;
 use App\Lib\Deploy\Port\PortMapping;
 
 /**
- * Publishes the detected primary port on a service that only `expose:`s it, which binds nothing the DinD
- * proxy can reach; left alone when a service already publishes it.
+ * Publishes the detected primary port on a service that only `expose:`s it or publishes it on an ephemeral host
+ * port (`ports: - "8000"`), which binds nothing the DinD proxy can reach; left alone when a service publishes it
+ * on a host port it names.
+ *
+ * A service that publishes it on loopback (`127.0.0.1:8080:80`, or a host whose env-var default is one,
+ * `${HOST_PORT:-127.0.0.1:8080}:80`) is the same port the proxy has to reach, so the loopback address is
+ * dropped from that entry instead of a second binding of the same host port added next to it: two bindings
+ * of one host port is what Docker refuses with `failed to bind host port ... address already in use`.
  */
 final class PrimaryPortBinding
 {
@@ -21,6 +27,22 @@ final class PrimaryPortBinding
         $services = is_array($compose['services'] ?? null) ? $compose['services'] : [];
         if ($primary === null || $services === []) {
             return ['compose' => $compose, 'published' => null];
+        }
+
+        // The port the domain is routed to, published on loopback: the account container is the boundary and the
+        // proxy reaches the app across its own network, so the entry loses only its address.
+        foreach ($services as $name => $service) {
+            if (! is_array($service) || ! is_array($service['ports'] ?? null)) {
+                continue;
+            }
+            foreach ($service['ports'] as $index => $entry) {
+                if (ServiceHardener::loopbackHostPort($entry) !== $primary) {
+                    continue;
+                }
+                $compose['services'][$name]['ports'][$index] = ServiceHardener::withoutLoopbackHost($entry);
+
+                return ['compose' => $compose, 'published' => $primary];
+            }
         }
 
         if (self::isPublishedByAny($services, $primary)) {
@@ -58,7 +80,7 @@ final class PrimaryPortBinding
     }
 
     /**
-     * A `ports:` entry that publishes $port on the host (account container).
+     * A `ports:` entry that publishes $port on the host (account container) on a host port its author chose.
      *
      * @param  array<string, mixed>  $service
      */
@@ -66,7 +88,7 @@ final class PrimaryPortBinding
     {
         foreach (self::entries($service['ports'] ?? null) as $entry) {
             $mapping = PortMapping::parse($entry);
-            if ($mapping !== null && $mapping->hostPort === $port) {
+            if ($mapping !== null && $mapping->hostPortNamed && $mapping->hostPort === $port) {
                 return true;
             }
         }

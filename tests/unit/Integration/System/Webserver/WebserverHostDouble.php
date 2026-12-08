@@ -5,13 +5,16 @@ namespace Tests\Integration\System\Webserver;
 use App\Lib\Deploy\DeployLog\StepWatchdog;
 use App\System;
 use App\System\Filesystem;
+use App\System\Services\Webserver;
 use Symfony\Component\Process\Process;
 use Tests\Support\FakeProcess;
 use Tests\Support\LocalRoot;
 
 /**
  * A host for the webserver drivers: files live in memory, every command and write is journaled in order, and
- * `test -e`, the broker's one-file listing and `mv` work on those files.
+ * `test -e`, the broker's one-file listing, its recursive file listing, `rm -f` and `mv` work on those files. Directory
+ * listings come from memory only, so a driver that globs a directory itself (which www-data may not be able to read on a
+ * host) finds nothing here either.
  */
 final class WebserverHostDouble extends System
 {
@@ -23,11 +26,19 @@ final class WebserverHostDouble extends System
     /** @var list<string> */
     public array $journal = [];
 
-    public function __construct(private string $templatesDir) {}
+    /** The webserver facade this host answers with, when a test needs its own; else the real one. */
+    public ?Webserver $webserver = null;
+
+    public function __construct(private string $templatesDir, private string $engineDir = '/opt/engine') {}
+
+    public function webserver(): Webserver
+    {
+        return $this->webserver ?? parent::webserver();
+    }
 
     public function engineDirPath(): string
     {
-        return '/opt/engine';
+        return $this->engineDir;
     }
 
     public function templatesDirPath(): string
@@ -52,8 +63,30 @@ final class WebserverHostDouble extends System
         if (array_slice($argv, 0, 3) === ['ls', '-1', '--']) {
             return isset($this->files[$argv[3]]) ? FakeProcess::ok() : FakeProcess::failed();
         }
+        if (array_slice($argv, 0, 3) === ['ls', '-1A', '--']) {
+            $names = [];
+            foreach (array_keys($this->files) as $file) {
+                if (dirname((string) $file) === $argv[3]) {
+                    $names[] = basename((string) $file);
+                }
+            }
+            if ($names === []) {
+                return FakeProcess::failed();
+            }
+            sort($names);
+
+            return FakeProcess::ok(implode("\n", $names));
+        }
         if (array_slice($argv, 0, 2) === ['mv', '--']) {
             $this->move($argv[2], $argv[3]);
+        }
+        if (($argv[0] ?? null) === 'find' && array_slice($argv, 2) === ['-type', 'f', '-printf', '%P\\n']) {
+            return FakeProcess::ok($this->relativeFilePaths($argv[1]));
+        }
+        if (array_slice($argv, 0, 3) === ['rm', '-f', '--']) {
+            foreach (array_slice($argv, 3) as $path) {
+                unset($this->files[$path]);
+            }
         }
 
         return FakeProcess::ok();
@@ -70,6 +103,20 @@ final class WebserverHostDouble extends System
         return $this->runProcess($cmd, $env, $timeout);
     }
 
+    /** What the broker's `find -printf %P` prints for the in-memory files under $dir: no root, no real directory. */
+    private function relativeFilePaths(string $dir): string
+    {
+        $prefix = rtrim($dir, '/').'/';
+        $paths = [];
+        foreach (array_keys($this->files) as $file) {
+            if (str_starts_with($file, $prefix)) {
+                $paths[] = substr($file, strlen($prefix))."\n";
+            }
+        }
+
+        return implode('', $paths);
+    }
+
     private function move(string $from, string $to): void
     {
         if (array_key_exists($from, $this->files)) {
@@ -80,7 +127,8 @@ final class WebserverHostDouble extends System
 
     public function filesystem(): Filesystem
     {
-        return new class ($this) extends Filesystem {
+        return new class($this) extends Filesystem
+        {
             public function __construct(private WebserverHostDouble $host)
             {
                 parent::__construct($host);
@@ -98,6 +146,15 @@ final class WebserverHostDouble extends System
                 throw new \RuntimeException("no such file: {$path}");
             }
 
+            public function cat(string $path): ?string
+            {
+                try {
+                    return $this->fileGetContents($path);
+                } catch (\RuntimeException) {
+                    return null;
+                }
+            }
+
             public function filePutContents(string $path, string $contents, ?string $chown = null, ?string $chmod = null): void
             {
                 $this->host->journal[] = "put {$path} ".($chown ?? '-')."\n{$contents}\n<<< end of {$path}";
@@ -111,6 +168,12 @@ final class WebserverHostDouble extends System
 
             public function directoryExists(string $path): bool
             {
+                foreach (array_keys($this->host->files) as $file) {
+                    if (str_starts_with((string) $file, rtrim($path, '/').'/')) {
+                        return true;
+                    }
+                }
+
                 return false;
             }
 
@@ -144,7 +207,7 @@ final class WebserverHostDouble extends System
     /**
      * The broker's plan with its engine root moved to this host's.
      *
-     * @param list<string> $cmd
+     * @param  list<string>  $cmd
      * @return list<string>
      */
     private function plain(array $cmd): array

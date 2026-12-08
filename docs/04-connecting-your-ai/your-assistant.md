@@ -70,6 +70,12 @@ These settings live in `/opt/panelalpha/shared-hosting/.env-core`. If you edit t
 MCP_PERMISSION_MODE=readonly
 ```
 
+### Deleting needs a yes
+
+Every tool that deletes, removes, revokes or purges something (every DELETE route, and `cdn_purge`) takes a `confirm` argument. The engine runs it only when the assistant sends `confirm: true`; without it the call is refused with 422 `confirm_required` and nothing is deleted. The assistant is told to send it only after you said yes to what will be lost, so expect it to ask you first.
+
+This is the assistant's door only. Your own software calling the engine's API directly, the panel included, deletes without it. To keep an assistant from deleting at all, use `modify` above or [Tools to take away](#tools-to-take-away).
+
 ### Which areas it can see
 
 A new install exposes every group. The group names the setting accepts are in the table on [Every tool](#every-tool). That is also the default:
@@ -108,7 +114,7 @@ A tool has to be in an enabled group (or named in `MCP_TOOLS`), allowed by the p
 
 ### How many tools the assistant loads
 
-The full list is 325 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
+The full list is 359 tools, and an assistant loads every listed tool's description when it connects. That is about 95 KB of text it carries around before you have asked for anything. So by default the engine lists only what deploying, checking and running a project takes, plus two more:
 
 - `search_tools` finds any other tool by what it does, for example `mysql user` or `cron`.
 - `execute_tools` runs the tool it found.
@@ -352,6 +358,10 @@ pae mcp:tool:list
 | [MySQL users](#mysql-users) | `mysqlusers` | On | 6 |
 | [MySQL privileges](#mysql-privileges) | `mysqlprivileges` | On | 3 |
 | [MySQL server](#mysql-server) | `mysqlserver` | On | 2 |
+| [PostgreSQL databases](#postgresql-databases) | `postgresqldatabases` | On | 5 |
+| [PostgreSQL users](#postgresql-users) | `postgresqlusers` | On | 6 |
+| [PostgreSQL privileges](#postgresql-privileges) | `postgresqlprivileges` | On | 3 |
+| [PostgreSQL server](#postgresql-server) | `postgresqlserver` | On | 1 |
 | [FTP accounts](#ftp-accounts) | `ftpaccounts` | On | 4 |
 | [SFTP accounts](#sftp-accounts) | `sftpaccounts` | On | 6 |
 | [Cron jobs](#cron-jobs) | `cronjobs` | On | 4 |
@@ -364,7 +374,7 @@ pae mcp:tool:list
 | [WordPress import](#wordpress-import) | `wordpressmigrations` | On | 6 |
 | [Deploy](#deploy) | `deploy` | On | 7 |
 | [Proxy rules](#proxy-rules) | `proxyrules` | On | 5 |
-| [System](#system) | `system` | On | 29 |
+| [System](#system) | `system` | On | 32 |
 | [Server metrics](#server-metrics) | `servermetrics` | On | 6 |
 | [Firewall](#firewall) | `firewall` | On | 12 |
 | [IP management](#ip-management) | `ipmanagement` | On | 6 |
@@ -372,7 +382,7 @@ pae mcp:tool:list
 | [Lighthouse](#lighthouse) | `lighthouse` | On | 1 |
 | [Backup stores](#backup-stores) | `backupcontainers` | On | 6 |
 | [Bug reports](#bug-reports) | `bugreports` | On | 1 |
-| [Backups](#backups) | `backups` | On | 12 |
+| [Backups](#backups) | `backups` | On | 20 |
 | [Tunnels](#tunnels) | `tunnels` | On | 3 |
 | [CDN](#cdn) | `cdn` | On | 3 |
 | [Git](#git) | `git` | On | 17 |
@@ -396,14 +406,17 @@ pae mcp:tool:list
 | `env_var_list` | List the environment variables a container project holds, with the values hidden unless asked for |
 | `env_var_set` | Set or remove environment variables of a container project, and apply them without a rebuild if asked |
 | `project_clone` | Clone a project |
-| `project_create` | Create a project from a source: an empty one, a git repository (HTTPS, or SSH with a deploy key), an archive, a copy of another project, or a new WordPress; deployed in the background |
+| `project_create` | Create a project from a source: an empty one, a git repository (HTTPS, or SSH with a deploy key), an archive, a copy of another project, a new WordPress, a template from a backup store, or a backup another engine wrote to one; deployed in the background |
 | `project_create_sync` | Create a project and wait for the deploy in the same call. Takes the flat body (`git_repo`, `template`) |
 | `project_delete` | Delete a project and everything in it |
 | `project_deploy_archive` | Deploy an uploaded zip/tar into ~/project |
 | `project_get` | Get a project |
 | `project_list` | List projects (paginated) |
 | `project_list_all` | List all projects (no pagination) |
-| `project_password_set` | Set a password visitors must type before they see the site |
+| `ip_access_list` | List the addresses a project lets in or keeps out |
+| `ip_access_rule_add` | Let an address or range in, or keep it out, on every domain of a project |
+| `ip_access_rule_delete` | Remove one of those rules |
+| `project_password_set` | Set a password visitors must type before they see the site, optionally with a username |
 | `project_password_unset` | Remove that password |
 | `project_overlay_delete` | Remove a project's own overlay and show the global one on it again |
 | `project_overlay_get` | Read a project's overlay and whether the global one reaches it |
@@ -506,6 +519,41 @@ pae mcp:tool:list
 |---|---|
 | `mysql_server_info` | Get MySQL server connection info |
 | `phpmyadmin_sso_token_create` | Create a phpMyAdmin SSO token for a project |
+
+## PostgreSQL databases
+
+| Tool | What it does |
+|---|---|
+| `pgsql_database_create` | Create a PostgreSQL database |
+| `pgsql_database_delete` | Delete a PostgreSQL database |
+| `pgsql_database_get` | Get a PostgreSQL database |
+| `pgsql_database_list` | List PostgreSQL databases of a project |
+| `pgsql_database_rename` | Rename a PostgreSQL database |
+
+## PostgreSQL users
+
+| Tool | What it does |
+|---|---|
+| `pgsql_user_change_password` | Change a PostgreSQL user password |
+| `pgsql_user_create` | Create a PostgreSQL user |
+| `pgsql_user_delete` | Delete a PostgreSQL user |
+| `pgsql_user_get` | Get a PostgreSQL user |
+| `pgsql_user_list` | List PostgreSQL users of a project |
+| `pgsql_user_rename` | Rename a PostgreSQL user |
+
+## PostgreSQL privileges
+
+| Tool | What it does |
+|---|---|
+| `pgsql_privileges_get` | Get PostgreSQL privileges for a user on a database |
+| `pgsql_privileges_revoke` | Revoke all PostgreSQL privileges for a user on a database |
+| `pgsql_privileges_set` | Update PostgreSQL privileges for a user on a database |
+
+## PostgreSQL server
+
+| Tool | What it does |
+|---|---|
+| `pgsql_server_info` | Get PostgreSQL server connection info |
 
 ## FTP accounts
 
@@ -699,6 +747,9 @@ Moves a WordPress site from another host onto this engine: [Move a WordPress sit
 | `system_api_access_deny` | Take that access away from a project |
 | `system_api_access_list` | List the projects allowed to call the engine's API |
 | `system_api_access_rotate` | Replace an allowed project's API token |
+| `system_backup_key_delete` | Remove a backup key from this engine |
+| `system_backup_key_get` | Show which backup key this engine seals manifests with |
+| `system_backup_key_set` | Set the backup key manifests are sealed with |
 | `system_build_cache_build` | Build a public repository's caches ahead of its deploys |
 | `system_build_cache_list` | List the build caches the image cache holds |
 | `system_build_cache_remove` | Remove a repository's build caches |
@@ -716,9 +767,11 @@ Moves a WordPress site from another host onto this engine: [Move a WordPress sit
 | `system_image_refresh` | Build, download or publish a base image again |
 | `system_image_update` | Replace a base image's Dockerfile and rebuild it |
 | `system_info` | Get system information |
+| `system_mail_failure_list` | List the mail the server's relay failed to deliver or gave up on: time, Exim id, sender, recipient and error, never the content |
 | `system_overlay_delete` | Remove the global overlay |
 | `system_overlay_get` | Read the global overlay |
 | `system_overlay_set` | Write HTML (a banner, a script) into every page of every project |
+| `system_php_webserver_set` | Choose the PHP webserver behind the nginx-proxy proxy server: `account` (Apache per account), apache, nginx, litespeed or openlitespeed. See [Request flow](../05-capabilities/request-flow.md) |
 | `system_prewarm_get` | Read which base images the server keeps ready, and the disk they may use |
 | `system_prewarm_set` | Choose which base images the server keeps ready, and the disk they may use |
 | `system_sites_db_get` | Read the site database's cache sizes, set and running |
@@ -730,8 +783,10 @@ Moves a WordPress site from another host onto this engine: [Move a WordPress sit
 | `system_test_email_send` | Send a test email via Exim |
 | `system_update` | Starts a background updater on the VPS. Not how you update day to day: [Updating](../02-getting-started/updating.md) |
 | `system_update_check` | Says whether a newer engine release is available, and changes nothing |
-| `system_webserver_change` | Change the active webserver. Not supported: the engine runs nginx-proxy only |
+| `system_proxy_server_set` | Choose the proxy server on ports 80 and 443: `nginx-proxy` (the default), or apache, nginx, litespeed or openlitespeed kept at the edge, which then serves the PHP sites itself and leaves Docker projects and the panel to nginx-proxy on loopback. See [Request flow](../05-capabilities/request-flow.md) |
+| `system_webserver_change` | Deprecated: the earlier name of `system_php_webserver_set` |
 | `system_webserver_config_set` | Update webserver configuration |
+| `system_webserver_get` | Read the request flow: proxy server, PHP webserver and PHP |
 | `system_webserver_password_reset` | Reset a webserver admin panel password. Not supported on the default nginx-proxy install |
 
 ## Server metrics
@@ -822,12 +877,20 @@ Moves a WordPress site from another host onto this engine: [Move a WordPress sit
 | `backup_item_download` | Download one item of a finished backup |
 | `backup_list` | List backups for a project |
 | `backup_restore` | Restore a project backup |
+| `backup_restore_into` | Restore a project backup into a new project |
 | `backup_schedule_delete` | Remove a project's automatic backup schedule |
 | `backup_schedule_get` | Show a project's automatic backup schedule |
 | `backup_schedule_set` | Create or replace a project's automatic backup schedule |
 | `kept_backup_delete` | Delete a backup kept from a deleted project |
 | `kept_backup_get` | Get a backup kept from a deleted project |
 | `kept_backup_list` | List the backups kept from deleted projects |
+| `kept_backup_restore_into` | Restore a backup kept from a deleted project into a new project |
+| `stored_backup_get` | Inspect a project backup in a backup store |
+| `stored_backup_list` | List the project backups a backup store holds |
+| `template_create` | Write a project into a backup store as a named template |
+| `template_delete` | Delete a template from a backup store |
+| `template_get` | Inspect a template in a backup store |
+| `template_list` | List the templates in a backup store |
 
 ## Tunnels
 
@@ -895,7 +958,7 @@ Cloudflare cache and security level for a domain, with the project's own Cloudfl
 
 ## Secret vault
 
-Used when a private repository or a Cloudflare tunnel needs a token. You paste the value on a page the engine sends you, not in the chat: [A private repository](../05-capabilities/connecting-with-git.md#a-private-repository) · [Cloudflare](../05-capabilities/cloudflare.md).
+Used when a private repository or a Cloudflare tunnel needs a token, or the server a backup key. You paste the value on a page the engine sends you, not in the chat: [A private repository](../05-capabilities/connecting-with-git.md#a-private-repository) · [Cloudflare](../05-capabilities/cloudflare.md) · [The backup key](../05-capabilities/backups.md#setting-the-key-without-showing-it).
 
 | Tool | What it does |
 |---|---|
@@ -934,6 +997,14 @@ acme Git token.
 ```
 
 The assistant passes the secret's reference, such as `vault:Kq3xT9bL...`, in place of the token. The reference is random, so a token that may not list the vault cannot use a secret by guessing it. A project created without a token gets none, even when the engine holds global secrets. Inspecting a repository can use a global secret, or a project secret that no project owns yet. Inspecting does not make the secret belong to anything; the first project given it does.
+
+A secret of the server itself is always global. The [backup key](../05-capabilities/backups.md#setting-the-key-without-showing-it) is the one there is today:
+
+```text
+Set a backup key on this server. I will paste it myself.
+```
+
+The assistant asks for a global `encryption_key` entry, gives you the link, and sets the key from the reference once you have pasted it. The page saves only a real key, 32 random bytes in base64, and a project secret is refused for it.
 
 The paste page closes after an hour. A secret is kept until it is deleted, unless you give it an expiry when you ask for the link ("keep it for 7 days"); after that it is refused and the engine deletes it by itself. A project stores the secret it was given, so deleting the vault entry does not take it away from projects that already used it. The engine never looks a secret up in the vault on a project's behalf.
 

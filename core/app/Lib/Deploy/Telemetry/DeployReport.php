@@ -44,6 +44,15 @@ class DeployReport
     /** The health signal for an app that answered nowhere, whatever stopped it ({@see Telemetry::healthSignal()}). */
     private const HEALTH_UNKNOWN = 'health-'.CheckRunner::SERVING_UNKNOWN;
 
+    /** The health signal for a stack nothing is running: no container, a container that exited, a probe that gave up. */
+    private const HEALTH_STOPPED = 'health-'.CheckRunner::SERVING_STOPPED;
+
+    /**
+     * The verdicts that say only that nothing is serving, not why: a stack Docker holds no container of, a container
+     * that exited, and a probe that could not run are one word each. Their fingerprint comes from the failing check.
+     */
+    private const VERDICTS_WITHOUT_A_CAUSE = [self::HEALTH_UNKNOWN, self::HEALTH_STOPPED];
+
     /**
      * Outcomes worth sending: successes give the denominator the failures need. `cancelled` stays out: the customer
      * stopping their own deploy is not an outcome of one.
@@ -98,7 +107,8 @@ class DeployReport
      *   packages?: list<AppPackage>,
      *   domains?: list<array<string, mixed>>,
      *   server_names?: list<?string>,
-     *   log_tail?: list<string>
+     *   log_tail?: list<string>,
+     *   build_memory_mb?: ?int
      * } $input
      * @return array<string, mixed>
      */
@@ -192,6 +202,7 @@ class DeployReport
             'limits' => [
                 'cpu' => ResourceLimit::enforced(self::floatOrNull($details['cpu_limit'] ?? null)),
                 'memory_mb' => self::intOrNull($details['memory_limit'] ?? null),
+                'build_memory_mb' => self::intOrNull($input['build_memory_mb'] ?? null),
             ],
         ];
     }
@@ -439,7 +450,7 @@ class DeployReport
 
         $region = FailureOutput::select($error);
         $focus = $region !== '' ? $region : $error;
-        $match = DeployFailureExplainer::match($focus) ?? DeployFailureExplainer::match($error);
+        $match = DeployFailureExplainer::match($focus, $error) ?? DeployFailureExplainer::match($error);
 
         return [
             'stage' => $stage,
@@ -493,8 +504,13 @@ class DeployReport
      * come up one fingerprint: a library with no server, a missing `vercel` binary and an unset secret were one problem,
      * marked fixed when two of its repositories later deployed, and "regressed" with the next app that crashed. The
      * failing check and, for a container that keeps exiting, how it exits tell those apart; the check's sentence and
-     * the app's output stay out, they would give every repository its own fingerprint. The other verdicts name their
-     * cause already and keep their fingerprints.
+     * the app's output stay out, they would give every repository its own fingerprint.
+     *
+     * `health-stopped` is the same kind of word: nothing runs, and Docker holding no container of the stack, a container
+     * that exited and a probe that could not run all end at it. On a stackless account the rule and the stack are the
+     * whole monitoring group, so the check has to say which of them it is.
+     *
+     * The other verdicts name their cause already and keep their fingerprints.
      *
      * @param  array<string, mixed>  $details
      */
@@ -503,7 +519,7 @@ class DeployReport
         if ($signal === null) {
             return 'recovered';
         }
-        if ($signal !== self::HEALTH_UNKNOWN) {
+        if (! in_array($signal, self::VERDICTS_WITHOUT_A_CAUSE, true)) {
             return $signal;
         }
 

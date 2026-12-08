@@ -67,9 +67,20 @@ final class AppDatabase
      */
     public static function credentialsOf(User $user): ?array
     {
-        $stored = $user->getDetails()[self::PASSWORD_DETAIL] ?? null;
+        return self::credentialsIn($user->getDetails(), $user->getMysqlPrefix());
+    }
 
-        return is_string($stored) && $stored !== '' ? self::credentials(self::nameFor($user), $stored) : null;
+    /**
+     * {@see credentialsOf()} for a project known by its details, as getDetails() reads them, and its MySQL prefix.
+     *
+     * @param  array<string, mixed>  $details
+     * @return array{connection: string, host: string, port: string, database: string, username: string, password: string}|null
+     */
+    public static function credentialsIn(array $details, string $prefix): ?array
+    {
+        $stored = $details[self::PASSWORD_DETAIL] ?? null;
+
+        return is_string($stored) && $stored !== '' ? self::credentials(self::nameForPrefix($prefix), $stored) : null;
     }
 
     /**
@@ -136,7 +147,13 @@ final class AppDatabase
 
     public static function nameFor(User $user): string
     {
-        return $user->getMysqlPrefix().self::SUFFIX;
+        return self::nameForPrefix($user->getMysqlPrefix());
+    }
+
+    /** The application database of a project whose MySQL prefix is $prefix. */
+    public static function nameForPrefix(string $prefix): string
+    {
+        return $prefix.self::SUFFIX;
     }
 
     public static function hostname(): string

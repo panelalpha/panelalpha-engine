@@ -30,7 +30,7 @@ put /opt/engine/webserver-config/litespeed/httpd_config.xml -
 
 <<< end of /opt/engine/webserver-config/litespeed/httpd_config.xml
 run ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/home/alice/alice.test/.lscache"]
-run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:alice","/home/alice/alice.test/.lscache"]
+run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:1003","/home/alice/alice.test/.lscache"]
 run ["test","-e","/opt/engine/users/alice/ssl-certs/alice.test.pem"]
 put /opt/engine/webserver-config/litespeed/vhosts/alice.test.xml 994:994
 <?xml version="1.0" encoding="UTF-8"?>
@@ -158,6 +158,8 @@ put /opt/engine/webserver-config/litespeed/vhosts/alice.test.xml 994:994
     <enable>1</enable>
     <logLevel>0</logLevel>
     <rules>
+# Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]
 RewriteCond %{QUERY_STRING} pmassotoken=
 RewriteRule .* - [E=pmapass:1]
 RewriteCond %{HTTP_COOKIE} PMASignonSession
@@ -188,7 +190,7 @@ RewriteRule ^/phpmyadmin/(.*)$ http://alice-phpmyadmin/$1 [P,L]
 run ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/opt/engine/webserver-logs/litespeed/alice.test"]
 run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:www-data","/opt/engine/webserver-logs/litespeed/alice.test"]
 run ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/home/bob/bob.test/.lscache"]
-run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:bob","/home/bob/bob.test/.lscache"]
+run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody","/home/bob/bob.test/.lscache"]
 run ["test","-e","/opt/engine/users/bob/ssl-certs/bob.test.pem"]
 run ["test","-e","/opt/engine/users/bob/ssl-certs/bob.test.key"]
 put /opt/engine/webserver-config/litespeed/vhosts/bob.test.xml 994:994
@@ -332,6 +334,8 @@ RewriteRule ^ - [R=503,L]
     <enable>1</enable>
     <logLevel>0</logLevel>
     <rules>
+# Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]
 RewriteCond %{QUERY_STRING} pmassotoken=
 RewriteRule .* - [E=pmapass:1]
 RewriteCond %{HTTP_COOKIE} PMASignonSession
@@ -397,7 +401,7 @@ put /opt/engine/webserver-config/litespeed/vhosts/fallback.xml 994:994
     <enable>1</enable>
     <rules>
 RewriteCond %{REQUEST_URI} !^/404\.html$
-RewriteRule .* /404.html [L]
+RewriteRule .* /.panelalpha-no-site [L]
     </rules>
   </rewrite>
 </virtualHostConfig>
@@ -406,12 +410,18 @@ exec ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/opt/eng
 put /opt/engine/webserver-config/litespeed/httpd_config.xml -
 <?xml version="1.0" encoding="UTF-8"?>
 <httpServerConfig>
+  <!-- panelalpha-cloudflare-realip-begin -->
+<useIpInProxyHeader>0</useIpInProxyHeader>
+<!-- panelalpha-cloudflare-realip-end -->
   <serverName>engine</serverName>
   <security>
     <censorshipControl>
       <enableCensorship>0</enableCensorship>
     </censorshipControl>
     <accessDenyDir>/</accessDenyDir>
+    <accessControl>
+      <allow>ALL</allow>
+    </accessControl>
   </security>
   <listenerList>
 <listener>

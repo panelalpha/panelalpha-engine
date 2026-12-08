@@ -6,6 +6,7 @@ use App\Exceptions\DeployAlreadyRunningException;
 use App\Integrations\Storage\BackupStorage;
 use App\Lib\Backup\StoredBackupRemoval;
 use App\Lib\Deploy\DeployLog\DeployLock;
+use App\Lib\Task\TaskStep;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
 use App\Models\BackupItem;
@@ -16,32 +17,84 @@ use App\System\Project\Backup\BackupCapture;
 use App\System\Project\Backup\BackupRestore;
 use App\System\Project\Backup\BackupTransfer;
 use App\System\Project\Backup\ItemFilter;
+use App\System\Project\Backup\Manifest\BackupManifest;
 use App\System\Project\Backup\ProjectContent;
 use App\System\Project\Backup\RestoreCopy;
 use App\System\Project\Backup\StagingDirectory;
 use App\System\Project\Backup\StoppedStack;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /** Creates, restores and deletes one backup of a project, under the deploy lock. */
 class Backup
 {
+    private const int CHANGED_FILES_LOGGED = 20;
+
     private JobDeadline $deadline;
 
     private ?ProjectContent $content = null;
 
     private ?AppStack $stack = null;
 
-    private ?RestoreCopy $copy = null;
+    /** @var (\Closure(string): void)|null told each step, for the task's log */
+    private ?\Closure $step = null;
 
     public function __construct(
         private UserProject $project,
         private BackupRecord $record,
         ?JobDeadline $deadline = null,
+        private ?RestoreCopy $copy = null,
     ) {
         $this->deadline = $deadline ?? JobDeadline::startingNow();
 
-        if ($this->record->user_id !== $this->project->model()->id) {
+        if ($this->copy === null && $this->record->user_id !== $this->project->model()->id) {
             throw new \RuntimeException('Backup not found');
+        }
+    }
+
+    /** A backup kept from a deleted project, to {@see restore()} into $target as {@see restoreInto()} does. */
+    public static function keptFor(UserProject $target, BackupRecord $record, string $sourcePrefix): self
+    {
+        if ($record->user_id !== null) {
+            throw new \RuntimeException('Backup not found');
+        }
+
+        return new self($target, $record, copy: new RestoreCopy($sourcePrefix, $target));
+    }
+
+    /**
+     * A template's items, read through a record that is never saved, to {@see restore()} into $target as a kept backup
+     * is; each item is checked by $checkStaged once it is downloaded, with $keepAside the files it replaces stay aside,
+     * and $failed is told what failed the restore.
+     *
+     * @param  \Closure(BackupItem, string): void  $checkStaged
+     * @param  (\Closure(Throwable): void)|null  $failed
+     */
+    public static function templateFor(UserProject $target, BackupRecord $record, string $sourcePrefix, \Closure $checkStaged, bool $keepAside = false, ?\Closure $failed = null): self
+    {
+        if ($record->exists) {
+            throw new \RuntimeException('Backup not found');
+        }
+
+        return new self($target, $record, copy: new RestoreCopy($sourcePrefix, $target, $checkStaged, $keepAside, $failed));
+    }
+
+    /**
+     * Each step of a backup or a restore is told to $step as a line: what is done now, sizes, what was left out.
+     *
+     * @param  \Closure(string): void  $step
+     */
+    public function reportingSteps(\Closure $step): self
+    {
+        $this->step = $step;
+
+        return $this;
+    }
+
+    private function step(string $line): void
+    {
+        if ($this->step !== null) {
+            ($this->step)($line);
         }
     }
 
@@ -52,12 +105,14 @@ class Backup
 
     /**
      * Capture ~/project, the named volumes and the databases with the stack stopped, then upload them.
-     * The deploy lock keeps a rebuild, a push or a git action off the stopped stack; a running deploy refuses the backup.
+     * The deploy lock keeps a rebuild, a push or a git action off the stopped stack; a running deploy refuses the backup,
+     * and a read-only store refuses it before the stack is touched.
      */
     public function run(): void
     {
         $record = $this->record;
         $container = $this->requireContainer();
+        $container->assertWritable("backup {$record->id} of '{$record->username}' was not taken");
         $storage = null;
 
         $lock = DeployLock::acquireFor($this->project->username(), DeployLock::HOLDER_BACKUP);
@@ -67,8 +122,10 @@ class Backup
             $this->assertRoomForBackup();
 
             $record->saveBackupStatus('running');
+            $this->step("Backing up '{$record->username}' to the backup container '{$container->name}' ({$container->driver})");
 
             if ($this->project->runsInDind()) {
+                $this->step('Stopping the app, so its files, volumes and databases are captured as one');
                 $this->stoppedStack()->run(
                     $record->id,
                     fn (string $stagingDir) => $this->captureAndUpload($stagingDir, $container, $storage),
@@ -104,7 +161,7 @@ class Backup
     public function restoreInto(UserProject $target): void
     {
         $source = $this->project;
-        $this->copy = new RestoreCopy($source, $target);
+        $this->copy = new RestoreCopy($source->model()->getMysqlPrefix(), $target);
         $this->aimAt($target);
 
         try {
@@ -115,11 +172,16 @@ class Backup
         }
     }
 
-    /** Holds the deploy lock as run() does, so no rebuild lands between the two moves of ProjectFiles::swap(). */
-    public function restore(array $only = [], array $exclude = [], bool $deleteExistingFiles = true): void
+    /**
+     * Holds the deploy lock as run() does, so no rebuild lands between the two moves of ProjectFiles::swap().
+     *
+     * @return list<string> the directories a restore that kept existing files left as they were, as the account does
+     *                      not own them
+     */
+    public function restore(array $only = [], array $exclude = [], bool $deleteExistingFiles = true): array
     {
         $this->record->loadMissing(['container', 'items']);
-        if ($this->record->backupStatus() !== 'completed' || $this->record->items->isEmpty()) {
+        if ($this->record->backupStatus() !== 'completed' || ! $this->record->items->contains(static fn (BackupItem $item): bool => $item->isRestored())) {
             throw new \RuntimeException('Backup is not complete');
         }
 
@@ -132,11 +194,14 @@ class Backup
         try {
             $this->recordRestoreStart($only, $exclude, $deleteExistingFiles);
 
+            $restorer = $this->restorer();
             if ($this->project->runsInDind()) {
-                $this->restorer()->restoreDind($only, $exclude);
+                $restorer->restoreDind($only, $exclude);
             } else {
-                $this->restorer()->restoreClassic($only, $exclude, $deleteExistingFiles);
+                $restorer->restoreClassic($only, $exclude, $deleteExistingFiles);
             }
+
+            return $restorer->skippedPaths();
         } finally {
             $lock->release();
         }
@@ -151,6 +216,11 @@ class Backup
     protected function resolveStorage(BackupContainer $container): BackupStorage
     {
         return $container->storage();
+    }
+
+    protected function manifest(): BackupManifest
+    {
+        return BackupManifest::of($this->project, $this->record);
     }
 
     protected function content(): ProjectContent
@@ -197,9 +267,10 @@ class Backup
     /** Called with the stack stopped; the upload runs once it is started again. */
     private function captureAndUpload(string $stagingDir, BackupContainer $container, BackupStorage $storage): void
     {
-        $this->capture()->write($stagingDir);
+        $this->captureTo($stagingDir);
+        $this->step('Starting the app again');
         $this->stoppedStack()->tryStart($this->record->id);
-        $this->transfer()->upload($container, $storage, $this->capture()->manifest($stagingDir));
+        $this->upload($stagingDir, $container, $storage);
     }
 
     private function captureClassicAndUpload(BackupContainer $container, BackupStorage $storage): void
@@ -209,11 +280,91 @@ class Backup
         $staging->ensure($stagingDir);
 
         try {
-            $this->capture()->write($stagingDir);
-            $this->transfer()->upload($container, $storage, $this->capture()->manifest($stagingDir));
+            $this->captureTo($stagingDir);
+            $this->upload($stagingDir, $container, $storage);
         } finally {
             $staging->clean($stagingDir);
         }
+    }
+
+    private function captureTo(string $stagingDir): void
+    {
+        $items = $this->capture()->manifest($stagingDir);
+        $this->step('Capturing '.self::itemList($items));
+        $this->reportChangedFiles($this->capture()->write($stagingDir));
+    }
+
+    /**
+     * Files the site wrote while tar read them are in the backup as tar read them, so the log names them; a busy
+     * site's cache can change thousands of files, so the list is cut short.
+     *
+     * @param  list<string>  $warnings
+     */
+    private function reportChangedFiles(array $warnings): void
+    {
+        if ($warnings === []) {
+            return;
+        }
+        Log::warning('Backup archived files that changed while they were read', [
+            'backup_id' => $this->record->id,
+            'username' => $this->record->username,
+            'warnings' => array_slice($warnings, 0, self::CHANGED_FILES_LOGGED),
+            'count' => count($warnings),
+        ]);
+        $this->step('Warning: '.count($warnings).' file(s) changed while they were archived; the backup holds them as they were read');
+        foreach (array_slice($warnings, 0, self::CHANGED_FILES_LOGGED) as $warning) {
+            $this->step($warning);
+        }
+        $more = count($warnings) - self::CHANGED_FILES_LOGGED;
+        if ($more > 0) {
+            $this->step("... and {$more} more");
+        }
+    }
+
+    /** The items first, then the manifest that lists them with their checksums. */
+    private function upload(string $stagingDir, BackupContainer $container, BackupStorage $storage): void
+    {
+        $transfer = $this->transfer();
+        $items = $this->capture()->manifest($stagingDir);
+        $bytes = 0;
+        foreach ($items as $item) {
+            $bytes += (int) @filesize($item['path']);
+        }
+        $this->step('Uploading '.count($items).' item(s), '.TaskStep::bytes($bytes).', to the backup container');
+        $transfer->upload($container, $storage, $items);
+        $manifest = $this->manifest();
+        $transfer->upload($container, $storage, [$manifest->write($stagingDir)]);
+        $this->record->recordManifestEncryption($manifest->sealedWith());
+        $this->step('Uploaded; the manifest lists each item with its checksum');
+    }
+
+    /**
+     * "the files, 2 databases (shop, blog) and 1 volume (data)".
+     *
+     * @param  list<array{type: string, name: string}>  $items
+     */
+    private static function itemList(array $items): string
+    {
+        $named = [];
+        foreach ($items as $item) {
+            $kind = match ($item['type']) {
+                'files', 'config' => 'files',
+                'database', 'pgsql_database' => 'database',
+                'volume' => 'volume',
+                default => $item['type'],
+            };
+            if ($kind !== 'files') {
+                $named[$kind][] = $item['name'];
+            } else {
+                $named['files'] = [];
+            }
+        }
+        $parts = [];
+        foreach ($named as $kind => $names) {
+            $parts[] = $kind === 'files' ? 'the files' : count($names).' '.$kind.(count($names) === 1 ? '' : 's').' ('.implode(', ', $names).')';
+        }
+
+        return $parts === [] ? 'nothing' : implode(', ', $parts);
     }
 
     private function requireContainer(): BackupContainer
@@ -279,6 +430,7 @@ class Backup
             $this->stack(),
             fn (): BackupStorage => $this->resolveStorage($this->requireContainer()),
             $this->copy,
+            $this->step,
         );
     }
 }

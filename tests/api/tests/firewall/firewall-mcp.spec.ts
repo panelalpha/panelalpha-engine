@@ -90,7 +90,7 @@ test.describe('Firewall through MCP', () => {
       expect(edited.id).toBe(added.id);
       expect(edited.comment).toBe(`${COMMENT}, edited`);
 
-      await session.callOk('firewall_rule_delete', { id: added.id });
+      await session.callOk('firewall_rule_delete', { id: added.id, confirm: true });
       created.delete(added.id);
       expect((await listFirewallRules(api)).map((rule) => rule.id)).not.toContain(added.id);
 
@@ -104,7 +104,7 @@ test.describe('Firewall through MCP', () => {
       );
       expect(sftp, 'the engine keeps 2222/tcp open').toBeDefined();
       expectMcpToolError(
-        await session.call('firewall_rule_delete', { id: sftp!.id }),
+        await session.call('firewall_rule_delete', { id: sftp!.id, confirm: true }),
         'firewall_rule_delete'
       );
     } finally {

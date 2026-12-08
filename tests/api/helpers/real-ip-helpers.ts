@@ -90,23 +90,13 @@ export const REAL_IP_ENGINE_ASSET_CHECKS: RealIpEngineAssetCheck[] = [
     webserverIncludes: 'apache',
   },
   {
-    relativePath: 'scripts/update-cloudflare-ips.sh',
-    mustContain: ['webserver-config/openlitespeed/cloudflare-realip.conf', 'useIpInProxy 2'],
-    webserverIncludes: 'openlitespeed',
-  },
-  {
-    relativePath: 'scripts/update-cloudflare-ips.sh',
-    mustContain: ['webserver-config/litespeed/cloudflare-realip.xml'],
+    relativePath: 'core/app/System/Services/Webserver/LiteSpeedTrait.php',
+    mustContain: ['useIpInProxyHeader'],
     webserverIncludes: 'litespeed',
   },
   {
-    relativePath: 'core/app/Lib/Apis/System/Services/Webserver/LiteSpeedTrait.php',
-    mustContain: ['applyCloudflareRealIpConfig'],
-    webserverIncludes: 'litespeed',
-  },
-  {
-    relativePath: 'core/app/Lib/Apis/System/Services/Webserver/LiteSpeedTrait.php',
-    mustContain: ['applyCloudflareRealIpConfig'],
+    relativePath: 'core/app/System/Services/Webserver/LiteSpeedTrait.php',
+    mustContain: ['useIpInProxyHeader'],
     webserverIncludes: 'openlitespeed',
   },
 ];

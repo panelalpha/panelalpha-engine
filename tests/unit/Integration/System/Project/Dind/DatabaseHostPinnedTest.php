@@ -8,6 +8,7 @@ use App\System\Project\Dind;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Project\Dind\DeployStrategy;
 use App\System\Project\Dind\Strategy\AccountSecrets;
+use App\System\Services\Pgsql;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
@@ -74,6 +75,18 @@ class DatabaseHostPinnedTest extends TestCase
         ]]);
 
         $this->assertSame(['database-users.shared-hosting.palocal:' . TestNetwork::container(2)], $decision['extra_hosts']);
+    }
+
+    /** sites-pgsql is pinned the same way, to its own address on the tenant network. */
+    public function test_the_postgresql_host_is_pinned_into_extra_hosts(): void
+    {
+        config(['env.USERS_PGSQL_HOST' => null]);
+
+        $decision = $this->strategy()->composeDecision(['env' => [
+            'PGHOST' => Pgsql::hostname(),
+        ]]);
+
+        $this->assertSame(['database-pgsql.shared-hosting.palocal:' . TestNetwork::container(8)], $decision['extra_hosts']);
     }
 
     /** Nothing names the database host: no pin is added. */

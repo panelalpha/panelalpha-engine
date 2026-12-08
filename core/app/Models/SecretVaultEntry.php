@@ -78,6 +78,9 @@ class SecretVaultEntry extends Model
      */
     public const TYPE_DEPLOY_KEY = 'deploy_key';
 
+    /** The backup key manifests are sealed with: engine-wide, so only a `global` entry is read for it. */
+    public const TYPE_ENCRYPTION_KEY = 'encryption_key';
+
     /**
      * The types that ship with a help file of their own. Anything else is
      * still a valid type -- the form falls back to the default help -- but
@@ -90,6 +93,7 @@ class SecretVaultEntry extends Model
         self::TYPE_GIT_TOKEN,
         self::TYPE_CLOUDFLARE_API_TOKEN,
         self::TYPE_REGISTRY_AUTH,
+        self::TYPE_ENCRYPTION_KEY,
     ];
 
     /** Usable by one project only: the first one it is given to. */

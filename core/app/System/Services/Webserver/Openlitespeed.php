@@ -2,6 +2,7 @@
 
 namespace App\System\Services\Webserver;
 
+use App\Jobs\RemoveOpenlitespeedConfigBackups;
 use App\Lib\Helpers\Config;
 use App\Models\Domain;
 use App\Models\Setting;
@@ -13,6 +14,9 @@ use Illuminate\Support\Str;
 class Openlitespeed extends AbstractWebserver implements WebserverInterface
 {
     use LiteSpeedTrait;
+
+    /** The vhosts the engine writes for itself, never a domain's. */
+    private const ENGINE_VHOSTS = ['fallback', 'app-lite-ca', 'app-lite-aa'];
 
     public function getDetails(): array
     {
@@ -37,6 +41,11 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
         $this->rebuildConfig();
     }
 
+    public function rewritesEverySite(): bool
+    {
+        return true;
+    }
+
     public function deleteDomainConfig(string $domainName): void
     {
         $domains = Domain::getAll();
@@ -49,7 +58,9 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
             $filteredDomains[] = $domain;
         }
 
-        if (count($domains) != count($filteredDomains)) {
+        // The rebuild leaves the name out and prunes its vhost file. A name already gone from the database is rebuilt
+        // too while its file is still there, or the file (and the backups beside it) stays on disk for good.
+        if (count($domains) != count($filteredDomains) || in_array($domainName.'.conf', $this->filesUnder($this->domainsConfigsDirPath()), true)) {
             $this->rebuildConfig($filteredDomains);
         }
     }
@@ -78,6 +89,7 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
         $virtualHostConfigTemplate = $this->system->filesystem()->fileGetContents($this->system->templatesDirPath().'/virtualHostConfig-openlitespeed.blade.php');
 
         [$listeners, $allDomains] = $this->listenersByIp(User::getAll(), $domains);
+        $listeners = $this->neverWithoutListener($listeners);
         [$otherListenerMaps, $otherListeners, $otherVhosts] = $this->appLiteListeners();
         $listenersString = $this->listenersString($listenerTemplate, $listeners, $otherListenerMaps, $otherListeners);
         $virtualHosts = $this->domainVirtualHosts($allDomains, $virtualHostTemplate, $virtualHostConfigTemplate);
@@ -89,8 +101,87 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
         $newConfig = trim($newConfig)."\n\n".trim($listenersString)."\n\n".trim($virtualHostsString);
         $newConfig = preg_replace('/\R{3,}/', "\n\n", $newConfig);
 
-        $this->system->filesystem()->filePutContents($currentConfigPath, $newConfig);
-        $this->applyCloudflareRealIpConfig();
+        $this->system->filesystem()->filePutContents($currentConfigPath, $this->withRealIpConfig((string) $newConfig));
+        $this->applyEdgeProxyProcessor();
+        $this->pruneVirtualHostConfigs($allDomains);
+        $this->removeConfigBackups();
+    }
+
+    /**
+     * The vhost file of a name the config no longer registers (a deleted domain, a project moved away) is removed with
+     * the copies OpenLiteSpeed keeps beside it; the fallback and the app proxy's own vhosts stay.
+     *
+     * @param  array<Domain>  $renderedDomains
+     */
+    private function pruneVirtualHostConfigs(array $renderedDomains): void
+    {
+        $keep = array_fill_keys(self::ENGINE_VHOSTS, true);
+        foreach ($renderedDomains as $domain) {
+            $keep[(string) $domain->domain] = true;
+        }
+        $stale = [];
+        foreach ($this->vhostNames() as $name) {
+            if (! isset($keep[$name])) {
+                $stale[] = $name;
+            }
+        }
+        if ($stale !== []) {
+            $this->deleteDomainsConfigs($stale);
+        }
+    }
+
+    /**
+     * OpenLiteSpeed keeps a copy of each config file it rewrites (`*.conf0`, `*.conf.txt`, `*.properties0`) in its
+     * config and admin directories; the engine writes those files itself, so the copies only pile up.
+     */
+    public function removeConfigBackups(): void
+    {
+        $backups = [];
+        foreach (['openlitespeed', 'openlitespeed-admin'] as $dir) {
+            $root = $this->system->engineDirPath().'/webserver-config/'.$dir;
+            foreach ($this->filesUnder($root, 2) as $file) {
+                if (preg_match('/\.(conf0|conf\.txt|properties0)$/', $file) === 1) {
+                    $backups[] = $root.'/'.$file;
+                }
+            }
+        }
+        if ($backups !== []) {
+            $this->system->runProcess(Privileged::files()->removeIfExists(...$backups));
+        }
+    }
+
+    /**
+     * OpenLiteSpeed does not always have its copies on disk when lswsctrl returns (they were measured 0.5-2 s later),
+     * so they are looked for once more a little after a restart; a render removes any that are left too.
+     */
+    private function removeLateConfigBackups(): void
+    {
+        // A sync queue runs a job at once, which is no later look; the next render removes what is left.
+        if (config('queue.default') === 'sync') {
+            return;
+        }
+        try {
+            dispatch((new RemoveOpenlitespeedConfigBackups)->delay(now()->addSeconds(RemoveOpenlitespeedConfigBackups::DELAY_SECONDS)));
+        } catch (\Throwable) {
+            // No queue to take it (an install before the database is up): the next render removes them.
+        }
+    }
+
+    /**
+     * The names with a vhost file, the engine's own (the fallback and the app proxy's) left out.
+     *
+     * @return list<string>
+     */
+    private function vhostNames(): array
+    {
+        $names = [];
+        foreach ($this->filesUnder($this->domainsConfigsDirPath()) as $file) {
+            if (str_ends_with($file, '.conf')) {
+                $names[] = substr($file, 0, -5);
+            }
+        }
+
+        return $names;
     }
 
     /** @return array<string> listeners of their own for the app proxy areas on a port other than 80 and 443 */
@@ -117,6 +208,10 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
 
     private function domainVirtualHost(Domain $domain, bool $cacheEnabled, string $virtualHostTemplate, string $virtualHostConfigTemplate): string
     {
+        if ($this->isEdge() && $domain->getUser()->getTemplate() === 'dind') {
+            return $this->edgeDockerVirtualHost($domain);
+        }
+
         $user = $domain->getUser();
         $cacheStorePath = $this->prepareCacheStore($user, $domain, $cacheEnabled);
         $templateVars = $this->domainTemplateVars($domain, $user, $cacheEnabled, $cacheStorePath);
@@ -146,9 +241,15 @@ class Openlitespeed extends AbstractWebserver implements WebserverInterface
             'cache_enabled' => $cacheEnabled ? '1' : '0',
             'cache_store_path' => $cacheStorePath,
         ];
-        $templateVars = array_merge($templateVars, $this->httpAcmeChallengeTemplateVars($domain));
+        $behindFront = $this->behindFront();
+        $templateVars['behind_front'] = $behindFront;
+        // The front answers ACME challenges and terminates TLS for a site behind it.
+        $templateVars = array_merge($templateVars, $behindFront
+            ? ['http_acme_challenges_enabled' => false, 'http_acme_challenges_dir' => '']
+            : $this->httpAcmeChallengeTemplateVars($domain));
+        $templateVars = array_merge($templateVars, $this->siteRedirectTemplateVars($domain, $behindFront));
         $templateVars = array_merge($templateVars, LiteSpeedCookieIsolation::templateVars(CookieScope::forDomain($domain, $user, false), false));
-        if ($connection->hasServableCertificate()) {
+        if (! $behindFront && $connection->hasServableCertificate()) {
             $templateVars = $this->withServableCertificate($templateVars, $project->projectDirPath().'/ssl-certs', $domain->domain);
         }
 
@@ -181,6 +282,10 @@ CONFIG;
         $this->system->exec(Privileged::files()->makeDirectories($logDir));
     }
 
+    /**
+     * A name no site has: every path is sent to one that does not exist, so the answer is a 404 with the 404 page, not
+     * the page itself with a 200 that reads as a site that serves.
+     */
     private function fallbackVirtualHostConfig(string $docRoot, string $logDir): string
     {
         return <<<CONFIG
@@ -204,7 +309,7 @@ accesslog $logDir/access.log {
 rewrite  {
   enable                  1
   RewriteCond %{REQUEST_URI} !^/404\.html$
-  RewriteRule .* /404.html [L]
+  RewriteRule .* /.panelalpha-no-site [L]
 }
 CONFIG;
     }
@@ -315,30 +420,28 @@ CONFIG;
         return $config;
     }
 
+    /**
+     * The restart is what writes OpenLiteSpeed's config backups (all of them, every time), and they are on disk when
+     * lswsctrl returns, so they are removed after it, not only after a render.
+     */
     public function reload(bool $rebindIpListeners = false): void
     {
-        $this->system->runProcess(Privileged::engineServices($this->system->composeFilePath())->litespeedControl('condrestart'));
+        $this->system->runProcess($this->litespeedControl('condrestart'));
+        $this->removeConfigBackups();
+        $this->removeLateConfigBackups();
     }
 
     public function restart(): void
     {
-        $this->system->runProcess(Privileged::engineServices($this->system->composeFilePath())->litespeedControl('fullrestart'));
+        $this->system->runProcess($this->litespeedControl('fullrestart'));
+        $this->removeConfigBackups();
+        $this->removeLateConfigBackups();
     }
 
+    /** The domains with a vhost, read as root; the fallback and the app proxy's vhosts are not domains to clean up. */
     public function listDomains(): array
     {
-        $dir = $this->system->engineDirPath().'/webserver-config/openlitespeed/vhosts';
-        $domains = [];
-        foreach ((new \FilesystemIterator($dir)) as $file) {
-            if (! ($file instanceof \SplFileInfo)) {
-                continue;
-            }
-            if ($file->getExtension() == 'conf') {
-                $domains[] = substr($file->getFilename(), 0, -5);
-            }
-        }
-
-        return $domains;
+        return array_values(array_filter($this->vhostNames(), static fn (string $name): bool => ! in_array($name, self::ENGINE_VHOSTS, true)));
     }
 
     /** The glob stays a glob; the name is a positional argument, never shell. */

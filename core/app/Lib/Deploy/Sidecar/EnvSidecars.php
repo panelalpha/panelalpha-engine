@@ -211,6 +211,34 @@ class EnvSidecars
     }
 
     /**
+     * Whether $engineValue is $own, a datastore URL at a local host, pointed at the companion this class starts for it:
+     * the same engine and database (Redis' index aside, which the companion resets) on a one-label service host. The
+     * credentials are the companion's to settle ({@see credentials()} fills the ones $own leaves out and never uses
+     * MySQL's root). The account's own spelling reaches nothing inside the app's container (a Rails app given
+     * `postgres://…@localhost/…` was refused on port 5432 while the Postgres the engine started for that very URL ran
+     * as `db`), so the moved one is what the app is given.
+     */
+    public static function pointsAtItsSidecar(string $own, string $engineValue): bool
+    {
+        $spec = self::specFromUrl(trim($own));
+        $moved = str_contains($engineValue, '://') ? parse_url(trim($engineValue)) : null;
+        if ($spec === null || ! is_array($moved)) {
+            return false;
+        }
+        $engine = $spec['engine'];
+        $host = strtolower((string) ($moved['host'] ?? ''));
+        if (self::engineFromScheme(strtolower((string) ($moved['scheme'] ?? ''))) !== $engine
+            || ! self::isServiceName($host)
+            || $host === strtolower((string) parse_url(trim($own), PHP_URL_HOST))
+        ) {
+            return false;
+        }
+        [, , $database] = self::credentials($engine, $spec, SidecarPasswords::legacy());
+
+        return $engine === 'redis' || rawurldecode($database) === rawurldecode(ltrim((string) ($moved['path'] ?? ''), '/'));
+    }
+
+    /**
      * @return array{engine: string, username: string, password: string, database: string}|null
      */
     private static function specFromUrl(string $url): ?array

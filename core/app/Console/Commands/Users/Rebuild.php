@@ -4,40 +4,344 @@ namespace App\Console\Commands\Users;
 
 use App\Console\Commands\Concerns\ProjectOptions;
 use App\Console\Commands\ProjectFleetCommand;
+use App\Exceptions\DeployAlreadyRunningException;
+use App\Lib\Deploy\DeployLog\DeployLock;
+use App\Lib\Deploy\DeployLog\DeployLogPaths;
 use App\Models\User;
+use App\Support\ProcessPool;
 use App\System;
 use App\System\Project;
+use App\System\Services\Webserver\PhpServer;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Cache;
 
 class Rebuild extends ProjectFleetCommand
 {
     /** Older spellings still answer, so nothing scripted against them breaks. */
     protected $aliases = ['projects:rebuild', 'users:rebuild'];
 
-    protected $signature = 'project:rebuild'.ProjectOptions::SIGNATURE.' {--wipe-vhosts-dir}';
+    protected $signature = 'project:rebuild'.ProjectOptions::SIGNATURE.' {--wipe-vhosts-dir}'
+        .' {--webserver-switch : For webserver.sh: PHP hosting projects first, several at a time, and a container project left running as it is}'
+        .' {--concurrency= : With --webserver-switch, how many PHP hosting projects are rebuilt at a time (default: deploy.webserver_switch_concurrency)}'
+        .' {--switch-member : Internal: one project of a --webserver-switch run, which does the host-wide steps itself}'
+        .' {--wait-for-deploys : For webserver.sh: only the wait a --webserver-switch run starts with, for the PHP hosting projects that are deploying; nothing is rebuilt}';
+
+    /** Held while a project of a webserver switch writes or reloads the webservers' shared configuration. */
+    public const WEBSERVER_CONFIG_LOCK = 'project-rebuild:webserver-config';
+
+    /**
+     * How long a switch waits for a project whose deploy lock is held, in seconds. Nothing is rebuilt while a project
+     * is deploying: its rebuild would fail on the lock and the switch would roll back for every project.
+     */
+    public const DEPLOY_WAIT_SECONDS_ENV = 'WEBSERVER_SWITCH_DEPLOY_WAIT_SECONDS';
+
+    private const DEPLOY_WAIT_SECONDS_DEFAULT = 120;
+
+    private const DEPLOY_WAIT_POLL_SECONDS = 2;
+
+    private const WEBSERVER_CONFIG_LOCK_SECONDS = 600;
 
     protected $description = 'Rebuild a project\'s docker compose stack and recreate its domain configuration files';
 
     private System $system;
 
-    private string $webserver;
+    /** @var list<string> the front and, behind it, the shared PHP server: each has its own vhosts directory */
+    private array $webservers;
+
+    /** When the current project's rebuild started, for the seconds its finished line reports. */
+    private float $started = 0.0;
+
+    /**
+     * A webserver switch rebuilds its PHP hosting projects several at a time, each in a process of its own: every PHP
+     * site is down from the moment the old server stops until its own project is on the new stack.
+     */
+    public function handle(): int
+    {
+        // webserver.sh waits for deploying projects before it stops the PHP webserver it replaces, so the sites keep
+        // being served while it waits; the rebuild that follows waits again, for a deploy started in between.
+        if ($this->option('wait-for-deploys')) {
+            return $this->selectedProjects() === null ? 1 : 0;
+        }
+        if (! $this->option('webserver-switch') || $this->option('switch-member') || $this->concurrency() <= 1) {
+            return parent::handle();
+        }
+        $projects = $this->selectedProjects();
+        if ($projects === null) {
+            return 1;
+        }
+
+        $this->beforeAll();
+
+        $php = [];
+        $containers = [];
+        foreach ($projects as $user) {
+            if (PhpServer::servesUser($user)) {
+                $php[] = $user;
+            } else {
+                $containers[] = $user;
+            }
+        }
+        $ok = count($php) > 1 ? $this->rebuildTogether($php) : $this->rebuildInTurn($php);
+        $ok = $this->rebuildInTurn($containers) && $ok;
+
+        $this->afterAll();
+
+        return (int) ! $ok;
+    }
+
+    /** @param  list<User>  $users */
+    private function rebuildInTurn(array $users): bool
+    {
+        $ok = true;
+        foreach ($users as $user) {
+            $ok = $this->runFor($user) && $ok;
+        }
+
+        return $ok;
+    }
+
+    /**
+     * Each project in a process of its own, at most {@see concurrency()} at a time; a process prints what a project
+     * rebuilt one at a time prints, once it is done.
+     *
+     * @param  list<User>  $users
+     */
+    private function rebuildTogether(array $users): bool
+    {
+        $concurrency = min($this->concurrency(), count($users));
+        $this->line(sprintf('Rebuilding %d PHP hosting projects, %d at a time...', count($users), $concurrency));
+        $commands = [];
+        foreach ($users as $user) {
+            $commands[$user->username] = $this->memberCommand($user->username);
+        }
+
+        $ok = true;
+        $this->pool()->run($commands, $concurrency, function (string $username, int $code, string $output, float $seconds) use (&$ok): void {
+            $this->output->write(rtrim($output, "\n")."\n");
+            if ($code !== 0) {
+                $ok = false;
+                $reason = $this->memberReason($username, $output);
+                $this->error($reason === null
+                    ? sprintf("  Rebuilding project '%s' failed (exit %d).", $username, $code)
+                    : sprintf("  Project '%s' %s", $username, $reason));
+            }
+        });
+
+        return $ok;
+    }
+
+    /**
+     * Why a member process failed, as the line it printed for its project says it, without the project name this run's
+     * line already carries; null when the process died without naming anything.
+     */
+    private function memberReason(string $username, string $output): ?string
+    {
+        foreach (array_reverse(preg_split('/\R/', $output) ?: []) as $line) {
+            if (preg_match("/^Project '".preg_quote($username, '/')."' (.*)$/", trim($line), $matches)) {
+                return $matches[1];
+            }
+        }
+
+        return null;
+    }
+
+    /** @return list<string> */
+    protected function memberCommand(string $username): array
+    {
+        $command = [PHP_BINARY, base_path('artisan'), 'project:rebuild', "--project={$username}", '--webserver-switch', '--switch-member'];
+        if ($this->option('wipe-vhosts-dir')) {
+            $command[] = '--wipe-vhosts-dir';
+        }
+
+        return $command;
+    }
+
+    protected function pool(): ProcessPool
+    {
+        return new ProcessPool;
+    }
+
+    private function concurrency(): int
+    {
+        $option = $this->option('concurrency');
+        $value = $option !== null && $option !== '' ? $option : config('deploy.webserver_switch_concurrency', 4);
+
+        return max(1, (int) $value);
+    }
+
+    /**
+     * Projects of a switch rebuilt side by side write the webservers' shared files (LiteSpeed's httpd_config.xml is
+     * read, edited and copied back whole) and reload them: one project at a time does that part.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $step
+     * @return T
+     */
+    protected function withWebserverConfig(callable $step): mixed
+    {
+        if (! $this->option('switch-member')) {
+            return $step();
+        }
+
+        return Cache::lock(self::WEBSERVER_CONFIG_LOCK, self::WEBSERVER_CONFIG_LOCK_SECONDS)
+            ->block(self::WEBSERVER_CONFIG_LOCK_SECONDS, $step);
+    }
 
     protected function beforeAll(): void
     {
         $this->system = app(System::class);
-        $this->webserver = $this->system->webserver()->getCurrentWebserver();
+        $webserver = $this->system->webserver();
+        $this->webservers = array_values(array_unique([$webserver->getCurrentWebserver(), $webserver->phpServingWebserver()]));
+    }
+
+    /**
+     * A webserver switch moves only what serves PHP sites, so the PHP hosting projects, whose sites are down until each
+     * is rebuilt on the new stack, come first; a container project (Docker or git) has no PHP stack and keeps running,
+     * its domains routed by the host-wide render at the end, so no PHP site waits behind a container's redeploy.
+     */
+    protected function selectedProjects(): array|Collection|null
+    {
+        $projects = parent::selectedProjects();
+        if ($projects === null || ! ($this->option('webserver-switch') || $this->option('wait-for-deploys'))) {
+            return $projects;
+        }
+        $php = [];
+        $containers = [];
+        foreach ($projects as $user) {
+            if (PhpServer::servesUser($user)) {
+                $php[] = $user;
+            } else {
+                $containers[] = $user;
+            }
+        }
+        // One project of a switch waits for nothing: the run that started it has already waited for all of them.
+        if (! $this->option('switch-member') && ($deploying = $this->waitForDeploys($php)) !== null) {
+            $this->error($this->stillDeployingLine($deploying, $this->deployWaitSeconds()));
+
+            return null;
+        }
+
+        return [...$php, ...$containers];
+    }
+
+    /**
+     * A project whose deploy lock is held is deploying, and rebuilding it under that lock fails. So the switch waits
+     * for these projects first, up to a bound, and names the one still deploying when the bound is reached -- before
+     * any project is touched, so there is nothing to roll back.
+     *
+     * @param  list<User>  $users
+     * @return ?string the project still holding its deploy lock when the wait ran out, null when none is
+     */
+    private function waitForDeploys(array $users): ?string
+    {
+        $seconds = $this->deployWaitSeconds();
+        $waited = 0;
+        $said = [];
+        while (($deploying = $this->deployingAmong($users)) !== []) {
+            foreach ($deploying as $username) {
+                if (isset($said[$username])) {
+                    continue;
+                }
+                $said[$username] = true;
+                $this->line("Waiting for project '{$username}' to finish deploying before rebuilding it for the PHP webserver switch");
+            }
+            if ($waited >= $seconds) {
+                return $deploying[0];
+            }
+            $step = min($this->deployWaitPollSeconds(), $seconds - $waited);
+            sleep($step);
+            $waited += $step;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<User>  $users
+     * @return list<string>
+     */
+    private function deployingAmong(array $users): array
+    {
+        $deploying = [];
+        foreach ($users as $user) {
+            if ($this->projectIsDeploying($user->username)) {
+                $deploying[] = $user->username;
+            }
+        }
+
+        return $deploying;
+    }
+
+    /** Whether the account's deploy lock is held: its project is deploying, or being backed up or restored. */
+    protected function projectIsDeploying(string $username): bool
+    {
+        return (new DeployLock(new DeployLogPaths($username)))->isHeld();
+    }
+
+    private function deployWaitSeconds(): int
+    {
+        $seconds = getenv(self::DEPLOY_WAIT_SECONDS_ENV);
+
+        return max(0, (int) ($seconds === false || $seconds === '' ? self::DEPLOY_WAIT_SECONDS_DEFAULT : $seconds));
+    }
+
+    protected function deployWaitPollSeconds(): int
+    {
+        return self::DEPLOY_WAIT_POLL_SECONDS;
+    }
+
+    private function stillDeployingLine(string $username, int $seconds): string
+    {
+        $holder = DeployLock::heldBy($username);
+        $busy = in_array($holder, [
+            DeployLock::HOLDER_DELETE,
+            DeployLock::HOLDER_BACKUP,
+            DeployLock::HOLDER_RESTORE,
+            DeployLock::HOLDER_ENV_VARS,
+        ], true) ? 'is still busy' : 'is still deploying';
+
+        return sprintf(
+            "Project '%s' %s after waiting %d s (%s); not rebuilding any project for the PHP webserver switch.",
+            $username,
+            $busy,
+            $seconds,
+            rtrim(DeployLock::busyMessage($username), '.'),
+        );
+    }
+
+    /** A project that failed because it is deploying says so: that is the reason the switch could not rebuild it. */
+    protected function failed(User $user, \Exception $e): string
+    {
+        if ($e instanceof DeployAlreadyRunningException) {
+            return sprintf("Project '%s' is deploying (%s).", $user->username, rtrim($e->getMessage(), '.'));
+        }
+
+        return parent::failed($user, $e);
+    }
+
+    private function keepsItsContainer(User $user): bool
+    {
+        return $this->option('webserver-switch') && ! PhpServer::servesUser($user);
     }
 
     protected function progress(User $user): string
     {
-        return "Rebuilding project '{$user->username}'...";
+        return $this->keepsItsContainer($user)
+            ? "Leaving project '{$user->username}' running: it has its own container and no PHP stack to move."
+            : "Rebuilding project '{$user->username}'...";
     }
 
     protected function applyTo(User $user): void
     {
+        if ($this->keepsItsContainer($user)) {
+            return;
+        }
+        $this->started = microtime(true);
         $project = $this->project($user);
 
         if ($this->option('wipe-vhosts-dir')) {
-            $project->deleteAllDomainsConfigs();
+            $this->withWebserverConfig(fn () => $project->deleteAllDomainsConfigs());
         }
 
         $project->rebuildFromSource();
@@ -45,24 +349,50 @@ class Rebuild extends ProjectFleetCommand
         $user->save();
 
         if (count($user->domains)) {
-            $project->rebuildDomains();
+            $this->withWebserverConfig(fn () => $project->rebuildDomains());
             $project->waitForAllRunning();
-            $project->reloadWebserver();
+            $this->withWebserverConfig(fn () => $project->reloadWebserver());
+            if ($this->option('webserver-switch')) {
+                $this->withWebserverConfig(fn () => $this->routeOwnSitesOnFront($user));
+            }
         }
+    }
+
+    /**
+     * This project's sites on the front, right after its rebuild: the PHP webserver it moved to serves them now, and
+     * without this the front keeps sending them to the one the switch replaced until the host-wide render at the end,
+     * which on a fleet of a hundred projects is minutes of 502 for every site rebuilt early.
+     */
+    private function routeOwnSitesOnFront(User $user): void
+    {
+        $this->system->webserver()->routeOnFront(...$user->getDomains());
     }
 
     protected function finished(User $user): string
     {
-        return '  Finished rebuilding project.';
+        if ($this->keepsItsContainer($user)) {
+            return '  Its domains are routed by the render that follows.';
+        }
+
+        return $this->started > 0
+            ? sprintf('  Finished rebuilding project in %.1f s.', microtime(true) - $this->started)
+            : '  Finished rebuilding project.';
     }
 
     protected function afterAll(): void
     {
+        // The run that started this one wipes and renders the host's vhosts once every project is done.
+        if ($this->option('switch-member')) {
+            return;
+        }
         if ($this->option('wipe-vhosts-dir')) {
-            try {
-                $dir = $this->system->engineDirPath()."/webserver-config/{$this->webserver}/vhosts";
-                $this->system->exec("rm -rf {$dir}/* {$dir}/.*");
-            } catch (\Exception) {
+            foreach ($this->webservers as $webserver) {
+                try {
+                    $dir = $this->system->engineDirPath()."/webserver-config/{$webserver}/vhosts";
+                    // .[!.]* and ..?* match every dot entry but . and .., which rm refuses aloud.
+                    $this->system->exec("rm -rf {$dir}/* {$dir}/.[!.]* {$dir}/..?*");
+                } catch (\Exception) {
+                }
             }
         }
 

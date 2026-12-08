@@ -97,6 +97,14 @@ class DeployLogger
     /** Shorter values would mask ordinary words. */
     private const MIN_MASKED_LENGTH = 4;
 
+    /**
+     * The memory this deploy's last image build was held to, by deploy id, for its failure sentence and its report. Static,
+     * as {@see $masked}: the build's guard writes it through a logger of its own.
+     *
+     * @var array<string, int>
+     */
+    private static array $imageBuildMemory = [];
+
     private function __construct(private readonly string $username, private readonly string $deployId)
     {
         $this->paths = new DeployLogPaths($username);
@@ -673,6 +681,20 @@ class DeployLogger
         }
     }
 
+    /** The memory an image build of this deploy is held to, set by the build's guard as it announces it. */
+    public function recordImageBuildMemory(int $megabytes): void
+    {
+        if ($megabytes > 0) {
+            self::$imageBuildMemory[$this->deployId] = $megabytes;
+        }
+    }
+
+    /** What {@see recordImageBuildMemory()} last set, or null when no image build of this deploy was held. */
+    public function imageBuildMemory(): ?int
+    {
+        return self::$imageBuildMemory[$this->deployId] ?? null;
+    }
+
     /**
      * Mask these values in every line this deploy writes from now on, in its
      * error and in what telemetry is handed.
@@ -755,7 +777,7 @@ class DeployLogger
         $problem = $this->captureProblem($status, $rawFailure ?? $summary, $final, $latest['stage'] ?? null);
 
         $this->status->write(array_merge($final, ['problem' => $problem]));
-        unset(self::$masked[$this->deployId]);
+        unset(self::$masked[$this->deployId], self::$imageBuildMemory[$this->deployId]);
         $this->lock->release();
     }
 

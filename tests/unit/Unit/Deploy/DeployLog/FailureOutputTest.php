@@ -55,6 +55,19 @@ class FailureOutputTest extends TestCase
         $this->assertStringNotContainsString('telemetry', $reason);
         $this->assertStringNotContainsString('command finished with error', $reason);
         $this->assertStringStartsWith('web:build: Error: No GITHUB_ID has been provided.', FailureOutput::select($reason));
+        $this->assertSame('build-env-missing', DeployFailureExplainer::match($reason)['rule'] ?? null);
+        $this->assertStringContainsString('needs GITHUB_ID while it builds', (string) DeployFailureExplainer::explain($reason));
+    }
+
+    /** Next 16's newer wording of the same stop: Turbopack wraps the cause, so it sits below the line that leads. */
+    public function test_a_wrapped_cause_still_names_the_variable_the_app_needs(): void
+    {
+        $output = "web:build: Error: Failed to collect configuration for /_not-found\n"
+            ."web:build:     at ignore-listed frames {\n"
+            ."web:build:   [cause]: Error: No GITHUB_ID has been provided.\n"
+            ."web:build:       at module evaluation (.next/server/chunks/ssr/_1mr0doo._.js:412:60748)\n";
+
+        $this->assertSame('build-env-missing', DeployFailureExplainer::match($output)['rule'] ?? null);
     }
 
     /**
@@ -294,6 +307,25 @@ class FailureOutputTest extends TestCase
             ."process didn't exit successfully: `rustc --crate-name wolfstack src/main.rs` (signal: 9, SIGKILL: kill)";
 
         $this->assertSame('out-of-memory', DeployFailureExplainer::match(FailureOutput::select($output))['rule'] ?? null);
+    }
+
+    /**
+     * The whole server ran out while a host build was below its own limit: the broker's report
+     * and HostCompile's sentence lead the region like an OOM at the limit, and name the server, not the build container.
+     */
+    public function test_a_server_oom_report_leads_and_names_the_server(): void
+    {
+        foreach ([
+            "> next build\nCollecting page data using 11 workers ...\nKilled\n".DindHostBuilder::SERVER_OOM_REPORT,
+            'The server ran out of memory during the host build, and the kernel killed the build while its container was '
+                ."below its limit of 8192 MB.\nerror: could not compile `wolfstack` (bin \"wolfstack\")\nCaused by:\n"
+                ."process didn't exit successfully: `rustc --crate-name wolfstack src/main.rs` (signal: 9, SIGKILL: kill)",
+        ] as $output) {
+            $match = DeployFailureExplainer::match(FailureOutput::select($output));
+
+            $this->assertSame('server-out-of-memory', $match['rule'] ?? null, $output);
+            $this->assertStringContainsString('The server ran out of memory', $match['message'] ?? '');
+        }
     }
 
     /** A compile error with no OOM report is still the project's code. */
@@ -1009,7 +1041,7 @@ NPMUSAGE;
      * compiler: cmd/go names it on a line of its own, with no `imports` in
      * front, and no CAUSE pattern knew that line -- so the region stayed on
      * the whole tail and the deploy reported a raw go error (ongrid, engine
-     * 2.3.0, Monitoring problem group 542df6bd91ce567c).
+     * 2.3.0).
      */
     public function test_a_go_dependency_excluded_by_a_build_constraint_leads(): void
     {
@@ -1055,6 +1087,29 @@ NPMUSAGE;
 
         $this->assertStringContainsString($line, $region);
         $this->assertSame($rule, DeployFailureExplainer::match($region)['rule'] ?? null);
+    }
+
+    /**
+     * Musable: the failed step's own npm error block carries GitHub's refusal of
+     * youtube-dl-exec's postinstall download, so the region has to reach that block and not stop at the exit code.
+     */
+    public function test_a_step_whose_install_script_was_rate_limited_leads_with_the_refusal(): void
+    {
+        $address = TestNetwork::public(132);
+        $output = "#15 22.53 npm error code 1\n"
+            . "#15 22.63 npm error path /app/backend/node_modules/youtube-dl-exec\n"
+            . "#15 22.63 npm error command sh -c node scripts/postinstall.js\n"
+            . "#15 22.63 npm error Error: {\n"
+            . '#15 22.63 npm error   "message": "API rate limit exceeded for '.$address
+            . '. (But here\'s the good news: Authenticated requests get a higher rate limit)",'."\n"
+            . "#15 22.63 npm error }\n"
+            . "#15 22.63 npm error A complete log of this run can be found in: /root/.npm/_logs/2026-12-02T12_12_45_000Z-debug-0.log\n"
+            . "#15 ERROR: process \"/bin/sh -c npm ci && npm cache clean --force\" did not complete successfully: exit code: 1\n";
+
+        $region = FailureOutput::select($output);
+
+        $this->assertStringContainsString('API rate limit exceeded', $region);
+        $this->assertSame('github-rate-limited', DeployFailureExplainer::match($region)['rule'] ?? null);
     }
 
     public function test_a_step_whose_output_names_nothing_keeps_the_error_line_region(): void
@@ -1173,5 +1228,199 @@ NPMUSAGE;
         $region = FailureOutput::select(FailureOutput::fromStreams($stderr, ''));
 
         $this->assertStringContainsString("it runs {$tool}", (string) DeployFailureExplainer::explain($region));
+    }
+
+    /**
+     * parsec-cloud, as Cargo prints it: `libdbus-sys`'s build script echoes twenty-odd
+     * `cargo:rerun-if-env-changed=` directives before pkg-config's answer. The region kept only those, so the stored
+     * sentence was "its build script failed"; without them it reaches the probe, and the explainer names crate and library.
+     */
+    public function test_a_rust_build_script_region_reaches_past_cargos_directives_to_its_stderr(): void
+    {
+        $directives = implode("\n", array_map(
+            static fn (string $v): string => "  cargo:rerun-if-env-changed={$v}",
+            ['DBUS_1_NO_PKG_CONFIG', 'PKG_CONFIG_x86_64-unknown-linux-gnu', 'PKG_CONFIG_x86_64_unknown_linux_gnu', 'HOST_PKG_CONFIG',
+                'PKG_CONFIG', 'DBUS_1_STATIC', 'DBUS_1_DYNAMIC', 'PKG_CONFIG_ALL_STATIC', 'PKG_CONFIG_ALL_DYNAMIC',
+                'PKG_CONFIG_PATH_x86_64-unknown-linux-gnu', 'PKG_CONFIG_PATH', 'PKG_CONFIG_LIBDIR', 'PKG_CONFIG_SYSROOT_DIR']
+        ));
+        $output = "   Compiling libdbus-sys v0.2.5\n"
+            . "error: failed to run custom build command for `libdbus-sys v0.2.5`\n\n"
+            . "Caused by:\n"
+            . "  process didn't exit successfully: `/app/target/release/build/libdbus-sys/3925e988368c8d61/out/build_script_build` (exit status: 101)\n"
+            . "  --- stdout\n"
+            . "  cargo:rerun-if-changed=build.rs\n"
+            . "  cargo:rerun-if-changed=build_vendored.rs\n"
+            . $directives . "\n"
+            . "  cargo:warning=dbus-1 was not found\n"
+            . "  --- stderr\n"
+            . "  pkg_config failed:\n"
+            . "  pkg-config exited with status code 1\n"
+            . "  > PKG_CONFIG_ALLOW_SYSTEM_LIBS=1 PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags dbus-1 'dbus-1 >= 1.6'\n"
+            . "  pkg-config output:\n"
+            . "  Package dbus-1 was not found in the pkg-config search path.\n"
+            . "  Perhaps you should add the directory containing `dbus-1.pc'\n"
+            . "  to the PKG_CONFIG_PATH environment variable\n"
+            . "  Package 'dbus-1', required by 'virtual:world', not found\n"
+            . "  The system library `dbus-1` required by crate `libdbus-sys` was not found.\n"
+            . "  thread 'main' (5459) panicked at libdbus-sys-0.2.5/build.rs:25:9:\n"
+            . "  explicit panic\n";
+
+        $region = FailureOutput::select($output);
+        $match = DeployFailureExplainer::match($region);
+
+        $this->assertStringNotContainsString('cargo:rerun-if', $region);
+        $this->assertStringContainsString('cargo:warning=dbus-1 was not found', $region, "a script's own warning is kept");
+        $this->assertStringContainsString("pkg-config --libs --cflags dbus-1 'dbus-1 >= 1.6'", $region);
+        $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
+        $this->assertStringContainsString('The Rust dependency `libdbus-sys` needs the system library `dbus-1` 1.6 or newer', $match['message']);
+    }
+
+    /**
+     * kwant, a compose build of the project's own crate: its build script lists seven
+     * `cargo:rerun-if-changed=` paths, then panics because the Dockerfile's build stage never copied a file it reads. The region
+     * kept only the directives, so the stored sentence said nothing; without them it reaches the panic, which the rule quotes.
+     */
+    public function test_a_project_build_script_panic_below_cargos_directives_is_quoted(): void
+    {
+        $output = <<<'OUT'
+        #46 332.1    Compiling argon2 v0.5.3
+        #46 338.7 error: failed to run custom build command for `kwnt v0.10.10 (/app)`
+        #46 338.7
+        #46 338.7 Caused by:
+        #46 338.7   process didn't exit successfully: `/app/target/release/build/kwnt-0d1/build-script-build` (exit status: 101)
+        #46 338.7   --- stdout
+        #46 338.7   cargo:rerun-if-changed=packs
+        #46 338.7   cargo:rerun-if-changed=build.rs
+        #46 338.7   cargo:rerun-if-changed=build_manual.rs
+        #46 338.7   cargo:rerun-if-changed=docs/manual
+        #46 338.7   cargo:rerun-if-changed=site-src
+        #46 338.7   cargo:rerun-if-changed=frontend/src/whatsnew
+        #46 338.7   cargo:rerun-if-changed=CHANGELOG.md
+        #46 338.7
+        #46 338.7   --- stderr
+        #46 338.7
+        #46 338.7   thread 'main' (5980) panicked at build_manual.rs:537:40:
+        #46 338.7   CHANGELOG.md is in the kwant manual: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+        #46 338.7   note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+        #46 338.7 warning: build failed, waiting for other jobs to finish...
+        #46 ERROR: process "/bin/sh -c cargo build --release --locked --bin kwnt" did not complete successfully: exit code: 101
+        OUT;
+
+        $region = FailureOutput::select($output);
+        $match = DeployFailureExplainer::match($region);
+
+        $this->assertStringNotContainsString('cargo:rerun-if', $region);
+        $this->assertSame('rust-build-script-failed', $match['rule'] ?? null);
+        $this->assertStringContainsString("The project's Rust crate `kwnt v0.10.10 (/app)`", $match['message']);
+        $this->assertStringContainsString('It said: CHANGELOG.md is in the kwant manual: Os { code: 2, kind: NotFound', $match['message']);
+    }
+
+    /**
+     * chirpstack: cargo's `could not compile` was the first cause in the window, so the region and the
+     * telemetry signature were the summary and the `dwell_time_400ms` warnings cargo printed after it. The error is rustc's,
+     * forty lines up: the `#[derive(RustEmbed)]` folder `../ui/build`, a frontend build output the repository does not hold.
+     */
+    public function test_rustcs_error_leads_over_cargos_summary_and_the_warnings_after_it(): void
+    {
+        $region = FailureOutput::select((string) file_get_contents(self::fixture('chirpstack.stderr')));
+
+        $this->assertStringStartsWith("error: #[derive(RustEmbed)] folder '/app/chirpstack/../ui/build' does not exist.", $region);
+        $this->assertStringContainsString('#[folder = "../ui/build"]', $region);
+        $this->assertStringContainsString('error: could not compile `chirpstack` (bin "chirpstack") due to 2 previous errors', $region);
+        $this->assertStringNotContainsString('dwell_time_400ms', $region);
+        $match = DeployFailureExplainer::match($region);
+        $this->assertSame('rust-compile-failed', $match['rule'] ?? null);
+        $this->assertStringContainsString('`chirpstack`', $match['message'] ?? '');
+    }
+
+    /** omni: a coded rustc error three lines above the summary, then cargo's unused-dependency warnings. */
+    public function test_a_coded_rustc_error_leads_and_cargos_warning_blocks_are_dropped(): void
+    {
+        $region = FailureOutput::select((string) file_get_contents(self::fixture('omni.stderr')));
+
+        $this->assertStringStartsWith('error[E0063]: missing field `admin_access` in initializer of `SearchRequest`', $region);
+        $this->assertStringContainsString('--> benchmarks/src/search_client/mod.rs:84:5', $region);
+        $this->assertStringContainsString('error: could not compile `omni-benchmarks` (bin "benchmark") due to 1 previous error', $region);
+        $this->assertStringNotContainsString('unused dependency', $region);
+        $this->assertStringNotContainsString('build failed, waiting for other jobs', $region);
+        $this->assertSame('rust-compile-failed', DeployFailureExplainer::match($region)['rule'] ?? null);
+    }
+
+    /**
+     * artcraft-services: cargo 1.100 prints its manifest warnings after the summary, enough of them to fill
+     * the whole window, so nothing in it announced a cause and the signature was eighty lines of `unused dependency`.
+     */
+    public function test_a_crate_whose_summary_the_warnings_pushed_out_of_the_window_is_still_reported_by_its_error(): void
+    {
+        $lines = [
+            'Compiling mysql_queries v0.1.0 (/app/crates/lib/mysql_queries)',
+            'error: error communicating with database: Connection refused (os error 111)',
+            '  --> crates/lib/mysql_queries/src/queries/users/get_user.rs:42:15',
+            '   |',
+            '42 |     let row = sqlx::query_as!(',
+            '   |               ^^^^^^^^^^^^^^^',
+            '   = note: this error originates in the macro `$crate::sqlx_macros::expand_query` (in Nightly builds, run with -Z macro-backtrace for more info)',
+            'error: could not compile `mysql_queries` (lib) due to 503 previous errors',
+            'warning: build failed, waiting for other jobs to finish...',
+        ];
+        for ($i = 0; $i < 22; $i++) {
+            array_push(
+                $lines,
+                "warning: unused dependency `crate{$i}`",
+                "--> crates/workspace-build-acceleration/Cargo.toml:{$i}:1",
+                '|',
+                "{$i} | crate{$i} = \"1\"",
+                '| ^^^^^^^^^^^^',
+                '|',
+                "help: consider removing the dependency on `crate{$i}`",
+            );
+        }
+
+        $region = FailureOutput::select(implode("\n", $lines));
+
+        $this->assertStringStartsWith('error: error communicating with database: Connection refused (os error 111)', $region);
+        $this->assertStringContainsString('error: could not compile `mysql_queries` (lib)', $region);
+        $this->assertStringNotContainsString('unused dependency', $region);
+        $this->assertSame('rust-compile-failed', DeployFailureExplainer::match($region)['rule'] ?? null);
+    }
+
+    /** In an image build the step's own failure lines below the summary stay in the region, BuildKit's prefixes included. */
+    public function test_a_rustc_error_in_an_image_build_keeps_the_steps_failure_below_it(): void
+    {
+        $output = "#14 61.2    Compiling app v0.1.0 (/src)\n"
+            ."#14 63.0 error[E0425]: cannot find value `config` in this scope\n"
+            ."#14 63.0   --> src/main.rs:12:5\n"
+            ."#14 63.0    |\n"
+            ."#14 63.0 12 |     config.port\n"
+            ."#14 63.0    |     ^^^^^^ not found in this scope\n"
+            ."#14 63.1 warning: unused import: `std::env`\n"
+            ."#14 63.1  --> src/main.rs:1:5\n"
+            ."#14 63.2 error: could not compile `app` (bin \"app\") due to 1 previous error\n"
+            ."#14 ERROR: process \"/bin/sh -c cargo build --release\" did not complete successfully: exit code: 101\n"
+            ."------\n"
+            .'failed to solve: process "/bin/sh -c cargo build --release" did not complete successfully: exit code: 101';
+
+        $region = FailureOutput::select($output);
+
+        $this->assertStringStartsWith('#14 63.0 error[E0425]: cannot find value `config` in this scope', $region);
+        $this->assertStringContainsString('#14 ERROR: process', $region);
+        $this->assertStringNotContainsString('unused import', $region);
+        $this->assertSame('rust-compile-failed', DeployFailureExplainer::match($region)['rule'] ?? null);
+    }
+
+    /** A summary with no rustc error above it (a linker or a killed rustc says why below it) keeps the region it always had. */
+    public function test_a_summary_with_no_rustc_error_above_keeps_its_region(): void
+    {
+        $output = "Compiling app v0.1.0 (/app)\n"
+            ."error: could not compile `app` (bin \"app\")\n"
+            ."Caused by:\n"
+            ."process didn't exit successfully: `rustc --crate-name app src/main.rs` (signal: 9, SIGKILL: kill)";
+
+        $this->assertStringStartsWith('error: could not compile `app` (bin "app")', FailureOutput::select($output));
+    }
+
+    private static function fixture(string $name): string
+    {
+        return dirname(__DIR__, 3).'/fixtures/failure-output/'.$name;
     }
 }

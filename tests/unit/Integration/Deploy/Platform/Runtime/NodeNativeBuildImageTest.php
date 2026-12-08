@@ -474,6 +474,10 @@ TS);
             'pkg-allow' => [['pnpm' => ['allowBuilds' => ['bcrypt' => true]]], null],
             'ws-only' => [[], "packages:\n  - apps/*\nonlyBuiltDependencies:\n  - esbuild\n  - node-pty\n"],
             'ws-allow' => [[], "allowBuilds:\n  argon2: true\n"],
+            // hexclave's shape: pnpm 10+ entries may pin the versions allowed to build.
+            'ws-allow-pinned' => [[], "allowBuilds:\n  esbuild@0.21.5 || 0.25.3: true\n  better-sqlite3@11.10.0: true\n"],
+            'ws-only-pinned' => [[], "onlyBuiltDependencies:\n  - node-pty@1.1.0\n"],
+            'pkg-allow-pinned' => [['pnpm' => ['allowBuilds' => ['bcrypt@5.1.1 || 6.0.0' => true]]], null],
         ];
         foreach ($cases as $name => [$extra, $workspace]) {
             $dir = $this->tmpDir . '/' . $name;
@@ -496,6 +500,8 @@ TS);
         $cases = [
             'prebuilt' => [['pnpm' => ['onlyBuiltDependencies' => ['esbuild', '@swc/core', 'sharp']]], null],
             'refused' => [['pnpm' => ['allowBuilds' => ['better-sqlite3' => false]]], null],
+            'refused-pinned' => [[], "allowBuilds:\n  better-sqlite3@11.10.0: false\n"],
+            'scoped-prebuilt-pinned' => [[], "allowBuilds:\n  '@prisma/engines@7.10.0': true\n  '@tailwindcss/oxide@4.1.9': true\n"],
             'broken-yaml' => [[], "onlyBuiltDependencies: [node-pty\n  : :"],
         ];
         foreach ($cases as $name => [$extra, $workspace]) {

@@ -18,6 +18,7 @@ class EngineServiceStopSignalTest extends TestCase
         'sites-dns' => 'socat',
         'core-db' => 'mariadbd',
         'sites-db' => 'mariadbd',
+        'sites-pgsql' => 'postgres',
         'ftp' => 'pure-ftpd',
         'sftp' => 'sshd',
         'sites-phpmyadmin' => 'apache2',

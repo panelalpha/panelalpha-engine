@@ -72,7 +72,9 @@ final class InnerBuildGuard
 
             return null;
         }
-        $this->project->shell()->logger()?->info(self::announcement($megabytes));
+        $logger = $this->project->shell()->logger();
+        $logger?->info(self::announcement($megabytes));
+        $logger?->recordImageBuildMemory($megabytes);
 
         return $token;
     }

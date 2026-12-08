@@ -4,7 +4,10 @@ namespace App\Lib\Deploy\DeployLog;
 
 use App\Lib\Deploy\CacheManager\BuiltImage;
 use App\Lib\Deploy\Compose\ComposeProjectName;
+use App\Lib\Deploy\Dind\DindHostBuilder;
+use App\Lib\Deploy\Dind\InnerBuildLimit;
 use App\Lib\Deploy\Dind\RegistryAuth;
+use App\Lib\Deploy\Platform\DockerfileBuilder;
 use App\Lib\Deploy\Platform\Runtime\GoRuntime;
 use App\Lib\Findings\Finding;
 use App\Lib\Findings\FindingException;
@@ -37,6 +40,13 @@ class DeployFailureExplainer
 
     public const ARCHIVE_REFUSED = 'archive_refused';
 
+    /** Failures of the account's own Docker daemon: no project setting, environment variables included, causes one. */
+    public const DAEMON_FAULT_RULES = ['build-daemon-fault', 'build-daemon-lost'];
+
+    /** How an image build's memory is chosen, the end of both of its out-of-memory sentences ({@see withImageBuildMemory()}). */
+    private const IMAGE_BUILD_MEMORY_CHOICE = 'project\'s memory limit or the server\'s build memory (DEPLOY_BUILD_MEMORY, '
+        .'8 GB or half its RAM by default), whichever is lower.';
+
     private const REGISTRY_ERROR = '/(?:manifest unknown|manifest for \S+ not found|pull access denied'
         .'|error from registry:\s*denied|failed to resolve source metadata|failed to do request|failed to fetch anonymous token'
         .'|failed to resolve reference (?:"([^"\n]+)"|(\S+)))/i';
@@ -45,6 +55,30 @@ class DeployFailureExplainer
 
     private const REGISTRY_REFUSAL = '/unauthorized|authentication required|authorization failed'
         .'|no basic auth credentials|denied: requested access|\b40[13]\b/i';
+
+    /**
+     * pkg-config names of window libraries a desktop application links: a build that needs one produces a GUI program,
+     * and a PanelAlpha project runs headless, so the build image does not carry them and installing them would not help.
+     * Library => what it is, for the message. Deliberately not here: X11, Wayland and PipeWire, which a headless service
+     * can link for input or media without ever opening a window.
+     */
+    private const DESKTOP_TOOLKITS = [
+        'gtk+-2.0' => 'the GTK 2 window toolkit',
+        'gtk+-3.0' => 'the GTK 3 window toolkit',
+        'gtk4' => 'the GTK 4 window toolkit',
+        'gdk-3.0' => 'the GDK 3 window library (a GTK 3 dependency)',
+        'gdk-4.0' => 'the GDK 4 window library (a GTK 4 dependency)',
+        'libadwaita-1' => 'the GNOME Adwaita widgets (a GTK 4 desktop dependency)',
+        'webkit2gtk-4.0' => 'the WebKitGTK browser engine',
+        'webkit2gtk-4.1' => 'the WebKitGTK browser engine',
+        'webkitgtk-6.0' => 'the WebKitGTK browser engine',
+        'javascriptcoregtk-4.0' => 'the JavaScriptCoreGTK engine (a WebKitGTK dependency)',
+        'javascriptcoregtk-4.1' => 'the JavaScriptCoreGTK engine (a WebKitGTK dependency)',
+        'javascriptcoregtk-6.0' => 'the JavaScriptCoreGTK engine (a WebKitGTK dependency)',
+        'soup3' => 'libsoup 3 (a WebKitGTK dependency)',
+        'sdl2' => 'the SDL2 window and input library',
+        'glfw3' => 'the GLFW window library',
+    ];
 
     /**
      * A package manager reporting a download that failed on the network: npm 8+ spells it `request to <url> failed,
@@ -71,6 +105,19 @@ class DeployFailureExplainer
      * from `docker compose` itself or {@see ComposeProjectName}.
      */
     private const COMPOSE_REQUIRED_VARIABLE = '/required variable ([A-Za-z_][A-Za-z0-9_]*) is missing a value(?:: ([^\n]*))?/';
+
+    /**
+     * A `-sys` crate's build script that probed pkg-config for a system library and failed. pkg-config-rs names both:
+     * `The system library `dbus-1` required by crate `libdbus-sys` was not found.`, or the older `could not find system
+     * library 'alsa' required by the 'alsa-sys' crate`. That sentence comes after pkg-config's own output, below the
+     * region {@see FailureOutput} keeps, so the third form reads the same two facts from Cargo's line and the probe's
+     * echoed command (`> … pkg-config --libs --cflags dbus-1 'dbus-1 >= 1.6'`), which sit at its top.
+     */
+    private const RUST_PKG_CONFIG_PROBE = '/(?:The system library `([^`]+)` required by crate `([^`]+)` was not found'
+        ."|could not find system library '([^']+)' required by the '([^']+)' crate"
+        .'|failed to run custom build command for `([^`]+)`(?:(?!failed to run custom build command)[\s\S])*?'
+        // A build script that unwraps the probe's error prints it Debug-formatted, its newlines as `\n` (libudev-sys).
+        ."(?:\n|\\\\n)[ \t]*>[^\n]*?\bpkg-config --libs --cflags ([^\s'\\\\]+))/i";
 
     /** A hint sending the reader to the project's own tool: `use occ dev up`, `Run ./setup.sh`, `use \`make env\``. */
     private const SETUP_COMMAND_HINT = '/\b(?:use|run)\s+(?:`|\.\/|[a-z0-9_.-]+\s+(?:dev|up|setup|init|install|bootstrap|env)\b)/i';
@@ -114,6 +161,9 @@ class DeployFailureExplainer
         .'|missing (?:project )?environment variables?|must specify \S+ to a non-empty value'
         .'|need(?:s)? to set \S+ non-empty)/i';
 
+    /** V8's heap report under BuildKit's `#<step> <seconds> ` prefix: the Node that ran out of heap is an image build's `RUN` step. */
+    private const NODE_HEAP_IN_IMAGE_BUILD = '/^#\d+ \d+(?:\.\d+)? +(?:FATAL ERROR:|<--- Last few GCs --->)/m';
+
     /** A variable name as an application prints it: upper case with at least one underscore, so `DEBUG` is not one. */
     private const CONFIG_NAME = '/\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/';
 
@@ -128,20 +178,24 @@ class DeployFailureExplainer
     private const HEALTH_CHECK_SAID_NOTHING = ' Its own health check never passed and printed nothing, so the reason is '
         .'not in it: check that its command exists in the image, probes the port the service serves, and gets time to start.';
 
-    public static function explain(string $output): ?string
+    /** $context: the whole output $output was selected from ({@see match()}). */
+    public static function explain(string $output, string $context = ''): ?string
     {
-        $match = self::match($output);
+        $match = self::match($output, $context);
 
         return $match === null ? null : $match['message'];
     }
 
     /**
      * The matching rule and the sentence it produced.
-     * A rule's builder gets the whole output too, for context beyond its own match (base-image-unavailable).
+     * A rule's builder gets the whole output too, for context beyond its own match (base-image-unavailable), and $context:
+     * the full output $output was selected from ({@see FailureOutput::select()}), for what the selected region leaves out. A
+     * failed BuildKit step's region is that step's own lines, so the `Dockerfile:4` BuildKit prints under it is only there.
+     * Rules match $output alone: $context never decides which rule names the failure, only what its sentence can add.
      *
      * @return ?array{rule: string, message: string}
      */
-    public static function match(string $output): ?array
+    public static function match(string $output, string $context = ''): ?array
     {
         if (trim($output) === '') {
             return null;
@@ -149,7 +203,7 @@ class DeployFailureExplainer
 
         foreach (self::rules() as $rule => [$pattern, $build]) {
             if (preg_match($pattern, $output, $m) === 1) {
-                $sentence = $build($m, $output);
+                $sentence = $build($m, $output, $context);
                 if ($sentence !== null) {
                     return ['rule' => $rule, 'message' => $sentence];
                 }
@@ -333,6 +387,30 @@ class DeployFailureExplainer
     }
 
     /**
+     * The path Rolldown could not load and the file importing it, when the path does not exist: Rolldown resolves an alias
+     * (`$app/utils/routes`) to a path first and fails to read it, `[UNLOADABLE_DEPENDENCY] Could not load <path>`, then
+     * frames the importer as `╭─[ <file>:<line>:<col> ]` and the reason under it. Another reason to fail a load, or a path
+     * inside node_modules, which an install owns, is not a file missing from the project.
+     *
+     * @return ?array{0: string, 1: ?string}
+     */
+    private static function unloadableDependency(string $output): ?array
+    {
+        $plain = (string) preg_replace('/\x1B(?:\[[0-9;?]*[A-Za-z]|\][^\x07]*\x07)/', '', $output);
+        if (preg_match('/\[UNLOADABLE_DEPENDENCY\] Could not load (\S+)/', $plain, $m, PREG_OFFSET_CAPTURE) !== 1) {
+            return null;
+        }
+        $path = $m[1][0];
+        $report = implode("\n", array_slice(explode("\n", substr($plain, $m[0][1])), 0, 12));
+        if (str_contains($path, 'node_modules/') || ! preg_match('/No such file or directory|\bENOENT\b/', $report)) {
+            return null;
+        }
+        $importer = preg_match('/╭─\[\s*([^\]\s]+?)(?::\d+){0,2}\s*\]/u', $report, $f) === 1 ? $f[1] : null;
+
+        return [$path, $importer];
+    }
+
+    /**
      * The file an import failed in, by its name alone: Vite resolves a config through a `vite.config.ts.timestamp-…mjs`
      * copy, and the checkout's path would only repeat the account's.
      */
@@ -353,6 +431,49 @@ class DeployFailureExplainer
     private static function duration(int $seconds): string
     {
         return $seconds >= 120 && $seconds % 60 === 0 ? intdiv($seconds, 60).' minutes' : "{$seconds} seconds";
+    }
+
+    /**
+     * The library a {@see self::RUST_PKG_CONFIG_PROBE} match named, in any of its wordings.
+     *
+     * @param  array<int|string, string>  $m
+     */
+    private static function pkgConfigProbeLibrary(array $m): string
+    {
+        return ($m[1] ?? '') !== '' ? $m[1] : (($m[3] ?? '') !== '' ? $m[3] : ($m[6] ?? ''));
+    }
+
+    /**
+     * The crate a {@see self::RUST_PKG_CONFIG_PROBE} match named, in any of its wordings: Cargo's line carries the
+     * version (`libdbus-sys v0.2.5`), pkg-config-rs's sentence names the crate alone, so a dependency loses it.
+     *
+     * @param  array<int|string, string>  $m
+     */
+    private static function pkgConfigProbeCrate(array $m): string
+    {
+        $name = ($m[2] ?? '') !== '' ? $m[2] : (($m[4] ?? '') !== '' ? $m[4] : ($m[5] ?? ''));
+
+        return self::isProjectCrate($name) ? $name : (string) preg_replace('/\s.*$/s', '', $name);
+    }
+
+    /** A crate Cargo names with its path (`api v0.1.0 (/home/app/api)`) is the project's own. */
+    private static function isProjectCrate(string $name): bool
+    {
+        return preg_match('/\(\/[^)]*\)\s*$/', $name) === 1;
+    }
+
+    /**
+     * The version floor pkg-config-rs asked for when it probed $library, from the command line it echoes on failure:
+     * `> PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags libheif 'libheif >= 1.23'` → `1.23`.
+     */
+    private static function pkgConfigVersionFloor(string $output, string $library): string
+    {
+        $quoted = preg_quote($library, '/');
+        if (preg_match("/'".$quoted."\\s*>=\\s*([0-9][0-9.]*)'/i", $output, $m) !== 1) {
+            return '';
+        }
+
+        return $m[1];
     }
 
     /**
@@ -434,12 +555,9 @@ class DeployFailureExplainer
                 return (string) preg_replace('#^docker\.io/(?:library/)?#', '', $m[1]);
             }
         }
-        if (preg_match('#https?://([^/\s"]+)/v2/(\S+?)/manifests/([^\s"]+)#', $line, $m) === 1) {
-            $host = in_array($m[1], ['registry-1.docker.io', 'index.docker.io'], true) ? '' : $m[1].'/';
-            $path = $host === '' ? (string) preg_replace('#^library/#', '', $m[2]) : $m[2];
-            $ref = str_starts_with($m[3], 'sha256:') ? '@'.$m[3] : ':'.$m[3];
-
-            return $host.$path.$ref;
+        $url = self::manifestUrlImage($line);
+        if ($url !== '') {
+            return $url;
         }
         // BuildKit asks a registry for an anonymous pull token before it requests any manifest, and a
         // registry that refuses that token (gcr.io answers 403, dhi.io 401) prints no manifest URL at
@@ -502,7 +620,7 @@ class DeployFailureExplainer
             }
         }
 
-        foreach (['no-platform', 'missing', 'missing-or-private', 'private', 'mirror-failed', 'unreachable', 'unknown'] as $cause) {
+        foreach (['schema1', 'no-platform', 'missing', 'missing-or-private', 'private', 'mirror-failed', 'unreachable', 'unknown'] as $cause) {
             if (array_key_exists($cause, $found)) {
                 return [$cause, ...$found[$cause]];
             }
@@ -511,7 +629,26 @@ class DeployFailureExplainer
         return null;
     }
 
-    /** The image a registry error line names, or ''; `failed to solve:` and BuildKit's `#N ERROR:` put a word there instead. */
+    /**
+     * The image a registry's own manifest URL in $line names, or ''; Docker Hub's host is dropped, and a digest is kept
+     * as one. BuildKit prints the reference nowhere else when the step is a `FROM` an argument fills in.
+     */
+    private static function manifestUrlImage(string $line): string
+    {
+        if (preg_match('#https?://([^/\s"]+)/v2/(\S+?)/manifests/([^\s"]+)#', $line, $m) !== 1) {
+            return '';
+        }
+        $host = in_array($m[1], ['registry-1.docker.io', 'index.docker.io'], true) ? '' : $m[1].'/';
+        $path = $host === '' ? (string) preg_replace('#^library/#', '', $m[2]) : $m[2];
+        $ref = str_starts_with($m[3], 'sha256:') ? '@'.$m[3] : ':'.$m[3];
+
+        return $host.$path.$ref;
+    }
+
+    /**
+     * The image a registry error line names, or ''; `failed to solve:` and BuildKit's `#N ERROR:` put a word there
+     * instead, and a `FROM` an argument fills in names the image only in the URL of the request that failed.
+     */
     private static function registryErrorRef(string $line): string
     {
         $ref = '';
@@ -530,7 +667,7 @@ class DeployFailureExplainer
             }
         }
 
-        return $ref;
+        return $ref !== '' ? $ref : self::manifestUrlImage($line);
     }
 
     /**
@@ -549,10 +686,14 @@ class DeployFailureExplainer
         return preg_match($tagged, $output, $t) === 1 ? $t[1] : $image;
     }
 
-    /** Which kind of failure a registry error line reports, in the daemon's own words. */
+    /**
+     * Which kind of failure a registry error line reports, in the daemon's own words. A tag published only as a Docker
+     * manifest v2 schema 1 exists and is reachable, but Docker refuses that format, so it is told apart before the rest.
+     */
     private static function registryErrorCause(string $line): string
     {
         return match (true) {
+            preg_match('/manifest version 2, schema 1 (?:support )?has been removed|deprecated-image-specs/i', $line) === 1 => 'schema1',
             preg_match('/no match for platform in manifest|does not match the specified platform/i', $line) === 1 => 'no-platform',
             preg_match(self::MIRROR_SERVER_ERROR, $line) === 1 => 'mirror-failed',
             preg_match('/:\s*not found\b|manifest unknown|manifest for \S+ not found|name unknown/i', $line) === 1 => 'missing',
@@ -570,6 +711,9 @@ class DeployFailureExplainer
         $image = $ref === '' ? 'A base image this project asks for' : "The base image {$ref}";
 
         return match ($cause) {
+            'schema1' => "{$image} could not be downloaded: it is published only in Docker's old image format (manifest "
+                .'v2 schema 1), which Docker has removed support for, so no server can pull it. The image exists; the '
+                .'project has to move to a newer tag of it, one published in the current format.',
             'missing' => $ref !== '' && BuiltImage::isOurs($ref)
                 ? self::prunedBaseImage($ref)
                 : "{$image} could not be downloaded: its registry says it does not exist. That tag or "
@@ -649,7 +793,86 @@ class DeployFailureExplainer
     }
 
     /**
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * The packages apt could not find, named in the sentence, for apt-package-not-in-release.
+     */
+    private static function aptMissingPackages(string $output): string
+    {
+        $names = [];
+        foreach (preg_split('/\r?\n/', $output) ?: [] as $line) {
+            $named = preg_match("/E: Package '([^']+)' has no installation candidate/", $line, $m) === 1
+                || preg_match('/E: Unable to locate package ([\w.+-]+)/', $line, $m) === 1;
+            if ($named && ! in_array($m[1], $names, true)) {
+                $names[] = $m[1];
+            }
+        }
+        $listed = implode(', ', array_map(static fn (string $n): string => "`{$n}`", array_slice($names, 0, 4)));
+        if (count($names) > 4) {
+            $listed .= ' and '.(count($names) - 4).' more';
+        }
+
+        return "The project's Dockerfile installs packages the base image's release does not have"
+            .($listed === '' ? '' : ": {$listed}")
+            .". apt read the image's own package lists and found nothing by those names, which usually means they "
+            .'belong to another distribution release rather than the one the Dockerfile builds on. The Dockerfile '
+            ."has to install the packages of the image's own release, or build on a base image that carries these, "
+            .'and to run apt-get update before the install if it does not.';
+    }
+
+    /**
+     * An end-of-life release whose package pool was pruned: apt's index still lists the versions, their files answer
+     * 404, so apt's own `--fix-missing` advice cannot bring them back. The 404'd file names carry the release
+     * (`openssl_1.1.1w-0+deb11u8_amd64.deb` is Debian 11) and yum names CentOS 7's mirrorlist host, so the sentence
+     * names the release the reader has to move off instead of a static list that ages.
+     */
+    private static function packageArchiveGone(string $output): string
+    {
+        $files = [];
+        foreach (preg_split('/\r?\n/', $output) ?: [] as $line) {
+            if (preg_match('/E: Failed to fetch (\S+)\s+404\s+Not Found/i', $line, $m) !== 1) {
+                continue;
+            }
+            $name = basename(rawurldecode($m[1]));
+            if ($name !== '' && ! in_array($name, $files, true)) {
+                $files[] = $name;
+            }
+        }
+
+        // yum has no pool of its own: CentOS 7's mirrorlist host stopped answering for the whole release.
+        if (stripos($output, 'mirrorlist.centos.org') !== false) {
+            return "A package install in the project's Dockerfile could not download its packages: the base image's "
+                .'distribution release no longer serves them, which is what happens once a release reaches end of '
+                .'life (CentOS 7). The Dockerfile has to move to a supported base image.';
+        }
+
+        $release = self::packageArchiveRelease(implode(' ', $files));
+        if ($release === null) {
+            return "A package install in the project's Dockerfile could not download its packages: the base image's "
+                .'distribution release no longer serves them, which is what happens once a release reaches end of '
+                .'life (Debian 11, CentOS 7). The Dockerfile has to move to a supported base image.';
+        }
+
+        $named = $files === [] ? '' : ' (`'.implode('`, `', array_slice($files, 0, 2)).'`)';
+
+        return "A package install in the project's Dockerfile could not download its packages: {$release} no longer "
+            ."serves them at its mirror{$named}, its package pool having been pruned the way a release's is once it "
+            ."reaches end of life. apt's index still lists versions whose files are gone, so `apt-get update` and "
+            .'`--fix-missing` cannot bring them back: the Dockerfile has to move to a supported base image.';
+    }
+
+    /** The Debian release a 404'd pool file belongs to: `+deb11u5` (or `%2bdeb11u5` in the URL) is Debian 11. */
+    private static function packageArchiveRelease(string $output): ?string
+    {
+        if (preg_match('/(?:\+|%2b)deb(\d+)u(?:\d|\.)/', $output, $m) !== 1) {
+            return null;
+        }
+
+        $codename = ['9' => 'stretch', '10' => 'buster', '11' => 'bullseye', '12' => 'bookworm', '13' => 'trixie'][$m[1]] ?? null;
+
+        return 'Debian '.$m[1].($codename === null ? '' : " ({$codename})");
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function rules(): array
     {
@@ -690,7 +913,7 @@ class DeployFailureExplainer
      * @see StepWatchdog
      * @see DependencyFailure
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function engineMarkerRules(): array
     {
@@ -752,17 +975,23 @@ class DeployFailureExplainer
             ],
 
             'dependency-failed' => [
-                '/^'.preg_quote(DependencyFailure::PREFIX, '/').'(\S+) did not start \(([^)]*)\)(?: \[health check: ([^\]\n]*)\])?(?:: ([^\n]*))?/m',
+                '/^'.preg_quote(DependencyFailure::PREFIX, '/').'(\S+) (?:did not start \(([^)]*)\)|'
+                    .preg_quote(DependencyFailure::RUNNING, '/').')'
+                    .'(?: \[health check: ([^\]\n]*)\])?(?:: ([^\n]*))?/m',
                 static function (array $m): string {
+                    $state = trim($m[2] ?? '');
+                    $running = $state === '' || $state === DependencyFailure::UNHEALTHY;
                     $probe = trim($m[3] ?? '');
                     $said = trim($m[4] ?? '');
                     // The advice lines that say what to do with this dependency go ahead of what it printed,
                     // so a long quote cannot push them past the length the failure message keeps.
-                    $sentence = "The service {$m[1]} did not start ({$m[2]}), so the application was not started either."
+                    $sentence = ($running
+                        ? "The service {$m[1]} ".DependencyFailure::RUNNING.', so the application was not started.'
+                        : "The service {$m[1]} did not start ({$state}), so the application was not started either.")
                         .self::capabilityAdvice($said)
                         .self::databaseMajorAdvice($said)
                         .self::missingConfigAdvice($probe.' '.$said);
-                    if ($m[2] === 'unhealthy' && $probe === '') {
+                    if ($running && $probe === '') {
                         $sentence .= self::HEALTH_CHECK_SAID_NOTHING;
                     }
                     if ($probe !== '') {
@@ -798,7 +1027,7 @@ class DeployFailureExplainer
      *
      * @see SysboxDaemons
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function sysboxRules(): array
     {
@@ -821,6 +1050,21 @@ class DeployFailureExplainer
                         .'alone does not fix it: restart sysbox on the engine host (`systemctl restart sysbox`), then '
                         .'recreate the project\'s container and deploy it again.',
             ],
+
+            // sysbox-fs sets up one FUSE mount per container before the container can start, through the host's
+            // fusermount3. Ubuntu 25.10 and later ship an AppArmor profile for fusermount3 that confines FUSE mounts
+            // to $HOME, /mnt, /media and /tmp, and sysbox-fs mounts under /var/lib/sysboxfs: the kernel denies the
+            // mount and sysbox-runc only reports the initialization error it got back. install-sysbox.sh writes the
+            // allowance for that path, so this is a host that has not had it applied.
+            'sysbox-fuse-mount-refused' => [
+                '/failed to pre-register with sysbox-fs|Initialization error for container-id/i',
+                static fn (): string => 'The account container could not start: sysbox-fs failed to set up its FUSE mount '
+                        .'for it. On Ubuntu 25.10 and later the fusermount3 AppArmor profile confines FUSE mounts and '
+                        .'refuses the one sysbox-fs makes under /var/lib/sysboxfs. This is a problem on the server, not '
+                        .'in the project: on the engine host run `bash /opt/panelalpha/shared-hosting/scripts/install-sysbox.sh` '
+                        .'(it allows that path through the profile and reloads it), then deploy again. '
+                        .'`dmesg | grep fusermount3` shows the denial if that is the cause.',
+            ],
         ];
     }
 
@@ -832,15 +1076,15 @@ class DeployFailureExplainer
      * `go.mod` asks for, and the fix is that `FROM` line. Only the engine's own Go build chooses the image
      * ({@see GoRuntime}), and there the sentence stays as it was.
      */
-    private static function goToolchainMessage(string $required, string $built, string $output): string
+    private static function goToolchainMessage(string $required, string $built, string $output, string $context): string
     {
         $sentence = "This project needs Go {$required}, but it was built with Go {$built}.";
-
-        if (preg_match('/^(?:#\d+ )?(\S*(?:[Dd]ockerfile|[Cc]ontainerfile)\S*):\d+\s*$/m', $output, $file) !== 1) {
+        $file = self::repositoryBuildFile($output, $context);
+        if ($file === null) {
             return $sentence;
         }
 
-        return $sentence." The Go version comes from the base image in the repository's ".basename($file[1])
+        return $sentence." The Go version comes from the base image in the repository's {$file}"
             .": change its `FROM golang:` line to one that ships Go {$required} or newer, then deploy again. "
             .'The official Go images set GOTOOLCHAIN=local, so they never download a newer toolchain themselves.';
     }
@@ -849,14 +1093,14 @@ class DeployFailureExplainer
      * Toolchains older than the project declares, or missing a tool: `javac`'s own line is matched, not the plugin goal relaying
      * it, and a missing tool is named, as "does not compile: `quote`" would send the reader to their own code.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function toolchainRules(): array
     {
         return [
             'go-toolchain-too-old' => [
                 '/go\.mod requires go >= ([0-9.]+).*?running go ([0-9.]+)/is',
-                static fn (array $m, string $output = ''): string => self::goToolchainMessage($m[1], $m[2], $output),
+                static fn (array $m, string $output = '', string $context = ''): string => self::goToolchainMessage($m[1], $m[2], $output, $context),
             ],
 
             'java-release-too-new' => [
@@ -931,7 +1175,7 @@ class DeployFailureExplainer
 
             // A project's own build backend runs a Node step while pip installs it, and the image
             // has no Node that satisfies it: omnigent's setup.py builds a pnpm web UI and aborts
-            // with "Node.js not found on PATH" (Monitoring f9a207085901222b8ce2a4be5a09f05e), and
+            // with "Node.js not found on PATH", and
             // a Jupyter package's hatch-jupyter-builder says "Please install Node.js and npm".
             // The image only carries a Node for projects whose manifest asks for one, and a
             // distribution's Node is usually older than such a project's floor.
@@ -949,6 +1193,31 @@ class DeployFailureExplainer
                 },
             ],
 
+            // A window library, which none of the rules below can answer with a package: a PanelAlpha project runs
+            // headless, so a build that links GTK/WebKitGTK/SDL produces a desktop program nothing can serve, while the
+            // packages are ~1 GB and need a display. Above native-library-headers-missing, which sees the same
+            // `Package ... was not found in the pkg-config search path` line and would answer "install the headers".
+            'rust-build-script-desktop-toolkit' => [
+                self::RUST_PKG_CONFIG_PROBE,
+                static function (array $m): ?string {
+                    $library = self::pkgConfigProbeLibrary($m);
+                    $toolkit = self::DESKTOP_TOOLKITS[$library] ?? null;
+                    if ($toolkit === null) {
+                        return null;
+                    }
+                    $name = self::pkgConfigProbeCrate($m);
+                    $crate = self::isProjectCrate($name)
+                        ? "The project's Rust crate `{$name}`"
+                        : "The Rust dependency `{$name}`";
+
+                    return "{$crate} needs {$toolkit} (`{$library}`), and a PanelAlpha project runs headless: what this "
+                        .'build produces is a desktop application, which no server can serve, so the Rust build image does '
+                        .'not install that library. Deploy the part of the repository that runs as a server instead (start '
+                        .'its own binary, and for a Cargo workspace exclude the desktop member), or deploy it from a '
+                        ."Dockerfile that installs `{$library}` if the program really runs without a display.";
+                },
+            ],
+
             'native-library-headers-missing' => [
                 '/(The pkg-config command could not be found'
                     .'|pkg-config: not found'
@@ -959,7 +1228,11 @@ class DeployFailureExplainer
                     // setup.py includes the header directly (PyAudio: `portaudio.h`).
                     .'|fatal error: [^:\\n]+\\.h: No such file or directory'
                     .'|make sure the \\S+ (?:and \\S+ )?development packages are installed)/i',
-                static fn (): string => 'A dependency has to be compiled and needs development headers that the build '
+                // pkg-config-rs echoes pkg-config's own `Package dbus-1 was not found` and then names the crate and the
+                // library: that is the Rust rule's sentence, which says which of the two, not this one's "see the log".
+                static fn (array $m, string $output = ''): ?string => preg_match(self::RUST_PKG_CONFIG_PROBE, $output) === 1
+                    ? null
+                    : 'A dependency has to be compiled and needs development headers that the build '
                         .'image does not carry (pkg-config, or a library it queries). The full '
                         .'output is in the deploy log, naming the dependency.',
             ],
@@ -996,7 +1269,7 @@ class DeployFailureExplainer
      * Composer resolves against the runtime image, so a missing extension (`ext-x` to older Composers, `PHP extension ext-x` to 2) is
      * absent from it; a locked package's PHP need is not the project's. A package no source has outranks the conflict sharing its header.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function composerRules(): array
     {
@@ -1043,26 +1316,29 @@ class DeployFailureExplainer
 
     /**
      * Only npm's error form: `npm warn EBADENGINE` reports what some transitive dependency asked for, and the tempered
-     * `(?!npm warn)` stops the scan at the next warning line.
+     * `(?!npm warn)` stops the scan at the next warning line. npm refuses (rather than warns) only under engine-strict, and
+     * then prints the ranges as JSON on `notsup Required:` / `notsup Actual:` lines, which is the form a real deploy shows.
      *
      * Yarn 1 refuses with one `error <package>@<version>: The engine "node" is incompatible with this module. Expected
      * version "<range>". Got "<version>"` line, which also names the Node that ran (github.com/23blocks-OS/ai-maestro:
      * a Containerfile on `node:20.19.2` for a package.json asking for `>=22`). Its `warning`/`info` form, for an
      * optional dependency, does not stop the install and is left out.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function nodeEngineRules(): array
     {
         return [
             'node-engine-mismatch' => [
                 '/npm (?:error|ERR!)[^\n]*Unsupported engine(?:(?!npm warn)[\s\S])*?'
-                    .'required:\s*\{?\s*node:\s*\'?([^\'",}]+)'
+                    .'(?:required:\s*\{?\s*node:\s*\'?([^\'",}]+)|notsup Required:\s*(\{[^\n]*\}))'
                     .'|(?:^|[\s:])error [^\n]*: The engine "node" is incompatible with this module\.'
                     .' Expected version "([^"\n]+)"\. Got "([^"\n]+)"/im',
-                static fn (array $m, string $output = ''): string => ($m[1] ?? '') !== ''
-                    ? 'This project needs Node '.trim($m[1]).', which does not match the version used to build it.'
-                    : self::yarnNodeEngineMessage(trim($m[2]), trim($m[3]), $output),
+                static fn (array $m, string $output = '', string $context = ''): ?string => match (true) {
+                    ($m[1] ?? '') !== '' => 'This project needs Node '.trim($m[1]).', which does not match the version used to build it.',
+                    ($m[2] ?? '') !== '' => self::strictEngineMismatch($m[2], $output),
+                    default => self::yarnNodeEngineMessage(trim($m[3]), trim($m[4]), $output, $context),
+                },
             ],
         ];
     }
@@ -1071,13 +1347,12 @@ class DeployFailureExplainer
      * Yarn names the Node that ran. In a repository Dockerfile build (BuildKit's `<file>:<line>` under the failed step) that
      * Node comes from the file's own base image, so the fix is in the FROM line, not in anything the engine picks.
      */
-    private static function yarnNodeEngineMessage(string $required, string $got, string $output): string
+    private static function yarnNodeEngineMessage(string $required, string $got, string $output, string $context): string
     {
         $sentence = "This project needs Node {$required}, but the build ran Node {$got}.";
-        if (preg_match('/^(?:#\d+ )?(\S*(?:Dockerfile|Containerfile)\S*):\d+\s*$/m', $output, $file) === 1) {
-            $name = basename($file[1]);
-
-            return $sentence." The Node version comes from the base image in the repository's {$name}: "
+        $file = self::repositoryBuildFile($output, $context);
+        if ($file !== null) {
+            return $sentence." The Node version comes from the base image in the repository's {$file}: "
                 ."change its FROM line to a Node image that satisfies {$required}, then deploy again.";
         }
 
@@ -1085,10 +1360,75 @@ class DeployFailureExplainer
     }
 
     /**
+     * The repository's own Dockerfile or Containerfile a failed BuildKit step came from: BuildKit's `<file>:<line>` under the
+     * step, looked for in the explained region, then in the whole output it was selected from (a `#N ERROR:` region is the
+     * step's own lines and stops above it: fxt-yarn's `Dockerfile:4`). Null outside such a build,
+     * and for the engine's own generated {@see DockerfileBuilder::FILENAME}, whose base image the engine chose.
+     */
+    private static function repositoryBuildFile(string $output, string $context): ?string
+    {
+        foreach ([$output, $context] as $text) {
+            if (preg_match('/^(?:#\d+ )?(\S*(?:[Dd]ockerfile|[Cc]ontainerfile)\S*):\d+\s*$/m', $text, $file) === 1) {
+                $name = basename($file[1]);
+
+                return $name === DockerfileBuilder::FILENAME ? null : $name;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * npm's engine-strict refusal, from its JSON `Required:` and `Actual:` lines. npm checks only `node` and `npm`, so other
+     * keys (`bun`, `yarn`) are left out. An exact pin is the usual cause: the engine builds on the newest image of the Node
+     * major a project asks for, so a pin to one patch release fails as soon as a newer one ships.
+     */
+    private static function strictEngineMismatch(string $requiredJson, string $output): ?string
+    {
+        $required = json_decode($requiredJson, true);
+        if (! is_array($required)) {
+            return null;
+        }
+        $actual = preg_match('/notsup Actual:\s*(\{[^\n]*\})/i', $output, $a) === 1 ? json_decode($a[1], true) : null;
+        $actual = is_array($actual) ? $actual : [];
+
+        $wanted = [];
+        $ran = [];
+        $pin = null;
+        foreach (['node' => 'Node', 'npm' => 'npm'] as $key => $name) {
+            if (! is_string($required[$key] ?? null) || trim($required[$key]) === '') {
+                continue;
+            }
+            $range = trim($required[$key]);
+            $wanted[] = "{$name} {$range}";
+            if ($pin === null && preg_match('/^v?(\d+\.\d+\.\d+)$/', $range, $exact) === 1) {
+                $pin = $exact[1];
+            }
+            if (is_string($actual[$key] ?? null) && $actual[$key] !== '') {
+                $ran[] = $name.' '.ltrim($actual[$key], 'v');
+            }
+        }
+        if ($wanted === []) {
+            return null;
+        }
+
+        $package = preg_match('#Not compatible with your version of node/npm: (\S+)#i', $output, $p) === 1 ? $p[1] : 'This project';
+        $sentence = "{$package} requires ".implode(' and ', $wanted).' (package.json engines)'
+            .($ran === [] ? '' : ', but the build ran '.implode(' and ', $ran))
+            .', and the project\'s npm configuration (engine-strict, usually in .npmrc) makes npm refuse any difference.';
+
+        return $pin !== null
+            ? $sentence.' The engine builds on the newest release of the Node major the project asks for, so a pin to one '
+                ."exact version fails whenever a newer release ships. Allow a range in engines (for example \"^{$pin}\"), "
+                .'or remove engine-strict=true from .npmrc.'
+            : $sentence.' Make engines allow the Node version the project is built with, or remove engine-strict=true from .npmrc.';
+    }
+
+    /**
      * Disk, and owners an account cannot hold: its user namespace maps ids 0-65535 only, so restoring a higher one fails with
      * EINVAL, which Flutter blames on the network.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function resourceRules(): array
     {
@@ -1114,7 +1454,7 @@ class DeployFailureExplainer
      * A JVM or V8 refusing to allocate inside the heap the engine sized, not the kernel killing a cgroup. Above out-of-memory, as one
      * Maven log can carry both, and above build-step-failed, as Maven ends on an unrelated successful reactor summary.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function heapRules(): array
     {
@@ -1133,23 +1473,56 @@ class DeployFailureExplainer
                 '/FATAL ERROR:\s*(?:Ineffective mark-compacts near heap limit'
                     .'|Reached heap limit|CALL_AND_RETRY_LAST Allocation failed)'
                     .'|JavaScript heap out of memory/',
-                static fn (): string => 'The Node build ran out of heap: the build was given less memory than this '
-                        .'project needs. The build container had more to give — the heap is sized '
-                        .'from it — so this is an engine limit, not the plan. The full build output '
-                        .'is in the deploy log.',
+                static fn (array $m, string $output = ''): string => self::nodeHeapSentence($output),
             ],
         ];
+    }
+
+    /**
+     * Only a host build gets a heap the engine sized ({@see DindHostBuilder}); an image build's `RUN` steps see none of the
+     * engine's NODE_OPTIONS (a compose `environment:` one reaches the running container only), so their heap is the one
+     * the project's build sets, or Node's own default of about 4 GB. Their image build is held to the project's memory
+     * limit as well ({@see InnerBuildLimit}), so that limit is the plan's, not the engine's. Told apart by BuildKit's
+     * `#<step> <seconds> ` in front of V8's report, which a host build's raw output never carries.
+     */
+    private static function nodeHeapSentence(string $output): string
+    {
+        if (preg_match(self::NODE_HEAP_IN_IMAGE_BUILD, $output) !== 1) {
+            return 'The Node build ran out of heap: the build was given less memory than this '
+                .'project needs. The build container had more to give — the heap is sized '
+                .'from it — so this is an engine limit, not the plan. The full build output '
+                .'is in the deploy log.';
+        }
+
+        return 'The Node build in the project\'s image ran out of heap: it needs more JavaScript memory than its heap '
+            .'limit, which is the --max-old-space-size the build sets, or Node\'s default of about 4 GB when it sets none. '
+            .'The engine does not size the heap of an image build, and the image build is held to the project\'s memory '
+            .'limit. Give the build step a larger heap (NODE_OPTIONS=--max-old-space-size=<MB>) that still fits the '
+            .'project\'s memory limit, raising the limit if it does not, or make the build need less memory. The full '
+            .'build output is in the deploy log.';
     }
 
     /**
      * The kernel's own forms only: npm prints `killed: false` on any failure, the cgroup writes `out of memory` bare. A lone `Killed`
      * is a host build, which prints no exit code and runs outside the account's cgroup (one inside it is held by InnerBuildGuard).
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function outOfMemoryRules(): array
     {
         return [
+            // The host build's memory.events showed a kill with its limit never reached (DindHostBuilder::SERVER_OOM_REPORT):
+            // the server ran out, and the build was the first thing the kernel killed. Before out-of-memory, whose
+            // remedies (DEPLOY_BUILD_MEMORY, the project's limit) would not help.
+            'server-out-of-memory' => [
+                '/(?:Out of memory: the server ran out of memory and the kernel killed'
+                    .'|The server ran out of memory during the host build)/',
+                static fn (): string => 'The server ran out of memory while this project was building, and the kernel '
+                    .'stopped the build first, although the build was still within its own memory limit. The memory '
+                    .'was in use by the server\'s other projects and builds at that moment, so raising the project\'s '
+                    .'memory limit or DEPLOY_BUILD_MEMORY does not help. Deploy again when the server is less busy; '
+                    .'if it keeps happening, the server needs more memory or fewer projects.',
+            ],
             'out-of-memory' => [
                 '/(exit code: 137|signal:\s*killed|OOMKilled'
                     .'|(?:ResourceExhausted:|did not complete successfully:)[^\n]*cannot allocate memory'
@@ -1170,8 +1543,7 @@ class DeployFailureExplainer
                                 .'build output is in the deploy log.'
                             : 'Next.js ran out of memory while Turbopack compiled the app. Turbopack keeps its working memory '
                                 .'outside Node\'s heap, so the build\'s heap limit does not bound it. The build may use the '
-                                .'project\'s memory limit or the server\'s build memory (DEPLOY_BUILD_MEMORY, 8 GB or half its '
-                                .'RAM by default), whichever is lower.';
+                                .self::IMAGE_BUILD_MEMORY_CHOICE;
                     }
 
                     return $host
@@ -1179,8 +1551,7 @@ class DeployFailureExplainer
                             .'the server (DEPLOY_BUILD_MEMORY, 8 GB or half its RAM by default), not by the plan. '
                             .'Raising the project\'s memory limit does not change it. The full build output is '
                             .'in the deploy log.'
-                        : 'The build ran out of memory. It may use the project\'s memory limit or the server\'s build '
-                            .'memory (DEPLOY_BUILD_MEMORY, 8 GB or half its RAM by default), whichever is lower.';
+                        : 'The build ran out of memory. It may use the '.self::IMAGE_BUILD_MEMORY_CHOICE;
                 },
             ],
         ];
@@ -1208,7 +1579,7 @@ class DeployFailureExplainer
      * Below out-of-memory: a Java build's frontend step usually failed by running the JVM out of memory, and only Maven's goal
      * failure reaches these.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function javaPluginRules(): array
     {
@@ -1228,10 +1599,11 @@ class DeployFailureExplainer
     }
 
     /**
-     * A `-sys` crate's `CXX_... = None` is the image lacking a compiler, though it reads as the crate's fault. The generic
-     * build-script rule takes what the specific ones leave: scripts also panic on missing assets or inputs.
+     * A `-sys` crate's `CXX_... = None` is the image lacking a compiler, though it reads as the crate's fault. A build script
+     * that probes pkg-config for a system library is the image lacking the library, and the probe names it (and its floor); the
+     * generic build-script rule takes what the specific ones leave: scripts also panic on missing assets or inputs.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function rustRules(): array
     {
@@ -1240,6 +1612,63 @@ class DeployFailureExplainer
                 '/^(?:CXX?_[A-Za-z0-9_-]+ = None|CC_FORCE_DISABLE = None)$/m',
                 static fn (): string => 'A dependency has to be compiled from source and the build container had no C or '
                         .'C++ compiler to do it. The full output is in the deploy log.',
+            ],
+
+            // btls-sys/boring-sys with its `prefix-symbols` feature builds BoringSSL from source and regenerates its
+            // symbol list with BoringSSL's own Go program. Measured on btls 0.5.6 (rev 609f955e): no Go at all, and
+            // bookworm's golang-go 1.19 is far below the version BoringSSL's go.mod states. A Go toolchain in the Rust
+            // build image would have to be downloaded and pinned to BoringSSL's floor, so the project's own Dockerfile is
+            // the answer, and this rule says so instead of "its build script failed".
+            'rust-build-script-boringssl-prefix' => [
+                '/could not generate BoringSSL\'s prefixed symbol list: (?:can\'t run go|cd [^\n]*exited with status)'
+                    .'|go: errors parsing go\.mod:\s*\R[^\n]*invalid go version/i',
+                static fn (): string => 'A dependency builds BoringSSL from source with its symbol-prefixing feature '
+                        .'(`btls-sys`/`boring-sys`), and generating BoringSSL\'s symbol list runs a Go program: the Rust '
+                        .'build image carries no Go, and the distribution\'s Go is older than BoringSSL\'s go.mod requires. '
+                        .'Deploy the project from a Dockerfile that installs a current Go toolchain before the Rust build, '
+                        .'or turn off the `prefix-symbols` feature of that dependency. The full output is in the deploy log.',
+            ],
+
+            // pkg-config-rs, as a `-sys` crate's build script reports it: the library's `.pc` file is not there at all, or
+            // (older wording) the crate cannot find it. A host build runs as the account, so it cannot apt-get the library,
+            // and the probe's own command line carries the version floor the crate asks for (`libheif >= 1.23`).
+            'rust-build-script-system-library' => [
+                self::RUST_PKG_CONFIG_PROBE,
+                static function (array $m, string $output = ''): string {
+                    $library = self::pkgConfigProbeLibrary($m);
+                    $name = self::pkgConfigProbeCrate($m);
+                    $crate = self::isProjectCrate($name)
+                        ? "The project's Rust crate `{$name}`"
+                        : "The Rust dependency `{$name}`";
+                    $floor = self::pkgConfigVersionFloor($output, $library);
+
+                    if ($floor === '') {
+                        return "{$crate} needs the system library `{$library}` with its development headers, and the Rust "
+                            .'build image does not carry it: a host build runs as the account and cannot install packages. '
+                            .'Deploy the project from a Dockerfile that installs it before the build, or drop the crate '
+                            .'feature that needs it.';
+                    }
+
+                    return "{$crate} needs the system library `{$library}` {$floor} or newer with its development headers, and "
+                        .'the Rust build image does not carry it: a host build runs as the account and cannot install '
+                        ."packages. Deploy the project from a Dockerfile that installs {$library} {$floor} or newer before "
+                        .'the build, or drop the crate feature that needs it.';
+                },
+            ],
+
+            // A build script that reads what the project's own frontend build wrote instead of running it:
+            // oxdraw panics on "Missing frontend/out/index.html. Run `npm install` and `npm run build` inside
+            // frontend/", opanel's pumpkin assets on a frontend dependency and "run `npm --prefix frontend ci`
+            // before invoking Cargo". Node in the image does not help: the script expects the output to exist.
+            'rust-build-script-frontend-not-built' => [
+                '/failed to run custom build command[\s\S]*?(?:Missing \S*frontend\/\S*(?:index\.html|out\b)'
+                    .'|frontend (?:dependency|dependencies) \S+ (?:is|are) missing'
+                    .'|(?:npm|pnpm|yarn) (?:--prefix \S+ )?(?:ci|install) before (?:invoking Cargo|building) \S+)/i',
+                static fn (): string => "The project's Rust build script needs its own frontend build to have run "
+                        .'before cargo: it reads the built files, or expects node_modules to be there already. The Rust '
+                        .'build runs cargo only, so that step never happened. Deploy the project from a Dockerfile that '
+                        .'installs the frontend dependencies and builds them before `cargo build`, or commit the built '
+                        .'files if the project looks for them in the checkout.',
             ],
 
             'rust-build-script-failed' => [
@@ -1270,7 +1699,7 @@ class DeployFailureExplainer
      * uppercase first component, which the daemon reads as a registry host and fails to look up; and a registry lookup DNS
      * did not answer, above the entrypoint rule that would quote compose's "git" warning printed beside it.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function registryRules(): array
     {
@@ -1398,7 +1827,7 @@ class DeployFailureExplainer
      * it must win. runc's PATH search skips a non-executable file; exit 0 is a finished one-shot and 137 is out-of-memory's.
      * BuildKit's warning that git is missing from its own PATH says the same words on any build of a context without git.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function containerStartRules(): array
     {
@@ -1441,12 +1870,13 @@ class DeployFailureExplainer
     }
 
     /**
-     * The account daemon's libnetwork socket not answering stops every RUN step (BuildKit's trailing EOF says nothing). A FROM
-     * build argument with no default is one only the repository's CI passes, refused before anything is pulled. A stage image
-     * with more than one layer cannot be mounted as a directory (see stage-mount-refused): the account's Docker mounts it with
-     * `userxattr` over its own overlay-backed store, which the kernel refuses with `invalid argument`.
+     * The account daemon's libnetwork socket not answering stops every RUN step (BuildKit's trailing EOF says nothing), and a daemon
+     * that goes away mid-build leaves only that EOF: both are the server's. A FROM build argument with no default, as the base
+     * image or in `--platform=linux/${ARCH}`, is one only the repository's CI passes, refused before anything is pulled. A stage
+     * image with more than one layer cannot be mounted as a directory (see stage-mount-refused): the account's Docker mounts it
+     * with `userxattr` over its own overlay-backed store, which the kernel refuses with `invalid argument`.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function buildDaemonRules(): array
     {
@@ -1467,12 +1897,31 @@ class DeployFailureExplainer
                         ."repeats, the account's Docker needs restarting.",
             ],
 
+            'build-daemon-lost' => [
+                '/failed to receive status: rpc error[^\n]*?(?:error reading from server|transport is closing|connection reset by peer)/i',
+                static fn (): string => "The account's Docker daemon stopped answering while the image was built: the build's "
+                        .'status stream ended with a transport error instead of a failed step. Nothing in the project '
+                        ."caused it — the account's Docker, or the host under it, went away mid-build. Deploy again, and "
+                        .'if it repeats restart Docker on the server; a small host that keeps losing its daemon mid-build '
+                        .'is short of memory. The full build output is in the deploy log.',
+            ],
+
             'build-arg-unset' => [
-                '/base name \(\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\) should not be blank/',
-                static fn (array $m): string => "The project's Dockerfile starts FROM the build argument {$m[1]}, which has no default: it only "
+                '/base name \(\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\) should not be blank'
+                    .'|failed to parse platform [^\s:]*\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?[^\s:]*: "" is an invalid component/',
+                static function (array $m): string {
+                    if (($m[2] ?? '') !== '') {
+                        return "The project's Dockerfile names its platform with the build argument {$m[2]} (FROM --platform=.../\${{$m[2]}}), "
+                            ."which has no default: it only builds when the project's own tooling passes --build-arg {$m[2]}=..., "
+                            .'and nothing in the repository supplies it. It needs a default in the Dockerfile, or BuildKit\'s own '
+                            .'$TARGETARCH in its place, or a PanelAlpha recipe that sets build_args.';
+                    }
+
+                    return "The project's Dockerfile starts FROM the build argument {$m[1]}, which has no default: it only "
                         ."builds when the project's own tooling passes --build-arg {$m[1]}=..., and nothing in the "
                         .'repository supplies it. It needs a PanelAlpha recipe that sets build_args, or a default '
-                        .'in the Dockerfile.',
+                        .'in the Dockerfile.';
+                },
             ],
         ];
     }
@@ -1482,7 +1931,7 @@ class DeployFailureExplainer
      * `curl -s` it guards failing silently. Last before the last resort, since the same guard heads build steps whose own failure
      * a specific rule above already names.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function buildArgGuardRules(): array
     {
@@ -1502,7 +1951,7 @@ class DeployFailureExplainer
      * Docker Hub's `pull access denied` is left to base-image-unavailable, as it says that for a missing repository too. That rule
      * skips the benign pull of a tag the same log builds ({@see tagBuiltLocally()}) and keeps one slug for telemetry's history.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function baseImageRules(): array
     {
@@ -1530,20 +1979,54 @@ class DeployFailureExplainer
     }
 
     /**
-     * An end-of-life release whose archive dropped its packages, which the generic exit code never named, node-gyp failing
-     * to fetch the Node headers ahead of the toolchain rule whose `gyp ERR!` it also prints, and a JS package manager that
-     * could not download a dependency at all — after the headers rule, which owns the same codes under `gyp ERR!`.
+     * An end-of-life release whose archive dropped its packages, which the generic exit code never named, apt unable to
+     * reach the mirror at all, apt naming packages its lists do not carry, node-gyp failing to fetch the Node headers
+     * ahead of the toolchain rule whose `gyp ERR!` it also prints, and a JS package manager that could not download a
+     * dependency at all — after the headers rule, which owns the same codes under `gyp ERR!`.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function packageDownloadRules(): array
     {
         return [
+            'github-rate-limited' => [
+                '/API rate limit exceeded for [^\n]+/i',
+                static fn (): string => "A dependency's install script downloads a file from GitHub's API while the project is "
+                        ."built, and GitHub refused it: the server's address has used up the anonymous quota GitHub allows "
+                        .'per hour, which every project on the server shares. Deploying again after that quota resets (within '
+                        .'the hour) usually works, and a build that hands the script a GitHub token is not rate-limited '
+                        .'(`youtube-dl-exec` reads GITHUB_TOKEN).',
+            ],
+
             'package-archive-gone' => [
                 '/(E: Failed to fetch \S+\s+404\s+Not Found|Could not resolve host: mirrorlist\.centos\.org)/i',
-                static fn (): string => "A package install in the project's Dockerfile could not download its packages: the base "
-                        ."image's distribution release no longer serves them, which is what happens once a release "
-                        .'reaches end of life (Debian 11, CentOS 7). The Dockerfile has to move to a supported base image.',
+                static fn (array $m, string $output = ''): string => self::packageArchiveGone($output),
+            ],
+
+            // The mirror answered nothing at all: every source apt tried timed out or was refused, so the install then
+            // reports the packages as "unable to locate" (open-chat on ubuntu:24.04). Distinct from
+            // package-archive-gone, where the mirror answers 404 because the release is end of life.
+            'apt-mirror-unreachable' => [
+                // apt's own wording only: an app's `could not connect to redis` or Vite's `Could not resolve '../x'`
+                // is not the mirror, so the host is apt's `name:port (address)` or a quoted host name.
+                '/Could not connect to [\w.-]+:\w+ \('
+                    .'|Unable to connect to [\w.-]+:\w+:'
+                    .'|(?:Could not resolve|Temporary failure resolving) \'[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\''
+                    .'|Unable to initiate the connection to \S+'
+                    .'|Failed to fetch \S+\s+(?:Connection timed out|Connection refused|Network is unreachable)'
+                    .'|Some index files failed to download/',
+                static fn (): string => "The build could not download the base image's package lists: apt could not connect "
+                        ."to the distribution's mirror, and every source it tried timed out or was refused. The "
+                        ."project's Dockerfile is not at fault, this is the build's network: deploy again, and if it "
+                        ."keeps failing the server cannot reach the distribution's mirror.",
+            ],
+
+            // apt read the base image's own lists and still has no such package: the names belong to another
+            // distribution release (mediamolder on debian:bookworm-slim asks for Ubuntu 24.04's libavcodec60), or the
+            // install step runs before apt-get update.
+            'apt-package-not-in-release' => [
+                '/E: (?:Package \'[^\']+\' has no installation candidate|Unable to locate package [\w.+-]+)/',
+                static fn (array $m, string $output = ''): string => self::aptMissingPackages($output),
             ],
 
             'native-build-headers-download-failed' => [
@@ -1558,11 +2041,56 @@ class DeployFailureExplainer
                 },
             ],
 
+            'google-fonts-download-failed' => [
+                '/(?:Can\'t resolve \'@vercel\/turbopack-next\/internal\/font\/google\/font\''
+                    .'|at <unknown> \(\[next\]\/internal\/font\/google\/[a-z0-9_]+\.module\.css'
+                    .'|Failed to fetch (?:font )?`[^`\n]+`)/',
+                static function (array $m, string $output = ''): string {
+                    $fonts = self::googleFonts($output);
+                    $named = $fonts === [] ? '' : ' ('.implode(', ', $fonts).')';
+
+                    return "The build downloads its Google Fonts through next/font/google{$named}, and the download "
+                        .'from fonts.googleapis.com or fonts.gstatic.com failed, so Next.js could not resolve the font '
+                        .'files. This is a network failure during the build, not a fault in the project. Deploy again; '
+                        .'if it keeps failing, the server cannot reach Google Fonts, and the project can ship the font '
+                        .'files itself with next/font/local.';
+                },
+            ],
+
             'dependency-download-failed' => [
                 self::DEPENDENCY_DOWNLOAD_FAILURE,
                 static fn (array $m, string $output = ''): string => self::dependencyDownloadFailure($output),
             ],
+
+            'package-registry-auth-required' => [
+                '/npm (?:error|ERR!) code (E401|ENEEDAUTH)\b|(ERR_PNPM_FETCH_401)\b|HTTP status client error \((401) Unauthorized\)/',
+                static fn (array $m, string $output = ''): string => self::registryLoginRequired(
+                    ($m[1] ?? '') !== '' ? $m[1] : ((($m[2] ?? '') !== '') ? $m[2] : 'HTTP 401'),
+                    $output
+                ),
+            ],
         ];
+    }
+
+    /**
+     * The families a failed next/font/google build names: Turbopack in its module paths (`noto_sans_arabic_6296071f.module.css`),
+     * webpack between backticks.
+     *
+     * @return list<string>
+     */
+    private static function googleFonts(string $output): array
+    {
+        $fonts = [];
+        if (preg_match_all('/\[next\]\/internal\/font\/google\/([a-z0-9_]+)_[0-9a-f]{8}\.module\.css/', $output, $m) > 0) {
+            foreach ($m[1] as $slug) {
+                $fonts[] = ucwords(str_replace('_', ' ', $slug));
+            }
+        }
+        if (preg_match_all('/Failed to fetch (?:font )?`([^`\n]+)`/', $output, $m) > 0) {
+            array_push($fonts, ...$m[1]);
+        }
+
+        return array_slice(array_values(array_unique($fonts)), 0, 4);
     }
 
     /**
@@ -1620,13 +2148,39 @@ class DeployFailureExplainer
     }
 
     /**
-     * Webpack 4 hashes with MD4, which OpenSSL 3 refuses. A native addon needs toolchain evidence, not a bare `gyp ERR!` or the
-     * `node-gyp rebuild` pnpm (running install scripts by default since 10) echoes for installs that succeed. A package the
-     * project never declared is the file's own import, which Node names exactly. A dependency that builds a whole program in
-     * its `postinstall` names its own tools: `redis-memory-server`'s make harness stops with `Cannot find python3 interpreter`
-     * and calls `cmake`, so a shell saying the tool is not there is the same missing toolchain.
+     * A registry that wants a login: the address is the project's own, from its lockfile's `resolved` URLs or its `.npmrc`,
+     * and a build gets no registry credentials, so the anonymous install is refused. npm's E401 names no URL at the default
+     * log level; pnpm (10's `ERR_PNPM_FETCH_401 GET <url>`, 12's `Failed to fetch metadata from <url>`) does, and its host
+     * is named.
+     */
+    private static function registryLoginRequired(string $code, string $output): string
+    {
+        $host = '';
+        foreach (preg_split('/\R/', $output) ?: [] as $line) {
+            if (preg_match('/\b401\b|Unauthorized/i', $line) === 1
+                && preg_match('#(?:GET|PUT|fetch \S+ from)\s+(https?://[^\s:/]+)#i', $line, $u) === 1) {
+                $host = (string) parse_url($u[1], PHP_URL_HOST);
+                break;
+            }
+        }
+        $registry = $host === '' ? 'A package registry the install reads from' : "The package registry {$host}";
+
+        return "{$registry} refused to serve the project's dependencies without a login ({$code}). That is the project's "
+            .'own setup: its lockfile\'s resolved URLs or its .npmrc point the install at a private registry or send it a '
+            .'token, and a deploy has no registry credentials. Point the project at a public '
+            .'registry — delete the lockfile, run the install against registry.npmjs.org and commit the result — and '
+            .'remove the private registry or _authToken line from .npmrc.';
+    }
+
+    /**
+     * Webpack 4 hashes with MD4, which OpenSSL 3 refuses. Vite+ runs only with the vite-plus-core its own release names. A
+     * native addon needs toolchain evidence, not a bare `gyp ERR!` or the `node-gyp rebuild` pnpm (running install scripts by
+     * default since 10) echoes for installs that succeed. A package the project never declared is the file's own import, which
+     * Node names exactly. A dependency that builds a whole program in its `postinstall` names its own tools:
+     * `redis-memory-server`'s make harness stops with `Cannot find python3 interpreter` and calls `cmake`, so a shell saying the
+     * tool is not there is the same missing toolchain.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function nodeBuildRules(): array
     {
@@ -1646,6 +2200,15 @@ class DeployFailureExplainer
                         .'and newer refuse to run without the OpenSSL legacy provider. Upgrade the build toolchain '
                         .'to webpack 5, or set NODE_OPTIONS=--openssl-legacy-provider for the build.',
             ],
+            'vite-plus-core-mismatch' => [
+                '/Expected @voidzero-dev\/vite-plus-core@([^\s,]+), but found @voidzero-dev\/vite-plus-core@([^\s,]+) at /',
+                static fn (array $m): string => "Vite+ refuses to build: the project's vite-plus needs @voidzero-dev/vite-plus-core "
+                        ."{$m[1]}, but its lockfile aliases vite to @voidzero-dev/vite-plus-core {$m[2]}. An automated "
+                        .'dependency bump (Dependabot, Renovate) usually updates vite-plus and leaves the vite alias behind. '
+                        ."Set the alias to the same version (`vite: npm:@voidzero-dev/vite-plus-core@{$m[1]}` in "
+                        .'pnpm-workspace.yaml or package.json), run `vp migrate && vp install`, commit the updated '
+                        .'lockfile, and deploy again.',
+            ],
             'bun-native-addon-failed' => [
                 '/error: install script from "([^"]+)" exited with \d+/',
                 static function (array $m, string $output = ''): ?string {
@@ -1664,9 +2227,12 @@ class DeployFailureExplainer
                     .'|gyp ERR! stack Error: not found: (?:make|g\+\+|gcc|cc|c\+\+)\b'
                     .'|(?:cmake|python3?): (?:command )?not found|Cannot find python3? interpreter'
                     .'|make(?:\[\d+\])?: (?:g\+\+|gcc|cc|c\+\+): (?:Command not found|No such file or directory))/i',
+                // Both routes: a compose or dockerfile project builds its own image, where the image a
+                // panelalpha.yaml names is not used, and those are the projects that still reach this rule.
                 static fn (): string => 'A dependency has to be compiled during install, and this build image has no '
-                        .'Python, C or CMake toolchain for it. Name an image that does in a panelalpha.yaml, '
-                        .'or use a release of this dependency that ships a prebuilt binary.',
+                        .'Python, C or CMake toolchain for it. Add the missing tools where the build runs, in the '
+                        ."project's own Dockerfile when it builds one or in an image a panelalpha.yaml names. "
+                        .'Or use a release of this dependency that ships a prebuilt binary.',
             ],
             'vite-unresolved-import' => [
                 '/(?:Could not resolve|Failed to resolve import) [\'"][^\'"\n]+[\'"]/',
@@ -1687,6 +2253,33 @@ class DeployFailureExplainer
                         .'expects it, or build the image from the repository root, then deploy again.';
                 },
             ],
+            'vite-unloadable-dependency' => [
+                '/\[UNLOADABLE_DEPENDENCY\] Could not load \S+/',
+                static function (array $m, string $output = ''): ?string {
+                    $found = self::unloadableDependency($output);
+                    if ($found === null) {
+                        return null;
+                    }
+                    [$path, $importer] = $found;
+                    $imports = $importer === null ? '' : ", which `{$importer}` imports";
+
+                    return "The Vite build cannot load `{$path}`{$imports}: no such file is in the image the build "
+                        .'runs in. A file like this is usually generated before the build — listed in .gitignore and '
+                        .'written by a setup step the project runs first, such as a framework task that exports its '
+                        .'routes or translations — or left out by the Dockerfile\'s COPY list. Commit the file, run the '
+                        .'step that generates it before the build, or copy it into the image, then deploy again.';
+                },
+            ],
+            // The app evaluates its own configuration while it builds (next-auth, t3-env, a `throw` in a config module),
+            // so a value it insists on stops the build, not the start. Reported as a failed build step it read as a
+            // compile error in code nobody had touched.
+            'build-env-missing' => [
+                '/Error: No ([A-Z][A-Z0-9_]{2,}) has been provided/',
+                static fn (array $m): string => "The application needs {$m[1]} while it builds: it reads its configuration at "
+                        .'build time and stopped because nothing set it, so the code never reached the point of failing. '
+                        ."Set {$m[1]}, and the other values the repository's .env.example lists, under the application's "
+                        .'environment variables and deploy again.',
+            ],
         ];
     }
 
@@ -1694,7 +2287,7 @@ class DeployFailureExplainer
      * Embedded assets precede the marker rule, which a build missing its frontend never reaches; the marker counts only on a BuildKit
      * output line, as the echoed RUN holds the same words. A constrained dependency means cgo; the constrained package itself does not.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function goRules(): array
     {
@@ -1738,7 +2331,7 @@ class DeployFailureExplainer
      * The app rejecting its own settings, almost always a secret left for the operator, and a datastore an earlier deploy created,
      * which keeps its first password: the env var is read only at first start.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function configurationRules(): array
     {
@@ -1773,7 +2366,7 @@ class DeployFailureExplainer
      * form only, and ERESOLVE as a case-sensitive word (Vite's `--debug` dump prints `createResolver`). npm crashing on its own tree
      * comes before both, as it prints no reason the other two would read.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function projectSetupRules(): array
     {
@@ -1865,13 +2458,24 @@ class DeployFailureExplainer
 
     /**
      * npm's `syscall spawn git` reads as a dependency problem; the host compile picks its image from what the project declares
-     * (NodeRuntime::needsGitBinary()), so when that misses, this is the only place to say what happened.
+     * (NodeRuntime::needsGitBinary()) and retries a missing program in an image that has it, so when both miss, this is the
+     * only place to say what happened.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function gitBinaryRules(): array
     {
         return [
+            // Before the binary: an image build has git installed and no `.git`, and its output may carry a host
+            // compile's missing-binary line from a recipe tried earlier. A git command a build only prints is not it.
+            'git-repository-missing' => [
+                '/Command failed: git [^\n]*\n(?:[^\n]*\n)?[^\n]*fatal: not a git repository/i',
+                static fn (): string => 'The build runs git on the repository (here to read its history), and it ran '
+                        .'without one: a deploy clones only the newest commit and leaves .git out of an image build. '
+                        .'If the build needs the history, set `git: {history: full}` in .panelalpha/panelalpha.yaml: '
+                        .'the engine then fetches it and keeps .git in the build.',
+            ],
+
             'git-binary-missing' => [
                 '/(Executable not found in \$PATH:\s*["\']git["\']|syscall spawn git'
                     .'|git dep preparation failed|git: (command )?not found)/i',
@@ -1888,7 +2492,7 @@ class DeployFailureExplainer
      * A build script that calls a program the image does not carry: the shell says which, and the deploy stops on exit code 127. Git has its
      * own rule above; this one names everything else (superserve's monorepo `build` runs turbo over a Python package and calls `uv`).
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function missingCommandRules(): array
     {
@@ -1924,7 +2528,7 @@ class DeployFailureExplainer
      * BuildKit often omits bun's own note and shows only the RUN and its exit code. The Poetry rule is telemetry (the engine installs
      * those with `poetry install --no-root`); the shell's own error line is preferred to BuildKit's generic exit code.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function installRules(): array
     {
@@ -2043,11 +2647,20 @@ class DeployFailureExplainer
      * A remote that listed its refs is readable, since a private or missing repository is refused before that line, so a stop after
      * it is the git host dropping requests.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function repositoryRules(): array
     {
         return [
+            'repo-connection-cut' => [
+                '/fatal: unable to access \'[^\']*\': (?:(?:Send|Recv) failure: )?(?:Connection reset by peer|Empty reply from server)'
+                    .'|kex_exchange_identification: read: Connection reset by peer'
+                    .'|HTTP\/2 stream \d+ was not closed cleanly/i',
+                static fn (): string => 'The connection to the git host was cut before it answered (a reset, not a refusal). '
+                        .'That is the network between this server and the git host, not the repository: it was never read. '
+                        .'Deploy again, and if it keeps happening check the path to the git host (firewall, proxy, MTU).',
+            ],
+
             'repo-read-interrupted' => [
                 '/expected flush after ref listing/i',
                 static fn (): string => 'The repository started answering and then stopped partway through the clone. '
@@ -2071,10 +2684,10 @@ class DeployFailureExplainer
      * A Procfile `release:` line that exited non-zero. The engine's own sentence for it (AppLauncher::runReleaseProcess())
      * only says the release failed; the cause is whatever the app printed under it, so it is quoted, and the app-side
      * causes worth a way out get their own rule (a missing master key, a database host that resolves to nothing, a database
-     * address that does not parse, an image that carries the lockfile but not the gems). Last, because a release also starts
+     * address that does not parse, no database address at all, an image that carries the lockfile but not the gems). Last, because a release also starts
      * its dependencies and fails for the same reasons a build does: those rules name those better.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function releaseRules(): array
     {
@@ -2111,6 +2724,22 @@ class DeployFailureExplainer
                         ."`DATABASE_URL` under the application's environment variables to a full address — a Postgres "
                         .'one written as `postgres://user:password@localhost/dbname` makes the engine start a Postgres '
                         .'beside the app — and deploy again.',
+            ],
+
+            'release-database-not-configured' => [
+                // libpq (Rails' pg, psycopg, node-postgres via libpq) and the MySQL client, given no host, try the
+                // server's Unix socket inside the app's own container, where no database runs.
+                '/connection to server on socket "[^"\n]*\.s\.PGSQL\.\d+" failed: No such file or directory'
+                    ."|Can't connect to local (?:MySQL|MariaDB) server through socket/i",
+                static fn (array $m): string => 'The app was given no database address: with no `DATABASE_URL` (or no host in '
+                        .'its database settings), its database client looked for a '
+                        .(stripos($m[0], 'PGSQL') !== false ? 'Postgres' : 'MySQL')
+                        ." server on a socket inside the app's own container, where none runs. Set `DATABASE_URL` under the "
+                        ."application's environment variables — to a database you already run, or to "
+                        .(stripos($m[0], 'PGSQL') !== false
+                            ? '`postgres://user:password@localhost/dbname`, which makes the engine start a Postgres'
+                            : '`mysql://user:password@localhost/dbname`, which makes the engine start a MySQL')
+                        .' beside the app — and deploy again.',
             ],
 
             'release-bundler-missing-gems' => [
@@ -2192,7 +2821,7 @@ class DeployFailureExplainer
      * where a relative source is resolved from that stage's root and the checkout's own copy of the file does not help.
      * build-step-failed is the last resort, still better than the dump.
      *
-     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string): ?string}>
+     * @return array<string, array{0: string, 1: callable(array<int|string, string>, string, string): ?string}>
      */
     private static function lastResortRules(): array
     {
@@ -2216,6 +2845,20 @@ class DeployFailureExplainer
         ];
     }
 
+    /**
+     * The figure an image build that ran out of memory was held to, after its sentence: the deploy log's `Image build
+     * memory` line is long gone from the tail a report or a client keeps, and without it "whichever is lower" leaves the
+     * reader to guess which limit to raise. A host build's sentence, or no figure, is returned as it is.
+     */
+    public static function withImageBuildMemory(string $sentence, ?int $megabytes): string
+    {
+        if ($megabytes === null || $megabytes <= 0 || ! str_contains($sentence, self::IMAGE_BUILD_MEMORY_CHOICE)) {
+            return $sentence;
+        }
+
+        return rtrim($sentence).' This build had '.$megabytes.' MB.';
+    }
+
     /** A failed image build never got as far as starting a container. */
     public static function imageBuildFailed(string $output): bool
     {
@@ -2223,8 +2866,9 @@ class DeployFailureExplainer
     }
 
     /**
-     * A path the build could not find: either the checkout lacks it (CI or the operator produces it) or the failing `COPY
-     * --from=` looked for it in another build stage, which resolves sources from that stage's root.
+     * A path the build could not find: the checkout lacks it (CI or the operator produces it), the failing `COPY --from=`
+     * looked for it in another build stage, which resolves sources from that stage's root, or in an image the Dockerfile only
+     * pulls, or a build variable in the source expanded to nothing.
      */
     private static function missingBuildPath(string $path, string $output): string
     {
@@ -2232,6 +2876,19 @@ class DeployFailureExplainer
 
         if ($stageCopy !== null) {
             [$stage, $source] = $stageCopy;
+
+            // `--from=` names either a stage the Dockerfile builds or an image it pulls. A stage nothing but its `FROM` makes
+            // up (BuildKit prints it as `[engine 1/1] FROM …`) has no step that could produce the file, so "that stage has to
+            // produce it" sends the reader to a Dockerfile that cannot: only another tag of the image has the file.
+            $image = self::imageBehindStage($output, $stage);
+
+            if ($image !== null) {
+                return "The project's Dockerfile copies `{$path}` from the stage `{$stage}`, which is only `FROM {$image}`: "
+                    .'no step of the Dockerfile builds that stage, so the file has to come from that image itself, and '
+                    .'the image the build pulled does not have it. Another tag of that image that carries the file, or a '
+                    .'Dockerfile that builds the file itself, is what fixes it.';
+            }
+
             $resolved = "The project's Dockerfile copies `{$path}` from its own build stage `{$stage}`, which does not "
                 .'have that path: a source in `COPY --from=` is resolved from the root of that stage, not from '
                 ."the repository or the stage's working directory. ";
@@ -2244,36 +2901,265 @@ class DeployFailureExplainer
                     ."project's Dockerfile fixes it."
                 : $resolved.'That stage has to produce the file, and the Dockerfile already names it in full there, so '
                     .'what leaves it out is on its side of the copy (a build argument or target architecture that names it '
-                    ."differently, or a step that did not run); only a change to the project's Dockerfile fixes it.";
+                    .'differently, a build setting that decides whether it is written at all, or a step that did not run); '
+                    ."only a change to the project's Dockerfile fixes it.";
         }
 
-        return "The repository's Dockerfile copies `{$path}`, which is not in the repository. It is "
-            .'produced by a step that has to run before the image is built (usually CI), so the '
-            .'image cannot be built from a clean checkout. If the repository does have it, '
-            .'.dockerignore excludes it.';
+        // A source that climbs out of the build context (`COPY ../vendor /vendor`) can never be satisfied from the checkout: the
+        // context is the repository root, so the file is neither in the repository nor something a step before the build can put
+        // there, which is exactly what the CI sentence would ask for.
+        $escaping = self::escapingContextSource($output, $path);
+
+        if ($escaping !== null) {
+            return "The repository's Dockerfile copies `{$path}` from `{$escaping}`, which is outside the build context: the "
+                .'build runs on the checked-out repository, so that path is not in it, and no step before the build can put '
+                .'it there. The Dockerfile has to copy the file from a path inside the repository, or the build has to use '
+                .'the directory above the repository as its context.';
+        }
+
+        // A path a build variable emptied: an unset argument expands to nothing, so `COPY apps/${APP}/server` asks for
+        // `apps/server`. "Produce it before the build" is the one advice that cannot help — the file is in the repository as
+        // soon as the argument has its value — and the deployment can pass that value, so name the argument instead.
+        $emptyArgument = self::emptyBuildArgSource($output, $path);
+
+        if ($emptyArgument !== null) {
+            [$source, $names] = $emptyArgument;
+            $arguments = count($names) === 1
+                ? "the build argument {$names[0]}"
+                : 'the build arguments '.implode(' and ', $names);
+            $passed = implode(' ', array_map(static fn (string $name): string => "--build-arg {$name}=...", $names));
+
+            return "The repository's Dockerfile copies `{$path}` from `{$source}`, so the path depends on {$arguments}, "
+                .'which the build did not set: an unset argument expands to nothing, and the copy then asks for a path '
+                .'the repository does not have. The project only builds with it passed — its own tooling runs '
+                ."`docker build {$passed}`, and this deployment passes the `build_args` a panelalpha.yaml declares — "
+                .'or the Dockerfile has to give it a default.';
+        }
+
+        // A key or a certificate is generated, never committed: "produce it in CI" would tell the reader to put a secret in the
+        // repository, when what the build needs is the file in place before it starts.
+        return "The repository's Dockerfile copies `{$path}`, which is not in the repository. "
+            .(self::isKeyOrCertificate($path)
+                ? 'It is a key or a certificate, which a project generates and does not commit: the build needs it '
+                    .'created before the image is built (a script the project ships, or a step of its CI), and it has '
+                    .'to stay out of the repository.'
+                : 'It is produced by a step that has to run before the image is built (usually CI), so the '
+                    .'image cannot be built from a clean checkout. If the repository does have it, '
+                    .'.dockerignore excludes it.');
+    }
+
+    /** A path whose file is a generated key or certificate, not a build output the repository should carry. */
+    private static function isKeyOrCertificate(string $path): bool
+    {
+        return preg_match('/\.(?:pem|key|pfx|p12|jks|keystore)$|(?:^|\/)(?:id_rsa|id_ed25519|id_ecdsa)$/i', $path) === 1;
     }
 
     /**
-     * The build stage the failing COPY took the missing path from, and that source as the Dockerfile writes it, read from the
-     * failing instruction BuildKit prints with `>>>`. Null when that COPY reads the checkout, which is what every other
-     * missing-path failure does.
+     * The image a failing `COPY --from=` asked for the path from, when that name is not a stage the Dockerfile builds:
+     * `--from=nginx:1.27-alpine` names an image outright (a stage name cannot carry `/`, `:` or `@`), and a stage whose `FROM`
+     * is its only step (`#6 [engine 1/1] FROM docker.io/nexterm/engine:latest@<digest>`) produces nothing itself. Null when the
+     * stage is one the Dockerfile builds, where the stage sentence is the right one.
+     */
+    private static function imageBehindStage(string $output, string $stage): ?string
+    {
+        if (strpbrk($stage, '/:@') !== false) {
+            return self::imageWithoutDigest($stage);
+        }
+
+        if (preg_match('/^#\d+ \['.preg_quote($stage, '/').'\s+1\/1\] FROM (\S+)/m', $output, $m) === 1) {
+            return self::imageWithoutDigest($m[1]);
+        }
+
+        return null;
+    }
+
+    /** An image reference as the Dockerfile writes it: the digest BuildKit appends (`@sha256:…`, masked in telemetry) dropped. */
+    private static function imageWithoutDigest(string $ref): string
+    {
+        return (string) preg_replace('/@.*$/', '', $ref);
+    }
+
+    /**
+     * The build stage the failing COPY took the missing path from, and that source as the Dockerfile writes it. Read from the
+     * step line of the COPY that reported the missing path, and from the failing instruction BuildKit prints with `>>>`, to
+     * which it falls back when the log carries no step lines. Null when that COPY reads the checkout, which is what every
+     * other missing-path failure does.
      *
      * @return ?array{0: string, 1: string} stage, source
      */
     private static function copyFromStage(string $output, string $path): ?array
     {
-        preg_match_all('/^[^\n]*\|\s*>>>\s*(.+)$/m', $output, $instructions);
+        foreach (self::failingInstructions($output, $path) as $instruction) {
+            $stageCopy = self::stageCopyOf($instruction, $path);
+            if ($stageCopy !== null) {
+                return $stageCopy;
+            }
+        }
 
-        foreach ($instructions[1] as $instruction) {
+        return null;
+    }
+
+    /**
+     * The source of the failing `COPY` when it climbs out of the build context (`COPY ../vendor /vendor`), else null. Such a
+     * path cannot be in the checkout at all, so a build output the reader has to produce first is the wrong advice.
+     */
+    private static function escapingContextSource(string $output, string $path): ?string
+    {
+        foreach (self::failingInstructions($output, $path) as $instruction) {
+            // A `--from=` source is relative to another stage, where `..` is a path inside that stage, not the context.
             if (preg_match('/^COPY\b(\s.*)$/i', trim($instruction), $copy) !== 1
-                || preg_match('/--from=(\S+)/', $copy[1], $from) !== 1) {
+                || preg_match('/--from=\S+/', $copy[1]) === 1) {
                 continue;
             }
 
             foreach (self::copySources($copy[1]) as $source) {
-                if (self::namesThePath($source, $path)) {
-                    return [$from[1], $source];
+                if (preg_match('#^(?:\.\./)+#', $source) !== 1) {
+                    continue;
                 }
+
+                // BuildKit resolves the source against the context root and prints what survives, so `../nerfstream` is
+                // reported as `/nerfstream`: the leading `../` segments are what the comparison has to drop.
+                if (self::namesThePath((string) preg_replace('#^(?:\.\./)+#', '', $source), $path)) {
+                    return $source;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The instructions of the build steps that failed on the missing path: their own step lines first, then the instructions
+     * BuildKit marks with `>>>` as the fallback for logs that carry no step lines.
+     *
+     * @return list<string>
+     */
+    private static function failingInstructions(string $output, string $path): array
+    {
+        preg_match_all('/^[^\n]*\|\s*>>>\s*(.+)$/m', $output, $marked);
+
+        return array_merge(self::failedStepInstructions($output, $path), $marked[1]);
+    }
+
+    /**
+     * The instructions BuildKit printed for the steps that failed on the missing path: its `#<id> [<stage> <n>/<m>] <INSTRUCTION>`
+     * line, found by the build id that repeats on the matching `#<id> ERROR: … "<path>": not found` line.
+     *
+     * The `>>>` marker cannot be relied on for that: when several COPY steps fail at once, BuildKit marks only the last one it
+     * printed, so the marker can belong to another COPY than the path in the first error (kana-dojo: `#18 [runner 6/9] COPY
+     * --from=builder /app/.next/standalone ./` fails first, while the marker sits on line 35's `next.config.js`).
+     *
+     * @return list<string>
+     */
+    private static function failedStepInstructions(string $output, string $path): array
+    {
+        if (preg_match_all('/^#(\d+) ERROR:[^\n]*?"\/?([^"\n]+)": not found/mi', $output, $errors, PREG_SET_ORDER) === 0) {
+            return [];
+        }
+
+        $ids = [];
+        foreach ($errors as $error) {
+            if (self::withoutPathPrefix($error[2]) === self::withoutPathPrefix($path)) {
+                $ids[$error[1]] = true;
+            }
+        }
+
+        if ($ids === []) {
+            return [];
+        }
+
+        $instructions = [];
+        foreach (preg_split('/\R/', $output) ?: [] as $line) {
+            if (preg_match('/^#(\d+) \[[^\]]+\]\s+(\S.*)$/', trim($line), $step) === 1 && isset($ids[$step[1]])) {
+                $instructions[] = $step[2];
+            }
+        }
+
+        return $instructions;
+    }
+
+    /**
+     * The source of the failing `COPY` when the path comes from a build variable the build left empty, with the variable names,
+     * else null. BuildKit prints the expansion in its step line (`COPY apps//server ./apps//server`) and collapses the seam in
+     * the path it reports (`"/apps/server": not found`), so the source as the Dockerfile writes it — which the `>>>` marker
+     * keeps verbatim — is the only place the argument's name survives in the log.
+     *
+     * @return ?array{0: string, 1: list<string>} source as written, argument names
+     */
+    private static function emptyBuildArgSource(string $output, string $path): ?array
+    {
+        foreach (self::failingInstructions($output, $path) as $instruction) {
+            // A `--from=` source is read inside another stage, where an empty argument is that stage's own business.
+            if (preg_match('/^COPY\b(\s.*)$/i', trim($instruction), $copy) !== 1
+                || preg_match('/--from=\S+/', $copy[1]) === 1) {
+                continue;
+            }
+
+            foreach (self::copySources($copy[1]) as $source) {
+                if (str_contains($source, '$') === false) {
+                    continue;
+                }
+
+                [$expanded, $names] = self::expandedToNothing($source);
+
+                if ($names !== [] && self::namesThePath($expanded, $path)) {
+                    return [$source, $names];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The source with every build variable replaced by nothing (`apps/${APP}/server` → `apps/server`, the way BuildKit reports
+     * the path it lacks) and those variables' names. Nothing when a variable carries a default or an alternative (`${APP:-erp}`,
+     * `${APP:+x}`), which an empty argument cannot explain.
+     *
+     * @return array{0: string, 1: list<string>}
+     */
+    private static function expandedToNothing(string $source): array
+    {
+        $expanded = '';
+        $names = [];
+
+        for ($at = 0, $length = strlen($source); $at < $length; $at++) {
+            if ($source[$at] !== '$') {
+                $expanded .= $source[$at];
+
+                continue;
+            }
+
+            $end = self::endOfVariable($source, $at);
+            $reference = substr($source, $at, $end - $at);
+
+            if (preg_match('/^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$/', $reference, $variable) !== 1) {
+                return ['', []];
+            }
+
+            $names[] = $variable[1] !== '' ? $variable[1] : $variable[2];
+            $at = $end - 1;
+        }
+
+        // An empty argument leaves the separators it sat between, and BuildKit collapses them: `apps//server` → `apps/server`.
+        return [(string) preg_replace('#/{2,}#', '/', $expanded), $names];
+    }
+
+    /**
+     * The stage and source when this instruction is a `COPY --from=` that names the missing path, else null.
+     *
+     * @return ?array{0: string, 1: string} stage, source
+     */
+    private static function stageCopyOf(string $instruction, string $path): ?array
+    {
+        if (preg_match('/^COPY\b(\s.*)$/i', trim($instruction), $copy) !== 1
+            || preg_match('/--from=(\S+)/', $copy[1], $from) !== 1) {
+            return null;
+        }
+
+        foreach (self::copySources($copy[1]) as $source) {
+            if (self::namesThePath($source, $path)) {
+                return [$from[1], $source];
             }
         }
 

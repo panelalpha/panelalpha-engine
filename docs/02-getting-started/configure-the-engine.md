@@ -23,6 +23,8 @@ When you leave, the wizard prints what it wrote. If you changed nothing, it says
 - **Docker Hub.** The Docker Hub account every image download on this server goes out under. Without one, all projects share one anonymous limit for your server's address, and busy servers hit it: deploys then fail with "Docker Hub temporarily refused further downloads". Use a Docker Hub access token with the **Public Repo Read-only** scope. The wizard checks the token with Docker Hub, and warns you if it can read private repositories, because every project on this server could then download them.
 - **Prewarmed images.** Which base images the server keeps ready before any project asks for them, and how much disk that may use. By default it keeps none. The first deploy that needs an image builds or downloads it, later deploys reuse it, and the server deletes it again after a few days without use. A later deploy still downloads a newer release of the same version, such as a Node.js security release, when one is out. Pick the images your projects use when you want their first deploy to skip that wait: a PHP version costs about 1 GB, and the server downloads PanelAlpha's published copy instead of compiling it for several minutes (`DEPLOY_BASE_IMAGE_REGISTRY`, `none` to always compile). The **budget** is the most disk one prewarm run may spend (6G by default, `none` for no limit), and the **reserve** is the free disk it always leaves (10G by default). Changes apply at the next weekly prewarm, or straight away with `pae system:image:prewarm`. To keep an image of your own ready for every project, see [Your own base images](../05-capabilities/base-images.md).
 - **Site database.** How much memory the database for hosted PHP sites keeps for its caches: the InnoDB buffer pool (32M by default), the MyISAM key buffer (8M) and the Aria page cache (8M). Raise them when hosted sites have large databases. A size is written like `64M` or `1G`. Saving one restarts that database, so sites lose it for a few seconds; the wizard asks first. The engine's own containers have separate memory caps: [Memory the engine keeps for itself](install.md#memory-the-engine-keeps-for-itself).
+- **PostgreSQL.** Whether projects can have PostgreSQL databases. Off by default. Turning it on starts the shared PostgreSQL server (about 16 MB of memory while idle) and opens the PostgreSQL API and assistant tools; while it is off they are refused. Turning it off is refused while a project still has a PostgreSQL database or user, and keeps the server's data. [Databases](../05-capabilities/databases.md#postgresql).
+- **App recipes.** Whether the engine downloads its app recipes, and from which Git repository and branch: on, from [panelalpha-engine-recipes](https://github.com/panelalpha/panelalpha-engine-recipes) `master`, by default. Turning it off stops using the downloaded recipes at once; your own stay: [App recipes](../07-supported-projects/app-recipes.md).
 - **Telemetry.** Whether reports leave this server, how much a report carries and whether bug reports are allowed. Recording a deploy on the server itself carries on either way: [Telemetry](what-is-collected.md).
 
 **Nothing more** closes the menu.
@@ -33,7 +35,7 @@ To open one area without the menu, name it:
 pae configure mcp-tokens
 ```
 
-The names are `address`, `api-access`, `mcp-tokens`, `api-tokens`, `queue`, `backups`, `docker-hub`, `prewarm`, `sites-db` and `telemetry`. Add `--dry-run` to see what would be written and write nothing.
+The names are `address`, `api-access`, `mcp-tokens`, `api-tokens`, `queue`, `backups`, `docker-hub`, `prewarm`, `sites-db`, `pgsql`, `recipes` and `telemetry`. Add `--dry-run` to see what would be written and write nothing.
 
 The wizard needs the terminal you have over SSH. It will not run from a script.
 
@@ -92,6 +94,7 @@ A panel or a script can read every area, and change most of them. A token limite
 | API tokens | `GET /api-tokens`, `GET /api-tokens/operations`, `GET /api-tokens/openapi` (this API's OpenAPI document) | `POST /api-tokens` (with `expires_in`, `routes`, `projects`), `PUT /api-tokens/{id}/routes` and `/revoke`, `DELETE /api-tokens/{id}`. These are not MCP tools. |
 | Prewarmed images | `GET /system/prewarm` | `PUT /system/prewarm`: `images`, `budget`, `reserve` |
 | Site database | `GET /system/sites-db` | `PUT /system/sites-db`: `innodb_buffer_pool_size`, `key_buffer_size`, `aria_pagecache_buffer_size`. The database restarts, as from the wizard. |
+| App recipes | `GET /system/recipes` | `PUT /system/recipes`: `download`, `source`, `branch` |
 | Telemetry | `GET /system/telemetry` | `PUT /system/telemetry`: `sending`, `tier`, `source_bundle`, `bug_reports` |
 
 A token you mint or change over the API stays within the token that makes the call, so you can hand out a token with a lower scope than yours and nothing more:

@@ -30,6 +30,38 @@ test.describe('webserver information', () => {
     ).toBe(true);
   });
 
+  test('system info lists the webservers of the mode, each running, with its ports', async ({
+    api,
+  }) => {
+    const { webserver } = (await api.getSystemInfo()).data;
+    test.skip(
+      typeof webserver === 'string' || webserver.servers === undefined,
+      'This engine predates `servers`.'
+    );
+    if (typeof webserver === 'string' || webserver.servers === undefined) {
+      return;
+    }
+
+    const configured = webserver.servers.filter((server) => server.configured);
+    const roles = configured.map((server) => server.role);
+    if (webserver.edge_mode) {
+      expect(roles).toEqual(['edge', 'internal_proxy']);
+    } else {
+      expect(roles[0]).toBe('front');
+      // A shared PHP server sits only behind nginx-proxy; a 1.x front not moved yet serves PHP itself.
+      const shared =
+        webserver.proxy_server === 'nginx-proxy' && webserver.php_webserver !== 'account';
+      expect(roles.slice(1)).toEqual(shared ? ['php_webserver'] : []);
+    }
+    expect(configured[0].slug).toBe(webserver.proxy_server);
+    for (const server of configured) {
+      expect(server.state, `${server.service} (${server.slug})`).toBe('running');
+      expect(server.started_at).not.toBeNull();
+      expect(server.ports.length).toBeGreaterThan(0);
+    }
+    expect(configured[0].ports.map((port) => port.port)).toEqual(expect.arrayContaining([80, 443]));
+  });
+
   test('at least one PHP version is offered', async ({ api }) => {
     const { data } = await api.getAvailablePhpVersions();
 

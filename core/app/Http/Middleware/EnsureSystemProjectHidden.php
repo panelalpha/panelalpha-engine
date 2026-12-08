@@ -75,7 +75,9 @@ class EnsureSystemProjectHidden
     private function projectsNamedBy(Request $request, Route $route): array
     {
         $operation = ApiSurface::keyFor($route, $request->method());
-        $named = in_array($operation, self::UNCHECKED_FIELDS, true) ? [] : ProjectFields::namedIn($request, $operation);
+        $named = in_array($operation, self::UNCHECKED_FIELDS, true)
+            ? ProjectFields::copiedFrom($request, $operation)
+            : ProjectFields::referencedIn($request, $operation);
         foreach (self::PROJECT_PARAMETERS as $parameter) {
             if ($route->hasParameter($parameter)) {
                 $named[] = (string) $route->parameter($parameter);

@@ -1,6 +1,7 @@
 export * from './user.types';
 export * from './domain.types';
 export * from './mysql.types';
+export * from './pgsql.types';
 export * from './ftp.types';
 export * from './php.types';
 export * from './wordpress.types';

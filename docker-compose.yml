@@ -1,5 +1,9 @@
 include:
   - docker-compose.yml-webserver
+  # the shared PHP server behind nginx-proxy, or none (docker-compose.yml-php-server-account)
+  - docker-compose.yml-php-server
+  # nginx-proxy working behind an edge server, or none (docker-compose.yml-proxy-internal-none)
+  - docker-compose.yml-proxy-internal
 services:
   core:
     # Versioned, not date-tagged, because this image runs core/vendor and so is
@@ -12,7 +16,7 @@ services:
       context: ./dockerfiles
       dockerfile: Dockerfile-core
       target: php_nginx_prod
-    image: ghcr.io/panelalpha/engine-core:v2.4.1
+    image: ghcr.io/panelalpha/engine-core:v2.5.0
     pull_policy: missing
     restart: always
     post_start:
@@ -61,6 +65,9 @@ services:
       - "USERS_DB_HOST=database-users.shared-hosting.palocal"
       - "USERS_DB_USERNAME=root"
       - "USERS_DB_PASSWORD=${USERS_MYSQL_ROOT_PASSWORD}"
+      - "USERS_PGSQL_HOST=database-pgsql.shared-hosting.palocal"
+      - "USERS_PGSQL_USERNAME=postgres"
+      - "USERS_PGSQL_PASSWORD=${USERS_PGSQL_ROOT_PASSWORD:-}"
       - "METRICS_LIMIT_DAYS=${METRICS_LIMIT_DAYS:-90}"
       - "METRICS_LIMIT_ENTRIES=${METRICS_LIMIT_ENTRIES:-1000000}"
       - "QUEUE_CONNECTION=database"
@@ -72,7 +79,7 @@ services:
     build:
       context: ./dockerfiles
       dockerfile: Dockerfile-root-broker
-    image: ghcr.io/panelalpha/engine-root-broker:v2.4.1
+    image: ghcr.io/panelalpha/engine-root-broker:v2.5.0
     pull_policy: missing
     restart: always
     privileged: true
@@ -81,7 +88,6 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       # at core's paths
-      - ./core/resources/sources:/var/www/html/resources/sources:ro
       - ./tests/coverage:/var/www/tests/coverage
       - core-storage:/var/www/html/storage
       - root-broker-socket:/run/panelalpha
@@ -111,7 +117,7 @@ services:
     build:
       context: ./dockerfiles
       dockerfile: Dockerfile-exim
-    image: ghcr.io/panelalpha/engine-exim:v2.4.1
+    image: ghcr.io/panelalpha/engine-exim:v2.5.0
     pull_policy: missing
     # The entrypoint shell ignores SIGTERM as PID 1.
     init: true
@@ -128,6 +134,8 @@ services:
       - ./config/exim/rewrite.conf:/etc/exim4/conf.d/rewrite/90_panelalpha_rewrite
       - ./config/exim/auth.conf:/etc/exim4/conf.d/auth/90_panelalpha_auth
       - ./config/exim/panelalpha:/etc/exim4/panelalpha:ro
+      # mainlog keeps the deliveries that failed (GET /system/mail/failures); the broker's logrotate rotates it
+      - ./logs/exim:/var/log/exim4
     mem_limit: ${MEM_LIMIT_MAIL:-${MEM_LIMIT_EXIM:-3G}}
     memswap_limit: ${MEMSWAP_LIMIT_MAIL:-${MEMSWAP_LIMIT_EXIM:-0}}
   sites-dns:
@@ -135,7 +143,7 @@ services:
     build:
       context: ./dockerfiles
       dockerfile: Dockerfile-dns-proxy
-    image: ghcr.io/panelalpha/engine-dns-proxy:v2.4.1
+    image: ghcr.io/panelalpha/engine-dns-proxy:v2.5.0
     pull_policy: missing
     restart: always
     hostname: dns-proxy.shared-hosting.palocal
@@ -154,7 +162,7 @@ services:
     build:
       context: ./dockerfiles
       dockerfile: Dockerfile-metrics
-    image: ghcr.io/panelalpha/engine-metrics:v2.4.1
+    image: ghcr.io/panelalpha/engine-metrics:v2.5.0
     pull_policy: missing
     # Python ignores SIGTERM as PID 1.
     init: true
@@ -186,7 +194,7 @@ services:
     build:
       context: ./dockerfiles
       dockerfile: Dockerfile-database
-    image: ghcr.io/panelalpha/app-database:v2.4.1
+    image: ghcr.io/panelalpha/app-database:v2.5.0
     pull_policy: missing
     restart: always
     hostname: database-core.shared-hosting.palocal
@@ -208,17 +216,23 @@ services:
       context: ./templates/config/pure-ftpd/build
       args:
         VERSION: 1.0.51
-    image: ghcr.io/panelalpha/engine-pure-ftpd:v2.4.1
+        # pure-ftpd-1.0.51.tar.gz; a new VERSION needs its own checksum.
+        SHA256: 4160f66b76615eea2397eac4ea3f0a146b7928207b79bc4cc2f99ad7b7bd9513
+    image: ghcr.io/panelalpha/engine-pure-ftpd:v2.5.0
     pull_policy: missing
     restart: always
     hostname: pure-ftpd.shared-hosting.palocal
     ports:
       - "21:21"
       - "30000-30009:30000-30009"
+    # The image's command, plus the TLS options the entry point sets when the engine's certificate loads.
+    command: ["/bin/sh", "-c", "exec /usr/sbin/pure-ftpd -P $$PUBLIC_HOST -p $$MIN_PASV_PORT:$$MAX_PASV_PORT -l puredb:/etc/pureftpd/pureftpd.pdb -F /cookie.txt -E -j -R $$PURE_FTPD_TLS"]
     volumes:
       - /home:/home/ftpuser
       - ./pureftpd:/etc/pureftpd
       - ./config/pure-ftpd/entrypoint.sh:/usr/bin/entrypoint.sh
+      # The engine's certificate for explicit FTPS (config/pure-ftpd/entrypoint.sh); read-only.
+      - ./crt:/etc/ssl/panelalpha:ro
       # pure-ftpd logs only to syslog: the host's journal, where fail2ban
       # watches for failed logins (scripts/firewall/ufw.sh).
       - /dev/log:/dev/log
@@ -229,7 +243,7 @@ services:
     build:
       context: ./dockerfiles
       dockerfile: Dockerfile-sftp
-    image: ghcr.io/panelalpha/engine-sftp:v2.4.1
+    image: ghcr.io/panelalpha/engine-sftp:v2.5.0
     pull_policy: missing
     restart: always
     hostname: sftp.shared-hosting.palocal
@@ -259,7 +273,7 @@ services:
     build:
       context: ./dockerfiles
       dockerfile: Dockerfile-database
-    image: ghcr.io/panelalpha/app-database:v2.4.1
+    image: ghcr.io/panelalpha/app-database:v2.5.0
     pull_policy: missing
     restart: always
     hostname: database-users.shared-hosting.palocal
@@ -284,12 +298,46 @@ services:
         gw_priority: 1
       tenants:
         ipv4_address: ${TENANT_NETWORK_PREFIX:-10.200}.0.2
+  # Every project's PostgreSQL databases, as sites-db holds their MySQL ones.
+  # Off unless the operator turns it on (`pae configure pgsql`), which puts
+  # `pgsql` in COMPOSE_PROFILES; `full` does not include it.
+  # A major version is a new data format: moving off 18 needs pg_upgrade, so
+  # the tag names the major and the minor, never `latest`.
+  sites-pgsql:
+    profiles: ["pgsql"]
+    image: postgres:18.6-trixie
+    pull_policy: missing
+    restart: always
+    hostname: database-pgsql.shared-hosting.palocal
+    volumes:
+      - database-pgsql-data:/var/lib/postgresql
+      - ./config/sites-pgsql/initdb:/docker-entrypoint-initdb.d:ro
+    environment:
+      - "POSTGRES_PASSWORD=${USERS_PGSQL_ROOT_PASSWORD:-}"
+      - "POSTGRES_INITDB_ARGS=--encoding=UTF8 --locale=C.UTF-8"
+    # PostgreSQL's stock shared_buffers is 128 MB, held even when no project has
+    # a database; raise it for large databases.
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=${SITES_PGSQL_SHARED_BUFFERS:-16MB}"
+      - "-c"
+      - "max_connections=${SITES_PGSQL_MAX_CONNECTIONS:-200}"
+    mem_limit: ${MEM_LIMIT_SITES_PGSQL:-3G}
+    memswap_limit: ${MEMSWAP_LIMIT_SITES_PGSQL:-0}
+    # Accounts reach it on pash-tenants at this address only, through the
+    # host's allow rule. tenant-network-firewall.sh and TenantNetwork assume .0.8.
+    networks:
+      default:
+        gw_priority: 1
+      tenants:
+        ipv4_address: ${TENANT_NETWORK_PREFIX:-10.200}.0.8
   sites-phpmyadmin:
     profiles: ["phpmyadmin", "full"]
     build:
       context: ./dockerfiles
       dockerfile: Dockerfile-phpmyadmin-users
-    image: ghcr.io/panelalpha/engine-phpmyadmin-users:v2.4.1
+    image: ghcr.io/panelalpha/engine-phpmyadmin-users:v2.5.0
     pull_policy: missing
     restart: always
     hostname: phpmyadmin-users.shared-hosting.palocal
@@ -462,7 +510,7 @@ services:
     build:
       context: ./dockerfiles
       dockerfile: Dockerfile-lighthouse
-    image: ghcr.io/panelalpha/engine-lighthouse:v2.4.1
+    image: ghcr.io/panelalpha/engine-lighthouse:v2.5.0
     pull_policy: missing
     init: true
     restart: "always"
@@ -478,6 +526,7 @@ volumes:
   root-broker-socket: {}
   database-core-data: {}
   database-users-data: {}
+  database-pgsql-data: {}
   registry-proxy-data: {}
   ghcr-proxy-data: {}
 networks:

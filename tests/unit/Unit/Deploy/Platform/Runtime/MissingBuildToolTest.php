@@ -32,6 +32,7 @@ class MissingBuildToolTest extends TestCase
                 ."gyp ERR! not ok",
                 'python3',
             ],
+            'bun spawnSync' => ['Error: Executable not found in $PATH: "git"', 'git'],
         ];
     }
 
@@ -59,5 +60,16 @@ class MissingBuildToolTest extends TestCase
         $this->assertNull(MissingBuildTool::in(
             'gyp info find Python using Python version 3.11.2 found at "/usr/bin/python3"\ngyp info ok'
         ));
+    }
+
+    public function test_bun_naming_a_program_outside_the_set_is_not_a_missing_tool(): void
+    {
+        $this->assertNull(MissingBuildTool::in('Error: Executable not found in $PATH: "rsync"'));
+    }
+
+    public function test_the_apt_package_installs_the_named_program(): void
+    {
+        $this->assertSame('git', MissingBuildTool::aptPackage('git'));
+        $this->assertSame('xz-utils', MissingBuildTool::aptPackage('xz'));
     }
 }

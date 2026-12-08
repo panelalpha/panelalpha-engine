@@ -6,6 +6,8 @@ use App\Models\User;
 use App\System;
 use App\System\Project;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Process\Process;
+use Tests\Support\FakeProcess;
 use Tests\Support\LocalRoot;
 
 /**
@@ -92,6 +94,59 @@ class ProjectDirectoryCommandsTest extends TestCase
         $this->assertNotContains([LocalRoot::CLIENT, 'files.makeDirectories', '--', $this->root . '/homes/' . self::USERNAME . '/.wp-cli'], $system->commands);
     }
 
+    public function test_the_first_wp_cli_run_hands_the_directory_it_makes_to_the_account(): void
+    {
+        $system = $this->system();
+
+        try {
+            $this->project($system, ['UID' => 1002, 'GID' => 1003])->runWpCli(['core', 'version']);
+        } catch (\Throwable) {
+        }
+
+        $wpCli = $this->root . '/homes/' . self::USERNAME . '/.wp-cli';
+        $this->assertSame([
+            [LocalRoot::CLIENT, 'files.makeDirectories', '--', $wpCli],
+            [LocalRoot::CLIENT, 'files.changeOwnerRecursively', '--', '1002:1003', $wpCli],
+        ], array_slice($system->commands, 0, 2));
+    }
+
+    public function test_a_wp_cli_directory_an_earlier_run_left_to_root_is_handed_to_the_account(): void
+    {
+        $wpCli = $this->root . '/homes/' . self::USERNAME . '/.wp-cli';
+        mkdir($wpCli);
+        if (fileowner($wpCli) === 1002) {
+            $this->markTestSkipped('This process runs as the account the test hands it to.');
+        }
+        $system = $this->system();
+
+        try {
+            $this->project($system, ['UID' => 1002, 'GID' => 1003])->runWpCli(['core', 'version']);
+        } catch (\Throwable) {
+        }
+
+        $this->assertSame([LocalRoot::CLIENT, 'files.changeOwnerRecursively', '--', '1002:1003', $wpCli], $system->commands[0] ?? null);
+    }
+
+    public function test_a_wp_cli_directory_the_account_owns_is_left_alone(): void
+    {
+        $wpCli = $this->root . '/homes/' . self::USERNAME . '/.wp-cli';
+        mkdir($wpCli);
+        if (!@chown($wpCli, 1002) || !@chgrp($wpCli, 1003)) {
+            $this->markTestSkipped('Needs to run as root to hand a directory to another user.');
+        }
+        $system = $this->system();
+
+        try {
+            $this->project($system, ['UID' => 1002, 'GID' => 1003])->runWpCli(['core', 'version']);
+        } catch (\Throwable) {
+        }
+
+        $this->assertSame([], array_filter(
+            $system->commands,
+            static fn ($command): bool => is_array($command) && str_contains(implode(' ', $command), '.wp-cli'),
+        ));
+    }
+
     public function test_deleting_the_directories_passes_each_path_as_one_argument(): void
     {
         $system = $this->system();
@@ -150,5 +205,12 @@ final class DirectoryRecordingSystem extends System
         $this->commands[] = $cmd;
 
         return '';
+    }
+
+    public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
+    {
+        $this->commands[] = $cmd;
+
+        return FakeProcess::ok();
     }
 }

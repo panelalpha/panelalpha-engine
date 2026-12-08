@@ -4,6 +4,7 @@ namespace App\System\Project;
 
 use App\Integrations\Statistics\Statistics;
 use App\Integrations\Tunnels\TunnelManager;
+use App\Lib\Domains\MainDomainRename;
 use App\Lib\HttpAcmeChallengeStore;
 use App\Lib\Project\AccountFile;
 use App\Lib\Project\PhpErrorLog;
@@ -23,8 +24,8 @@ use App\System\Privileged\AccountFiles;
 use App\System\Privileged\Exchange;
 use App\System\Project as UserProject;
 use App\System\Project\Dind\WelcomeBootstrap;
+use App\System\Services\Webserver;
 use App\System\Services\Webserver\NginxProxy;
-use App\System\Services\Webserver\WebserverInterface;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -57,8 +58,11 @@ class Domain implements IssuableDomain
     /**
      * The name keeps a certificate only when a rename kept it moments ago ({@see KeptCertificate}); any other material
      * left under the name is discarded, so a name added again later never serves a certificate it had once.
+     *
+     * @param  bool  $renderOnHost  A main domain rename renders the host once, after its rows are swapped
+     *                              ({@see MainDomainRename}), so it puts the name there without that render.
      */
-    public function create(): void
+    public function create(bool $renderOnHost = true): void
     {
         $carried = $this->carriesKeptCertificate();
         try {
@@ -73,8 +77,10 @@ class Domain implements IssuableDomain
             $this->project->createDomainConfig($this->model);
             $this->project->reloadWebserver();
 
-            $this->hostWebserver()->addDomain($this->model);
-            $this->hostWebserver()->reload(false);
+            $this->hostWebserver()->addDomain($this->model, $renderOnHost);
+            if ($renderOnHost) {
+                $this->reloadHostWebserver();
+            }
             $this->syncStatisticsConfig();
         } catch (\Exception $e) {
             $this->deleteAfterFailedCreate(keepCertificate: $carried);
@@ -135,6 +141,16 @@ class Domain implements IssuableDomain
     }
 
     /**
+     * A rename renders the host once, after the rows are swapped ({@see MainDomainRename}): until then the old name is
+     * taken off the host without a render, so the site is not rendered away between the two names.
+     */
+    public function republishOnHost(): void
+    {
+        $this->hostWebserver()->rebuildDomainConfig($this->model);
+        $this->hostWebserver()->reload(false);
+    }
+
+    /**
      * A delete the client asked for. The name keeps its certificate for a re-add moments later ({@see KeptCertificate}):
      * the panel's primary-domain switch deletes the addon it then makes the main domain.
      */
@@ -152,14 +168,16 @@ class Domain implements IssuableDomain
     /**
      * @param  bool  $keepCertificate  The name keeps the certificate material it has, which a rename needs: the name may
      *                                 be added again and must keep the certificate installed on it.
+     * @param  bool  $renderOnHost  A main domain rename renders the host once, after the old row is gone and the new one
+     *                              is saved ({@see MainDomainRename}), so the name is taken off the host without it.
      */
-    public function delete(bool $keepCertificate = false): void
+    public function delete(bool $keepCertificate = false, bool $renderOnHost = true): void
     {
         $this->forgetAcmeChallenges();
         $this->tearDownTunnel();
         $this->deleteOwnProxyRules();
         $this->forgetStatistics();
-        $this->deleteFromHostWebserver();
+        $this->deleteFromHostWebserver($renderOnHost);
 
         $this->project->deleteDomainConfig($this->model->domain);
         $this->project->reloadWebserver();
@@ -215,13 +233,15 @@ class Domain implements IssuableDomain
         }
     }
 
-    private function deleteFromHostWebserver(): void
+    private function deleteFromHostWebserver(bool $renderOnHost = true): void
     {
-        $this->hostWebserver()->deleteDomainConfig($this->model->domain);
+        $this->hostWebserver()->deleteDomainConfig($this->model->domain, $renderOnHost);
         if (! config('env.KEEP_WEBSERVER_LOGS_FOR_DELETED_DOMAINS')) {
             $this->hostWebserver()->deleteDomainLogsDir($this->model->domain);
         }
-        $this->hostWebserver()->reload();
+        if ($renderOnHost) {
+            $this->reloadHostWebserver();
+        }
     }
 
     public function createDomainRootDir(): void
@@ -233,7 +253,9 @@ class Domain implements IssuableDomain
         $domainDir = $home.'/'.$this->model->domain;
         $domainRootDir = $home.$this->model->getDocumentRoot();
 
-        $this->makeAccountDir($home, $domainDir, $uid, $gid);
+        if (! self::rootsElsewhere($home, $domainDir, $domainRootDir)) {
+            $this->makeAccountDir($home, $domainDir, $uid, $gid);
+        }
 
         $documentRootMissing = ! $system->filesystem()->isDir($domainRootDir);
         $this->makeAccountDir($home, $domainRootDir, $uid, $gid);
@@ -241,6 +263,16 @@ class Domain implements IssuableDomain
         if ($documentRootMissing) {
             $this->fillDocumentRootFromTemplate($domainRootDir, Privileged::accountFiles($uid, $gid));
         }
+    }
+
+    /**
+     * A main domain renamed keeps its old document root, as 1.x did, so the new name gets no empty folder of its own.
+     */
+    private static function rootsElsewhere(string $home, string $domainDir, string $domainRootDir): bool
+    {
+        $entry = HomeEntry::under($home, substr($domainRootDir, strlen($home)));
+
+        return $entry !== null && $entry !== $domainDir;
     }
 
     /**
@@ -316,7 +348,7 @@ class Domain implements IssuableDomain
         $this->forgetAcmeChallenges();
 
         $this->project->reloadWebserver();
-        $this->hostWebserver()->reload();
+        $this->reloadHostWebserver();
     }
 
     /** The domain that answers for the server's bare IP serves the engine's own certificate. */
@@ -504,6 +536,47 @@ class Domain implements IssuableDomain
         return $this->isSelfSignedByTheEngine($info) || $this->isTheServersCertificate((string) $info['certificate']);
     }
 
+    /** Whether the name still carries the certificate the engine signed itself, which nobody chose over a trusted one. */
+    public function carriesSelfSignedCertificate(): bool
+    {
+        if (! $this->hasSslCertificate() || $this->fileExists($this->certFile(self::ISSUED_MARK))) {
+            return false;
+        }
+
+        return $this->isSelfSignedByTheEngine($this->getSslCertificateInfo());
+    }
+
+    /** `custom` (installed), `issued` (by an authority through the engine), `engine` (self-signed or the server's) or `none`. */
+    public function certificateKind(): string
+    {
+        if (! $this->hasSslCertificate()) {
+            return 'none';
+        }
+        if ($this->fileExists($this->certFile(self::ISSUED_MARK))) {
+            return 'issued';
+        }
+
+        return $this->carriesEngineCertificate() ? 'engine' : 'custom';
+    }
+
+    /**
+     * The certificate's files as root reads them, the private key included.
+     *
+     * @return array<string, string> extension => contents
+     */
+    public function certificateFiles(): array
+    {
+        $files = [];
+        foreach (['crt', 'key', 'ca', 'pem'] as $ext) {
+            $path = $this->certFile($ext);
+            if ($this->fileExists($path)) {
+                $files[$ext] = $this->system()->exec(Privileged::files()->read($path));
+            }
+        }
+
+        return $files;
+    }
+
     /** @param  array<string, mixed>  $info  what {@see getSslCertificateInfo()} answers */
     private function isSelfSignedByTheEngine(array $info): bool
     {
@@ -688,8 +761,7 @@ class Domain implements IssuableDomain
 
     public function publishCertificateToHostWebserver(): void
     {
-        $this->hostWebserver()->rebuildDomainConfig($this->model);
-        $this->hostWebserver()->reload();
+        $this->hostWebserver()->publishCertificate($this->model);
     }
 
     /**
@@ -802,9 +874,23 @@ class Domain implements IssuableDomain
         return $this->system()->engineDirPath()."/webserver-logs/{$webserver}/{$this->model->domain}";
     }
 
-    private function hostWebserver(): WebserverInterface
+    /**
+     * The webserver facade, not the front's driver alone: a domain's render, delete and reload reach the proxy server
+     * and, while one runs, the shared PHP webserver that serves its PHP site.
+     */
+    private function hostWebserver(): Webserver
     {
-        return $this->system()->webserver()->driver();
+        return $this->system()->webserver();
+    }
+
+    /**
+     * The vhost is already on disk when this is called, so a webserver that is down loads it when it comes
+     * back: deferring keeps a deploy, a delete or a certificate reset from failing just because the proxy is
+     * restarting or stopped ({@see System::reloadWebserver()}).
+     */
+    private function reloadHostWebserver(): void
+    {
+        $this->system()->reloadWebserver();
     }
 
     private function system(): System

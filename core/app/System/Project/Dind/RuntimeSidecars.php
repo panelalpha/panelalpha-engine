@@ -438,26 +438,37 @@ class RuntimeSidecars
 
     /**
      * The `docker-compose.*.yml` files on disk docker does not read by itself, never the engine's own output
-     * or a recipe's override copied in, which are no stack template.
+     * or a recipe's override copied in, which are no stack template. The separator is a dot in most repositories
+     * and a hyphen in plenty of others (`docker-compose-prod.yml`, Apache Allura's own production stack), and a
+     * filename read by neither pattern is a slice the deploy never sees.
      *
      * @return list<string>
      */
     private static function composeSlicesIn(string $projectDir): array
     {
         $found = [];
-        foreach (['docker-compose.*.yml', 'docker-compose.*.yaml', 'compose.*.yml', 'compose.*.yaml'] as $pattern) {
-            foreach (glob($projectDir.'/'.$pattern) ?: [] as $path) {
-                $base = basename($path);
-                if (in_array($base, Paths::composeFileCandidates(), true)) {
-                    continue;
+        $patterns = ['docker-compose.*.yml', 'docker-compose.*.yaml', 'compose.*.yml', 'compose.*.yaml'];
+        foreach ($patterns as $pattern) {
+            $hyphenated = str_replace(['docker-compose.', 'compose.'], ['docker-compose-', 'compose-'], $pattern);
+            foreach ([$pattern, $hyphenated] as $glob) {
+                foreach (glob($projectDir.'/'.$glob) ?: [] as $path) {
+                    $base = basename($path);
+                    if (in_array($base, Paths::composeFileCandidates(), true)) {
+                        continue;
+                    }
+                    if (Paths::isEngineComposeFile($path)) {
+                        continue;
+                    }
+                    if ($base === Paths::CLIENT_OVERRIDE_FILENAME) {
+                        continue;
+                    }
+                    // The same file by another name (`docker-compose-override.yml`), layered onto the app's own
+                    // file: widening the glob must not turn an override into a stack template.
+                    if (self::suffixWords($base, ['override']) !== []) {
+                        continue;
+                    }
+                    $found[] = $base;
                 }
-                if (Paths::isEngineComposeFile($path)) {
-                    continue;
-                }
-                if ($base === Paths::CLIENT_OVERRIDE_FILENAME) {
-                    continue;
-                }
-                $found[] = $base;
             }
         }
 

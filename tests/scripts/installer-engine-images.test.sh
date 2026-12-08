@@ -12,7 +12,8 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 for fn in engine_image_inputs engine_image_sources engine_image_built_from engine_built_images \
-    engine_published_sources engine_retag_built_from ensure_engine_image prepare_engine_images; do
+    engine_published_sources engine_retag_built_from ensure_engine_image ensure_engine_image_now engine_image_id \
+    prepare_engine_images engine_image_present prepare_kept_webserver_images remove_stale_engine_image_tags; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" >>"$TMP/funcs.sh"
 done
 # shellcheck source=/dev/null
@@ -35,6 +36,10 @@ echo_error() {
     echo "error:$1"
     exit 101
 }
+echo_warning() { echo "warning:$1"; }
+echo_info() { echo "info:$1"; }
+ENGINE_IMAGES_CHANGED=0
+ENGINE_IMAGE_BUILD_RETRY_DELAY=0
 
 INSTALL_DIR="$TMP/install"
 PANELALPHA_DIR="$TMP/opt"
@@ -42,7 +47,15 @@ SRC="$INSTALL_DIR/src"
 
 # The services the stub compose file builds: service <TAB> Dockerfile. sites-db and core-db share one image.
 SERVICES=$'core\tDockerfile-core\nroot-broker\tDockerfile-root-broker\nmail\tDockerfile-exim\nsites-db\tDockerfile-database\ncore-db\tDockerfile-database'
-image_of() { case "$1" in sites-db | core-db) echo image-database ;; *) echo "image-$1" ;; esac; }
+# A webserver variant's stub file reads "variant <name>": it adds sites-http, built from Dockerfile-<name>.
+variant() { sed -n 's/^variant //p' "$SRC/docker-compose.yml-webserver" 2>/dev/null; }
+image_of() {
+    case "$1" in
+    sites-db | core-db) echo image-database ;;
+    sites-http) echo "image-$(variant)" ;;
+    *) echo "image-$1" ;;
+    esac
+}
 
 # Stub state in $TMP: local/<image>, registry/<image>, unbuildable and unreadable (the registry cannot be asked).
 docker() {
@@ -58,7 +71,7 @@ docker() {
             cp "$SRC/docker-compose.yml-webserver" "$TMP/webserver-read"
             while IFS=$'\t' read -r s f; do
                 printf '"%s":{"image":"%s","build":{"context":"%s","dockerfile":"%s"}}\n' "$s" "$(image_of "$s")" "$SRC/dockerfiles" "$f"
-            done <<<"$SERVICES" | paste -sd, | sed 's/^/{"name":"shared-hosting","services":{"sites-dns-plain":{"image":"x"},/; s/$/}}/'
+            done < <(printf '%s\n' "$SERVICES"; [ -n "$(variant)" ] && printf 'sites-http\tDockerfile-%s\n' "$(variant)") | paste -sd, | sed 's/^/{"name":"shared-hosting","services":{"sites-dns-plain":{"image":"x"},/; s/$/}}/'
             ;;
         *" pull "*)
             [ -f "$TMP/local/$image" ] && [[ " ${args[*]} " != *" --policy always "* ]] && return 0
@@ -67,6 +80,11 @@ docker() {
             ;;
         *" build "*)
             grep -qx "$service" "$TMP/unbuildable" && return 1
+            if grep -qx "$service" "$TMP/flaky"; then
+                grep -vx "$service" "$TMP/flaky" >"$TMP/flaky.new"
+                mv "$TMP/flaky.new" "$TMP/flaky"
+                return 1
+            fi
             printf '%s' "${args[*]}" | sed -n 's/.* --build-arg PANELALPHA_SOURCES=\([^ ]*\) .*/\1/p' >"$TMP/local/$image"
             ;;
         esac
@@ -77,16 +95,26 @@ docker() {
         [ -f "$TMP/registry/${!#}" ] && cat "$TMP/registry/${!#}"
         ;;
     image)
+        if [ "$2 $3 $4" = 'inspect --format {{.Id}}' ]; then
+            [ -f "$TMP/local/${!#}" ] && printf 'sha256:%s' "$(cat "$TMP/local/${!#}")"
+            return
+        fi
         [ "$2 $3 $4" = 'inspect --format {{ index .Config.Labels "panelalpha.sources.sha256" }}' ] || return 2
         [ -f "$TMP/local/${!#}" ] && cat "$TMP/local/${!#}"
         ;;
     images)
+        if [ "$2" = --format ]; then
+            cat "$TMP/tags" 2>/dev/null
+            return 0
+        fi
         local label="${3#label=panelalpha.sources.sha256=}" f
         for f in "$TMP"/old/"${!#}":*; do
             [ -f "$f" ] && [ "$(cat "$f")" = "$label" ] && basename "$f"
         done
         true
         ;;
+    ps) grep -qx -- "${4#ancestor=}" "$TMP/running" 2>/dev/null && echo running-id; return 0 ;;
+    rmi) echo "rmi $2" >>"$TMP/calls" ;;
     tag)
         echo "tag $2 $3" >>"$TMP/calls"
         cp "$TMP/old/$2" "$TMP/local/$3"
@@ -113,7 +141,10 @@ host() {
     echo 'apache' >"$PANELALPHA_DIR/shared-hosting/docker-compose.yml-webserver"
     echo 'COMPOSE_PROFILES=full' >"$PANELALPHA_DIR/shared-hosting/.env"
     : >"$TMP/unbuildable"
+    : >"$TMP/flaky"
     : >"$TMP/calls"
+    rm -f "$TMP/tags" "$TMP/running"
+    ENGINE_IMAGES_CHANGED=0
 }
 local_image() { printf '%s' "$2" >"$TMP/local/$(image_of "$1")"; }
 published() { printf '%s' "$2" >"$TMP/registry/$(image_of "$1")"; }
@@ -207,7 +238,14 @@ host
 echo mail >"$TMP/unbuildable"
 out=$(prepare_engine_images)
 check "a failed build stops the update" "101" "$?"
-check "and says which" "error:Could not build the mail image; the engine was not changed" "$out"
+check "and says which" "error:Could not build the mail image; the engine was not changed" "$(grep error <<<"$out")"
+check "after trying the build twice" "2" "$(grep -c ' build .* mail$' "$TMP/calls")"
+
+host
+echo mail >"$TMP/flaky"
+out=$(prepare_engine_images)
+check "a build that fails once (a dropped download) is tried again and the update goes on" "0|$MAIL" "$?|$(label mail)"
+check "and the retry is said" "warning:Building the mail image failed; trying once more" "$(grep warning <<<"$out")"
 
 host
 rm "$PANELALPHA_DIR/shared-hosting/.env"
@@ -242,6 +280,68 @@ check "the webserver image is prepared under the release's tag, not the one the 
 check "and the host's copy is left for the update to refresh" "    image: ghcr.io/panelalpha/app-nginx:v2.3.1" \
     "$(grep '^    image:' "$PANELALPHA_DIR/shared-hosting/docker-compose.yml-webserver")"
 release
+
+variants() { local v; for v in apache nginx openlitespeed litespeed; do echo "variant $v" >"$SRC/docker-compose.yml-$v"; done; }
+OLS=$(engine_image_sources "$SRC/dockerfiles" Dockerfile-openlitespeed)
+NGINX=$(engine_image_sources "$SRC/dockerfiles" Dockerfile-nginx)
+
+host
+all_local
+variants
+printf '%s' 'an older release' >"$TMP/local/image-openlitespeed"
+printf '%s' "$NGINX" >"$TMP/local/image-nginx"
+touch "$TMP/unreadable"
+out=$(prepare_engine_images)
+check "a webserver image the host keeps but does not run is rebuilt from this release; a current one and a missing one are not" \
+    "0|sites-http|$OLS|no|no" \
+    "$?|$(builds)|$(cat "$TMP/local/image-openlitespeed")|$([ -e "$TMP/local/image-apache" ] && echo yes || echo no)|$([ -e "$TMP/local/image-litespeed" ] && echo yes || echo no)"
+check "the active images are prepared once, not again per variant; the stale one is looked for in the registry first" \
+    "sites-http" "$(pulls)"
+
+host
+all_local
+variants
+printf '%s' 'an older release' >"$TMP/local/image-openlitespeed"
+printf '%s' "$OLS" >"$TMP/registry/image-openlitespeed"
+echo sites-http >"$TMP/unbuildable"
+out=$(prepare_engine_images)
+check "a kept webserver image built from this release's sources and published is pulled" "0||$OLS" "$?|$(builds)|$(cat "$TMP/local/image-openlitespeed")"
+
+host
+all_local
+variants
+printf '%s' 'an older release' >"$TMP/local/image-openlitespeed"
+touch "$TMP/unreadable"
+echo sites-http >"$TMP/unbuildable"
+out=$(prepare_engine_images)
+check "a kept webserver image that fails to build only warns: the switch to it builds it" \
+    "0|warning:Building the sites-http image failed; trying once more|warning:Could not rebuild the sites-http image image-openlitespeed; a switch to openlitespeed builds it" \
+    "$?|$(grep warning <<<"$out" | paste -sd'|')"
+release
+
+host
+all_local
+touch "$TMP/unreadable"
+out=$(prepare_engine_images)
+check "an update with every image current says there was nothing to rebuild" "info:Engine images: nothing to rebuild" "$(grep '^info:Engine images' <<<"$out")"
+
+host
+all_local
+local_image mail 'an older release'
+touch "$TMP/unreadable"
+out=$(prepare_engine_images)
+check "and says how many it rebuilt" "info:Engine images: 1 rebuilt or pulled" "$(grep '^info:Engine images' <<<"$out")"
+
+host
+all_local
+touch "$TMP/unreadable"
+printf '%s\n' 'ghcr.io/panelalpha/engine-openlitespeed:v2.5.0-prev' 'ghcr.io/panelalpha/engine-nginx:v2.5.0-prev' \
+    'ghcr.io/panelalpha/engine-nginx:v2.5.0' 'ghcr.io/other/app:v1-prev' >"$TMP/tags"
+echo 'ghcr.io/panelalpha/engine-nginx:v2.5.0-prev' >"$TMP/running"
+out=$(prepare_engine_images)
+check "a leftover engine -prev tag no container runs is removed; one a container runs, another image's and a release tag are not" \
+    "rmi ghcr.io/panelalpha/engine-openlitespeed:v2.5.0-prev" "$(grep '^rmi' "$TMP/calls")"
+check "  and said" "1" "$(grep -c 'info:Removed the leftover image tag ghcr.io/panelalpha/engine-openlitespeed:v2.5.0-prev' <<<"$out")"
 
 moved() { # <file under dockerfiles> -- whether each image's hash moves when the file changes, "<core> <broker>"
     local core broker

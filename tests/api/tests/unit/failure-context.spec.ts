@@ -32,7 +32,7 @@ function fakeApi(
       calls.push(`containers ${name}`);
       return Promise.resolve<Raw>({
         status: 200,
-        body: { data: [{ Service: 'web' }, { Service: 'db' }] },
+        body: { data: [{ service: 'web' }, { service: 'db' }] },
       });
     },
     getContainerLogsRaw: (name: string, service: string) => {

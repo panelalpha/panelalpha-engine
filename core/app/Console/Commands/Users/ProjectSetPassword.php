@@ -16,6 +16,7 @@ class ProjectSetPassword extends Command
     protected $signature = 'project:set-password
         {--project= : Project username}
         {--password= : Site password (prompted if omitted)}
+        {--username= : Username visitors must give (any username when omitted)}
         {--force : Skip confirmation}';
 
     protected $description = 'Enable site password protection for a project (all domains; nginx-proxy)';
@@ -64,8 +65,11 @@ class ProjectSetPassword extends Command
             return 0;
         }
 
+        $siteUsername = $this->option('username');
+        $siteUsername = is_string($siteUsername) && $siteUsername !== '' ? $siteUsername : null;
+
         try {
-            SitePasswordProtection::set($user, $password);
+            SitePasswordProtection::set($user, $password, $siteUsername);
         } catch (\InvalidArgumentException $e) {
             $this->error($e->getMessage());
 

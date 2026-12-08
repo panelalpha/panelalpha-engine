@@ -49,6 +49,8 @@ SELF="$ENGINE_DIR/scripts/firewall/ufw.sh"
 CHAIN=PA-PUBLISHED
 PUBLISHED_JUMP=(-m conntrack --ctstate NEW -m conntrack --ctstate DNAT -j "$CHAIN")
 MANAGED="panelalpha:"
+# The engine API's port: its fail2ban jail bans this one alone.
+API_PORT=2011
 # ufw rewrites user.rules whole on every call, so two writers at once lose or
 # resurrect each other's rules. Every ufw write takes this lock: this script's,
 # core's (App\System\Firewall\Ufw\UfwFirewall::LOCK) and fail2ban's ban action.
@@ -695,8 +697,12 @@ uninstall_csf() {
     elif [ -f "$CSF_SRC/uninstall.sh" ]; then
         sh "$CSF_SRC/uninstall.sh" >/dev/null 2>&1 || true
     fi
-    systemctl disable --now lfd csf >/dev/null 2>&1 || true
-    systemctl reset-failed lfd csf >/dev/null 2>&1 || true
+    # One unit per call: systemctl refuses a call naming a unit the host does not have, and csf would stay running.
+    local unit
+    for unit in lfd csf; do
+        systemctl disable --now "$unit" >/dev/null 2>&1 || true
+        systemctl reset-failed "$unit" >/dev/null 2>&1 || true
+    done
     rm -rf "$CSF_SRC" "$CSF_DIR" "${CSF_LEFTOVERS[@]}"
 }
 
@@ -965,6 +971,7 @@ route_rules() {
 mirror_bans() {
     local rules action proto dport dst sport src dir hex comment
     local -A routed=()
+    narrow_api_bans
     rules=$(tuples)
     while read -r action proto dport dst sport src dir hex; do
         [ "$action" = route:deny ] && routed[$src]=1
@@ -978,6 +985,29 @@ mirror_bans() {
         ufw route prepend deny from "$src" to any comment "$comment" </dev/null >/dev/null ||
             warn "could not extend the ban on $src to published ports"
     done <<<"$rules"
+}
+
+# An engine-api ban from before that jail closed :2011 alone covers every port,
+# and its unban now lifts only :2011's rules: each of its rules is replaced by
+# the :2011 pair (ufw skips the half already there, as it does the pair when
+# fail2ban's restore of the ban wrote it first).
+narrow_api_bans() {
+    local action proto dport dst sport src dir hex comment route
+    while read -r action proto dport dst sport src dir hex; do
+        [ "$proto $dport $sport $dir" = "any any any in" ] && [ "$(any "$dst")" = any ] || continue
+        case "$action" in deny) route= ;; route:deny) route=route ;; *) continue ;; esac
+        [ "$hex" != - ] || continue
+        comment=$(unhex "$hex")
+        case "$comment" in 'by Fail2Ban after '*' attempts against engine-api') ;; *) continue ;; esac
+        if ufw prepend deny proto tcp from "$src" to any port "$API_PORT" comment "$comment" </dev/null >/dev/null &&
+            ufw route prepend deny proto tcp from "$src" to any port "$API_PORT" comment "$comment" </dev/null >/dev/null; then
+            # shellcheck disable=SC2086 # $route is "route" or nothing
+            ufw $route delete deny from "$src" to any comment "$comment" </dev/null >/dev/null ||
+                warn "could not narrow the engine API's ban on $src to port $API_PORT"
+        else
+            warn "could not narrow the engine API's ban on $src to port $API_PORT; it still covers every port"
+        fi
+    done <<<"$(tuples)"
 }
 
 # fail2ban bans an address after failed logins on what the engine serves:
@@ -1057,9 +1087,11 @@ journalmatch = SYSLOG_IDENTIFIER=pure-ftpd
 EOF
     cat >"$F2B_DIR/filter.d/panelalpha-api.conf" <<'EOF'
 # Written by the PanelAlpha engine: a request to the engine API or MCP that
-# its token did not get through (401), from core's :2011 access log.
+# its token did not get through (401), from core's :2011 access log. Only one
+# that sent a token counts (the last field, config/core/nginx.conf's pa_api
+# format): an uptime monitor polling the API with none is guessing nothing.
 [Definition]
-failregex = ^<HOST> \S+ \S+ \[[^\]]*\] "[A-Z]+ /(?:api|mcp)\S* HTTP/[^"]*" 401
+failregex = ^<HOST> \S+ \S+ \[[^\]]*\] "[A-Z]+ /(?:api|mcp)\S* HTTP/[^"]*" 401 \S+ "[^"]*" "[^"]*" token$
 ignoreregex =
 EOF
     cat >"$F2B_DIR/filter.d/panelalpha-site-password.conf" <<'EOF'
@@ -1093,6 +1125,26 @@ actionunban = <ufwlock>
 [Init]
 comment = by Fail2Ban after <failures> attempts against <name>
 ufwlock = exec 9>>"$UFW_LOCK"; flock -w 50 9 || { echo "panelalpha-ufw: no ufw lock ($UFW_LOCK) after 50 s" >&2; exit 1; }
+EOF
+    # The same for the jail's own port and protocol only: the engine API's
+    # callers keep SSH and the sites when a token of theirs is refused. The
+    # ports Docker publishes for the engine are the same inside the container,
+    # so the route rule names the same port.
+    cat >"$F2B_DIR/action.d/panelalpha-ufw-port.conf" <<EOF
+# Written by the PanelAlpha engine: panelalpha-ufw.conf, for the jail's own
+# port only.
+[INCLUDES]
+before = panelalpha-ufw.conf
+[Definition]
+actionban = <ufwlock>
+            ufw prepend deny proto <protocol> from <ip> to any port <port> comment "<comment>"
+            ufw route prepend deny proto <protocol> from <ip> to any port <port> comment "<comment>"
+actionunban = <ufwlock>
+              ufw delete deny proto <protocol> from <ip> to any port <port> comment "<comment>"
+              ufw route delete deny proto <protocol> from <ip> to any port <port> comment "<comment>"
+
+[Init]
+protocol = tcp
 EOF
 }
 
@@ -1145,7 +1197,11 @@ enabled = true
 filter = panelalpha-api
 logpath = $api_log
 backend = auto
-port = 2011
+# A ban closes :2011 alone: an uptime monitor with a stale token, or an office
+# behind one address, keeps SSH and every site.
+banaction = panelalpha-ufw-port
+port = $API_PORT
+protocol = tcp
 maxretry = 10
 bantime.increment = false
 # A jail's own ignoreip replaces [DEFAULT]'s, so it repeats it, then adds
@@ -1182,10 +1238,10 @@ reload_fail2ban() { # <ban actions before> <trusted, or "">
     fi
 }
 
-# What fail2ban bans with: the jail's ban action and the engine's action file.
+# What fail2ban bans with: the jails' ban actions and the engine's action files.
 ban_actions() {
     grep '^banaction' "$F2B_DIR/jail.d/panelalpha.local" 2>/dev/null
-    cat "$F2B_DIR/action.d/panelalpha-ufw.conf" 2>/dev/null
+    cat "$F2B_DIR/action.d/panelalpha-ufw.conf" "$F2B_DIR/action.d/panelalpha-ufw-port.conf" 2>/dev/null
 }
 
 # What ends the hook: ufw's default for routed traffic, but never an accept --
@@ -1436,10 +1492,59 @@ apply() {
 
 # Without the engine the hooks would call a script that is gone, and ufw cannot
 # reload while the Docker hook still jumps into its chains. ufw stays on.
+# The ufw words that delete a rule read by tuples(), into DELETE_ARGS.
+DELETE_ARGS=()
+delete_args_for() { # <action> <proto> <dport> <dst> <sport> <src>
+    DELETE_ARGS=()
+    case "$1" in route:*) DELETE_ARGS+=(route) ;; esac
+    DELETE_ARGS+=(delete "${1#route:}")
+    [ "$2" = any ] || DELETE_ARGS+=(proto "$2")
+    DELETE_ARGS+=(from "$(any "$6")")
+    [ "$5" = any ] || DELETE_ARGS+=(port "$5")
+    DELETE_ARGS+=(to "$(any "$4")")
+    [ "$3" = any ] || DELETE_ARGS+=(port "$3")
+    return 0
+}
+
+# The engine's own rules and its jail's bans, when the engine goes and ufw stays:
+# they kept ports open that nothing answers on any more (the API, FTP and its
+# passive range, SFTP, 80/443, the Admin Area, a proxy rule's port), and a ban
+# whose jail is gone is never lifted. The SSH allows stay, so the host stays
+# reachable. Each rule is deleted by its comment, as the jail lifts a ban: an
+# operator's rule for the same port is left alone.
+remove_engine_rules() {
+    local action proto dport dst sport src dir hex comment key removed=0
+    local -A seen=()
+    while read -r action proto dport dst sport src dir hex; do
+        [ -n "$hex" ] && [ "$hex" != - ] || continue
+        comment=$(unhex "$hex")
+        case "$comment" in
+        "$MANAGED ssh") continue ;;
+        "$MANAGED"* | 'by Fail2Ban'*) ;;
+        *) continue ;;
+        esac
+        delete_args_for "$action" "$proto" "$dport" "$dst" "$sport" "$src"
+        key="${DELETE_ARGS[*]} $comment"
+        [ -z "${seen[$key]:-}" ] || continue
+        seen[$key]=1
+        ufw "${DELETE_ARGS[@]}" comment "$comment" </dev/null >/dev/null 2>&1 && removed=$((removed + 1))
+    done <<<"$(tuples)"
+    [ "$removed" = 0 ] || say "removed the engine's $removed ufw rule(s) and its bans; the SSH allows stay"
+}
+
+# The engine's jail, its action, the filters the jail used and the address lists
+# it trusted: none of it means anything without the engine.
+remove_fail2ban_files() {
+    rm -f "$F2B_DIR/jail.d/panelalpha.local" "$F2B_DIR/action.d/panelalpha-ufw.conf" "$F2B_DIR/action.d/panelalpha-ufw-port.conf" \
+        "$F2B_DIR"/filter.d/panelalpha-*.conf "$F2B_DIR/panelalpha-ignoreip" "$F2B_DIR/panelalpha-api-ignoreip"
+    systemctl restart fail2ban >/dev/null 2>&1 || true
+}
+
 unhook() {
     published_off
     rm -f "$UFW_DIR/before.init" "$UFW_DIR/after.init"
-    say "the engine's ufw hooks removed; ufw and its rules are left as they are"
+    command -v ufw >/dev/null 2>&1 && with_ufw_lock remove_engine_rules
+    say "the engine's ufw hooks removed; ufw stays on with the operator's own rules"
 }
 
 ufw_off() { ufw --force disable >/dev/null 2>&1 || true; }
@@ -1447,8 +1552,7 @@ ufw_off() { ufw --force disable >/dev/null 2>&1 || true; }
 uninstall() {
     unhook
     with_ufw_lock ufw_off
-    rm -f "$F2B_DIR/jail.d/panelalpha.local" "$F2B_DIR/action.d/panelalpha-ufw.conf"
-    systemctl restart fail2ban >/dev/null 2>&1 || true
+    remove_fail2ban_files
     say "ufw disabled and the engine's fail2ban jail removed"
 }
 

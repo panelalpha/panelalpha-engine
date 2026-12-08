@@ -437,6 +437,30 @@ class ComposeHardenTest extends TestCase
         $this->assertSame(['net.ipv4.ping_group_range' => '0 65535'], $service['sysctls']);
     }
 
+    public function test_a_domainname_is_folded_into_the_hostname(): void
+    {
+        // sysbox refuses setdomainname(2), so runc fails the container at start;
+        // an FQDN hostname keeps what `hostname -f` answers (fosslight/fosslight's mail service).
+        $compose = ['services' => [
+            'mail' => ['image' => 'example/mail', 'hostname' => 'mail', 'domainname' => 'example.org'],
+            'templated' => ['image' => 'example/mail', 'hostname' => 'mail', 'domainname' => '${MAIL_DOMAIN}'],
+            'fqdn' => ['image' => 'example/mail', 'hostname' => 'mx.example.net', 'domainname' => 'example.org'],
+            'domain_only' => ['image' => 'example/mail', 'domainname' => 'example.org'],
+            'too_long' => ['image' => 'example/mail', 'hostname' => 'mail', 'domainname' => str_repeat('a', 60).'.org'],
+        ]];
+
+        $services = ComposeHarden::apply($compose)['services'];
+
+        foreach ($services as $name => $service) {
+            $this->assertArrayNotHasKey('domainname', $service, "{$name} kept its domainname");
+        }
+        $this->assertSame('mail.example.org', $services['mail']['hostname']);
+        $this->assertSame('mail.${MAIL_DOMAIN}', $services['templated']['hostname']);
+        $this->assertSame('mx.example.net', $services['fqdn']['hostname']);
+        $this->assertArrayNotHasKey('hostname', $services['domain_only']);
+        $this->assertSame('mail', $services['too_long']['hostname']);
+    }
+
     public function test_removes_docker_socket_mounted_through_its_parent_directory(): void
     {
         // Matching the socket path alone left the directory it lives in as a

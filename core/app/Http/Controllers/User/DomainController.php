@@ -17,6 +17,7 @@ use App\Lib\Domains\DomainAddressChange;
 use App\Lib\Domains\HttpsPorts;
 use App\Lib\Domains\HttpsPortsChange;
 use App\Lib\Domains\NewDomain;
+use App\Lib\Limits\CreateLock;
 use App\Lib\Mail\MailDnsRecords;
 use App\Lib\Ssl\ProjectCertificate;
 use App\Lib\Ssl\SslCheck;
@@ -302,13 +303,19 @@ class DomainController extends Controller
         $this->refuseNameProblem($params['domain'], $params['aliases']);
         $this->refuseClaimProblem($user, $params['domain'], $params['aliases']);
 
+        // Counted again under the lock: a create sent alongside this one has added its row by then.
         /** @var Domain */
-        $domain = Domain::create([
-            'user_id' => $user->id,
-            'domain' => $params['domain'],
-            'type' => $params['type'],
-            'details' => NewDomain::details($params['domain'], ! empty($params['no_ssl']), $params['aliases'], self::parentOf($params)),
-        ]);
+        $domain = CreateLock::hold($user, 'domains', function () use ($user, $params): Domain {
+            $this->refuseOverLimit($user, $params['type']);
+
+            /** @var Domain */
+            return Domain::create([
+                'user_id' => $user->id,
+                'domain' => $params['domain'],
+                'type' => $params['type'],
+                'details' => NewDomain::details($params['domain'], ! empty($params['no_ssl']), $params['aliases'], self::parentOf($params)),
+            ]);
+        });
 
         try {
             $this->createOnHost($domain, $user, $params);
@@ -398,7 +405,7 @@ class DomainController extends Controller
 
         $domain->save();
         $domain->projectDomain()->rebuild();
-        $reloaded = (new System)->reloadWebserver();
+        $reloaded = app(System::class)->reloadWebserver();
 
         return (new DomainResource($domain))->additional([
             'reload_pending' => ! $reloaded,
@@ -488,7 +495,8 @@ class DomainController extends Controller
                 new OA\Property(
                     property: 'dry_run',
                     type: 'boolean',
-                    description: 'Report what would be requested and whether the name is eligible, '
+                    description: 'Report what would be requested and whether the name is eligible '
+                        .'(`issuable`, and `ineligible_reason` when it is not), '
                         .'without contacting the authority. This checks only that the name is '
                         .'publicly issuable and the shared-zone rule; it does not resolve DNS, so a '
                         .'name with no A/AAAA record, or one pointing elsewhere, still reports '
@@ -567,7 +575,7 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'SSL cert installed', content: new OA\JsonContent(ref: '#/components/schemas/Domain')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'The key does not match the certificate, or the certificate does not cover the domain', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'The key does not match the certificate, the certificate is expired or not valid yet, it does not cover the domain, or the CA bundle is not certificates or lacks the issuer of the certificate', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     /**
@@ -599,7 +607,7 @@ class DomainController extends Controller
         $hosted->installCertificate($params['cert'], $params['key'], $params['ca'] ?? '');
 
         $user->project()->reloadWebserver();
-        (new System)->webserver()->reload();
+        app(System::class)->webserver()->reload();
 
         return new DomainResource($domain);
     }

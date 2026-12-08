@@ -396,7 +396,9 @@ class PruneHostImages extends Command
         try {
             $tags = CacheRegistry::parseTagListing($system->exec(CacheRegistry::tagListingArgv(), [], 120));
         } catch (\Exception $e) {
-            $this->report('warning', 'Could not list the cache registry, keeping it as it is: '.trim($e->getMessage()));
+            if (! CacheRegistry::listedNoRepositories($e)) {
+                $this->report('warning', 'Could not list the cache registry, keeping it as it is: '.trim($e->getMessage()));
+            }
 
             return;
         }

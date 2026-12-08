@@ -33,8 +33,8 @@ final class LighthouseTarget
         '*.palocal',
         ComposeProject::NAME.'-*',
         'panelalpha-*',
-        'core', 'core-db', 'mail', 'metrics', 'sites-dns', 'sites-db',
-        'sites-phpmyadmin', 'sites-http', 'ftp', 'sftp', 'cache-registry',
+        'core', 'core-db', 'mail', 'metrics', 'sites-dns', 'sites-db', 'sites-pgsql',
+        'sites-phpmyadmin', 'sites-http', 'sites-backend', 'sites-proxy', 'ftp', 'sftp', 'cache-registry',
         'cache-registry-writer', 'registry-proxy', 'ghcr-proxy', 'lighthouse', 'root-broker',
     ];
 

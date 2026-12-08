@@ -37,6 +37,11 @@ class Litespeed extends AbstractWebserver implements WebserverInterface
         $this->rebuildConfig();
     }
 
+    public function rewritesEverySite(): bool
+    {
+        return true;
+    }
+
     public function deleteDomainConfig(string $domainName): void
     {
         /** @var Collection<array-key, Domain> */
@@ -73,6 +78,7 @@ class Litespeed extends AbstractWebserver implements WebserverInterface
         $virtualHostConfigTemplate = $this->system->filesystem()->fileGetContents($this->system->templatesDirPath().'/virtualHostConfig-litespeed.blade.php');
 
         [$listeners, $allDomains] = $this->listenersByIp(User::getAll(), $domains);
+        $listeners = $this->neverWithoutListener($listeners);
         [$otherListenerMaps, $otherListeners, $otherVhosts] = $this->appLiteListeners();
         $listenersString = $this->listenersString($listenerTemplate, $listeners, $otherListenerMaps, $otherListeners);
         $virtualHosts = $this->domainVirtualHosts($allDomains, $virtualHostTemplate, $virtualHostConfigTemplate);
@@ -81,8 +87,8 @@ class Litespeed extends AbstractWebserver implements WebserverInterface
         $newConfig = $this->replaceXmlNodeContents($currentConfig, 'listenerList', $listenersString);
         $newConfig = $this->replaceXmlNodeContents($newConfig, 'virtualHostList', $virtualHostsString);
 
-        $this->system->filesystem()->filePutContents($currentConfigPath, $newConfig);
-        $this->applyCloudflareRealIpConfig();
+        $this->system->filesystem()->filePutContents($currentConfigPath, $this->withRealIpConfig($newConfig));
+        $this->applyEdgeProxyProcessor();
     }
 
     /** @return array<string> listeners of their own for the app proxy areas on a port other than 80 and 443 */
@@ -113,6 +119,10 @@ class Litespeed extends AbstractWebserver implements WebserverInterface
 
     private function domainVirtualHost(Domain $domain, bool $cacheEnabled, string $virtualHostTemplate, string $virtualHostConfigTemplate): string
     {
+        if ($this->isEdge() && $domain->getUser()->getTemplate() === 'dind') {
+            return $this->edgeDockerVirtualHost($domain);
+        }
+
         $user = $domain->getUser();
         $cacheStorePath = $this->prepareCacheStore($user, $domain, $cacheEnabled);
         $templateVars = $this->domainTemplateVars($domain, $user, $cacheEnabled, $cacheStorePath);
@@ -146,9 +156,15 @@ class Litespeed extends AbstractWebserver implements WebserverInterface
             'cache_check_public' => $cacheEnabled ? '1' : '0',
             'cache_check_private' => $cacheEnabled ? '1' : '0',
         ];
-        $templateVars = array_merge($templateVars, $this->httpAcmeChallengeTemplateVars($domain));
+        $behindFront = $this->behindFront();
+        $templateVars['behind_front'] = $behindFront;
+        // The front answers ACME challenges and terminates TLS for a site behind it.
+        $templateVars = array_merge($templateVars, $behindFront
+            ? ['http_acme_challenges_enabled' => false, 'http_acme_challenges_dir' => '']
+            : $this->httpAcmeChallengeTemplateVars($domain));
+        $templateVars = array_merge($templateVars, $this->siteRedirectTemplateVars($domain, $behindFront));
         $templateVars = array_merge($templateVars, LiteSpeedCookieIsolation::templateVars(CookieScope::forDomain($domain, $user, false), true));
-        if ($connection->hasServableCertificate()) {
+        if (! $behindFront && $connection->hasServableCertificate()) {
             $templateVars = $this->withServableCertificate($templateVars, $project->projectDirPath().'/ssl-certs', $domain->domain);
         }
 
@@ -225,6 +241,10 @@ CONFIG;
         $this->system->exec(Privileged::files()->makeDirectories($logDir));
     }
 
+    /**
+     * A name no site has: every path is sent to one that does not exist, so the answer is a 404 with the 404 page, not
+     * the page itself with a 200 that reads as a site that serves.
+     */
     private function fallbackVirtualHostConfig(string $docRoot, string $logDir): string
     {
         return <<<CONFIG
@@ -259,7 +279,7 @@ CONFIG;
     <enable>1</enable>
     <rules>
 RewriteCond %{REQUEST_URI} !^/404\.html$
-RewriteRule .* /404.html [L]
+RewriteRule .* /.panelalpha-no-site [L]
     </rules>
   </rewrite>
 </virtualHostConfig>
@@ -350,12 +370,12 @@ CONFIG;
 
     public function reload(bool $rebindIpListeners = false): void
     {
-        $this->system->runProcess(Privileged::engineServices($this->system->composeFilePath())->litespeedControl('restart'));
+        $this->system->runProcess($this->litespeedControl('restart'));
     }
 
     public function restart(): void
     {
-        $this->system->runProcess(Privileged::engineServices($this->system->composeFilePath())->litespeedControl('fullrestart'));
+        $this->system->runProcess($this->litespeedControl('fullrestart'));
     }
 
     public function toggleModsecurity(): void

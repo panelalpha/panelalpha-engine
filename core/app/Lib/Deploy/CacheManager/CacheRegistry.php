@@ -173,6 +173,17 @@ final class CacheRegistry
     }
 
     /**
+     * Whether a failed {@see tagListingArgv()} only found no repositories directory: a registry nothing was pushed
+     * to yet has none, so it holds no tags.
+     */
+    public static function listedNoRepositories(\Throwable $e): bool
+    {
+        $message = $e->getMessage();
+
+        return str_contains($message, self::REPOSITORIES) && str_contains($message, 'No such file or directory');
+    }
+
+    /**
      * {@see tagListingArgv()} output as `repository:tag` => digest and push time.
      *
      * @return array<string, array{digest: string, pushed: int}>

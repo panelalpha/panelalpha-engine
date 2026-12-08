@@ -15,6 +15,7 @@ use App\System\Project\Dind\AppHealth;
 use App\System\Project\Dind\ShellOperations;
 use Tests\Support\ComposePsFixture;
 use Tests\Support\LocalRoot;
+use Tests\Support\RecipeFixtures;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
@@ -24,6 +25,8 @@ use Tests\TestCase;
  */
 class AppHealthEdgesTest extends TestCase
 {
+    use RecipeFixtures;
+
     private const STOPPED_BY_SIGNAL = '{"Name":"project-app-1","Service":"app","State":"exited","Status":"Exited (137) 1 minute ago","ExitCode":137}';
 
     /** @var list<string> what the account was asked to run */
@@ -50,6 +53,7 @@ class AppHealthEdgesTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->useRecipeFixtures();
         CheckRegistry::flush();
         SourceRecipes::flush();
         $this->username = 'edges' . bin2hex(random_bytes(4));

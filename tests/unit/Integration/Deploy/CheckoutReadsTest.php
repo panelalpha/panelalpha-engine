@@ -10,7 +10,8 @@ use Tests\TestCase;
  * Detection and inspection read checkouts through AccountHomeRead, which will
  * not read a file a link carried into another account's home. Only the files
  * below still open paths themselves, and every one of them reads the engine's
- * own files: shipped resources, the root broker's recipes, config, its logs, locks and spool, /proc.
+ * own files: shipped resources, the root broker's recipes, config, its logs, locks and spool, /proc, and the recipe
+ * store's state and lock.
  * RecipeFileOverlay reads nothing: it only creates new files (`fopen` mode `x`)
  * in a throwaway inspect clone.
  */
@@ -33,6 +34,7 @@ class CheckoutReadsTest extends TestCase
         'Inspect/RecipeFileOverlay.php',
         'Plan/DeployOutcome.php',
         'Platform/PlatformRegistry.php',
+        'Platform/RecipeSource/RecipeStore.php',
         'Platform/Runtime/RuntimeImageCatalog.php',
         'Platform/SourceRecipes.php',
         'Sidecar/SidecarDialects.php',

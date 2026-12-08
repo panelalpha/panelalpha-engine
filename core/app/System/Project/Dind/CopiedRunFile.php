@@ -12,8 +12,9 @@ use App\System\Project\Dind as DindProject;
 use App\System\Project\Dind\Strategy\ManifestDatabase;
 
 /**
- * A run file a staging, clone or push copied, with the source's database, address, uid:gid and home in it as literals:
- * each becomes this project's, here and in the env files beside it; a value the project set never equals one, and stays.
+ * A run file a staging, clone, push or restore copied, with the source's database, address, uid:gid and home in it as
+ * literals: each becomes this project's, here, in the compose files layered over it and in the env files beside it; a
+ * value the project set never equals one, and stays.
  */
 final class CopiedRunFile
 {
@@ -23,12 +24,32 @@ final class CopiedRunFile
     /** The widest mode an env file is written back with, as the deploy writes them. */
     private const ENV_MODE_CEILING = 0644;
 
+    /**
+     * The compose files a start layers over the run file: the override a recipe's hook or the repository wrote, the
+     * copy of it a deploy layers in its place, and an app config's.
+     */
+    private const LAYERED_FILES = [
+        Paths::CLIENT_OVERRIDE_FILENAME,
+        EngineArtifacts::RUN_CLIENT_OVERRIDE,
+        EngineArtifacts::RUN_COMPOSE_OVERRIDE,
+    ];
+
+    private const LAYERED_MODE_CEILING = 0644;
+
     public function __construct(private DindProject $project) {}
 
     /**
      * @return bool whether the file changed
      */
     public function repointFrom(User $source, string $path): bool
+    {
+        return $this->repoint(new CopiedFromProject($source), $path);
+    }
+
+    /**
+     * @return bool whether the file changed
+     */
+    public function repoint(CopiedFrom $source, string $path): bool
     {
         (new CopiedAccountUserFiles($this->project))->repointFrom($source, dirname($path));
         (new CopiedApiAccess($this->project))->repointIn($path);
@@ -40,6 +61,8 @@ final class CopiedRunFile
         if ($database === [] && $address === [] && $identity === [] && $home === []) {
             return false;
         }
+
+        $this->repointLayeredFiles(dirname($path), $database, $address, $identity, $home);
 
         return $this->repointRunFile($path, $database, $address, $identity, $home);
     }
@@ -57,6 +80,39 @@ final class CopiedRunFile
             return false;
         }
         $fs->assertNotSymlink($path);
+
+        return $this->repointComposeFile($fs, $path, EngineArtifacts::RUN_COMPOSE_MODE, $database, $address, $identity, $home);
+    }
+
+    /**
+     * A link is left alone, as an env file's is; each file keeps its mode, no wider than a deploy writes one.
+     *
+     * @param  array<string, list<array{0: string, 1: string}>>  $database
+     * @param  array<string, string>  $address
+     * @param  array<string, string>  $identity
+     * @param  array<string, string>  $home
+     */
+    private function repointLayeredFiles(string $projectDir, array $database, array $address, array $identity, array $home): void
+    {
+        $fs = $this->project->system()->filesystem();
+        foreach (self::LAYERED_FILES as $name) {
+            $path = rtrim($projectDir, '/').'/'.$name;
+            if (! $fs->fileExists($path) || $fs->isSymlink($path)) {
+                continue;
+            }
+            $mode = sprintf('%o', ($fs->mode($path) ?? self::LAYERED_MODE_CEILING) & self::LAYERED_MODE_CEILING);
+            $this->repointComposeFile($fs, $path, $mode, $database, $address, $identity, $home);
+        }
+    }
+
+    /**
+     * @param  array<string, list<array{0: string, 1: string}>>  $database
+     * @param  array<string, string>  $address
+     * @param  array<string, string>  $identity
+     * @param  array<string, string>  $home
+     */
+    private function repointComposeFile(Filesystem $fs, string $path, string $mode, array $database, array $address, array $identity, array $home): bool
+    {
         $raw = $fs->fileGetContents($path);
         $compose = ComposeYaml::parse($raw);
         $services = is_array($compose['services'] ?? null) ? $compose['services'] : null;
@@ -68,19 +124,9 @@ final class CopiedRunFile
             return false;
         }
         $compose['services'] = $repointed;
-        $this->writeRunFile($fs, $path, ComposeYaml::dump($compose, $raw, 6, 2));
+        $fs->writeFileReplacingPath($path, ComposeYaml::dump($compose, $raw, 6, 2), $this->project->userModel()->getChownString(), $mode);
 
         return true;
-    }
-
-    private function writeRunFile(Filesystem $fs, string $path, string $contents): void
-    {
-        $fs->writeFileReplacingPath(
-            $path,
-            $contents,
-            $this->project->userModel()->getChownString(),
-            EngineArtifacts::RUN_COMPOSE_MODE
-        );
     }
 
     /**
@@ -90,7 +136,7 @@ final class CopiedRunFile
      * @param  array<mixed>  $vars
      * @return array<mixed>
      */
-    public function repointedEnvVars(User $source, array $vars): array
+    public function repointedEnvVars(CopiedFrom $source, array $vars): array
     {
         return self::repointedEnvironment($vars, $this->databaseValues($source), $this->addressValues($source));
     }
@@ -144,9 +190,9 @@ final class CopiedRunFile
      *
      * @return array<string, list<array{0: string, 1: string}>>
      */
-    private function databaseValues(User $source): array
+    private function databaseValues(CopiedFrom $source): array
     {
-        $from = AppDatabase::credentialsOf($source);
+        $from = $source->appDatabase();
         $to = AppDatabase::credentialsOf($this->project->userModel());
         if ($from === null || $to === null) {
             return [];
@@ -171,9 +217,9 @@ final class CopiedRunFile
      *
      * @return array<string, string>
      */
-    private function addressValues(User $source): array
+    private function addressValues(CopiedFrom $source): array
     {
-        $from = Networking::publicUrlOf($source);
+        $from = $source->publicUrl();
         $to = Networking::publicUrlOf($this->project->userModel());
         $fromHost = is_string($from) ? (string) parse_url($from, PHP_URL_HOST) : '';
         $toHost = is_string($to) ? (string) parse_url($to, PHP_URL_HOST) : '';
@@ -194,10 +240,10 @@ final class CopiedRunFile
      *
      * @return array<string, string>
      */
-    private function identityValues(User $source): array
+    private function identityValues(CopiedFrom $source): array
     {
         $to = $this->project->userModel();
-        $ids = [$source->getUid(), $source->getGid(), $to->getUid(), $to->getGid()];
+        $ids = [$source->uid(), $source->gid(), $to->getUid(), $to->getGid()];
         if (in_array(null, $ids, true) || [$ids[0], $ids[1]] === [$ids[2], $ids[3]]) {
             return [];
         }
@@ -211,9 +257,9 @@ final class CopiedRunFile
      *
      * @return array<string, string>
      */
-    private function homeValues(User $source): array
+    private function homeValues(CopiedFrom $source): array
     {
-        $from = rtrim($source->getHomeDir(), '/');
+        $from = rtrim($source->homeDir(), '/');
         $to = rtrim($this->project->userModel()->getHomeDir(), '/');
         if ($from === '' || $to === '' || $from === $to) {
             return [];

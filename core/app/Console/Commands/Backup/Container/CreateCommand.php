@@ -97,6 +97,7 @@ class CreateCommand extends BackupContainerCommand
         $this->line("  Driver: {$driver}");
         $this->line("  Location: {$location}");
         $this->line('  Has credentials: '.($credentials === null ? 'no' : 'yes'));
+        $this->line('  Read-only: '.($this->option('read-only') ? 'yes' : 'no'));
 
         if (! $this->option('force') && ! $this->confirm('Create this container?')) {
             $this->info('Cancelled.');
@@ -110,6 +111,7 @@ class CreateCommand extends BackupContainerCommand
             'driver' => $driver,
             'location' => $location,
             'credentials' => $credentials,
+            'read_only' => (bool) $this->option('read-only'),
         ]);
 
         $container->claimDefaultWhenNone();

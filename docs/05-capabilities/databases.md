@@ -1,6 +1,6 @@
 # Databases
 
-Each project can have its own MySQL databases and database logins, on the engine's database server.
+Each project can have its own MySQL and PostgreSQL databases and database logins, on the engine's two database servers. The two work the same way: a database, a login, and permission for that login on that database. Everything on this page about MySQL holds for PostgreSQL too, except where [PostgreSQL](#postgresql) says otherwise.
 
 Ask your assistant rather than opening a MySQL shell as root. The engine tracks what it created, applies the project's naming rules and counts it against the project's plan limits. None of that happens if you create things by hand.
 
@@ -196,6 +196,31 @@ Delete the user shopowner and the database shop from tshop.
 
 Mode: full. Tools: `mysql_user_delete`, `mysql_database_delete`, `mysql_database_list`. Check: the assistant asks first, and both are gone from the lists.
 
+## PostgreSQL
+
+PostgreSQL is off until the server's operator turns it on with `pae configure pgsql` (or `pae pgsql:enable`). Until then every PostgreSQL request, and every `pgsql_*` assistant tool, is refused with `pgsql_not_enabled` and a hint naming `pae pgsql:enable`. An Engine that has PostgreSQL databases at all lists `pgsql_databases` in the `features` of GET /system/info.
+
+```text
+Create a PostgreSQL database named app on this project, create a user for it,
+give that user full access, and give me the connection details.
+```
+
+The names get the same prefix as MySQL ones, the same plan rules apply with a limit of their own (`pgsql_databases_limit`), and the same three steps are needed. The host the engine reports, `database-pgsql.shared-hosting.palocal` on port 5432, resolves inside your project's applications only: every deploy pins it there.
+
+What is different:
+
+- **Full access means acting as the database's owner.** A user given `ALL PRIVILEGES` can create, change and drop anything in the database, and what it creates belongs to the database rather than to that user, so a second user with full access can use it too. Anything less is a list of `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `REFERENCES`, `TRIGGER` and `TEMPORARY`, applied to the tables of the `public` schema, including tables created there later.
+- **A database name is at most 57 characters**, the prefix included, and a user name at most 63.
+- **Renaming a database ends the sessions open on it.** PostgreSQL refuses to rename a database anyone is connected to. Point your application at the new name and rebuild.
+- **Deleting a user keeps its tables.** Whatever it still owns is handed to the database it is in.
+- **A staging copy or a clone copies the PostgreSQL databases of every project**, container projects included, under the new prefix. Its users keep the passwords they have on the original. **Your application's settings are not rewritten**: until you change the copy's environment variables to the copied, prefixed names, the copy keeps using the original's databases. A push replaces the PostgreSQL databases on the other side and keeps that side's users and their access; picking single tables applies to MySQL only. Filling an empty project with a copy of one that has PostgreSQL databases is refused with `copy_pgsql_unsupported` unless `copy_databases` is false.
+- **Backups include them**, as items of their own, and the backup's manifest lists them under `pgsql` with what each user holds on them (no passwords). To restore one alone, name it under `pgsql_databases`: `databases` names MySQL ones. A backup holding a PostgreSQL database can only be restored into the project it was taken from: restoring it into a new project, from a live project, a kept backup or a backup store, is refused with `restore_into_pgsql_unsupported`, and a project with PostgreSQL databases cannot be written as a template (`template_pgsql_unsupported`). A project deleted with `keep_backups` keeps such backups, and its PostgreSQL databases go with it. Database snapshots taken before a redeploy are MySQL only.
+- There is no web interface like phpMyAdmin for PostgreSQL.
+
+Every project's databases share one PostgreSQL server, and PostgreSQL shows a user connected to one of its databases the names of every database and user on the server. Nobody can connect to another project's database or read its data.
+
 ## From the server
 
 Databases have no `pae` command of their own. Ask your assistant, or use phpMyAdmin.
+
+The PostgreSQL server is the `sites-pgsql` container, in the `pgsql` compose profile only. `pae configure pgsql` turns it on: it adds `pgsql` to `COMPOSE_PROFILES` in `.env`, so updates and reboots keep the container running, starts it and opens the API once it answers. Turning it off stops and removes the container and keeps its data volume; it is refused while any project still has a PostgreSQL database or user. Its `postgres` password is `USERS_PGSQL_ROOT_PASSWORD` in `.env`, which the installer generates; `SITES_PGSQL_SHARED_BUFFERS` (16MB) and `SITES_PGSQL_MAX_CONNECTIONS` (200) size it.

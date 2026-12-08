@@ -70,6 +70,8 @@ const NOT_APPLICABLE_TO_PROJECT = [
   // git_deploy_key_show on a project that never had a key: the same honest 404,
   // and making one is a write this smoke must not make.
   /has no deploy key/i,
+  // pgsql_* while PostgreSQL is off: an operator opt-in (`pae configure pgsql`).
+  /PostgreSQL is not enabled on this engine/i,
 ];
 
 function isNotApplicable(detail: string): boolean {

@@ -52,6 +52,7 @@ class BackupContainerUpdateTool extends ApiTool
             'location',
             'credentials',
             'default',
+            'read_only',
         ];
     }
 
@@ -66,7 +67,8 @@ class BackupContainerUpdateTool extends ApiTool
             'driver' => $schema->string()->description('One of: local, s3, ftp, ftps, sftp.'),
             'location' => $schema->string()->description('A store that holds backups keeps its driver and location: changing either is refused with 409 `container_has_backups`, as its backups would no longer be found.'),
             'credentials' => $schema->object()->description('The keys the driver takes; any other key is refused. s3: access_key_id and secret_access_key (required), region, endpoint, use_path_style_endpoint, prefix. ftp and ftps: host and username (required), password, port. sftp: host and username (required), password, private_key, passphrase, port. secret_access_key, password, private_key and passphrase also take a `vault:<key>` reference to a global vault entry in place of the secret. Not used by local.'),
-            'default' => $schema->boolean()->description('Make this store the default one the host backs up into; the store that was the default stops being it. Read back as `default`.'),
+            'default' => $schema->boolean()->description('Make this store the default one the host backs up into; the store that was the default stops being it. Read back as `default`. Refused with 409 `backup_container_read_only` for a read-only store.'),
+            'read_only' => $schema->boolean()->description('A read-only store is only read from: listing, inspecting, downloading and restoring its backups and templates work, and everything that would write into it or delete from it is refused with 409 `backup_container_read_only` (a backup, a schedule, a template create or delete, a backup delete, deleting a project whose backups are in it). Its connection test lists the location and writes nothing. Turning it on for the default store is refused with 409 `container_is_default`: make another store the default first. Backups and templates already in the store stay and can be restored, but not deleted, until it is turned off again.'),
         ];
     }
 }

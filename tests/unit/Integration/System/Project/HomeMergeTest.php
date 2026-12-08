@@ -4,6 +4,7 @@ namespace Tests\Integration\System\Project;
 
 use App\System;
 use App\System\Project\HomeMerge;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
@@ -15,6 +16,17 @@ use Tests\TestCase;
  */
 class HomeMergeTest extends TestCase
 {
+    /** The broker's account.mergeTree script (rootbroker/actions/scripts.py, COPY_THROUGH_TAR). */
+    private const MERGE_SCRIPT = <<<'SH'
+set -o pipefail
+cd -P -- "$1" || exit 1
+names=()
+for name in "${@:3}"; do names+=("./$name"); done
+find -P "${names[@]}" -type d -exec bash -c 't=$0/${1#./}; [ -d "$t" ] && [ ! -L "$t" ] && [ ! -O "$t" ] || exit 1; printf "skipped, owned by another user: %s\n" "${1#./}" >&2' "$2" {} \; -prune -o -print0 \
+    | tar --null --no-recursion -T - -cf - \
+    | tar -C "$2" -xpf - --no-same-owner --no-overwrite-dir
+SH;
+
     private string $base;
 
     protected function setUp(): void
@@ -56,9 +68,60 @@ class HomeMergeTest extends TestCase
             $realDirectory . '/home/alice/.bashrc',
             '[root] rm -f -- /home/alice/.bashrc',
             '[root] mv -T -- /home/alice/.restore-9/.bashrc /home/alice/.bashrc',
-            $asAccount . ' bash -c set -o pipefail; tar -C "$1" -cf - -- "${@:3}" | tar -C "$2" -xpf - '
-                . '--no-same-owner --no-overwrite-dir bash /home/alice/.restore-9 /home/alice public_html',
+            $asAccount . ' bash -c ' . self::MERGE_SCRIPT . ' bash /home/alice/.restore-9 /home/alice public_html',
         ], array_map(self::described(...), $recorded));
+    }
+
+    public function test_a_directory_the_account_does_not_own_is_left_out_of_the_merge(): void
+    {
+        $home = $this->base . '/alice';
+        mkdir($home . '/public_html');
+        mkdir($home . '/.wp-cli');
+        // The account's own directory; .wp-cli stays this process's, as root makes it on the first WP-CLI run.
+        if (!@chown($home . '/public_html', 1002) || fileowner($home . '/.wp-cli') === 1002) {
+            $this->markTestSkipped('Needs to run as root to hand a directory to another user.');
+        }
+        $recorded = [];
+        $system = $this->recordingSystem($recorded, "public_html\n.wp-cli\n", [
+            $home . '/.restore-9/public_html', $home . '/public_html',
+            $home . '/.restore-9/.wp-cli', $home . '/.wp-cli',
+        ]);
+
+        (new HomeMerge($system, $home, '1002', '1003', 60))->merge('/var/tmp/home.tar.gz', $home . '/.restore-9');
+
+        $commands = array_map(self::described(...), $recorded);
+        $merge = array_values(array_filter($commands, static fn (string $line): bool => str_contains($line, '--no-overwrite-dir')));
+        $this->assertCount(1, $merge);
+        $this->assertStringEndsWith(' public_html', $merge[0], 'only the account\'s own directory is merged');
+        $this->assertSame(
+            [],
+            array_filter($commands, static fn (string $line): bool => str_contains($line, '.wp-cli') && !str_contains($line, '[ -d')),
+            'the other one is neither merged, removed nor replaced',
+        );
+    }
+
+    public function test_what_the_merge_leaves_as_it_was_is_logged_and_returned(): void
+    {
+        Log::spy();
+        $home = $this->base . '/alice';
+        mkdir($home . '/site');
+        mkdir($home . '/.wp-cli');
+        if (!@chown($home . '/site', 1002) || fileowner($home . '/.wp-cli') === 1002) {
+            $this->markTestSkipped('Needs to run as root to hand a directory to another user.');
+        }
+        $recorded = [];
+        $system = $this->recordingSystem($recorded, "site\n.wp-cli\n", [
+            $home . '/.restore-9/site', $home . '/site',
+            $home . '/.restore-9/.wp-cli', $home . '/.wp-cli',
+        ], "skipped, owned by another user: site/.lscache\n");
+
+        $skipped = (new HomeMerge($system, $home, '1002', '1003', 60))->merge('/var/tmp/home.tar.gz', $home . '/.restore-9');
+
+        $this->assertSame([$home . '/.wp-cli', $home . '/site/.lscache'], $skipped);
+        foreach ($skipped as $path) {
+            Log::shouldHaveReceived('warning')
+                ->with("Restore left {$path} as it was: the account does not own it, so its files were not restored.");
+        }
     }
 
     public function test_archive_files_overwrite_and_every_other_file_stays(): void
@@ -196,9 +259,9 @@ class HomeMergeTest extends TestCase
      * @param list<list<string>> $recorded
      * @param list<string> $directories
      */
-    private function recordingSystem(array &$recorded, string $listing, array $directories): System
+    private function recordingSystem(array &$recorded, string $listing, array $directories, string $mergeStderr = ''): System
     {
-        return new class ($recorded, $listing, $directories) extends System {
+        return new class ($recorded, $listing, $directories, $mergeStderr) extends System {
             /** @var list<list<string>> */
             private array $recorded;
 
@@ -206,7 +269,7 @@ class HomeMergeTest extends TestCase
              * @param list<list<string>> $recorded
              * @param list<string> $directories
              */
-            public function __construct(array &$recorded, private string $listing, private array $directories)
+            public function __construct(array &$recorded, private string $listing, private array $directories, private string $mergeStderr)
             {
                 $this->recorded = &$recorded;
             }
@@ -219,7 +282,8 @@ class HomeMergeTest extends TestCase
                 $succeeds = !$isDirectoryCheck || in_array(end($argv), $this->directories, true);
                 $output = in_array('ls', $argv, true) ? $this->listing : '';
 
-                $process = new Process(['sh', '-c', 'printf %s "$1"; exit "$2"', 'sh', $output, $succeeds ? '0' : '1']);
+                $stderr = in_array('account.mergeTree', $cmd, true) ? $this->mergeStderr : '';
+                $process = new Process(['sh', '-c', 'printf %s "$1"; printf %s "$3" >&2; exit "$2"', 'sh', $output, $succeeds ? '0' : '1', $stderr]);
                 $process->run();
 
                 return $process;

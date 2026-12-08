@@ -22,10 +22,16 @@ EXTRACT_ZIP = (
     r'''[ "$status" -eq 1 ] && exit 0; exit "$status"'''
 )
 
-COPY_THROUGH_TAR = (
-    r'''set -o pipefail; '''
-    r'''tar -C "$1" -cf - -- "${@:3}" | tar -C "$2" -xpf - --no-same-owner --no-overwrite-dir'''
-)
+# A directory already in the home that the account does not own (a webserver's cache, a root-owned folder) is left out
+# with all it holds, at any depth, and named on stderr: the account cannot write into it, and tar would fail the whole
+# merge setting its mode. The name is relative to the home.
+COPY_THROUGH_TAR = r'''set -o pipefail
+cd -P -- "$1" || exit 1
+names=()
+for name in "${@:3}"; do names+=("./$name"); done
+find -P "${names[@]}" -type d -exec bash -c 't=$0/${1#./}; [ -d "$t" ] && [ ! -L "$t" ] && [ ! -O "$t" ] || exit 1; printf "skipped, owned by another user: %s\n" "${1#./}" >&2' "$2" {} \; -prune -o -print0 \
+    | tar --null --no-recursion -T - -cf - \
+    | tar -C "$2" -xpf - --no-same-owner --no-overwrite-dir'''
 
 TAIL_LOG = (
     r'''p=$1; '''

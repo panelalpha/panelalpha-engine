@@ -1,8 +1,16 @@
 ServerRoot "/usr/local/apache2"
 ServerName localhost
+# Every response names Apache, but not its version or modules, and error pages carry no signature.
+ServerTokens Prod
+ServerSignature Off
 
+@if (!empty($behind_front))
+{{-- The shared PHP server behind nginx-proxy: plain HTTP on loopback only; the front does TLS. --}}
+Listen {{ $ips_v4[0] }}:{{ $http_port }}
+@else
 Listen 80
 Listen 443
+@endif
 
 LoadModule mpm_event_module modules/mod_mpm_event.so
 LoadModule authn_file_module modules/mod_authn_file.so
@@ -98,16 +106,33 @@ LogLevel warn
     Include conf/extra/proxy-html.conf
 </IfModule>
 
+@if (!empty($behind_front))
+# The visitor's address and scheme come from nginx-proxy in front, the only client this server has.
+RemoteIPHeader X-Forwarded-For
+RemoteIPInternalProxy 127.0.0.1
+SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on
+<IfModule proxy_fcgi_module>
+# PHP sees the port the visitor used (the front's X-Forwarded-Port), not this server's own 8098.
+ProxyFCGISetEnvIf "%{HTTP:X-Forwarded-Port} =~ /^[0-9]+$/" SERVER_PORT "%{HTTP:X-Forwarded-Port}"
+</IfModule>
+@else
 IncludeOptional /opt/panelalpha/shared-hosting/webserver-config/apache/cloudflare-realip.conf
+@endif
+@if (!empty($edge_catch_all))
+{{-- The edge server: its catch-all comes before every site's vhost and is the default for each address. --}}
+{!! $edge_catch_all !!}
+@endif
 IncludeOptional conf.d/*.conf
 
+@if (empty($edge_catch_all))
 @if(empty($ips_v4))
-<VirtualHost *:80>
+<VirtualHost *:{{ $http_port ?? 80 }}>
 @else
-<VirtualHost @foreach($ips_v4 as $ip){{ $ip }}:80 @endforeach @foreach($ips_v6 as $ip)[{{ $ip }}]:80 @endforeach>
+<VirtualHost @foreach($ips_v4 as $ip){{ $ip }}:{{ $http_port ?? 80 }} @endforeach @foreach($ips_v6 as $ip)[{{ $ip }}]:{{ $http_port ?? 80 }} @endforeach>
 @endif
     ServerName default.invalid
     ServerAlias *
+    {{-- Every path goes to one no site has: a 404 with the 404 page, not the page itself with a 200. --}}
     DocumentRoot /opt/panelalpha/shared-hosting/webserver-config/document-root
     <Directory /opt/panelalpha/shared-hosting/webserver-config/document-root>
         Require all granted
@@ -116,9 +141,11 @@ IncludeOptional conf.d/*.conf
     ErrorDocument 404 /404.html
     RewriteEngine On
     RewriteCond %{REQUEST_URI} !^/404\.html$
-    RewriteRule ^ /404.html [L]
+    RewriteRule ^ /.panelalpha-no-site [L]
 </VirtualHost>
+@endif
 
+@if (empty($behind_front) && empty($edge_catch_all))
 @if(empty($ips_v4))
 <VirtualHost *:443>
 @else
@@ -137,12 +164,21 @@ IncludeOptional conf.d/*.conf
     ErrorDocument 404 /404.html
     RewriteEngine On
     RewriteCond %{REQUEST_URI} !^/404\.html$
-    RewriteRule ^ /404.html [L]
+    RewriteRule ^ /.panelalpha-no-site [L]
 </VirtualHost>
+@endif
 
 <IfModule ssl_module>
     SSLRandomSeed startup builtin
     SSLRandomSeed connect builtin
+@if (empty($behind_front))
+    # The *.panelalpha.online relay connects without SNI: its handshake gets the default vhost of :443 and its Host
+    # header picks the site's. Since 2.4.64 the default `secure` policy answers 421 when the two vhosts' certificates
+    # differ; `authonly` still refuses the switch when their client-certificate settings differ.
+    <IfDirective SSLVHostSNIPolicy>
+        SSLVHostSNIPolicy authonly
+    </IfDirective>
+@endif
 </IfModule>
 
 @if (!empty($modsecurity_enabled))

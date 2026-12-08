@@ -9,7 +9,6 @@ use App\System\Privileged\InvalidArgument;
 use App\System\Project as UserProject;
 use App\System\Services\PureFtpd;
 use Illuminate\Support\Facades\File;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class Ftp
@@ -136,9 +135,9 @@ class Ftp
 
             return '0';
         }
-        $result = $system->exec($account->diskUsageInMegabytes($hostPath, ...$this->innerDaemonData($home)));
 
-        return Str::before($result, "\t");
+        // A folder the account cannot read leaves it out of the total instead of failing the FTP call.
+        return DiskUsage::total($system->runProcess($account->diskUsageInMegabytes($hostPath, ...$this->innerDaemonData($home))));
     }
 
     /**

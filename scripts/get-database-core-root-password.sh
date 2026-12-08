@@ -10,7 +10,7 @@ CONTAINER_NAME="core-db"
 PROJECT=$(docker ps -a --filter "label=com.docker.compose.project.working_dir=$ENGINE_DIR" \
   --format '{{.Label "com.docker.compose.project"}}' | head -n 1)
 VOLUME_NAME="${PROJECT:-$(basename "$ENGINE_DIR")}_database-core-data"
-IMAGE="ghcr.io/panelalpha/app-database:v2.4.1"
+IMAGE="ghcr.io/panelalpha/app-database:v2.5.0"
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   if ! docker pull "$IMAGE"; then
     docker build --tag "$IMAGE" - <"$ENGINE_DIR/dockerfiles/Dockerfile-database"
@@ -37,7 +37,12 @@ fi
 
 echo "Resetting MariaDB root password (maintenance required)..."
 
-NEW_PASSWORD=$(cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 12 | head -n 1)
+# A bounded read: `cat /dev/urandom | … | head` never ends where SIGPIPE is ignored (a systemd unit).
+NEW_PASSWORD=''
+while [ "${#NEW_PASSWORD}" -lt 12 ]; do
+    NEW_PASSWORD+=$(head -c 512 /dev/urandom | tr -dc 'a-zA-Z0-9')
+done
+NEW_PASSWORD=${NEW_PASSWORD:0:12}
 
 # Stop running DB
 echo "Stopping $CONTAINER_NAME"

@@ -15,7 +15,7 @@ final class TenantEgressGuard
 
     /**
      * The account service that keeps {@see FILE} applied after entrypoint.sh ran it at boot: it follows the inner
-     * daemon's DOCKER-USER chain once that exists, and the registry and MySQL addresses when those containers move.
+     * daemon's DOCKER-USER chain once that exists, and the registry and database addresses when those containers move.
      */
     public const SERVICE = 'egress-guard';
 
@@ -28,6 +28,8 @@ final class TenantEgressGuard
 
     /** Names the account resolves through Docker's DNS on pash-default-network. */
     public const DATABASE_NAMES = ['database-users.shared-hosting.palocal', ComposeProject::NAME.'-sites-db-1'];
+
+    public const PGSQL_NAMES = ['database-pgsql.shared-hosting.palocal', ComposeProject::NAME.'-sites-pgsql-1'];
 
     public const REGISTRY_NAMES = ['panelalpha-cache-registry', 'panelalpha-registry-proxy', 'panelalpha-ghcr-proxy'];
 
@@ -85,6 +87,7 @@ final class TenantEgressGuard
         $vars = [
             '__HOST_IPS__' => implode(' ', $hostIps),
             '__DB_NAMES__' => implode(' ', self::DATABASE_NAMES),
+            '__PGSQL_NAMES__' => implode(' ', self::PGSQL_NAMES),
             '__REGISTRY_NAMES__' => implode(' ', self::REGISTRY_NAMES),
             '__HOST_PORTS__' => trim(self::HOST_PORTS.($apiAccess ? ' '.self::API_PORT : '')),
         ];
@@ -105,6 +108,7 @@ final class TenantEgressGuard
 CHAIN=PA-TENANT-EGRESS
 HOST_IPS="__HOST_IPS__"
 DB_NAMES="__DB_NAMES__"
+PGSQL_NAMES="__PGSQL_NAMES__"
 REGISTRY_NAMES="__REGISTRY_NAMES__"
 HOST_PORTS="__HOST_PORTS__"
 ROUTES="${PA_ROUTE_FILE:-/proc/net/route}"
@@ -137,11 +141,13 @@ guard() {
     net="$(hex2ip "${nethex% *}")/$(hex2ip "${nethex#* }")"
     hostdocker=$(getent ahostsv4 host.docker.internal 2>/dev/null | awk '{print $1; exit}')
     db=$(resolve db $DB_NAMES)
+    pg=$(resolve pg $PGSQL_NAMES)
     reg=$(resolve reg $REGISTRY_NAMES)
     host=$(for ip in $gw $hostdocker $HOST_IPS; do echo "$ip"; done | sort -u | tr '\n' ' ')
 
     want="net=$net
 db=$db
+pg=$pg
 reg=$reg
 host=$host
 ports=$HOST_PORTS"
@@ -152,6 +158,7 @@ ports=$HOST_PORTS"
         iptables -A "$CHAIN" -o lo -j RETURN
         iptables -A "$CHAIN" -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
         for ip in $db; do iptables -A "$CHAIN" -d "$ip" -p tcp --dport 3306 -j RETURN; done
+        for ip in $pg; do iptables -A "$CHAIN" -d "$ip" -p tcp --dport 5432 -j RETURN; done
         for ip in $reg; do iptables -A "$CHAIN" -d "$ip" -p tcp --dport 5000 -j RETURN; done
         for ip in $host; do
             # One rule per port, not multiport: a sysbox account cannot load
@@ -166,7 +173,7 @@ ports=$HOST_PORTS"
         iptables -A "$CHAIN" -d 169.254.0.0/16 -p tcp --dport 53 -j RETURN
         iptables -A "$CHAIN" -d 169.254.0.0/16 -j DROP
         echo "$want" >"$STATE"
-        echo "[egress-guard] account network $net: MySQL ${db:-none}, registries ${reg:-none}, host ${host}on ports $HOST_PORTS only"
+        echo "[egress-guard] account network $net: MySQL ${db:-none}, PostgreSQL ${pg:-none}, registries ${reg:-none}, host ${host}on ports $HOST_PORTS only"
     fi
 
     # OUTPUT for the account's own processes; DOCKER-USER, which the inner

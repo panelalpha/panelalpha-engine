@@ -48,8 +48,10 @@ class PhpController extends Controller
         path: '/projects/{username}/php/custom-ini-settings',
         summary: 'Update custom PHP INI settings of a project',
         description: 'PHP hosting projects only: a dind app reads php.ini from its own image, and a dind project answers 422. '
-            .'Each setting is written to the version\'s php.ini as given; the engine does not check the directive name, and PHP '
-            .'ignores a name it does not know without an error, so read the value back with `ini_get()` on the site.',
+            .'A directive whose type is known (a size such as memory_limit, a whole number such as max_execution_time, On/Off, display_errors, session.cookie_samesite, date.timezone) is refused with a 422 naming it when PHP could not read the value; a value already stored for that directive is kept as it is. '
+            .'auto_prepend_file and auto_append_file take a file inside the project as its PHP sees it (/var/www/...). '
+            .'A directive name PHP does not know is refused with 422 unknown_field; a name already stored, and one of an extension the engine\'s own PHP does not load (xdebug.mode), are written as given. '
+            .'The named directives change and the others stay; null removes one. With replace true, settings is the whole set instead, and {} clears it.',
         security: [['bearerAuth' => []]],
         tags: ['PHP'],
         parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -57,7 +59,8 @@ class PhpController extends Controller
             required: ['php_version', 'settings'],
             properties: [
                 new OA\Property(property: 'php_version', type: 'string', example: '8.2'),
-                new OA\Property(property: 'settings', type: 'object', example: ['memory_limit' => '256M']),
+                new OA\Property(property: 'settings', type: 'object', example: ['memory_limit' => '256M', 'max_execution_time' => null]),
+                new OA\Property(property: 'replace', type: 'boolean', default: false, description: 'Replace the whole set with settings instead of changing only the directives it names.'),
             ],
         )),
         responses: [
@@ -69,9 +72,9 @@ class PhpController extends Controller
     {
         $user = $this->projectOr404($username);
 
-        /** @var array{php_version: string, settings: array<string,string>} */
+        /** @var array{php_version: string, settings: array<string, ?string>, replace?: bool} */
         $params = $request->validated();
-        (new CustomIniSettings($system))->replace($user, $params['php_version'], $params['settings']);
+        (new CustomIniSettings($system))->update($user, $params['php_version'], $params['settings'], (bool) ($params['replace'] ?? false));
 
         return new JsonResponse(null, Response::HTTP_NO_CONTENT);
     }

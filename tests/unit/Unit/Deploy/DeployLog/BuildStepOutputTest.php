@@ -108,7 +108,7 @@ class BuildStepOutputTest extends TestCase
     /**
      * The host compile's own output, measured on go 1.22 and 1.25: a cgo-only
      * dependency is named on a line of its own, with no `imports` in front
-     * (ongrid via fastembed-go, Monitoring problem group 542df6bd91ce567c).
+     * (ongrid via fastembed-go).
      * The rule required `imports`, so the deploy reported the bare line.
      */
     public function test_a_cgo_only_dependency_without_the_imports_prefix_is_named(): void

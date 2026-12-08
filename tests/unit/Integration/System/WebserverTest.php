@@ -64,7 +64,7 @@ class WebserverTest extends TestCase
         $this->assertNotNull($system->lastCommand);
         $this->assertSame([LocalRoot::CLIENT, '--host'], array_slice($system->lastCommand, 0, 2), 'on the host');
         $command = $this->plannedOnHost($system->lastCommand);
-        $this->assertContains('--set', $command);
+        $this->assertContains('--php-webserver', $command);
         $this->assertContains('litespeed', $command);
         $this->assertContains('--background', $command);
         $this->assertContains(self::engineDir() . '/webserver.sh', $command);
@@ -143,6 +143,17 @@ class WebserverTest extends TestCase
             {
                 return $this->stubDriver;
             }
+
+            public function phpServer(): string
+            {
+                return 'account';
+            }
+
+            /** The running containers are the host's, read through the broker: not what this test is about. */
+            public function servers(): array
+            {
+                return [];
+            }
         };
 
         $webserver->rebuildDomains();
@@ -170,9 +181,27 @@ class WebserverTest extends TestCase
             {
                 return $this->stubDriver;
             }
+
+            public function getCurrentWebserver(): string
+            {
+                return 'nginx-proxy';
+            }
+
+            public function phpServer(): string
+            {
+                return 'account';
+            }
+
+            /** The running containers are the host's, read through the broker: not what this test is about. */
+            public function servers(): array
+            {
+                return [];
+            }
         };
 
         $this->assertInstanceOf(WebserverInterface::class, $webserver);
-        $this->assertSame($expected, $webserver->getDetails());
+        $details = $webserver->getDetails();
+        $this->assertSame($expected, array_intersect_key($details, $expected));
+        $this->assertSame(['nginx-proxy', 'account', 'php-fpm'], [$details['proxy_server'], $details['php_webserver'], $details['php']['runtime']]);
     }
 }

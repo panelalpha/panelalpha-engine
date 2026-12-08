@@ -89,7 +89,18 @@ green='\e[32m'; yellow='\e[33m'; plain='\e[39m'
 step() { echo -e "${green}>>> $1${plain}"; }
 warn() { echo -e "${yellow}>>> $1${plain}"; }
 
-rand() { tr -dc 'a-zA-Z0-9' </dev/urandom | head -c "${1:-12}"; }
+# N letters and digits, read from a bounded amount of /dev/urandom at a time. A pipe that reads /dev/urandom until
+# its reader exits (cat /dev/urandom | tr | head) never ends where SIGPIPE is ignored, as under a systemd unit
+# (IgnoreSIGPIPE=yes), which is how the Hub's worker runs an installer.
+random_alnum() { # [length]
+    local want="${1:-32}" out=''
+    while [ "${#out}" -lt "$want" ]; do
+        out+=$(head -c 512 /dev/urandom | tr -dc 'a-zA-Z0-9')
+    done
+    printf '%s\n' "${out:0:$want}"
+}
+
+rand() { random_alnum "${1:-12}" | tr -d '\n'; }
 
 core_artisan() { docker compose exec -T core php artisan "$@"; }
 
@@ -243,6 +254,8 @@ prepare_env_files() {
     sed -i '/^PRIVILEGED_\(BROKER_AREAS\|TRANSPORT\)=/d' .env-core
     grep -q '^USERS_MYSQL_ROOT_PASSWORD=.\+' .env ||
         sed -i "s/^USERS_MYSQL_ROOT_PASSWORD=.*/USERS_MYSQL_ROOT_PASSWORD=$(rand)/" .env
+    grep -q '^USERS_PGSQL_ROOT_PASSWORD=.\+' .env ||
+        set_env_value .env USERS_PGSQL_ROOT_PASSWORD "$(rand 24)" '#'
     set_app_url
     set_app_key
     set_app_uid
@@ -261,10 +274,12 @@ create_storage_tree() {
         warn "Could not chown core/storage and core/bootstrap/cache to www-data"
 }
 
-# docker-compose.yml includes the gitignored docker-compose.yml-webserver, so
-# compose cannot parse the project without it.
+# docker-compose.yml includes the gitignored docker-compose.yml-webserver and
+# docker-compose.yml-php-server, so compose cannot parse the project without them.
 seed_compose_include() {
     copy_missing docker-compose.yml-nginx-proxy docker-compose.yml-webserver
+    [ -e docker-compose.yml-php-server ] || [ -L docker-compose.yml-php-server ] ||
+        ln -s docker-compose.yml-php-server-account docker-compose.yml-php-server
     bash scripts/refresh-webserver-image.sh "$PWD" || warn "Could not bring the webserver image tag up to date"
 }
 
@@ -279,6 +294,7 @@ seed_config_dirs() {
         config/{pure-ftpd,sftp,logrotate,exim}
     copy_missing templates/webserver-config webserver-config
     copy_missing templates/config/pure-ftpd config/pure-ftpd
+    cp templates/config/pure-ftpd/entrypoint.sh config/pure-ftpd/
     chmod +x config/pure-ftpd/entrypoint.sh
     mkdir -p pureftpd
     touch pureftpd/pureftpd.passwd
@@ -287,6 +303,7 @@ seed_config_dirs() {
     bash scripts/refresh-sftp-entrypoint.sh "$PWD" || warn "Could not recreate the sftp container for a changed entry point"
     copy_missing templates/config/logrotate config/logrotate
     cp templates/config/logrotate/{apache,apache-users,nginx,nginx-proxy,php}.conf config/logrotate/
+    cp templates/config/logrotate/exim.conf config/logrotate/
     copy_missing templates/config/exim config/exim
     bash scripts/seed-modsecurity.sh "$PWD" "${MODSECURITY_SHIPPED:-}"
 }
@@ -545,6 +562,9 @@ update_core_state() {
 
     step "Creating the default backup store when there is none"
     core_artisan backup:container:ensure-default || warn "Could not create the default backup store; 'pae backup:container:ensure-default' retries"
+
+    step "Downloading the app recipes"
+    core_artisan recipes:update || warn "Could not download the app recipes; the engine uses the ones it has and retries daily ('pae recipes:update' now)"
 
     step "Moving accounts onto the tenant network"
     core_artisan project:network:move --all || warn "Some accounts could not be moved onto the tenant network"

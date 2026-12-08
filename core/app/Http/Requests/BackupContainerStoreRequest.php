@@ -25,7 +25,13 @@ class BackupContainerStoreRequest extends FormRequest
             'driver' => ['required', Rule::in(['local', 's3', 'ftp', 'ftps', 'sftp'])],
             'location' => ['required', 'string', 'max:1024'],
             'credentials' => ['nullable', 'array'],
+            'read_only' => ['sometimes', 'boolean'],
         ];
+    }
+
+    public function readOnly(): bool
+    {
+        return $this->boolean('read_only');
     }
 
     /**

@@ -25,6 +25,8 @@ http {
 
     include       /etc/nginx/mime.types;
     default_type  application/octet-stream;
+    # Every response names nginx, but not its version.
+    server_tokens off;
 
     log_format  main  '$remote_addr - $remote_user [$time_local] "$request" '
                       '$status $body_bytes_sent "$http_referer" '
@@ -82,10 +84,49 @@ http {
     # gRPC response metadata has its own buffer, page-sized by default, held per call.
     grpc_buffer_size 128k;
 
+@if (empty($edge_internal))
     include /opt/panelalpha/shared-hosting/webserver-config/nginx-proxy/cloudflare-realip[.]conf;
+@else
+{{-- Behind an edge server the visitor's address and scheme come from its forwarded headers, trusted on loopback. The
+     Cloudflare snippet sets real_ip_header itself, and nginx refuses two: the edge resolved the visitor already. --}}
+    set_real_ip_from 127.0.0.1;
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
+    # What the panel and the proxy rules see as the visitor's scheme: TLS ends at the edge.
+    map $http_x_forwarded_proto $pa_visitor_scheme {
+        default $http_x_forwarded_proto;
+        ""      http;
+    }
+    # And the port the visitor used: this server's own is the loopback hop's 8099, which an app would put in its URLs.
+    # Apache and nginx at the edge send it; (Open)LiteSpeed sends only the scheme, whose default port it then is.
+    map "$http_x_forwarded_port|$pa_visitor_scheme" $pa_visitor_port {
+        "~^(?<pa_forwarded_port>[0-9]+)\|" $pa_forwarded_port;
+        "|https" 443;
+        default  80;
+    }
+    # A redirect stays relative, as the app or proxy_redirect wrote it: made absolute here it would name this hop's
+    # http and 8099 (http://<domain>:8099/...), and the browser resolves a relative one against what the visitor used.
+    absolute_redirect off;
+@endif
     include /etc/nginx/conf.d/*.conf;
+@if ($fallback_proxy)
+    # The catch-all below hands the panel only this host's addresses and own names. Any other name reaching it has no
+    # site here (a domain that was removed, or renamed by Change Domain), and gets a 404 rather than the panel.
+    map $host $pa_panel_host {
+        default 0;
+        "~^[0-9]{1,3}(\.[0-9]{1,3}){3}$" 1;
+        "~^\[[0-9a-f:.]+\]$" 1;
+@foreach ($fallback_proxy_names ?? [] as $name)
+        "{{ $name }}" 1;
+@endforeach
+    }
+@endif
 
     server {
+@if (!empty($edge_internal))
+{{-- Behind an edge server: one plain listener on loopback, where the edge forwards the panel and unknown hosts. --}}
+        listen {{ $internal_http_listen }} default_server;
+@else
 @forelse ($ips_v4 as $ip)
         listen {{ $ip }}:80 default_server;
 @empty
@@ -94,13 +135,35 @@ http {
 @foreach ($ips_v6 as $ip)
         listen [{{ $ip }}]:80 default_server;
 @endforeach
+@endif
         server_name _;
+@if ($fallback_proxy)
+        set $pa_connection_upgrade "";
+        if ($http_upgrade) {
+            set $pa_connection_upgrade upgrade;
+        }
+@endif
         error_page 404 /404.html;
         location / {
 @if ($fallback_proxy)
+            if ($pa_panel_host = 0) {
+                return 404;
+            }
             resolver 127.0.0.54 valid=30s;
+            # The panel behind this catch-all builds its links, picks the SPA
+            # (the Admin Area on its port) and upgrades /ws from these.
+            proxy_http_version 1.1;
+            # With its port (:8443): the panel refuses a write whose Origin is not its own host[:port].
+            proxy_set_header Host $http_host;
             proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header X-Forwarded-Proto {{ !empty($edge_internal) ? '$pa_visitor_scheme' : '$scheme' }};
+            proxy_set_header X-Forwarded-Host $host;
+            proxy_set_header X-Forwarded-Port {{ !empty($edge_internal) ? '$pa_visitor_port' : '$server_port' }};
             proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $pa_connection_upgrade;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
             proxy_ssl_server_name on;
             proxy_ssl_name $host;
             set $fallbackproxyhost {{ $fallback_proxy_host }};
@@ -113,6 +176,7 @@ http {
             root  /opt/panelalpha/shared-hosting/webserver-config/document-root;
         }
     }
+@if (empty($edge_internal))
     server {
 @forelse ($ips_v4 as $ip)
         listen {{ $ip }}:443 ssl default_server;
@@ -126,12 +190,33 @@ http {
         server_name _;
         ssl_certificate {{ $ssl_cert_file }};
         ssl_certificate_key {{ $ssl_cert_key_file }};
+@if ($fallback_proxy)
+        set $pa_connection_upgrade "";
+        if ($http_upgrade) {
+            set $pa_connection_upgrade upgrade;
+        }
+@endif
         error_page 404 /404.html;
         location / {
 @if ($fallback_proxy)
+            if ($pa_panel_host = 0) {
+                return 404;
+            }
             resolver 127.0.0.54 valid=30s;
+            # The panel behind this catch-all builds its links, picks the SPA
+            # (the Admin Area on its port) and upgrades /ws from these.
+            proxy_http_version 1.1;
+            # With its port (:8443): the panel refuses a write whose Origin is not its own host[:port].
+            proxy_set_header Host $http_host;
             proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header X-Forwarded-Proto {{ !empty($edge_internal) ? '$pa_visitor_scheme' : '$scheme' }};
+            proxy_set_header X-Forwarded-Host $host;
+            proxy_set_header X-Forwarded-Port {{ !empty($edge_internal) ? '$pa_visitor_port' : '$server_port' }};
             proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $pa_connection_upgrade;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
             proxy_ssl_server_name on;
             proxy_ssl_name $host;
             set $fallbackproxyhost {{ $fallback_proxy_host }};
@@ -144,7 +229,9 @@ http {
           root /opt/panelalpha/shared-hosting/webserver-config/document-root;
         }
     }
-{{-- A port a domain answers HTTPS on besides 443: a name nobody holds there gets a 404, not the first vhost on it. --}}
+@endif
+{{-- A port a domain answers HTTPS on besides 443: a name nobody holds there gets a 404, not the first vhost on it.
+     Every one of them stays bound here while an edge server holds 80/443: the panel's Admin Area included. --}}
 @foreach ($extra_https_ports ?? [] as $port)
     server {
 @forelse ($ips_v4 as $ip)

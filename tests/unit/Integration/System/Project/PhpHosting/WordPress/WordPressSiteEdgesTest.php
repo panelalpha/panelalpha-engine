@@ -90,7 +90,7 @@ class WordPressSiteEdgesTest extends TestCase
     private function system(): System
     {
         $webserver = Mockery::mock(Webserver::class);
-        $webserver->shouldReceive('getCurrentWebserver')->andReturn('nginx');
+        $webserver->shouldReceive('phpServingWebserver')->andReturn('nginx');
         $system = Mockery::mock(System::class);
         $system->shouldReceive('webserver')->andReturn($webserver);
 

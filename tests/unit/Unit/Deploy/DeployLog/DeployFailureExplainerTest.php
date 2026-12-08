@@ -195,6 +195,19 @@ OUT;
         $this->assertStringNotContainsString('Check that it is public', $interrupted['message'] ?? '');
     }
 
+    /** GO!'s verified app Curatorr (github.com/MickyGX/curatorr), 2026-12-03 20:38 UTC: GitHub reset the TLS connection. */
+    public function test_a_connection_reset_is_the_network_not_the_repository(): void
+    {
+        $output = "Cloning into '/home/pvcpophvoy9sl1y/project'...\n"
+            . "fatal: unable to access 'https://github.com/MickyGX/curatorr/': Send failure: Connection reset by peer";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('repo-connection-cut', $match['rule'] ?? null);
+        $this->assertStringContainsString('not the repository', $match['message'] ?? '');
+        $this->assertStringNotContainsString('Check that it is public', $match['message'] ?? '');
+    }
+
     #[DataProvider('failureProvider')]
     public function test_recognises_common_failures(string $output, string $expectedFragment): void
     {
@@ -439,6 +452,36 @@ OUT;
         }
     }
 
+    /**
+     * A host build killed while its container was below its own limit was the server running
+     * out (memory.events `oom_kill 1`, `oom 0`), and the kernel picks the build first. Neither of the limits the
+     * out-of-memory message names would have helped, so it gets its own rule and says so.
+     */
+    public function test_a_host_build_killed_by_the_server_running_out_names_the_server(): void
+    {
+        foreach ([
+            "▲ Next.js 16.4.2 (Turbopack)\nCreating an optimized production build ...\nKilled\n".DindHostBuilder::SERVER_OOM_REPORT."\n",
+            "Gradle build daemon disappeared unexpectedly (it may have been killed or may have crashed)\n"
+                .DindHostBuilder::SERVER_OOM_REPORT,
+        ] as $output) {
+            $match = DeployFailureExplainer::match($output);
+
+            $this->assertSame('server-out-of-memory', $match['rule'] ?? null, $output);
+            $this->assertStringContainsString('The server ran out of memory', $match['message']);
+            $this->assertStringContainsString('does not help', $match['message']);
+            $this->assertStringNotContainsString('Turbopack', $match['message']);
+        }
+    }
+
+    /** The report of a kill at the build container's own limit is not the server's. */
+    public function test_a_host_build_killed_at_its_own_limit_stays_out_of_memory(): void
+    {
+        $match = DeployFailureExplainer::match("npm run build\nKilled\n".DindHostBuilder::OOM_REPORT."\n");
+
+        $this->assertSame('out-of-memory', $match['rule'] ?? null);
+        $this->assertStringNotContainsString('The server ran out of memory', $match['message']);
+    }
+
     /** A build in the account is held to the lower of the project's limit and the server's build memory. */
     public function test_a_kill_inside_the_account_names_both_limits(): void
     {
@@ -451,7 +494,7 @@ OUT;
     }
 
     /**
-     * Fuobe and dify (Next.js 16, Monitoring c9b97adc): Turbopack's compiler was killed at the 8 GB host build cap
+     * Fuobe and dify (Next.js 16): Turbopack's compiler was killed at the 8 GB host build cap
      * before any page worker started. Its memory sits outside the V8 heap and ignores the CPU count, so the message
      * names the server's build memory and says the heap does not bound it.
      */
@@ -574,6 +617,48 @@ OUT;
         $this->assertStringNotContainsString('C library', $match['message']);
     }
 
+    /**
+     * oxdraw: the build script reads `frontend/out/index.html`, which only the project's own
+     * `npm run build` writes. The quoted panic was the whole answer before, and it names a step this
+     * deploy has no way to run.
+     */
+    public function test_a_build_script_that_expects_a_frontend_build_names_that_step(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `oxdraw v0.2.1 (/app)`
+        Caused by:
+        process didn't exit successfully: `/app/target/release/build/oxdraw-1/build-script-build` (exit status: 101)
+        --- stdout
+        cargo:rerun-if-changed=frontend/out
+        --- stderr
+        thread 'main' (2273) panicked at build.rs:13:13:
+        Missing frontend/out/index.html. Run `npm install` and `npm run build` inside frontend/ before building oxdraw.
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-frontend-not-built', $match['rule'] ?? null);
+        $this->assertStringContainsString('Dockerfile that installs the frontend dependencies', $match['message']);
+    }
+
+    /** opanel's pumpkin assets, which panic on a frontend dependency before Cargo runs. */
+    public function test_a_missing_frontend_dependency_points_at_the_frontend_build(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `opanel-pumpkin-assets v2.3.0-pre1 (/app/pumpkin/assets)`
+        Caused by:
+        process didn't exit successfully: `/app/target/release/build/opanel-pumpkin-assets-1/build-script-build` (exit status: 101)
+        --- stderr
+        thread 'main' (6771) panicked at pumpkin/assets/build.rs:48:13:
+        frontend dependency vinext is missing; run `npm --prefix frontend ci` before invoking Cargo
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-frontend-not-built', $match['rule'] ?? null);
+        $this->assertStringContainsString('runs cargo only', $match['message']);
+    }
+
     /** The pre-1.73 panic form, from a registry dependency. */
     public function test_an_old_style_build_script_panic_is_quoted(): void
     {
@@ -585,6 +670,122 @@ OUT;
 
         $this->assertStringContainsString('The Rust dependency `ring v0.16.20`', $message);
         $this->assertStringContainsString('It said: failed to execute command: No such file or directory.', $message);
+    }
+
+    /**
+     * estrella: `libheif-sys`'s build script probes pkg-config for `libheif >= 1.23` and, with no
+     * `.pc` file, fails without panicking. The generic sentence sent the user to read the log; the probe names both the
+     * library and the floor it wants, so the message has to.
+     */
+    public function test_a_build_script_probing_pkg_config_names_the_library_and_its_floor(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `libheif-sys v5.3.1+1.23.1`
+        Caused by:
+          process didn't exit successfully: `/app/target/release/build/libheif-sys/1a56994613a0610c/out/build_script_build` (exit status: 1)
+          --- stdout
+          cargo:rerun-if-changed=build.rs
+          cargo:error=
+          pkg-config exited with status code 1
+          > PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags libheif 'libheif >= 1.23'
+
+          The system library `libheif` required by crate `libheif-sys` was not found.
+          The file `libheif.pc` needs to be installed and the PKG_CONFIG_PATH environment variable must contain its parent directory.
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
+        $this->assertStringContainsString('The Rust dependency `libheif-sys` needs', $match['message']);
+        $this->assertStringContainsString('the system library `libheif` 1.23 or newer', $match['message']);
+        $this->assertStringContainsString('Dockerfile', $match['message']);
+        $this->assertStringNotContainsString('its build script failed', $match['message']);
+    }
+
+    /** The older pkg-config-rs wording, and a probe that names no floor. */
+    public function test_a_pkg_config_probe_without_a_floor_still_names_the_library(): void
+    {
+        $output = "error: failed to run custom build command for `alsa-sys v0.3.1`\n"
+            . "could not find system library 'alsa' required by the 'alsa-sys' crate\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
+        $this->assertStringContainsString('The Rust dependency `alsa-sys` needs the system library `alsa`', $match['message']);
+        $this->assertStringNotContainsString('or newer', $match['message']);
+    }
+
+    /**
+     * pkg-config-rs prints pkg-config's own `Package augeas was not found in the pkg-config search path` above the line
+     * that names the crate: the generic "needs development headers … see the log" must not take the failure first
+     * (rudder).
+     */
+    public function test_a_pkg_config_probe_from_a_rust_build_script_is_not_left_to_the_generic_headers_rule(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `raugeas_sys v1.1.0`
+          --- stderr
+          pkg-config exited with status code 1
+          > PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags augeas 'augeas >= 1.13.0'
+          Package augeas was not found in the pkg-config search path.
+          The system library `augeas` required by crate `raugeas_sys` was not found.
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
+        $this->assertStringContainsString('The Rust dependency `raugeas_sys` needs the system library `augeas` 1.13.0 or newer', $match['message']);
+    }
+
+    /**
+     * The region a failure is explained from stops at pkg-config's output, before pkg-config-rs names the crate
+     * (iroh-live): Cargo's line and the probe's echoed command say the same.
+     */
+    public function test_a_cut_off_pkg_config_probe_is_named_from_cargos_line_and_the_echoed_command(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `libspa-sys v0.10.1`
+        Caused by:
+          process didn't exit successfully: `/app/target/release/build/libspa-sys/e3f33a8add3176e7/out/build_script_build` (exit status: 101)
+          --- stdout
+          --- stderr
+          thread 'main' (6082) panicked at libspa-sys-0.10.1/build.rs:10:10:
+          Cannot find libraries: PkgConfig(
+          pkg-config exited with status code 1
+          > PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags libpipewire-0.3 'libpipewire-0.3 >= 0.3'
+          Package libpipewire-0.3 was not found in the pkg-config search path.
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
+        $this->assertStringContainsString('The Rust dependency `libspa-sys` needs the system library `libpipewire-0.3`', $match['message']);
+        $this->assertStringNotContainsString('v0.10.1', $match['message']);
+    }
+
+    /** `libudev-sys` unwraps the probe's error, so Rust prints it Debug-formatted: one line, its newlines as `\n`. */
+    public function test_an_unwrapped_pkg_config_probe_is_named_from_its_escaped_command(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `libudev-sys v0.1.4`
+          --- stderr
+          thread 'main' (7279) panicked at libudev-sys-0.1.4/build.rs:38:41:
+          called `Result::unwrap()` on an `Err` value: "\npkg-config exited with status code 1\n> PKG_CONFIG_ALLOW_SYSTEM_LIBS=1 PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags libudev\n\npkg-config output:\n  Package libudev was not found in the pkg-config search path.\n"
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
+        $this->assertStringContainsString('The Rust dependency `libudev-sys` needs the system library `libudev` with', $match['message']);
+    }
+
+    /** A pkg-config failure outside a Rust build script keeps the generic headers sentence. */
+    public function test_a_pkg_config_failure_outside_cargo_stays_with_the_headers_rule(): void
+    {
+        $output = "Package libffi was not found in the pkg-config search path.\n"
+            . "error: command '/usr/bin/gcc' failed with exit code 1\n";
+
+        $this->assertSame('native-library-headers-missing', DeployFailureExplainer::match($output)['rule'] ?? null);
     }
 
     /**
@@ -687,6 +888,109 @@ OUT;
     }
 
     /**
+     * What npm 11 really prints under engine-strict (Expensify/App, Monitoring f8412dab): the ranges are JSON on
+     * `notsup` lines, with `bun` first, so the old `required: { node: ... }` form never matched and the deploy was
+     * reported as a bare build-step failure.
+     */
+    public function test_explains_npm_engine_strict_refusal_of_an_exact_pin(): void
+    {
+        $output = <<<'OUT'
+#10 3.838 npm error code EBADENGINE
+#10 3.838 npm error engine Unsupported engine
+#10 3.839 npm error engine Not compatible with your version of node/npm: new.expensify@9.5.58-2
+#10 3.840 npm error notsup Not compatible with your version of node/npm: new.expensify@9.5.58-2
+#10 3.840 npm error notsup Required: {"bun":"1.4.4","node":"26.12.1","npm":"11.20.0"}
+#10 3.840 npm error notsup Actual:   {"node":"v26.14.0","npm":"11.21.3"}
+#10 3.841 npm error A complete log of this run can be found in: /root/.npm/_logs/2026-12-04T04_58_11_483Z-debug-0.log
+#10 ERROR: process "/bin/sh -c HUSKY=0 LEFTHOOK=0 CI=1 npm ci --no-audit --no-fund" did not complete successfully: exit code: 1
+OUT;
+
+        $this->assertSame([
+            'rule' => 'node-engine-mismatch',
+            'message' => 'new.expensify@9.5.58-2 requires Node 26.12.1 and npm 11.20.0 (package.json engines), but the build '
+                .'ran Node 26.14.0 and npm 11.21.3, and the project\'s npm configuration (engine-strict, usually in .npmrc) '
+                .'makes npm refuse any difference. The engine builds on the newest release of the Node major the project '
+                .'asks for, so a pin to one exact version fails whenever a newer release ships. Allow a range in engines '
+                .'(for example "^26.12.1"), or remove engine-strict=true from .npmrc.',
+        ], DeployFailureExplainer::match($output));
+    }
+
+    /** npm 6's `npm ERR!` form, with a range rather than a pin. */
+    public function test_explains_npm_engine_strict_refusal_of_a_range(): void
+    {
+        $output = <<<'OUT'
+npm ERR! code ENOTSUP
+npm ERR! notsup Unsupported engine for some-app@1.0.0: wanted: {"node":">=28"} (current: {"node":"26.14.0","npm":"11.21.3"})
+npm ERR! notsup Not compatible with your version of node/npm: some-app@1.0.0
+npm ERR! notsup Required: {"node":">=28"}
+npm ERR! notsup Actual:   {"npm":"11.21.3","node":"v26.14.0"}
+OUT;
+
+        $this->assertSame(
+            'some-app@1.0.0 requires Node >=28 (package.json engines), but the build ran Node 26.14.0, and the project\'s '
+                .'npm configuration (engine-strict, usually in .npmrc) makes npm refuse any difference. Make engines allow '
+                .'the Node version the project is built with, or remove engine-strict=true from .npmrc.',
+            DeployFailureExplainer::explain($output)
+        );
+    }
+
+    /**
+     * CodeverDotDev/codever (Monitoring 9fc18354): the committed package-lock.json resolves its tarballs from a private
+     * Azure Artifacts feed, so the anonymous `npm ci` gets E401, which npm words as an invalid token.
+     */
+    public function test_explains_an_npm_install_refused_by_a_private_registry(): void
+    {
+        $output = <<<'OUT'
+#10 1.893 npm error code E401
+#10 1.893 npm error Unable to authenticate, your authentication token seems to be invalid.
+#10 1.894 npm error To correct this please try logging in again with:
+#10 1.894 npm error   npm login
+#10 1.895 npm error A complete log of this run can be found in: /root/.npm/_logs/2026-12-04T05_55_17_228Z-debug-0.log
+#10 ERROR: process "/bin/sh -c HUSKY=0 LEFTHOOK=0 CI=1 npm ci --no-audit --no-fund" did not complete successfully: exit code: 1
+OUT;
+
+        $this->assertSame([
+            'rule' => 'package-registry-auth-required',
+            'message' => 'A package registry the install reads from refused to serve the project\'s dependencies without a '
+                .'login (E401). That is the project\'s own setup: its lockfile\'s resolved URLs or its .npmrc point the '
+                .'install at a private registry or send it a token, and a deploy has no registry credentials. Point the project at a public registry — delete the lockfile, run the install against '
+                .'registry.npmjs.org and commit the result — and remove the private registry or _authToken line from .npmrc.',
+        ], DeployFailureExplainer::match($output));
+    }
+
+    public function test_names_the_registry_host_when_the_refusal_quotes_a_url(): void
+    {
+        $output = "gyp http GET https://nodejs.org/download/release/v22.23.2/node-v22.23.2-headers.tar.gz\n"
+            ."npm error code E401\n"
+            ."npm error 401 Unauthorized - GET https://npm.pkg.github.com/@acme%2fwidgets - authentication token not provided\n";
+
+        $this->assertStringStartsWith(
+            'The package registry npm.pkg.github.com refused to serve the project\'s dependencies without a login (E401).',
+            (string) DeployFailureExplainer::explain($output)
+        );
+    }
+
+    /** pnpm 10 and pnpm 12 word the same refusal differently; both name the URL. */
+    public function test_explains_a_pnpm_install_refused_by_a_private_registry(): void
+    {
+        $pnpm10 = " ERR_PNPM_FETCH_401  GET https://pkgs.dev.azure.com/acme/web/_packaging/npm/npm/registry/@acme%2Fui: Unauthorized - 401\n"
+            ."\nNo authorization header was set for the request.\n";
+        $pnpm12 = "Error: ERR_PNPM_PACKAGE_MANAGER_ADD_RESOLVE_LATEST\n\n  × adding a new package\n"
+            ."  ╰─▶ Failed to resolve the latest version of @acme/ui: Failed to fetch metadata from "
+            ."https://pkgs.dev.azure.com/acme/web/_packaging/npm/npm/registry/@acme%2Fui: HTTP status client error (401 Unauthorized)\n";
+
+        $this->assertSame('package-registry-auth-required', DeployFailureExplainer::match($pnpm10)['rule'] ?? null);
+        $this->assertStringStartsWith(
+            'The package registry pkgs.dev.azure.com refused to serve the project\'s dependencies without a login (ERR_PNPM_FETCH_401).',
+            (string) DeployFailureExplainer::explain($pnpm10)
+        );
+        $this->assertStringStartsWith(
+            'The package registry pkgs.dev.azure.com refused to serve the project\'s dependencies without a login (HTTP 401).',
+            (string) DeployFailureExplainer::explain($pnpm12)
+        );
+    }
+
+    /**
      * A real npm error earlier in the log must not reach forward and borrow
      * the range out of an unrelated warning further down.
      */
@@ -730,6 +1034,83 @@ OUT;
                 ."The Node version comes from the base image in the repository's Containerfile: change its FROM line "
                 .'to a Node image that satisfies >=22, then deploy again.'],
             DeployFailureExplainer::match($output)
+        );
+    }
+
+    /**
+     * A repository Dockerfile `FROM node:20-bookworm-slim` for `engines.node >=22`: the failure
+     * region is step #8's own lines and stops above BuildKit's `Dockerfile:4`, so the sentence lost its FROM-line advice. The
+     * full output it was selected from carries the file.
+     */
+    public function test_a_yarn_node_engine_refusal_finds_the_dockerfile_outside_the_failure_region(): void
+    {
+        $output = <<<'OUT'
+#4 [1/4] FROM docker.io/library/node:20-bookworm-slim
+#4 DONE 10.1s
+#6 [2/4] WORKDIR /app
+#6 DONE 0.1s
+#7 [3/4] COPY package.json ./
+#7 DONE 0.1s
+#8 [4/4] RUN yarn install && yarn cache clean
+#8 1.396 yarn install v1.22.22
+#8 1.419 info No lockfile found.
+#8 1.426 [1/5] Validating package.json...
+#8 1.431 error fxt-yarn@1.0.0: The engine "node" is incompatible with this module. Expected version ">=22". Got "20.20.2"
+#8 1.442 error Found incompatible module.
+#8 1.442 info Visit https://yarnpkg.com/en/docs/cli/install for documentation about this command.
+#8 ERROR: process "/bin/sh -c yarn install && yarn cache clean" did not complete successfully: exit code: 1
+------
+ > [4/4] RUN yarn install && yarn cache clean:
+1.396 yarn install v1.22.22
+1.419 info No lockfile found.
+1.426 [1/5] Validating package.json...
+1.431 error fxt-yarn@1.0.0: The engine "node" is incompatible with this module. Expected version ">=22". Got "20.20.2"
+1.442 error Found incompatible module.
+1.442 info Visit https://yarnpkg.com/en/docs/cli/install for documentation about this command.
+------
+Dockerfile:4
+--------------------
+   2 |     WORKDIR /app
+   3 |     COPY package.json ./
+   4 | >>> RUN yarn install && yarn cache clean
+   5 |     CMD ["node","index.js"]
+   6 |
+--------------------
+failed to solve: process "/bin/sh -c yarn install && yarn cache clean" did not complete successfully: exit code: 1
+OUT;
+        $region = FailureOutput::select($output);
+        $this->assertStringNotContainsString('Dockerfile:4', $region);
+
+        $this->assertSame(
+            'This project needs Node >=22, but the build ran Node 20.20.2.',
+            DeployFailureExplainer::explain($region)
+        );
+        $this->assertSame(
+            ['rule' => 'node-engine-mismatch', 'message' => 'This project needs Node >=22, but the build ran Node 20.20.2. '
+                ."The Node version comes from the base image in the repository's Dockerfile: change its FROM line "
+                .'to a Node image that satisfies >=22, then deploy again.'],
+            DeployFailureExplainer::match($region, $output)
+        );
+    }
+
+    /** The engine's own generated Dockerfile: it chose the Node image, so there is no repository FROM line to change. */
+    public function test_a_yarn_node_engine_refusal_in_the_engines_generated_dockerfile_names_no_from_line(): void
+    {
+        $output = <<<'OUT'
+#9 0.503 error my-app@1.0.0: The engine "node" is incompatible with this module. Expected version ">=24". Got "22.21.1"
+#9 0.511 error Found incompatible module.
+#9 ERROR: process "/bin/sh -c yarn install" did not complete successfully: exit code: 1
+------
+panelalpha.Dockerfile:7
+OUT;
+
+        $this->assertSame(
+            'This project needs Node >=24, but the build ran Node 22.21.1.',
+            DeployFailureExplainer::explain($output)
+        );
+        $this->assertSame(
+            'This project needs Node >=24, but the build ran Node 22.21.1.',
+            DeployFailureExplainer::explain(FailureOutput::select($output), $output)
         );
     }
 
@@ -883,7 +1264,7 @@ OUT;
     /**
      * remix-project names `image: remixproject/remix-ide:$TAG` and ships no .env, so compose
      * interpolates an empty tag and the daemon answers for it -- on every install, with nothing a
-     * reader can act on (Monitoring problem group f47946fab190e629).
+     * reader can act on.
      */
     public function test_an_image_left_with_an_empty_tag_is_named(): void
     {
@@ -979,6 +1360,27 @@ OUT;
 
         $this->assertSame('native-build-toolchain-missing', $match['rule']);
         $this->assertStringContainsString('compiled during install', $match['message']);
+    }
+
+    /**
+     * A compose project builds the repository's own Dockerfile, where neither the engine nor an
+     * image a panelalpha.yaml names can add the toolchain -- so the sentence has to point at the
+     * Dockerfile too, that being the only place the reader can fix it.
+     */
+    public function test_the_missing_toolchain_sentence_names_the_project_dockerfile(): void
+    {
+        $output = "#11 15.51 npm error path /app/node_modules/better-sqlite3\n"
+            . "#11 15.51 npm error command sh -c node-gyp rebuild\n"
+            . "#11 15.51 npm error gyp ERR! find Python\n"
+            . "#11 15.51 npm error gyp ERR! stack Error: Could not find any Python installation to use\n"
+            . '#11 ERROR: process "/bin/sh -c npm ci" did not complete successfully: exit code: 1';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('native-build-toolchain-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('Dockerfile', $match['message']);
+        $this->assertStringContainsString('the missing tools', $match['message']);
+        $this->assertStringNotContainsString('Name an image', $match['message']);
     }
 
     /** A Lovable project: Bun builds better-sqlite3 9.6.0 for Node 26, which has no prebuild and no Python. */
@@ -1166,6 +1568,70 @@ OUT;
         }
     }
 
+    /**
+     * prompts.chat on Next.js 16 (Turbopack): one Google Fonts family did not download, and each of its font files became a
+     * module Next.js could not resolve.
+     */
+    public function test_a_failed_google_fonts_download_under_turbopack_is_a_network_failure(): void
+    {
+        $output = "#15 116.9 Error while requesting resource\n"
+            . "#15 116.9 There was an issue establishing a connection while requesting https://fonts.gstatic.com/s/notosansarabic/v33/a.woff2\n"
+            . "#15 116.9 Module not found: Can't resolve '@vercel/turbopack-next/internal/font/google/font'\n"
+            . "#15 116.9 - next/font/google queries have exactly one entry\n"
+            . "#15 116.9 Import trace:\n"
+            . "#15 116.9   Server Component:\n"
+            . "#15 116.9     [next]/internal/font/google/noto_sans_arabic_6296071f.module.css\n"
+            . "#15 116.9     ./src/app/layout.tsx\n"
+            . "#15 116.9 https://nextjs.org/docs/messages/module-not-found\n"
+            . "#15 116.9     at <unknown> ([next]/internal/font/google/noto_sans_arabic_6296071f.module.css:9:9)\n"
+            . "#15 116.9     at <unknown> ([next]/internal/font/google/noto_sans_arabic_6296071f.module.css:19:9)\n"
+            . '#15 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('google-fonts-download-failed', $match['rule']);
+        $this->assertStringContainsString('(Noto Sans Arabic)', $match['message']);
+        $this->assertStringContainsString('next/font/local', $match['message']);
+    }
+
+    /** The tail Monitoring keeps may hold only the stack lines, without the `Can't resolve` line. */
+    public function test_the_turbopack_font_stack_alone_is_a_failed_google_fonts_download(): void
+    {
+        $output = "#15 116.9     at <unknown> ([next]/internal/font/google/inter_59dee874.module.css:9:9)\n"
+            . "#15 116.9     at <unknown> (https://nextjs.org/docs/messages/module-not-found)\n"
+            . "#15 116.9     at <unknown> ([next]/internal/font/google/geist_mono_8d43a2aa.module.css:19:9)\n"
+            . '#15 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('google-fonts-download-failed', $match['rule']);
+        $this->assertStringContainsString('(Inter, Geist Mono)', $match['message']);
+    }
+
+    /** Webpack builds (Next.js 13 to 15) word it themselves. */
+    public function test_a_failed_google_fonts_download_under_webpack_is_a_network_failure(): void
+    {
+        foreach ([
+            "`next/font` error:\nFailed to fetch font `Inter`.\nURL: https://fonts.googleapis.com/css2?family=Inter\n\nPlease check if the network is available.",
+            "`next/font` error:\nFailed to fetch `Roboto Mono` from Google Fonts.",
+        ] as $output) {
+            $match = DeployFailureExplainer::match($output."\n> Build failed because of webpack errors");
+
+            $this->assertSame('google-fonts-download-failed', $match['rule'], $output);
+        }
+        $this->assertStringContainsString('(Roboto Mono)', DeployFailureExplainer::match("Failed to fetch `Roboto Mono` from Google Fonts.")['message']);
+    }
+
+    /** A module of the project's own that does not resolve is not a font download. */
+    public function test_an_unresolved_project_module_is_not_a_failed_font_download(): void
+    {
+        $output = "Module not found: Can't resolve '@/components/missing'\n"
+            . "    at <unknown> (./src/app/layout.tsx:3:1)\n"
+            . '#15 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1';
+
+        $this->assertNotSame('google-fonts-download-failed', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
     /** make running without a compiler is the missing toolchain. */
     public function test_a_missing_compiler_under_node_gyp_is_explained(): void
     {
@@ -1317,6 +1783,43 @@ OUT;
         );
     }
 
+    /**
+     * saasyland's image build: git is installed, .git is not in the context, and the tanstack-start
+     * output is reported together with an earlier host compile's missing-binary line.
+     */
+    public function test_a_build_that_reads_history_without_a_repository_is_explained(): void
+    {
+        $output = "#11 31.85 fatal: not a git repository (or any of the parent directories): .git\n"
+            . "#11 44.08 Error: Command failed: git rev-parse --is-shallow-repository\n"
+            . "#11 44.08 fatal: not a git repository (or any of the parent directories): .git\n"
+            . "#11 44.08     at git (/app/src/lib/changelog.ts:50:66)\n"
+            . "Error: Executable not found in \$PATH: \"git\"\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('git-repository-missing', $match['rule']);
+        $this->assertStringContainsString('git: {history: full}', $match['message']);
+    }
+
+    /** A build that only prints git's complaint and fails for another reason is not explained by it. */
+    public function test_a_printed_not_a_repository_line_alone_is_not_the_cause(): void
+    {
+        $match = DeployFailureExplainer::match(
+            "fatal: not a git repository (or any of the parent directories): .git\n/bin/sh: 1: git: not found\n"
+        );
+
+        $this->assertSame('git-binary-missing', $match['rule']);
+    }
+
+    /** Bun's wording for a missing git, from `execFileSync('git', …)`. */
+    public function test_buns_wording_for_a_missing_git_is_explained(): void
+    {
+        $this->assertSame(
+            'git-binary-missing',
+            DeployFailureExplainer::match("Error: Executable not found in \$PATH: \"git\"\n    at spawnSync (unknown)\n")['rule']
+        );
+    }
+
     /** An ordinary mention of git is not a missing binary. */
     public function test_a_build_that_merely_runs_git_does_not_match(): void
     {
@@ -1449,6 +1952,76 @@ OUT;
             'uncapped, mark-compacts' => ["FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory"],
             'npm lifecycle wrapper' => ["npm error command sh -c next build\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory"],
         ];
+    }
+
+    /**
+     * A host build's heap is the engine's: sized from the host build
+     * container, whose raw output carries no BuildKit prefix.
+     */
+    public function test_a_host_build_out_of_heap_is_the_engines_limit(): void
+    {
+        $output = "> next build\n\n<--- Last few GCs --->\n\n"
+            . "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory";
+
+        $message = DeployFailureExplainer::match($output)['message'] ?? '';
+
+        $this->assertStringContainsString('engine limit, not the plan', $message);
+    }
+
+    /**
+     * ansvisor/ansvisor: `RUN npm run build` in the project's own Dockerfile,
+     * Next.js's type check out of heap at about 4 GB. The engine sets no heap
+     * for an image build's RUN step and holds the build to the project's
+     * memory limit, so "an engine limit, not the plan" sent the user the
+     * wrong way.
+     */
+    public function test_an_image_build_out_of_node_default_heap_is_not_called_an_engine_limit(): void
+    {
+        $output = "#23 [web builder 4/4] RUN npm run build\n"
+            . "#23 121.2   Running TypeScript ...\n"
+            . "#23 303.9 <--- Last few GCs --->\n"
+            . "#23 303.9 [154:0x7aa45bc7b650]   175641 ms: Mark-Compact 4029.4 (4129.5) -> 4014.1 (4130.3) MB, 2925.80 / 0.00 ms  (average mu = 0.081, current mu = 0.031) allocation failure; scavenge might not succeed\n"
+            . "#23 303.9 FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n"
+            . "#23 312.6 Failed to type check.\n"
+            . "#23 ERROR: process \"/bin/sh -c npm run build\" did not complete successfully: exit code: 1\n"
+            . 'Dockerfile:22';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('node-heap-space', $match['rule'] ?? null);
+        $this->assertStringNotContainsString('engine limit', $match['message']);
+        $this->assertStringContainsString('Node\'s default of about 4 GB', $match['message']);
+        $this->assertStringContainsString('project\'s memory limit', $match['message']);
+        $this->assertStringContainsString('--max-old-space-size', $match['message']);
+    }
+
+    /**
+     * RandyChen1985/nanzi-ai-agent-platform: the Dockerfile's own
+     * `NODE_OPTIONS="--max-old-space-size=4096" npx vite build`, through the
+     * region a real deploy hands the explainer. That region starts at V8's
+     * report (FailureOutput::stepCause()), so the RUN line naming the cap is
+     * not in it: the sentence has to hold whether the build set a cap or not.
+     */
+    public function test_an_image_build_that_sets_its_own_heap_cap_gets_the_image_build_sentence(): void
+    {
+        $stderr = "#14 [frontend-builder 6/6] RUN if [ \"0\" = \"1\" ]; then echo prebuilt; else NODE_OPTIONS=\"--max-old-space-size=4096\" VITE_APP_VERSION=\"dev\" npx vite build; fi\n"
+            . "#14 328.5 \u{2713} 11989 modules transformed.\n"
+            . "#14 351.6 rendering chunks...\n"
+            . "#14 386.9\n"
+            . "#14 386.9 <--- Last few GCs --->\n"
+            . "#14 386.9 [76:0x257df1c0]   382527 ms: Scavenge (reduce) 3986.5 (4132.1) -> 3986.3 (4132.1) MB, 7.74 / 0.00 ms  (average mu = 0.160, current mu = 0.100) allocation failure;\n"
+            . "#14 386.9 FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n"
+            . "#14 386.9 ----- Native stack trace -----\n"
+            . "#14 386.9  1: 0xb78db3 node::OOMErrorHandler(char const*, v8::OOMDetails const&) [node]\n"
+            . "#14 ERROR: process \"/bin/sh -c if [ \\\"0\\\" = \\\"1\\\" ]; then echo prebuilt; else NODE_OPTIONS=\\\"--max-old-space-size=4096\\\" npx vite build; fi\" did not complete successfully: exit code: 134\n"
+            . 'ERROR: failed to solve: process "/bin/sh -c ..." did not complete successfully: exit code: 134';
+
+        $match = DeployFailureExplainer::match(FailureOutput::fromStreams($stderr, ''));
+
+        $this->assertSame('node-heap-space', $match['rule'] ?? null);
+        $this->assertStringContainsString('project\'s image ran out of heap', $match['message']);
+        $this->assertStringContainsString('--max-old-space-size the build sets', $match['message']);
+        $this->assertStringNotContainsString('engine limit', $match['message']);
     }
 
     /**
@@ -1933,7 +2506,6 @@ OUT;
     /**
      * camaleon-cms: gcr.io refuses the anonymous pull token with 403, so BuildKit never requests a
      * manifest and the repository is named only in the token scope (percent-encoded, slashes and all).
-     * The sentence used to say "An image this project uses".
      */
     public function test_a_registry_that_refuses_the_anonymous_token_names_the_repository_from_its_scope(): void
     {
@@ -2066,6 +2638,42 @@ OUT;
     }
 
     /**
+     * IonicaBizau/github-contributions: `FROM node:5.7.1-onbuild` exists, is public and its registry answers, but the tag is
+     * published only as a manifest v2 schema 1, which Docker no longer pulls. Not "may not exist, may be private, or unreachable".
+     */
+    public function test_a_base_image_in_the_removed_schema_1_format_says_so(): void
+    {
+        $output = <<<'OUT'
+Starting application (docker compose build, then up -d)
+Image project-app Building
+#1 reading from stdin 498B done
+#2 DONE 0.2s
+#3 ERROR: support Docker Image manifest version 2, schema 1 has been removed. More information at https://docs.docker.com/go/deprecated-image-specs/
+------
+> [internal] load metadata for docker.io/library/node:5.7.1-onbuild:
+------
+WARNING: current commit information was not captured by the build: git was not found in the system: exec: "git": executable file not found in $PATH
+Dockerfile:1
+--------------------
+1 | >>> FROM node:5.7.1-onbuild
+2 |
+3 |     ENV SERVER_ADDRESS=[ip]
+--------------------
+failed to solve: node:5.7.1-onbuild: failed to resolve source metadata for docker.io/library/node:5.7.1-onbuild: support Docker Image manifest version 2, schema 1 has been removed. More information at https://docs.docker.com/go/deprecated-image-specs/
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('base-image-unavailable', $match['rule'] ?? null);
+        $this->assertSame(
+            "The base image node:5.7.1-onbuild could not be downloaded: it is published only in Docker's old image format "
+                .'(manifest v2 schema 1), which Docker has removed support for, so no server can pull it. The image exists; '
+                .'the project has to move to a newer tag of it, one published in the current format.',
+            $match['message'] ?? null
+        );
+    }
+
+    /**
      * pelican-dev/panel: BuildKit's plain progress prints the step's own
      * `#N ERROR: failed to do request` before the `failed to solve` summary,
      * and the image was named "ERROR".
@@ -2086,6 +2694,29 @@ OUT;
         $this->assertStringNotContainsString('ERROR', $message);
     }
 
+    /**
+     * Automattic/wp-calypso: the registry that never answered is named only by BuildKit's manifest URL, since neither
+     * the step's `#N ERROR:` nor the `failed to solve:` line puts a reference before `failed to do request`.
+     */
+    public function test_a_manifest_url_names_an_unreachable_base_image(): void
+    {
+        $request = 'failed to do request: Head "https://registry.example.com/v2/acme/cache-seed/manifests/latest": '
+            . 'dial tcp ' . TestNetwork::public(41) . ':443: connect: connection refused';
+        $output = "#6 ERROR: {$request}\n"
+            . self::BUILDKIT_GIT_WARNING . "\n"
+            . "Dockerfile:18\n--------------------\n"
+            . "18 | >>> FROM \${cache_seed_image} AS cache-seed-source\n--------------------\n"
+            . "failed to solve: {$request}";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('base-image-unavailable', $match['rule'] ?? null);
+        $this->assertStringStartsWith(
+            'The base image registry.example.com/acme/cache-seed:latest could not be downloaded: its registry could not be reached',
+            $match['message'] ?? ''
+        );
+    }
+
     /** Livebook: `FROM ${BASE_IMAGE}` that only its CI fills in. */
     public function test_an_unset_build_arg_in_from_is_named(): void
     {
@@ -2102,6 +2733,52 @@ OUT;
 
         $this->assertSame('build-arg-unset', $match['rule'] ?? null);
         $this->assertStringContainsString('build argument BASE_IMAGE', $match['message']);
+    }
+
+    /** neutree: `FROM --platform=linux/${ARCH}` with `ARG ARCH` that only its Makefile fills in. */
+    public function test_an_unset_build_arg_in_from_platform_is_named(): void
+    {
+        $output = <<<'OUT'
+#2 WARN: FromAsCasing: 'as' and 'FROM' keywords' casing do not match (line 4)
+#2 DONE 0.1s
+WARNING: current commit information was not captured by the build: git was not found in the system: exec: "git": executable file not found in $PATH
+Dockerfile.api:58
+--------------------
+  56 |         -o neutree-api cmd/neutree-api/neutree-api.go
+  57 |
+  58 | >>> FROM --platform=linux/${ARCH} ubuntu:22.04
+  59 |     ENV NODE_ENV production
+--------------------
+failed to solve: failed to parse platform linux/${ARCH}: "" is an invalid component of "linux/": platform specifier component must match "^[A-Za-z0-9_.-]+$": invalid argument
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-arg-unset', $match['rule'] ?? null);
+        $this->assertStringContainsString('platform with the build argument ARCH (FROM --platform=.../${ARCH})', $match['message']);
+        $this->assertStringContainsString('--build-arg ARCH=...', $match['message']);
+    }
+
+    public function test_an_unset_bare_build_arg_in_from_platform_is_named(): void
+    {
+        $match = DeployFailureExplainer::match(
+            'failed to solve: failed to parse platform $TARGET_OS/amd64: "" is an invalid component of "/amd64": '
+            .'platform specifier component must match "^[A-Za-z0-9_.-]+$": invalid argument'
+        );
+
+        $this->assertSame('build-arg-unset', $match['rule'] ?? null);
+        $this->assertStringContainsString('build argument TARGET_OS', $match['message']);
+    }
+
+    /** A literal platform BuildKit does not know is not a missing argument. */
+    public function test_an_unknown_literal_platform_is_not_an_unset_build_arg(): void
+    {
+        $match = DeployFailureExplainer::match(
+            'failed to solve: failed to parse platform linux/foo bar: "foo bar" is an invalid component of "linux/foo bar": '
+            .'platform specifier component must match "^[A-Za-z0-9_.-]+$": invalid argument'
+        );
+
+        $this->assertNotSame('build-arg-unset', $match['rule'] ?? null);
     }
 
     /** Damselfly: COPY of `dotnet publish` output nothing in the Dockerfile produces. */
@@ -2226,6 +2903,344 @@ OUT;
     }
 
     /**
+     * kana-dojo: two `COPY --from=builder` steps fail at once and BuildKit marks only the later one with `>>>`, so the marker
+     * sends the reader to `next.config.js` while the rule's path is the `.next/standalone` of the step that failed first. The
+     * step line of the failing build id names the stage without depending on the marker.
+     */
+    public function test_a_step_line_names_the_stage_when_the_marker_belongs_to_another_copy(): void
+    {
+        $output = <<<'OUT'
+#17 [runner 5/9] COPY --from=builder /app/public ./public
+#17 CACHED
+#18 [runner 6/9] COPY --from=builder /app/.next/standalone ./
+#18 ERROR: failed to calculate checksum of ref 1mabyo7704bk9bjanoew4e59n::ul2qmkjd9vit8jsuav1hclz21: "/app/.next/standalone": not found
+#19 [runner 7/9] COPY --from=builder /app/.next/static ./.next/static
+#19 CACHED
+#20 [runner 8/9] COPY --from=builder /app/next.config.js ./
+#20 ERROR: failed to calculate checksum of ref 1mabyo7704bk9bjanoew4e59n::ul2qmkjd9vit8jsuav1hclz21: "/app/next.config.js": not found
+------
+> [runner 6/9] COPY --from=builder /app/.next/standalone ./:
+------
+> [runner 8/9] COPY --from=builder /app/next.config.js ./:
+------
+Dockerfile:35
+--------------------
+33 |     COPY --from=builder /app/.next/standalone ./
+34 |     COPY --from=builder /app/.next/static ./.next/static
+35 | >>> COPY --from=builder /app/next.config.js ./
+36 |     COPY --from=builder /app/package.json ./
+37 |
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('copies `app/.next/standalone` from its own build stage `builder`', $match['message']);
+        $this->assertStringContainsString('already names it in full', $match['message']);
+        $this->assertStringNotContainsString('not in the repository', $match['message']);
+    }
+
+    /** A log with no instruction block at all still names the stage, from the step line alone. */
+    public function test_a_step_line_names_the_stage_without_an_instruction_block(): void
+    {
+        $output = <<<'OUT'
+#18 [runner 6/9] COPY --from=builder /app/.next/standalone ./
+#18 ERROR: failed to calculate checksum of ref 1mabyo7704bk9bjanoew4e59n::ul2qmkjd9vit8jsuav1hclz21: "/app/.next/standalone": not found
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('from its own build stage `builder`', $match['message']);
+        $this->assertStringNotContainsString('not in the repository', $match['message']);
+    }
+
+    /**
+     * Nexterm: `COPY --from=engine /usr/local/bin/nexterm-moonlight …`, where the `engine` stage is nothing but
+     * `FROM nexterm/engine:latest` — a published image, not a stage this Dockerfile builds. Nothing in the Dockerfile can
+     * produce the binary, so "that stage has to produce it" would send the reader to a line that has no such step; only
+     * another tag of the image has it.
+     */
+    public function test_a_missing_path_copied_from_a_stage_that_is_only_an_image_names_the_image(): void
+    {
+        $output = <<<'OUT'
+#6 [engine 1/1] FROM docker.io/nexterm/engine:latest@<digest>
+#6 DONE 11.6s
+#17 [stage-1 11/13] COPY --from=engine /usr/local/bin/nexterm-moonlight /usr/local/bin/nexterm-moonlight
+#17 ERROR: failed to calculate checksum of ref dcbob99komww5fr65esk75o7a::x7uz8uqh16scrw7f875mnyndg: "/usr/local/bin/nexterm-moonlight": not found
+#18 [stage-1 12/13] COPY --from=engine /usr/share/licenses/nexterm-moonlight/ /usr/share/licenses/nexterm-moonlight/
+#18 ERROR: failed to calculate checksum of ref dcbob99komww5fr65esk75o7a::x7uz8uqh16scrw7f875mnyndg: "/usr/share/licenses/nexterm-moonlight": not found
+Dockerfile:30
+--------------------
+28 |     COPY --from=engine /usr/share/licenses/nexterm-moonlight/ /usr/share/licenses/nexterm-moonlight/
+29 |
+30 | >>> COPY --from=engine /usr/share/licenses/openh264/ /usr/share/licenses/openh264/
+31 |
+32 |     EXPOSE 6989
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString(
+            'copies `usr/local/bin/nexterm-moonlight` from the stage `engine`, which is only `FROM docker.io/nexterm/engine:latest`',
+            $match['message']
+        );
+        $this->assertStringContainsString('the image the build pulled does not have it', $match['message']);
+        $this->assertStringNotContainsString('build stage', $match['message']);
+        $this->assertStringNotContainsString('not in the repository', $match['message']);
+    }
+
+    /** `COPY --from=nginx:1.27-alpine` names an image outright: a stage name cannot carry a `/` or a `:` in it. */
+    public function test_a_missing_path_copied_from_an_image_reference_names_the_image(): void
+    {
+        $output = <<<'OUT'
+#9 [4/7] COPY --from=nginx:1.27-alpine /etc/nginx/mime.types /etc/nginx/
+#9 ERROR: failed to calculate checksum of ref 0o51052zxphsee0qs0ltub3k2::hsc2vutbti8fbdic83dmn289f: "/etc/nginx/mime.types": not found
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('which is only `FROM nginx:1.27-alpine`', $match['message']);
+        $this->assertStringNotContainsString('not in the repository', $match['message']);
+    }
+
+    /** A stage the Dockerfile does build keeps the stage sentence, even when it failed to write the file. */
+    public function test_a_missing_path_copied_from_a_built_stage_is_not_an_image(): void
+    {
+        $output = <<<'OUT'
+#12 [builder 4/9] RUN cargo build --release
+#12 DONE 22.4s
+#18 [builder 6/9] COPY --from=builder /src/target/release/libcore.so /app/libcore.so
+#18 ERROR: failed to calculate checksum of ref 1mabyo7704bk9bjanoew4e59n::ul2qmkjd9vit8jsuav1hclz21: "/src/target/release/libcore.so": not found
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('from its own build stage `builder`', $match['message']);
+        $this->assertStringNotContainsString('is only `FROM', $match['message']);
+    }
+
+    /** A step line that reads the checkout says nothing about a stage, so the repository wording stays. */
+    public function test_a_failing_step_that_reads_the_checkout_keeps_the_repository_wording(): void
+    {
+        $output = <<<'OUT'
+#7 [3/9] COPY /Models ./Models
+#7 ERROR: failed to calculate checksum of ref 0o51052zxphsee0qs0ltub3k2::hsc2vutbti8fbdic83dmn289f: "/Models": not found
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('which is not in the repository', $match['message']);
+        $this->assertStringNotContainsString('build stage', $match['message']);
+    }
+
+    /** dozzle: a key the project generates and never commits is not "produced by CI" and must not be suggested as a commit. */
+    public function test_a_missing_key_or_certificate_is_not_advised_into_the_repository(): void
+    {
+        $output = <<<'OUT'
+#17 ERROR: failed to calculate checksum of ref 5pfqw1itvves2jtt79ctmjdo9::k0sv2z8978dnokg6mrxis7qfo: "/shared_key.pem": not found
+WARNING: current commit information was not captured by the build: git was not found in the system: exec: "git": executable file not found in $PATH
+Dockerfile:44
+--------------------
+42 |     COPY main.go ./
+43 |     COPY protos ./protos
+44 | >>> COPY shared_key.pem shared_cert.pem ./
+45 |
+46 |     # Copy assets built in the assets stage
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('key or a certificate', $match['message']);
+        $this->assertStringContainsString('stay out of the repository', $match['message']);
+        $this->assertStringNotContainsString('usually CI', $match['message']);
+    }
+
+    /**
+     * LiveTalking: `Copy ../nerfstream /nerfstream` climbs out of the build context, which BuildKit reports as the context-root
+     * path `/nerfstream`. No commit and no step before the build can put a file outside the context, so the CI wording is the
+     * one advice that cannot work here.
+     */
+    public function test_a_copy_from_outside_the_build_context_is_not_a_ci_step(): void
+    {
+        $output = <<<'OUT'
+#17 ERROR: failed to calculate checksum of ref ixmyuqqw19950rg7sch2xsyww::j269cb2uxhzqqb7j45n0j4tve: "/nerfstream": not found
+WARNING: current commit information was not captured by the build: git was not found in the system: exec: "git": executable file not found in $PATH
+Dockerfile:53
+--------------------
+51 |     # RUN pip install .
+52 |
+53 | >>> Copy ../nerfstream /nerfstream
+54 |     WORKDIR /nerfstream
+55 |     CMD ["python3", "app.py"]
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('outside the build context', $match['message']);
+        $this->assertStringContainsString('`../nerfstream`', $match['message']);
+        $this->assertStringNotContainsString('usually CI', $match['message']);
+    }
+
+    /** A `..` inside the context is not an escape: the source still names a path the checkout can carry. */
+    public function test_a_dotdot_inside_the_context_keeps_the_repository_wording(): void
+    {
+        $output = <<<'OUT'
+#9 ERROR: failed to calculate checksum of ref 0o51052zxphsee0qs0ltub3k2::hsc2vutbti8fbdic83dmn289f: "/dist": not found
+Dockerfile:13
+--------------------
+11 |     RUN npm run build
+12 |
+13 | >>> COPY web/../dist /usr/share/nginx/html/
+14 |
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('which is not in the repository', $match['message']);
+        $this->assertStringNotContainsString('outside the build context', $match['message']);
+    }
+
+    /**
+     * carbon: `COPY apps/${APP}/server` with no `--build-arg APP=…` expands to `apps//server`, and BuildKit reports the path
+     * without the empty segment (`"/apps/server": not found`). Every app's `server/` is in the repository, so "a step has to
+     * produce it first (usually CI)" sends the reader somewhere that cannot help: the deployment has to pass the argument.
+     */
+    public function test_a_copy_of_a_path_an_unset_build_argument_emptied_names_the_argument(): void
+    {
+        $output = <<<'OUT'
+#24 [runner 7/9] COPY apps//server ./apps//server
+#24 ERROR: failed to calculate checksum of ref 32jguv9i1f2kk9tw0lluld9xk::whhokyi09wem5pbgexpj85x2o: "/apps/server": not found
+WARNING: current commit information was not captured by the build: git was not found in the system: exec: "git": executable file not found in $PATH
+Dockerfile:202
+--------------------
+200 |     COPY packages/serve ./packages/serve
+201 |     COPY packages/database/supabase/migrations ./packages/database/supabase/migrations
+202 | >>> COPY apps/${APP}/server ./apps/${APP}/server
+203 |     COPY --from=build /repo/apps/${APP}/build ./apps/${APP}/build
+204 |     EXPOSE 3000
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('the build argument APP', $match['message']);
+        $this->assertStringContainsString('`apps/${APP}/server`', $match['message']);
+        $this->assertStringContainsString('build_args', $match['message']);
+        $this->assertStringNotContainsString('usually CI', $match['message']);
+    }
+
+    /** The argument's name survives only in the instruction block: the step line already prints the expansion. */
+    public function test_an_emptied_build_argument_is_named_from_the_instruction_block_alone(): void
+    {
+        $output = <<<'OUT'
+#24 ERROR: failed to calculate checksum of ref 32jguv9i1f2kk9tw0lluld9xk::whhokyi09wem5pbgexpj85x2o: "/apps/server": not found
+Dockerfile:202
+--------------------
+202 | >>> COPY apps/${APP}/server ./apps/${APP}/server
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('the build argument APP', $match['message']);
+        $this->assertStringContainsString('--build-arg APP=...', $match['message']);
+    }
+
+    /**
+     * streampipes: `ARG JAR_FILE=target/streampipes-core.jar` then `COPY ${JAR_FILE} application.jar`. The argument had its
+     * value, so the path is a build output the project has to produce first — the checkout wording, not the argument one.
+     */
+    public function test_a_build_argument_that_had_its_value_keeps_the_ci_wording(): void
+    {
+        $output = <<<'OUT'
+#11 ERROR: failed to calculate checksum of ref u9adtwdkwj5ymwa8k0u8d2q31::kxuqhlripojrz88qn0rn8prsg: "/target/streampipes-core.jar": not found
+Dockerfile:18
+--------------------
+16 |     FROM eclipse-temurin:25-jre-alpine as builder
+17 |     ARG JAR_FILE=target/streampipes-core.jar
+18 | >>> COPY ${JAR_FILE} application.jar
+19 |     RUN java -Djarmode=tools -jar application.jar extract --layers --launcher --destination extracted
+20 |
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('usually CI', $match['message']);
+        $this->assertStringNotContainsString('the build argument JAR_FILE', $match['message']);
+    }
+
+    /** `${APP:-erp}` decides its own value, so an unset argument does not explain an empty segment. */
+    public function test_a_build_argument_with_a_default_keeps_the_ci_wording(): void
+    {
+        $output = <<<'OUT'
+#7 ERROR: failed to calculate checksum of ref d4a6p8wvk3g32ie2lehmshoxm::1qy0qsezx0u2kayjnwdvmhshq: "/apps/server": not found
+Dockerfile:12
+--------------------
+11 |     ARG APP
+12 | >>> COPY apps/${APP:-erp}/server ./apps/${APP:-erp}/server
+--------------------
+failed to solve: failed to compute cache key
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('which is not in the repository', $match['message']);
+        $this->assertStringNotContainsString('the build argument', $match['message']);
+    }
+
+    /** An ordinary build output keeps the CI wording, which is what fits it. */
+    public function test_a_missing_build_output_keeps_the_ci_wording(): void
+    {
+        $output = <<<'OUT'
+#9 ERROR: failed to calculate checksum of ref fzz6m06ju3ob1elrpspqkl5p2::7p6vqvrhxqa7ol0zb75jdb0ao: "/dist": not found
+Dockerfile:13
+--------------------
+11 |     RUN chmod +x /docker-entrypoint.d/100-envsubst-on-app-envs.sh
+12 |
+13 | >>> COPY dist/ /usr/share/nginx/html/
+14 |
+--------------------
+failed to solve: failed to compute cache key: *** to calculate checksum of ref fzz6m06ju3ob1elrpspqkl5p2::7p6vqvrhxqa7ol0zb75jdb0ao: "/dist": not found
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('build-context-missing', $match['rule'] ?? null);
+        $this->assertStringContainsString('usually CI', $match['message']);
+        $this->assertStringContainsString('dockerignore excludes it', $match['message']);
+    }
+
+    /**
      * qpixel on Debian 11 and flexisip on CentOS 7: the
      * release's archive is gone, which the generic exit code never said.
      */
@@ -2256,6 +3271,128 @@ OUT;
             ],
         ];
     }
+
+    /**
+     * Musable, and any GO! preview on a host whose address spent its anonymous GitHub quota: youtube-dl-exec's postinstall
+     * asks GitHub's API for the yt-dlp release and gets GitHub's refusal back, which would otherwise read as a bare failed step.
+     */
+    public function test_a_postinstalls_github_download_refused_by_an_anonymous_rate_limit_is_named(): void
+    {
+        $address = TestNetwork::public(132);
+        $output = <<<OUT
+#15 22.63 npm error code 1
+#15 22.63 npm error path /app/backend/node_modules/youtube-dl-exec
+#15 22.63 npm error command failed
+#15 22.63 npm error command sh -c node scripts/postinstall.js
+#15 22.63 npm error /app/backend/node_modules/youtube-dl-exec/scripts/postinstall.js:32
+#15 22.63 npm error     if (!response.ok) throw new Error(JSON.stringify(payload, null, 2))
+#15 22.63 npm error Error: {
+#15 22.63 npm error   "message": "API rate limit exceeded for {$address}. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)",
+#15 22.63 npm error }
+#15 ERROR: process "/bin/sh -c npm ci && npm cache clean --force" did not complete successfully: exit code: 1
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('github-rate-limited', $match['rule'] ?? null);
+        $this->assertStringContainsString("GitHub's API", $match['message'] ?? '');
+        $this->assertStringContainsString('GITHUB_TOKEN', $match['message'] ?? '');
+        $this->assertStringNotContainsString($address, $match['message'] ?? '');
+    }
+
+    /**
+     * mediamolder's runtime stage builds on debian:bookworm-slim and installs
+     * Ubuntu 24.04's ffmpeg sonames, which bookworm's lists do not carry (it ships
+     * libavcodec59). Both answers named only the exit code.
+     */
+    public function test_packages_the_base_images_release_does_not_carry_are_named(): void
+    {
+        $output = <<<'OUT'
+#10 1.727 Reading package lists...
+#10 2.288 Reading package lists...
+#10 2.932 Building dependency tree...
+#10 3.133 Reading state information...
+#10 3.138 Package libavcodec60 is not available, but is referred to by another package.
+#10 3.138 This may mean that the package is missing, has been obsoleted, or
+#10 3.138 is only available from another source
+#10 3.143 E: Package 'libavcodec60' has no installation candidate
+#10 3.143 E: Unable to locate package libavformat60
+#10 3.143 E: Unable to locate package libavdevice60
+#10 ERROR: process "/bin/sh -c apt-get update && apt-get install -y --no-install-recommends libavcodec60 libavformat60" did not complete successfully: exit code: 100
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('apt-package-not-in-release', $match['rule'] ?? null);
+        $this->assertStringContainsString('does not have: `libavcodec60`, `libavformat60`', $match['message']);
+        $this->assertStringContainsString('belong to another distribution release', $match['message']);
+    }
+
+    /**
+     * open-chat on ubuntu:24.04: every apt source timed out, so the install then
+     * reported packages that are in the release as "unable to locate". Naming the
+     * packages would have sent the reader to the Dockerfile instead of the network.
+     */
+    public function test_a_build_that_cannot_reach_the_apt_mirror_is_not_a_package_problem(): void
+    {
+        $stdout = "#6 32.89 Ign:1 http://archive.ubuntu.com/ubuntu noble InRelease\n"
+            . "#6 39.91 Err:2 http://security.ubuntu.com/ubuntu noble-security InRelease\n"
+            . '#6 39.91   Could not connect to security.ubuntu.com:80 (' . TestNetwork::public(132) . '), connection timed out\n'
+            . "#6 39.91 Err:1 http://archive.ubuntu.com/ubuntu noble InRelease\n"
+            . '#6 39.91   Could not connect to archive.ubuntu.com:80 (' . TestNetwork::public(132) . '), connection timed out\n'
+            . "#6 39.92 Reading package lists...\n"
+            . "#6 39.93 Building dependency tree...\n"
+            . "#6 39.94 W: Some index files failed to download. They have been ignored, or old ones used instead.\n"
+            . "#6 39.95 E: Unable to locate package curl\n"
+            . "#6 39.95 E: Package 'ca-certificates' has no installation candidate\n"
+            . '#6 ERROR: process "bash -c apt -yq update && apt -yqq install --no-install-recommends curl ca-certificates" did not complete successfully: exit code: 100';
+        $stderr = "------\n"
+            . "> [2/7] RUN ln -snf /usr/share/zoneinfo/\$TZ /etc/localtime && apt -yq update && apt -yqq install --no-install-recommends curl ca-certificates:\n"
+            . "39.95 E: Unable to locate package curl\n"
+            . "failed to solve: process \"bash -c apt -yq update && apt -yqq install --no-install-recommends curl ca-certificates\" did not complete successfully: exit code: 100\n";
+
+        $raw = FailureOutput::failedBuildStep($stdout) . "\n" . $stderr;
+        $region = FailureOutput::select($raw);
+
+        $this->assertStringStartsWith('#6 39.91   Could not connect to security.ubuntu.com:80', $region);
+        $this->assertSame('apt-mirror-unreachable', DeployFailureExplainer::match($region)['rule'] ?? null);
+    }
+
+    /**
+     * RedPlanetHQ/core on node:24.11-bullseye-slim: bullseye-security still lists openssl and answers 404 for the file, so
+     * apt's own `--fix-missing` advice cannot bring it back — the release's pool was pruned. The reader needs that
+     * release named, not the static "(Debian 11, CentOS 7)" list.
+     */
+    public function test_an_end_of_life_pool_is_named_with_the_release_its_files_belong_to(): void
+    {
+        $output = "#7 3.912 Get:1 http://deb.debian.org/debian bullseye/main amd64 dumb-init amd64 1.2.5-1 [13.8 kB]\n"
+            . "#7 3.921 Err:2 http://deb.debian.org/debian-security bullseye-security/main amd64 openssl amd64 1.1.1w-0+deb11u8\n"
+            . '#7 3.921   404  Not Found [IP: ' . TestNetwork::public(132) . " 80]\n"
+            . '#7 3.934 E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/o/openssl/openssl_1.1.1w-0%2bdeb11u8_amd64.deb  404  Not Found [IP: ' . TestNetwork::public(132) . " 80]\n"
+            . "#7 3.934 E: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?\n"
+            . '#7 ERROR: process "/bin/sh -c apt-get update && apt-get install -y openssl dumb-init" did not complete successfully: exit code: 100';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('package-archive-gone', $match['rule'] ?? null);
+        $this->assertStringContainsString('Debian 11 (bullseye) no longer serves them', $match['message']);
+        $this->assertStringContainsString('`openssl_1.1.1w-0+deb11u8_amd64.deb`', $match['message']);
+        $this->assertStringContainsString('cannot bring them back', $match['message']);
+        $this->assertStringNotContainsString('CentOS', $match['message']);
+    }
+
+    /** flexisip: yum's CentOS 7 mirrorlist host stopped answering, which is not a pruned Debian pool. */
+    public function test_a_centos_mirrorlist_failure_keeps_its_own_sentence(): void
+    {
+        $output = "#9 0.714 14: curl#6 - \"Could not resolve host: mirrorlist.centos.org; Unknown error\"\n"
+            . '#9 ERROR: process "/bin/sh -c yum -y install epel-release" did not complete successfully: exit code: 1';
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('package-archive-gone', $match['rule'] ?? null);
+        $this->assertStringContainsString('(CentOS 7)', $match['message']);
+        $this->assertStringNotContainsString('Debian', $match['message']);
+        $this->assertStringNotContainsString('apt-get update', $match['message']);    }
 
     /** kibitzr: lxml's sdist build names the headers it lacks. */
     public function test_lxml_missing_its_headers_is_a_headers_problem(): void
@@ -2430,6 +3567,29 @@ OUT;
         $this->assertStringContainsString('a bug inside npm', $match['message'] ?? '');
     }
 
+    /** koel: vite-plus bumped to 1.5.1, its vite alias left at vite-plus-core 1.3.0. */
+    public function test_a_vite_plus_core_behind_vite_plus_names_both_versions_and_the_alias(): void
+    {
+        $output = <<<'OUT'
+Compiling frontend assets on host
+Host build network: panelalpha-build (internet only)
+Preparing pnpm@10.32.1 for immediate activation...
+node_modules cache hit
+node_modules installed, building
+> koel@ build /app
+> vp build && pnpm run build:sw
+error: Failed to resolve vite command: GenericFailure, Expected @voidzero-dev/vite-plus-core@1.5.1, but found @voidzero-dev/vite-plus-core@1.3.0 at /app/node_modules/.pnpm/@voidzero-dev+vite-plus-core@1.3.0_@types+node@24.0.7_@volar+typescript@2.4.28_@vue+lan_6a649344e36bcd7df0445ca374f326df/node_modules/@voidzero-dev/vite-plus-core/package.json. Run `vp migrate` to align the Vite alias, then run `vp install`.
+ ELIFECYCLE  Command failed with exit code 1.
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('vite-plus-core-mismatch', $match['rule'] ?? null);
+        $this->assertStringContainsString('needs @voidzero-dev/vite-plus-core 1.5.1', $match['message'] ?? '');
+        $this->assertStringContainsString('aliases vite to @voidzero-dev/vite-plus-core 1.3.0', $match['message'] ?? '');
+        $this->assertStringContainsString('`vite: npm:@voidzero-dev/vite-plus-core@1.5.1`', $match['message'] ?? '');
+    }
+
     /** minthcm: the account daemon's libnetwork socket was missing. */
     public function test_a_missing_libnetwork_socket_is_a_server_fault(): void
     {
@@ -2443,6 +3603,39 @@ OUT;
 
         $this->assertSame('build-daemon-fault', $match['rule'] ?? null);
         $this->assertStringContainsString('not in the project', $match['message']);
+    }
+
+    /**
+     * A multi-stage Dockerfile build on a 4 GB host whose status stream
+     * closed mid-step with a transport EOF. No runc line and no failed step above it: the daemon itself went away.
+     */
+    public function test_a_build_status_stream_that_ends_without_a_failed_step_is_the_daemons(): void
+    {
+        $output = <<<'OUT'
+#21 [admin-area 6/6] RUN npm ci --no-audit --no-fund     && npm run build
+#21 275.1 > vue-material-admin-full@0.1.0 build
+#21 278.1 -  Building for production...
+#21 286.0 Browserslist: caniuse-lite is outdated. Please run:
+#21 286.0   npx update-browserslist-db@latest
+#21 286.0   Why you do it regularly: https://github.com/browserslist/update-db#readme
+failed to receive status: rpc error: code = Unavailable desc = error reading from server: EOF
+OUT;
+
+        $match = DeployFailureExplainer::match(FailureOutput::select($output) ?: $output);
+
+        $this->assertSame('build-daemon-lost', $match['rule'] ?? null);
+        $this->assertStringContainsString('Docker daemon stopped answering', $match['message'] ?? '');
+        $this->assertStringContainsString('Deploy again', $match['message'] ?? '');
+    }
+
+    /** The same stream, as the Docker CLI itself prints it when the daemon is restarted under a plain build. */
+    public function test_the_docker_clis_own_wording_of_a_lost_daemon_is_named(): void
+    {
+        $output = "#6 [2/3] RUN echo building > /tmp/marker && sleep 900\n"
+            .'ERROR: failed to build: failed to receive status: rpc error: code = Unavailable desc = '
+            ."error reading from server: EOF\n";
+
+        $this->assertSame('build-daemon-lost', DeployFailureExplainer::match($output)['rule'] ?? null);
     }
 
     /**
@@ -2698,6 +3891,39 @@ OUT, 'failed to solve: failed to read dockerfile: failed to mount'],
         ];
     }
 
+    /**
+     * sysbox-fs refused the FUSE mount it makes for a container, which is what an Ubuntu 25.10+ fusermount3
+     * AppArmor profile does to /var/lib/sysboxfs; the account container then only reports the initialization error.
+     */
+    public function test_a_refused_sysbox_fs_fuse_mount_is_the_host_apparmor_profile(): void
+    {
+        $output = <<<'OUT'
+ Container shop  Creating 
+ Container shop  Created 
+ Container shop  Starting 
+ Container shop  Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: failed to pre-register with sysbox-fs: failed to pre-register container with sysbox-fs: rpc error: code = Internal desc = Initialization error for container-id 14eae9cf03e8d5b2cf82edaf803bceeea568f7768b883f2b6a752e4925fdecaf 
+Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: failed to pre-register with sysbox-fs: failed to pre-register container with sysbox-fs: rpc error: code = Internal desc = Initialization error for container-id 14eae9cf03e8d5b2cf82edaf803bceeea568f7768b883f2b6a752e4925fdecaf
+OUT;
+
+        foreach ([$output, FailureOutput::select($output)] as $given) {
+            $match = DeployFailureExplainer::match($given);
+
+            $this->assertSame('sysbox-fuse-mount-refused', $match['rule'] ?? null);
+            $this->assertStringContainsString('fusermount3 AppArmor profile', $match['message'] ?? '');
+            $this->assertStringContainsString('install-sysbox.sh', $match['message'] ?? '');
+            $this->assertStringContainsString('This is a problem on the server, not in the project', $match['message'] ?? '');
+        }
+    }
+
+    /** A container id in some other sentence is not sysbox-fs's initialization error. */
+    public function test_a_container_id_without_a_sysbox_fs_initialization_error_is_not_this_rule(): void
+    {
+        $this->assertNotSame(
+            'sysbox-fuse-mount-refused',
+            DeployFailureExplainer::match('Error: cannot find container-id a1b2c3 in the compose project')['rule'] ?? null
+        );
+    }
+
     /** Node's own ENOSYS is the application's, not a mount the runtime refused. */
     public function test_an_applications_function_not_implemented_is_not_a_lost_sysbox_fs(): void
     {
@@ -2929,7 +4155,7 @@ OUT;
     }
 
     /**
-     * PanelAlpha Monitoring problem group 0065926dc25056e1: `npm ci` for a Nuxt project could not read a tarball from
+     * `npm ci` for a Nuxt project could not read a tarball from
      * the mirror the repository's own package-lock.json pins, and the log quoted npm's block with no cause.
      */
     public function test_a_dependency_the_mirror_would_not_serve_names_the_registry_the_project_pins(): void
@@ -3011,5 +4237,154 @@ OUT;
             .'npm error A complete log of this run can be found in: /var/cache/pa-js/npm/_logs/x-debug-0.log';
 
         $this->assertNotSame('dependency-download-failed', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
+    /**
+     * antiwork/gumroad, as logged: `$app/utils/routes` is an alias Rolldown resolves to a path, and the file there is
+     * written by a Rails task (`rails js:export`) and ignored by git, so the asset build finds nothing to load.
+     */
+    public function test_a_vite_build_that_cannot_load_a_generated_file_names_it_and_its_importer(): void
+    {
+        $output = <<<'OUT'
+#18 164.2 error during build:
+#18 164.2 Build failed with 1 error:
+#18 164.2
+#18 164.2 [UNLOADABLE_DEPENDENCY] Could not load app/javascript/utils/routes
+#18 164.2    ╭─[ app/javascript/data/view_event.ts:4:25 ]
+#18 164.2    │
+#18 164.2  4 │ import * as Routes from '$app/utils/routes';
+#18 164.2    │                         ─────────┬─────────
+#18 164.2    │                                  ╰─────────── No such file or directory (os error 2)
+#18 164.2 ───╯
+#18 164.2
+#18 164.2     at aggregateBindingErrorsIntoJsError (file:///app/node_modules/rolldown/dist/shared/error-Dsqzw0Oa.mjs:49:18)
+#18 164.2     at async CAC.<anonymous> (file:///app/node_modules/vite/dist/node/cli.js:780:3) {
+#18 164.2   errors: [Getter/Setter]
+#18 164.2 }
+#18 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1
+OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('vite-unloadable-dependency', $match['rule'] ?? null);
+        $this->assertStringContainsString('cannot load `app/javascript/utils/routes`', $match['message'] ?? '');
+        $this->assertStringContainsString('`app/javascript/data/view_event.ts` imports', $match['message'] ?? '');
+        $this->assertStringContainsString('generated before the build', $match['message'] ?? '');
+    }
+
+    /** Without the importer's frame the path alone is still named. */
+    public function test_an_unloadable_dependency_without_its_importer_names_the_path(): void
+    {
+        $output = "[UNLOADABLE_DEPENDENCY] Could not load src/generated/api\nNo such file or directory (os error 2)\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('vite-unloadable-dependency', $match['rule'] ?? null);
+        $this->assertStringContainsString('cannot load `src/generated/api`:', $match['message'] ?? '');
+    }
+
+    /** A package's own file an install left out, or a load that failed for another reason, is not a file the project lacks. */
+    #[DataProvider('notAMissingProjectFileProvider')]
+    public function test_an_unloadable_dependency_that_is_not_a_missing_project_file_is_not_named(string $output): void
+    {
+        $this->assertNotSame('vite-unloadable-dependency', DeployFailureExplainer::match($output)['rule'] ?? null);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function notAMissingProjectFileProvider(): array
+    {
+        return [
+            'inside node_modules' => [
+                "[UNLOADABLE_DEPENDENCY] Could not load node_modules/some-lib/dist/index.mjs\nNo such file or directory (os error 2)\n",
+            ],
+            'another reason' => [
+                "[UNLOADABLE_DEPENDENCY] Could not load src/assets/logo.svg\n╭─[ src/App.tsx:1:18 ]\nPermission denied (os error 13)\n",
+            ],
+        ];
+    }
+
+    /**
+     * remux: a Tauri desktop member of the workspace probes pkg-config for
+     * `gdk-3.0 >= 3.22`. Installing GTK would not make the project deployable — the binary opens a window — so the
+     * message has to say that instead of naming a package to apt-get.
+     */
+    public function test_a_desktop_window_library_is_named_as_a_desktop_app_not_a_package_to_install(): void
+    {
+        $output = <<<'OUT'
+        error: failed to run custom build command for `gdk-sys v0.18.2`
+        Caused by:
+          process didn't exit successfully: `/app/target/release/build/gdk-sys/1aff4e379d38c557/out/build_script_build` (exit status: 1)
+          --- stderr
+          pkg-config exited with status code 1
+          > PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags gdk-3.0 'gdk-3.0 >= 3.22'
+          The system library `gdk-3.0` required by crate `gdk-sys` was not found.
+          The file `gdk-3.0.pc` needs to be installed and the PKG_CONFIG_PATH environment variable must contain its parent directory.
+        OUT;
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-desktop-toolkit', $match['rule'] ?? null);
+        $this->assertStringContainsString('The Rust dependency `gdk-sys` needs the GDK 3 window library', $match['message']);
+        $this->assertStringContainsString('(`gdk-3.0`)', $match['message']);
+        $this->assertStringContainsString('runs headless', $match['message']);
+        $this->assertStringNotContainsString('needs the system library `gdk-3.0` with its development headers', $match['message']);
+    }
+
+    /**
+     * luma-webos-launcher: the same probe for `sdl2`. The old wording of pkg-config-rs names the
+     * library the same way, and SDL2 is the same verdict — a window, not a server.
+     */
+    public function test_a_desktop_toolkit_probed_in_the_older_wording_is_recognised(): void
+    {
+        $output = "error: failed to run custom build command for `sdl2-sys v0.38.0`\n"
+            . "could not find system library 'sdl2' required by the 'sdl2-sys' crate\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-desktop-toolkit', $match['rule'] ?? null);
+        $this->assertStringContainsString('needs the SDL2 window and input library', $match['message']);
+    }
+
+    /** A library that is not a window toolkit keeps the install-package advice. */
+    public function test_a_library_outside_the_desktop_set_keeps_the_system_library_message(): void
+    {
+        $output = "error: failed to run custom build command for `libheif-sys v5.3.1+1.23.1`\n"
+            . "The system library `libheif` required by crate `libheif-sys` was not found.\n";
+
+        $match = DeployFailureExplainer::match($output);
+
+        $this->assertSame('rust-build-script-system-library', $match['rule'] ?? null);
+    }
+
+    /**
+     * gproxy: btls-sys with `prefix-symbols` builds BoringSSL and regenerates its symbol list
+     * with "go run ./util/pregenerate". Measured on btls 0.5.6 rev 609f955e: `can't run go: No such file or directory`,
+     * and bookworm's golang-go 1.19 then answers `invalid go version '1.25.8': must match format 1.23`.
+     */
+    public function test_a_boringssl_prefix_symbol_build_names_the_go_toolchain_it_needs(): void
+    {
+        $noGo = <<<'OUT'
+        error: failed to run custom build command for `btls-sys v0.5.6 (https://github.com/0x676e67/btls?rev=609f955e#609f955e)`
+        Caused by:
+          process didn't exit successfully: `/app/target/release/build/btls-sys/29e02d71a7a69abc/out/build_script_build` (exit status: 101)
+          --- stderr
+          boring-sys failed: could not generate BoringSSL's prefixed symbol list: can't run go: No such file or directory (os error 2)
+        OUT;
+
+        $match = DeployFailureExplainer::match($noGo);
+        $this->assertSame('rust-build-script-boringssl-prefix', $match['rule'] ?? null);
+        $this->assertStringContainsString('Go toolchain', $match['message']);
+        $this->assertStringContainsString('`prefix-symbols`', $match['message']);
+        $this->assertStringNotContainsString('its build script failed', $match['message']);
+
+        $tooOld = "  go: errors parsing go.mod:\n"
+            ."  /work/probe/target/debug/build/btls-sys/65207146b451a407/out/prefix-symbol-generator/go.mod:3: "
+            ."invalid go version '1.25.8': must match format 1.23\n"
+            ."  boring-sys failed: could not generate BoringSSL's prefixed symbol list: cd \"/work/out/prefix-symbol-generator\" "
+            ."&& \"go\" \"run\" \"./util/pregenerate\" \"include/openssl/prefix_symbols.h\" exited with status: 1\n";
+
+        $this->assertSame('rust-build-script-boringssl-prefix', DeployFailureExplainer::match($tooOld)['rule'] ?? null);
     }
 }

@@ -4,7 +4,8 @@ namespace App\Lib\Deploy\Port;
 
 /**
  * One entry of a Compose `ports:` or `expose:` list (`8080`, `"127.0.0.1:8080:80/tcp"`, `"${APP_PORT:-8090}:8000"`)
- * as its host and container port; a loopback binding publishes nothing, so it is no mapping.
+ * as its host and container port; a loopback binding publishes nothing, so it is no mapping. An entry naming only a
+ * container port (`"8000"`) publishes on an ephemeral host port Docker picks, so its host port is not the one to route.
  */
 final class PortMapping
 {
@@ -14,7 +15,15 @@ final class PortMapping
     /** `${VAR:?err}` or `${VAR?err}`: a variable Compose refuses to start without. */
     private const REQUIRED_VARIABLE = '\$\{[A-Za-z_][A-Za-z0-9_]*:?\?[^}]*\}';
 
-    private function __construct(public readonly int $hostPort, public readonly ?int $containerPort) {}
+    /**
+     * @param  bool  $hostPortNamed  whether the entry names the host port it is published on; a bare container port
+     *                               does not, and its `hostPort` is only the port the application listens on
+     */
+    private function __construct(
+        public readonly int $hostPort,
+        public readonly ?int $containerPort,
+        public readonly bool $hostPortNamed = true,
+    ) {}
 
     /**
      * @param  mixed  $mapping  one entry as Compose wrote it
@@ -22,7 +31,7 @@ final class PortMapping
     public static function parse($mapping): ?self
     {
         if (is_int($mapping)) {
-            return $mapping > 0 ? new self($mapping, null) : null;
+            return $mapping > 0 ? new self($mapping, null, false) : null;
         }
         if (is_array($mapping)) {
             return self::fromLongSyntax($mapping);
@@ -65,7 +74,7 @@ final class PortMapping
         }
         $published = $mapping['published'] ?? null;
         if ($published === null || $published === '') {
-            return new self($target, null);
+            return new self($target, null, false);
         }
         if (is_string($published) && preg_match('/^\s*'.self::REQUIRED_VARIABLE.'\s*$/', $published) === 1) {
             return new self($target, $target);
@@ -95,6 +104,7 @@ final class PortMapping
             return null;
         }
 
+        $containerOnly = count($parts) === 1;
         $containerPort = self::portOf((string) end($parts));
         $parts[count($parts) - 1] = self::withoutProtocol((string) end($parts));
         if (count($parts) === 3) {
@@ -102,7 +112,7 @@ final class PortMapping
         }
         $hostPort = self::portOf((string) array_shift($parts));
 
-        return $hostPort > 0 ? new self($hostPort, $containerPort ?: null) : null;
+        return $hostPort > 0 ? new self($hostPort, $containerPort ?: null, ! $containerOnly) : null;
     }
 
     /**

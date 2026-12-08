@@ -331,7 +331,7 @@ class ProjectsWordPressCopyTest extends TestCase
                     {
                         return new class($this, $domainModel) extends DomainProject
                         {
-                            public function create(): void {}
+                            public function create(bool $renderOnHost = true): void {}
                         };
                     }
 

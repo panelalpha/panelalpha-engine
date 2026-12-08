@@ -20,11 +20,16 @@ abstract class AbstractStorage implements BackupStorage
 
     abstract public function deletePrefix(string $prefix): void;
 
+    abstract public function listFiles(string $prefix): array;
+
     abstract public function exists(string $key): bool;
 
     abstract public function size(string $key): int;
 
     abstract public function test(): void;
+
+    /** test() for a store nothing may be written into: the location is reached and listed, and stays as it is. */
+    abstract public function testReadable(): void;
 
     /** Called once the container is deleted; a remote store keeps its location as it is. */
     public static function releaseLocation(BackupContainer $container): void {}

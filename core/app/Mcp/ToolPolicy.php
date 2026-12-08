@@ -55,6 +55,43 @@ class ToolPolicy
     ];
 
     /**
+     * The argument a destructive tool must be called with, set to `true`.
+     */
+    public const CONFIRM_ARGUMENT = 'confirm';
+
+    /**
+     * Operations besides every DELETE that throw something away for good, so
+     * an MCP call must carry `confirm: true` too. A purge empties the CDN's
+     * copy of a site; there is no undo.
+     *
+     * The REST API is not changed: the panel calls the same routes and asks
+     * its own user. The gate is the MCP tool's, see {@see requiresConfirmation()}.
+     *
+     * @var list<string>
+     */
+    public const CONFIRM_OPERATIONS = [
+        'POST /projects/{username}/domains/{domain}/cdn/purge',
+    ];
+
+    /**
+     * Whether an MCP call of this operation is refused unless it sends
+     * `confirm: true`: every DELETE, and {@see CONFIRM_OPERATIONS}. The
+     * `IsDestructive` annotation and the server's instructions only ask the
+     * assistant to check with the operator; this makes a call that did not
+     * say it did fail with 422 `confirm_required`, and delete nothing.
+     *
+     * `mcp:tool:generate` reads it to give such a tool a required `confirm`
+     * argument, and ApiTool reads it to refuse a call without one, so the two
+     * cannot disagree.
+     */
+    public static function requiresConfirmation(string $method, string $path): bool
+    {
+        $method = strtoupper($method);
+
+        return $method === 'DELETE' || in_array($method.' '.$path, self::CONFIRM_OPERATIONS, true);
+    }
+
+    /**
      * @param  array<string, mixed>  $config
      */
     public function __construct(private array $config = [])

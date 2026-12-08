@@ -116,6 +116,21 @@ class SystemSettingsHttpTest extends TestCase
         $this->assertNull(Setting::get('acme_email'));
     }
 
+    public function test_automatic_certificates_are_on_until_the_operator_turns_them_off(): void
+    {
+        $this->getJson('/api/system/ssl-config')->assertOk()->assertJsonPath('data.auto_issuance', true);
+
+        $this->putJson('/api/system/ssl-config', ['auto_issuance' => false])
+            ->assertOk()
+            ->assertJsonPath('data.auto_issuance', false);
+        $this->assertSame('0', Setting::get('ssl_auto_issuance'));
+
+        $this->putJson('/api/system/ssl-config', ['auto_issuance' => true])
+            ->assertOk()
+            ->assertJsonPath('data.auto_issuance', true);
+        $this->assertSame('1', Setting::get('ssl_auto_issuance'));
+    }
+
     public function test_ssl_config_refuses_a_base_domain_no_certificate_can_be_issued_for(): void
     {
         $this->putJson('/api/system/ssl-config', ['sites_base_domain' => 'localhost'])
@@ -193,15 +208,11 @@ class SystemSettingsHttpTest extends TestCase
         $this->assertNull($system->licenseKey);
     }
 
-    public function test_a_webserver_change_away_from_nginx_proxy_is_refused(): void
+    public function test_an_unknown_webserver_or_a_misplaced_serial_is_refused(): void
     {
         $this->putJson('/api/system/change-webserver', ['new_webserver' => 'caddy'])
             ->assertUnprocessable()
             ->assertJsonPath('errors.new_webserver.0', 'Invalid value');
-
-        $this->putJson('/api/system/change-webserver', ['new_webserver' => 'apache'])
-            ->assertUnprocessable()
-            ->assertJsonPath('errors.new_webserver.0', 'Switching the webserver away from nginx-proxy is temporarily disabled. Only nginx-proxy is supported right now (required for DinD projects).');
 
         $this->putJson('/api/system/change-webserver', ['new_webserver' => 'nginx-proxy', 'serial_number' => 'ABC'])
             ->assertUnprocessable()

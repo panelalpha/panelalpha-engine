@@ -1,11 +1,11 @@
 server {
 @forelse ($ips_v4 as $ip)
-    listen {{ $ip }}:80;
+    listen {{ $ip }}:{{ $http_port ?? 80 }};
 @empty
-    listen 80;
+    listen {{ $http_port ?? 80 }};
 @endforelse
 @foreach ($ips_v6 as $ip)
-    listen [{{ $ip }}]:80;
+    listen [{{ $ip }}]:{{ $http_port ?? 80 }};
 @endforeach
     server_name  {{ $domain }}@if (!empty($aliases)) {{ implode(' ', $aliases) }}@endif;
     access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx/{{ $domain }}/access.log combined;
@@ -25,6 +25,10 @@ server {
         default_type text/plain;
     }
 @endif
+    # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+    location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ {
+        return 404;
+    }
     location ^~ /phpmyadmin {
         proxy_set_header X-Real-IP $remote_addr;
 @if (!empty($cookie_isolation_location))
@@ -80,7 +84,12 @@ server {
             resolver 127.0.0.54 valid=30s;
             set $userhost {{ $user }};
             include fastcgi_params;
+            fastcgi_param  SERVER_SOFTWARE nginx;
             fastcgi_param  SCRIPT_FILENAME /home/{{ $user }}{{ $relative_document_root }}$fastcgi_script_name;
+@if (!empty($behind_front))
+            fastcgi_param  HTTPS $pa_forwarded_https if_not_empty;
+            fastcgi_param  SERVER_PORT $pa_forwarded_port;
+@endif
 @if (!empty($cookie_isolation_server))
             fastcgi_param  HTTP_COOKIE $pa_cookie;
 @endif
@@ -117,6 +126,9 @@ server {
 @if (!empty($cookie_isolation_server))
         {!! $cookie_isolation_server !!}
 @endif
+        location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ {
+            return 404;
+        }
         location ^~ /phpmyadmin {
             proxy_set_header X-Real-IP $remote_addr;
 @if (!empty($cookie_isolation_location))
@@ -168,6 +180,7 @@ server {
                 resolver 127.0.0.54 valid=30s;
                 set $userhost {{ $user }};
                 include fastcgi_params;
+                fastcgi_param  SERVER_SOFTWARE nginx;
                 fastcgi_param  SCRIPT_FILENAME /home/{{ $user }}{{ $relative_document_root }}$fastcgi_script_name;
 @if (!empty($cookie_isolation_server))
                 fastcgi_param  HTTP_COOKIE $pa_cookie;

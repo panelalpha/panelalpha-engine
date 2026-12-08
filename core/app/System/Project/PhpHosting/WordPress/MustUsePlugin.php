@@ -23,15 +23,54 @@ final class MustUsePlugin implements EnsuresMustUsePlugin
         if ($n !== $c && is_writable($f)) { file_put_contents($f, $n); }
         PHP;
 
+    /**
+     * Runs before WordPress loads in every WP-CLI run and tells WordPress that the webserver rewrites URLs: WP-CLI has
+     * no webserver, so WordPress takes mod_rewrite for missing and never writes its rules to .htaccess, and every pretty
+     * permalink (/shop/, /sample-page/) answers 404 on Apache. And rules WP-CLI regenerates (`wp rewrite structure`,
+     * `wp rewrite flush`, a plugin's activation) are written to .htaccess too, as WordPress's own settings page does.
+     * The must-use plugin does the same in a web request.
+     */
+    public const WEBSERVER_CONTEXT_ON_LOAD = <<<'PHP'
+        WP_CLI::add_wp_hook('got_rewrite', '__return_true');
+        WP_CLI::add_wp_hook('got_url_rewrite', '__return_true');
+        $pa_htaccess = static function () {
+            if (! is_multisite()) {
+                require_once ABSPATH . 'wp-admin/includes/misc.php';
+                save_mod_rewrite_rules();
+            }
+        };
+        WP_CLI::add_wp_hook('add_option_rewrite_rules', $pa_htaccess);
+        WP_CLI::add_wp_hook('update_option_rewrite_rules', $pa_htaccess);
+        PHP;
+
+    /** Set before WordPress loads in a WP-CLI run of a site served over HTTPS; see {@see webserverContext()}. */
+    public const HTTPS_ON_LOAD = "\$_SERVER['HTTPS'] = 'on';\n";
+
     public function __construct(
         private User $user,
     ) {}
 
+    /**
+     * What a WP-CLI run is told before WordPress loads: {@see WEBSERVER_CONTEXT_ON_LOAD}, and for a project whose main
+     * domain is served over HTTPS that the request came over HTTPS, as a visitor's does. Without it, a site saved as
+     * http:// spawns WP-CLI's cron run at http://<site>/wp-cron.php, which the front answers 301: cron never runs, and
+     * its lock keeps visits from spawning it for a minute.
+     */
+    public static function webserverContext(?User $user): string
+    {
+        try {
+            $https = $user?->getMainDomain()?->sslEnabled() ?? false;
+        } catch (\Throwable) {
+            // Only a hint for URLs WordPress builds: a run whose project cannot be read goes on without it.
+            $https = false;
+        }
+
+        return ($https ? self::HTTPS_ON_LOAD : '').self::WEBSERVER_CONTEXT_ON_LOAD;
+    }
+
     public function sourcePath(): string
     {
-        return resource_path(
-            'sources/github.com/wordpress/wordpress/files/wp-content/mu-plugins/panelalpha-app.php'
-        );
+        return resource_path('wordpress/panelalpha-app.php');
     }
 
     /**

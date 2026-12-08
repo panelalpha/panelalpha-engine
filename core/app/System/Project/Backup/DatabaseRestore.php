@@ -3,7 +3,6 @@
 namespace App\System\Project\Backup;
 
 use App\Support\JobBudget;
-use App\System\Services\Mysql\ImportAccount;
 use Throwable;
 
 /** Databases put back from dumps, each behind a dump of its own state taken first, so a failure can undo them all. */
@@ -15,8 +14,9 @@ final class DatabaseRestore
     private bool $undoFailed = false;
 
     public function __construct(
-        private ProjectDatabases $databases,
+        private DumpedDatabases $databases,
         private string $directory,
+        private string $dumpPrefix = 'pre-restore-',
     ) {}
 
     /** A database whose own restore fails is put back from its pre-restore dump at once and left out of rollBack(). */
@@ -25,15 +25,10 @@ final class DatabaseRestore
         $this->restoreBehindDump($name, fn () => $this->databases->restore($name, $sqlGzPath));
     }
 
-    /** restore() of a dump taken from $sourceName in another project, loaded into $name with its names rewritten. */
-    public function restoreCopy(string $sourceName, string $name, string $sqlGzPath, ImportAccount $account): void
+    /** restore() of $name filled by $load, such as a dump taken in another project loaded with its names rewritten. */
+    public function restoreBehindDump(string $name, callable $load): void
     {
-        $this->restoreBehindDump($name, fn () => $this->databases->restoreCopy($sourceName, $name, $sqlGzPath, $account));
-    }
-
-    private function restoreBehindDump(string $name, callable $load): void
-    {
-        $preRestoreDump = $this->directory.'pre-restore-'.$name.'.sql.gz';
+        $preRestoreDump = $this->directory.$this->dumpPrefix.$name.'.sql.gz';
         $this->databases->dump($name, $preRestoreDump);
         $this->undo[$name] = $preRestoreDump;
         try {

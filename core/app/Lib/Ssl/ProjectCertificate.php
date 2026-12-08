@@ -94,6 +94,7 @@ final class ProjectCertificate
     public static function plan(Domain $domain, bool $staging = false): array
     {
         $name = $domain->domain;
+        $ineligible = self::sslOffReason($domain) ?? self::issuer($staging)->ineligibleReason($name);
 
         return [
             'domain' => $name,
@@ -101,7 +102,8 @@ final class ProjectCertificate
             'account_email' => Issuers::email(),
             'challenge' => 'http-01',
             'challenge_url' => "http://{$name}/.well-known/acme-challenge/",
-            'ineligible_reason' => self::sslOffReason($domain) ?? self::issuer($staging)->ineligibleReason($name),
+            'ineligible_reason' => $ineligible,
+            'issuable' => $ineligible === null,
         ];
     }
 

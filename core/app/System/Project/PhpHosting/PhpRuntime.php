@@ -96,6 +96,7 @@ final class PhpRuntime
             ...WpCli::PHP_FLAGS,
             '/opt/wp-cli.phar',
             '--exec='.MustUsePlugin::MEND_ON_LOAD,
+            '--exec='.MustUsePlugin::webserverContext($user),
             ...$args,
         ], "{$uid}:{$gid}");
     }
@@ -120,7 +121,7 @@ final class PhpRuntime
             throw new \RuntimeException("No PHP version is available for account '{$this->project->username()}'.");
         }
 
-        $webserver = $this->project->system()->webserver()->getCurrentWebserver();
+        $webserver = $this->project->system()->webserver()->phpServingWebserver();
         switch ($webserver) {
             case 'litespeed':
             case 'openlitespeed':

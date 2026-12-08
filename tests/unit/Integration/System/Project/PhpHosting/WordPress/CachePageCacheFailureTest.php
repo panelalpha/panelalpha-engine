@@ -43,7 +43,7 @@ class CachePageCacheFailureTest extends TestCase
         $user->shouldReceive('project')->andReturn($project);
         $user->shouldReceive('getMainDomain')->andReturn($domain);
         $webserver = Mockery::mock(Webserver::class);
-        $webserver->shouldReceive('getCurrentWebserver')->andReturn('nginx');
+        $webserver->shouldReceive('phpServingWebserver')->andReturn('nginx');
         $system = Mockery::mock(System::class);
         $system->shouldReceive('webserver')->andReturn($webserver);
 

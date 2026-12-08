@@ -3,6 +3,7 @@
 namespace App\Http\Requests\System;
 
 use App\Http\Requests\Concerns\ChangesSettings;
+use App\Http\Requests\Concerns\RefusesUnknownFields;
 use App\Lib\Domains\DomainPlan;
 use App\Lib\Ssl\EngineAddressSettings;
 use Closure;
@@ -12,6 +13,7 @@ use Illuminate\Validation\Rule;
 class EngineAddressUpdateRequest extends FormRequest
 {
     use ChangesSettings;
+    use RefusesUnknownFields;
 
     public function authorize(): bool
     {
@@ -20,6 +22,7 @@ class EngineAddressUpdateRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
+        $this->refuseUnknownFields();
         foreach (['cert_domain', 'cert_email'] as $field) {
             if ($this->has($field) && $this->input($field) === null) {
                 $this->merge([$field => '']);

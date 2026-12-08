@@ -280,6 +280,16 @@ final class RootHost
         ]);
     }
 
+    /** @return list<string> */
+    public function changeProxyServer(string $engineDir, string $proxyServer, ?string $serialNumber): array
+    {
+        $serial = $serialNumber ?? '';
+
+        return $this->onHost(__FUNCTION__, [
+            Arguments::path($engineDir), Arguments::name($proxyServer), $serial === '' ? '' : Arguments::operand($serial),
+        ]);
+    }
+
     /**
      * `kill -0` on a host process.
      *

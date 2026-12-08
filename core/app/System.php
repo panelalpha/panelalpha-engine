@@ -18,6 +18,7 @@ use App\System\Projects;
 use App\System\Services\Exim;
 use App\System\Services\Modsec;
 use App\System\Services\Mysql;
+use App\System\Services\Pgsql;
 use App\System\Services\Php;
 use App\System\Services\PureFtpd;
 use App\System\Services\Sftp;
@@ -165,6 +166,11 @@ class System implements ProcessRunner
         return new Mysql($this);
     }
 
+    public function pgsql(): Pgsql
+    {
+        return new Pgsql($this);
+    }
+
     public function ftp(): PureFtpd
     {
         return new PureFtpd($this);
@@ -208,9 +214,19 @@ class System implements ProcessRunner
         return $this->webserver()->isChangeWebserverScriptRunning();
     }
 
+    public function runChangeProxyServerScript(string $proxyServer, ?string $serialNumber = null): void
+    {
+        $this->webserver()->runChangeProxyServerScript($proxyServer, $serialNumber);
+    }
+
     public function isWebserverActive(string $webserver): bool
     {
         return $this->webserver()->isActive($webserver);
+    }
+
+    public function isProxyServerActive(string $proxyServer): bool
+    {
+        return $this->webserver()->isProxyServerActive($proxyServer);
     }
 
     /**
@@ -470,6 +486,8 @@ class System implements ProcessRunner
      *   tail_stderr: ?string,
      *   from_version: ?string,
      *   to_version: ?string,
+     *   progress: ?int,
+     *   step: ?string,
      *   logs_path: string
      * }
      */

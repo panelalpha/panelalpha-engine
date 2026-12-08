@@ -16,10 +16,14 @@ class ProjectFiles extends AccountHome
     /** Root's, 700, directly under the homes and so on their filesystem: no account container mounts it. */
     private const string STAGE = '.panelalpha-restore-stage';
 
-    /** Runs on the job budget: a large ~/project outlasts exec()'s 600 s default. */
-    public function archive(string $dest): void
+    /**
+     * Runs on the job budget: a large ~/project outlasts exec()'s 600 s default.
+     *
+     * @return list<string> {@see archiveTree()}
+     */
+    public function archive(string $dest): array
     {
-        $this->project->system()->exec(ArchivePriority::configured()->createArchive($this->home(), $dest, 'project'), [], $this->deadline->stepSeconds());
+        return $this->archiveTree(ArchivePriority::configured()->createArchive($this->home(), $dest, 'project'));
     }
 
     /**
@@ -66,8 +70,12 @@ class ProjectFiles extends AccountHome
         $this->project->system()->exec(Privileged::hostFiles()->move($incoming, $live));
     }
 
+    /** The tree {@see swap()} set aside back in place; without one the swap never moved the live tree, which stays. */
     public function rollback(string $asideDir): void
     {
+        if (! $this->existsOnHost($this->path($asideDir))) {
+            return;
+        }
         $live = $this->home().'/project';
         $failed = $this->path(self::FAILED_RESTORE);
 

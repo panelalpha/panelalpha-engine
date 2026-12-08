@@ -15,6 +15,10 @@ SYSBOX_ARCH="${SYSBOX_ARCH:-$(dpkg --print-architecture 2>/dev/null || echo amd6
 SYSBOX_RELEASES="${SYSBOX_RELEASES:-https://api.github.com/repos/nestybox/sysbox/releases}"
 SYSBOX_DEB_URL="${SYSBOX_DEB_URL:-https://github.com/nestybox/sysbox/releases/download/v${SYSBOX_VERSION}/sysbox-ce_${SYSBOX_VERSION}.linux_${SYSBOX_ARCH}.deb}"
 SYSBOX_DEB_SHA256="${SYSBOX_DEB_SHA256:-}"
+# The default release's packages, checked by hand against GitHub's published digests: an install must not depend
+# on the GitHub API, whose 60 anonymous requests an hour per address a shared NAT or a busy host uses up.
+SYSBOX_PINNED_SHA256="${SYSBOX_PINNED_SHA256-0.7.2 amd64 50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9
+0.7.2 arm64 b565c1ae4fbd4df4892e771edf121e4308db5b4699402b45768d00cda52ea2e9}"
 DAEMON_JSON="${DAEMON_JSON:-/etc/docker/daemon.json}"
 SYSTEMD_UNIT_DIR="${SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
 USER_HOME_DIR="${USER_HOME_DIR:-/home}"
@@ -234,10 +238,17 @@ EOF
     fi
 }
 
-# The sha256 GitHub publishes for the release's package, unless SYSBOX_DEB_SHA256 names one.
+# The package's sha256: SYSBOX_DEB_SHA256, else the pinned one for this version and architecture, else the one GitHub
+# publishes for the release.
 sysbox_package_sha256() {
+    local pinned
     if [ -n "$SYSBOX_DEB_SHA256" ]; then
         echo "$SYSBOX_DEB_SHA256"
+        return 0
+    fi
+    pinned=$(awk -v v="$SYSBOX_VERSION" -v a="$SYSBOX_ARCH" '$1 == v && $2 == a { print $3; exit }' <<<"$SYSBOX_PINNED_SHA256")
+    if [ -n "$pinned" ]; then
+        echo "$pinned"
         return 0
     fi
     curl --proto '=https' -sSfL "${SYSBOX_RELEASES}/tags/v${SYSBOX_VERSION}" 2>/dev/null |
@@ -309,17 +320,37 @@ upgrade_sysbox() {
     log_info "Sysbox upgraded to ${SYSBOX_VERSION}"
 }
 
+# The engine's stacks again after the Docker restart, once the engine is
+# installed. On a fresh install this step runs before the installer writes .env
+# and picks the webserver, and `compose up` then printed an error for every
+# variable and included file it lacked ("USERS_MYSQL_ROOT_PASSWORD" variable is
+# not set, docker-compose.yml-webserver: no such file) and started nothing; the
+# installer starts the stack itself later.
 restart_panelalpha_stacks() {
-    if [ -f "/opt/panelalpha/shared-hosting/docker-compose.yml" ]; then
-        log_info "Restarting PanelAlpha containers after Docker restart..."
-        if [ -f "/opt/panelalpha/shared-hosting/scripts/container-manager.sh" ]; then
-            bash /opt/panelalpha/shared-hosting/scripts/container-manager.sh engine start
-            bash /opt/panelalpha/shared-hosting/scripts/container-manager.sh users up all
-        else
-            log_warn "Container manager script not found, starting containers manually..."
-            docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml up -d
-        fi
+    local dir=${PA_ENGINE_DIR:-/opt/panelalpha/shared-hosting}
+    [ -f "$dir/docker-compose.yml" ] || return 0
+    if ! engine_stack_installed "$dir"; then
+        log_info "The engine is not installed yet; the installer starts its containers"
+        return 0
     fi
+    log_info "Restarting PanelAlpha containers after Docker restart..."
+    if [ -f "$dir/scripts/container-manager.sh" ]; then
+        bash "$dir/scripts/container-manager.sh" engine start
+        bash "$dir/scripts/container-manager.sh" users up all
+    else
+        log_warn "Container manager script not found, starting containers manually..."
+        docker compose -f "$dir/docker-compose.yml" up -d
+    fi
+}
+
+# Whether compose can read the engine's stack: its .env and every file its
+# include: list names.
+engine_stack_installed() { # <engine dir>
+    local file
+    [ -f "$1/.env" ] || return 1
+    while read -r file; do
+        [ -f "$1/$file" ] || return 1
+    done < <(awk '/^include:/ { on = 1; next } on && /^[^[:space:]#-]/ { on = 0 } on && /^[[:space:]]*-[[:space:]]/ { sub(/^[[:space:]]*-[[:space:]]*/, ""); sub(/[[:space:]]+#.*/, ""); print }' "$1/docker-compose.yml")
 }
 
 # Main installation function

@@ -17,7 +17,7 @@ final class BackupCapture
     ) {}
 
     /**
-     * @return list<array{path: string, file: string, type: 'files'|'volume'|'database', name: string, scope?: string, docker_name?: string}>
+     * @return list<array{path: string, file: string, type: 'files'|'config'|'volume'|'database'|'pgsql_database', name: string, scope?: string, docker_name?: string}>
      */
     public function manifest(string $stagingDir): array
     {
@@ -25,6 +25,7 @@ final class BackupCapture
 
         if ($this->record->includeFiles()) {
             $files[] = $this->filesEntry($stagingDir);
+            array_push($files, ...$this->configEntries($stagingDir));
         }
 
         if (! $this->record->includeDatabases()) {
@@ -46,21 +47,36 @@ final class BackupCapture
             ];
         }
 
+        foreach ($this->content->pgsqlDatabases->names() as $database) {
+            $files[] = [
+                'path' => $stagingDir.'pgsql-database-'.$database.'.sql.gz',
+                'file' => 'pgsql-database-'.$database.'.sql.gz',
+                'type' => 'pgsql_database',
+                'name' => $database,
+            ];
+        }
+
         return $files;
     }
 
-    public function write(string $stagingDir): void
+    /** @return list<string> what tar warned about while it archived files that were being written, {@see AccountHome::archiveTree()} */
+    public function write(string $stagingDir): array
     {
+        $warnings = [];
         foreach ($this->manifest($stagingDir) as $file) {
             $this->deadline->assertTimeLeft();
             match ($file['type']) {
-                'files' => ($file['scope'] ?? null) === 'home'
+                'files' => array_push($warnings, ...(($file['scope'] ?? null) === 'home'
                     ? $this->content->home->archive($file['path'])
-                    : $this->content->files->archive($file['path']),
+                    : $this->content->files->archive($file['path']))),
+                'config' => array_push($warnings, ...$this->content->config->archive($file['path'])),
                 'volume' => $this->content->volumes->archive($file['docker_name'], $file['path']),
                 'database' => $this->content->databases->dump($file['name'], $file['path']),
+                'pgsql_database' => $this->content->pgsqlDatabases->dump($file['name'], $file['path']),
             };
         }
+
+        return $warnings;
     }
 
     public function requiredBytes(): int
@@ -72,7 +88,9 @@ final class BackupCapture
 
         $volumes = $this->project->runsInDind() ? count($this->content->volumes->names()) : 0;
 
-        return $estimate + ($volumes + count($this->content->databases->names())) * (100 * 1024 * 1024);
+        $databases = count($this->content->databases->names()) + count($this->content->pgsqlDatabases->names());
+
+        return $estimate + ($volumes + $databases) * (100 * 1024 * 1024);
     }
 
     /**
@@ -94,6 +112,25 @@ final class BackupCapture
                 'name' => 'home',
                 'scope' => 'home',
             ];
+    }
+
+    /**
+     * A classic home archive already holds ~/.panelalpha.
+     *
+     * @return list<array{path: string, file: string, type: string, name: string}>
+     */
+    private function configEntries(string $stagingDir): array
+    {
+        if (! $this->project->runsInDind() || ! $this->content->config->exists()) {
+            return [];
+        }
+
+        return [[
+            'path' => $stagingDir.'panelalpha.tar.gz',
+            'file' => 'panelalpha.tar.gz',
+            'type' => 'config',
+            'name' => 'panelalpha',
+        ]];
     }
 
     /**

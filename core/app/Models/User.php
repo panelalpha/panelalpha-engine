@@ -53,6 +53,9 @@ use Laravel\Sanctum\HasApiTokens;
  * @property Collection<array-key, MysqlSsoToken> $mysqlSsoTokens
  * @property Collection<array-key, MysqlDatabase> $mysqlDatabases
  * @property int $mysql_databases_count
+ * @property Collection<array-key, PgsqlUser> $pgsqlUsers
+ * @property Collection<array-key, PgsqlDatabase> $pgsqlDatabases
+ * @property int $pgsql_databases_count
  * @property Collection<array-key, IpAssigned> $assignedIpAddresses
  * @property Collection<int, Backup> $backups
  *
@@ -278,7 +281,12 @@ class User extends Authenticatable
 
     public function applyDeploySnapshotFrom(self $source): void
     {
-        $snapshot = self::copiedDeploySnapshot($source->getDetails());
+        $this->applyDeploySnapshot(self::copiedDeploySnapshot($source->getDetails()));
+    }
+
+    /** @param  array<string, mixed>  $snapshot  {@see copiedDeploySnapshot()} of the source's details */
+    public function applyDeploySnapshot(array $snapshot): void
+    {
         if ($snapshot === []) {
             return;
         }
@@ -421,9 +429,20 @@ class User extends Authenticatable
             return [];
         }
 
-        $details = $this->transformSecretStrings($details, $this->decryptSecretString(...));
+        return self::readDetails($details, (string) $this->username);
+    }
 
-        return $this->decryptJsonDetails($details);
+    /**
+     * A details document as stored, read as {@see getDetails()} reads it, for a project whose row is gone.
+     *
+     * @param  array<string, mixed>  $stored
+     * @return array<string, mixed>
+     */
+    public static function readDetails(array $stored, string $owner): array
+    {
+        $decrypt = static fn (string $value): ?string => self::decryptedSecret($value, $owner);
+
+        return self::decryptJsonDetails(self::transformSecretStrings($stored, $decrypt), $decrypt);
     }
 
     /** Another process may have written the details since this model read them: only what it changed is saved ({@see DetailsWrite}). */
@@ -478,7 +497,7 @@ class User extends Authenticatable
         $details = is_array($value) ? $value : [];
 
         $details = $this->keepUnreadableAppDatabasePassword($details);
-        $details = $this->transformSecretStrings($details, $this->encryptSecretString(...));
+        $details = self::transformSecretStrings($details, $this->encryptSecretString(...));
 
         $this->attributes['details'] = json_encode($this->encryptJsonDetails($details));
     }
@@ -490,7 +509,7 @@ class User extends Authenticatable
      * @param  callable(string): ?string  $transform
      * @return array<string, mixed>
      */
-    private function transformSecretStrings(array $details, callable $transform): array
+    private static function transformSecretStrings(array $details, callable $transform): array
     {
         foreach (self::SECRET_STRING_DETAILS as $key) {
             if (self::isNonEmptyString($details[$key] ?? null)) {
@@ -533,13 +552,14 @@ class User extends Authenticatable
 
     /**
      * @param  array<string, mixed>  $details
+     * @param  callable(string): ?string  $decrypt
      * @return array<string, mixed>
      */
-    private function decryptJsonDetails(array $details): array
+    private static function decryptJsonDetails(array $details, callable $decrypt): array
     {
         foreach (self::ENCRYPTED_JSON_DETAILS as $key) {
             if (isset($details[$key]) && is_string($details[$key])) {
-                $decoded = $this->decryptSecretString($details[$key]);
+                $decoded = $decrypt($details[$key]);
                 $decoded = $decoded !== null ? json_decode($decoded, true) : null;
                 $details[$key] = is_array($decoded) ? $decoded : [];
             }
@@ -676,6 +696,11 @@ class User extends Authenticatable
      */
     private function decryptSecretString(string $value): ?string
     {
+        return self::decryptedSecret($value, (string) $this->username);
+    }
+
+    private static function decryptedSecret(string $value, string $owner): ?string
+    {
         if (! str_starts_with($value, self::ENCRYPTED_SECRET_PREFIX)) {
             return $value;
         }
@@ -684,7 +709,7 @@ class User extends Authenticatable
             return Crypt::decryptString(substr($value, strlen(self::ENCRYPTED_SECRET_PREFIX)));
         } catch (\Throwable $e) {
             Log::warning(
-                "Could not decrypt stored secret for user '{$this->username}' "
+                "Could not decrypt stored secret for user '{$owner}' "
                     .'(APP_KEY rotated?): '.$e->getMessage()
             );
 
@@ -727,6 +752,12 @@ class User extends Authenticatable
         $qualified = $this->qualifyMysqlUser($name);
 
         return $this->mysqlUsers->contains('user', $qualified) ? $qualified : $name;
+    }
+
+    /** PostgreSQL databases and users carry the same prefix as MySQL ones. */
+    public function qualifyPgsqlName(string $name): string
+    {
+        return $this->withMysqlPrefix($name);
     }
 
     private function withMysqlPrefix(string $name): string
@@ -868,6 +899,16 @@ class User extends Authenticatable
     public function mysqlUsers(): HasMany
     {
         return $this->hasMany(MysqlUser::class);
+    }
+
+    public function pgsqlDatabases(): HasMany
+    {
+        return $this->hasMany(PgsqlDatabase::class);
+    }
+
+    public function pgsqlUsers(): HasMany
+    {
+        return $this->hasMany(PgsqlUser::class);
     }
 
     public function mysqlSsoTokens(): HasMany
@@ -1014,6 +1055,16 @@ class User extends Authenticatable
     public function setMysqlDatabasesLimit(?int $value): void
     {
         $this->setLimit(ResourceLimit::byKey('mysql_databases_limit'), $value);
+    }
+
+    public function getPgsqlDatabasesLimit(): ?int
+    {
+        return $this->limit(ResourceLimit::byKey('pgsql_databases_limit'));
+    }
+
+    public function setPgsqlDatabasesLimit(?int $value): void
+    {
+        $this->setLimit(ResourceLimit::byKey('pgsql_databases_limit'), $value);
     }
 
     public function getFtpAccountsLimit(): ?int
@@ -1173,6 +1224,7 @@ class User extends Authenticatable
             'device_write_bps' => $this->getDeviceWriteBps(),
             'bandwidth_limit' => $this->getBandwidthLimit(),
             'mysql_databases_limit' => $this->getMysqlDatabasesLimit(),
+            'pgsql_databases_limit' => $this->getPgsqlDatabasesLimit(),
             'ftp_accounts_limit' => $this->getFtpAccountsLimit(),
             'sftp_accounts_limit' => $this->getSftpAccountsLimit(),
             'addon_domains_limit' => $this->getAddonDomainsLimit(),
@@ -1658,11 +1710,42 @@ class User extends Authenticatable
     }
 
     /** 'https' when the recipe declares the app port speaks TLS, else null (plain http). */
-    public function getAppPortScheme(): ?string
+    public function getDeclaredAppPortScheme(): ?string
     {
         $scheme = $this->getDetails()['app_port_scheme'] ?? null;
 
         return $scheme === 'https' ? 'https' : null;
+    }
+
+    /**
+     * 'https' when a deploy's health probe found the app port answers only over TLS, which
+     * is how a project without a recipe gets an https upstream ({@see AppLauncher}); cleared
+     * when a later probe finds plain http on that port again.
+     */
+    public function getProbedAppPortScheme(): ?string
+    {
+        $scheme = $this->getDetails()['app_port_scheme_probed'] ?? null;
+
+        return $scheme === 'https' ? 'https' : null;
+    }
+
+    public function setProbedAppPortScheme(?string $value): void
+    {
+        $this->setDetails(['app_port_scheme_probed' => $value === 'https' ? 'https' : null]);
+    }
+
+    /** The recipe's declaration first; a probed https speaks for a project nobody wrote a recipe for. */
+    public function getAppPortScheme(): ?string
+    {
+        return $this->getDeclaredAppPortScheme() ?? $this->getProbedAppPortScheme();
+    }
+
+    /** 'recipe' when a recipe declared https, 'probe' when a deploy measured it, else null. */
+    public function appPortSchemeSource(): ?string
+    {
+        return $this->getDeclaredAppPortScheme() !== null
+            ? 'recipe'
+            : ($this->getProbedAppPortScheme() !== null ? 'probe' : null);
     }
 
     public function setAppPortScheme(?string $value): void

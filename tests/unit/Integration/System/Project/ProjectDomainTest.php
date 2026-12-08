@@ -110,6 +110,12 @@ class ProjectDomainTest extends TestCase
                     {
                     }
 
+                    /** No shared PHP webserver behind the front. */
+                    public function phpServerDriver(): ?WebserverInterface
+                    {
+                        return null;
+                    }
+
                     public function driver(?string $slug = null): WebserverInterface
                     {
                         return $this->driver;
@@ -241,6 +247,12 @@ class ProjectDomainTest extends TestCase
                     {
                     }
 
+                    /** No shared PHP webserver behind the front. */
+                    public function phpServerDriver(): ?WebserverInterface
+                    {
+                        return null;
+                    }
+
                     public function driver(?string $slug = null): WebserverInterface
                     {
                         return $this->driver;
@@ -249,6 +261,11 @@ class ProjectDomainTest extends TestCase
                     public function getCurrentWebserver(): string
                     {
                         return 'nginx-proxy';
+                    }
+
+                    public function phpServer(): string
+                    {
+                        return 'account';
                     }
                 };
             }
@@ -772,6 +789,12 @@ class ProjectDomainTest extends TestCase
                     {
                     }
 
+                    /** No shared PHP webserver behind the front. */
+                    public function phpServerDriver(): ?WebserverInterface
+                    {
+                        return null;
+                    }
+
                     public function driver(?string $slug = null): WebserverInterface
                     {
                         return $this->driver;
@@ -851,6 +874,32 @@ class ProjectDomainTest extends TestCase
         $user->setDetails(['template' => 'dind', 'UID' => 1001, 'GID' => 1001, ...$details]);
 
         return $user;
+    }
+
+    /** A renamed main domain keeps serving its old folder, so the new name gets no empty one beside it. */
+    public function test_a_renamed_main_domain_makes_no_folder_for_its_new_name(): void
+    {
+        $tmpRoot = sys_get_temp_dir() . '/pa-domain-renamed-' . bin2hex(random_bytes(4));
+        $home = $tmpRoot . '/home/alice';
+        mkdir($home . '/old.example.test/public_html', 0777, true);
+        $system = $this->phpHostingDomainRootSystem($tmpRoot);
+        $domain = $this->phpHostingAliceDomain();
+        $domain->setDocumentRoot('/old.example.test/public_html');
+
+        try {
+            (new Project($system, $this->phpHostingAlice()))->domain($domain)->createDomainRootDir();
+
+            $homeEntries = array_values(array_filter(
+                $system->requests,
+                static fn (array $argv): bool => LocalRoot::action($argv) === 'scripts.makeHomeEntry',
+            ));
+            $this->assertSame([Privileged::scripts()->makeHomeEntry($home . '/old.example.test', '0755', '1001:1001')], $homeEntries);
+            $this->assertNotContains($this->asAlice()->makeDirectories($home . '/alice.example.test'), $system->requests);
+            $this->assertDirectoryDoesNotExist($home . '/alice.example.test');
+            $this->assertSame([], preg_grep('/^template:/', $system->journal));
+        } finally {
+            $this->removeTree($tmpRoot);
+        }
     }
 
     private function phpHostingAliceDomain(): DomainModel
@@ -982,6 +1031,11 @@ class ProjectDomainTest extends TestCase
                     public function getCurrentWebserver(): string
                     {
                         return 'nginx-proxy';
+                    }
+
+                    public function phpServer(): string
+                    {
+                        return 'account';
                     }
                 };
             }

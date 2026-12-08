@@ -26,7 +26,7 @@ class PaemdPage
     public const CONFIG_BLOCK = 'panelalpha.yaml';
 
     /**
-     * Where the engine kept paemd pages before `resources/sources/`. Still read for
+     * Where the engine kept paemd pages before recipe directories. Still read for
      * pages written on a host by hand.
      */
     private const PAGES_DIR = '/opt/panelalpha/shared-hosting/paemd-pages';

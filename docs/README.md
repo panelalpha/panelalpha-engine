@@ -115,6 +115,7 @@ The main way to run PanelAlpha Engine is to connect an AI assistant and describe
 
 - **[Connecting your AI](04-connecting-your-ai/your-assistant.md)**: Connect an assistant after install and drive deployments, maintenance and server management from chat.
 - **[CLI commands](06-commands/pae-cli.md)**: `pae` on your VPS over SSH, and the REST API for software you build on top of the engine.
-- **[Getting Started](02-getting-started/install.md)**: Install, configure the engine, update, uninstall, how a deploy works, looking after a project, connecting to PanelAlpha Connect, telemetry and failed deploys.
-- **[Supported projects](07-supported-projects/project-types.md)**: Stacks the engine can run, workers that serve no website, what your repository needs, how detection works and the `panelalpha.yaml` a repository can add.
+- **[Getting Started](02-getting-started/install.md)**: Install, configure the engine, update, [move from Engine 1.0](02-getting-started/moving-from-engine-1.md), uninstall, how a deploy works, looking after a project, connecting to PanelAlpha Connect, telemetry and failed deploys.
+- **[Supported projects](07-supported-projects/project-types.md)**: Stacks the engine can run, workers that serve no website, what your repository needs, how detection works, the `panelalpha.yaml` a repository can add and the [app recipes](07-supported-projects/app-recipes.md) the engine downloads.
 - **[Capabilities](05-capabilities/connecting-with-git.md)**: Git, projects, backups, domains, databases, files, WordPress, monitoring, visitor statistics, security, Cloudflare and your own base images.
+- **[Request flow](05-capabilities/request-flow.md)**: proxy server → PHP webserver → PHP, how to choose the webserver that serves your PHP sites, and how to keep your own webserver at the edge.

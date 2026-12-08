@@ -13,6 +13,7 @@ use App\System\Project;
 use App\System\Project\Dind;
 use App\System\Project\Dind\Services\ServiceManager;
 use App\System\Project\Runtime;
+use App\System\Project\SiteIpAccess;
 use App\System\Project\SitePasswordProtection;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Http\Client\Request;
@@ -207,6 +208,22 @@ class CloudflareTunnelLifecycleTest extends TestCase
                 'noTLSVerify' => true,
             ],
         ], $this->pushedIngress()[1]);
+    }
+
+    public function test_a_site_with_ip_rules_is_hairpinned_through_its_vhost_too(): void
+    {
+        $this->answers = $this->attachAnswers();
+        $this->services->shouldReceive('configure', 'apply');
+        $rules = [SiteIpAccess::DETAIL => [['id' => 'r1', 'action' => 'allow', 'address' => TestNetwork::prefix(TestNetwork::public(9), 24), 'note' => null, 'created_at' => '']]];
+        $user = $this->user(self::CREDENTIALS + self::EXISTING_TUNNEL + $rules);
+        $domain = $this->makeMainDomain($user, 'shop.example.test');
+        $listen = TestNetwork::public(7);
+        $this->rule('shop.example.test', 443, 8080, $listen);
+        $this->tunnel($user, $domain, self::HOSTNAME, ['cloudflare_zone_id' => 'zone-id']);
+
+        Cloudflare::syncFromProxyRules($user, $domain);
+
+        $this->assertSame("https://{$listen}:443", $this->pushedIngress()[1]['service']);
     }
 
     public function test_a_password_protected_site_without_tls_is_hairpinned_through_an_account_address(): void

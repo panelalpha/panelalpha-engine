@@ -1,4 +1,7 @@
 FROM {{ image }}
+{{# python_install }}
+RUN {{ python_install }}
+{{/ python_install }}
 WORKDIR /app
 COPY . .
 {{ env }}

@@ -423,4 +423,6 @@ final class TranscriptMechanics implements DeployMechanics
         $this->record('persistSuccess()', 'persistSuccess');
         $this->userModel->setDetails(['deployment_status' => 'success', 'deployment_warnings' => []]);
     }
+
+    public function afterServing(): void {}
 }

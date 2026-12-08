@@ -3,6 +3,7 @@
 namespace App\Console\Commands\Mcp;
 
 use App\Mcp\Generator\SchemaReferences;
+use App\Mcp\ToolPolicy;
 use App\Mcp\Tools\Api\DownloadWindow;
 use App\Mcp\Tools\Api\UploadArguments;
 use Illuminate\Console\Command;
@@ -91,6 +92,10 @@ class GenerateApiToolsCommand extends Command
         'POST /projects/{username}/mysql/users' => ['name' => 'dbuser'],
         'PUT /projects/{username}/mysql/databases/{dbname}/rename' => ['name' => 'new_dbname'],
         'PUT /projects/{username}/mysql/users/{dbuser}/rename' => ['name' => 'new_dbuser'],
+        'POST /projects/{username}/pgsql/databases' => ['name' => 'dbname'],
+        'POST /projects/{username}/pgsql/users' => ['name' => 'dbuser'],
+        'PUT /projects/{username}/pgsql/databases/{dbname}/rename' => ['name' => 'new_dbname'],
+        'PUT /projects/{username}/pgsql/users/{dbuser}/rename' => ['name' => 'new_dbuser'],
         // A bug report names the project it is about in its body, and the API
         // spells that `project` because next to `title` and `contact` a bare
         // `name` would read as the reporter's. The tools have no such
@@ -106,7 +111,52 @@ class GenerateApiToolsCommand extends Command
         // tool calls it `admin_username`.
         'POST /wordpress/migrations' => ['username' => 'admin_username'],
         'POST /wordpress/migrations/test' => ['username' => 'admin_username'],
+        // Path `username` is the project, as everywhere; body `name` is the template's name in the store.
+        'POST /projects/{username}/templates' => ['name' => 'template'],
+        // An FTP account is the create tool's `user` on every FTP tool. The
+        // path parameter the API calls `ftpUser` is the same thing.
+        'PUT /projects/{username}/ftp-accounts/{ftpUser}' => ['ftpUser' => 'user'],
+        'DELETE /projects/{username}/ftp-accounts/{ftpUser}' => ['ftpUser' => 'user'],
+        // An SFTP account is the create tool's `sftp_username` on every SFTP
+        // tool (the body field the API already documents; its path parameter
+        // is `sftpUser`).
+        'PUT /projects/{username}/sftp-accounts/{sftpUser}' => ['sftpUser' => 'sftp_username'],
+        'DELETE /projects/{username}/sftp-accounts/{sftpUser}' => ['sftpUser' => 'sftp_username'],
+        'POST /projects/{username}/sftp-accounts/{sftpUser}/kill-sessions' => ['sftpUser' => 'sftp_username'],
     ];
+
+    /**
+     * Former tool argument names a tool keeps accepting, per operation: the
+     * API parameter whose old tool name stays an alias.
+     *
+     * A rename fixes the schema but breaks a client written against the old
+     * one, so the old spelling is still taken and mapped to the argument that
+     * replaced it. It is not advertised -- a model sees one name per thing --
+     * and it is explicit per operation: accepting an API parameter's name
+     * everywhere would let `username` through on every tool that takes
+     * `name`, which is the mistake the renames exist to prevent.
+     *
+     * An entry whose parameter the operation does not take, or whose
+     * parameter has no rename (its old name is its name), stops generation.
+     *
+     * Public because the tests read it, as they read ARGUMENT_NAMES.
+     *
+     * @var array<string, list<string>>
+     */
+    public const LEGACY_ARGUMENT_NAMES = [
+        'PUT /projects/{username}/ftp-accounts/{ftpUser}' => ['ftpUser'],
+        'DELETE /projects/{username}/ftp-accounts/{ftpUser}' => ['ftpUser'],
+        'PUT /projects/{username}/sftp-accounts/{sftpUser}' => ['sftpUser'],
+        'DELETE /projects/{username}/sftp-accounts/{sftpUser}' => ['sftpUser'],
+        'POST /projects/{username}/sftp-accounts/{sftpUser}/kill-sessions' => ['sftpUser'],
+    ];
+
+    /**
+     * What a destructive tool says about its `confirm` argument. Short: every
+     * client reads it on every connect, once per destructive tool.
+     */
+    public const CONFIRM_DESCRIPTION = 'Must be true, and sent only once the operator agreed: this cannot be undone. '
+        .'Without it the call is refused with 422 confirm_required and nothing changes.';
 
     /** Where a `$ref` property points: the document's component schemas. */
     private SchemaReferences $references;
@@ -342,7 +392,7 @@ class GenerateApiToolsCommand extends Command
      */
     private function render(array $op, string $name, string $class, string $group): string
     {
-        [$pathParams, $queryParams, $bodyParams, $fileParams, $schema, $argumentNames, $defaults] = $this->parameters($op);
+        [$pathParams, $queryParams, $bodyParams, $fileParams, $schema, $argumentNames, $defaults, $aliases] = $this->parameters($op);
 
         $annotations = $this->annotations($op['method'], $op['path']);
         $description = $this->description($op);
@@ -371,6 +421,7 @@ class GenerateApiToolsCommand extends Command
         $methods[] = $this->arrayMethod('bodyParams', $bodyParams);
         $methods[] = $this->arrayMethod('fileParams', $fileParams);
         $methods[] = $this->mapMethod('argumentNames', $argumentNames);
+        $methods[] = $this->mapMethod('argumentAliases', $aliases);
         $methods[] = $this->mapMethod('defaults', $defaults);
         $methods[] = $this->returnsFile($op) ? <<<'PHP'
                 protected function returnsFile(): bool
@@ -533,7 +584,7 @@ class GenerateApiToolsCommand extends Command
 
     /**
      * @param  array<string, mixed>  $op
-     * @return array{0: array<int,string>, 1: array<int,string>, 2: array<int,string>, 3: array<int,string>, 4: array<int,string>, 5: array<string,string>, 6: array<string,string>}
+     * @return array{0: array<int,string>, 1: array<int,string>, 2: array<int,string>, 3: array<int,string>, 4: array<int,string>, 5: array<string,string>, 6: array<string,string>, 7: array<string,string>}
      */
     private function parameters(array $op): array
     {
@@ -542,6 +593,9 @@ class GenerateApiToolsCommand extends Command
         $seen = [];
         $argumentNames = [];
         $defaults = [];
+        // A destructive operation's `confirm` is required, whoever declares it.
+        $confirms = ToolPolicy::requiresConfirmation((string) $op['method'], (string) $op['path']);
+        $confirmed = fn (string $name, bool $required): bool => $required || ($confirms && $name === ToolPolicy::CONFIRM_ARGUMENT);
 
         foreach ((array) $op['parameters'] as $p) {
             if (! is_array($p) || ! isset($p['name'])) {
@@ -582,7 +636,7 @@ class GenerateApiToolsCommand extends Command
                 $op,
                 $name,
                 $definition,
-                (bool) ($p['required'] ?? $in === 'path'),
+                $confirmed($name, (bool) ($p['required'] ?? $in === 'path')),
                 $p['description'] ?? null,
                 $argumentNames
             );
@@ -610,7 +664,7 @@ class GenerateApiToolsCommand extends Command
                 $op,
                 $name,
                 is_array($prop) ? $prop : [],
-                in_array($name, $required, true),
+                $confirmed($name, in_array($name, $required, true)),
                 is_array($prop) ? ($prop['description'] ?? null) : null,
                 $argumentNames
             );
@@ -647,10 +701,16 @@ class GenerateApiToolsCommand extends Command
                 $op,
                 $name,
                 $prop,
-                in_array($name, $multipartRequired, true),
+                $confirmed($name, in_array($name, $multipartRequired, true)),
                 $prop['description'] ?? null,
                 $argumentNames
             );
+        }
+
+        // The tool's own `confirm`, checked by ApiTool and not sent to the API,
+        // unless the endpoint takes one of its own (then that one is required above).
+        if ($confirms && ! in_array(ToolPolicy::CONFIRM_ARGUMENT, [...$query, ...$body], true)) {
+            $schema[] = $this->schemaLine(ToolPolicy::CONFIRM_ARGUMENT, ['type' => 'boolean'], true, self::CONFIRM_DESCRIPTION);
         }
 
         // A file response is read one window at a time; see DownloadWindow.
@@ -678,7 +738,47 @@ class GenerateApiToolsCommand extends Command
             );
         }
 
-        return [$path, $query, $body, $files, $schema, $argumentNames, $defaults];
+        $aliases = $this->argumentAliasesFor($op, [...$path, ...$query, ...$body]);
+
+        return [$path, $query, $body, $files, $schema, $argumentNames, $defaults, $aliases];
+    }
+
+    /**
+     * The former tool names this operation still accepts, as alias => the
+     * argument that replaced it, from {@see LEGACY_ARGUMENT_NAMES}.
+     *
+     * An alias for a parameter the operation does not take would be an
+     * argument nothing reads; an alias for a parameter that was never renamed
+     * would name the argument itself. Both stop generation rather than produce
+     * a tool that silently ignores what a client sends.
+     *
+     * @param  array<string, mixed>  $op
+     * @param  array<int, string>  $declared  API parameter names the tool takes.
+     * @return array<string, string>
+     */
+    private function argumentAliasesFor(array $op, array $declared): array
+    {
+        $aliases = [];
+
+        foreach (self::LEGACY_ARGUMENT_NAMES["{$op['method']} {$op['path']}"] ?? [] as $apiName) {
+            $argument = $this->argumentName($op, $apiName);
+
+            if (! in_array($apiName, $declared, true)) {
+                throw new \RuntimeException(
+                    "{$op['method']} {$op['path']}: `{$apiName}` is listed in LEGACY_ARGUMENT_NAMES but is not a parameter of this operation."
+                );
+            }
+
+            if ($argument === $apiName) {
+                throw new \RuntimeException(
+                    "{$op['method']} {$op['path']}: `{$apiName}` is listed in LEGACY_ARGUMENT_NAMES but is not renamed, so its old name is its name."
+                );
+            }
+
+            $aliases[$apiName] = $argument;
+        }
+
+        return $aliases;
     }
 
     /**

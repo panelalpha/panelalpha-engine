@@ -647,12 +647,48 @@ final class DotnetRuntime implements Runtime
         $framework = $target === null ? null : self::publishFramework($projectDir, $target);
         $solutionDir = $target === null ? null : self::solutionDir($projectDir, $target);
 
-        return 'echo '.escapeshellarg(self::AUDIT_TARGETS).' > '.self::AUDIT_TARGETS_FILE.' && '
+        return ($projectDir === '' ? '' : self::pinFallback($projectDir))
+            .'echo '.escapeshellarg(self::AUDIT_TARGETS).' > '.self::AUDIT_TARGETS_FILE.' && '
             .'dotnet publish'.($target === null ? '' : ' '.escapeshellarg($target))
             .($framework === null ? '' : ' -f '.$framework)
             .($solutionDir === null ? '' : ' -p:SolutionDir="$PWD/'.($solutionDir === '.' ? '' : $solutionDir.'/').'"')
             .' -c Release -o '.self::PUBLISH_DIR.' --nologo'
             .' -p:CustomAfterMicrosoftCommonTargets='.self::AUDIT_TARGETS_FILE;
+    }
+
+    /**
+     * Lets the image's SDK build when global.json pins one it does not have, or '' when nothing is pinned.
+     *
+     * The pin chooses the image (`sdk:10.0`), but MCR ships only the newest feature band under that tag (10.0.404) and
+     * publishes no image for an older band, so `10.0.114` with `rollForward: disable` or `latestPatch` stops the build
+     * with exit 155 (CalcpadCE, NodePilot). Only when `dotnet --version` cannot resolve the pin is the version dropped
+     * from the build's copy of global.json; the rest of it (msbuild-sdks, allowPrerelease) stays.
+     */
+    private static function pinFallback(string $projectDir): string
+    {
+        $raw = AccountHomeRead::contents(rtrim($projectDir, '/').'/global.json');
+        $global = is_string($raw) ? json_decode($raw, true) : null;
+        $sdk = is_array($global) ? ($global['sdk'] ?? null) : null;
+        $pinned = is_array($sdk) ? ($sdk['version'] ?? null) : null;
+        if (! is_string($pinned) || preg_match('/^\d+\.\d+\.\d+[\w.-]*$/', $pinned) !== 1) {
+            return '';
+        }
+
+        unset($sdk['version'], $sdk['rollForward']);
+        if ($sdk === []) {
+            unset($global['sdk']);
+        } else {
+            $global['sdk'] = $sdk;
+        }
+        $relaxed = $global === [] ? '{}' : json_encode($global, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if (! is_string($relaxed)) {
+            return '';
+        }
+
+        $warning = 'global.json pins .NET SDK '.$pinned.', which this image does not have; building with SDK';
+
+        return '{ dotnet --version >/dev/null 2>&1 || { echo '.escapeshellarg($relaxed).' > global.json'
+            .' && echo "'.$warning.' $(dotnet --version)" >&2; }; } && ';
     }
 
     /**

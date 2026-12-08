@@ -16,6 +16,8 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Name('backup_list')]
 #[Description(<<<'MARKDOWN'
     List backups for a project
+
+    The project's backups, newest first. Each carries `encryption`, how the secret values of its manifest are sealed, as the engine recorded it when it wrote the manifest (no store is read): null for plain, `{cipher, key_fingerprint, readable}` for one sealed with a backup key, or `{"recorded": false}` for a backup written before the engine recorded this, which is unknown and not plain. A token scoped to the project sees it too: a fingerprint names a key and is not one.
     MARKDOWN)]
 #[IsReadOnly]
 #[IsIdempotent]

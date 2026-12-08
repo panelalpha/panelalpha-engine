@@ -263,7 +263,7 @@ class JavaRuntimeTest extends TestCase
         $this->assertSame('17-maven', JavaRuntime::toolchainIn('maven', 17, 18));
         $this->assertSame('8-maven', JavaRuntime::toolchainIn('maven', 8, 21));
         $this->assertSame('17-maven', JavaRuntime::toolchainIn('maven', 0, 21, newest: true));
-        $this->assertSame('17-gradle', JavaRuntime::toolchainIn('gradle', 0, 21));
+        $this->assertSame('11-gradle', JavaRuntime::toolchainIn('gradle', 0, 21));
         $this->assertNull(JavaRuntime::toolchainIn('maven', 22, 25));
     }
 

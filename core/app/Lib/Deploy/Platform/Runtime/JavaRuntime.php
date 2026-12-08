@@ -300,7 +300,7 @@ final class JavaRuntime implements Runtime
 
     /**
      * `JavaLanguageVersion.of(N)` or `jvmToolchain(N)`, N possibly a gradle.properties name or a script's own
-     * variable around one, when catalogued.
+     * variable or constant around one, when catalogued.
      *
      * @return array{0: int, 1: string}|null
      */
@@ -310,10 +310,14 @@ final class JavaRuntime implements Runtime
             $properties = self::gradleProperties($projectDir);
             $declared = [];
             foreach ($m[1] as $value) {
-                $name = explode('.', $value)[0];
+                $name = self::referenceName($value);
                 $declared[] = ctype_digit($value)
                     ? (int) $value
-                    : self::release($properties[$name] ?? self::scriptVariable($scripts, $properties, $name) ?? '');
+                    : self::release($properties[$name]
+                        ?? self::scriptVariable($scripts, $properties, $name)
+                        ?? self::scriptLiteral($scripts, $name)
+                        ?? self::extLiteral($scripts, $name)
+                        ?? '');
             }
             $declared = array_filter($declared);
             $jdk = $declared === [] ? 0 : max($declared);
@@ -340,6 +344,42 @@ final class JavaRuntime implements Runtime
         }
 
         return $properties[$m[1]] ?? null;
+    }
+
+    /**
+     * `val masterJavaVersion = 27`: a convention plugin's own constant in front of the version, which neither
+     * a gradle.properties lookup nor a literal argument above can follow (axelix's `buildSrc` pins Java this way).
+     */
+    private static function scriptLiteral(string $scripts, string $token): ?string
+    {
+        $pattern = '/\b(?:val|var|def|int|long|String)\s+'.preg_quote($token, '/').'\s*(?::\s*[\w.<>]+\s*)?=\s*(\d+)\b/';
+
+        return preg_match($pattern, $scripts, $m) === 1 ? $m[1] : null;
+    }
+
+    /**
+     * `jvmVersion = 27` set on the project instead of in a local: MarginaliaSearch declares it in `ext { }` in the
+     * root script and reads it as `JavaLanguageVersion.of(rootProject.ext.jvmVersion)`, so it carries no
+     * `val`/`def` for scriptLiteral() to find and the version was invisible.
+     */
+    private static function extLiteral(string $scripts, string $token): ?string
+    {
+        $pattern = '/^[ \t]*'.preg_quote($token, '/').'[ \t]*=[ \t]*(\d+)[ \t]*$/m';
+
+        return preg_match($pattern, $scripts, $m) === 1 ? $m[1] : null;
+    }
+
+    /**
+     * The property a reference names: `rootProject.ext.jvmVersion` and `project.jvmVersion` name `jvmVersion`,
+     * anything else its first segment (`javaVersion`), as before.
+     */
+    private static function referenceName(string $value): string
+    {
+        if (preg_match('/^(?:rootProject|project)(?:\.ext)?\.(\w+)$/', $value, $m) === 1) {
+            return $m[1];
+        }
+
+        return explode('.', $value)[0];
     }
 
     /** @return array{0: int, 1: string}|null */

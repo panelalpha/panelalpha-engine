@@ -23,9 +23,10 @@ use OpenApi\Attributes as OA;
         A body sent as JSON that does not parse is refused with 400 and `code:
         invalid_json` before the call does anything.
 
-        Note that `mysql/users` and `app/users` are *not* the renamed resource:
-        they are MySQL accounts and accounts inside the deployed application
-        respectively, and keep their names.
+        Note that `mysql/users`, `pgsql/users` and `app/users` are *not* the
+        renamed resource: they are MySQL accounts, PostgreSQL accounts and
+        accounts inside the deployed application respectively, and keep their
+        names.
         MARKDOWN,
 )]
 #[OA\Server(url: '/api')]
@@ -45,6 +46,10 @@ use OpenApi\Attributes as OA;
 #[OA\Tag(name: 'MySQL Users', description: 'MySQL user management')]
 #[OA\Tag(name: 'MySQL Privileges', description: 'MySQL privilege management')]
 #[OA\Tag(name: 'MySQL Server', description: 'MySQL server info and phpMyAdmin SSO')]
+#[OA\Tag(name: 'PostgreSQL Databases', description: 'PostgreSQL database management')]
+#[OA\Tag(name: 'PostgreSQL Users', description: 'PostgreSQL user management')]
+#[OA\Tag(name: 'PostgreSQL Privileges', description: 'PostgreSQL privilege management')]
+#[OA\Tag(name: 'PostgreSQL Server', description: 'PostgreSQL server info')]
 #[OA\Tag(name: 'FTP Accounts', description: 'FTP account management')]
 #[OA\Tag(name: 'SFTP Accounts', description: 'SFTP account management')]
 #[OA\Tag(name: 'Cron Jobs', description: 'Cron job management')]

@@ -15,7 +15,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
 #[Name('system_webserver_change')]
 #[Description(<<<'MARKDOWN'
-    Change the active webserver
+    Change the webserver that serves PHP sites (deprecated: PUT /system/php-webserver)
+
+    The earlier spelling of PUT /system/php-webserver, kept for existing clients: `new_webserver` is the PHP webserver, and `nginx-proxy` is accepted for `account`. The proxy server stays nginx-proxy whatever is chosen.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]
@@ -38,6 +40,7 @@ class SystemWebserverChangeTool extends ApiTool
     {
         return [
             'new_webserver',
+            'serial_number',
         ];
     }
 
@@ -47,7 +50,8 @@ class SystemWebserverChangeTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'new_webserver' => $schema->string()->description('Only nginx-proxy is accepted on this engine; every other webserver is temporarily refused. One of: nginx-proxy.')->required(),
+            'new_webserver' => $schema->string()->description('The PHP webserver: nginx-proxy/account (Apache per account, default), apache, nginx, litespeed or openlitespeed. One of: nginx-proxy, account, apache, nginx, litespeed, openlitespeed.')->required(),
+            'serial_number' => $schema->string()->description('LiteSpeed only: its serial number.'),
         ];
     }
 }

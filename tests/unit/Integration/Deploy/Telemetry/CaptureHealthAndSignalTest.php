@@ -136,6 +136,17 @@ class CaptureHealthAndSignalTest extends TestCase
         $this->assertSame('health-degraded', $this->spooled()[0]['failure']['rule']);
     }
 
+    public function test_a_health_finding_says_which_check_failed_instead_of_arriving_without_a_cause(): void
+    {
+        $this->account();
+
+        Telemetry::captureHealth($this->username, $this->failingChecks('stopped'));
+
+        $failure = $this->spooled()[0]['failure'];
+        $this->assertSame('health-stopped', $failure['rule']);
+        $this->assertSame('The site serves a placeholder.', $failure['message']);
+    }
+
     public function test_a_health_finding_with_telemetry_off_queues_nothing(): void
     {
         config(['telemetry.enabled' => false]);

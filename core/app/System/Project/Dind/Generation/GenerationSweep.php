@@ -279,6 +279,8 @@ final class GenerationSweep
         $rules = array_values(array_map('intval', (array) ($next['rules'] ?? [])));
         $map = self::trafficMap($next, $back);
         if ($rules === [] || $map === []) {
+            self::pointAppLiteBack($project, $next, $back);
+
             return true;
         }
         $silent = self::silentWhileTheCopyServes($project, $map, $wait ?? self::$backAnswerSeconds);
@@ -291,8 +293,30 @@ final class GenerationSweep
             return false;
         }
         (new RouteSwitch($project->system(), $project->username()))->move($map, $rules);
+        self::pointAppLiteBack($project, $next, $back);
 
         return true;
+    }
+
+    /**
+     * The panel's own front followed the copy with the rules ({@see AppLiteUpstream}): back where it came from, before
+     * the copy it names is removed.
+     *
+     * @param  array<string, mixed>  $next  the NEXT entry
+     */
+    private static function pointAppLiteBack(DindProject $project, array $next, ?int $back): void
+    {
+        $from = $next['app_lite'] ?? null;
+        if (! is_int($from) || $from < 1) {
+            return;
+        }
+        $routed = $next['routed'] ?? null;
+        try {
+            (new AppLiteUpstream($project->system()->webserver(), $project->username()))
+                ->moveTo($back ?? (is_int($routed) ? $routed : $from));
+        } catch (\Throwable $e) {
+            Log::warning("Could not point the panel's own address back for {$project->username()}: ".$e->getMessage());
+        }
     }
 
     /**

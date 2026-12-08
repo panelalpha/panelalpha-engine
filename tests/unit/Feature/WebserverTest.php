@@ -43,14 +43,37 @@ class WebserverTest extends TestCase
         $this->assertContains($response->getStatusCode(), [400, 422]);
     }
 
-    public function test_reject_non_nginx_proxy_webserver_change(): void
+    public function test_reject_unknown_webserver_change(): void
     {
         $this->authenticate();
         $response = $this->putJson('/api/system/change-webserver', [
-            'new_webserver' => 'nginx',
+            'new_webserver' => 'caddy',
         ]);
         $response->assertStatus(422);
         $response->assertJsonValidationErrors(['new_webserver']);
+    }
+
+    public function test_get_the_request_flow(): void
+    {
+        $this->authenticate();
+        $response = $this->getJson('/api/system/webserver');
+        $response->assertStatus(200);
+
+        $this->assertSame('nginx-proxy', $response->json('data.proxy_server'));
+        $this->assertContains($response->json('data.php_webserver'), ['account', 'apache', 'nginx', 'litespeed', 'openlitespeed']);
+        $this->assertContains($response->json('data.php.runtime'), ['php-fpm', 'lsphp']);
+        $this->assertIsArray($response->json('data.php.versions'));
+        $this->assertSame($response->json('data.php_webserver'), $this->getJson('/api/system/info')->json('data.webserver.php_webserver'));
+    }
+
+    public function test_reject_a_php_webserver_that_is_not_one(): void
+    {
+        $this->authenticate();
+        foreach (['nginx-proxy', 'not-a-real-webserver-xyz'] as $value) {
+            $response = $this->putJson('/api/system/php-webserver', ['php_webserver' => $value]);
+            $response->assertStatus(422);
+            $response->assertJsonValidationErrors(['php_webserver']);
+        }
     }
 
     public function test_reject_empty_webserver_config_update(): void

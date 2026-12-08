@@ -327,9 +327,22 @@ final class AccountDaemon
         $this->run($this->docker()->pruneImages(), $timeout);
     }
 
-    public function pruneBuildCache(int $timeout = self::PRUNE_TIMEOUT_SECONDS): void
+    /** @return int the bytes freed */
+    public function pruneBuildCache(int $timeout = self::PRUNE_TIMEOUT_SECONDS): int
     {
-        $this->run($this->docker()->pruneBuildCache(), $timeout);
+        return self::reclaimedBytes($this->run($this->docker()->pruneBuildCache(), $timeout));
+    }
+
+    /** @return int the bytes freed, the least recently used cache first, until what is left fits in $bytes */
+    public function pruneBuildCacheAbove(int $bytes, int $timeout = self::PRUNE_TIMEOUT_SECONDS): int
+    {
+        return self::reclaimedBytes($this->run($this->docker()->pruneBuildCacheAbove($bytes), $timeout));
+    }
+
+    /** The `Total reclaimed space: <n>B` line a prune answers with; 0 when it is not there. */
+    public static function reclaimedBytes(string $output): int
+    {
+        return preg_match('/^Total reclaimed space: (\d+)B$/m', $output, $m) === 1 ? (int) $m[1] : 0;
     }
 
     /** `docker system prune -af`, and the anonymous volumes with $volumes. */

@@ -1,0 +1,79 @@
+|     ^^^^^^^^^^^^^^ unreachable expression
+|
+= note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+warning: `omni-sandbox` (bin "sandbox-exec") generated 1 warning
+Compiling omni-fireflies-connector v0.1.0 (/app/connectors/fireflies)
+error[E0063]: missing field `admin_access` in initializer of `SearchRequest`
+--> benchmarks/src/search_client/mod.rs:84:5
+|
+84 |     SearchRequest {
+|     ^^^^^^^^^^^^^ missing `admin_access`
+For more information about this error, try `rustc --explain E0063`.
+error: could not compile `omni-benchmarks` (bin "benchmark") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+warning: unused dependency `config`
+--> benchmarks/Cargo.toml:42:1
+|
+42 | config = "0.14"
+| ^^^^^^^^^^^^^^^
+|
+= note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `config`
+warning: unused dependency `csv`
+--> benchmarks/Cargo.toml:24:1
+|
+24 | csv = "1.3"
+| ^^^^^^^^^^^
+|
+help: consider removing the dependency on `csv`
+warning: unused dependency `tempfile`
+--> benchmarks/Cargo.toml:39:1
+|
+39 | tempfile = "3.8"
+| ^^^^^^^^^^^^^^^^
+|
+help: consider removing the dependency on `tempfile`
+warning: `omni-benchmarks` (manifest) generated 3 warnings
+warning: unused dependency `dotenvy`
+--> cli/Cargo.toml:21:1
+|
+21 | dotenvy.workspace = true
+| ^^^^^^^
+|
+= note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `dotenvy`
+warning: unused dependency `thiserror`
+--> cli/Cargo.toml:16:1
+|
+16 | thiserror.workspace = true
+| ^^^^^^^^^
+|
+help: consider removing the dependency on `thiserror`
+warning: `omni-cli` (manifest) generated 2 warnings
+warning: unused dependency `num_cpus`
+--> services/indexer/Cargo.toml:37:1
+|
+37 | num_cpus = "1.0"
+| ^^^^^^^^^^^^^^^^
+|
+= note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `num_cpus`
+warning: `omni-indexer` (manifest) generated 1 warning
+warning: unused dependency `reqwest`
+--> services/searcher/Cargo.toml:38:1
+|
+38 | reqwest = { version = "0.11", features = ["json"] }
+| ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+|
+= note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `reqwest`
+warning: `omni-searcher` (manifest) generated 1 warning
+warning: unused dependency `dashmap`
+--> shared/Cargo.toml:64:1
+|
+64 | dashmap = { workspace = true }
+| ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+|
+= note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `dashmap`
+warning: `shared` (manifest) generated 1 warning

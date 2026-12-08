@@ -11,11 +11,13 @@ use App\System\Filesystem;
 use App\System\Project;
 use App\Support\JobDeadline;
 use App\System\Project\Backup;
+use App\System\Project\Backup\AccountConfig;
 use App\System\Project\Backup\AppStack;
 use App\System\Project\Backup\HomeFiles;
 use App\System\Project\Backup\ProjectContent;
 use App\System\Project\Backup\ProjectDatabases;
 use App\System\Project\Backup\ProjectFiles;
+use App\System\Project\Backup\ProjectPgsqlDatabases;
 use App\System\Project\Backup\ProjectVolumes;
 use App\System\Project\Backup\StagingDirectory;
 use Illuminate\Database\Schema\Blueprint;
@@ -63,6 +65,16 @@ class BackupRestoreDefaultPathTest extends TestCase
             $table->timestamps();
         });
 
+        // A replacing restore asks which directories the project's other domains are served from.
+        Schema::create('domains', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('user_id');
+            $table->string('domain');
+            $table->string('type');
+            $table->json('details')->nullable();
+            $table->timestamps();
+        });
+
         Schema::create('backup_containers', function (Blueprint $table) {
             $table->id();
             $table->string('name')->unique();
@@ -81,6 +93,7 @@ class BackupRestoreDefaultPathTest extends TestCase
             $table->string('note')->nullable();
             $table->json('contents')->nullable();
             $table->json('async_status')->nullable();
+            $table->json('manifest_encryption')->nullable();
             $table->json('restore_details')->nullable();
             $table->text('error')->nullable();
             $table->timestamps();
@@ -115,7 +128,9 @@ class BackupRestoreDefaultPathTest extends TestCase
             'composeStop',
             'extractProjectArchive:project.incoming',
             'swapProject:project.incoming:project.pre-restore',
+            'restoreAccountConfigInPlace:panelalpha.tar.gz',
             'discardProjectAside:project.pre-restore',
+            'discardAccountConfigAside',
             'composeStart',
         ], $restore->calls);
         $this->assertSame('completed', $backup->fresh()->restoreStatus());
@@ -133,6 +148,7 @@ class BackupRestoreDefaultPathTest extends TestCase
             'composeStop',
             'ensureVolume:proj_dbdata',
             'restoreVolume:proj_dbdata',
+            'discardVolumeAside:proj_dbdata',
             'composeStart',
         ], $restore->calls);
     }
@@ -382,6 +398,8 @@ class ProjectSwapBackup extends Backup
             new HomeFiles($project, $deadline),
             $this->volumesFor($project, $deadline),
             $this->databasesFor($project, $deadline),
+            new AccountConfig($project, $deadline),
+            new ProjectPgsqlDatabases($project, $deadline),
         );
     }
 

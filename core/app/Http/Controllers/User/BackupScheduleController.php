@@ -42,7 +42,7 @@ class BackupScheduleController extends Controller
     #[OA\Put(
         path: '/projects/{username}/backup-schedule',
         summary: 'Create or replace the automatic backup schedule of a project',
-        description: 'Cron is a five-field expression evaluated in UTC and may run at most once an hour. An unresolvable container answers 422 `container_not_found`, a schedule more frequent than hourly 422 `cron_too_frequent`, and one that selects neither files nor databases 422 `nothing_to_back_up`.',
+        description: 'Cron is a five-field expression evaluated in UTC and may run at most once an hour. An unresolvable container answers 422 `container_not_found`, a schedule more frequent than hourly 422 `cron_too_frequent`, and one that selects neither files nor databases 422 `nothing_to_back_up`. An enabled schedule into a read-only store answers 409 `backup_container_read_only`; a store made read-only later skips each run and says so in `last_error`.',
         security: [['bearerAuth' => []]],
         tags: ['Backups'],
         parameters: [new OA\Parameter(name: 'username', in: 'path', required: true, schema: new OA\Schema(type: 'string'))],
@@ -60,6 +60,7 @@ class BackupScheduleController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'The stored schedule', content: new OA\JsonContent(ref: '#/components/schemas/BackupSchedule')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: '`backup_container_read_only`: the store is read-only', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -70,6 +71,9 @@ class BackupScheduleController extends Controller
         $schedule = BackupSchedule::query()->firstOrNew(['user_id' => $user->id]);
         $container = $this->existingContainer($request->backupContainer($schedule->container));
         $cron = $this->acceptableCron($request->cron());
+        if ($request->enabled()) {
+            $container->assertWritable("no automatic backup of '{$user->username}' can be taken into it");
+        }
 
         $schedule->fill([
             'container_id' => $container->id,

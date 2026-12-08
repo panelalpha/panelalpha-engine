@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Backup;
 
+use App\Http\Resources\TaskLogResource;
 use App\Jobs\CreateBackup;
 use App\Jobs\DeleteBackup;
 use App\Jobs\DeleteBackupContainer;
@@ -93,6 +94,31 @@ class BackupJobOutcomesTest extends TestCase
         $this->assertNotNull($record->error);
         $this->assertSame($record->error, $message);
         $this->assertSame($record->error, $task->refresh()->details['error']);
+    }
+
+    public function test_a_backup_logs_its_start_and_its_error_as_step_lines(): void
+    {
+        $record = $this->backup();
+        $task = $this->task(CreateBackup::class);
+
+        $message = $this->runJob((new CreateBackup($record->id))->attachTask($task));
+
+        $steps = self::steps($task);
+        $this->assertSame(['info', "Backup {$record->id} of '{$this->username}' started"], $steps[0]);
+        $this->assertSame(['error', 'Failed: '.$message], $steps[array_key_last($steps)]);
+    }
+
+    public function test_a_restore_logs_its_start_and_its_error_as_step_lines(): void
+    {
+        $record = $this->completedBackup();
+        $task = $this->task(RestoreBackup::class);
+
+        $this->runJob((new RestoreBackup($record->id, only: ['databases' => ['missing_db']]))->attachTask($task));
+
+        $this->assertSame([
+            ['info', "Restore of backup {$record->id} into '{$this->username}' started"],
+            ['error', 'Failed: No backup items match the restore filter'],
+        ], self::steps($task));
     }
 
     public function test_a_failed_backup_job_settles_an_unfinished_record_and_task(): void
@@ -313,6 +339,16 @@ class BackupJobOutcomesTest extends TestCase
         $task->refresh();
         $this->assertSame(Task::STATUS_FAILED, $task->status);
         $this->assertSame('Delete backup container job failed', $task->details['error']);
+    }
+
+    /** @return list<array{?string, string}> each log line's level and message */
+    private static function steps(Task $task): array
+    {
+        return $task->logs()->orderBy('id')->get()->map(static function ($row): array {
+            $line = TaskLogResource::parsePayload((string) $row->log);
+
+            return [$line['level'], $line['msg']];
+        })->all();
     }
 
     /** Runs a job expected to throw and returns the message it threw. */

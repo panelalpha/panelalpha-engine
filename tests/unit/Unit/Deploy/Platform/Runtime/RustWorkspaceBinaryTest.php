@@ -7,8 +7,8 @@ use App\Lib\Deploy\Platform\Runtime\RustWorkspaceBinary;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A virtual Cargo workspace builds one binary per member and none named `app`: the start command used to list
- * them and restart-loop (relay-panel, rust-srec, pley, phase). The member that links a web framework serves.
+ * A virtual Cargo workspace builds one binary per member and none named `app`, and a start command that lists
+ * them restart-loops (relay-panel, rust-srec, pley, phase). The member that links a web framework serves.
  */
 class RustWorkspaceBinaryTest extends TestCase
 {

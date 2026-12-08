@@ -1,0 +1,12 @@
+#!/bin/bash
+# At every start of the broker (a boot into a newly installed kernel among them) and then daily: the running kernel
+# still has the quota_v2 module that project disk limits need, installed from linux-modules-extra when a kernel
+# update left it out. What stops it is logged and kept in the failed file (run_host_script), which GET /system/info
+# reports as quota_module. s6 starts this again when the sleep ends.
+script=/opt/panelalpha/shared-hosting/scripts/ensure-quota-module.sh
+configure=/opt/panelalpha/shared-hosting/scripts/configure-quota.sh
+. /etc/s6/root-broker/.lib/host-script.sh &&
+    run_host_script quota-module "the quota module for the running kernel" \
+        "project disk and inode limits are not enforced" /opt/panelalpha/log/quota-module.failed \
+        "$script $configure" timeout 900 bash "$script"
+exec sleep 86400

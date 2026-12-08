@@ -58,6 +58,16 @@ final class ServiceHardener
     ];
 
     /**
+     * Capabilities outside {@see DEFAULT_CAPABILITIES} with a default one that covers what a service uses them
+     * for. DAC_READ_SEARCH (read and search past file permissions) is left out of Docker's defaults for
+     * open_by_handle_at(2), not for file access, which DAC_OVERRIDE already grants: a database image that drops
+     * everything and adds it back (postgres scanning its data directory at start) runs on DAC_OVERRIDE instead.
+     *
+     * @var array<string, string>
+     */
+    private const DEFAULT_STAND_INS = ['DAC_READ_SEARCH' => 'DAC_OVERRIDE'];
+
+    /**
      * Sysctls scoped to the service's own network namespace; every other one
      * is removed ({@see withNamespacedSysctls()}).
      *
@@ -77,7 +87,13 @@ final class ServiceHardener
      */
     private const MAX_NOFILE = 524288;
 
+    /** The kernel's HOST_NAME_MAX; sethostname(2) refuses a longer name. */
+    private const MAX_HOSTNAME_LENGTH = 64;
+
     private const NODE_COMMAND_PATTERN = '/\b(node|nodejs|npm|npx|pnpm|yarn|bun)\b/';
+
+    /** A `--max-old-space-size`, in MB; `null` when the options carry none. */
+    private const HEAP_CAP_PATTERN = '/--max-old-space-size=(\d+)/';
 
     /** Names of languages and servers — vocabulary, not a product catalogue. */
     private const NON_NODE_IMAGE_PATTERN = '#\b(nginx|httpd|caddy|traefik|haproxy|varnish|envoy'
@@ -122,6 +138,7 @@ final class ServiceHardener
      * @param  array<string, mixed>  $service
      * @param  array<string, list<?string>|string>  $env  what compose may interpolate with ({@see ComposeInterpolation})
      * @param  (callable(string): list<string>)|null  $imageEnvironment  an image's `Config.Env` ({@see withNodeHeapCap()})
+     * @param  bool  $systemProject  a project the engine itself runs (the panel): no default CPU cap ({@see withProcessLimits()})
      * @return array<string, mixed>
      */
     public static function harden(
@@ -132,7 +149,8 @@ final class ServiceHardener
         array $env = [],
         ?string $accountUser = null,
         ?string $projectDir = null,
-        ?callable $imageEnvironment = null
+        ?callable $imageEnvironment = null,
+        bool $systemProject = false
     ): array {
         $service = self::withHostNetworkPortPublished($service);
         $service = self::withoutEscapes($service, $env, $accountUser, $projectDir);
@@ -143,10 +161,12 @@ final class ServiceHardener
         $service = self::withNodeHeapCap($name, $service, $accountMemoryMb, $imageEnvironment, $env);
         $service = self::withReachablePublishedPorts($service, $keepLoopbackPorts);
         $service = self::withLegacyPostgresDataDir($service);
+        $service = self::withPostgresReadyOverTcp($service);
         $service = self::withPingGroupRange($service);
         $service = self::withIpv4LoopbackHealthcheck($service);
+        $service = MysqlPingOverTcp::apply($service);
 
-        $service = self::withProcessLimits($name, $service);
+        $service = self::withProcessLimits($name, $service, $systemProject);
 
         return self::isDatabase($name, $service) ? $service : self::withThreadPoolsSizedToCpus($service);
     }
@@ -248,6 +268,78 @@ final class ServiceHardener
         return $service;
     }
 
+    /**
+     * `pg_isready` without a host asks the Unix socket, where the image runs its init scripts on a temporary
+     * server that listens on no TCP port: the check passes, a `service_healthy` dependant starts, and its first
+     * connection over the network is refused while that server stops and the real one starts. Under the
+     * database's CPU cap the init takes seconds (GeoPulse: healthy 2 s before port 5432 opened, the backend
+     * refused on 4 of 6 fresh starts). Asking `localhost` waits for the server the dependants will reach.
+     *
+     * @param  array<string, mixed>  $service
+     * @return array<string, mixed>
+     */
+    private static function withPostgresReadyOverTcp(array $service): array
+    {
+        $family = ComposeService::familyOf((string) ($service['image'] ?? ''));
+        if (SidecarDialects::canonical($family) !== 'postgres'
+            || ! is_array($service['healthcheck'] ?? null)
+            || ServiceEnvironment::hasKey($service['environment'] ?? null, 'PGHOST')
+        ) {
+            return $service;
+        }
+        $test = $service['healthcheck']['test'] ?? null;
+        if (is_string($test)) {
+            $service['healthcheck']['test'] = self::shellPgIsReadyOverTcp($test);
+        } elseif (is_array($test) && is_string($test[0] ?? null) && is_string($test[1] ?? null)) {
+            if (strtoupper($test[0]) === 'CMD-SHELL') {
+                $test[1] = self::shellPgIsReadyOverTcp($test[1]);
+            } elseif (strtoupper($test[0]) === 'CMD') {
+                $test = self::argvPgIsReadyOverTcp($test);
+            }
+            $service['healthcheck']['test'] = $test;
+        }
+
+        return $service;
+    }
+
+    /** Every `pg_isready` in a shell command that names no host gets `-h localhost`. */
+    private static function shellPgIsReadyOverTcp(string $command): string
+    {
+        if (str_contains($command, 'PGHOST')) {
+            return $command;
+        }
+
+        return (string) preg_replace_callback(
+            '#(?<![\w./-])((?:/[\w.-]+)*/?pg_isready)(?![\w.-])([^;&|\n)]*)#',
+            static fn (array $m): string => self::namesPostgresHost($m[2]) ? $m[0] : $m[1].' -h localhost'.$m[2],
+            $command
+        );
+    }
+
+    /**
+     * @param  list<mixed>  $argv  a `CMD` healthcheck
+     * @return list<mixed>
+     */
+    private static function argvPgIsReadyOverTcp(array $argv): array
+    {
+        $program = $argv[1];
+        if (basename($program) !== 'pg_isready') {
+            return $argv;
+        }
+        $arguments = array_slice($argv, 2);
+        if (self::namesPostgresHost(implode(' ', array_filter($arguments, 'is_string')))) {
+            return $argv;
+        }
+
+        return [$argv[0], $program, '-h', 'localhost', ...$arguments];
+    }
+
+    /** `-h`/`--host`, a conninfo's `host=` or a URI: the author chose where to ask. */
+    private static function namesPostgresHost(string $arguments): bool
+    {
+        return preg_match('#(?:^|\s)(?:-h|--host\b)|\bhost=|postgres(?:ql)?://#', $arguments) === 1;
+    }
+
     /** The container side of a short mount: its second field, or the only one of an anonymous volume. */
     private static function shortMountTarget(string $volume): string
     {
@@ -321,14 +413,64 @@ final class ServiceHardener
     {
         if (is_string($port)) {
             $port = self::withDefaultedHostPort($port);
-
-            return $keepLoopback ? $port : self::withoutLoopbackHost($port);
-        }
-        if (! $keepLoopback && is_array($port) && isset($port['host_ip']) && self::isLoopbackHost(EnvVarDefault::resolve((string) $port['host_ip']))) {
-            unset($port['host_ip']);
         }
 
-        return $port;
+        return $keepLoopback ? $port : self::withoutLoopbackHost($port);
+    }
+
+    /**
+     * The host port an entry publishes on a loopback host, or null: a literal host (`127.0.0.1:8080:80`),
+     * a long-syntax `host_ip`, or a host whose default is one (`${HOST_PORT:-127.0.0.1:8080}:80`, zeroclaw).
+     * Compose resolves that default when the variable is unset, so the account binds it on loopback.
+     */
+    public static function loopbackHostPort(mixed $port): ?int
+    {
+        if (is_array($port)) {
+            $hostIp = $port['host_ip'] ?? null;
+            if (! is_string($hostIp) || ! self::isLoopbackHost(EnvVarDefault::resolve($hostIp))) {
+                return null;
+            }
+
+            return PortMapping::parse(array_diff_key($port, ['host_ip' => true]))?->hostPort;
+        }
+        if (! is_string($port)) {
+            return null;
+        }
+
+        $parts = self::splitFields(trim($port));
+        if (count($parts) === 3) {
+            return self::isLoopbackHost(EnvVarDefault::resolve(trim($parts[0]))) ? self::portField($parts[1]) : null;
+        }
+        if (count($parts) !== 2) {
+            return null;
+        }
+        [$host, $hostPort] = self::hostAndPortOf(EnvVarDefault::resolve(trim($parts[0])));
+
+        return $host !== null && self::isLoopbackHost($host) ? $hostPort : null;
+    }
+
+    /** A port field's number, or null when it names no number (a variable with no default, a range's text). */
+    private static function portField(string $field): ?int
+    {
+        $port = explode('/', trim($field))[0];
+
+        return ctype_digit($port) ? (int) $port : null;
+    }
+
+    /**
+     * A resolved host field's address and port: `127.0.0.1:8080` gives both, a bare address or a bare
+     * port gives null for the other.
+     *
+     * @return array{0: ?string, 1: ?int}
+     */
+    private static function hostAndPortOf(string $field): array
+    {
+        $pieces = explode(':', trim($field));
+        if (count($pieces) !== 2 || ! ctype_digit($pieces[1])) {
+            return [null, null];
+        }
+
+        return [$pieces[0], (int) $pieces[1]];
     }
 
     /**
@@ -399,11 +541,22 @@ final class ServiceHardener
     }
 
     /**
-     * A short-syntax entry without its loopback host, ports as written. Only a bracketed IPv6 host or
-     * the brace-aware three-field form carries a host.
+     * The same entry without its loopback host, ports as written: `127.0.0.1:8080:80` becomes `8080:80`, the long
+     * form loses `host_ip`, and `${HOST_PORT:-127.0.0.1:8080}:80` keeps its variable while only the default
+     * loses the address, so an operator who sets it still chooses.
      */
-    private static function withoutLoopbackHost(string $port): string
+    public static function withoutLoopbackHost(mixed $port): mixed
     {
+        if (is_array($port)) {
+            if (isset($port['host_ip']) && self::isLoopbackHost(EnvVarDefault::resolve((string) $port['host_ip']))) {
+                unset($port['host_ip']);
+            }
+
+            return $port;
+        }
+        if (! is_string($port)) {
+            return $port;
+        }
         $port = trim($port);
 
         if (preg_match('/^\[([^\]]*)\]:(\d.*)$/', $port, $m) === 1) {
@@ -411,11 +564,30 @@ final class ServiceHardener
         }
 
         $parts = self::splitFields($port);
-        if (count($parts) !== 3 || ! self::isLoopbackHost(EnvVarDefault::resolve($parts[0]))) {
-            return $port;
+        if (count($parts) === 3 && self::isLoopbackHost(EnvVarDefault::resolve($parts[0]))) {
+            return $parts[1].':'.$parts[2];
+        }
+        if (count($parts) === 2 && ($default = self::withoutLoopbackFromDefault($parts[0])) !== null) {
+            $parts[0] = $default;
+
+            return implode(':', $parts);
         }
 
-        return $parts[1].':'.$parts[2];
+        return $port;
+    }
+
+    /** `${HOST_PORT:-127.0.0.1:8080}` with only the loopback address dropped: `${HOST_PORT:-8080}`. */
+    private static function withoutLoopbackFromDefault(string $host): ?string
+    {
+        if (preg_match('/^\$\{([A-Za-z_][A-Za-z0-9_]*)(:?-)([^}]*)\}$/', trim($host), $m) !== 1) {
+            return null;
+        }
+        [$address, $port] = self::hostAndPortOf($m[3]);
+        if ($address === null || ! self::isLoopbackHost($address)) {
+            return null;
+        }
+
+        return '${'.$m[1].$m[2].$port.'}';
     }
 
     /**
@@ -474,6 +646,7 @@ final class ServiceHardener
         foreach (self::FORBIDDEN_KEYS as $key) {
             unset($service[$key]);
         }
+        $service = self::withDomainInHostname($service);
         $service = self::withSafeCapabilities($service);
         $service = self::withoutMemlockUlimit($service);
         $service = self::withNofileWithinAccount($service);
@@ -483,6 +656,37 @@ final class ServiceHardener
         }
 
         return self::withoutForbiddenMounts($service, $env, $accountUser, $projectDir);
+    }
+
+    /**
+     * `domainname` folded into `hostname` as one FQDN. Under sysbox the account's seccomp filter refuses
+     * setdomainname(2) but allows sethostname(2), so runc fails the container with "setdomainname: operation
+     * not permitted"; an FQDN hostname gives `hostname -f` the same answer. Without a hostname, or when the
+     * FQDN would pass the kernel's 64-byte limit, the domain is only dropped.
+     *
+     * @param  array<string, mixed>  $service
+     * @return array<string, mixed>
+     */
+    private static function withDomainInHostname(array $service): array
+    {
+        if (! array_key_exists('domainname', $service)) {
+            return $service;
+        }
+
+        $domain = is_scalar($service['domainname']) ? trim((string) $service['domainname'], " \t.") : '';
+        unset($service['domainname']);
+        $hostname = is_scalar($service['hostname'] ?? null) ? trim((string) $service['hostname']) : '';
+        if ($domain === '' || $hostname === '' || str_contains($hostname, '.')) {
+            return $service;
+        }
+
+        $fqdn = $hostname.'.'.$domain;
+        if (! str_contains($fqdn, '$') && strlen($fqdn) > self::MAX_HOSTNAME_LENGTH) {
+            return $service;
+        }
+        $service['hostname'] = $fqdn;
+
+        return $service;
     }
 
     /**
@@ -726,7 +930,8 @@ final class ServiceHardener
 
     /**
      * Keeps the `cap_add` entries in {@see DEFAULT_CAPABILITIES}, so a service that drops everything and
-     * adds back CHOWN/SETUID/SETGID can still drop to its own user. ALL, SYS_ADMIN and the rest go.
+     * adds back CHOWN/SETUID/SETGID can still drop to its own user; one with a {@see DEFAULT_STAND_INS}
+     * entry is replaced by it. ALL, SYS_ADMIN and the rest go.
      *
      * @param  array<string, mixed>  $service
      * @return array<string, mixed>
@@ -755,11 +960,13 @@ final class ServiceHardener
             }
             $bare = preg_replace('/^CAP_/', '', strtoupper(trim($capability)));
             if (in_array($bare, self::DEFAULT_CAPABILITIES, true)) {
-                $kept[] = trim($capability);
+                $kept[$bare] ??= trim($capability);
+            } elseif (isset(self::DEFAULT_STAND_INS[$bare])) {
+                $kept[self::DEFAULT_STAND_INS[$bare]] ??= self::DEFAULT_STAND_INS[$bare];
             }
         }
 
-        return $kept;
+        return array_values($kept);
     }
 
     /**
@@ -1061,19 +1268,55 @@ final class ServiceHardener
         }
 
         $own = $imageEnvironment === null ? null : self::imageNodeOptions($service, $imageEnvironment);
-        if ($own !== null && str_contains($own, '--max-old-space-size')) {
+        $limit = $service['mem_limit'] ?? $service['mem_reservation']
+            ?? ServiceLimits::memoryFor($name, $service, $accountMemoryMb);
+        $heapMb = ServiceLimits::nodeHeapMbFor(self::smallestMemory($limit, $env));
+
+        $ownHeapMb = $own === null ? null : self::ownHeapMb($own);
+        if ($ownHeapMb !== null) {
+            if ($ownHeapMb <= $heapMb) {
+                return $service;
+            }
+
+            // The image asks for a heap this container cannot hold (ToolJet's image
+            // ships `--max-old-space-size=4096` under a 1536m limit), so V8 grows
+            // until the cgroup OOM-kills the process mid-boot. Lowered, not appended:
+            // the last --max-old-space-size wins in node.
+            $service['environment'] = ServiceEnvironment::withDefaults(
+                $service['environment'] ?? [],
+                ['NODE_OPTIONS' => self::nodeOptionsWithHeap($own, $heapMb)]
+            );
+
             return $service;
         }
 
-        $limit = $service['mem_limit'] ?? $service['mem_reservation']
-            ?? ServiceLimits::memoryFor($name, $service, $accountMemoryMb);
-        $cap = '--max-old-space-size='.ServiceLimits::nodeHeapMbFor(self::smallestMemory($limit, $env));
+        $cap = '--max-old-space-size='.$heapMb;
         $service['environment'] = ServiceEnvironment::withDefaults(
             $service['environment'] ?? [],
             ['NODE_OPTIONS' => self::nodeOptionsWithCap($own, $cap)]
         );
 
         return $service;
+    }
+
+    /** The largest heap the image asks for, in MB; null when it asks for none. */
+    private static function ownHeapMb(string $options): ?int
+    {
+        if (preg_match_all(self::HEAP_CAP_PATTERN, $options, $m) === 0) {
+            return null;
+        }
+
+        return max(array_map('intval', $m[1]));
+    }
+
+    /** The image's own options, escaped for compose, with every heap cap held to the container's. */
+    private static function nodeOptionsWithHeap(string $imageOptions, int $heapMb): string
+    {
+        return (string) preg_replace(
+            self::HEAP_CAP_PATTERN,
+            '--max-old-space-size='.$heapMb,
+            str_replace('$', '$$', $imageOptions)
+        );
     }
 
     /** The image's own options escaped as `$$`, which compose would interpolate otherwise, then the cap. */
@@ -1106,12 +1349,17 @@ final class ServiceHardener
     }
 
     /**
+     * A service the project gave no CPU setting shares the account's CPUs at a fraction of one core, so one busy project
+     * does not starve the rest. A system project's services are left without that cap: the panel serves every customer
+     * from its one container, and at 0.75 of a core its own requests queue behind each other (seconds per page). The
+     * account's own CPU limit, when it has one, still applies.
+     *
      * @param  array<string, mixed>  $service
      * @return array<string, mixed>
      */
-    private static function withProcessLimits(string $name, array $service): array
+    private static function withProcessLimits(string $name, array $service, bool $systemProject = false): array
     {
-        if (! isset($service['cpus']) && ! isset($service['cpu_count'])) {
+        if (! $systemProject && ! isset($service['cpus']) && ! isset($service['cpu_count'])) {
             if (self::needsStartPeriodUnderCap($service)) {
                 $service['healthcheck']['start_period'] = self::CAPPED_START_PERIOD;
             }

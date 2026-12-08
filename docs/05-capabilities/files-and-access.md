@@ -56,7 +56,7 @@ with directory /project.
 
 The directory must already exist inside the project's home: `/project` on a repository-deployed project. On traditional PHP hosting each domain has its own folder, `/<domain>/public_html` (`/shop.example.com/public_html` here), which the domain shows as its `document_root`; there is no `/public_html` at the top. Leave the directory out to give the account the whole home. A folder that does not exist is refused.
 
-An FTP account needs a password of at least 8 characters, and the engine does not generate one. Do not type it into the chat: the assistant sends a paste page for it, or makes one up and shows it to you. An SFTP account takes a password the same way, or a public key. You get credentials to hand over. Prefer SFTP where the software at the other end supports it: plain FTP sends the password unencrypted.
+An FTP account needs a password of at least 8 characters, and the engine does not generate one. Do not type it into the chat: the assistant sends a paste page for it, or makes one up and shows it to you. An SFTP account takes a password the same way, or a public key. You get credentials to hand over. Prefer SFTP where the software at the other end supports it. FTP also offers explicit TLS (FTPS, `AUTH TLS` on port 21) with the engine's own certificate, the one on :2011; set the client to "FTP over explicit TLS" (FileZilla: "Require explicit FTP over TLS"). With the self-signed certificate the client asks you to trust it once. Plain FTP still works and sends the password unencrypted.
 
 An SFTP login is the project's name, an underscore and a suffix (`tshop_sftp1`). You can give the suffix alone, and the engine adds the `tshop_` part. The whole login, with that part, is at most 32 characters. Each login is one account: deleting it removes it completely.
 
@@ -103,6 +103,9 @@ It is looking at the directory it was configured with. Check that against where 
 
 **I deployed an archive and the site is showing a directory listing.**
 Your archive had a wrapper folder inside it, so the site's files ended up one level too deep. Repackage it with the files at the top level of the zip.
+
+**A `.log`, `.sql` or `.bak` file in the site's folder answers 404.**
+On PHP hosting the webserver never serves log files, database dumps (`.sql`, `.sql.gz`), backups (`.bak`) or the `.user.ini` PHP settings, whichever webserver serves the site. This includes WordPress's `wp-content/debug.log`, which holds error traces and the site's paths. The files stay in the folder, and you can read them in the file manager or over SFTP. Keep a file you want people to download under another extension, for example in a `.zip`.
 
 **Unpacking an archive fails.**
 The answer is a 422 on `zip_path`: `not_found` when no file is there, otherwise the reason the archive was refused or could not be unpacked. Unzip reads a `.zip`, `.tar.gz`, `.tgz` or `.gz` by its name, in any letter case, and refuses any other, such as `.rar` or `.7z`, with the reason. The engine checks every entry in the archive before it unpacks. It refuses an archive with absolute paths, paths that climb out of the folder, links that point outside it, zip entry names that unzip would change while unpacking (a control character, byte 0xff, or a trailing `;1`), or more than 100,000 entries or 5 GB once unpacked. It unpacks as the project's own account, so it cannot write where that account cannot.

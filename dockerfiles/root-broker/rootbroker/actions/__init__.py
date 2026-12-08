@@ -26,7 +26,7 @@ ROOTS = {
     'engine-log': '/opt/panelalpha/log',
     'letsencrypt': '/etc/letsencrypt',
     'core-storage': '/var/www/html/storage',
-    'core-sources': '/var/www/html/resources/sources',
+    'core-recipes': '/var/www/html/storage/recipes',
     'coverage': '/var/www/tests/coverage',
     'archive-stage': '/var/lib/panelalpha/archive-stage',
     'unzip-stage': '/home/.panelalpha-unzip-stage',

@@ -114,9 +114,14 @@ context / {
   }
 }
 
-context /{{ $user }}-error-pages/ {
+context /{{ $user }}-error-pages/ {{{-- OpenLiteSpeed serves an error page as a request for its URL, and the site's
+     own rewrites (its .htaccess included) would send that to the application's index.php, a path not under the document
+     root: the 404 of the deny rule below came back as WordPress's answer, a 301 to `debug.log/`. --}}
   location                /opt/panelalpha/shared-hosting/webserver-config/error-pages/
   allowBrowse             1
+  rewrite  {
+    enable                  0
+  }
 }
 
 rewrite  {
@@ -124,8 +129,24 @@ rewrite  {
   autoLoadHtaccess        1
   logLevel                0
   RewriteEngine On
+  # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+  RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]
+@if (!empty($behind_front))
+  # PHP sees the port the visitor used (the front's X-Forwarded-Port), not this server's own 8098.
+  RewriteCond %{HTTP:X-Forwarded-Port} ^[0-9]+$
+  RewriteRule .* - [E=SERVER_PORT:%{HTTP:X-Forwarded-Port}]
+@endif
 @if (!empty($cookie_isolation_rewrite))
 {!! $cookie_isolation_rewrite !!}
+@endif
+@if (empty($suspended) && !empty($redirect_url))
+  RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+  {{-- A % in the target is a backreference to the rewrite engine; \% is the literal one. --}}
+  RewriteRule ^ {!! str_replace('%', '\\%', $redirect_url) !!} [R=301,L]
+@elseif (empty($suspended) && !empty($force_https_redirect))
+  RewriteCond %{HTTPS} !on
+  RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
 @endif
   RewriteCond %{QUERY_STRING} pmassotoken=
   RewriteRule .* - [E=pmapass:1]
@@ -148,7 +169,9 @@ vhssl  {
 }
 @endif
 
-module cache {
+module cache {{{-- LSCache keeps what the application marks cacheable (X-LiteSpeed-Cache-Control, as the LiteSpeed
+     Cache plugin sends), never every response: with the policy on, a PHP page without Cache-Control headers was kept
+     for an hour per visitor and twelve publicly, so a changed site, PHP setting or logged-in page showed the old one. --}}
   storagePath {{ $cache_store_path }}
   checkPrivateCache 1
   checkPublicCache 1
@@ -159,9 +182,9 @@ module cache {
   respCookieCache 1
   ignoreReqCacheCtrl 0
   ignoreRespCacheCtrl 0
-  enableCache 1
+  enableCache 0
   expireInSeconds 43200
-  enablePrivateCache 1
+  enablePrivateCache 0
   privateExpireInSeconds 3600
   ls_enabled {{ $cache_enabled }}
 }

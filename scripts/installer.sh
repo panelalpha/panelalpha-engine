@@ -19,7 +19,10 @@ die() {
     ! declare -F resume_core_background >/dev/null || resume_core_background
     ! declare -F start_core_tenant_network >/dev/null || start_core_tenant_network
     ! declare -F resume_broker_rotation >/dev/null || resume_broker_rotation
+    ! declare -F rollback_migration >/dev/null || rollback_migration "$exit_code" || true
+    ! declare -F rollback_import_1x >/dev/null || rollback_import_1x "$exit_code" || true
     ! declare -F record_run_outcome >/dev/null || record_run_outcome "$exit_code" || true
+    ! declare -F finish_shell_run_record >/dev/null || finish_shell_run_record "$exit_code" || true
     ! declare -F send_update_status >/dev/null || send_update_status "$exit_code" || true
 }
 
@@ -35,8 +38,19 @@ trap 'exit 143' TERM
 # root-only, and php-fpm (www-data) then answers every request "File not found".
 umask 022
 
+# N letters and digits, read from a bounded amount of /dev/urandom at a time. A pipe that reads /dev/urandom until
+# its reader exits (cat /dev/urandom | tr | head) never ends where SIGPIPE is ignored, as under a systemd unit
+# (IgnoreSIGPIPE=yes), which is how the Hub's worker runs this script.
+random_alnum() { # [length]
+    local want="${1:-32}" out=''
+    while [ "${#out}" -lt "$want" ]; do
+        out+=$(head -c 512 /dev/urandom | tr -dc 'a-zA-Z0-9')
+    done
+    printf '%s\n' "${out:0:$want}"
+}
+
 random-string() {
-    cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w ${1:-32} | head -n 1
+    random_alnum "${1:-32}"
 }
 
 # Empty means "not passed": resolved from PANELALPHA_ENGINE_VERSION env or defaults.
@@ -55,6 +69,11 @@ else
 fi
 # A repository clone carries no vendor directory; composer install fills it.
 COMPOSER_IMAGE='ghcr.io/panelalpha/engine-composer:v2.3.1-20261119'
+# Single files under the engine tree that this update replaced while a running container
+# mounted them. A rollback of the update touches them so the services that mount them
+# restart onto the copies it put back (restart_services_mounting_changed_files reads a
+# file newer than the container).
+ENGINE_MOUNTED_FILES_REPLACED=()
 
 # Tagged with the engine version, not a build date, so the tag moves whenever
 # core/composer.json's PHP constraint does -- an unpublished tag does not pull
@@ -109,6 +128,10 @@ UPGRADE=''
 QUOTA="${PANELALPHA_QUOTA:-}"
 DIND_RUNTIME=''
 DOCKER_NETWORK_MTU=''
+# 1 when the command line names --dind-runtime / --mtu. The two values above get
+# load-time defaults on every run, so only these say the operator asked for one.
+ASKED_DIND_RUNTIME=0
+ASKED_NETWORK_MTU=0
 IN_CONTAINER=0
 # Populated by the TUI wrapper (panelalpha-installer.sh). Empty = no progress UI.
 RUN_DIR=''
@@ -122,6 +145,9 @@ OPERATOR_TTY='/dev/tty'
 CONFIGURE_MODE=0
 # install | update — set from --software-op or detected from an existing tree.
 ENGINE_OP=''
+# The PHP webserver a fresh install starts with (--php-webserver): account (Apache in each account container, the
+# default), apache, nginx, litespeed or openlitespeed. An update keeps the engine's own.
+PHP_WEBSERVER=''
 # The repository the one-liner was asked to put on this host (--repo), and how
 # to clone it. Empty means an engine install with nothing deployed into it.
 DEPLOY_REPO=''
@@ -139,8 +165,17 @@ DEPLOY_FAILED=0
 # 1 when project:create --update-existing found the project already deploying --repo and
 # deployed it again instead of creating another (a second run of the same install).
 DEPLOY_UPDATED=0
+# The image IDs the panel's container ran before and after an update of an edition image (deploy_panel_image).
+PANEL_IMAGE_BEFORE=''
+PANEL_IMAGE_AFTER=''
 # Short reason from a failed project:create (stderr/stdout), for logs + outro.
 DEPLOY_ERROR=''
+# Deployed, but the panel did not stay up (panel_health_problem): not "not deployed".
+DEPLOY_UNHEALTHY=0
+# What a deploy that finished with warnings said, for the outro.
+DEPLOY_WARNING=''
+# Why an earlier run's install was unfinished, when this run finished it; the outro says so.
+RESUMED_INSTALL=''
 # Site password for the --repo project. Empty + DEPLOY_NO_PASSWORD=0 → generate.
 DEPLOY_SITE_PASSWORD=''
 DEPLOY_NO_PASSWORD=0
@@ -152,9 +187,11 @@ DEPLOY_FULL_PRIVILEGES=0
 DEPLOY_ENV_VARS=()
 # With --full-privileges the project is the panel: --hub-code is its Hub code, made for --email.
 PANEL_HUB_EMAIL=''
+# --key: the licence key an edition panel uses (PANELALPHA_LICENSE_KEY).
+PANEL_LICENSE_KEY=''
 PANEL_HUB_CODE=''
-# 1 when --update-engine: with --repo on an existing host, update the engine
-# and deploy without asking.
+# 1 when --update-engine: update the engine instead of only deploying. At the
+# running commit it stops (stop_if_update_is_pointless) unless --reinstall.
 UPDATE_ENGINE=0
 # 1 when --deploy-only: with --repo on an existing host, skip the engine update.
 FORCE_DEPLOY_ONLY=0
@@ -174,9 +211,63 @@ REINSTALL="${PANELALPHA_REINSTALL:-0}"
 ENGINE_SNAPSHOT_ARMED=0
 # What a rollback after a failure achieved, for the run's record.
 ENGINE_ROLLBACK=''
+# 1 when a host still on Engine 1.0 may be moved to this release (--migrate-v1, or PANELALPHA_MIGRATE_V1=1):
+# its data is exported, Engine 1.0 is set aside for a rollback, and this release is installed fresh.
+MIGRATE_V1="${PANELALPHA_MIGRATE_V1:-0}"
+# The move's tools, its export of Engine 1.0, and the before/after reports.
+MIGRATION_DIR='/opt/panelalpha/migration'
+# 1 from the export until the import has finished: a failure in between puts Engine 1.0 back.
+MIGRATION_ARMED=0
+# --import-1x SOURCE: load a PanelAlpha panel 1.x into the panel (--edition or --repo) once it is deployed. SOURCE is
+# `local` (the old panel is on this host), [user@]host (its host, over SSH), or an export-panel-1x.sh archive.
+IMPORT_1X="${PANELALPHA_IMPORT_1X:-}"
+# 1 from stopping the old panel until its data is in the new one: a failure in between starts it again.
+IMPORT_1X_ARMED=0
+# The import's own summary, or why it did not happen, for the closing lines.
+IMPORT_1X_RESULT=''
 ENGINE_ROLLBACK_RESULT=''
 # Set when an update stays on the running version but moves to another commit of it, for the run's record.
 UPDATE_NOTE=''
+
+# --- edition image source (the engine-hosted PanelAlpha panel) ---------------
+# An alternative to --repo: instead of cloning and building a git tree, deploy a
+# prebuilt panel edition image as a compose project and make it this engine's own
+# full-privileges system project (the self-project). --edition names a published
+# edition; --image/--image-tag override the image reference it maps to.
+DEPLOY_EDITION=''
+# --allow-edition-change: deploy another edition over a paid panel (refuse_edition_change).
+ALLOW_EDITION_CHANGE=0
+DEPLOY_IMAGE=''
+DEPLOY_IMAGE_TAG=''
+# The self-project's account name. Fixed so a second run updates the one panel
+# rather than adding another.
+PANEL_PROJECT='panel'
+# The panel's own public URL (https://panel.example). Its host becomes the main
+# domain; the value becomes APP_URL in the container (https → redirect + HSTS).
+PANEL_URL=''
+# An extra hostname for the paid editions' Admin Area SPA (community ships none),
+# from --admin-host only.
+PANEL_ADMIN_HOST=''
+# --no-admin-host: no Admin Area hostname and no Admin Area port.
+PANEL_NO_ADMIN=0
+# The port the paid editions' Admin Area answers on at the panel's own host, as
+# in PanelAlpha 1.X (https://<host>:8443). --admin-port changes it; '-'
+# (--no-admin-port) leaves the Admin Area at <panel URL>/admin/ only.
+PANEL_ADMIN_PORT_DEFAULT=8443
+PANEL_ADMIN_PORT=''
+# 1 once this host answers the Admin Area on PANEL_ADMIN_PORT.
+PANEL_ADMIN_PORT_OPEN=0
+# The panel host and the project's main domain. Settled from the URL in
+# resolve_edition_source when one is given; otherwise left empty and read back
+# from the engine at deploy time (no URL is required -- the engine allocates the
+# project <panel>.<ip>.panelalpha.direct). Never the engine's own DOMAIN.
+PANEL_HOST=''
+PANEL_DOMAIN=''
+# X-Forwarded-For is trusted only from these; the engine reaches the container
+# over a private/loopback hop, so the default trusts those. Overridable.
+PANEL_TRUSTED_PROXIES="${PANELALPHA_TRUSTED_FRONT_PROXIES:-127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
+# The label an operator reads for whatever is being deployed (repo or image).
+DEPLOY_TARGET_LABEL=''
 
 usage() {
     cat <<'USAGE'
@@ -190,6 +281,24 @@ Usage: bash installer.sh [options]
                            PANELALPHA_ALLOW_DOWNGRADE=1). Without either an
                            update of an engine already at the target changes
                            nothing, and an older target is refused.
+      --migrate-v1         on a host still on Engine 1.0, move it to this
+                           release: its accounts, domains, databases,
+                           certificates, crontabs and webserver are carried
+                           into a fresh install, and Engine 1.0 is kept to go
+                           back to (/opt/panelalpha/migration/bin/rollback-v1.sh,
+                           also run on its own if the move fails). Sites are
+                           down for the move, about 5-10 minutes
+                           (or PANELALPHA_MIGRATE_V1=1)
+      --import-1x SOURCE   with --edition, or --repo and --full-privileges (the panel), load
+                           a PanelAlpha panel 1.x into it once it is deployed:
+                           its admins, users, plans, services, projects and
+                           settings. SOURCE is `local` when the old panel is on
+                           this host (it is set aside before the install),
+                           [user@]host to export it there over SSH (this host's
+                           root needs key access), or an export made by
+                           scripts/migrate-v1/export-panel-1x.sh. The old panel
+                           is stopped, not removed, and is started again if
+                           anything fails (or PANELALPHA_IMPORT_1X=SOURCE)
   -host, --hostname HOST   hostname to install under
       --domain FQDN        serve the engine on your own name. Point an A
                            record at this host first; the certificate is
@@ -230,14 +339,52 @@ Usage: bash installer.sh [options]
                            is set unless --password is given
       --env-var KEY=VALUE  environment variable for the --repo project
                            (repeatable); the value is never printed
-      --update-engine      with --repo on an existing install, update the engine
-                           and deploy without prompting (non-interactive too)
+      --update-engine      update the engine, deploying --repo/--edition after it.
+                           At the running commit it says so and changes nothing;
+                           --reinstall runs the update again
       --deploy-only        with --repo on an existing install, create the project
                            only (skip the engine update; set by the TUI preflight)
       --hub-code CODE      connect the engine to PanelAlpha Connect once it is up,
                            with the code from Connect engine in Connect. Where an
                            engine is already installed it is only connected; add
                            --update-engine to update it first.
+      --edition NAME       deploy a prebuilt PanelAlpha panel edition image as
+                           this engine's own full-privileges self-project (the
+                           engine-hosted panel) instead of a --repo. One of
+                           single-server-community, single-server-pro,
+                           single-server-business, multi-server-business. Maps to
+                           ghcr.io/panelalpha/NAME unless --image overrides it.
+                           Implies --full-privileges. Paid editions also get the
+                           Admin Area on https://<panel host>:8443.
+      --allow-edition-change
+                           deploy another edition over a panel that runs a paid
+                           one (refused otherwise: Pro to Community loses the
+                           Admin Area). Community to a paid edition needs no flag.
+      --image REF          image repository to deploy (overrides the edition's
+                           default), e.g. ghcr.io/panelalpha/single-server-pro
+      --image-tag TAG      image tag to deploy (default: the edition's released
+                           tag, or "develop" when none is pinned)
+      --panel-url URL      the panel's own public URL, e.g. https://panel.me.
+                           Its host is the main domain; the value is APP_URL in
+                           the container. Falls back to --domain / --hostname.
+                           Optional: with none the panel answers on this host's
+                           own address, https://<public IP>, as in 1.X.
+      --key KEY            licence key for a paid edition (from PanelAlpha); the
+                           panel uses that licence from its first start
+      --admin-port PORT    port the Admin Area answers on at the panel host
+                           (paid editions); default 8443, as in PanelAlpha 1.X.
+      --no-admin-port      no Admin Area port; it stays at <panel URL>/admin/
+      --admin-host HOST    also serve the Admin Area at its own hostname
+      --no-admin-host      neither an Admin Area hostname nor port
+      --trusted-front-proxies CIDRS  comma-separated CIDRs the panel trusts for
+                           X-Forwarded-For (default: loopback + private ranges)
+      --panel-project NAME self-project account name (default: panel)
+      --php-webserver NAME what serves PHP sites behind nginx-proxy on a fresh
+                           install: account (Apache in each account container,
+                           the default), apache, nginx, litespeed or
+                           openlitespeed (one shared webserver). LiteSpeed starts
+                           on its trial. An update keeps the engine's own; switch
+                           it later with webserver.sh --php-webserver NAME.
   -p, --package-host HOST  accepted for get.* compatibility; ignored
       --monitoring-host H  monitoring host for install status (default: monitoring.panelalpha.com)
   -d, --debug              set -x
@@ -369,6 +516,90 @@ while true; do
         DEPLOY_GIT_TOKEN="${1#*=}"
         shift
         ;;
+    --edition)
+        DEPLOY_EDITION="$2"
+        shift
+        shift
+        ;;
+    --edition=*)
+        DEPLOY_EDITION="${1#*=}"
+        shift
+        ;;
+    --allow-edition-change)
+        ALLOW_EDITION_CHANGE=1
+        shift
+        ;;
+    --image)
+        DEPLOY_IMAGE="$2"
+        shift
+        shift
+        ;;
+    --image=*)
+        DEPLOY_IMAGE="${1#*=}"
+        shift
+        ;;
+    --image-tag)
+        DEPLOY_IMAGE_TAG="$2"
+        shift
+        shift
+        ;;
+    --image-tag=*)
+        DEPLOY_IMAGE_TAG="${1#*=}"
+        shift
+        ;;
+    --panel-url)
+        PANEL_URL="$2"
+        shift
+        shift
+        ;;
+    --panel-url=*)
+        PANEL_URL="${1#*=}"
+        shift
+        ;;
+    --admin-host)
+        PANEL_ADMIN_HOST="$2"
+        shift
+        shift
+        ;;
+    --admin-host=*)
+        PANEL_ADMIN_HOST="${1#*=}"
+        shift
+        ;;
+    --no-admin-host)
+        PANEL_ADMIN_HOST='-'
+        shift
+        ;;
+    --admin-port)
+        PANEL_ADMIN_PORT="$2"
+        shift
+        shift
+        ;;
+    --admin-port=*)
+        PANEL_ADMIN_PORT="${1#*=}"
+        shift
+        ;;
+    --no-admin-port)
+        PANEL_ADMIN_PORT='-'
+        shift
+        ;;
+    --trusted-front-proxies)
+        PANEL_TRUSTED_PROXIES="$2"
+        shift
+        shift
+        ;;
+    --trusted-front-proxies=*)
+        PANEL_TRUSTED_PROXIES="${1#*=}"
+        shift
+        ;;
+    --panel-project)
+        PANEL_PROJECT="$2"
+        shift
+        shift
+        ;;
+    --panel-project=*)
+        PANEL_PROJECT="${1#*=}"
+        shift
+        ;;
     --password)
         DEPLOY_SITE_PASSWORD="$2"
         shift
@@ -408,6 +639,15 @@ while true; do
         shift
         shift
         ;;
+    --key)
+        PANEL_LICENSE_KEY="$2"
+        shift
+        shift
+        ;;
+    --key=*)
+        PANEL_LICENSE_KEY="${1#*=}"
+        shift
+        ;;
     --hub-code=*)
         HUB_CODE="${1#*=}"
         shift
@@ -444,17 +684,28 @@ while true; do
         QUOTA=0
         shift
         ;;
+    --php-webserver)
+        PHP_WEBSERVER="${2:-}"
+        shift
+        shift
+        ;;
+    --php-webserver=*)
+        PHP_WEBSERVER="${1#*=}"
+        shift
+        ;;
     --no-disk-space-check)
         NO_DISK_SPACE_CHECK=1
         shift
         ;;
     --dind-runtime)
         DIND_RUNTIME="$2"
+        ASKED_DIND_RUNTIME=1
         shift
         shift
         ;;
     --mtu)
         DOCKER_NETWORK_MTU="$2"
+        ASKED_NETWORK_MTU=1
         shift
         shift
         ;;
@@ -500,6 +751,19 @@ while true; do
         ALLOW_DOWNGRADE=1
         shift
         ;;
+    --migrate-v1)
+        MIGRATE_V1=1
+        shift
+        ;;
+    --import-1x)
+        IMPORT_1X="${2:-}"
+        shift
+        shift
+        ;;
+    --import-1x=*)
+        IMPORT_1X="${1#*=}"
+        shift
+        ;;
     -h | --help)
         usage
         ;;
@@ -517,16 +781,116 @@ while true; do
     esac
 done
 
+case "$PHP_WEBSERVER" in
+'' | account | apache | nginx | litespeed | openlitespeed) ;;
+nginx-proxy) PHP_WEBSERVER=account ;;
+*)
+    echo "Unknown --php-webserver '$PHP_WEBSERVER': use account, apache, nginx, litespeed or openlitespeed" >&2
+    trap - EXIT
+    exit 1
+    ;;
+esac
+
+# --- resolve the edition image source (the engine-hosted panel) -------------
+# An alternative to --repo. Run before the --full-privileges/--env-var checks
+# below, which it satisfies: the panel is always a full-privileges self-project
+# and carries env vars. Maps --edition to its public image, decides whether the
+# edition ships an Admin Area, and settles the panel URL / main domain / admin
+# hostname. Reads and writes the DEPLOY_*/PANEL_* globals; a bad request exits.
+resolve_edition_source() {
+    [ -n "$DEPLOY_EDITION" ] || [ -n "$DEPLOY_IMAGE" ] || return 0
+    if [ -n "$DEPLOY_REPO" ]; then
+        echo "Use --repo or --edition/--image, not both." >&2
+        return 1
+    fi
+    PANEL_EDITION_PAID=0
+    if [ -n "$DEPLOY_EDITION" ]; then
+        case "$DEPLOY_EDITION" in
+        single-server-community) : ;;
+        single-server-pro | single-server-business | multi-server-business) PANEL_EDITION_PAID=1 ;;
+        *)
+            echo "--edition must be one of: single-server-community, single-server-pro, single-server-business, multi-server-business (got '$DEPLOY_EDITION')." >&2
+            return 1
+            ;;
+        esac
+        [ -n "$DEPLOY_IMAGE" ] || DEPLOY_IMAGE="ghcr.io/panelalpha/${DEPLOY_EDITION}"
+    fi
+    [ -n "$DEPLOY_IMAGE_TAG" ] || DEPLOY_IMAGE_TAG='develop'
+    DEPLOY_TARGET_LABEL="${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}"
+    # The engine-hosted panel manages this engine: always its full-privileges self-project.
+    DEPLOY_FULL_PRIVILEGES=1
+    # The panel's public URL: --panel-url, else --domain, else --hostname when it
+    # is a name. None is required: with no URL the engine allocates the project a
+    # default domain, read back at deploy time (deploy_panel_image).
+    if [ -z "$PANEL_URL" ]; then
+        if [ -n "$DOMAIN" ]; then
+            PANEL_URL="$DOMAIN"
+        elif printf '%s' "$PANELALPHA_HOST" | grep -q '\.'; then
+            PANEL_URL="$PANELALPHA_HOST"
+        fi
+    fi
+    if [ -n "$PANEL_URL" ]; then
+        # Accept a bare host or a full URL; normalise to scheme + host.
+        case "$PANEL_URL" in
+        http://* | https://*) : ;;
+        *) PANEL_URL="https://${PANEL_URL}" ;;
+        esac
+        PANEL_HOST="${PANEL_URL#*://}"
+        PANEL_HOST="${PANEL_HOST%%/*}"
+        # The panel URL settles the project's own main domain only -- never the
+        # engine's own DOMAIN/cert_domain, which stays whatever --domain set.
+        PANEL_DOMAIN="$PANEL_HOST"
+    fi
+    # Admin Area: on a port of the panel host for a paid edition (community ships
+    # no Admin Area SPA), 8443 unless --admin-port says otherwise; a hostname only
+    # when --admin-host names one. --no-admin-host means neither.
+    if [ "$PANEL_ADMIN_HOST" = '-' ]; then
+        PANEL_ADMIN_HOST=''
+        PANEL_NO_ADMIN=1
+        PANEL_ADMIN_PORT='-'
+    fi
+    if [ "$PANEL_ADMIN_PORT" = '-' ] || [ "$PANEL_EDITION_PAID" != 1 ]; then
+        PANEL_ADMIN_PORT=''
+    elif [ -z "$PANEL_ADMIN_PORT" ]; then
+        PANEL_ADMIN_PORT="$PANEL_ADMIN_PORT_DEFAULT"
+    elif ! [[ "$PANEL_ADMIN_PORT" =~ ^[0-9]+$ ]] || [ "$PANEL_ADMIN_PORT" -lt 1 ] ||
+        [ "$PANEL_ADMIN_PORT" -gt 65535 ] || [ "$PANEL_ADMIN_PORT" = 443 ] || [ "$PANEL_ADMIN_PORT" = 80 ]; then
+        echo "--admin-port takes a port number other than 80 and 443 (default ${PANEL_ADMIN_PORT_DEFAULT})." >&2
+        return 1
+    fi
+    if [ -n "$PANEL_LICENSE_KEY" ] && ! [[ "$PANEL_LICENSE_KEY" =~ ^[A-Za-z0-9-]{16,64}$ ]]; then
+        echo "--key is not a licence key: copy it as PanelAlpha gave it (16-64 letters, digits or dashes)." >&2
+        return 1
+    fi
+}
+resolve_edition_source || {
+    trap - EXIT
+    exit 1
+}
+
 if [ "$DEPLOY_NO_PASSWORD" = 1 ] && [ -n "$DEPLOY_SITE_PASSWORD" ]; then
     echo "Cannot use --password and --no-password together." >&2
     trap - EXIT
     exit 1
 fi
 
-if [ "$DEPLOY_FULL_PRIVILEGES" = 1 ] && [ -z "$DEPLOY_REPO" ]; then
+if [ "$DEPLOY_FULL_PRIVILEGES" = 1 ] && [ -z "$DEPLOY_REPO" ] && [ -z "$DEPLOY_IMAGE" ]; then
     echo "--full-privileges is for the --repo project; give --repo too." >&2
     trap - EXIT
     exit 1
+fi
+
+if [ -n "$IMPORT_1X" ]; then
+    if [ "$DEPLOY_FULL_PRIVILEGES" != 1 ]; then
+        echo "--import-1x loads a panel 1.x into the new panel: install the panel with it (--edition <edition>, or --repo with --full-privileges)." >&2
+        trap - EXIT
+        exit 1
+    fi
+    if [ -n "$HUB_CODE" ]; then
+        echo "--import-1x brings the old panel's admins and users, and --hub-code would make an account of its own first. Leave --hub-code out." >&2
+        trap - EXIT
+        exit 1
+    fi
 fi
 
 # Checked before anything is installed: a typo found after a ten-minute install
@@ -538,7 +902,7 @@ if [ -n "$HUB_CODE" ] && ! printf '%s' "$HUB_CODE" | grep -Eq '^[A-Za-z0-9 -]{1,
 fi
 
 if [ "${#DEPLOY_ENV_VARS[@]}" -gt 0 ]; then
-    if [ -z "$DEPLOY_REPO" ]; then
+    if [ -z "$DEPLOY_REPO" ] && [ -z "$DEPLOY_IMAGE" ]; then
         echo "--env-var is for the --repo project; give --repo too." >&2
         trap - EXIT
         exit 1
@@ -766,10 +1130,34 @@ send_update_status() {
 # engine | deploy — TUI two-step chrome for --repo install/update.
 INSTALLER_PHASE=engine
 
-# One field of this run's record in --run-dir, which core reads back as latest_update.
+# One field of this run's record in --run-dir, or in the record a shell update keeps itself (start_shell_run_record),
+# which core reads back as latest_update.
 record_run() { # <name> <value>
-    [ -n "${RUN_DIR:-}" ] && [ -d "$RUN_DIR" ] || return 0
-    printf '%s' "$2" >"$RUN_DIR/$1"
+    local dir=${RUN_DIR:-${SHELL_RUN_DIR:-}}
+    [ -n "$dir" ] && [ -d "$dir" ] || return 0
+    printf '%s' "$2" >"$dir/$1"
+}
+
+# An update run from a shell has no wrapper to keep its record, so core would go on reporting the last update the
+# API started as the engine's latest one. It keeps the same record the wrapper does, in the same place: the pid
+# (its start), the fields record_run writes, and the exit code (finish_shell_run_record). An update still running
+# keeps `latest`.
+SHELL_RUN_DIR=''
+start_shell_run_record() {
+    [ "${ENGINE_OP:-}" = update ] && [ -z "${RUN_DIR:-}" ] || return 0
+    local logs="$LOG_DIR/engine-updates" pid run
+    if [ -d "$logs/latest" ] && [ ! -e "$logs/latest/exit_code" ] &&
+        pid=$(tr -d '\r\n' <"$logs/latest/pid" 2>/dev/null) && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        return 0
+    fi
+    run="$logs/$(date +%s)-$$"
+    { mkdir -p "$run" && echo "$$" >"$run/pid" && ln -sfn "$run" "$logs/latest"; } 2>/dev/null || return 0
+    SHELL_RUN_DIR=$run
+}
+
+finish_shell_run_record() { # <exit code>
+    [ -n "${SHELL_RUN_DIR:-}" ] && [ -d "$SHELL_RUN_DIR" ] || return 0
+    echo "$1" >"$SHELL_RUN_DIR/exit_code"
 }
 
 # What the run did, beside the exit code the wrapper writes: installed, updated, rolled_back or failed, and why.
@@ -811,9 +1199,11 @@ update_progress() {
             ;;
         esac
     fi
-    if [ -n "$RUN_DIR" ] && [ -d "$RUN_DIR" ]; then
-        echo "$pct" >"$RUN_DIR/progress"
-        echo "$msg" >"$RUN_DIR/step"
+    # A shell update has no --run-dir; its own record is where core reads latest_update's progress and step from.
+    local dir=${RUN_DIR:-${SHELL_RUN_DIR:-}}
+    if [ -n "$dir" ] && [ -d "$dir" ]; then
+        echo "$pct" >"$dir/progress"
+        echo "$msg" >"$dir/step"
     fi
 }
 
@@ -832,6 +1222,9 @@ resolve_engine_version() {
 }
 
 define_variables() {
+    # Before anything is written: run as another user, the first mkdir/chmod
+    # fails with a raw "Operation not permitted".
+    check_root
     LOG_DIR="/opt/panelalpha/log"
     mkdir -p $LOG_DIR
     PANELALPHA_DIR="/opt/panelalpha"
@@ -839,6 +1232,8 @@ define_variables() {
     chmod go+rx "$PANELALPHA_DIR"
     INSTALL_DIR='/opt/panelalpha/tmp/engine'
     ENGINE_SNAPSHOT_DIR='/opt/panelalpha/tmp/engine-previous'
+    # Set by move_front_to_nginx_proxy when this run moved a front behind nginx-proxy.
+    FRONT_MOVED=0
 }
 
 detect_distro() {
@@ -903,19 +1298,23 @@ detect_installed_engine_commit() {
     printf '%.8s' "$raw"
 }
 
-# Temporary: get.* / this installer must not in-place upgrade Engine 1.0.x → 2.x.
-refuse_engine_v1_to_v2_upgrade() {
-    if [[ ! -f "${PANELALPHA_DIR}/shared-hosting/docker-compose.yml" ]]; then
-        return 0
-    fi
+# An engine here that is not 2.x: Engine 1.0, or one whose version cannot be read.
+engine_v1_installed() {
+    [[ -f "${PANELALPHA_DIR}/shared-hosting/docker-compose.yml" ]] || return 1
 
     local ver major
     ver=$(detect_installed_engine_version)
     major="${ver%%.*}"
+    ! [[ -n "$ver" && "$major" =~ ^[0-9]+$ && "$major" -ge 2 ]]
+}
 
-    if [[ -n "$ver" && "$major" =~ ^[0-9]+$ && "$major" -ge 2 ]]; then
-        return 0
-    fi
+# Engine 1.0 is not updated in place: it is moved with --migrate-v1, or left alone.
+refuse_engine_v1_to_v2_upgrade() {
+    engine_v1_installed || return 0
+    [ "$MIGRATE_V1" != 1 ] || return 0
+
+    local ver
+    ver=$(detect_installed_engine_version)
 
     echo -e ">>> ${red_color}In-place upgrade from PanelAlpha Engine 1.0 to 2.0 is not supported.${default_color}"
     if [[ -n "$ver" ]]; then
@@ -927,9 +1326,247 @@ refuse_engine_v1_to_v2_upgrade() {
     echo -e ">>> ${red_color}Keep Engine 1.0 on the legacy updater from license.panelalpha.com:${default_color}"
     echo -e ">>> ${yellow_color}  wget --https-only --max-redirect=0 -N -P /opt/panelalpha https://license.panelalpha.com/engine-updater.sh${default_color}"
     echo -e ">>> ${yellow_color}  bash /opt/panelalpha/engine-updater.sh --key 'YOUR_LICENSE_KEY'${default_color}"
-    echo -e ">>> ${red_color}The get.panelalpha.com/engine command is for fresh installs and hosts already on Engine 2.x.${default_color}"
+    echo -e ">>> ${red_color}Or move it to this release, its sites, databases and settings carried over and Engine 1.0 kept to go back to:${default_color}"
+    echo -e ">>> ${yellow_color}  curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --migrate-v1${default_color}"
     echo -e ">>> ${red_color}See product documentation for Engine 1.0 and 2.0 install paths.${default_color}"
     echo_error "Refusing Engine 1.0 → 2.0 in-place upgrade"
+}
+
+# Engine 1.0 -> this release, step 1 (--migrate-v1): record what it holds, export it and set it aside,
+# so the rest of this run is a fresh install. The tools come from the release being installed.
+migrate_v1_export() {
+    [ -z "$DEPLOY_REPO" ] || echo_error "--migrate-v1 moves Engine 1.0 and deploys nothing; run --repo once the move is done"
+    echo_info "Moving Engine ${1:-1.0} to this release"
+    if [ "$NO_DISK_SPACE_CHECK" = 0 ]; then
+        check_disk_space
+    fi
+    download_panelalpha_engine
+    mkdir -p "$MIGRATION_DIR"
+    chmod 700 "$MIGRATION_DIR"
+    rm -rf "$MIGRATION_DIR/bin" "$MIGRATION_DIR/before" "$MIGRATION_DIR/after"
+    cp -R "$INSTALL_DIR/src/scripts/migrate-v1" "$MIGRATION_DIR/bin"
+    if [ -e "$MIGRATION_DIR/v1" ]; then
+        mv "$MIGRATION_DIR/v1" "$MIGRATION_DIR/v1-$(date +%Y%m%d%H%M%S)"
+    fi
+
+    echo_info "Recording what Engine 1.0 holds"
+    bash "$MIGRATION_DIR/bin/inventory.sh" "$MIGRATION_DIR/before" --no-files >/dev/null 2>&1 ||
+        echo_warning "Could not record Engine 1.0's state; the move goes on without a before/after report"
+
+    migrate_v1_prepare_images
+    # Again after the images: pulled or built, they took their space, and the check the install repeats after the
+    # export would otherwise stop the move with every site down and put Engine 1.0 back.
+    if [ "$NO_DISK_SPACE_CHECK" = 0 ]; then
+        check_disk_space
+    fi
+
+    echo_info "Exporting Engine 1.0 and setting it aside (sites are down from here until the import)"
+    MIGRATION_ARMED=1
+    bash "$MIGRATION_DIR/bin/export-v1.sh" "$MIGRATION_DIR/v1"
+    ENGINE_OP=install
+}
+
+# Before the freeze, while Engine 1.0 still serves: this release's images for the flow the move ends in (1.0's
+# webserver at the edge, nginx-proxy behind it, or nginx-proxy alone), and the account image of that webserver's PHP
+# stack. Pulled, or built for a release that publishes none, they are what the install and the switch after the
+# export would otherwise fetch with every site down. The links live in a scratch copy of the host state; 1.0's own
+# tree is not touched.
+migrate_v1_prepare_images() {
+    local scratch="$MIGRATION_DIR/prepare-host" webserver stack image
+    webserver=$(basename "$(readlink -f "$PANELALPHA_DIR/shared-hosting/docker-compose.yml-webserver" 2>/dev/null)" | sed 's/^docker-compose\.yml-//')
+    rm -rf "$scratch"
+    mkdir -p "$scratch"
+    case "$webserver" in
+    apache | nginx | litespeed | openlitespeed)
+        cp "$INSTALL_DIR/src/docker-compose.yml-$webserver" "$scratch/docker-compose.yml-webserver"
+        ln -s docker-compose.yml-proxy-internal-nginx-proxy "$scratch/docker-compose.yml-proxy-internal"
+        ;;
+    *) webserver=account ;;
+    esac
+    echo_info "Preparing this release's images while Engine 1.0 still serves"
+    prepare_engine_images "$scratch"
+    rm -rf "$scratch"
+    case "$webserver" in
+    account) stack=fpm-apache ;;
+    litespeed | openlitespeed) stack=ls ;;
+    *) stack=fpm ;;
+    esac
+    image=$(sed -n 's/^ *image: *\([^ ]*\).*/\1/p' "$INSTALL_DIR/src/templates/user-config/docker-compose.yml-$stack.blade.php" 2>/dev/null | head -n1)
+    if [ -n "$image" ] && ! docker image inspect "$image" >/dev/null 2>&1; then
+        docker pull -q "$image" >/dev/null 2>&1 || echo_warning "Could not pull ${image} ahead; the move pulls it later"
+    fi
+}
+
+# Step 2, once this release is installed: load Engine 1.0's data, put its webserver back, and compare.
+migrate_v1_import() {
+    echo_info "Moving Engine 1.0's accounts into this release"
+    bash "$MIGRATION_DIR/bin/import-v2.sh" "$MIGRATION_DIR/v1"
+    MIGRATION_ARMED=0
+
+    if [ -d "$MIGRATION_DIR/before" ] &&
+        bash "$MIGRATION_DIR/bin/inventory.sh" "$MIGRATION_DIR/after" --no-files --columns-from "$MIGRATION_DIR/before" >/dev/null 2>&1; then
+        bash "$MIGRATION_DIR/bin/compare.sh" "$MIGRATION_DIR/before" "$MIGRATION_DIR/after" >"$MIGRATION_DIR/compare.txt" 2>&1 || true
+        echo_info "Compared with Engine 1.0: $(grep -c ' SAME' "$MIGRATION_DIR/compare.txt") areas the same, $(grep -c ' DIFFERENT' "$MIGRATION_DIR/compare.txt") different ($MIGRATION_DIR/compare.txt; scripts/migrate-v1/README.md lists the expected differences)"
+    else
+        echo_warning "Could not compare with Engine 1.0's state; the move itself finished"
+    fi
+    echo_info "Engine 1.0 is kept in ${PANELALPHA_DIR}/shared-hosting-v1 and the volumes v1backup_*"
+    echo_info "To go back to it: bash $MIGRATION_DIR/bin/rollback-v1.sh"
+}
+
+# --import-1x, before anything is installed: the export tools of the release being installed, a check that
+# the old panel can be read, and on its own host its export, with the old panel set aside so the install
+# finds its ports free.
+import_1x_prepare() {
+    [ -n "$IMPORT_1X" ] || return 0
+    [ -n "$PANELALPHA_ENGINE_VERSION" ] || PANELALPHA_ENGINE_VERSION=main
+    download_panelalpha_engine
+    mkdir -p "$MIGRATION_DIR"
+    chmod 700 "$MIGRATION_DIR"
+    rm -rf "$MIGRATION_DIR/bin"
+    cp -R "$INSTALL_DIR/src/scripts/migrate-v1" "$MIGRATION_DIR/bin"
+    [ "$DEPLOY_ONLY" != 1 ] || rm -rf "$INSTALL_DIR"
+
+    case "$IMPORT_1X" in
+    local)
+        [ -f /opt/panelalpha/app/.env-api ] || grep -qs '^APP_SINGLE_SERVER=1' /opt/panelalpha/app-lite/.env ||
+            echo_error "--import-1x local: there is no PanelAlpha panel 1.x on this host (/opt/panelalpha/app or /opt/panelalpha/app-lite)"
+        if [ "$NO_DISK_SPACE_CHECK" = 0 ]; then
+            check_disk_space
+        fi
+        if [ -e "$MIGRATION_DIR/panel-1x" ] || [ -e "$MIGRATION_DIR/panel-1x.tar.gz" ]; then
+            local stamp
+            stamp=$(date +%Y%m%d%H%M%S)
+            [ ! -e "$MIGRATION_DIR/panel-1x" ] || mv "$MIGRATION_DIR/panel-1x" "$MIGRATION_DIR/panel-1x-$stamp"
+            [ ! -e "$MIGRATION_DIR/panel-1x.tar.gz" ] || mv "$MIGRATION_DIR/panel-1x.tar.gz" "$MIGRATION_DIR/panel-1x-$stamp.tar.gz"
+        fi
+        echo_info "Exporting the panel 1.x and setting it aside (it is down from here until the import)"
+        IMPORT_1X_ARMED=1
+        bash "$MIGRATION_DIR/bin/export-panel-1x.sh" --set-aside "$MIGRATION_DIR/panel-1x"
+        ;;
+    *.tar.gz | */*)
+        [ -f "$IMPORT_1X" ] || echo_error "--import-1x: there is no export at ${IMPORT_1X}"
+        ;;
+    *)
+        echo_info "Checking the panel 1.x on ${IMPORT_1X}"
+        import_1x_ssh test -f /opt/panelalpha/app/.env-api ||
+            echo_error "--import-1x: could not read a PanelAlpha panel 1.x on ${IMPORT_1X} over SSH. This host's root needs key access to it (ssh-copy-id ${IMPORT_1X}), and the old panel must be in /opt/panelalpha/app there."
+        ;;
+    esac
+}
+
+import_1x_ssh() {
+    ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 "$IMPORT_1X" "$@"
+}
+
+import_1x_remote() {
+    case "$IMPORT_1X" in
+    local | *.tar.gz | */*) return 1 ;;
+    esac
+}
+
+# --import-1x, once the panel is deployed: the export (now, on another host), loaded into the panel, and the
+# copy inside the panel deleted. A failure starts the old panel again and stops the run.
+import_1x_run() {
+    [ -n "$IMPORT_1X" ] || return 0
+    if [ "${DEPLOY_FAILED:-0}" = 1 ] || [ -z "$DEPLOY_PROJECT_NAME" ]; then
+        import_1x_fail "the panel was not deployed"
+    fi
+
+    local archive="$IMPORT_1X"
+    if [ "$IMPORT_1X" = local ]; then
+        archive="$MIGRATION_DIR/panel-1x.tar.gz"
+    elif import_1x_remote; then
+        archive="$MIGRATION_DIR/panel-1x.tar.gz"
+        local out
+        out="/opt/panelalpha/panel-export-$(date +%Y%m%d%H%M%S)"
+        echo_info "Exporting the panel 1.x on ${IMPORT_1X} and stopping it (its database stays up)"
+        IMPORT_1X_ARMED=1
+        import_1x_ssh "bash -s -- $out" <"$MIGRATION_DIR/bin/export-panel-1x.sh" ||
+            import_1x_fail "the export on ${IMPORT_1X} failed"
+        (umask 077 && import_1x_ssh "cat $out.tar.gz" >"$archive") ||
+            import_1x_fail "could not copy the export from ${IMPORT_1X}"
+    fi
+
+    local panel
+    panel=$(import_1x_panel_container) || import_1x_fail "no running panel in project ${DEPLOY_PROJECT_NAME}"
+    echo_info "Loading the panel 1.x into ${DEPLOY_PROJECT_NAME}"
+    local in_panel=/app/data/import-1x.tar.gz output ec=0
+    docker exec -i "$DEPLOY_PROJECT_NAME" docker exec -i "$panel" sh -c "umask 077 && cat > $in_panel && chown www-data:www-data $in_panel" <"$archive" ||
+        import_1x_fail "could not copy the export into the panel"
+    # A panel this run created holds only what it made on its first start (a paid single-server edition makes its
+    # default user): --force lets the old panel's users replace it. A panel that ran before keeps the refusal.
+    local force=()
+    [ "${DEPLOY_UPDATED:-0}" = 1 ] || force=(--force)
+    output=$(docker exec "$DEPLOY_PROJECT_NAME" docker exec -u www-data -w /app/backend "$panel" \
+        php artisan panel:import-1x "$in_panel" "${force[@]}" 2>&1) || ec=$?
+    docker exec "$DEPLOY_PROJECT_NAME" docker exec "$panel" rm -f "$in_panel" >/dev/null 2>&1 || true
+    printf '%s\n' "$output"
+    if [ "$ec" -ne 0 ]; then
+        local reason
+        reason=$(printf '%s\n' "$output" | grep -E 'ERROR|Error|error' | head -n1 | sed -E 's/^[[:space:]]+//; s/^ERROR[[:space:]]+//' | cut -c1-300)
+        [ -n "$reason" ] || reason=$(printf '%s\n' "$output" | sed '/^[[:space:]]*$/d' | tail -n1 | cut -c1-300)
+        import_1x_fail "$reason"
+    fi
+    IMPORT_1X_ARMED=0
+    IMPORT_1X_RESULT=$(printf '%s\n' "$output" | grep -oE 'Imported [0-9]+ rows.*' | tail -n1)
+    : "${IMPORT_1X_RESULT:=imported}"
+    echo_info "The panel 1.x: ${IMPORT_1X_RESULT}"
+}
+
+# The panel's container inside its project: the one holding the panel's backend.
+import_1x_panel_container() {
+    local name
+    for name in panelalpha-single-server $(docker exec "$DEPLOY_PROJECT_NAME" docker ps --format '{{.Names}}' 2>/dev/null); do
+        if docker exec "$DEPLOY_PROJECT_NAME" docker exec "$name" test -f /app/backend/artisan >/dev/null 2>&1; then
+            printf '%s' "$name"
+            return 0
+        fi
+    done
+    return 1
+}
+
+import_1x_fail() { # <reason>
+    IMPORT_1X_RESULT="not imported: ${1:-the import failed}"
+    echo_warning "The panel 1.x was not imported: ${1:-the import failed}"
+    import_1x_put_back
+    echo_error "The panel 1.x was not imported: ${1:-the import failed}"
+}
+
+# The old panel as it was before this run: started again on its host, or on this one moved back, which
+# stops the Engine this run installed (both need ports 80 and 443).
+import_1x_put_back() {
+    [ "$IMPORT_1X_ARMED" = 1 ] || return 0
+    IMPORT_1X_ARMED=0
+    if [ "$IMPORT_1X" = local ]; then
+        echo_warning "Putting the panel 1.x back; this stops the Engine installed on this host"
+        bash "$MIGRATION_DIR/bin/restore-panel-1x.sh" "$MIGRATION_DIR/panel-1x" ||
+            echo_warning "Putting it back failed as well; run: bash $MIGRATION_DIR/bin/restore-panel-1x.sh $MIGRATION_DIR/panel-1x"
+    elif import_1x_ssh 'cd /opt/panelalpha/app && docker compose up -d' >/dev/null 2>&1; then
+        echo_warning "The panel 1.x on ${IMPORT_1X} is running again"
+    else
+        echo_warning "Could not start the panel 1.x on ${IMPORT_1X} again; there: cd /opt/panelalpha/app && docker compose up -d"
+    fi
+}
+
+# The exit trap's part of a failed --import-1x: the old panel back.
+rollback_import_1x() { # <exit code>
+    [ "$1" != 0 ] || return 0
+    import_1x_put_back
+}
+
+# The exit trap's part of a failed move: Engine 1.0 back, as it was at the export.
+rollback_migration() { # <exit code>
+    [ "$1" != 0 ] && [ "$MIGRATION_ARMED" = 1 ] || return 0
+    MIGRATION_ARMED=0
+    echo_warning "The move to this release failed; putting Engine 1.0 back"
+    if bash "$MIGRATION_DIR/bin/rollback-v1.sh" "$MIGRATION_DIR/v1"; then
+        ENGINE_ROLLBACK='Engine 1.0 was put back'
+        ENGINE_ROLLBACK_RESULT=rolled_back
+    else
+        ENGINE_ROLLBACK="putting Engine 1.0 back failed as well; run: bash $MIGRATION_DIR/bin/rollback-v1.sh"
+    fi
+    echo_warning "$ENGINE_ROLLBACK"
 }
 
 ensure_packages() {
@@ -946,7 +1583,9 @@ ensure_packages() {
 
 check_disk_space() {
     local required_gb=15
-    if [ "$ENGINE_OP" != update ]; then
+    if [ "$MIGRATE_V1" = 1 ]; then
+        required_gb=10
+    elif [ "$ENGINE_OP" != update ]; then
         required_gb=20
     fi
     local required_bytes=$((required_gb * 1024 * 1024 * 1024))
@@ -1127,6 +1766,8 @@ ENGINE_HOST_STATE=(
     pureftpd data awstats-config awstats-data litespeed-config build
     scripts/monit.conf scripts/monit-script.sh
     docker-compose.yml-webserver docker-compose.override.yml
+    docker-compose.yml-php-server docker-compose.yml-webserver.pre-php-server
+    docker-compose.yml-proxy-internal
     config/logrotate config/exim config/modsecurity config/sftp config/pure-ftpd
     config/tenant-api-access
     core/config/logrotate core/config/exim core/config/modsecurity
@@ -1225,6 +1866,9 @@ place_mounted_engine_files() { # <src> <engine dir>
         [ -f "$1/$rel" ] && [ ! -L "$1/$rel" ] && [ -f "$src" ] && [ ! -L "$src" ] || continue
         if ! cmp -s -- "$1/$rel" "$src"; then
             cp --preserve=mode -- "$1/$rel" "$src.pa-new" && mv -f -- "$src.pa-new" "$src" || continue
+            # The rename gives the file a new inode; the container keeps the one it started
+            # with until it is restarted.
+            ENGINE_MOUNTED_FILES_REPLACED+=("$src")
             echo "Replaced $rel, which a running container mounts"
         fi
         rm -f -- "${1:?}/$rel"
@@ -1495,9 +2139,17 @@ mark_engine_stack_touched() {
 
 # Puts the release a snapshot holds back in place, and its stack once the new release's had started.
 restore_previous_release() {
-    local touched=0
+    local touched=0 path
     [ ! -f "$ENGINE_SNAPSHOT_DIR/stack-touched" ] || touched=1
+    restore_moved_front "$PANELALPHA_DIR/shared-hosting" "$ENGINE_SNAPSHOT_DIR"
     restore_engine_tree "$PANELALPHA_DIR/shared-hosting" "$ENGINE_SNAPSHOT_DIR" || return 1
+    # A restored file keeps the release's mtime, which is older than the container that started on the failed
+    # release's copy: restart_services_mounting_changed_files reads a newer file, so touch what this update replaced.
+    if [ "$touched" = 1 ] && [ -n "${ENGINE_MOUNTED_FILES_REPLACED+x}" ]; then
+        for path in "${ENGINE_MOUNTED_FILES_REPLACED[@]}"; do
+            [ ! -f "$path" ] || touch -- "$path"
+        done
+    fi
     [ "$touched" = 0 ] || start_engine_stack
 }
 
@@ -1527,6 +2179,24 @@ restore_interrupted_update() {
 discard_engine_snapshot() {
     ENGINE_SNAPSHOT_ARMED=0
     rm -rf "$ENGINE_SNAPSHOT_DIR"
+}
+
+# The get.panelalpha.com wrapper saves this script as engine-installer.sh, the copy a host is updated with again, and
+# refreshes it only when the wrapper itself runs: without this the next update runs an old installer.
+# mv, not cp: this run may be that very file, and bash reads it while it runs.
+refresh_saved_installer() { # [<panelalpha dir>]
+    local dir=${1:-$PANELALPHA_DIR} saved release tmp
+    saved="$dir/engine-installer.sh"
+    release="$dir/shared-hosting/scripts/installer.sh"
+    [ -f "$saved" ] && [ ! -L "$saved" ] && [ -f "$release" ] || return 0
+    cmp -s -- "$release" "$saved" && return 0
+    tmp="$saved.pa-new"
+    if cp -- "$release" "$tmp" && chmod --reference="$saved" -- "$tmp" && mv -f -- "$tmp" "$saved"; then
+        echo_info "Replaced ${saved} with this release's installer"
+    else
+        rm -f -- "$tmp"
+        echo_warning "Could not replace ${saved} with this release's installer; run the next update through get.panelalpha.com"
+    fi
 }
 
 generate_ssl_cert() {
@@ -1603,6 +2273,123 @@ copy_missing() { # src dst
     done < <(cd "$src" && find . -mindepth 1 -print0)
 }
 
+# The front's webserver, from the label of docker-compose.yml-webserver, or nothing.
+front_webserver() { # <engine dir>
+    sed -n 's/.*com\.panelalpha\.webserver=\([a-z-]*\).*/\1/p' "$1/docker-compose.yml-webserver" 2>/dev/null | head -n1
+}
+
+# Since 2.5 nginx-proxy is the front of every engine: Docker projects and the panel are routed only by it. A 2.x engine
+# fronted by apache, nginx, litespeed or openlitespeed keeps that webserver for its PHP sites, now as the shared PHP
+# webserver behind nginx-proxy; its compose copy is kept as docker-compose.yml-webserver.pre-php-server. The account
+# containers keep their PHP stack, so only the front is swapped. Runs once: afterwards the front is nginx-proxy. An
+# Engine 1.0 never gets here: refuse_engine_v1_to_v2_upgrade stops its in-place update first.
+move_front_to_nginx_proxy() { # <engine dir>
+    local dir=$1 front
+    # An engine in edge mode (webserver.sh --proxy-server, or a host moved from Engine 1.0) keeps the customer's
+    # webserver on 80/443 by choice, with nginx-proxy already working behind it: it is not a 1.x front to move.
+    [ "$(internal_proxy_server "$dir")" = nginx-proxy ] && return 0
+    front=$(front_webserver "$dir")
+    case "$front" in
+    apache | nginx | litespeed | openlitespeed) ;;
+    *) return 0 ;;
+    esac
+    [ -f "$dir/docker-compose.yml-php-server-$front" ] || return 0
+    echo_info "The ${front} webserver keeps serving PHP sites, now behind nginx-proxy, which takes 80/443 for every site, Docker project and the panel"
+    record_front_move "$dir"
+    cp -p "$dir/docker-compose.yml-webserver" "$dir/docker-compose.yml-webserver.pre-php-server"
+    rm -f "$dir/docker-compose.yml-webserver"
+    cp "$dir/docker-compose.yml-nginx-proxy" "$dir/docker-compose.yml-webserver"
+    ln -sfn "$dir/docker-compose.yml-php-server-$front" "$dir/docker-compose.yml-php-server"
+    FRONT_MOVED=1
+}
+
+# A failed update puts the front it moved back with the release: a snapshot taken before the copy holds what the
+# PHP webserver link was, and docker-compose.yml-webserver.pre-php-server the front itself.
+record_front_move() { # <engine dir>
+    [ "${ENGINE_SNAPSHOT_ARMED:-0}" = 1 ] && [ -d "${ENGINE_SNAPSHOT_DIR:-}" ] || return 0
+    if [ -L "$1/docker-compose.yml-php-server" ]; then
+        readlink "$1/docker-compose.yml-php-server" >"$ENGINE_SNAPSHOT_DIR/front-moved"
+    else
+        : >"$ENGINE_SNAPSHOT_DIR/front-moved"
+    fi
+}
+
+# Undoes move_front_to_nginx_proxy for a rollback: the old front's compose file and the PHP webserver link come back,
+# and the PHP webserver it started goes, so the restored release starts the front it had on 80/443.
+restore_moved_front() { # <engine dir> <snapshot dir>
+    local dir=$1 link id
+    [ -f "$2/front-moved" ] && [ -f "$dir/docker-compose.yml-webserver.pre-php-server" ] || return 0
+    link=$(cat "$2/front-moved")
+    echo_warning "Putting the front the update moved behind nginx-proxy back on 80/443"
+    for id in $(docker ps -aq --filter "label=com.docker.compose.project=shared-hosting"         --filter "label=com.docker.compose.service=sites-backend" 2>/dev/null || true); do
+        docker rm -f "$id" >/dev/null 2>&1 || true
+    done
+    mv -f "$dir/docker-compose.yml-webserver.pre-php-server" "$dir/docker-compose.yml-webserver"
+    if [ -n "$link" ]; then
+        ln -sfn "$link" "$dir/docker-compose.yml-php-server"
+    else
+        rm -f "$dir/docker-compose.yml-php-server"
+    fi
+    # A stack the update started is started again on the restored release, and compose recreates sites-http for the
+    # changed front; one it had not touched still runs the old front.
+}
+
+# docker-compose.yml includes docker-compose.yml-php-server: none (Apache in each account container) unless one was
+# chosen with webserver.sh --set or kept by move_front_to_nginx_proxy.
+ensure_php_server_link() { # <engine dir>
+    local dir=$1 server
+    if [ -e "$dir/docker-compose.yml-php-server" ]; then
+        server=$(shared_php_server "$dir")
+        if [ "$ENGINE_OP" = update ] && [ -n "$PHP_WEBSERVER" ] && [ "$PHP_WEBSERVER" != "${server:-account}" ]; then
+            echo_warning "--php-webserver chooses a fresh install's PHP webserver; this update keeps '${server:-account}'. Switch with: bash $dir/webserver.sh --php-webserver ${PHP_WEBSERVER}"
+        fi
+        return 0
+    fi
+    server=$(requested_php_server)
+    ln -sfn "$dir/docker-compose.yml-php-server-${server:-account}" "$dir/docker-compose.yml-php-server"
+}
+
+# The shared PHP webserver a fresh install was asked to start with (--php-webserver), or nothing: Apache in each
+# account container. No project exists yet, so choosing it here costs no switch.
+requested_php_server() {
+    [ "$ENGINE_OP" = update ] && return 0
+    case $PHP_WEBSERVER in
+    apache | nginx | litespeed | openlitespeed) printf '%s' "$PHP_WEBSERVER" ;;
+    esac
+}
+
+# docker-compose.yml includes docker-compose.yml-proxy-internal: none, unless an edge server holds 80/443 and
+# nginx-proxy works internally for Docker projects and the panel (webserver.sh --proxy-server <edge server>).
+ensure_internal_proxy_link() { # <engine dir>
+    local dir=$1
+    [ -e "$dir/docker-compose.yml-proxy-internal" ] && return 0
+    ln -sfn "$dir/docker-compose.yml-proxy-internal-none" "$dir/docker-compose.yml-proxy-internal"
+}
+
+# Whether nginx-proxy works internally behind an edge server (the host-state link names it), or not.
+internal_proxy_server() { # <engine dir>
+    local target
+    target=$(readlink "$1/docker-compose.yml-proxy-internal" 2>/dev/null)
+    case "$target" in
+    *docker-compose.yml-proxy-internal-nginx-proxy) echo "nginx-proxy" ;;
+    *) echo "none" ;;
+    esac
+}
+
+# The shared PHP server's label, or nothing for Apache in each account container.
+shared_php_server() { # <engine dir>
+    sed -n 's/.*com\.panelalpha\.php-server=\([a-z-]*\).*/\1/p' "$1/docker-compose.yml-php-server" 2>/dev/null | head -n1 |
+        grep -vx account || true
+}
+
+# The mail container's /var/log/exim4 on the host, so the failures exim logs survive an update or a recreate, and
+# their rotation by the broker's logrotate: the same on a fresh install and on every update of an older host. The
+# rotation is engine code, not host state, so an update brings it up to date.
+prepare_exim_logs() { # <engine dir>
+    mkdir -p "$1/logs/exim" "$1/config/logrotate"
+    cp "$1/templates/config/logrotate/exim.conf" "$1/config/logrotate/exim.conf"
+}
+
 prepare_config_files() {
     # copy config files from templates if not exist
     mkdir -p /opt/panelalpha/shared-hosting/webserver-config
@@ -1619,10 +2406,15 @@ prepare_config_files() {
     mkdir -p /opt/panelalpha/shared-hosting/webserver-logs/nginx
     mkdir -p /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy
     copy_missing /opt/panelalpha/shared-hosting/docker-compose.yml-nginx-proxy /opt/panelalpha/shared-hosting/docker-compose.yml-webserver
+    move_front_to_nginx_proxy /opt/panelalpha/shared-hosting
+    ensure_php_server_link /opt/panelalpha/shared-hosting
+    ensure_internal_proxy_link /opt/panelalpha/shared-hosting
     bash /opt/panelalpha/shared-hosting/scripts/refresh-webserver-image.sh /opt/panelalpha/shared-hosting ||
         echo_warning "Could not bring the webserver image tag up to date"
     mkdir -p /opt/panelalpha/shared-hosting/config/pure-ftpd
     copy_missing /opt/panelalpha/shared-hosting/templates/config/pure-ftpd /opt/panelalpha/shared-hosting/config/pure-ftpd
+    # The entry point is engine code (it turns on FTPS), not host state: copy_missing would keep the installed copy.
+    cp /opt/panelalpha/shared-hosting/templates/config/pure-ftpd/entrypoint.sh /opt/panelalpha/shared-hosting/config/pure-ftpd/
     chmod +x /opt/panelalpha/shared-hosting/config/pure-ftpd/entrypoint.sh
     # Until the first FTP account there is no password database, and pure-ftpd
     # answers every login 421 without logging it, so fail2ban's ftp jail sees
@@ -1646,7 +2438,7 @@ prepare_config_files() {
     # Their postrotate reopens the webserver's logs: engine code, not host state.
     cp /opt/panelalpha/shared-hosting/templates/config/logrotate/{apache,apache-users,nginx,nginx-proxy,php}.conf /opt/panelalpha/shared-hosting/config/logrotate/
     mkdir -p /opt/panelalpha/shared-hosting/config/exim
-    mkdir -p /opt/panelalpha/shared-hosting/logs/exim
+    prepare_exim_logs /opt/panelalpha/shared-hosting
     copy_missing /opt/panelalpha/shared-hosting/templates/config/exim /opt/panelalpha/shared-hosting/config/exim
     bash /opt/panelalpha/shared-hosting/scripts/seed-modsecurity.sh /opt/panelalpha/shared-hosting "$INSTALL_DIR/modsecurity-shipped"
 }
@@ -1742,6 +2534,15 @@ ensure_default_backup_store() {
         echo_warning "Could not create the default backup store; 'pae backup:container:ensure-default' retries"
 }
 
+# The app recipes from the recipes repository, through core's `recipes:update`, the routine its daily job runs, into
+# the same store. A failed download fails neither an install nor an update: the engine keeps the recipes it has (the
+# ones it ships, on a new install) and the daily job tries again.
+update_recipes() {
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
+        php artisan recipes:update ||
+        echo_warning "Could not download the app recipes; the engine uses the ones it has and retries daily ('pae recipes:update' now)"
+}
+
 # A pre-broker core loops re-applying the tenant firewall; its process group stops before the copy.
 CORE_TENANT_NETWORK_STOPPED=0
 core_tenant_network() { # <script run in core's container>
@@ -1795,12 +2596,20 @@ restart_docker_without_its_chains() {
 }
 
 # Without it every setquota the engine runs is a no-op. Never fatal: a
-# host that cannot have quota still gets an engine, and is told why.
+# host that cannot have quota still gets an engine, and is told why. The mark
+# tells the root broker's daily check (ensure-quota-module.sh) that quota is
+# wanted here, so a kernel update that drops the module is put right or reported.
+QUOTA_WANTED_FILE=/opt/panelalpha/shared-hosting/data/quota-wanted
 configure_quota() {
     if [ "$QUOTA" != 1 ]; then
+        rm -f "$QUOTA_WANTED_FILE"
         echo_warning "Skipping filesystem quota (--no-quota): project disk limits will not be enforced"
         return
     fi
+    mkdir -p "${QUOTA_WANTED_FILE%/*}" && touch "$QUOTA_WANTED_FILE"
+    # Ubuntu's cloud kernels keep quota_v2 in linux-modules-extra, which cloud images leave out.
+    bash /opt/panelalpha/shared-hosting/scripts/ensure-quota-module.sh ||
+        echo_warning "The running kernel has no quota_v2 module; project disk limits will not be enforced until it has"
     bash /opt/panelalpha/shared-hosting/scripts/configure-quota.sh ||
         echo_warning "Could not turn on filesystem quota; project disk limits will not be enforced"
 }
@@ -1854,11 +2663,16 @@ remove_unstarted_containers() {
 }
 
 # Every enabled service must run attached to a network; `up -d` exiting 0 does
-# not say so (see above). Waits a minute for a restarting one.
-check_engine_stack() {
+# not say so (see above). Waits a minute for a restarting one. Services named as
+# arguments are left out: sites-backend, the shared PHP webserver, starts only
+# once its configuration is rendered (start_php_server), after the first check.
+check_engine_stack() { # [service to leave out]...
     local compose=/opt/panelalpha/shared-hosting/docker-compose.yml
-    local waited=0 services svc id state down
+    local waited=0 services svc id state down skip
     services=$(docker compose -f "$compose" config --services)
+    for skip in "$@"; do
+        services=$(grep -vx -- "$skip" <<<"$services" || true)
+    done
     while :; do
         down=''
         for svc in $services; do
@@ -1883,13 +2697,73 @@ check_engine_stack() {
 
 # --remove-orphans frees ports dropped services hold; sites-http is recreated last, on its own.
 start_engine_stack() {
-    local compose=/opt/panelalpha/shared-hosting/docker-compose.yml services others
+    local compose=/opt/panelalpha/shared-hosting/docker-compose.yml services others broker
+    broker=$(docker compose -f "$compose" ps -q root-broker 2>/dev/null)
     services=$(docker compose -f "$compose" config --services)
-    mapfile -t others < <(grep -vx sites-http <<<"$services")
+    # sites-backend, the shared PHP server, starts in render_webserver_config, once its configuration is rendered.
+    mapfile -t others < <(grep -vx -e sites-http -e sites-backend <<<"$services")
     docker compose -f "$compose" up -d --remove-orphans "${others[@]}"
     if grep -qx sites-http <<<"$services"; then
         docker compose -f "$compose" up -d sites-http
     fi
+    restart_services_mounting_changed_files "${PANELALPHA_DIR:-/opt/panelalpha}/shared-hosting"
+    restart_kept_broker "$broker"
+}
+
+# A bind mount of a single file is resolved to the file's inode when the container starts, and `up -d` recreates only
+# a container whose configuration or image changed. A file an update replaced therefore leaves its service on the old
+# copy: metrics keeps the server_metrics.py it read at its start, and an update that changes nothing else never
+# restarts it. A file this release ships that is newer than the container that mounts it is such a file, whichever
+# update replaced it -- a host an earlier update left behind is healed by this one. Services that mount a folder see
+# the new files already, so only single-file mounts are restarted, and a container `up` recreated mounts the new file
+# anyway (a restart then only costs its start time).
+restart_services_mounting_changed_files() { # <engine dir>
+    local engine id path rel started service
+    local -A restarted=()
+    engine=$(realpath -m -- "$1")
+    while IFS= read -r id; do
+        [ -n "$id" ] || continue
+        started=$(docker inspect -f '{{.State.StartedAt}}' "$id" 2>/dev/null) || continue
+        [ -n "$started" ] || continue
+        while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            # realpath -m resolves a mount Docker made through a link.
+            path=$(realpath -m -- "$path")
+            case "$path" in "$engine"/*) ;; *) continue ;; esac
+            rel=${path#"$engine/"}
+            [ -f "$path" ] || continue
+            # Host state -- a rendered webserver config, .env-core, the keys -- is regenerated with or without a
+            # change and has its own refresh path (render_webserver_config, core_sees_env_or_restart); only the
+            # release's own files are restarted for here.
+            engine_host_state "$rel" && continue
+            [ -n "$(find "$path" -newermt "$started" -print -quit 2>/dev/null)" ] || continue
+            service=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$id" 2>/dev/null) || continue
+            [ -n "$service" ] && [ -z "${restarted[$service]+x}" ] || continue
+            restarted[$service]=1
+            if docker compose -f "$engine/docker-compose.yml" restart "$service" >/dev/null 2>&1; then
+                echo_info "Restarted ${service}: it mounts ${rel}, which changed after its container started"
+                # A restarted core starts the s6 services the update paused; they wait for the migrations again.
+                [ "$service" != core ] || [ "${CORE_BACKGROUND_PAUSED:-0}" != 1 ] || core_background -d
+            else
+                echo_warning "Could not restart ${service}, which mounts ${rel}: 'docker compose restart ${service}' starts it on this release's copy"
+            fi
+        done < <(docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source}}{{end}}{{end}}' "$id" 2>/dev/null || true)
+    done < <(docker ps -q --filter "label=com.docker.compose.project=shared-hosting" \
+        --filter "label=com.docker.compose.oneoff=False" 2>/dev/null || true)
+}
+
+# Compose keeps a root-broker container whose image is unchanged, and its services still run the broker code they
+# started with; they restart onto the tree in place. A request already being served finishes in its own process.
+restart_kept_broker() { # <root-broker container before compose up>
+    local compose=/opt/panelalpha/shared-hosting/docker-compose.yml service
+    [ -n "$1" ] && [ "$(docker compose -f "$compose" ps -q root-broker 2>/dev/null)" = "$1" ] || return 0
+    for service in root-broker tenant-network; do
+        if ! docker compose -f "$compose" exec -T root-broker s6-svc -T 10000 -wr -r "/run/service/$service" >/dev/null 2>&1; then
+            echo_warning "The root broker's $service did not restart and still runs the previous code; 'docker compose restart root-broker' starts it on this one"
+            return 0
+        fi
+    done
+    echo_info "The root broker runs this tree's code"
 }
 
 # The build context paths a Dockerfile's COPY and ADD read, skipping COPY --from and here-documents, which are text in
@@ -1944,10 +2818,26 @@ engine_retag_built_from() { # <image> <sources hash>
     [ -n "$other" ] && docker tag "$other" "$1"
 }
 
+# How many engine images this run built, pulled or retagged; prepare_engine_images says so, or that none needed it.
+ENGINE_IMAGES_CHANGED=0
+
+engine_image_id() { # <image>
+    docker image inspect --format '{{.Id}}' "$1" 2>/dev/null || true
+}
+
+# ensure_engine_image_now, counting the image when it changed.
+ensure_engine_image() { # <service> <image> <sources> <compose command...>
+    local before rc=0
+    before=$(engine_image_id "$2")
+    ensure_engine_image_now "$@" || rc=$?
+    [ "$(engine_image_id "$2")" = "$before" ] || ENGINE_IMAGES_CHANGED=$((ENGINE_IMAGES_CHANGED + 1))
+    return "$rc"
+}
+
 # A published image built from these sources is pulled, over a local copy of that tag too, so a rebuild of them reaches the
 # host; one built from other sources is never pulled; then the host's image counts only when built from these sources, else
 # it is built here.
-ensure_engine_image() { # <service> <image> <sources> <compose command...>
+ensure_engine_image_now() { # <service> <image> <sources> <compose command...>
     local service="$1" image="$2" sources="$3" published
     shift 3
     published=$(engine_published_sources "$image")
@@ -1956,13 +2846,19 @@ ensure_engine_image() { # <service> <image> <sources> <compose command...>
     fi
     engine_image_built_from "$image" "$sources" && return 0
     engine_retag_built_from "$image" "$sources" && return 0
+    "$@" build --build-arg "PANELALPHA_SOURCES=${sources}" "$service" && return 0
+    # A build pulls its base images and packages from several upstreams, and one dropped connection would otherwise
+    # end the whole install. A second failure is real and stops it.
+    echo_warning "Building the ${service} image failed; trying once more"
+    sleep "${ENGINE_IMAGE_BUILD_RETRY_DELAY:-15}"
     "$@" build --build-arg "PANELALPHA_SOURCES=${sources}" "$service"
 }
 
 # Before the copy: every image the release builds counts only when its label holds this release's source hash. A fresh
 # install reads the .env it is about to start from.
-prepare_engine_images() {
-    local src="$INSTALL_DIR/src" host="$PANELALPHA_DIR/shared-hosting" images service image context dockerfile sources webserver
+prepare_engine_images() { # [host state dir: the links the images are prepared for; default the engine's own]
+    local src="$INSTALL_DIR/src" host="${1:-$PANELALPHA_DIR/shared-hosting}" images service image context dockerfile sources webserver
+    local php_server front internal
     local compose=(docker compose --project-directory "$src" -f "$src/docker-compose.yml") env="$host/.env"
     [ -f "$env" ] || env="$src/.env.example"
     [ -f "$env" ] && compose+=(--env-file "$env")
@@ -1970,6 +2866,28 @@ prepare_engine_images() {
     webserver="$host/docker-compose.yml-webserver"
     [ -f "$webserver" ] || webserver="$src/docker-compose.yml-nginx-proxy"
     cp "$webserver" "$src/docker-compose.yml-webserver"
+    # docker-compose.yml includes the internal nginx-proxy too: the host's link, or none.
+    internal=$(internal_proxy_server "$host")
+    ln -sfn "docker-compose.yml-proxy-internal-$internal" "$src/docker-compose.yml-proxy-internal"
+    # The release's own copy of the shared PHP server's variant (or none), so its image is prepared here too. A front
+    # move_front_to_nginx_proxy will make is prepared as it will be: nginx-proxy in front, that webserver behind it.
+    # An engine in edge mode is left as it is: its front is the customer's webserver and nginx-proxy already works
+    # internally, so neither the front nor the PHP server moves.
+    php_server=$(shared_php_server "$host")
+    [ -n "$php_server" ] || [ -e "$host/docker-compose.yml-php-server" ] || php_server=$(requested_php_server)
+    front=$(front_webserver "$src")
+    if [ "$internal" = nginx-proxy ]; then
+        php_server=account
+    else
+        case "$front" in
+        apache | nginx | litespeed | openlitespeed)
+            [ -n "$php_server" ] || php_server=$front
+            cp "$src/docker-compose.yml-nginx-proxy" "$src/docker-compose.yml-webserver"
+            ;;
+        esac
+    fi
+    [ -f "$src/docker-compose.yml-php-server-${php_server:-account}" ] || php_server=account
+    ln -sfn "docker-compose.yml-php-server-${php_server:-account}" "$src/docker-compose.yml-php-server"
     # With the release's webserver tag, as the copy will have after the update, so that image is prepared here too.
     bash "$src/scripts/refresh-webserver-image.sh" "$src" >/dev/null 2>&1 || true
     images=$(engine_built_images "${compose[@]}") ||
@@ -1980,7 +2898,52 @@ prepare_engine_images() {
         ensure_engine_image "$service" "$image" "$sources" "${compose[@]}" ||
             echo_error "Could not build the ${service} image; the engine was not changed"
     done <<<"$images"
-    rm -f "$src/docker-compose.yml-webserver"
+    prepare_kept_webserver_images "$images" "${compose[@]}"
+    rm -f "$src/docker-compose.yml-webserver" "$src/docker-compose.yml-php-server" "$src/docker-compose.yml-proxy-internal"
+    if [ "$ENGINE_IMAGES_CHANGED" = 0 ]; then
+        echo_info "Engine images: nothing to rebuild"
+    else
+        echo_info "Engine images: ${ENGINE_IMAGES_CHANGED} rebuilt or pulled"
+    fi
+    remove_stale_engine_image_tags
+}
+
+# An engine-* tag ending in -prev (a copy kept by hand before a rebuild) that no container runs: nothing names it,
+# so it only holds the old image's space. Removing the tag removes the image only when no other tag names it.
+remove_stale_engine_image_tags() {
+    local tag
+    while read -r tag; do
+        [ -n "$tag" ] || continue
+        [ -z "$(docker ps -aq --filter "ancestor=${tag}" 2>/dev/null)" ] || continue
+        docker rmi "$tag" >/dev/null 2>&1 && echo_info "Removed the leftover image tag ${tag}"
+    done < <(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '(^|/)engine-[a-z0-9-]+:[^ ]*-prev$' || true)
+    return 0
+}
+
+engine_image_present() { # <image>
+    docker image inspect --format '{{ index .Config.Labels "panelalpha.sources.sha256" }}' "$1" >/dev/null 2>&1
+}
+
+# A webserver image the host keeps but does not run, left by an earlier switch, is brought to this release's sources too:
+# its tag stays the same across releases and compose only pulls what is missing, so a later switch would otherwise start
+# the image an older release built. One the host does not have is left to the switch that needs it.
+prepare_kept_webserver_images() { # <images prepared> <compose command...>
+    local prepared=$'\n'"$(cut -f2 <<<"$1")"$'\n' src="$INSTALL_DIR/src" variant images service image context dockerfile sources
+    shift
+    ln -sfn docker-compose.yml-php-server-account "$src/docker-compose.yml-php-server"
+    for variant in apache nginx openlitespeed litespeed; do
+        [ -f "$src/docker-compose.yml-$variant" ] || continue
+        cp "$src/docker-compose.yml-$variant" "$src/docker-compose.yml-webserver"
+        images=$(engine_built_images "$@") || continue
+        while IFS=$'\t' read -r service image context dockerfile; do
+            [[ "$prepared" == *$'\n'"$image"$'\n'* ]] && continue
+            prepared+="$image"$'\n'
+            engine_image_present "$image" || continue
+            sources=$(engine_image_sources "$context" "$dockerfile") || continue
+            ensure_engine_image "$service" "$image" "$sources" "$@" ||
+                echo_warning "Could not rebuild the ${service} image ${image}; a switch to ${variant} builds it"
+        done <<<"$images"
+    done
 }
 
 install_panelalpha_engine() {
@@ -2048,6 +3011,22 @@ EOF
     if [ -z "${USERS_MYSQL_ROOT_PASSWORD}" ]; then
         USERS_MYSQL_ROOT_PASSWORD=$(random-string 12)
         sed -i 's/USERS_MYSQL_ROOT_PASSWORD=/USERS_MYSQL_ROOT_PASSWORD='$USERS_MYSQL_ROOT_PASSWORD'/' /opt/panelalpha/shared-hosting/.env
+    fi
+
+    # sites-pgsql's superuser password. An .env from before sites-pgsql has no
+    # line for it, so it is appended rather than filled in. PostgreSQL keeps
+    # the password it was first started with; this only ever sets it once.
+    USERS_PGSQL_ROOT_PASSWORD=$(grep ^USERS_PGSQL_ROOT_PASSWORD= /opt/panelalpha/shared-hosting/.env | cut -d '=' -f2-)
+    if [ -z "${USERS_PGSQL_ROOT_PASSWORD}" ]; then
+        USERS_PGSQL_ROOT_PASSWORD=$(random-string 24)
+        if grep -q '^USERS_PGSQL_ROOT_PASSWORD=' /opt/panelalpha/shared-hosting/.env; then
+            sed -i 's/^USERS_PGSQL_ROOT_PASSWORD=.*/USERS_PGSQL_ROOT_PASSWORD='$USERS_PGSQL_ROOT_PASSWORD'/' /opt/panelalpha/shared-hosting/.env
+        else
+            if [ -n "$(tail -c1 /opt/panelalpha/shared-hosting/.env)" ]; then
+                echo "" >>/opt/panelalpha/shared-hosting/.env
+            fi
+            echo "USERS_PGSQL_ROOT_PASSWORD=${USERS_PGSQL_ROOT_PASSWORD}" >>/opt/panelalpha/shared-hosting/.env
+        fi
     fi
 
     # create .env-core files based on example, only if not exists
@@ -2133,7 +3112,7 @@ EOF
 
     remove_unstarted_containers
     start_engine_stack
-    check_engine_stack
+    check_engine_stack sites-backend
     resume_broker_rotation
 
     # run database migrations
@@ -2141,8 +3120,14 @@ EOF
     # A re-run keeps core/bootstrap/cache; the app cache stays, it holds scheduler locks.
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan optimize:clear --except=cache
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan migrate --force
+    # A front moved behind nginx-proxy in this run serves nothing until the sites are rendered for nginx-proxy and the
+    # PHP webserver runs on 127.0.0.1:8098: do it as soon as core can, not at the end of the update.
+    if [ "${FRONT_MOVED:-0}" = 1 ]; then
+        render_webserver_config
+    fi
     resume_core_background
     ensure_default_backup_store
+    update_recipes
     # Accounts from before it leave core's network for pash-tenants,
     # live. Already-moved and stopped ones are left alone, and one that cannot
     # move keeps working where it is, so it never fails the update.
@@ -2290,18 +3275,96 @@ webserver_running() {
     docker compose -f "$PANELALPHA_DIR/shared-hosting/docker-compose.yml" ps --services --filter status=running 2>/dev/null | grep -qx sites-http
 }
 
-# A restart, as a reload cannot rebind nginx off `listen 80`; skipped on an update that changed nothing.
+# What a reload cannot always move on a running sites-http: the addresses it listens on (nginx keeps its own wildcard
+# socket and cannot bind an address-specific one beside it). A hash of those lines alone; fails when the webserver is
+# unknown. Vhost addresses that are not listeners, (Open)LiteSpeed's extProcessor ones, are not read.
+webserver_listen_state() {
+    local host="$PANELALPHA_DIR/shared-hosting" variant dir pattern
+    local -a files
+    variant=$(sed -n 's/.*com\.panelalpha\.webserver=\([a-z-]*\).*/\1/p' "$host/docker-compose.yml-webserver" 2>/dev/null | head -n1)
+    dir="$host/webserver-config/$variant"
+    [ -n "$variant" ] && [ -d "$dir" ] || return 1
+    case "$variant" in
+    nginx | nginx-proxy) pattern='^[[:space:]]*listen[[:space:]]' files=("$dir") ;;
+    apache) pattern='^[[:space:]]*Listen[[:space:]]' files=("$dir") ;;
+    litespeed) pattern='<address>' files=("$dir/httpd_config.xml") ;;
+    openlitespeed) pattern='^[[:space:]]*address[[:space:]]' files=("$dir/httpd_config.conf") ;;
+    *) return 1 ;;
+    esac
+    { grep -rhE "$pattern" "${files[@]}" 2>/dev/null || true; } | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' |
+        LC_ALL=C sort -u | sha256sum | cut -d' ' -f1
+}
+
+# The render reloads every webserver onto what it wrote (system:webserver:render --reload fails when the front's reload
+# does). An install restarts sites-http anyway: the shipped wildcard `listen 80` moves to the host's addresses, which a
+# reload cannot rebind. An update restarts it only when a reload is not enough -- the render or its reload failed, it
+# is not running, or its listeners moved -- since a restart takes the panel and every site off 80/443 for seconds.
 render_webserver_config() {
-    local before
+    local before listen_before rendered=1
     before=$(webserver_config_state) || before=''
-    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:domain:rebuild \
-        || echo_warning "Could not rebuild the webserver configuration"
-    if [ "$ENGINE_OP" = update ] && [ -n "$before" ] && [ "$(webserver_config_state)" = "$before" ] && webserver_running; then
-        echo_info "The webserver configuration did not change; sites-http keeps running"
-        return 0
+    listen_before=$(webserver_listen_state) || listen_before=''
+    if ! docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:webserver:render --reload; then
+        echo_warning "Could not rebuild the webserver configuration"
+        rendered=0
+    fi
+    start_php_server
+    if [ "$ENGINE_OP" = update ] && [ -n "$before" ] && webserver_running; then
+        if [ "$(webserver_config_state)" = "$before" ]; then
+            echo_info "nginx-proxy already runs this configuration on 80/443; no restart needed"
+            return 0
+        fi
+        if [ "$rendered" = 1 ] && [ -n "$listen_before" ] && [ "$(webserver_listen_state)" = "$listen_before" ]; then
+            echo_info "sites-http reloaded onto the new configuration; it listens where it did, so no restart needed"
+            return 0
+        fi
     fi
     docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml restart sites-http \
         || echo_warning "Could not restart the webserver"
+}
+
+# The shared PHP server behind nginx-proxy, started once its configuration is rendered (127.0.0.1:8098 only), so a
+# configuration left from a front on 80/443 never competes with nginx-proxy. A running one already took the
+# render's reload. Nothing to start when Apache runs in each account container.
+start_php_server() {
+    local dir=/opt/panelalpha/shared-hosting server waited=0
+    server=$(shared_php_server "$dir")
+    [ -n "$server" ] || return 0
+    seed_litespeed_config "$dir" "$server" ||
+        echo_warning "Could not copy the default ${server} configuration from its image"
+    if ! docker compose -f "$dir/docker-compose.yml" up -d sites-backend; then
+        echo_warning "Could not start the PHP webserver behind nginx-proxy (sites-backend)"
+        return 0
+    fi
+    until php_server_listening; do
+        if [ "$waited" -ge 60 ]; then
+            echo_warning "The ${server} PHP webserver is not listening on 127.0.0.1:8098; PHP sites answer 502 until it does"
+            return 0
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+}
+
+# A connection to 127.0.0.1:8098 with bash's own /dev/tcp, as webserver.sh checks it.
+php_server_listening() {
+    (exec 3<>/dev/tcp/127.0.0.1/8098) 2>/dev/null
+}
+
+# (Open)LiteSpeed's image copies its default configuration only into an empty conf directory, and the engine writes
+# files there first (update-cloudflare-ips.sh, serial.no): copied from the image while the real config file is
+# missing, keeping those files.
+seed_litespeed_config() { # <engine dir> <server>
+    local config
+    case $2 in
+    litespeed) config="$1/webserver-config/litespeed/httpd_config.xml" ;;
+    openlitespeed) config="$1/webserver-config/openlitespeed/httpd_config.conf" ;;
+    *) return 0 ;;
+    esac
+    [ -f "$config" ] && return 0
+    mkdir -p "$(dirname "$config")"
+    docker compose -f "$1/docker-compose.yml" run --rm --no-deps --entrypoint sh sites-backend \
+        -c 'cp -Rn /usr/local/lsws/.conf/. /usr/local/lsws/conf/' >/dev/null || return 1
+    [ -f "$config" ]
 }
 
 post_install_config() {
@@ -2317,6 +3380,11 @@ post_install_config() {
     # After set_default_ip: the certificate name is a core setting, so the
     # database has to answer first.
     request_certificates
+    # The name exim sends as comes from default_ipv4 or the certificate name, neither of which a fresh install had when
+    # install_panelalpha_engine rebuilt exim: without this its own-sender router stays empty until the first update, and
+    # every bounce to that name is frozen in the queue instead of dropped.
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan system:exim:rebuild --networks ||
+        echo_warning "Could not rebuild the mail config for this server's sending name; 'pae system:exim:rebuild --networks' retries"
     bash /opt/panelalpha/shared-hosting/scripts/pae-command.sh register || echo_warning "Could not install the pae command"
     if [ -n "$INSTALL_EMAIL" ]; then
         docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core php artisan settings:set email "$INSTALL_EMAIL" >/dev/null \
@@ -2564,6 +3632,718 @@ core_create_updates_existing() {
         php artisan project:create --help 2>/dev/null | grep -q -- '--update-existing'
 }
 
+# ---------------------------------------------------------------------------
+# Edition image source: deploy a prebuilt panel image as this engine's own
+# full-privileges self-project (the engine-hosted PanelAlpha panel).
+#
+# The engine runs the image as an ordinary compose project: a one-service
+# docker-compose.yml that references the published image, exposes 80 (the engine
+# publishes and routes the project's domain to it) and keeps all state on a
+# /app/data volume. --full-privileges mints the Engine API+MCP token and marks
+# it a protected system project; the engine then delivers PANELALPHA_ENGINE_URL/
+# _TOKEN/_CA into the container itself (reserved compose env), so the worker only
+# passes the panel's own env (APP_URL, PANELALPHA_SELF_PROJECT, the trusted
+# proxies, and any first-admin / Hub pairing vars the caller gave).
+# ---------------------------------------------------------------------------
+
+core_artisan() {
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
+        php artisan "$@"
+}
+
+have_deploy_target() {
+    [ -n "$DEPLOY_REPO" ] || [ -n "$DEPLOY_IMAGE" ]
+}
+
+run_deploy_target() {
+    if [ -n "$DEPLOY_IMAGE" ]; then
+        deploy_panel_image
+    else
+        deploy_repository
+    fi
+}
+
+# True when the caller already passed KEY among its --env-var pairs.
+panel_has_env() {
+    local key="$1" pair
+    for pair in "${DEPLOY_ENV_VARS[@]+"${DEPLOY_ENV_VARS[@]}"}"; do
+        [ "${pair%%=*}" = "$key" ] && return 0
+    done
+    return 1
+}
+
+# The main domain of the panel project, read from the engine's domain list (its
+# earliest-created, i.e. first, row for the project). Empty when it cannot be read.
+panel_primary_domain() {
+    core_artisan domain:list "--project=${PANEL_PROJECT}" 2>/dev/null | awk -F'|' '
+        /^[[:space:]]*\+/ { next }
+        NF < 7 { next }
+        { d = $3; gsub(/^[[:space:]]+|[[:space:]]+$/, "", d) }
+        d == "" || d == "Domain" { next }
+        { print d; exit }
+    '
+}
+
+# Adopt <domain> as the panel's host/URL/main domain. Does not overwrite a URL
+# the caller gave.
+panel_adopt_domain() {
+    local d="$1"
+    [ -n "$d" ] || return 0
+    PANEL_HOST="$d"
+    PANEL_DOMAIN="$d"
+    [ -n "$PANEL_URL" ] || PANEL_URL="https://${d}"
+}
+
+# The address the panel answers on when no --panel-url names one: the source
+# address of the default route when it is public. Behind NAT (a private one) the
+# address the internet sees, when it leads back to this host: bound here, or
+# serving this host's own certificate on 443 (a 1:1 NAT or a port forward);
+# with --no-local-ip, which says it forwards here, without asking. Otherwise this
+# host's own address, as default_ipv4 records it (set_default_ip): a public
+# address that does not lead here names a router, and a panel whose APP_URL is an
+# origin no browser uses finishes no setup and logs no one in (Sanctum starts no
+# session for another origin). Empty when no address can be read.
+panel_host_address() {
+    local ip public
+    ip=$(panel_route_address)
+    if [ -z "$ip" ] || ipcalc "$ip" 2>/dev/null | grep -q 'Private Internet'; then
+        public=$(panel_public_address)
+        if [ -n "$public" ] && { [ "${NO_LOCAL_IP:-0}" = 1 ] || [ -z "$ip" ] || address_leads_here "$public"; }; then
+            ip=$public
+        fi
+    fi
+    printf '%s' "$ip"
+}
+
+# The source address of the default route.
+panel_route_address() {
+    ip route get 8.8.8.8 2>/dev/null | sed -n '/src/{s/.*src *\([^ ]*\).*/\1/p;q}'
+}
+
+# The address the internet sees this host as.
+panel_public_address() {
+    curl --proto '=https' -s4 --max-time 10 https://icanhazip.com 2>/dev/null | tr -d '[:space:]' || true
+}
+
+# Whether <address> reaches this host: bound on one of its interfaces, or
+# answering 443 with the certificate this host's own 443 answers with.
+address_leads_here() { # <address>
+    local here
+    ip -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -qxF -- "$1" && return 0
+    here=$(tls_fingerprint 127.0.0.1)
+    [ -n "$here" ] && [ "$(tls_fingerprint "$1")" = "$here" ]
+}
+
+tls_fingerprint() { # <address>
+    echo | timeout 8 openssl s_client -connect "${1}:443" 2>/dev/null |
+        openssl x509 -noout -fingerprint -sha256 2>/dev/null || true
+}
+
+# The command that moves the panel to another address: the install one-liner run
+# again with --panel-url. The URL is kept in the engine's own record of the
+# panel's env, which every render of its .env reads, so a re-run, not an edit of
+# that .env, changes it.
+panel_move_command() { # <url>
+    if [ -n "$DEPLOY_EDITION" ]; then
+        printf "curl --proto '=https' -fsSL https://get.panelalpha.com/%s | sh -s -- --panel-url %s" "$DEPLOY_EDITION" "$1"
+    else
+        printf 'installer.sh --image %s --image-tag %s --panel-url %s' "$DEPLOY_IMAGE" "$DEPLOY_IMAGE_TAG" "$1"
+    fi
+}
+
+# Say which address the panel was given and why, when it is not simply the
+# public address of this host's network card.
+panel_address_note() { # <address chosen>
+    local chosen="$1" route public
+    [ -n "$chosen" ] || return 0
+    route=$(panel_route_address)
+    [ -n "$route" ] && ! ipcalc "$route" 2>/dev/null | grep -q 'Private Internet' && return 0
+    if [ "$chosen" != "$route" ]; then
+        echo_info "The panel answers on ${chosen}, the public address this host is reached at (its own is ${route:-unknown})."
+        return 0
+    fi
+    public=$(panel_public_address)
+    if [ -n "$public" ] && [ "$public" != "$chosen" ]; then
+        echo_info "The panel answers on ${chosen}, this host's own address: ${public}, the address its network is seen at from the internet, does not lead back to this host (NAT with no forward of 443)."
+    else
+        echo_info "The panel answers on ${chosen}, a private address."
+    fi
+    echo_info "To move it to a name or address others reach, run: $(panel_move_command 'https://<name or address>')"
+}
+
+# PANEL_URL when no --panel-url names one. A redeploy keeps the URL the running
+# panel has (its APP_URL), whichever way it was set: the address is the
+# operator's, and one worked out again here can differ from the one the install
+# chose (behind NAT, a public address that leads here only from outside reads
+# as not leading here, and the panel moved to the private one). A first
+# install, or a panel whose APP_URL cannot be read: this host's own address.
+# Sets PANEL_URL, so not to be called inside $().
+panel_default_url() {
+    local kept host_address
+    kept=$(panel_running_url)
+    if [ -n "$kept" ]; then
+        PANEL_URL=$kept
+        echo_info "The panel keeps its address ${kept}. To move it, run: $(panel_move_command 'https://<name or address>')"
+        return 0
+    fi
+    host_address=$(panel_host_address)
+    [ -n "$host_address" ] && PANEL_URL="https://${host_address}"
+    panel_address_note "$host_address"
+}
+
+is_ip_address() { # <host>
+    case "$1" in
+    *:*) return 0 ;;
+    *[!0-9.]* | '') return 1 ;;
+    *) return 0 ;;
+    esac
+}
+
+# This host's addresses: its own (hostname -I) and the one the internet sees.
+this_host_addresses() {
+    hostname -I 2>/dev/null | tr ' ' '\n'
+    curl --proto '=https' -s4 --max-time 10 https://icanhazip.com 2>/dev/null | tr -d '[:space:]' || true
+    echo
+}
+
+# Warn when --panel-url names a host that does not lead here: the panel only
+# finishes its setup and logs in at that URL (APP_URL), so a name that does not
+# resolve, or resolves elsewhere, leaves a panel no one can open.
+check_panel_url_host() { # <host>
+    local host="$1" resolved mine
+    [ -n "$host" ] || return 0
+    is_ip_address "$host" && return 0
+    resolved=$(getent ahosts "$host" 2>/dev/null | awk '{print $1}' | sort -u)
+    if [ -z "$resolved" ]; then
+        echo_warning "--panel-url ${host} does not resolve. The panel finishes its setup and logs in only at https://${host}: point its DNS at this host before opening it."
+        return 0
+    fi
+    mine=$(this_host_addresses | sort -u)
+    if [ -z "$(comm -12 <(printf '%s\n' "$resolved") <(printf '%s\n' "$mine"))" ]; then
+        echo_warning "--panel-url ${host} resolves to $(printf '%s' "$resolved" | paste -sd, -), not to this host. The panel finishes its setup and logs in only at https://${host}: point its DNS here before opening it."
+    fi
+}
+
+# The panel answers on the name --panel-url gave: a domain of the panel project
+# for it, added when the project was made before with another one (create makes
+# it the main domain). Not for an address: the catch-all serves those.
+ensure_panel_url_domain() {
+    [ -n "$PANEL_DOMAIN" ] || return 0
+    is_ip_address "$PANEL_DOMAIN" && return 0
+    if core_artisan domain:show "$PANEL_DOMAIN" >/dev/null 2>&1; then
+        return 0
+    fi
+    local out
+    if out=$(core_artisan domain:create "$PANEL_DOMAIN" "--project=${PANEL_PROJECT}" \
+        --type=addon --proxy-to=80 --force 2>&1); then
+        echo_info "Panel hostname ${PANEL_DOMAIN} -> ${PANEL_PROJECT}:80"
+    else
+        echo_warning "Could not add the panel hostname ${PANEL_DOMAIN}: $(printf '%s' "$out" | tail -n 1) (try: pae domain:create ${PANEL_DOMAIN} --project=${PANEL_PROJECT} --type=addon --proxy-to=80 --force)"
+    fi
+}
+
+# The panel's name gets its trusted certificate during the install, not up to five
+# minutes later from the scheduler: the panel and the Hub send the owner straight
+# to it, and a browser refuses the self-signed certificate a new domain starts on.
+# A name whose DNS does not lead here yet stays self-signed and is said so; the
+# engine tries again every few minutes. Not for an address.
+ensure_panel_url_certificate() {
+    [ -n "$PANEL_DOMAIN" ] || return 0
+    is_ip_address "$PANEL_DOMAIN" && return 0
+    local out line
+    out=$(core_artisan ssl:project-cert:auto "--domain=${PANEL_DOMAIN}" 2>&1) || true
+    line=$(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n 1)
+    case "$line" in
+    "issued ${PANEL_DOMAIN}")
+        echo_info "Panel hostname ${PANEL_DOMAIN} has a trusted certificate" ;;
+    "skipped ${PANEL_DOMAIN}: it already has a certificate"*) : ;;
+    *"Automatic certificates are off"*)
+        echo_info "Panel hostname ${PANEL_DOMAIN} is on a self-signed certificate: automatic certificates are off (request one: pae ssl:project-cert:request ${PANEL_DOMAIN})" ;;
+    *)
+        echo_warning "Panel hostname ${PANEL_DOMAIN} is on a self-signed certificate for now: ${line#*"${PANEL_DOMAIN}": }. The engine tries again every few minutes (now: pae ssl:project-cert:request ${PANEL_DOMAIN})" ;;
+    esac
+}
+
+# The host of a URL, without scheme, path or port.
+url_host() { # <url>
+    local h="${1#*://}"
+    h="${h%%/*}"
+    printf '%s' "${h%%:*}"
+}
+
+# Where the Admin Area answers: its port on the panel's host (1.X's :8443) when
+# it is open, else its own hostname when there is one, else /admin/ under the
+# panel URL (the panel serves it there on every host).
+panel_admin_url() {
+    if [ "${PANEL_ADMIN_PORT_OPEN:-0}" = 1 ]; then
+        printf 'https://%s:%s/' "$(url_host "$PANEL_URL")" "$PANEL_ADMIN_PORT"
+    elif [ -n "$PANEL_ADMIN_HOST" ]; then
+        printf 'https://%s/' "$PANEL_ADMIN_HOST"
+    else
+        printf '%s/admin/' "${PANEL_URL%/}"
+    fi
+}
+
+# The ports `project:domain:https-ports` reports for a domain ("x answers HTTPS
+# on 443, 8443; its main port is 443."), comma-separated, and its main one.
+https_ports_list() { sed -n 's/.* answers HTTPS on \([0-9, ]*\);.*/\1/p' | tr -d ' ' | head -n 1; }
+https_ports_main() { sed -n 's/.*its main port is \([0-9]*\).*/\1/p' | head -n 1; }
+
+# Set KEY=VALUE in core's .env-core, replacing the line or adding one. Written
+# in place: core bind-mounts this file, and a new inode (sed -i) would leave the
+# running container reading the old one.
+env_core_set() { # <key> <value>
+    local file="${ENV_CORE_FILE:-/opt/panelalpha/shared-hosting/.env-core}" tmp
+    tmp=$(mktemp)
+    if grep -q "^$1=" "$file"; then
+        sed "s#^$1=.*#$1=$2#" "$file" >"$tmp"
+    else
+        cat "$file" >"$tmp"
+        [ -z "$(tail -c1 "$tmp")" ] || echo "" >>"$tmp"
+        echo "$1=$2" >>"$tmp"
+    fi
+    cat "$tmp" >"$file"
+    rm -f "$tmp"
+}
+
+# Core reads .env-core through a bind mount of the file; one replaced on disk
+# since core started (an editor, an older installer's sed -i) is not what it
+# sees. Restart core when it does not see <key>=<value>.
+core_sees_env_or_restart() { # <key> <value>
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec -T core \
+        grep -qx "$1=$2" /var/www/html/.env 2>/dev/null && return 0
+    echo_info "Restarting core so it reads the updated .env-core"
+    # A restart mounts the file again; containers are started only in start_engine_stack.
+    docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml restart core >/dev/null 2>&1 || true
+    local i
+    for i in $(seq 1 30); do
+        core_artisan --version >/dev/null 2>&1 && return 0
+        sleep 2
+    done
+    return 0
+}
+
+# Earlier installers had the panel domain itself answer HTTPS on the Admin Area
+# port; that would now shadow this host's own listener there, so take it off.
+panel_drop_admin_https_port() {
+    local domain shown ports main kept
+    domain="${PANEL_DOMAIN:-$(panel_primary_domain)}"
+    [ -n "$domain" ] || return 0
+    shown=$(core_artisan project:domain:https-ports "$domain" "--project=${PANEL_PROJECT}" 2>/dev/null) || return 0
+    ports=$(printf '%s\n' "$shown" | https_ports_list)
+    main=$(printf '%s\n' "$shown" | https_ports_main)
+    case ",${ports}," in
+    *",${PANEL_ADMIN_PORT_DEFAULT},"* | *",${PANEL_ADMIN_PORT:-none},"*) : ;;
+    *) return 0 ;;
+    esac
+    kept=$(printf '%s' "$ports" | tr ',' '\n' | grep -v -x -e "$PANEL_ADMIN_PORT_DEFAULT" -e "${PANEL_ADMIN_PORT:-none}" | paste -sd, -)
+    [ -n "$kept" ] || kept=443
+    case ",${kept}," in *",${main},"*) : ;; *) main="${kept%%,*}" ;; esac
+    core_artisan project:domain:https-ports "$domain" "--project=${PANEL_PROJECT}" \
+        "--ports=${kept}" "--main=${main}" >/dev/null 2>&1 || true
+}
+
+# The panel answers on this host's own address, as PanelAlpha 1.X did: the
+# engine's catch-all on 80/443 (the bare IP and the engine's own names; any other
+# name answers 404) proxies to the panel, and
+# a paid edition's Admin Area answers on PANEL_ADMIN_PORT (8443) of every name.
+# It is the engine's 1.X front (APP_LITE_PROXY_*, core's .env-core) pointed at
+# the self-project; the engine opens the Admin Area port in the firewall.
+# Idempotent; a failure is reported, not fatal.
+ensure_panel_host_routing() {
+    PANEL_ADMIN_PORT_OPEN=0
+    [ -f "${ENV_CORE_FILE:-/opt/panelalpha/shared-hosting/.env-core}" ] || return 0
+    panel_drop_admin_https_port
+    env_core_set APP_LITE_PROXY_ENABLED 1
+    env_core_set APP_LITE_PROXY_CA_HOST "$PANEL_PROJECT"
+    env_core_set APP_LITE_PROXY_CA_PORT 80
+    env_core_set APP_LITE_PROXY_AA_HOST "$PANEL_PROJECT"
+    env_core_set APP_LITE_PROXY_AA_PORT 80
+    env_core_set APP_LITE_CA_PORT ''
+    env_core_set APP_LITE_CA_DOMAIN ''
+    env_core_set APP_LITE_AA_DOMAIN ''
+    env_core_set APP_LITE_AA_PORT "${PANEL_ADMIN_PORT:-}"
+    core_sees_env_or_restart APP_LITE_PROXY_CA_HOST "$PANEL_PROJECT"
+    # Long-running workers would render the webserver from the old settings.
+    core_artisan optimize:clear --except=cache >/dev/null 2>&1 || true
+    core_artisan queue:restart >/dev/null 2>&1 || true
+    if core_artisan system:domain:rebuild >/dev/null 2>&1; then
+        [ -n "${PANEL_ADMIN_PORT:-}" ] && PANEL_ADMIN_PORT_OPEN=1
+        echo_info "This host's address on 80/443 leads to the panel; open it at ${PANEL_URL}${PANEL_ADMIN_PORT:+, its Admin Area on port ${PANEL_ADMIN_PORT}}"
+    else
+        echo_warning "Could not point this host's address at the panel (try: pae system:domain:rebuild); it answers at ${PANEL_URL}"
+    fi
+}
+
+# Where the first admin is made when no one was given: a paid edition's
+# Admin Area setup wizard, or Community's first-run setup on the panel itself.
+panel_setup_url() {
+    if [ -n "$DEPLOY_IMAGE" ] && [ "${PANEL_EDITION_PAID:-0}" = 1 ]; then
+        panel_admin_url
+    else
+        printf '%s' "$DEPLOY_PROJECT_URL"
+    fi
+}
+
+# A re-run with no --panel-url reuses the existing panel project's domain (so its
+# APP_URL is kept and, for a community->pro upgrade, the Admin Area host is added)
+# instead of demanding the flag again. Best-effort: an unreadable domain leaves
+# PANEL_URL empty and the deploy preserves the panel's stored APP_URL.
+panel_resolve_existing_url() {
+    [ -z "$PANEL_URL" ] || return 0
+    panel_project_exists || return 0
+    panel_adopt_domain "$(panel_primary_domain)"
+}
+
+# Fill PANEL_ENV_ARGS with the project's --env-var arguments: the caller's own,
+# then the ones the engine-hosted panel always needs unless the caller set them.
+build_panel_env_args() {
+    PANEL_ENV_ARGS=()
+    local pair
+    for pair in "${DEPLOY_ENV_VARS[@]+"${DEPLOY_ENV_VARS[@]}"}"; do
+        PANEL_ENV_ARGS+=("--env-var=${pair}")
+    done
+    # Only when known: an empty APP_URL would clobber the panel's stored one on a
+    # re-run whose domain could not be read back.
+    if [ -n "$PANEL_URL" ] && ! panel_has_env APP_URL; then
+        PANEL_ENV_ARGS+=("--env-var=APP_URL=${PANEL_URL}")
+    fi
+    panel_has_env PANELALPHA_SELF_PROJECT || PANEL_ENV_ARGS+=("--env-var=PANELALPHA_SELF_PROJECT=true")
+    # The licence key (--key): the panel uses it from its first start.
+    if [ -n "${PANEL_LICENSE_KEY:-}" ] && ! panel_has_env PANELALPHA_LICENSE_KEY; then
+        PANEL_ENV_ARGS+=("--env-var=PANELALPHA_LICENSE_KEY=${PANEL_LICENSE_KEY}")
+    fi
+    # The panel serves the Admin Area at the root of requests that came in on
+    # ADMIN_AREA_PORT (8443 by default); tell it about any other port.
+    if [ -n "${PANEL_ADMIN_PORT:-}" ] && [ "$PANEL_ADMIN_PORT" != "${PANEL_ADMIN_PORT_DEFAULT:-8443}" ] &&
+        ! panel_has_env ADMIN_AREA_PORT; then
+        PANEL_ENV_ARGS+=("--env-var=ADMIN_AREA_PORT=${PANEL_ADMIN_PORT}")
+    fi
+    # And its Admin Area's own URL, https://<panel host>:<port>: the panel
+    # trusts that host:port for the Admin Area's session and writes (Sanctum's
+    # stateful domains, its origin check) and links to it. Without it a browser
+    # on :8443 gets "session expired" and "Origin mismatch".
+    if [ -n "${PANEL_ADMIN_PORT:-}" ] && [ -n "$PANEL_URL" ] && ! panel_has_env ADMIN_AREA_URL; then
+        PANEL_ENV_ARGS+=("--env-var=ADMIN_AREA_URL=https://$(url_host "$PANEL_URL"):${PANEL_ADMIN_PORT}")
+    fi
+    if [ -n "$PANEL_TRUSTED_PROXIES" ] && ! panel_has_env TRUSTED_FRONT_PROXIES; then
+        PANEL_ENV_ARGS+=("--env-var=TRUSTED_FRONT_PROXIES=${PANEL_TRUSTED_PROXIES}")
+    fi
+    # The Hub install code and the account it was made for: claimed once, at the
+    # panel's first boot (markers on /app/data keep it to one claim).
+    if [ -n "${PANEL_HUB_CODE:-}" ]; then
+        PANEL_ENV_ARGS+=("--env-var=PANELALPHA_HUB_CODE=${PANEL_HUB_CODE}" "--env-var=PANELALPHA_USER_EMAIL=${PANEL_HUB_EMAIL}")
+    fi
+}
+
+# Write the one-service compose that runs the edition image, into an archive the
+# core container can read (under /opt/panelalpha on the host).
+build_panel_compose_archive() { # <output .tar.gz>
+    local dir
+    dir=$(mktemp -d)
+    cat >"$dir/docker-compose.yml" <<YAML
+services:
+  panel:
+    image: ${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}
+    restart: unless-stopped
+    expose:
+      - "80"
+    volumes:
+      - paneldata:/app/data
+volumes:
+  paneldata:
+YAML
+    tar -czf "$1" -C "$dir" docker-compose.yml
+    rm -rf "$dir"
+}
+
+# The edition a panel image belongs to (single-server-pro), from its reference;
+# empty for an image that is no edition's.
+edition_of_image() { # <image reference>
+    local name="${1##*/}"
+    name="${name%%@*}"
+    name="${name%%:*}"
+    case "$name" in
+    single-server-community | single-server-pro | single-server-business | multi-server-business) printf '%s' "$name" ;;
+    esac
+}
+
+# The image reference the panel's container was created from, read from the
+# Docker inside its project; empty when there is none to read.
+panel_running_image_ref() {
+    docker exec "$PANEL_PROJECT" sh -c \
+        'docker ps -a --filter label=com.docker.compose.service=panel --format "{{.Image}}" | head -n 1' \
+        2>/dev/null | tr -d '\r' | tail -n 1 || true
+}
+
+# Another edition over a panel that runs a paid one is refused unless
+# --allow-edition-change says so: each edition entry is an image swap in place, so
+# the Community installer run on a Pro box turned it into Community without a word,
+# its Admin Area gone (its data left in the database). Community to a paid edition
+# is the upgrade path and needs no flag; an image of no edition is not judged.
+refuse_edition_change() {
+    [ -n "$DEPLOY_IMAGE" ] && [ "${ALLOW_EDITION_CHANGE:-0}" != 1 ] || return 0
+    panel_project_exists || return 0
+    local wanted running
+    wanted=$(edition_of_image "$DEPLOY_IMAGE")
+    [ -n "$wanted" ] || return 0
+    running=$(edition_of_image "$(panel_running_image_ref)")
+    [ -n "$running" ] && [ "$running" != "$wanted" ] && [ "$running" != single-server-community ] || return 0
+    if [ "$wanted" = single-server-community ]; then
+        echo "This host runs PanelAlpha ${running}. ${wanted} has no Admin Area: the Admin Area, its plans and limits would stop working (their data stays in the database until the paid edition is installed again)." >&2
+    else
+        echo "This host runs PanelAlpha ${running}, not ${wanted}: deploying ${wanted} over it changes what the panel offers and the licence it needs." >&2
+    fi
+    echo "To update it, run the ${running} installer. To switch anyway, run this again with --allow-edition-change." >&2
+    return 1
+}
+
+# A project of this name already exists on the engine (its account home is here).
+panel_project_exists() {
+    [ -d "/opt/panelalpha/shared-hosting/users/${PANEL_PROJECT}" ]
+}
+
+# --admin-host: serve the Admin Area SPA on that hostname too; route it to the
+# same container's port 80. Idempotent: skip when the domain already exists.
+ensure_panel_admin_domain() {
+    [ -n "$PANEL_ADMIN_HOST" ] || return 0
+    if core_artisan domain:show "$PANEL_ADMIN_HOST" >/dev/null 2>&1; then
+        return 0
+    fi
+    if core_artisan domain:create "$PANEL_ADMIN_HOST" "--project=${PANEL_PROJECT}" \
+        --type=addon --proxy-to=80 --force >/dev/null 2>&1; then
+        echo_info "Admin Area hostname ${PANEL_ADMIN_HOST} -> ${PANEL_PROJECT}:80"
+    else
+        echo_warning "Could not add Admin Area hostname ${PANEL_ADMIN_HOST} (try: pae domain:create ${PANEL_ADMIN_HOST} --project=${PANEL_PROJECT} --type=addon --proxy-to=80 --force)"
+    fi
+}
+
+# The image ID the panel's running container was started from, read from the
+# Docker inside its project; empty when none runs (or the project has no Docker
+# to ask). An ID, not the tag: a moving tag names a different image each build.
+panel_running_image_id() {
+    docker exec "$PANEL_PROJECT" sh -c \
+        'id=$(docker ps -q --filter label=com.docker.compose.service=panel | head -n 1); [ -n "$id" ] && docker inspect --format "{{.Image}}" "$id"' \
+        2>/dev/null | tr -d '\r' | tail -n 1 || true
+}
+
+# A panel an earlier engine deployed runs under the 0.75-core cap the engine gives a service with no CPU setting; a
+# system project's services no longer get it (ServiceHardener), so its next deploy starts without it. An engine update
+# that does not deploy the panel lifts it from the running container: up to every CPU its project's Docker has (Docker
+# cannot clear a CPU limit in place). Only the engine's own default is lifted, never a limit someone set.
+uncap_panel_cpu() {
+    panel_project_exists || return 0
+    local lifted
+    lifted=$(docker exec "$PANEL_PROJECT" sh -c '
+        cpus=$(docker info --format "{{.NCPU}}" 2>/dev/null) || exit 0
+        [ "${cpus:-0}" -gt 0 ] || exit 0
+        for id in $(docker ps -q --filter label=com.docker.compose.service=panel); do
+            [ "$(docker inspect --format "{{.HostConfig.NanoCpus}}" "$id")" = 750000000 ] || continue
+            docker update --cpus "$cpus" "$id" >/dev/null && echo "$cpus"
+        done' 2>/dev/null | tr -d '\r' | tail -n 1 || true)
+    [ -n "$lifted" ] && echo_info "The panel's 0.75-core CPU cap is lifted; it may use all ${lifted} CPUs"
+    return 0
+}
+
+# The URL the running panel answers at, its APP_URL, as its container has it; empty with no panel project.
+panel_running_url() {
+    panel_project_exists || return 0
+    docker exec "$PANEL_PROJECT" sh -c '
+        id=$(docker ps -q --filter label=com.docker.compose.service=panel | head -n 1)
+        [ -n "$id" ] && docker inspect --format "{{range .Config.Env}}{{println .}}{{end}}" "$id"' 2>/dev/null |
+        tr -d '\r' | sed -n 's/^APP_URL=//p' | head -n 1 || true
+}
+
+# An engine update that deployed no panel still names the panel a browser opens: the API and MCP addresses
+# the outro prints are the engine's, not the panel's.
+report_running_panel() {
+    have_deploy_target && return 0
+    local url
+    url=$(panel_running_url)
+    [ -n "$url" ] || return 0
+    echo_info "Panel: ${url} (unchanged)"
+    outro_c 247 'Panel: '
+    outro_c 15 "$url"
+    outro_c 247 ' (unchanged)'
+    outro_nl
+}
+
+# The panel's container as its project's Docker reports it: "<name> <status>
+# <restart count> <health>" (health empty without a healthcheck), or nothing.
+panel_container_state() {
+    docker exec "$PANEL_PROJECT" sh -c \
+        'id=$(docker ps -aq --filter label=com.docker.compose.service=panel | head -n 1); [ -n "$id" ] && docker inspect --format "{{.Name}} {{.State.Status}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{end}}" "$id"' \
+        2>/dev/null | tr -d '\r' | sed 's#^/##' | tail -n 1 || true
+}
+
+# Nothing when the panel's container runs and stays up (no restart across
+# PANEL_SETTLE_SECONDS, healthy if it has a healthcheck) within
+# PANEL_HEALTH_SECONDS; otherwise what is wrong, with its last log line. A deploy
+# can return while the container restart-loops (a panel that cannot migrate),
+# and an install must not then say the panel is there.
+panel_health_problem() {
+    local waited=0 settle="${PANEL_SETTLE_SECONDS:-10}" limit="${PANEL_HEALTH_SECONDS:-120}" step=5
+    local state name status restarts health previous='' stable=0 last
+    while :; do
+        state=$(panel_container_state)
+        read -r name status restarts health <<<"$state"
+        if [ "$status" = running ] && { [ -z "$health" ] || [ "$health" = healthy ]; } && [ "$restarts" = "${previous:-$restarts}" ]; then
+            stable=$((stable + step))
+            [ "$stable" -ge "$settle" ] && return 0
+        else
+            stable=0
+        fi
+        previous="$restarts"
+        [ "$waited" -ge "$limit" ] && break
+        sleep "$step"
+        waited=$((waited + step))
+    done
+    if [ -z "$state" ]; then
+        printf '%s' "the panel's container is not there"
+        return 0
+    fi
+    last=$(docker exec "$PANEL_PROJECT" docker logs --tail 20 "$name" 2>&1 | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c1-200 || true)
+    if [ "$status" = restarting ] || { [ -n "$restarts" ] && [ "$restarts" -gt 0 ] && [ "$status" != running ]; }; then
+        printf '%s' "the panel keeps restarting (${restarts} restarts)"
+    elif [ "$status" = running ] && [ -n "$health" ] && [ "$health" != healthy ]; then
+        printf '%s' "the panel runs but is ${health}"
+    elif [ "$status" = running ]; then
+        printf '%s' "the panel restarted ${restarts} times while it was watched"
+    else
+        printf '%s' "the panel's container is ${status}"
+    fi
+    [ -n "$last" ] && printf '%s' ": ${last}"
+    printf '%s' " (all of it: docker exec ${PANEL_PROJECT} docker logs ${name})"
+}
+
+# sha256:<first 12>, for messages.
+short_image_id() {
+    local id="${1#sha256:}"
+    printf 'sha256:%s' "${id:0:12}"
+}
+
+# On an update, the edition image's tag is pulled again inside the panel's
+# project: its Docker keeps the copy it pulled first, and the deploy pulls only
+# an image it is missing, so a moving tag (develop, e2e, latest) would start the
+# old build again while the run said it updated the panel.
+refresh_panel_image() {
+    local err
+    err=$(docker exec "$PANEL_PROJECT" docker pull -q "${DEPLOY_IMAGE}:${DEPLOY_IMAGE_TAG}" 2>&1 >/dev/null) && return 0
+    echo_warning "Could not pull ${DEPLOY_TARGET_LABEL} again; the deploy starts the copy this host already has: $(printf '%s' "$err" | tail -n 1)"
+}
+
+# The update's outcome in one line: the image it now runs, and whether that changed.
+panel_update_summary() {
+    if [ -z "$PANEL_IMAGE_AFTER" ]; then
+        printf '%s' "Redeployed ${DEPLOY_TARGET_LABEL} in ${DEPLOY_PROJECT_NAME}; could not read which image it runs"
+    elif [ "$PANEL_IMAGE_BEFORE" = "$PANEL_IMAGE_AFTER" ]; then
+        printf '%s' "${DEPLOY_PROJECT_NAME} is already up to date: ${DEPLOY_TARGET_LABEL} is still $(short_image_id "$PANEL_IMAGE_AFTER")"
+    elif [ -z "$PANEL_IMAGE_BEFORE" ]; then
+        printf '%s' "Updated ${DEPLOY_PROJECT_NAME} to ${DEPLOY_TARGET_LABEL} ($(short_image_id "$PANEL_IMAGE_AFTER"))"
+    else
+        printf '%s' "Updated ${DEPLOY_PROJECT_NAME}: ${DEPLOY_TARGET_LABEL} $(short_image_id "$PANEL_IMAGE_BEFORE") → $(short_image_id "$PANEL_IMAGE_AFTER")"
+    fi
+}
+
+# Create the panel self-project if it is not here yet, then deploy (or redeploy)
+# the edition image into it. Idempotent: a second run updates the one panel.
+deploy_panel_image() {
+    check_panel_url_host "$PANEL_DOMAIN"
+    # No --panel-url: the address the panel has, or on a first install this
+    # host's own, as in 1.X. The project still gets an engine-allocated domain of
+    # its own below.
+    [ -n "$PANEL_URL" ] || panel_default_url
+    # A host whose address could not be read reuses the existing project's domain.
+    panel_resolve_existing_url
+
+    local archive="/opt/panelalpha/tmp/panel-${PANEL_PROJECT}.tar.gz"
+    mkdir -p /opt/panelalpha/tmp
+    build_panel_compose_archive "$archive"
+
+    local creating=0 pair
+    if panel_project_exists; then
+        PANEL_IMAGE_BEFORE=$(panel_running_image_id)
+        refresh_panel_image
+    else
+        creating=1
+        # The empty self-project shell. --domain only when the panel URL settled
+        # one; with none the engine allocates the default and prints it in the
+        # JSON read back below. No env here: the image (and so its env) lands in
+        # the deploy-archive step, not this empty dind template.
+        local create_args=(project:create --no-interaction --template=dind --full-privileges
+            "--project=${PANEL_PROJECT}" --quiet-deploy --json)
+        [ -n "$PANEL_DOMAIN" ] && create_args+=("--domain=${PANEL_DOMAIN}")
+        [ -n "$INSTALL_EMAIL" ] && create_args+=("--email=${INSTALL_EMAIL}")
+        local create_out
+        if ! create_out=$(core_artisan "${create_args[@]}" 2>&1); then
+            DEPLOY_FAILED=1
+            DEPLOY_ERROR="could not create the panel self-project ${PANEL_PROJECT}: $(printf '%s\n' "$create_out" | grep -v '^[[:space:]]*$' | tail -n 1)"
+            echo_warning "Could not create the panel self-project ${PANEL_PROJECT}: ${DEPLOY_ERROR#*: } (try: pae project:create --template=dind --full-privileges --project=${PANEL_PROJECT}${PANEL_DOMAIN:+ --domain=${PANEL_DOMAIN}})"
+            rm -f "$archive"
+            return 0
+        fi
+        # No --panel-url: adopt the domain the engine just allocated.
+        if [ -z "$PANEL_URL" ]; then
+            local create_json
+            create_json=$(printf '%s\n' "$create_out" | grep -E '^\{"data":' | tail -n1 || true)
+            panel_adopt_domain "$(json_field domain "$create_json")"
+        fi
+    fi
+
+    # Built here, once the domain (and so APP_URL) is settled for both paths.
+    build_panel_env_args
+
+    local deploy_args=(project:deploy-archive "--project=${PANEL_PROJECT}" "--file=${archive}"
+        --recipe=compose --mode=replace)
+    for pair in "${PANEL_ENV_ARGS[@]+"${PANEL_ENV_ARGS[@]}"}"; do
+        deploy_args+=("$pair")
+    done
+
+    # Shown as it runs and kept, for the warnings the deploy finished with.
+    local deploy_log ec=0
+    deploy_log=$(mktemp)
+    core_artisan "${deploy_args[@]}" 2>&1 | tee "$deploy_log"
+    ec=${PIPESTATUS[0]}
+    DEPLOY_WARNING=$(deploy_warning_of "$(cat "$deploy_log")")
+    rm -f "$deploy_log"
+    if [ "$ec" -ne 0 ]; then
+        DEPLOY_FAILED=1
+        DEPLOY_ERROR="deploy of ${DEPLOY_TARGET_LABEL} into ${PANEL_PROJECT} failed"
+        echo_warning "Could not deploy ${DEPLOY_TARGET_LABEL} into ${PANEL_PROJECT}"
+        rm -f "$archive"
+        return 0
+    fi
+    rm -f "$archive"
+
+    DEPLOY_PROJECT_NAME="$PANEL_PROJECT"
+    DEPLOY_PROJECT_URL="$PANEL_URL"
+    local problem
+    problem=$(panel_health_problem)
+    if [ -n "$problem" ]; then
+        DEPLOY_FAILED=1
+        DEPLOY_UNHEALTHY=1
+        DEPLOY_ERROR="${DEPLOY_TARGET_LABEL} was deployed into ${PANEL_PROJECT}, but ${problem}"
+        echo_warning "$DEPLOY_ERROR"
+    fi
+    if [ "$creating" != 1 ]; then
+        # An update: the admin and the Hub pairing were settled on the first boot.
+        DEPLOY_UPDATED=1
+        PANEL_HUB_CODE=''
+        PANEL_IMAGE_AFTER=$(panel_running_image_id)
+    fi
+
+    ensure_panel_url_domain
+    ensure_panel_admin_domain
+    ensure_panel_host_routing
+    ensure_panel_url_certificate
+}
+
+# What the deploy log's finish line says after "Deploy finished with warnings: ",
+# the last one; empty for a deploy that finished cleanly.
+deploy_warning_of() { # <deploy output>
+    printf '%s\n' "$1" | sed -n 's/.*Deploy finished with warnings: *//p' | tail -n 1
+}
+
 deploy_repository() {
     local args=(project:create "--repo=${DEPLOY_REPO}" --json)
     if [ -n "$DEPLOY_BRANCH" ]; then
@@ -2641,6 +4421,7 @@ deploy_repository() {
         return 0
     fi
     DEPLOY_PROJECT_URL="https://${domain}"
+    DEPLOY_WARNING=$(deploy_warning_of "$result")
     if printf '%s' "$json" | grep -q '"updated":true'; then
         # Its admin, environment and Hub pairing stay: what this run gave a new one was not applied.
         DEPLOY_UPDATED=1
@@ -2652,15 +4433,7 @@ deploy_repository() {
 
 # Alphanumeric only — safe to copy/paste from a terminal without escaping.
 generate_deploy_site_password() {
-    local pw=''
-    # Keep drawing until we have 16 chars (tr can yield short reads).
-    while [ "${#pw}" -lt 16 ]; do
-        pw=$(tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 16 || true)
-        [ -n "$pw" ] || pw=$(openssl rand -base64 24 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c 16 || true)
-        [ "${#pw}" -ge 16 ] && break
-        sleep 0.05
-    done
-    printf '%.16s' "$pw"
+    printf '%s' "$(random_alnum 16)"
 }
 
 # Default after --repo: generate + project:set-password. --no-password skips;
@@ -2693,16 +4466,44 @@ apply_deploy_site_password() {
     fi
 }
 
-# The command an operator retries a failed --repo deploy with.
+# The command an operator retries a failed deploy with.
 deploy_retry_command() {
+    if [ -n "$DEPLOY_IMAGE" ]; then
+        # The whole install one-liner, re-run: it finds the engine and only
+        # (re)deploys the panel self-project.
+        local cmd="installer.sh"
+        [ -n "$DEPLOY_EDITION" ] && cmd="${cmd} --edition ${DEPLOY_EDITION}"
+        cmd="${cmd} --image ${DEPLOY_IMAGE} --image-tag ${DEPLOY_IMAGE_TAG}"
+        [ -n "$PANEL_URL" ] && cmd="${cmd} --panel-url ${PANEL_URL}"
+        printf '%s' "$cmd"
+        return 0
+    fi
     local cmd="pae project:create --repo ${DEPLOY_REPO_LABEL}"
     [ "${DEPLOY_FULL_PRIVILEGES:-0}" = 1 ] && cmd="${cmd} --full-privileges"
     printf '%s' "$cmd"
 }
 
-# A panel this run created: its setup wizard makes the first account.
+# True when the caller gave the panel a first admin to create at first boot: a
+# first-admin password (PANELALPHA_USER_PASSWORD) or a Hub code to claim.
+panel_has_first_admin() {
+    [ -n "${PANEL_HUB_CODE:-}" ] && return 0
+    panel_has_env PANELALPHA_USER_PASSWORD
+}
+
+# A panel this run deployed whose first admin is made in its own setup wizard, so
+# the outro points the operator at the panel URL to make it. The --repo full-
+# privileges panel always does. The engine-hosted image makes its admin from
+# env/Hub at first boot when the caller gave one; with neither, its setup wizard
+# makes it. An update or a failed deploy waits on nothing.
 panel_awaits_setup() {
-    [ "${DEPLOY_FULL_PRIVILEGES:-0}" = 1 ] && [ "${DEPLOY_UPDATED:-0}" != 1 ] && [ "${DEPLOY_FAILED:-0}" != 1 ]
+    # A panel 1.x import brings its admins: there is no setup wizard to point at.
+    [ -z "${IMPORT_1X:-}" ] || return 1
+    [ "${DEPLOY_UPDATED:-0}" != 1 ] && [ "${DEPLOY_FAILED:-0}" != 1 ] || return 1
+    if [ -n "$DEPLOY_IMAGE" ]; then
+        ! panel_has_first_admin
+        return
+    fi
+    [ "${DEPLOY_FULL_PRIVILEGES:-0}" = 1 ]
 }
 
 # Where a secret is shown: stdout when no wrapper keeps it, the wrapper's ready screen
@@ -2737,11 +4538,26 @@ show_screen_lines() {
     SCREEN_LINES=()
 }
 
+# Closes every descriptor above 2 this (sub)shell holds. A job left running after the installer
+# exits must not hold what it inherited: fd 200 is the wrapper's lock (held on, it would refuse
+# the next install), and fds 62/63 are the pipes of the wrapper's `> >(tee …)`, so
+# `curl … | sh | tee log` would not end until the job does.
+close_inherited_fds() {
+    local fd
+    for fd in /proc/$BASHPID/fd/*; do
+        fd=${fd##*/}
+        case "$fd" in '' | *[!0-9]* | 0 | 1 | 2) continue ;; esac
+        eval "exec ${fd}>&-" 2>/dev/null || true
+    done
+}
+
 # The wrapper paints its ready screen once it records the exit code, and never reads it again.
-# Fd 200 is the wrapper's lock: held on, it would refuse the next install.
 forget_screen_once_shown() { # <screen file>
-    setsid sh -c 'i=0; while [ ! -e "$1/exit_code" ] && [ "$i" -lt 600 ]; do sleep 1; i=$((i + 1)); done; sleep "$3"; rm -f "$2"' \
-        forget-screen "$RUN_DIR" "$1" "$SCREEN_KEEP_SECONDS" </dev/null >/dev/null 2>&1 200>&- &
+    (
+        close_inherited_fds
+        exec setsid sh -c 'i=0; while [ ! -e "$1/exit_code" ] && [ "$i" -lt 600 ]; do sleep 1; i=$((i + 1)); done; sleep "$3"; rm -f "$2"' \
+            forget-screen "$RUN_DIR" "$1" "$SCREEN_KEEP_SECONDS" </dev/null >/dev/null 2>&1
+    ) &
 }
 
 # Earlier runs kept the Claude Code token and the site password in their logs.
@@ -2763,11 +4579,25 @@ forget_secrets_of_earlier_runs() {
     return 0
 }
 
-# Where the repository ended up — stdout for logs, and the same lines in the
-# TUI's ready screen. The outro writers live inside finish_installation, so
-# this is called from there and nowhere else.
+# Where the repository or the edition image ended up — stdout for logs, and the
+# same lines in the TUI's ready screen. The outro writers live inside
+# finish_installation, so this is called from there and nowhere else.
 report_deployed_project() {
-    if [ -z "$DEPLOY_REPO" ]; then
+    have_deploy_target || return 0
+
+    if [ "$DEPLOY_FAILED" = 1 ] && [ "${DEPLOY_UNHEALTHY:-0}" = 1 ]; then
+        # Deployed, so "was not deployed" would be wrong; it is not running.
+        echo_warning "$DEPLOY_ERROR"
+        echo_warning "Its logs: pae project:deploy:log ${DEPLOY_PROJECT_NAME}. Try again with: $(deploy_retry_command)"
+        outro_say 221 "${DEPLOY_REPO_LABEL} is deployed, but not running:"
+        outro_say 196 "  ${DEPLOY_ERROR#*, but }"
+        outro_c 247 'Its logs: '
+        outro_c 15 "pae project:deploy:log ${DEPLOY_PROJECT_NAME}"
+        outro_nl
+        outro_c 247 'Try again: '
+        outro_c 15 "$(deploy_retry_command)"
+        outro_nl
+        outro_nl
         return 0
     fi
 
@@ -2793,8 +4623,14 @@ report_deployed_project() {
         return 0
     fi
 
-    if [ "${DEPLOY_UPDATED:-0}" = 1 ]; then
+    if [ "${DEPLOY_UPDATED:-0}" = 1 ] && [ -n "$DEPLOY_IMAGE" ]; then
+        echo_info "$(panel_update_summary); its admin and settings unchanged"
+    elif [ "${DEPLOY_UPDATED:-0}" = 1 ]; then
         echo_info "${DEPLOY_REPO_LABEL} was already deployed as ${DEPLOY_PROJECT_NAME}: updated it, its admin and settings unchanged"
+    fi
+    if [ -n "${DEPLOY_WARNING:-}" ]; then
+        echo_warning "${DEPLOY_REPO_LABEL} was deployed with warnings: ${DEPLOY_WARNING}"
+        outro_say 221 "Deployed with warnings: ${DEPLOY_WARNING}"
     fi
     echo_info "${DEPLOY_REPO_LABEL} available at: ${DEPLOY_PROJECT_URL}"
     echo_info "Project: ${DEPLOY_PROJECT_NAME}    logs: pae project:deploy:log ${DEPLOY_PROJECT_NAME}"
@@ -2802,13 +4638,22 @@ report_deployed_project() {
         say_secret "Password: ${DEPLOY_SITE_PASSWORD}" \
             "Password: shown once on screen, not kept in this log (a new one: pae project:set-password --project ${DEPLOY_PROJECT_NAME})"
     fi
+    if [ -n "${IMPORT_1X_RESULT:-}" ]; then
+        echo_info "The panel 1.x: ${IMPORT_1X_RESULT}"
+    fi
     if [ -n "${PANEL_HUB_CODE:-}" ]; then
         echo_info "The panel connects to PanelAlpha Hub on its first start; watch the Hub page you copied the command from."
-    elif panel_awaits_setup; then
-        echo_info "Open ${DEPLOY_PROJECT_URL} to create your account in the panel's setup wizard."
+    fi
+    if [ -n "$DEPLOY_IMAGE" ] && [ "${PANEL_EDITION_PAID:-0}" = 1 ] && [ "${PANEL_NO_ADMIN:-0}" != 1 ]; then
+        echo_info "Admin Area: $(panel_admin_url)"
+    fi
+    if [ -z "${PANEL_HUB_CODE:-}" ] && panel_awaits_setup; then
+        echo_info "Open $(panel_setup_url) to create your admin account in the panel's setup wizard."
     fi
     echo_info ""
-    if [ "${DEPLOY_UPDATED:-0}" = 1 ]; then
+    if [ "${DEPLOY_UPDATED:-0}" = 1 ] && [ -n "$DEPLOY_IMAGE" ]; then
+        outro_say 247 "$(panel_update_summary); its admin and settings are unchanged."
+    elif [ "${DEPLOY_UPDATED:-0}" = 1 ]; then
         outro_say 247 "Updated ${DEPLOY_PROJECT_NAME}, which already ran it; its admin and settings are unchanged."
     fi
     outro_c 15 "${DEPLOY_REPO_LABEL}"
@@ -2820,11 +4665,22 @@ report_deployed_project() {
         outro_c 15 "${DEPLOY_SITE_PASSWORD}"
         outro_nl
     fi
+    if [ -n "${IMPORT_1X_RESULT:-}" ]; then
+        outro_say 247 "The panel 1.x: ${IMPORT_1X_RESULT}"
+    fi
     if [ -n "${PANEL_HUB_CODE:-}" ]; then
         outro_c 247 'Connects to PanelAlpha Hub on its first start; watch the Hub page.'
         outro_nl
-    elif panel_awaits_setup; then
-        outro_say 247 'Open it to create your account in the setup wizard.'
+    fi
+    if [ -n "$DEPLOY_IMAGE" ] && [ "${PANEL_EDITION_PAID:-0}" = 1 ] && [ "${PANEL_NO_ADMIN:-0}" != 1 ]; then
+        outro_c 247 'Admin Area: '
+        outro_c 39 "$(panel_admin_url)"
+        outro_nl
+    fi
+    if [ -z "${PANEL_HUB_CODE:-}" ] && panel_awaits_setup; then
+        outro_c 247 'Create your admin account in the setup wizard: '
+        outro_c 39 "$(panel_setup_url)"
+        outro_nl
     fi
     outro_nl
 }
@@ -2906,6 +4762,7 @@ stop_update() { # <exit code> <result> <reason>
     else
         echo -e ">>> ${red_color}$3${default_color}"
     fi
+    finish_shell_run_record "$1"
     clean_installer
     trap - EXIT
     exit "$1"
@@ -2914,7 +4771,7 @@ stop_update() { # <exit code> <result> <reason>
 # Once the clone is in and before the live tree is touched: a newer release, or a newer commit of the running one,
 # is installed; an older release only when allowed, and the very same commit only when asked for again.
 check_update_target() {
-    local running target running_commit target_commit
+    local running target running_commit target_commit unfinished
     running=$(normalize_version "$(detect_installed_engine_version)")
     target=$(normalize_version "$(version_from_system_php "$(cat "$INSTALL_DIR/src/core/config/system.php" 2>/dev/null)")")
     running_commit=$(detect_installed_engine_commit)
@@ -2939,8 +4796,15 @@ check_update_target() {
         if [ -z "$running_commit" ] || [ "$running_commit" != "$target_commit" ]; then
             UPDATE_NOTE="Updating within ${running}: ${running_commit:-unknown} → ${target_commit:-unknown} (${PANELALPHA_ENGINE_VERSION})"
             echo_info "$UPDATE_NOTE"
+        elif [ "$REINSTALL" != 1 ] && [ "$UPDATE_ENGINE" != 1 ] && unfinished=$(engine_install_unfinished) && [ -n "$unfinished" ]; then
+            # The same commit, but an earlier run stopped before the end: run it again.
+            RESUMED_INSTALL=$unfinished
+            echo_warning "The engine's install did not finish (${unfinished}); installing it again"
         elif [ "$REINSTALL" != 1 ] && [ "$UPDATE_ENGINE" != 1 ]; then
             stop_update 0 up_to_date "Already up to date: ${running} (${running_commit}) is running and ${PANELALPHA_ENGINE_VERSION} is the same commit. Nothing was changed. Pass --reinstall to install it again."
+        else
+            UPDATE_NOTE="Already on ${running} (${running_commit}), the commit ${PANELALPHA_ENGINE_VERSION} names: installing it again"
+            echo_info "$UPDATE_NOTE"
         fi
         ;;
     esac
@@ -2955,8 +4819,13 @@ engine_identity_label() { # product_version short_sha
 }
 
 # Exit 0 when installed tip is unknown or differs from target (ver or sha).
+# A target release older than the running one is not an update: the update
+# itself refuses it (check_update_target), so it is never offered either.
 engine_update_available() { # installed_ver installed_sha target_ver target_sha
     local iv="$1" is="$2" tv="$3" ts="$4"
+    if [ -n "$iv" ] && [ -n "$tv" ] && [ "$(release_order "$iv" "$tv")" = older ]; then
+        return 1
+    fi
     if [ -z "$is" ]; then
         return 0
     fi
@@ -2987,19 +4856,18 @@ peek_target_engine_identity() {
 
     tmp=$(mktemp -d)
     export GIT_TERMINAL_PROMPT=0
-    if git clone --depth 1 --filter=blob:none --sparse --branch "$PANELALPHA_ENGINE_VERSION" \
-        "$ENGINE_REPO" "$tmp/repo" >/dev/null 2>&1; then
-        git -C "$tmp/repo" sparse-checkout set core/config/system.php >/dev/null 2>&1 || true
-    elif ! git clone --depth 1 --branch "$PANELALPHA_ENGINE_VERSION" \
+    # No checkout: the version is read out of the commit itself (a sparse checkout of one file is refused: cone
+    # mode takes directories).
+    if ! git clone --depth 1 --filter=blob:none --no-checkout --branch "$PANELALPHA_ENGINE_VERSION" \
         "$ENGINE_REPO" "$tmp/repo" >/dev/null 2>&1; then
         rm -rf "$tmp"
         return 0
     fi
 
-    PEEK_TARGET_COMMIT=$(git -C "$tmp/repo" rev-parse --short HEAD 2>/dev/null | tr -d '\r\n' || true)
-    php="$tmp/repo/core/config/system.php"
-    if [ -f "$php" ]; then
-        PEEK_TARGET_VERSION=$(version_from_system_php "$(cat "$php")")
+    PEEK_TARGET_COMMIT=$(git -C "$tmp/repo" rev-parse --short=8 HEAD 2>/dev/null | tr -d '\r\n' || true)
+    php=$(git -C "$tmp/repo" show HEAD:core/config/system.php 2>/dev/null || true)
+    if [ -n "$php" ]; then
+        PEEK_TARGET_VERSION=$(version_from_system_php "$php")
     fi
     rm -rf "$tmp"
 }
@@ -3021,7 +4889,7 @@ peek_target_label() {
 # --update-engine / --deploy-only, equal identity, or a no-TTY default.
 decide_repo_deploy_mode() {
     DEPLOY_ONLY=0
-    [ -n "$DEPLOY_REPO" ] || return 0
+    have_deploy_target || return 0
     [ -f "${PANELALPHA_DIR}/shared-hosting/docker-compose.yml" ] || return 0
 
     # Choice already made in --configure (same --run-dir).
@@ -3031,20 +4899,33 @@ decide_repo_deploy_mode() {
             ENGINE_OP=$(tr -d '\r\n' <"$RUN_DIR/repo_engine_op" || true)
         fi
         [ "$DEPLOY_ONLY" = 1 ] || DEPLOY_ONLY=0
-        return 0
+        # The choice was made before the target was read: a run asked to update still needs an update to make, and at
+        # the running commit it is a deploy only (--reinstall installs the engine anyway).
+        [ "$DEPLOY_ONLY" = 0 ] && [ "${ENGINE_OP:-}" = update ] && [ "${REINSTALL:-0}" != 1 ] || return 0
+        # The choice carries the request the flag would.
+        UPDATE_ENGINE=1
     fi
 
     resolve_engine_version
 
-    if [ "${UPDATE_ENGINE:-0}" = 1 ]; then
+    local unfinished
+    unfinished=$(engine_install_unfinished)
+    if [ -n "$unfinished" ] && [ "${FORCE_DEPLOY_ONLY:-0}" != 1 ]; then
+        # An install stopped after the engine came up: deploying alone would
+        # fail on it (no tables, no pae), so the install runs again first.
         ENGINE_OP=update
         DEPLOY_ONLY=0
-        echo_info "Updating engine and deploying ${DEPLOY_REPO_LABEL}"
+        REINSTALL=1
+        RESUMED_INSTALL=$unfinished
+        echo_warning "The engine's install did not finish (${unfinished}); installing it again before deploying ${DEPLOY_REPO_LABEL}"
         _persist_repo_deploy_choice
         return 0
     fi
+    [ -z "$unfinished" ] ||
+        echo_warning "The engine's install did not finish (${unfinished}); --deploy-only deploys anyway. Run the installer without --deploy-only to finish it."
 
-    if [ "${FORCE_DEPLOY_ONLY:-0}" = 1 ]; then
+    # --deploy-only said not to read the target at all, unless the update was asked for as well.
+    if [ "${FORCE_DEPLOY_ONLY:-0}" = 1 ] && [ "${UPDATE_ENGINE:-0}" != 1 ]; then
         DEPLOY_ONLY=1
         echo_info "Deploying ${DEPLOY_REPO_LABEL} only (--deploy-only)"
         _persist_repo_deploy_choice
@@ -3060,9 +4941,30 @@ decide_repo_deploy_mode() {
     from_label=$(engine_identity_label "$installed" "$installed_sha")
     to_label=$(engine_identity_label "$target" "$target_sha")
 
+    if [ "${UPDATE_ENGINE:-0}" = 1 ]; then
+        # --update-engine asks for the update, so at the running commit it is a deploy like any other (--reinstall
+        # installs the engine anyway).
+        if [ "${REINSTALL:-0}" != 1 ] && ! engine_update_available "$installed" "$installed_sha" "$target" "$target_sha"; then
+            DEPLOY_ONLY=1
+            echo_info "Engine is already at ${from_label}; deploying ${DEPLOY_REPO_LABEL} only. Pass --reinstall to install the engine again."
+            _persist_repo_deploy_choice
+            return 0
+        fi
+        ENGINE_OP=update
+        DEPLOY_ONLY=0
+        echo_info "Updating engine and deploying ${DEPLOY_REPO_LABEL}"
+        _persist_repo_deploy_choice
+        return 0
+    fi
+
     if ! engine_update_available "$installed" "$installed_sha" "$target" "$target_sha"; then
         DEPLOY_ONLY=1
-        echo_info "Engine is already at ${from_label}; deploying ${DEPLOY_REPO_LABEL} only"
+        if [ -n "$installed" ] && [ -n "$target" ] && [ "$(release_order "$installed" "$target")" = older ]; then
+            # A development build ahead of the newest release (2.5.0 running, 2.4.1 released).
+            echo_info "Engine ${from_label} is newer than the release ${to_label}; deploying ${DEPLOY_REPO_LABEL} only"
+        else
+            echo_info "Engine is already at ${from_label}; deploying ${DEPLOY_REPO_LABEL} only"
+        fi
         _persist_repo_deploy_choice
         return 0
     fi
@@ -3072,6 +4974,59 @@ decide_repo_deploy_mode() {
     DEPLOY_ONLY=1
     echo_warning "Engine update available (${from_label} → ${to_label}); deploying ${DEPLOY_REPO_LABEL} only. Re-run with --update-engine to update the engine too."
     _persist_repo_deploy_choice
+}
+
+# --update-engine asks for the update, not for the whole pipeline: an engine already at the target commit says so and
+# stops before apt, the images, composer, sysbox, the certificate, migrations and the stack restart. --reinstall runs
+# all of it again, an install an earlier run left unfinished is finished, and any other thing the run was asked to do
+# (a deploy, a Hub connection, an account or network setting) needs the full run too.
+stop_if_update_is_pointless() {
+    [ "${ENGINE_OP:-}" = update ] || return 0
+    [ "${UPDATE_ENGINE:-0}" = 1 ] || return 0
+    [ "${REINSTALL:-0}" != 1 ] || return 0
+    have_deploy_target && return 0
+    [ -z "${HUB_CODE:-}" ] || return 0
+    # Asked on the command line, not the load-time defaults (DOCKER_NETWORK_MTU is 1500 on every run).
+    [ "${ASKED_DIND_RUNTIME:-0}" != 1 ] || return 0
+    [ "${ASKED_NETWORK_MTU:-0}" != 1 ] || return 0
+
+    local installed installed_sha target target_sha unfinished
+    installed=$(normalize_version "$(detect_installed_engine_version)")
+    installed_sha=$(detect_installed_engine_commit)
+    [ -n "$installed" ] && [ -n "$installed_sha" ] || return 0
+    # A stack that does not answer, or an install that stopped early, is what an update repairs: run it.
+    core_artisan migrate:status --no-ansi >/dev/null 2>&1 || return 0
+    unfinished=$(engine_install_unfinished)
+    [ -z "$unfinished" ] || return 0
+    # The target's identity, read the same way decide_repo_deploy_mode reads it. Unreadable here (no git, an
+    # unreachable repo): check_update_target decides from the download instead.
+    peek_target_engine_identity
+    target=$(normalize_version "$PEEK_TARGET_VERSION")
+    target_sha="${PEEK_TARGET_COMMIT:-}"
+    [ -n "$target_sha" ] || return 0
+    engine_update_available "$installed" "$installed_sha" "$target" "$target_sha" && return 0
+
+    update_progress 100 "Engine already at ${installed_sha}"
+    stop_update 0 up_to_date "Engine is already at $(engine_identity_label "$installed" "$installed_sha"): ${PANELALPHA_ENGINE_VERSION} is the same commit. Nothing was changed. Pass --reinstall to install it again."
+}
+
+# Why an engine whose stack is here did not finish installing: its database
+# has migrations to run (none at all when the run stopped right after the
+# engine came up) or the pae commands were never installed. Empty when it did,
+# or when core does not answer, so nothing is decided on a guess.
+engine_install_unfinished() {
+    local status why=()
+    if status=$(core_artisan migrate:status --no-ansi 2>&1); then
+        printf '%s\n' "$status" | grep -q 'Pending' && why+=("database migrations pending")
+    elif printf '%s\n' "$status" | grep -qi 'migration table not found\|no such table\|table .* doesn.t exist'; then
+        why+=("database not migrated")
+    else
+        return 0
+    fi
+    [ -x "${PAE_ARTISAN_PATH:-/usr/local/bin/pae-artisan}" ] || why+=("pae not installed")
+    [ "${#why[@]}" -gt 0 ] || return 0
+    local IFS=','
+    printf '%s' "${why[*]}" | sed 's/,/, /g'
 }
 
 _persist_repo_deploy_choice() {
@@ -3130,16 +5085,38 @@ finish_installation() {
         return
     fi
 
-    if [ "$ENGINE_OP" = update ]; then
+    if [ "${DEPLOY_FAILED:-0}" = 1 ] && [ -n "$DEPLOY_IMAGE" ]; then
+        # An edition install is about its panel: the engine under it is not the news.
+        if [ "$ENGINE_OP" = update ]; then
+            echo_warning "PanelAlpha engine has been updated, but the panel is not running; see below."
+        else
+            echo_warning "PanelAlpha engine has been installed, but the panel is not running; see below."
+        fi
+    elif [ "${DEPLOY_FAILED:-0}" = 1 ] || [ -n "${DEPLOY_WARNING:-}" ]; then
+        # The engine is fine; what the run deployed is not, or not quite.
+        if [ "$ENGINE_OP" = update ]; then
+            echo_warning "PanelAlpha engine has been updated; ${DEPLOY_REPO_LABEL} needs a look, see below."
+        else
+            echo_warning "PanelAlpha engine has been installed; ${DEPLOY_REPO_LABEL} needs a look, see below."
+        fi
+    elif [ "$ENGINE_OP" = update ]; then
         echo_info "PanelAlpha engine has been successfully updated!"
     else
         echo_info "PanelAlpha engine has been successfully installed!"
+    fi
+    if [ -n "${RESUMED_INSTALL:-}" ]; then
+        echo_info "This run finished the install an earlier run left unfinished (${RESUMED_INSTALL})."
+        outro_say 247 "This run finished the install an earlier run left unfinished (${RESUMED_INSTALL})."
     fi
     echo_info ""
 
     report_deployed_project
     report_hub_connection
+    report_running_panel
 
+    if [ "$ENGINE_OP" = update ]; then
+        echo_info "Engine: $(engine_identity_label "$(normalize_version "$(detect_installed_engine_version)")" "$(detect_installed_engine_commit)")"
+    fi
     echo_info "API URL: ${API_URL}    new token: pae api:token:create default"
     echo_info "MCP URL: ${MCP_URL}    new token: pae mcp:token:create default"
     if [ -n "$ENGINE_CERT_IP" ]; then
@@ -3255,7 +5232,10 @@ if [ "$CONFIGURE_MODE" = 1 ]; then
     esac
     if [ -n "$DEPLOY_REPO" ]; then
         DEPLOY_REPO_LABEL=$(repo_label "$DEPLOY_REPO")
+        DEPLOY_TARGET_LABEL="$DEPLOY_REPO_LABEL"
         ensure_deploy_repo_access
+    elif [ -n "$DEPLOY_IMAGE" ]; then
+        DEPLOY_REPO_LABEL="$DEPLOY_TARGET_LABEL"
     fi
     # Fresh install, or CLI --update-engine: fail before the TUI progress screen.
     if [ "$NO_DISK_SPACE_CHECK" = 0 ]; then
@@ -3287,12 +5267,35 @@ if [ "$ENGINE_OP" = update ]; then
 fi
 
 refuse_engine_v1_to_v2_upgrade
+refuse_edition_change || {
+    trap - EXIT
+    exit 1
+}
+# The single-server panel 1.x keeps its database in Engine 1.0's database-core, which the move freezes and sets
+# aside: a panel on this host is exported (and set aside) first, while Engine 1.0 still runs.
+IMPORT_1X_PREPARED=0
+if [ "$MIGRATE_V1" = 1 ] && [ "$IMPORT_1X" = local ] && engine_v1_installed; then
+    import_1x_prepare
+    IMPORT_1X_PREPARED=1
+fi
+if [ "$MIGRATE_V1" = 1 ] && engine_v1_installed; then
+    migrate_v1_export "$(detect_installed_engine_version)"
+else
+    MIGRATE_V1=0
+fi
 
 if [ -n "$DEPLOY_REPO" ]; then
     DEPLOY_REPO_LABEL=$(repo_label "$DEPLOY_REPO")
+    DEPLOY_TARGET_LABEL="$DEPLOY_REPO_LABEL"
     ensure_deploy_repo_access
     decide_repo_deploy_mode
+elif [ -n "$DEPLOY_IMAGE" ]; then
+    # The engine-hosted panel image: no git remote to probe, but the same
+    # install-vs-deploy-only decision on a host that already runs an engine.
+    DEPLOY_REPO_LABEL="$DEPLOY_TARGET_LABEL"
+    decide_repo_deploy_mode
 fi
+[ "$IMPORT_1X_PREPARED" = 1 ] || import_1x_prepare
 
 # --hub-code alone on a host that already has an engine only connects it;
 # --update-engine asks for the update as well. With --repo it follows the
@@ -3333,7 +5336,8 @@ if [ "$DEPLOY_ONLY" = 1 ]; then
     set_installer_phase deploy
     update_progress 50 "Building ${DEPLOY_REPO_LABEL}"
     echo_info "Deploying ${DEPLOY_REPO_LABEL}"
-    deploy_repository
+    run_deploy_target
+    import_1x_run
     update_progress 100 "Finishing"
     finish_installation
     # Neither an install nor an update happened, so there is no install status
@@ -3342,9 +5346,15 @@ if [ "$DEPLOY_ONLY" = 1 ]; then
     exit $((DEPLOY_FAILED | HUB_FAILED))
 fi
 
+start_shell_run_record
 resolve_engine_version
 
 set_installer_phase engine
+
+# --update-engine on an engine already at the target commit: say so instead of
+# redoing the whole pipeline (apt, images, composer, migrations, stack restart).
+stop_if_update_is_pointless
+
 if [ "$ENGINE_OP" = update ]; then
     update_progress 5 "Preparing update"
     echo_info "Preparing update"
@@ -3415,6 +5425,7 @@ else
 fi
 install_panelalpha_engine
 discard_engine_snapshot
+refresh_saved_installer
 
 update_progress 85 "Cleaning installation files"
 echo_info "Cleaning installation files"
@@ -3424,6 +5435,11 @@ update_progress 90 "Applying additional configuration"
 echo_info "Applying additional configuration"
 post_install_config
 
+if [ "$MIGRATE_V1" = 1 ]; then
+    update_progress 91 "Moving Engine 1.0's accounts"
+    migrate_v1_import
+fi
+
 # After post_install_config, so the Hub pins the final certificate; before the
 # deploy, because the code expires ten minutes after it was created.
 if [ -n "$HUB_CODE" ]; then
@@ -3432,11 +5448,16 @@ if [ -n "$HUB_CODE" ]; then
     connect_hub
 fi
 
-if [ -n "$DEPLOY_REPO" ]; then
+if [ "$ENGINE_OP" = update ] && ! have_deploy_target; then
+    uncap_panel_cpu
+fi
+
+if have_deploy_target; then
     set_installer_phase deploy
     update_progress 55 "Building ${DEPLOY_REPO_LABEL}"
     echo_info "Deploying ${DEPLOY_REPO_LABEL}"
-    deploy_repository
+    run_deploy_target
+    import_1x_run
 fi
 
 # Later steps restart services (sites-http, the certificate's `up -d`); report

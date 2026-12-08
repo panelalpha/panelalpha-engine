@@ -7,21 +7,24 @@ use App\Lib\Deploy\Platform\AppConfig\AppConfigDirectory;
 use App\Lib\Deploy\Platform\AppConfig\AppConfigLocator;
 use App\Lib\Deploy\Platform\AppConfig\AppConfigSource;
 use App\Lib\Deploy\Platform\AppConfig\LocalAppConfigSource;
+use App\Lib\Deploy\Platform\RecipeSource\RecipeStore;
 use App\Lib\Deploy\Source\RepoUrl;
 use Symfony\Component\Yaml\Exception\ParseException;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * The recipes in `resources/sources/<host>/<owner>/<repo>/`, shaped like a project's `.panelalpha/` and found by the clone URL.
- * Only the `platform:` half; the scripts and files beside it are read by {@see AppConfigDirectory}, as for a repository's own.
+ * The recipes found by a project's clone URL in `<host>/<owner>/<repo>/`, each shaped like a project's `.panelalpha/`: the
+ * operator's own and the set downloaded from the recipes repository ({@see RecipeStore}), in that order, the first holding a
+ * repository's directory answering for it. The engine ships none. Only the `platform:` half;
+ * the scripts and files beside it are read by {@see AppConfigDirectory}, as for a repository's own.
  */
 final class SourceRecipes
 {
-    /** @var array<string, ?PlatformManifest> directory:slug => manifest */
+    /** @var array<string, ?PlatformManifest> directory:stamp => manifest */
     private static array $cache = [];
 
     /**
-     * root => the walk's signature and what it found. The signature is checked
+     * roots => the walk's signature and what it found. The signature is checked
      * on every call, so a recipe added to a running worker is seen.
      *
      * @var array<string, array{signature: string, manifests: list<PlatformManifest>}>
@@ -29,18 +32,21 @@ final class SourceRecipes
     private static array $allCache = [];
 
     /**
-     * Directories {@see all()} walked past and why, keyed by root then slug.
+     * Directories {@see all()} walked past and why, keyed by roots then slug.
      *
      * @var array<string, array<string, string>>
      */
     private static array $skipped = [];
 
-    /** Where the shipped directories live: `core/resources/sources/`. */
-    public static function defaultDirectory(): string
+    /**
+     * The trees recipes are read from, most specific first: $directory alone when given, else the operator's own and the
+     * downloaded set in use. Read again on every call, so a switched set reaches a running worker.
+     *
+     * @return list<string>
+     */
+    public static function roots(?string $directory = null): array
     {
-        $path = __DIR__.'/../../../../resources/sources';
-
-        return realpath($path) ?: $path;
+        return $directory !== null ? [rtrim($directory, '/')] : RecipeStore::lookupRoots();
     }
 
     /**
@@ -52,17 +58,17 @@ final class SourceRecipes
     public static function for(?string $gitUrl, ?string $directory = null): ?PlatformManifest
     {
         $slug = self::slugOf($gitUrl);
-        if ($slug === null) {
+        $dir = $slug === null ? null : self::recipeDirectory($slug, self::roots($directory));
+        if ($slug === null || $dir === null) {
             return null;
         }
 
-        $root = self::root($directory);
-        $key = $root.':'.$slug.':'.self::stamp($root.'/'.$slug);
+        $key = $dir.':'.self::stamp($dir);
         if (array_key_exists($key, self::$cache)) {
             return self::$cache[$key];
         }
 
-        return self::$cache[$key] = self::at($root.'/'.$slug, $slug);
+        return self::$cache[$key] = self::at($dir, $slug);
     }
 
     /**
@@ -72,13 +78,25 @@ final class SourceRecipes
     public static function directoryFor(?string $gitUrl, ?string $directory = null): ?string
     {
         $slug = self::slugOf($gitUrl);
-        if ($slug === null) {
-            return null;
+
+        return $slug === null ? null : self::recipeDirectory($slug, self::roots($directory));
+    }
+
+    /**
+     * The first of $roots holding a directory for $slug: a repository's recipe is taken whole from one tree, never
+     * assembled from several.
+     *
+     * @param  list<string>  $roots
+     */
+    private static function recipeDirectory(string $slug, array $roots): ?string
+    {
+        foreach ($roots as $root) {
+            if (is_dir($root.'/'.$slug)) {
+                return $root.'/'.$slug;
+            }
         }
 
-        $path = self::root($directory).'/'.$slug;
-
-        return is_dir($path) ? $path : null;
+        return null;
     }
 
     private static function slugOf(?string $gitUrl): ?string
@@ -88,12 +106,6 @@ final class SourceRecipes
         }
 
         return RepoUrl::slug($gitUrl);
-    }
-
-    /** The recipe tree's root, without a trailing slash. */
-    private static function root(?string $directory): string
-    {
-        return rtrim($directory ?? self::defaultDirectory(), '/');
     }
 
     /**
@@ -271,11 +283,12 @@ final class SourceRecipes
      */
     public static function all(?string $directory = null): array
     {
-        $root = self::root($directory);
-        $directories = self::directories($root);
+        $roots = self::roots($directory);
+        $key = implode('|', $roots);
+        $directories = self::directories($directory);
         $signature = self::signature($directories);
-        if (isset(self::$allCache[$root]) && self::$allCache[$root]['signature'] === $signature) {
-            return self::$allCache[$root]['manifests'];
+        if (isset(self::$allCache[$key]) && self::$allCache[$key]['signature'] === $signature) {
+            return self::$allCache[$key]['manifests'];
         }
 
         $manifests = [];
@@ -287,8 +300,8 @@ final class SourceRecipes
             }
         }
 
-        self::$skipped[$root] = $skipped;
-        self::$allCache[$root] = ['signature' => $signature, 'manifests' => $manifests];
+        self::$skipped[$key] = $skipped;
+        self::$allCache[$key] = ['signature' => $signature, 'manifests' => $manifests];
 
         return $manifests;
     }
@@ -321,7 +334,7 @@ final class SourceRecipes
     {
         $parts = [];
         foreach ($directories as $slug => $dir) {
-            $parts[] = $slug.'='.self::stamp($dir);
+            $parts[] = $slug.'='.$dir.'='.self::stamp($dir);
         }
 
         return md5(implode("\n", $parts));
@@ -345,23 +358,35 @@ final class SourceRecipes
      */
     public static function skipped(?string $directory = null): array
     {
-        $root = self::root($directory);
-        if (! isset(self::$skipped[$root])) {
-            self::all($root);
+        $key = implode('|', self::roots($directory));
+        if (! isset(self::$skipped[$key])) {
+            self::all($directory);
         }
 
-        return self::$skipped[$root] ?? [];
+        return self::$skipped[$key] ?? [];
     }
 
     /**
-     * Every recipe directory, by slug: from three levels down, the walk stops at a `panelalpha.yaml` (owners may be GitLab subgroups,
-     * and a recipe's own `files/…/panelalpha.yaml` is no recipe) or keeps a leaf without one, which {@see all()} reports.
+     * Every recipe directory, by slug, a more specific root's winning: from three levels down, the walk stops at a
+     * `panelalpha.yaml` (owners may be GitLab subgroups, and a recipe's own `files/…/panelalpha.yaml` is no recipe) or keeps a
+     * leaf without one, which {@see all()} reports.
      *
      * @return array<string, string>
      */
     public static function directories(?string $directory = null): array
     {
-        $root = self::root($directory);
+        $found = [];
+        foreach (array_reverse(self::roots($directory)) as $root) {
+            $found = [...$found, ...self::directoriesIn($root)];
+        }
+        ksort($found);
+
+        return $found;
+    }
+
+    /** @return array<string, string> */
+    private static function directoriesIn(string $root): array
+    {
         if (! is_dir($root)) {
             return [];
         }
@@ -370,7 +395,6 @@ final class SourceRecipes
         foreach (self::entries($root) as $host) {
             self::collect("{$root}/{$host}", $host, 1, $found);
         }
-        ksort($found);
 
         return $found;
     }

@@ -3,7 +3,6 @@
 namespace App\System\Project;
 
 use App\Exceptions\ProblemException;
-use App\Lib\Project\Create\CreateShape;
 use App\Lib\Project\SourceAttacher;
 use App\Models\Domain;
 use App\Models\User;
@@ -27,15 +26,17 @@ final class EmptyTarget
     }
 
     /**
-     * $fillingFrom names the project a fill already accepted copies from, whose source the target records meanwhile.
+     * $filling is the source a fill already accepted recorded on the target while it runs.
+     *
+     * @param  array<string, mixed>|null  $filling
      *
      * @throws ProblemException 409 `project_not_eligible` or `project_not_empty`, naming `source.type`
      */
-    public function assert(User $target, ?string $fillingFrom = null): void
+    public function assert(User $target, ?array $filling = null): void
     {
         $this->assertEligible($target);
         Projects::isDind($target)
-            ? $this->assertNoApplication($target, $fillingFrom)
+            ? $this->assertNoApplication($target, $filling)
             : $this->assertOnlyPlaceholders($target);
     }
 
@@ -52,9 +53,10 @@ final class EmptyTarget
         }
     }
 
-    private function assertNoApplication(User $target, ?string $fillingFrom): void
+    /** @param  array<string, mixed>|null  $filling */
+    private function assertNoApplication(User $target, ?array $filling): void
     {
-        if ($target->hasGitProject() || self::recordsOtherSource($target, $fillingFrom)) {
+        if ($target->hasGitProject() || self::recordsOtherSource($target, $filling)) {
             throw self::notEmpty("Project '{$target->username}' already has a source to deploy from.");
         }
         if (SourceAttacher::producedAnApplication($target) || $target->project()->hasUserApp()) {
@@ -62,16 +64,15 @@ final class EmptyTarget
         }
     }
 
-    private static function recordsOtherSource(User $target, ?string $fillingFrom): bool
+    /** @param  array<string, mixed>|null  $filling */
+    private static function recordsOtherSource(User $target, ?array $filling): bool
     {
         $source = $target->getDetails()['source'] ?? null;
         if (! is_array($source)) {
             return false;
         }
 
-        return $fillingFrom === null
-            || ($source['type'] ?? null) !== CreateShape::SOURCE_PROJECT
-            || ($source['from'] ?? null) !== $fillingFrom;
+        return $filling === null || array_intersect_key($source, $filling) != $filling;
     }
 
     private function assertOnlyPlaceholders(User $target): void

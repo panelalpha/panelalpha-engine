@@ -49,6 +49,17 @@ class SftpSessionKillTool extends ApiTool
     {
         return [
             'name' => 'username',
+            'sftp_username' => 'sftpUser',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function argumentAliases(): array
+    {
+        return [
+            'sftpUser' => 'sftp_username',
         ];
     }
 
@@ -59,7 +70,7 @@ class SftpSessionKillTool extends ApiTool
     {
         return [
             'name' => $schema->string()->required(),
-            'sftpUser' => $schema->string()->description('The SFTP account name, with or without its "<project username>_" prefix.')->required(),
+            'sftp_username' => $schema->string()->description('The SFTP account name, with or without its "<project username>_" prefix. Sent to the API as `sftpUser`.')->required(),
         ];
     }
 }

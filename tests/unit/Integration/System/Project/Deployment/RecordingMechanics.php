@@ -175,6 +175,11 @@ final class RecordingMechanics implements DeployMechanics
     {
         $this->calls[] = 'persistSuccess';
     }
+
+    public function afterServing(): void
+    {
+        $this->calls[] = 'afterServing';
+    }
 }
 
 /** Records which disposition hook the workflow reached, without touching a DB. */

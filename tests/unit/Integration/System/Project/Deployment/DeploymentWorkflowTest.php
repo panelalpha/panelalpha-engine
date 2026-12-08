@@ -177,6 +177,34 @@ class DeploymentWorkflowTest extends TestCase
         }
     }
 
+    /**
+     * Flowplan on a GO! host: an image build killed for memory says the figure it had, on a first deploy and
+     * on an archive deploy alike, as the guard recorded it on the deploy's logger.
+     */
+    public function test_an_image_build_out_of_memory_names_the_figure_it_had(): void
+    {
+        $oom = 'failed to solve: ResourceExhausted: process "/bin/sh -c npm run build" did not complete successfully: cannot allocate memory';
+        foreach (['source', 'archive'] as $path) {
+            $model = $this->dindModel(['deploy_strategy' => 'compose']);
+            $domain = new DomainModel();
+            $domain->domain = 'alice.example.test';
+            $mechanics = new RecordingDeployMechanics($model, $domain);
+            $mechanics->startResult = ['exit_code' => 1, 'stdout' => '', 'stderr' => $oom];
+            $logger = $this->silentDeployLogger(4096);
+            $workflow = new DeploymentWorkflow(new StubDindProject($model), $mechanics);
+
+            try {
+                $path === 'source'
+                    ? $workflow->rebuildFromSource($logger, null)
+                    : $workflow->deployFromArchive($logger, '/home/alice/project/app.zip');
+                $this->fail('Expected ProblemException');
+            } catch (ProblemException $e) {
+                $this->assertStringStartsWith(DeploymentWorkflow::BUILD_FAILED.'The build ran out of memory.', $e->getMessage(), $path);
+                $this->assertStringEndsWith('whichever is lower. This build had 4096 MB.', $e->getMessage(), $path);
+            }
+        }
+    }
+
     /** An app that built and then exited did not start. */
     public function test_an_app_that_built_and_exited_did_not_start(): void
     {
@@ -353,6 +381,35 @@ class DeploymentWorkflowTest extends TestCase
             ['code' => DeployMechanics::CUSTOM_ENV_SUSPECTED, 'message' => $mechanics->envHint],
             $model->getDetails()['deployment_warnings'],
         );
+    }
+
+    /**
+     * A build stream that ended with a transport EOF: the account's daemon went away mid-build, so no variable of the project can
+     * have caused it, and the hint that sends the customer to change them is withheld.
+     */
+    public function test_a_lost_build_stream_is_not_blamed_on_the_env_vars(): void
+    {
+        $model = $this->dindModel(['deploy_strategy' => 'dockerfile']);
+        $domain = new DomainModel();
+        $domain->domain = 'alice.example.test';
+
+        $mechanics = new RecordingDeployMechanics($model, $domain);
+        $mechanics->startResult = [
+            'exit_code' => 1,
+            'stdout' => '',
+            'stderr' => "failed to receive status: rpc error: code = Unavailable desc = error reading from server: EOF\n",
+        ];
+        $mechanics->envHint = 'Deploy failed with custom environment variables.';
+        $workflow = new DeploymentWorkflow(new StubDindProject($model), $mechanics);
+
+        try {
+            $workflow->deployFromArchive($this->silentDeployLogger(), '/project/app.zip');
+            $this->fail('Expected ProblemException');
+        } catch (ProblemException $e) {
+            $this->assertSame('build-daemon-lost', $e->problems[0]['code']);
+            $this->assertStringContainsString('Docker daemon stopped answering', $e->getMessage());
+            $this->assertStringNotContainsString('custom environment variables', $e->getMessage());
+        }
     }
 
     public function test_rebuild_from_source_syncs_ingests_and_starts_without_persisting_status(): void
@@ -841,6 +898,49 @@ class DeploymentWorkflowTest extends TestCase
         $this->assertNull($model->getDetails()['deployment_status'] ?? null);
     }
 
+    /**
+     * Every way a deploy serves ends with the serving housekeeping (the build cache trim), not only a create or a
+     * checkout redeploy.
+     */
+    public function test_an_archive_deploy_and_a_rebuild_that_serve_end_with_the_serving_housekeeping(): void
+    {
+        $model = $this->dindModel(['deploy_strategy' => 'php']);
+        $domain = new DomainModel();
+        $domain->domain = 'alice.example.test';
+        $mechanics = new RecordingDeployMechanics($model, $domain);
+        $mechanics->hasGit = true;
+        $mechanics->applicationRunning = true;
+        $workflow = new DeploymentWorkflow(new StubDindProject($model), $mechanics);
+
+        $workflow->deployFromArchive($this->silentDeployLogger(), '/project/app.zip');
+        $this->assertSame(['afterServing'], $mechanics->afterServing, 'an archive deploy');
+
+        $workflow->rebuildFromSource($this->silentDeployLogger(), null);
+        $this->assertSame(['afterServing', 'afterServing'], $mechanics->afterServing, 'a rebuild');
+    }
+
+    public function test_a_deploy_that_does_not_serve_skips_the_serving_housekeeping(): void
+    {
+        $model = $this->dindModel(['deploy_strategy' => 'php']);
+        $domain = new DomainModel();
+        $domain->domain = 'alice.example.test';
+        $mechanics = new RecordingDeployMechanics($model, $domain);
+        $mechanics->startResult = ['exit_code' => 1, 'stdout' => '', 'stderr' => 'build failed'];
+        $workflow = new DeploymentWorkflow(new StubDindProject($model), $mechanics);
+
+        foreach (['archive', 'rebuild'] as $how) {
+            try {
+                $how === 'archive'
+                    ? $workflow->deployFromArchive($this->silentDeployLogger(), '/project/app.zip')
+                    : $workflow->rebuildFromSource($this->silentDeployLogger(), null);
+                $this->fail("Expected the {$how} to fail");
+            } catch (\Exception) {
+            }
+        }
+
+        $this->assertSame([], $mechanics->afterServing);
+    }
+
     public function test_the_archive_mode_reaches_the_import_of_an_archive_deploy_and_of_a_rebuild(): void
     {
         $model = $this->dindModel(['deploy_strategy' => 'php']);
@@ -1162,11 +1262,12 @@ class DeploymentWorkflowTest extends TestCase
     /**
      * DeployLogger with no filesystem I/O — enough for rebuildFromSource orchestration tests.
      */
-    private function silentDeployLogger(): DeployLogger
+    private function silentDeployLogger(?int $imageBuildMemory = null): DeployLogger
     {
         $logger = $this->createStub(DeployLogger::class);
         $logger->method('readLatest')->willReturn(['stage' => null]);
         $logger->method('isRunning')->willReturn(false);
+        $logger->method('imageBuildMemory')->willReturn($imageBuildMemory);
 
         $lock = new \App\Lib\Deploy\DeployLog\DeployLock(
             new \App\Lib\Deploy\DeployLog\DeployLogPaths('workflow-test'),
@@ -1417,5 +1518,12 @@ final class RecordingDeployMechanics implements DeployMechanics
     public function persistSuccess(): void
     {
         $this->userModel->setDetails(['deployment_status' => 'success', 'deployment_warnings' => []]);
+    }
+
+    public array $afterServing = [];
+
+    public function afterServing(): void
+    {
+        $this->afterServing[] = 'afterServing';
     }
 }

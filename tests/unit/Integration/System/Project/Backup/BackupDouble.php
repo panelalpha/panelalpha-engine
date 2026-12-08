@@ -8,13 +8,17 @@ use App\Models\BackupContainer;
 use App\Support\JobDeadline;
 use App\System\Project as ProjectAggregate;
 use App\System\Project\Backup;
+use App\System\Project\Backup\AccountConfig;
 use App\System\Project\Backup\AppStack;
 use App\System\Project\Backup\HomeFiles;
+use App\System\Project\Backup\Manifest\BackupManifest;
 use App\System\Project\Backup\ProjectContent;
 use App\System\Project\Backup\ProjectDatabases;
 use App\System\Project\Backup\ProjectFiles;
+use App\System\Project\Backup\ProjectPgsqlDatabases;
 use App\System\Project\Backup\ProjectVolumes;
 use App\System\Services\Mysql\ImportAccount;
+use Tests\Support\FixedManifestKeys;
 
 /**
  * Test subclass whose stack, content and storage are doubles recording one shared call list.
@@ -33,9 +37,19 @@ final class BackupDouble extends Backup
     /** @var array<string, array{from: string, account: string}> a copied database => the account it was loaded as */
     public array $copiedDatabases = [];
 
+    public bool $restoreAccountConfigThrows = false;
+
+    /** @var list<string> what the files archive's tar warned about, as a live site's writes make it */
+    public array $tarWarnings = [];
+
+    /** The docker name of the one volume whose restore fails, beside $restoreVolumeThrows failing them all. */
+    public ?string $failingVolume = null;
+
     private ProjectContent $contentDouble;
 
     private AppStack $stackDouble;
+
+    private ProjectAggregate $projectDouble;
 
     public function __construct(
         ProjectAggregate $project,
@@ -55,8 +69,12 @@ final class BackupDouble extends Backup
         private bool $mergeIntoHomeThrows = false,
         private bool $restoreDatabaseThrows = false,
         private ?JobDeadline $deadline = null,
+        public bool $hasAccountConfig = true,
+        /** @var list<string> */
+        private array $pgsqlDatabases = [],
     ) {
         parent::__construct($project, $record, $deadline);
+        $this->projectDouble = $project;
 
         $doubleDeadline = $deadline ?? JobDeadline::startingNow();
         $this->stackDouble = $this->stackDoubleFor($project);
@@ -65,6 +83,8 @@ final class BackupDouble extends Backup
             $this->homeDoubleFor($project, $doubleDeadline),
             $this->volumesDoubleFor($project, $doubleDeadline),
             $this->databasesDoubleFor($project, $doubleDeadline),
+            $this->configDoubleFor($project, $doubleDeadline),
+            $this->pgsqlDatabasesDoubleFor($project, $doubleDeadline),
         );
     }
 
@@ -73,14 +93,47 @@ final class BackupDouble extends Backup
         return $this->storageDouble ?? parent::resolveStorage($container);
     }
 
-    protected function content(): ProjectContent
+    public function content(): ProjectContent
     {
         return $this->contentDouble;
     }
 
-    protected function stack(): AppStack
+    public function stack(): AppStack
     {
         return $this->stackDouble;
+    }
+
+    /** No section reaches MySQL, pure-ftpd or the crontab here; the manifest still lists the items. */
+    protected function manifest(): BackupManifest
+    {
+        return new BackupManifest($this->projectDouble, $this->model(), [], null, new FixedManifestKeys);
+    }
+
+    /** @return list<string> */
+    public function tarAccountConfig(string $dest): array
+    {
+        $this->calls[] = 'tarAccountConfig';
+        $this->writeStubFile($dest);
+
+        return [];
+    }
+
+    public function restoreAccountConfigInPlace(string $archivePath): void
+    {
+        $this->calls[] = 'restoreAccountConfigInPlace:'.basename($archivePath);
+        if ($this->restoreAccountConfigThrows) {
+            throw new \RuntimeException('account config restore failed');
+        }
+    }
+
+    public function rollbackAccountConfig(): void
+    {
+        $this->calls[] = 'rollbackAccountConfig';
+    }
+
+    public function discardAccountConfigAside(): void
+    {
+        $this->calls[] = 'discardAccountConfigAside';
     }
 
     public function composeStop(): void
@@ -119,7 +172,7 @@ final class BackupDouble extends Backup
     public function restoreVolume(string $dockerName, string $archivePath): void
     {
         $this->calls[] = 'restoreVolume:' . $dockerName;
-        if ($this->restoreVolumeThrows) {
+        if ($this->restoreVolumeThrows || $dockerName === $this->failingVolume) {
             throw new \RuntimeException('volume restore failed');
         }
     }
@@ -127,6 +180,11 @@ final class BackupDouble extends Backup
     public function rollbackVolume(string $dockerName): void
     {
         $this->calls[] = 'rollbackVolume:' . $dockerName;
+    }
+
+    public function discardVolumeAside(string $dockerName): void
+    {
+        $this->calls[] = 'discardVolumeAside:' . $dockerName;
     }
 
     /** @return list<string> */
@@ -158,16 +216,40 @@ final class BackupDouble extends Backup
         $this->restoreDatabase($name, $sqlGzPath);
     }
 
-    public function tarProject(string $dest): void
+    /** @return list<string> */
+    public function pgsqlDatabaseNames(): array
     {
-        $this->calls[] = 'tarProject';
+        return $this->pgsqlDatabases;
+    }
+
+    public function dumpPgsqlDatabase(string $name, string $dest): void
+    {
+        $this->calls[] = 'dumpPgsqlDatabase:' . $name;
         $this->writeStubFile($dest);
     }
 
-    public function tarHome(string $dest): void
+    public function restorePgsqlDatabase(string $name, string $sqlGzPath): void
+    {
+        $this->calls[] = 'restorePgsqlDatabase:' . $name;
+        $this->restoredDumps['pgsql:' . $name] = $sqlGzPath;
+    }
+
+    /** @return list<string> */
+    public function tarProject(string $dest): array
+    {
+        $this->calls[] = 'tarProject';
+        $this->writeStubFile($dest);
+
+        return $this->tarWarnings;
+    }
+
+    /** @return list<string> */
+    public function tarHome(string $dest): array
     {
         $this->calls[] = 'tarHome';
         $this->writeStubFile($dest);
+
+        return $this->tarWarnings;
     }
 
     public function extractHomeArchive(string $archivePath, string $targetDir): void
@@ -189,9 +271,13 @@ final class BackupDouble extends Backup
     }
 
     /** @param list<string> $skipEntries */
-    public function swapHome(string $incomingDir, string $asideDir, array $skipEntries): void
+    /** @var list<string> the other domains' directories the last home swap was told to keep */
+    public array $keptHomeEntries = [];
+
+    public function swapHome(string $incomingDir, string $asideDir, array $skipEntries, array $keepUnlessIncoming = []): void
     {
         $this->calls[] = 'swapHome:' . $incomingDir . ':' . $asideDir;
+        $this->keptHomeEntries = $keepUnlessIncoming;
         if ($this->swapHomeThrows) {
             throw new \RuntimeException('home swap failed');
         }
@@ -280,9 +366,9 @@ final class BackupDouble extends Backup
                 parent::__construct($project, $deadline);
             }
 
-            public function archive(string $dest): void
+            public function archive(string $dest): array
             {
-                $this->double->tarProject($dest);
+                return $this->double->tarProject($dest);
             }
 
             public function extract(string $archivePath, string $incomingDir): void
@@ -307,6 +393,41 @@ final class BackupDouble extends Backup
         };
     }
 
+    private function configDoubleFor(ProjectAggregate $project, JobDeadline $deadline): AccountConfig
+    {
+        return new class ($project, $deadline, $this) extends AccountConfig {
+            public function __construct(ProjectAggregate $project, JobDeadline $deadline, private BackupDouble $double)
+            {
+                parent::__construct($project, $deadline);
+            }
+
+            public function exists(): bool
+            {
+                return $this->double->hasAccountConfig;
+            }
+
+            public function archive(string $dest): array
+            {
+                return $this->double->tarAccountConfig($dest);
+            }
+
+            public function restoreInPlace(string $archivePath, ProjectFiles $files): void
+            {
+                $this->double->restoreAccountConfigInPlace($archivePath);
+            }
+
+            public function rollBack(): void
+            {
+                $this->double->rollbackAccountConfig();
+            }
+
+            public function discardAside(): void
+            {
+                $this->double->discardAccountConfigAside();
+            }
+        };
+    }
+
     private function homeDoubleFor(ProjectAggregate $project, JobDeadline $deadline): HomeFiles
     {
         return new class ($project, $deadline, $this) extends HomeFiles {
@@ -315,9 +436,9 @@ final class BackupDouble extends Backup
                 parent::__construct($project, $deadline);
             }
 
-            public function archive(string $dest): void
+            public function archive(string $dest): array
             {
-                $this->double->tarHome($dest);
+                return $this->double->tarHome($dest);
             }
 
             public function extract(string $archivePath, string $targetDir): void
@@ -325,9 +446,11 @@ final class BackupDouble extends Backup
                 $this->double->extractHomeArchive($archivePath, $targetDir);
             }
 
-            public function merge(string $archivePath, string $incomingDir): void
+            public function merge(string $archivePath, string $incomingDir): array
             {
                 $this->double->mergeIntoHome($archivePath, $incomingDir);
+
+                return [];
             }
 
             public function removeEntry(string $entry): void
@@ -340,9 +463,9 @@ final class BackupDouble extends Backup
                 $this->double->removeEmptyHomeAside($asideDir);
             }
 
-            public function swap(string $incomingDir, string $asideDir, array $skipEntries): void
+            public function swap(string $incomingDir, string $asideDir, array $skipEntries, array $keepUnlessIncoming = []): void
             {
-                $this->double->swapHome($incomingDir, $asideDir, $skipEntries);
+                $this->double->swapHome($incomingDir, $asideDir, $skipEntries, $keepUnlessIncoming);
             }
 
             public function rollback(string $incomingDir, string $asideDir): void
@@ -389,6 +512,11 @@ final class BackupDouble extends Backup
             {
                 $this->double->rollbackVolume($dockerName);
             }
+
+            public function discardAside(string $dockerName): void
+            {
+                $this->double->discardVolumeAside($dockerName);
+            }
         };
     }
 
@@ -433,6 +561,36 @@ final class BackupDouble extends Backup
             public function create(string $name): void
             {
                 $this->double->createDatabase($name);
+            }
+        };
+    }
+
+    private function pgsqlDatabasesDoubleFor(ProjectAggregate $project, JobDeadline $deadline): ProjectPgsqlDatabases
+    {
+        return new class ($project, $deadline, $this) extends ProjectPgsqlDatabases {
+            public function __construct(ProjectAggregate $project, JobDeadline $deadline, private BackupDouble $double)
+            {
+                parent::__construct($project, $deadline);
+            }
+
+            public function names(): array
+            {
+                return $this->double->pgsqlDatabaseNames();
+            }
+
+            public function dump(string $name, string $dest): void
+            {
+                $this->double->dumpPgsqlDatabase($name, $dest);
+            }
+
+            public function restore(string $name, string $sqlGzPath, ?int $timeout = null): void
+            {
+                $this->double->restorePgsqlDatabase($name, $sqlGzPath);
+            }
+
+            public function hasRow(string $name): bool
+            {
+                return true;
             }
         };
     }

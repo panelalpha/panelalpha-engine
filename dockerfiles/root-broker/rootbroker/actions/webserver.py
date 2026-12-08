@@ -13,7 +13,7 @@ from ..dockerapi import Failed, Unavailable
 from ..output import STDERR, Output, Printed
 from ..refused import Refused
 from . import hostapi
-from .engineservices import SITES_HTTP, Service
+from .engineservices import SITES_BACKEND, SITES_HTTP, SITES_PROXY, Service
 from .failures import Failures
 from .sequence import reads
 
@@ -26,12 +26,22 @@ RELOADS = {
 }
 REBIND = 'nginx-rebind'
 REBIND_SECONDS = 5
+# `php-server-<kind>`: the same reload in the shared PHP server behind nginx-proxy
+PHP_SERVER = 'php-server-'
+# `proxy-server-<kind>`: the same reload in the internal nginx-proxy that runs behind an edge server
+PROXY_SERVER = 'proxy-server-'
 WEB_SERVER = Service(None, SITES_HTTP)
+PHP_SERVER_SERVICE = Service(None, SITES_BACKEND)
+PROXY_SERVER_SERVICE = Service(None, SITES_PROXY)
 JOB_FAILURES = Failures(((Failed, Unavailable), '{e}', 1))
 
 
 def kind(value):
-    if value not in RELOADS and value != REBIND:
+    plain = value
+    for prefix in (PHP_SERVER, PROXY_SERVER):
+        if value.startswith(prefix):
+            plain = value[len(prefix):]
+    if plain not in RELOADS and value != REBIND:
         values.refuse('webserver reload', value)
     return value
 
@@ -88,6 +98,10 @@ def run(daemon, output, reload):
     if reload == REBIND:
         time.sleep(REBIND_SECONDS)
         return restart_after_config_test(daemon, output)
+    if reload.startswith(PHP_SERVER):
+        return PHP_SERVER_SERVICE.exec(daemon, output, RELOADS[reload[len(PHP_SERVER):]])
+    if reload.startswith(PROXY_SERVER):
+        return PROXY_SERVER_SERVICE.exec(daemon, output, RELOADS[reload[len(PROXY_SERVER):]])
     return WEB_SERVER.exec(daemon, output, RELOADS[reload])
 
 

@@ -14,6 +14,7 @@ use App\System\Project\Dind\InnerBuildGuard;
 use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\RegistryLogin;
 use App\System\Project\Dind\ShellOperations;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Process;
 use Tests\Support\AccountStack;
 use Tests\Support\TestNetwork;
@@ -77,6 +78,37 @@ class AppLauncherPortRetryTest extends TestCase
             'already allocated inside the account by the container manual-nginx',
             (string) $result['stderr']
         );
+    }
+
+    /** Docker 29.9 and later word the same refusal as a bind that found the address in use. */
+    public function test_the_newer_dockers_wording_frees_the_port_too(): void
+    {
+        $this->upsError = 'Error response from daemon: failed to set up container networking: '
+            .'driver failed programming external connectivity on endpoint project-app-1 (abc): '
+            .'failed to bind host port '.TestNetwork::ANY.':8080/tcp: address already in use';
+
+        $this->launcher()->start();
+
+        $this->assertCount(2, $this->ups(), 'the port was freed, so the start is tried once more');
+        $this->assertCount(1, $this->removals());
+    }
+
+    /** @return array<string, array{string, ?int}> */
+    public static function bindErrors(): array
+    {
+        return [
+            'before 29.9' => ['Bind for '.TestNetwork::ANY.':8080 failed: port is already allocated', 8080],
+            'from 29.9, loopback' => ['failed to bind host port '.TestNetwork::LOOPBACK.':42617/tcp: address already in use', 42617],
+            'from 29.9, ipv6' => ['failed to bind host port [::]:3000/tcp: address already in use', 3000],
+            'from 29.9, no protocol' => ['failed to bind host port '.TestNetwork::ANY.':5000: address already in use', 5000],
+            'not a bind error' => ['listen tcp :8080: address already in use', null],
+        ];
+    }
+
+    #[DataProvider('bindErrors')]
+    public function test_the_refused_port_is_read_from_either_wording(string $output, ?int $port): void
+    {
+        $this->assertSame($port, AppLauncher::portAlreadyAllocated($output));
     }
 
     /** A failure that is not about a port is left exactly as compose reported it. */

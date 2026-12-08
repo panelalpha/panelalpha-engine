@@ -35,6 +35,17 @@ class DeclaredPortBindingTest extends TestCase
         $this->assertSame([], $result['published']);
     }
 
+    /** `ports: - "8000"` publishes on an ephemeral host port, so the declared one is not on the account container. */
+    public function test_a_container_port_only_does_not_publish_the_declared_port(): void
+    {
+        $compose = ['services' => ['app' => ['image' => 'app', 'ports' => ['8000']]]];
+
+        $result = DeclaredPortBinding::apply($compose, [new PublicPort(8000, 8000)]);
+
+        $this->assertSame(['8000', '8000:8000'], $result['compose']['services']['app']['ports']);
+        $this->assertSame(['tcp 8000 on app'], $result['published']);
+    }
+
     public function test_tcp_published_is_not_udp_published(): void
     {
         $compose = ['services' => ['app' => ['image' => 'app', 'ports' => ['53:53']]]];

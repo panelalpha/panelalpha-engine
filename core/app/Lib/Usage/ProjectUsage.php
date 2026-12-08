@@ -58,9 +58,10 @@ class ProjectUsage
         $query .= "(SELECT COUNT(*) FROM domains WHERE user_id = ? AND type = 'sub') AS subdomains, ";
         $query .= '(SELECT COUNT(*) FROM ftp_accounts WHERE user_id = ?) AS ftp_accounts, ';
         $query .= '(SELECT COUNT(*) FROM sftp_accounts WHERE user_id = ?) AS sftp_accounts, ';
-        $query .= '(SELECT COUNT(*) FROM mysql_databases WHERE user_id = ?) AS mysql_databases';
+        $query .= '(SELECT COUNT(*) FROM mysql_databases WHERE user_id = ?) AS mysql_databases, ';
+        $query .= '(SELECT COUNT(*) FROM pgsql_databases WHERE user_id = ?) AS pgsql_databases';
 
-        $result = DB::select($query, array_fill(0, 5, $user->id));
+        $result = DB::select($query, array_fill(0, 6, $user->id));
         /** @var object $counters */
         $counters = $result[0];
 
@@ -94,6 +95,10 @@ class ProjectUsage
             'mysql_databases' => [
                 'usage' => $counters->mysql_databases,
                 'maximum' => $user->getMysqlDatabasesLimit(),
+            ],
+            'pgsql_databases' => [
+                'usage' => $counters->pgsql_databases,
+                'maximum' => $user->getPgsqlDatabasesLimit(),
             ],
         ];
     }

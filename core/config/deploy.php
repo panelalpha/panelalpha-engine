@@ -42,6 +42,13 @@ return [
     'step_idle_timeout' => (int) env('DEPLOY_STEP_IDLE_TIMEOUT', 900),
 
     /*
+     * How many PHP hosting projects a webserver switch rebuilds at a time
+     * (`project:rebuild --webserver-switch`). Each site is down until its own
+     * project is on the new stack; 1 rebuilds them one after another.
+     */
+    'webserver_switch_concurrency' => (int) env('DEPLOY_WEBSERVER_SWITCH_CONCURRENCY', 4),
+
+    /*
      * Catalogue ids the host prewarms (`php:8.3`, `php:8.3+mongodb`, `composer`);
      * empty warms nothing. Budget and reserve override images.yaml's `host`
      * block. `pae configure prewarm` and the API store them in the database,
@@ -101,6 +108,16 @@ return [
     'host_build_cache_max' => env('DEPLOY_HOST_BUILD_CACHE_MAX', '10G'),
 
     /*
+     * Each container project builds in its own Docker, whose build cache lives
+     * under /home. After a deploy that serves, the project keeps this much of
+     * it, the most recently used (what its next build reuses); a deploy that
+     * would be refused for host disk first prunes every project's cache down
+     * to it, then whole. A size (2G); `off` keeps it all.
+     * See App\System\Project\Dind\ProjectBuildCaches.
+     */
+    'project_build_cache_max' => env('DEPLOY_PROJECT_BUILD_CACHE_MAX', '2G'),
+
+    /*
      * Free space the same guard keeps on the Docker root and /home: a share
      * of the filesystem (15%) or a size (20G). Below it the guard prunes build
      * cache and then base images unused for 6h, then 3h, 1.5h and so on until
@@ -114,4 +131,19 @@ return [
      * settle window is its only health gate.
      */
     'worker_settle_seconds' => (int) env('DEPLOY_WORKER_SETTLE_SECONDS', 30),
+
+    /*
+     * App recipes downloaded from a Git repository: the engine ships none. `recipes:update` runs at install, at every
+     * engine update and once a day; the operator's own in storage/recipes/local/ win over the downloaded ones.
+     * `pae configure recipes` and PUT /api/system/recipes store download, source and branch in the engine database
+     * instead, where they win over these.
+     */
+    'recipes' => [
+        'download' => env('RECIPES_DOWNLOAD', true),
+        'source' => env('RECIPES_SOURCE', 'https://github.com/panelalpha/panelalpha-engine-recipes'),
+        'branch' => env('RECIPES_BRANCH', 'master'),
+        'store' => env('RECIPES_STORE', ''),
+        'timeout' => (int) env('RECIPES_TIMEOUT', 300),
+        'max_bytes' => (int) env('RECIPES_MAX_BYTES', 268435456),
+    ],
 ];

@@ -7,8 +7,8 @@ use Symfony\Component\Process\Process;
 
 /**
  * Updating the engine: starting `updater.sh` detached through `at`, so nothing here waits for it, and reading back the
- * small files it leaves under `latest` (pid, exit code, output, versions, result, reason), the only way to report
- * progress.
+ * small files it leaves under `latest` (pid, exit code, output, versions, result, reason, the installer's progress
+ * and step), the only way to report progress.
  */
 final class EngineUpdate
 {
@@ -51,6 +51,8 @@ final class EngineUpdate
      *   tail_stderr: ?string,
      *   from_version: ?string,
      *   to_version: ?string,
+     *   progress: ?int,
+     *   step: ?string,
      *   logs_path: string
      * }
      */
@@ -81,6 +83,8 @@ final class EngineUpdate
      *   tail_stderr: ?string,
      *   from_version: ?string,
      *   to_version: ?string,
+     *   progress: ?int,
+     *   step: ?string,
      *   logs_path: string
      * }
      */
@@ -105,6 +109,8 @@ final class EngineUpdate
             'tail_stderr' => self::stripAnsi($fs->tail("{$dir}/stderr", self::TAIL_LINES)),
             'from_version' => self::field($fs->cat("{$dir}/from_version")),
             'to_version' => self::field($fs->cat("{$dir}/to_version")),
+            'progress' => self::progress($fs->cat("{$dir}/progress")),
+            'step' => self::stripAnsi(self::field($fs->cat("{$dir}/step"))),
             'logs_path' => $dir,
         ];
     }
@@ -140,6 +146,14 @@ final class EngineUpdate
         $value = trim((string) $value);
 
         return $value === '' ? null : $value;
+    }
+
+    /** The installer's percentage (0-100) while it runs; anything else is not known. */
+    private static function progress(?string $value): ?int
+    {
+        $value = trim((string) $value);
+
+        return ctype_digit($value) && (int) $value <= 100 ? (int) $value : null;
     }
 
     /** A run is over once it has an exit code; a code that is not a number is not one. */

@@ -32,6 +32,12 @@ final class PushAttempt
     /** A fill's target app port and routes before its domain was routed to the copied app; null when it was not. */
     public ?RoutingBefore $routingBefore = null;
 
+    /** @var array<string, string> destination PostgreSQL database => rollback dump */
+    public array $pgsqlRollbacks = [];
+
+    /** @var list<string> */
+    public array $pgsqlCreated = [];
+
     public ?ProvisionedAppDatabase $provisioned = null;
 
     public ?TableReplacement $tableReplacement = null;
@@ -41,6 +47,14 @@ final class PushAttempt
     /** Whether the push staged volume data in the target's home, which a rollback puts back or drops. */
     public bool $volumesStaged = false;
 
+    /**
+     * The home entries a push into a classic home replaces: the site's own directory, as staged and as the target had
+     * it. Null when the whole home was staged (a container project, or a site served from the home itself).
+     *
+     * @var ?list<string>
+     */
+    public ?array $siteEntries = null;
+
     public bool $volumesSwapStarted = false;
 
     /** Whether the target started on what the push copied, so a rollback starts it again on its own data. */
@@ -48,6 +62,14 @@ final class PushAttempt
 
     /** Rollback dumps a failed push left behind, which this push refuses to overwrite. */
     public bool $keptRollbacks = false;
+
+    /**
+     * The database and table restores a rollback could not finish: only these leave the target's data in question, so
+     * only these keep the rollback dumps. A target that could not be started again has its own data back already.
+     *
+     * @var list<string>
+     */
+    public array $unrestoredData = [];
 
     public DatabaseCopyResult $result;
 

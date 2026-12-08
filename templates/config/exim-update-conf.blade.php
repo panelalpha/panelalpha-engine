@@ -1,7 +1,7 @@
 dc_readhost='{{ $dc_readhost }}'
 dc_eximconfig_configtype='{{ $dc_eximconfig_configtype }}'
 dc_smarthost='{{ $dc_smarthost }}'
-dc_other_hostnames=''
+dc_other_hostnames='{{ $dc_other_hostnames }}'
 dc_relay_domains=''
 dc_minimaldns='false'
 CFILEMODE='644'

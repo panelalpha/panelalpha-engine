@@ -9,8 +9,9 @@ use App\Lib\Deploy\Platform\PlatformRegistry;
 use App\Lib\Deploy\Platform\PlatformStage;
 use App\Lib\Deploy\Platform\SourceRecipes;
 use App\Lib\Deploy\Platform\StageResolver;
-use PHPUnit\Framework\TestCase;
+use Tests\Support\RecipeFixtures;
 use Tests\Support\TestNetwork;
+use Tests\TestCase;
 
 /**
  * An app config's `stage: build` commands never ran.
@@ -23,11 +24,14 @@ use Tests\Support\TestNetwork;
  */
 class AppConfigBuildCommandsTest extends TestCase
 {
+    use RecipeFixtures;
+
     private string $project = '';
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->useRecipeFixtures();
         $this->project = sys_get_temp_dir() . '/pa-build-cmds-' . bin2hex(random_bytes(6));
         mkdir($this->project . '/' . AppConfigDirectory::DIRNAME, 0777, true);
         file_put_contents(

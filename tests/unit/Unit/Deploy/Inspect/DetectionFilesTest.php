@@ -48,6 +48,7 @@ class DetectionFilesTest extends TestCase
         'sveltekit-static-adapter' => ['svelte.config.js', 'vite.config.ts'],
         'vite-not-the-build' => ['vite.config.ts', 'package.json'],
         'vite-without-entry' => ['vite.config.ts', 'package.json'],
+        'vite-without-vite' => ['vite.config.ts', 'package.json'],
     ];
 
     /**

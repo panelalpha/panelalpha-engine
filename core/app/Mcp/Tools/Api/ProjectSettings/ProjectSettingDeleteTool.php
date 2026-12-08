@@ -73,6 +73,7 @@ class ProjectSettingDeleteTool extends ApiTool
             'name' => $schema->string()->required(),
             'key' => $schema->string()->required(),
             'force' => $schema->boolean()->description('Tear down Cloudflare tunnels that depend on this value.'),
+            'confirm' => $schema->boolean()->description('Must be true, and sent only once the operator agreed: this cannot be undone. Without it the call is refused with 422 confirm_required and nothing changes.')->required(),
         ];
     }
 }

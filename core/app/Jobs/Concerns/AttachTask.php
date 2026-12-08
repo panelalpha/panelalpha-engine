@@ -5,8 +5,10 @@ namespace App\Jobs\Concerns;
 use App\Exceptions\TaskCancelledException;
 use App\Jobs\Middleware\RecordCoverage;
 use App\Lib\Deploy\DeployLog\ProcessIdentity;
+use App\Lib\Task\FailureCode;
 use App\Lib\Task\TaskPruner;
 use App\Lib\Task\TaskReconciler;
+use App\Lib\Task\TaskStep;
 use App\Models\Task;
 use App\Models\TaskLog;
 use Illuminate\Support\Facades\Log;
@@ -89,7 +91,7 @@ trait AttachTask
 
     public function markFailed(Throwable $e): void
     {
-        $this->task()?->markFailed($e->getMessage());
+        $this->task()?->markFailed($e->getMessage(), FailureCode::of($e), FailureCode::facts($e));
     }
 
     public function markCancelled(): void
@@ -106,6 +108,26 @@ trait AttachTask
 
         $startTime = $pid === null ? null : ProcessIdentity::startTime($pid);
         $task->setPid($pid, $startTime);
+    }
+
+    /** Whether this job writes step lines, so a failure ends its log with the error. */
+    private bool $logsSteps = false;
+
+    /**
+     * A step line the task log shows as a deploy's ({@see TaskStep}): what the job is doing now, a size, a warning.
+     */
+    public function logTaskStep(string $message, string $level = 'info', ?string $stage = null): void
+    {
+        $task = $this->task();
+        if ($task === null || $message === '') {
+            return;
+        }
+        $this->logsSteps = true;
+
+        TaskLog::create([
+            'task_id' => $task->id,
+            'log' => TaskStep::payload($message, $level, $stage),
+        ]);
     }
 
     public function logTask(string $log): void
@@ -159,6 +181,9 @@ trait AttachTask
 
             return null;
         } catch (Throwable $e) {
+            if ($this->logsSteps) {
+                $this->logTaskStep('Failed: '.$e->getMessage(), 'error');
+            }
             $this->markFailed($e);
             throw $e;
         } finally {

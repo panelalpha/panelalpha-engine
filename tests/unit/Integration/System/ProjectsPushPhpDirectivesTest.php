@@ -81,6 +81,37 @@ class ProjectsPushPhpDirectivesTest extends TestCase
         $this->assertSame("upload_max_filesize=64M\n", file_get_contents($this->home('live').'/shared/public_html/.user.ini'));
     }
 
+    /**
+     * Push to live with Overwrite files replaces the site, and only the site: an addon domain's public_html and a
+     * directory the customer made in the home (~/qa-sibling-proof) stay.
+     */
+    public function test_a_files_push_replaces_only_the_site_and_leaves_the_rest_of_the_live_home(): void
+    {
+        $this->writeFile('live', 'live.example.test/public_html/index.php', 'live site');
+        $this->writeFile('live', 'live.example.test/public_html/phpinfo.php', 'made on live after the copy');
+        $this->writeFile('live', 'qa-sibling-proof/f.txt', 'proof');
+        $this->writeFile('live', 'notes.txt', 'notes');
+        $this->writeFile('live', '.bashrc', 'live shell');
+        $this->writeFile('live', 'shared/public_html/index.php', 'live addon site');
+        $this->writeFile('stg', 'stg.example.test/public_html/index.php', 'staging site');
+        $this->writeFile('stg', 'shared/public_html/index.php', 'stale copy of the addon site');
+        $this->writeFile('stg', 'stg-only/x.txt', 'staging only');
+        $this->writeFile('stg', '.bashrc', 'staging shell');
+
+        $this->push();
+
+        $live = $this->home('live');
+        $this->assertSame('staging site', file_get_contents($live.'/live.example.test/public_html/index.php'));
+        $this->assertFileDoesNotExist($live.'/live.example.test/public_html/phpinfo.php', 'the site itself is overwritten');
+        $this->assertSame('proof', file_get_contents($live.'/qa-sibling-proof/f.txt'));
+        $this->assertSame('notes', file_get_contents($live.'/notes.txt'));
+        $this->assertSame('live shell', file_get_contents($live.'/.bashrc'));
+        $this->assertSame('live addon site', file_get_contents($live.'/shared/public_html/index.php'));
+        $this->assertFileDoesNotExist($live.'/stg-only');
+        $this->assertDirectoryDoesNotExist($live.'/stg.example.test');
+        $this->assertFileDoesNotExist($live.'/.incoming');
+    }
+
     private function push(): void
     {
         (new Projects($this->system()))->pushToApp('stg', 'live', databases: false);

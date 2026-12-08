@@ -21,7 +21,8 @@ What else it takes with it:
 - the files the installer left in `/opt/panelalpha`: its own script, and, when no panel is installed on the VPS, the wrapper that downloaded it, the install id and the lock file, which the panel's installer reads too;
 - the engine's logs and the directories it uses while unpacking archives and restoring backups (`/home/.panelalpha-*-stage`), and its build caches in `/var/cache`;
 - the three Docker networks it made;
-- the Docker Hub mirror entry it added to `/etc/docker/daemon.json`, and only that entry. A running Docker keeps using it until it restarts, which the restart below does for you.
+- the Docker Hub mirror entry it added to `/etc/docker/daemon.json`, and only that entry. A running Docker keeps using it until it restarts, which the restart below does for you. The `daemon.json.bak.*` copies the runtime's setup kept go too;
+- the firewall rules the engine opened (the API on 2011, FTP and its passive ports, SFTP, 80 and 443, the Admin Area's port and every extra route's port) and the bans of its fail2ban jail, with the jail, its filters and its trusted address lists. The rule that lets SSH in stays, and so do the rules you added yourself, so the VPS stays reachable and `ufw` stays on.
 
 Two more things are removed only when you ask, because both go beyond the engine:
 
@@ -35,9 +36,10 @@ The flag keeps the public images that project builds pulled onto the VPS, such a
 
 ## What stays on the VPS afterwards
 
-A few things are left behind on purpose:
+A few things are left behind on purpose. The uninstaller lists them at the end, each with the command that removes it:
 
-- **Your certificates.** Let's Encrypt limits how many you can request per week, so throwing away working ones would be wasteful if you reinstall.
+- **Your certificates.** Let's Encrypt limits how many you can request per week, so throwing away working ones would be wasteful if you reinstall. That includes the certificate for the VPS's address, `panelalpha-engine-ip-cert`; `certbot delete --cert-name panelalpha-engine-ip-cert` removes it.
+- **The container runtime** (Sysbox), unless you pass `--remove-sysbox` (above), and the packages the installer added, such as `quota` and `fail2ban`.
 - **Docker and the firewall.** Installed by the installer, but other things on the VPS may now depend on them. Remove them yourself if you want the machine completely clean, or pass `--remove-docker` and `--remove-firewall`. The firewall flag turns `ufw` off and drops the engine's fail2ban jail. `--restore-systemd-resolved` puts back the machine's own handling of domain name lookups.
 - **A panel** installed on the same VPS (`app` or `app-lite`). The uninstaller does not touch it and warns that removing the engine breaks a panel that depends on this host.
 - **Project files**, but only if something went wrong partway through. After a clean run they are gone.

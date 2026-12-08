@@ -91,6 +91,30 @@ class UserComposeApplyBranchesTest extends TestCase
         $this->assertSame([], array_filter($this->logLines(), static fn (string $line): bool => str_contains($line, 'is missing; using Dockerfile')));
     }
 
+    public function test_a_port_entry_whose_variable_nothing_sets_is_dropped_and_reported(): void
+    {
+        // Both come from one unset variable, so compose interpolates the entry to ":" and refuses the whole
+        // file with "no port specified: :<empty>" instead of starting the app beside the database.
+        $this->putFile('docker-compose.yml', <<<'YAML'
+            services:
+              app:
+                image: acme/app:1
+                ports:
+                  - "8080:3000"
+              database:
+                image: postgres:16
+                ports:
+                  - "${DATABASE_PORT}:${DATABASE_PORT}"
+            YAML);
+
+        $this->strategy($this->dir.'/docker-compose.yml')->refreshRunFile($this->dir, '1001:1001');
+
+        $run = $this->runFile();
+        $this->assertSame(['8080:3000'], $run['services']['app']['ports']);
+        $this->assertArrayNotHasKey('ports', $run['services']['database']);
+        $this->assertContains('info: A port entry variable is not set, so it publishes no port: database ${DATABASE_PORT}:${DATABASE_PORT}', $this->logLines());
+    }
+
     public function test_a_host_network_service_naming_its_port_is_not_given_a_guessed_one(): void
     {
         $this->putFile('docker-compose.yml', "services:\n  app:\n    image: acme/app\n    network_mode: host\n    environment:\n      PORT: \"3000\"\n");

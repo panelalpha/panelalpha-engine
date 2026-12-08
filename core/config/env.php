@@ -4,6 +4,9 @@ return [
     'USERS_DB_HOST' => env('USERS_DB_HOST'),
     'USERS_DB_USERNAME' => env('USERS_DB_USERNAME'),
     'USERS_DB_PASSWORD' => env('USERS_DB_PASSWORD'),
+    'USERS_PGSQL_HOST' => env('USERS_PGSQL_HOST'),
+    'USERS_PGSQL_USERNAME' => env('USERS_PGSQL_USERNAME'),
+    'USERS_PGSQL_PASSWORD' => env('USERS_PGSQL_PASSWORD'),
     'KEEP_WEBSERVER_LOGS_FOR_DELETED_DOMAINS' => env('KEEP_WEBSERVER_LOGS_FOR_DELETED_DOMAINS'),
     // Days a deleted project's kept backups stay (DELETE /projects/{username}
     // with keep_backups), counted from the delete; 0 keeps them until they are

@@ -78,13 +78,26 @@ class HostCompileRustToolsTest extends TestCase
 
     public function test_a_system_library_crate_names_its_development_package(): void
     {
-        // Monitoring 2026-11-21 (problem group 76e59eb5f34931d2): sdroxide (alsa-sys),
+        // sdroxide (alsa-sys),
         // omnipanel/parsec-cloud (libdbus-sys), codetrial (webrtc-sys) failed in the
         // build script because rust:1-bookworm has the compiler but not the headers.
         $this->lock('alsa-sys', 'libdbus-sys', 'libudev-sys', 'capnpc', 'webrtc-sys', 'serde');
 
         $this->assertSame(
             ['capnproto', 'clang', 'libasound2-dev', 'libdbus-1-dev', 'libudev-dev'],
+            RustBuildTools::packages($this->dir)
+        );
+    }
+
+    public function test_an_augeas_crate_names_its_development_package(): void
+    {
+        // github.com/Normation/rudder:
+        // raugeas_sys 1.1.0's build script probes `augeas >= 1.13.0` with pkg-config and
+        // rust:1-bookworm carries no augeas.pc. It runs bindgen, which its lock names too.
+        $this->lock('raugeas_sys', 'bindgen', 'clang-sys', 'serde');
+
+        $this->assertSame(
+            ['clang', 'libaugeas-dev', 'libclang-dev'],
             RustBuildTools::packages($this->dir)
         );
     }
@@ -222,5 +235,19 @@ class HostCompileRustToolsTest extends TestCase
         $inner->method('dind')->willReturn($project);
 
         return [new SharedBaseImages($inner), $commands];
+    }
+
+    public function test_a_pipewire_crate_names_its_development_package(): void
+    {
+        // glass (remote desktop)
+        // and iroh-live (media streaming) failed in libspa-sys' build script because
+        // rust:1-bookworm has no libpipewire-0.3.pc. Its bindgen build dependency is in
+        // the lock too, so the tools image carries clang with it.
+        $this->lock('libspa-sys', 'bindgen', 'pipewire', 'serde');
+
+        $this->assertSame(
+            ['clang', 'libclang-dev', 'libpipewire-0.3-dev'],
+            RustBuildTools::packages($this->dir)
+        );
     }
 }

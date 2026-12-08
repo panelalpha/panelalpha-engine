@@ -26,7 +26,7 @@ from rootbroker import peer  # noqa: E402
 from rootbroker.server import Broker, Server  # noqa: E402
 
 CLIENT = os.path.join(os.path.dirname(HERE), 'pa-root')
-ROOT_NAMES = ('homes', 'engine', 'engine-log', 'letsencrypt', 'core-storage', 'core-sources', 'coverage',
+ROOT_NAMES = ('homes', 'engine', 'engine-log', 'letsencrypt', 'core-storage', 'core-recipes', 'coverage',
               'archive-stage', 'unzip-stage', 'backup', 'exchange', 'project-caches')
 UID, GID = 1004, 1005
 SECONDS = 120

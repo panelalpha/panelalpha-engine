@@ -16,6 +16,8 @@ from .shell import escapeshellarg
 
 TRIMMED = ' \t\n\r\0\x0b'
 OOM_REPORT = 'Out of memory: the kernel killed a process in the host build container'
+SERVER_OOM_REPORT = ('Out of memory: the server ran out of memory and the kernel killed a process in the host build '
+                     'container while it was below its own limit')
 INSTALLED_MARKER = 'node_modules installed, building'
 PROVISIONED_PATH = '/tmp/corepack-bin:/tmp/corepack-npm/bin'
 MANIFEST_BACKUP = '/tmp/pa-package.json'
@@ -52,6 +54,7 @@ ARTISAN_WORD = re.compile(r'[A-Za-z0-9_=:./\\-]+', re.ASCII)
 GO_OUTPUT = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*', re.ASCII)
 GO_DIRECTORY = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.+@-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.+@-]*)*', re.ASCII)
 GO_GIT = '{ command -v git >/dev/null 2>&1 || apk add --no-cache git >/dev/null 2>&1; } || true'
+GO_CGO_MARKER = 'PANELALPHA: Go package needs cgo: '
 VENV = 'python -m venv .venv'
 PIP = '.venv/bin/pip install '
 PYTHON_INSTALLS = {
@@ -217,10 +220,14 @@ def trimmed(text):
 
 
 def reporting_oom(script):
-    """`script`, saying OOM_REPORT on the way out when it failed on an OOM kill, which otherwise leaves no text when
-    the victim is not the shell's own child."""
+    """`script`, saying on the way out that it failed on an OOM kill, which otherwise leaves no text when the victim is
+    not the shell's own child. `oom_kill` counts a kill by any OOM killer, `oom` only the container reaching its own
+    limit: a kill with no `oom` is the whole server running out, which picks the build first (its oom_score_adj is
+    1000), and gets SERVER_OOM_REPORT, since raising the build's memory would not have helped."""
     return ('trap \'rc=$?; if [ "$rc" -ne 0 ] && grep -qs "^oom_kill [1-9]" /sys/fs/cgroup/memory.events; '
-            f'then echo "{OOM_REPORT}" >&2; fi; exit "$rc"\' EXIT; ' + script)
+            'then if grep -qs "^oom [1-9]" /sys/fs/cgroup/memory.events; '
+            f'then echo "{OOM_REPORT}" >&2; else echo "{SERVER_OOM_REPORT}" >&2; fi; fi; exit "$rc"\' EXIT; '
+            + script)
 
 
 def runnable(script):
@@ -244,12 +251,22 @@ def publishes(commands):
 
 def go_build(output, package, cgo, ambiguous):
     """`go build` of `package` into `output`, with git for modules fetched from a VCS, failing when it built no
-    program; naming the packages it picked among."""
+    program; naming the packages it picked among, and, when a build without cgo fails, the packages it needed cgo
+    for, which the engine reads to compile again on its Debian image."""
     note = '' if not ambiguous else 'echo ' + escapeshellarg(
         f'PANELALPHA: several Go main packages ({", ".join(ambiguous)}); building {package}. '
         'Set the build command to choose another.') + ' && '
-    return (f'{note}{GO_GIT} && {"CGO_ENABLED=1 " if cgo else ""}go build -o {output} {package}'
+    build = f'go build -o {output} {package}'
+    build = f'CGO_ENABLED=1 {build}' if cgo else f'{{ {build} || {{ {go_cgo_diagnosis(package)}; exit 1; }}; }}'
+    return (f'{note}{GO_GIT} && {build}'
             f' && {{ [ -x {output} ] || {{ echo "PANELALPHA: no runnable Go program found"; exit 1; }}; }}')
+
+
+def go_cgo_diagnosis(package):
+    """With cgo off, the non-standard packages in the program's graph that have cgo files, at most five."""
+    return ('[ "$(go env CGO_ENABLED)" != 0 ] || CGO_ENABLED=1 go list -e -deps'
+            " -f '{{.ImportPath}} {{.Standard}} {{len .CgoFiles}}' " + package + ' 2>/dev/null'
+            " | awk '$2 == \"false\" && $3 > 0 { print \"" + GO_CGO_MARKER + "\" $1 }' | head -n 5 >&2")
 
 
 def python_install(install, group, all_groups, project):

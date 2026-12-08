@@ -21,10 +21,11 @@ export STUB_DIR
 
 # uninstall.sh uninstalls when sourced, so cut out the functions. The settings
 # they read are the script's defaults, pointed at this temporary root.
-for fn in has_panel compose_down uninstall_firewall uninstall_sysbox_if_requested engine_core_running collect_engine_usernames \
+for fn in has_panel compose_down uninstall_firewall remove_fail2ban_jail engine_dir_since remove_engine_anonymous_volumes uninstall_sysbox_if_requested engine_core_running collect_engine_usernames \
     delete_engine_user_via_artisan delete_engine_user_manually uninstall_engine_users deconfigure_engine \
     uninstall_engine_stack collect_engine_images clean_engine_sidecars remove_shared_installer_files remove_empty_backup_stores remove_engine_state remove_docker_network \
-    remove_boot_units engine_image_refs purge_engine_images_if_requested remove_engine_daemon_json warn_leftovers; do
+    remove_boot_units remove_units engine_image_refs purge_engine_images_if_requested remove_engine_daemon_json warn_leftovers \
+    remove_daemon_json_backups report_kept; do
     sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/uninstall.sh" >>"$TMP/funcs.sh"
 done
 
@@ -41,6 +42,12 @@ export SYSTEMD_UNIT_DIR="$TMP/etc/systemd/system"
 export CRON_DIR="$TMP/etc/cron.d"
 export LOCAL_BIN_DIR="$TMP/usr/local/bin"
 export ENGINE_CONF_DIR="$TMP/etc/panelalpha"
+export FAIL2BAN_DIR="$TMP/etc/fail2ban"
+export LETSENCRYPT_DIR="$TMP/etc/letsencrypt"
+LE_IP_CERT_NAME="panelalpha-engine-ip-cert"
+REMOVE_SYSBOX=0
+REMOVE_DOCKER=0
+ENGINE_SINCE=''
 DOCKER_NETWORK_NAME="pash-default-network"
 TENANT_NETWORK_NAME="pash-tenants"
 BUILD_NETWORK_NAME="panelalpha-build"
@@ -98,11 +105,25 @@ case "$args" in
 "volume ls "*)
     cat "$STUB_DIR/volumes" 2>/dev/null
     ;;
+"volume inspect --format "*)
+    # <name> <created> per line in volume-dates
+    awk -v v="${args##* }" '$1 == v { print $2 }' "$STUB_DIR/volume-dates"
+    ;;
 esac
 exit 0
 EOF
 cat >"$BIN/systemctl" <<'EOF'
 #!/bin/bash
+# A unit the host does not have ($STUB_DIR/missing-units) fails the whole call, as systemctl does: nothing in it is done.
+for unit in $(cat "$STUB_DIR/missing-units" 2>/dev/null); do
+    case " $* " in *" $unit "*) exit 5 ;; esac
+done
+# A unit whose file is gone but which still runs ($STUB_DIR/not-found-units, "not-found active"): disable cannot reach it.
+if [ "$1" = disable ]; then
+    for unit in $(cat "$STUB_DIR/not-found-units" 2>/dev/null); do
+        case " $* " in *" $unit "*) exit 1 ;; esac
+    done
+fi
 printf 'systemctl %s\n' "$*" >>"$STUB_DIR/calls"
 exit 0
 EOF
@@ -134,6 +155,7 @@ reset() {
     : >"$STUB_DIR/images"
     : >"$STUB_DIR/containers"
     : >"$STUB_DIR/volumes"
+    : >"$STUB_DIR/volume-dates"
     rm -f "$STUB_DIR/core-running" "$STUB_DIR/core-delete-fails"
 }
 
@@ -300,6 +322,115 @@ check "a container or volume left behind is named" "yes yes" \
 check "so is a home directory" "yes" "$(grep -qF "$HOME_DIR/alice" <<<"$out" && echo yes || echo no)"
 KEEP_PROJECTS=1
 check "kept projects are not reported as leftovers" "no" "$(warn_leftovers 2>&1 | grep -qF 'Home directories' && echo yes || echo no)"
+
+# What the engine set up on the host goes with it.
+reset
+remove_boot_units >/dev/null
+remove_docker_network >/dev/null
+units=(panelalpha-home-mounts.service panelalpha-quota.service panelalpha-tenant-guard.service panelalpha-tenant-bind.service)
+check "the boot units are stopped as well as disabled, so none stays 'not-found active'" "yes yes yes yes" \
+    "$(for u in "${units[@]}"; do logged "systemctl disable --now $u"; done | tr '\n' ' ' | sed 's/ $//')"
+check "  and their state is cleared" "yes yes yes yes" \
+    "$(for u in "${units[@]}"; do logged "systemctl reset-failed $u"; done | tr '\n' ' ' | sed 's/ $//')"
+
+reset
+echo panelalpha-quota.service >"$STUB_DIR/missing-units"
+remove_boot_units >/dev/null
+check "a host without the quota unit (no quota_v2) still stops the home mounts unit" "yes yes" \
+    "$(logged 'systemctl disable --now panelalpha-home-mounts.service') $(logged 'systemctl reset-failed panelalpha-home-mounts.service')"
+rm -f "$STUB_DIR/missing-units"
+
+# The -bind unit file is normally gone by then, and a call naming both would leave tenant-guard "not-found active".
+reset
+echo panelalpha-tenant-bind.service >"$STUB_DIR/missing-units"
+remove_docker_network >/dev/null
+check "a host without the tenant-bind unit still stops and clears tenant-guard" "yes yes" \
+    "$(logged 'systemctl disable --now panelalpha-tenant-guard.service') $(logged 'systemctl reset-failed panelalpha-tenant-guard.service')"
+rm -f "$STUB_DIR/missing-units"
+
+# A unit already "not-found active" is not stopped by disable --now; stop reaches it.
+reset
+echo panelalpha-tenant-guard.service >"$STUB_DIR/not-found-units"
+remove_docker_network >/dev/null
+check "a tenant-guard unit whose file is already gone is still stopped, then cleared" "yes yes" \
+    "$(logged 'systemctl stop panelalpha-tenant-guard.service') $(logged 'systemctl reset-failed panelalpha-tenant-guard.service')"
+check "  after the reload that forgets its file" "yes" \
+    "$([ "$(grep -nxF 'systemctl daemon-reload' "$STUB_DIR/calls" | head -1 | cut -d: -f1)" -lt "$(grep -nxF 'systemctl stop panelalpha-tenant-guard.service' "$STUB_DIR/calls" | cut -d: -f1)" ] && echo yes || echo no)"
+rm -f "$STUB_DIR/not-found-units"
+
+reset
+stack
+mkdir -p "$FAIL2BAN_DIR/jail.d" "$FAIL2BAN_DIR/action.d"
+touch "$FAIL2BAN_DIR/jail.d/panelalpha.local" "$FAIL2BAN_DIR/action.d/panelalpha-ufw.conf" "$FAIL2BAN_DIR/jail.d/other.local"
+REMOVE_FIREWALL=0
+uninstall_firewall >/dev/null
+check "with ufw kept, the engine's fail2ban jail and action still go" "no no" \
+    "$(there "$FAIL2BAN_DIR/jail.d/panelalpha.local") $(there "$FAIL2BAN_DIR/action.d/panelalpha-ufw.conf")"
+check "  another jail stays, and fail2ban is restarted" "yes yes" "$(there "$FAIL2BAN_DIR/jail.d/other.local") $(logged 'systemctl restart fail2ban')"
+check "  and ufw is only unhooked" "yes" "$(logged 'firewall --unhook')"
+reset
+uninstall_firewall >/dev/null
+check "no jail, no fail2ban restart" "no" "$(logged 'systemctl restart fail2ban')"
+
+reset
+stack
+mkdir -p "$FAIL2BAN_DIR/filter.d"
+touch "$FAIL2BAN_DIR/filter.d/panelalpha-sshd.conf" "$FAIL2BAN_DIR/filter.d/panelalpha-api.conf" \
+    "$FAIL2BAN_DIR/filter.d/sshd.conf" "$FAIL2BAN_DIR/panelalpha-ignoreip" "$FAIL2BAN_DIR/panelalpha-api-ignoreip"
+uninstall_firewall >/dev/null
+check "the jail's filters and trusted lists go too, though the jail file was gone" "no no no no" \
+    "$(there "$FAIL2BAN_DIR/filter.d/panelalpha-sshd.conf") $(there "$FAIL2BAN_DIR/filter.d/panelalpha-api.conf") $(there "$FAIL2BAN_DIR/panelalpha-ignoreip") $(there "$FAIL2BAN_DIR/panelalpha-api-ignoreip")"
+check "  fail2ban's own filter stays" "yes" "$(there "$FAIL2BAN_DIR/filter.d/sshd.conf")"
+
+reset
+mkdir -p "$(dirname "$DOCKER_DAEMON_JSON")"
+echo '{}' >"$DOCKER_DAEMON_JSON"
+for t in 1765000001 1765000002 1765000003; do echo '{}' >"$DOCKER_DAEMON_JSON.bak.$t"; done
+out=$(remove_daemon_json_backups)
+check "the copies the Sysbox setup kept of daemon.json go" "0" "$(find "$(dirname "$DOCKER_DAEMON_JSON")" -name 'daemon.json.bak.*' | wc -l)"
+check "  daemon.json stays" "yes" "$(there "$DOCKER_DAEMON_JSON")"
+check "  and it says how many" "info:Removed 3 copies of $DOCKER_DAEMON_JSON the Sysbox setup kept" "$out"
+check "none, nothing said" "" "$(remove_daemon_json_backups)"
+
+reset
+mkdir -p "$LETSENCRYPT_DIR/live/$LE_IP_CERT_NAME"
+printf '#!/bin/bash\nexit 0\n' >"$BIN/sysbox-runc"
+printf '#!/bin/bash\nexit 0\n' >"$BIN/ufw"
+chmod +x "$BIN/sysbox-runc" "$BIN/ufw"
+REMOVE_FIREWALL=0
+REMOVE_SYSBOX=0
+out=$(report_kept 2>&1)
+check "what stays is listed: the address's certificate" "1" "$(grep -c "certbot delete --cert-name $LE_IP_CERT_NAME" <<<"$out")"
+check "  Sysbox and the flag that removes it" "1" "$(grep -c 'Sysbox (sysbox-ce.*--remove-sysbox' <<<"$out")"
+check "  ufw, on" "1" "$(grep -c 'ufw, on, with the SSH allow' <<<"$out")"
+check "  the installer's packages" "1" "$(grep -c 'packages the installer added' <<<"$out")"
+REMOVE_SYSBOX=1
+REMOVE_FIREWALL=1
+rm -rf "$LETSENCRYPT_DIR"
+out=$(report_kept 2>&1)
+check "what was removed is not listed" "0 0 0" \
+    "$(grep -c 'Sysbox' <<<"$out") $(grep -c 'ufw, on' <<<"$out") $(grep -c 'certbot' <<<"$out")"
+rm -f "$BIN/sysbox-runc" "$BIN/ufw"
+REMOVE_SYSBOX=0
+REMOVE_FIREWALL=0
+
+reset
+mkdir -p "$ENGINE_DIR"
+since=$(engine_dir_since)
+check "the engine directory's age is read" "yes" "$([ -n "$since" ] && [ "$since" -gt 0 ] && echo yes || echo no)"
+ENGINE_SINCE=1765000000
+printf '%s\n' oldvol newvol1 newvol2 >"$STUB_DIR/volumes"
+printf '%s\n' 'oldvol 2025-12-01T00:00:00Z' 'newvol1 2026-12-06T01:00:00Z' 'newvol2 2026-12-06T02:00:00+01:00' >"$STUB_DIR/volume-dates"
+out=$(remove_engine_anonymous_volumes)
+check "only anonymous, dangling volumes are listed" "yes" "$(logged 'docker volume ls -q --filter dangling=true --filter label=com.docker.volume.anonymous')"
+check "the ones made since the engine came go" "yes yes" "$(logged 'docker volume rm newvol1') $(logged 'docker volume rm newvol2')"
+check "one from before stays" "no" "$(logged 'docker volume rm oldvol')"
+check "and it says how many" "info:Removed 2 anonymous Docker volumes the engine left" "$out"
+reset
+ENGINE_SINCE=''
+printf '%s\n' newvol1 >"$STUB_DIR/volumes"
+remove_engine_anonymous_volumes >/dev/null
+check "with no install time nothing is removed" "0" "$(grep -c '^docker volume rm' "$STUB_DIR/calls")"
 
 echo
 echo "$PASS passed, $FAIL failed"

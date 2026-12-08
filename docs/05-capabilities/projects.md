@@ -12,6 +12,7 @@ The code can come from any of these:
 
 - **A git repository.** Over HTTPS the assistant asks for a token on a paste page, if the repository is private. An SSH address (`git@git.example.com:team/app.git`) needs a **deploy key**, and the engine refuses it without one. The assistant has the engine make the key and shows you its public half, and you add it to the repository as a read-only deploy key. Then the project is created. The private half is kept by the engine and is never shown. For a git server other than GitHub, GitLab.com or Bitbucket, the engine reads and remembers that server's SSH host key when it makes the deploy key.
 - **An archive.** A `.zip`, `.tar.gz` or `.tgz`. The assistant either uploads it first, or gives the engine a web address to download it from. An upload nobody uses expires after 24 hours and is deleted.
+- **A published image.** An image from Docker Hub, ghcr.io, quay.io, GitLab or a registry of your own runs as it is published; nothing is built. The engine asks the registry first and refuses an image it does not have, one it will not hand over, and one not published for the server's platform. The port is the one the image exposes; name it when the image exposes none or several. Every path the image keeps data in (its `VOLUME`s), and any you name, is a volume that survives a redeploy. For a private image the assistant asks for the registry's user name and a token that may pull it; the project keeps them as its registry login, which you can also change later as the `registry-auth` setting.
 - **A copy of another project.** It is made in the background, with its databases if you ask for them. It is the same copy as [Cloning](#cloning).
 - **A new WordPress site.** On traditional PHP hosting. The request needs a title (up to 255 characters) and the administrator's login, email and password. The login is 1 to 60 letters, digits, spaces or `_ . @ -`, and the password has at least 8 characters. You can also name a language (`de_DE`) and a WordPress version (`6.6.2`); the default is the latest release in `en_US`. The engine keeps the password out of its task records. If the install fails, the project is removed.
 
@@ -28,9 +29,16 @@ deploy key for it first and show me the public half.
 Create a WordPress site called tblog titled "My blog", with admin you@example.com.
 ```
 
+```text
+Create a project called tn8n that runs the n8n image, n8nio/n8n:latest, and keeps
+/home/node/.n8n between deploys.
+```
+
 A project created with nothing to deploy is an empty container project, unless you ask for traditional PHP hosting: "Create it on traditional PHP hosting." That is how the assistant creates one. Over the REST API, `POST /projects` with neither a `template` nor a repository creates a traditional PHP hosting project. A request with a field the engine does not know, or one that does not fit the source (a build recipe for an empty project, say), is refused with the field named, and nothing is created.
 
-An empty container project can be given its code later. Ask for a git repository or an archive as its source, and the engine deploys it. An archive replaces the files in `~/project`. It is refused on a traditional PHP project, and on a project that deploys from a git repository: push the change to the repository and rebuild instead.
+An empty container project can be given its code later. Ask for a git repository, an archive or an image as its source, and the engine deploys it. An archive or an image replaces the files in `~/project`. It is refused on a traditional PHP project, and on a project that deploys from a git repository: push the change to the repository and rebuild instead.
+
+A project that runs an image moves to another version the same way: ask for the new tag as its source. The volumes stay. A rebuild pulls the tag again, so a project on a moving tag such as `latest` gets the newest image; the one already running keeps serving if the pull fails.
 
 ```text
 Use this repository as the source of tshop.
@@ -113,7 +121,7 @@ You can push in either direction between the pair: staging to live to release ch
 
 A project can have **one** staging copy, and a staging copy cannot itself have one. A staging copy is refused while the live project is busy, for example during a deploy.
 
-**On a traditional PHP project, the copy gets its own databases.** Every MySQL database the project owns is copied into the staging copy, with new database users, new passwords and the same permissions. The staging copy then serves the copied site, not a placeholder page. A database the project does not own is not copied, and the assistant says so. To leave the databases out:
+**On a traditional PHP project, the copy gets its own databases.** Every MySQL database the project owns is copied into the staging copy, with new database users, new passwords and the same permissions. The staging copy then serves the copied site, not a placeholder page. A database the project does not own is not copied, and the assistant says so. PostgreSQL databases are copied on every kind of project, under the copy's prefix, with the same users, passwords and permissions; point the copy's environment variables at the copied names, or it keeps using the live ones ([Databases](databases.md#postgresql)). To leave the databases out:
 
 ```text
 Make a staging copy of this project without its databases.
@@ -155,7 +163,7 @@ Clone this project.
 
 It copies the files, the stored data, the environment variables and the plan limits. On a traditional PHP project it also copies the MySQL databases, with new users, new passwords and the same permissions, and the clone serves the copied site. To leave the databases out, say so: "Clone this project without its databases." A WordPress site on a traditional PHP project cannot be cloned without them, as for [staging](#staging).
 
-**It does not copy** subdomains, or FTP or SFTP accounts. On a container project it does not copy MySQL databases either: the application's own stored data is copied (unless you ask to leave the databases out, which leaves that data out too), but a database you created for it is not, so create one on the clone. Use clone as a starting template, not as a backup.
+**It does not copy** subdomains, or FTP or SFTP accounts. On a container project it does not copy MySQL databases either: the application's own stored data is copied (unless you ask to leave the databases out, which leaves that data out too), but a MySQL database you created for it is not, so create one on the clone. PostgreSQL databases are copied on both kinds of project. Use clone as a starting template, not as a backup.
 
 ## Suspending
 
@@ -275,6 +283,8 @@ The address is only the relay. Whether the message arrives is decided by the out
 What the receiver still checks, and the engine does not give it: an SPF record for that sending domain that names this server's address or the relay's, a DKIM signature from this server or its relay, and a reverse DNS name (PTR) on the address the message leaves from. Publish SPF, DKIM and DMARC for every domain a project sends as, as [the mail DNS records](domains-and-ssl.md#mail-from-a-domain) describes, and give the server's own address a PTR that names it; without them the message leaves with a sender that exists and resolves, and a receiver may still refuse it or file it as spam.
 
 A project on traditional PHP hosting receives no environment from the engine, so it cannot read these two: its PHP's own `mail()` (and anything else using `sendmail`) already goes through the same relay from inside the account.
+
+**A failed delivery shows in `GET /system/mail/failures`** (MCP `system_mail_failure_list`). A message the relay took and could not deliver, because the receiver refused it, the address does not route or the relay gave up retrying, is listed there with the time, the relay's message id (the `id=` in its `250 OK` answer to the sender), the sender, the recipient and the error, never the message itself. When the sender was rewritten to the server's own `.panelalpha.direct` name, the bounce goes nowhere on purpose, so this list is the only place the failure shows. It is read from the relay's log in `logs/exim` in the engine directory, which is rotated daily and kept for 30 days.
 
 ## Limits
 
@@ -436,6 +446,14 @@ Then remove it.
 
 Mode: modify to set it, full to remove it. Tools: `project_password_set`, `project_password_unset`. Check: while set, an anonymous request to the site is refused and the page says "This site is password protected." After the removal it opens without a prompt. The password is not repeated in the assistant's answer.
 
+**Only some addresses**
+
+```text
+Let only my office, 203.0.113.0/24, open tshop. Then show the rules and remove them.
+```
+
+Mode: modify to add a rule, full to remove one. Tools: `ip_access_rule_add`, `ip_access_list`, `ip_access_rule_delete`. Check: from another address the site answers 403, and `ip_access_list` reads `enforced: true`. After the removal it opens for everyone again.
+
 **Banner on every site**
 
 ```text
@@ -547,6 +565,14 @@ Create a project called tarch from the archive at https://github.com/FreshRSS/Fr
 ```
 
 Mode: modify. Tools: `project_create` with an archive source and `url`, `task_get`. Check: the project is created as a container project, the deploy completes and the site answers.
+
+**Create from a published image**
+
+```text
+Create a project called timg that runs ghcr.io/nginxinc/nginx-unprivileged:stable-alpine. Follow the deploy and open the site.
+```
+
+Mode: modify. Tools: `project_create` with an image source, `task_get`. Check: the deploy completes without a build, the site answers with the nginx welcome page, and the project's source shows the image and port 8080. An image that does not exist is refused before anything is created.
 
 **Create from git over SSH with a deploy key**
 

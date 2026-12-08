@@ -9,6 +9,10 @@ server {
     error_log /opt/panelalpha/shared-hosting/webserver-logs/nginx/alice.test/error.log error;
 
     root /home/alice/alice.test/public_html;
+    # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+    location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ {
+        return 404;
+    }
     location ^~ /phpmyadmin {
         proxy_set_header X-Real-IP $remote_addr;
         set $pmapass 0;
@@ -41,6 +45,7 @@ server {
             resolver 127.0.0.54 valid=30s;
             set $userhost alice;
             include fastcgi_params;
+            fastcgi_param  SERVER_SOFTWARE nginx;
             fastcgi_param  SCRIPT_FILENAME /home/alice/alice.test/public_html$fastcgi_script_name;
             fastcgi_pass $userhost:9082;
             fastcgi_index index.php;

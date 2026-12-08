@@ -17,6 +17,8 @@ put /opt/engine/webserver-config/apache/vhosts/alice.test.conf -
     ErrorLog /opt/panelalpha/shared-hosting/webserver-logs/apache/alice.test/error.log
     CustomLog /opt/panelalpha/shared-hosting/webserver-logs/apache/alice.test/access.log combined
     RewriteEngine On
+    # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+    RedirectMatch 404 "(?i)(?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$"
     SetEnvIfExpr "%{QUERY_STRING} =~ /pmassotoken=/" pmapass=1
     SetEnvIfExpr "%{HTTP_COOKIE} =~ /PMASignonSession/" pmapass=1
     RewriteCond %{REQUEST_URI} ^/phpmyadmin$

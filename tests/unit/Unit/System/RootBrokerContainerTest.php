@@ -89,7 +89,8 @@ class RootBrokerContainerTest extends TestCase
             $this->assertContains($volume, $this->services['core']['volumes'], $volume);
             $this->assertContains($volume, $this->services['root-broker']['volumes'], $volume);
         }
-        $this->assertContains('./core/resources/sources:/var/www/html/resources/sources:ro', $this->services['root-broker']['volumes']);
+        // Recipes are read from core storage; the engine's checkout holds none.
+        $this->assertNotContains('./core/resources/sources:/var/www/html/resources/sources:ro', $this->services['root-broker']['volumes']);
         $this->assertNotContains('./core:/var/www/html', $this->services['root-broker']['volumes']);
         $this->assertStringStartsWith('/var/lib/panelalpha/', Exchange::DIRECTORY);
         $this->assertStringStartsWith('/run/panelalpha/', DindImageStore::PUSH_LOCK);

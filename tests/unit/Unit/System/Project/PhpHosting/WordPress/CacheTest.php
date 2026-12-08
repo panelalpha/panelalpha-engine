@@ -96,8 +96,8 @@ class CacheTest extends TestCase
     {
         $sequence = [];
         $webserver = Mockery::mock(Webserver::class);
-        $webserver->shouldReceive('getCurrentWebserver')->once()->andReturn('openlitespeed');
-        $webserver->shouldReceive('scheduleWebserverReloadInBackground')->once();
+        $webserver->shouldReceive('phpServingWebserver')->once()->andReturn('openlitespeed');
+        $webserver->shouldReceive('schedulePhpServerReloadInBackground')->once();
         $system = Mockery::mock(System::class);
         $system->shouldReceive('webserver')->andReturn($webserver);
 
@@ -118,8 +118,8 @@ class CacheTest extends TestCase
     {
         $sequence = [];
         $webserver = Mockery::mock(Webserver::class);
-        $webserver->shouldReceive('getCurrentWebserver')->once()->andReturn('nginx');
-        $webserver->shouldReceive('scheduleWebserverReloadInBackground')->never();
+        $webserver->shouldReceive('phpServingWebserver')->once()->andReturn('nginx');
+        $webserver->shouldReceive('schedulePhpServerReloadInBackground')->never();
         $system = Mockery::mock(System::class);
         $system->shouldReceive('webserver')->andReturn($webserver);
 
@@ -140,8 +140,8 @@ class CacheTest extends TestCase
     {
         $sequence = [];
         $webserver = Mockery::mock(Webserver::class);
-        $webserver->shouldReceive('getCurrentWebserver')->never();
-        $webserver->shouldReceive('scheduleWebserverReloadInBackground')->never();
+        $webserver->shouldReceive('phpServingWebserver')->never();
+        $webserver->shouldReceive('schedulePhpServerReloadInBackground')->never();
         $system = Mockery::mock(System::class);
         $system->shouldReceive('webserver')->never();
 
@@ -176,8 +176,8 @@ class CacheTest extends TestCase
             // Default host is not OpenLiteSpeed so successful flushes do not
             // construct a real System (and Log facade) in this unit test.
             $webserver = Mockery::mock(Webserver::class);
-            $webserver->shouldReceive('getCurrentWebserver')->andReturn('nginx');
-            $webserver->shouldReceive('scheduleWebserverReloadInBackground')->never();
+            $webserver->shouldReceive('phpServingWebserver')->andReturn('nginx');
+            $webserver->shouldReceive('schedulePhpServerReloadInBackground')->never();
             $system = Mockery::mock(System::class);
             $system->shouldReceive('webserver')->andReturn($webserver);
         }

@@ -104,4 +104,59 @@ class AppVariantsTest extends TestCase
         $this->assertSame(['db'], array_keys($result['services']));
         $this->assertContains('mock', $result['dropped_test_services']);
     }
+
+    /**
+     * todo-list-app: the app is `node:22-alpine` running the checkout it mounts, no `build:`. The Dockerfile
+     * build stands in for it, so its env (MYSQL_DB) reaches the app; the credentials stay the sidecar's.
+     */
+    public function test_a_stock_image_running_the_checkout_gives_the_build_its_env(): void
+    {
+        $raw = (string) file_get_contents(dirname(__DIR__, 3) . '/fixtures/compose/todo-list-app-compose.yaml');
+        $result = RuntimeSidecars::fromYaml($raw, true, null, 'github.com/dockersamples/todo-list-app');
+
+        $this->assertSame(['mysql'], array_keys($result['services']));
+        $this->assertSame('todos', $result['app_env']['MYSQL_DB'] ?? null);
+        $this->assertSame('mysql', $result['app_env']['MYSQL_HOST'] ?? null);
+        // The connection env of the kept mysql replaces the sample credentials, so they are not warned about.
+        $this->assertNotSame('root', $result['env']['MYSQL_USER'] ?? null);
+        $this->assertNotSame('secret', $result['env']['MYSQL_PASSWORD'] ?? null);
+        $this->assertSame([], $result['published_secrets']);
+    }
+
+    public function test_a_built_variant_wins_over_a_stock_image_running_the_checkout(): void
+    {
+        $result = RuntimeSidecars::fromYaml(<<<'YAML'
+        services:
+          web:
+            build: .
+            volumes: ['./:/app']
+            environment: [A=web]
+          assets:
+            image: node:22-alpine
+            command: sh -c "npm ci && npm run build -- --watch"
+            volumes: ['./:/app']
+            environment: [A=assets, B=assets]
+        YAML, false, null, 'github.com/acme/web');
+
+        $this->assertSame(['A' => 'web'], $result['app_env']);
+    }
+
+    public function test_a_stock_image_running_the_image_this_file_builds_is_not_an_app_variant(): void
+    {
+        $result = RuntimeSidecars::fromYaml(<<<'YAML'
+        services:
+          web:
+            build: .
+            image: acme/web:latest
+          migrate:
+            image: acme/web:latest
+            command: ./migrate
+            volumes: ['./:/app']
+            environment: [A=migrate]
+          db:
+            image: postgres:16
+        YAML, true, null, 'github.com/acme/other');
+
+        $this->assertArrayNotHasKey('A', $result['app_env']);
+    }
 }

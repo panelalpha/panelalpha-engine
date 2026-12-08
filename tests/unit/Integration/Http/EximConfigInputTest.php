@@ -121,6 +121,41 @@ class EximConfigInputTest extends TestCase
         $this->assertSame(self::SAVED, $this->saved());
     }
 
+    /**
+     * A misspelt field was dropped by validation: the test email went out on the stored config
+     * and the PUT answered 200 having saved nothing (panel/base#379).
+     */
+    public function test_a_field_that_is_not_a_mail_setting_is_refused_before_saving_anything(): void
+    {
+        $errors = $this->postJson('/api/system/exim-send-test-email', [
+            'email' => 'ops@example.test',
+            'config' => ['provider' => 'smtp', 'host' => 'relay.example.com', 'port' => 1025],
+        ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['config.provider', 'config.host', 'config.port'])
+            ->json('errors');
+        $this->assertSame(['The config.host field is not accepted here.'], $errors['config.host']);
+
+        $this->postJson('/api/system/exim-send-test-email', ['email' => 'ops@example.test', 'confg' => ['smtp_host' => 'relay.example.com']])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['confg']);
+
+        $this->putJson('/api/system/exim-config', ['smarthost_provider' => 'smtp', 'smtp_hostname' => 'relay.example.com'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['smtp_hostname']);
+
+        $this->assertSame(self::SAVED, $this->saved());
+    }
+
+    public function test_the_fields_of_a_mail_setting_pass_with_clear_secrets_and_the_read_flags(): void
+    {
+        $errors = $this->putJson('/api/system/exim-config', ['smarthost_provider' => 'smtp', 'smtp_host' => 'relay.example.com', 'clear_secrets' => ['smtp_password'], 'smtp_password_set' => true, 'smtp_implicit_tls' => 'not a boolean'])
+            ->assertStatus(422)
+            ->json('errors');
+
+        $this->assertSame(['smtp_implicit_tls'], array_keys($errors));
+    }
+
     public function test_every_relay_and_direct_sending_is_accepted_as_the_provider(): void
     {
         foreach ([...MailDnsRecords::RELAYS, '', null] as $provider) {

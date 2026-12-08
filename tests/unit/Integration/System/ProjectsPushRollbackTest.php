@@ -171,7 +171,7 @@ class ProjectsPushRollbackTest extends TestCase
         mkdir($this->rollbackDir(), 0777, true);
         file_put_contents($this->rollbackDir().'/live_wp.sql.gz', 'only copy');
 
-        $this->pushFails($record, 'restore or remove them before pushing again');
+        $this->pushFails($record, 'discard the dumps with `pae project:push-rollbacks:discard live`');
 
         $this->assertSame('only copy', file_get_contents($this->rollbackDir().'/live_wp.sql.gz'));
         $this->assertSame([], $record->scripts);

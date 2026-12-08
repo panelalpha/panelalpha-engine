@@ -19,19 +19,24 @@ use App\Http\Controllers\ServerMetricsController;
 use App\Http\Controllers\SitePasswordGateController;
 use App\Http\Controllers\SourceInspectionController;
 use App\Http\Controllers\SourceRefsController;
+use App\Http\Controllers\StoredBackupController;
 use App\Http\Controllers\SystemApiAccessController;
+use App\Http\Controllers\SystemBackupKeyController;
 use App\Http\Controllers\SystemBackupSettingsController;
 use App\Http\Controllers\SystemBuildCacheController;
 use App\Http\Controllers\SystemController;
 use App\Http\Controllers\SystemEgressController;
 use App\Http\Controllers\SystemEngineAddressController;
 use App\Http\Controllers\SystemImageController;
+use App\Http\Controllers\SystemMailController;
 use App\Http\Controllers\SystemMcpScopeController;
 use App\Http\Controllers\SystemOverlayController;
 use App\Http\Controllers\SystemPrewarmController;
+use App\Http\Controllers\SystemRecipesController;
 use App\Http\Controllers\SystemSitesDbController;
 use App\Http\Controllers\SystemTelemetryController;
 use App\Http\Controllers\TaskController;
+use App\Http\Controllers\TemplateController;
 use App\Http\Controllers\TokenController;
 use App\Http\Controllers\UploadController;
 use App\Http\Controllers\User\AppCredentialsController;
@@ -55,7 +60,12 @@ use App\Http\Controllers\User\Mysql\DatabaseController;
 use App\Http\Controllers\User\Mysql\PrivilegesController;
 use App\Http\Controllers\User\Mysql\UserController as MysqlUserController;
 use App\Http\Controllers\User\MysqlController;
+use App\Http\Controllers\User\Pgsql\DatabaseController as PgsqlDatabaseController;
+use App\Http\Controllers\User\Pgsql\PrivilegesController as PgsqlPrivilegesController;
+use App\Http\Controllers\User\Pgsql\UserController as PgsqlUserController;
+use App\Http\Controllers\User\PgsqlController;
 use App\Http\Controllers\User\PhpController as UserPhpController;
+use App\Http\Controllers\User\ProjectIpAccessController;
 use App\Http\Controllers\User\ProjectMetricsController;
 use App\Http\Controllers\User\ProjectOverlayController;
 use App\Http\Controllers\User\ProjectPasswordController;
@@ -83,6 +93,7 @@ use App\Http\Controllers\User\Wp\WpThemeController;
 use App\Http\Controllers\User\Wp\WpUserController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\WordpressMigrationController;
+use App\Http\Middleware\EnsurePgsqlEnabled;
 use App\Http\Middleware\LimitConcurrentRequests;
 use App\Http\Middleware\PmaSso;
 use App\Rules\WpCliArgument;
@@ -196,8 +207,9 @@ Route::delete('/wordpress/migrations/{id}', [WordpressMigrationController::class
  * registered outside the shared closure.
  *
  * The inner "users" segments are a different thing and are NOT renamed:
- * mysql/users are MySQL accounts and app/users are accounts inside the
- * deployed application. They keep their spelling under both prefixes.
+ * mysql/users and pgsql/users are database accounts and app/users are
+ * accounts inside the deployed application. They keep their spelling under
+ * both prefixes.
  */
 $projectRoutes = function (): void {
     Route::get('/', [UserController::class, 'index']);
@@ -217,6 +229,9 @@ $projectRoutes = function (): void {
     Route::put('/{username}/unsuspend', [UserController::class, 'unsuspend']);
     Route::put('/{username}/password', [ProjectPasswordController::class, 'update']);
     Route::delete('/{username}/password', [ProjectPasswordController::class, 'destroy']);
+    Route::get('/{username}/ip-access', [ProjectIpAccessController::class, 'index']);
+    Route::post('/{username}/ip-access/rules', [ProjectIpAccessController::class, 'store']);
+    Route::delete('/{username}/ip-access/rules/{id}', [ProjectIpAccessController::class, 'destroy']);
     Route::get('/{username}/overlay', [ProjectOverlayController::class, 'show']);
     Route::put('/{username}/overlay', [ProjectOverlayController::class, 'update']);
     Route::delete('/{username}/overlay', [ProjectOverlayController::class, 'destroy']);
@@ -273,6 +288,7 @@ $projectRoutes = function (): void {
     Route::get('/{username}/backups/{id}/items/{item}/download', [BackupController::class, 'download']);
     Route::post('/{username}/backups/{id}/restore', [BackupController::class, 'restore']);
     Route::post('/{username}/backups/{id}/restore-into', [BackupController::class, 'restoreInto']);
+    Route::post('/{username}/templates', [TemplateController::class, 'store']);
     Route::delete('/{username}/backups/{id}', [BackupController::class, 'destroy']);
 
     Route::get('/{username}/backup-schedule', [BackupScheduleController::class, 'show']);
@@ -311,6 +327,27 @@ $projectRoutes = function (): void {
     Route::get('/{username}/mysql/server-info', [MysqlController::class, 'serverInfo']);
 
     Route::post('/{username}/mysql/phpmyadmin-sso-token', [MysqlController::class, 'createPhpmyadminSsoToken']);
+
+    Route::middleware(EnsurePgsqlEnabled::class)->group(function (): void {
+        Route::get('/{username}/pgsql/databases', [PgsqlDatabaseController::class, 'index']);
+        Route::get('/{username}/pgsql/databases/{dbname}', [PgsqlDatabaseController::class, 'show']);
+        Route::post('/{username}/pgsql/databases', [PgsqlDatabaseController::class, 'store']);
+        Route::delete('/{username}/pgsql/databases/{dbname}', [PgsqlDatabaseController::class, 'destroy']);
+        Route::put('/{username}/pgsql/databases/{dbname}/rename', [PgsqlDatabaseController::class, 'rename']);
+
+        Route::get('/{username}/pgsql/users', [PgsqlUserController::class, 'index']);
+        Route::get('/{username}/pgsql/users/{dbuser}', [PgsqlUserController::class, 'show']);
+        Route::post('/{username}/pgsql/users', [PgsqlUserController::class, 'store']);
+        Route::delete('/{username}/pgsql/users/{dbuser}', [PgsqlUserController::class, 'destroy']);
+        Route::put('/{username}/pgsql/users/{dbuser}/rename', [PgsqlUserController::class, 'rename']);
+        Route::put('/{username}/pgsql/users/{dbuser}/change-password', [PgsqlUserController::class, 'changePassword']);
+
+        Route::get('/{username}/pgsql/privileges/{dbuser}/{dbname}', [PgsqlPrivilegesController::class, 'show']);
+        Route::put('/{username}/pgsql/privileges/{dbuser}/{dbname}', [PgsqlPrivilegesController::class, 'update']);
+        Route::delete('/{username}/pgsql/privileges/{dbuser}/{dbname}', [PgsqlPrivilegesController::class, 'destroy']);
+
+        Route::get('/{username}/pgsql/server-info', [PgsqlController::class, 'serverInfo']);
+    });
 
     Route::get('/{username}/cron-jobs', [CronJobController::class, 'index']);
     Route::post('/{username}/cron-jobs', [CronJobController::class, 'store']);
@@ -499,6 +536,17 @@ Route::post('/backup-containers/{id}/test', [BackupContainerController::class, '
 Route::get('/backups/kept', [KeptBackupController::class, 'index']);
 Route::get('/backups/kept/{id}', [KeptBackupController::class, 'show']);
 Route::delete('/backups/kept/{id}', [KeptBackupController::class, 'destroy']);
+Route::post('/backups/kept/{id}/restore-into', [KeptBackupController::class, 'restoreInto']);
+
+// Named templates in a backup store. Only an unscoped token reaches them.
+Route::get('/backup-containers/{container}/templates', [TemplateController::class, 'index']);
+Route::get('/backup-containers/{container}/templates/{name}', [TemplateController::class, 'show']);
+Route::delete('/backup-containers/{container}/templates/{name}', [TemplateController::class, 'destroy']);
+
+// The backups projects filed in a backup store, read by their manifests whichever engine wrote them. Only an unscoped
+// token reaches them, and nothing here writes to the store.
+Route::get('/backup-containers/{container}/stored-backups', [StoredBackupController::class, 'index']);
+Route::get('/backup-containers/{container}/stored-backups/{project}/{backup}', [StoredBackupController::class, 'show']);
 
 // Same shape, and this one hands back MySQL credentials, so it gets the same
 // floor. PmaSso is the second gate: only the phpMyAdmin container's own TCP
@@ -562,6 +610,10 @@ Route::put('/system/engine-certificate', [SystemController::class, 'requestEngin
 Route::put('/system/network-config', [SystemController::class, 'updateNetworkConfig']);
 Route::get('/system/update', [SystemController::class, 'updateCheck']);
 Route::put('/system/update', [SystemController::class, 'update']);
+Route::get('/system/webserver', [SystemController::class, 'webserverDetails']);
+Route::put('/system/proxy-server', [SystemController::class, 'setProxyServer']);
+Route::put('/system/php-webserver', [SystemController::class, 'setPhpWebserver']);
+// Deprecated: the earlier spelling of PUT /system/php-webserver.
 Route::put('/system/change-webserver', [SystemController::class, 'changeWebserver']);
 Route::put('/system/reset-webserver-panel-password', [SystemController::class, 'resetWebserverPanelPassword']);
 Route::put('/system/webserver-config', [SystemController::class, 'updateWebserverConfig']);
@@ -570,9 +622,13 @@ Route::put('/system/overlay', [SystemOverlayController::class, 'update']);
 Route::delete('/system/overlay', [SystemOverlayController::class, 'destroy']);
 Route::get('/system/backup-settings', [SystemBackupSettingsController::class, 'index']);
 Route::put('/system/backup-settings', [SystemBackupSettingsController::class, 'update']);
+Route::get('/system/backup-key', [SystemBackupKeyController::class, 'show']);
+Route::put('/system/backup-key', [SystemBackupKeyController::class, 'update']);
+Route::delete('/system/backup-key/{fingerprint}', [SystemBackupKeyController::class, 'destroy']);
 Route::get('/system/exim-config', [SystemController::class, 'getEximConfig']);
 Route::put('/system/exim-config', [SystemController::class, 'updateEximConfig']);
 Route::post('/system/exim-send-test-email', [SystemController::class, 'sendTestEmail']);
+Route::get('/system/mail/failures', [SystemMailController::class, 'failures']);
 // What `pae configure` changes, one area each.
 Route::get('/system/engine-address', [SystemEngineAddressController::class, 'show']);
 Route::put('/system/engine-address', [SystemEngineAddressController::class, 'update']);
@@ -580,6 +636,8 @@ Route::get('/system/mcp-scope', [SystemMcpScopeController::class, 'show']);
 Route::put('/system/mcp-scope', [SystemMcpScopeController::class, 'update']);
 Route::get('/system/prewarm', [SystemPrewarmController::class, 'show']);
 Route::put('/system/prewarm', [SystemPrewarmController::class, 'update']);
+Route::get('/system/recipes', [SystemRecipesController::class, 'show']);
+Route::put('/system/recipes', [SystemRecipesController::class, 'update']);
 Route::get('/system/sites-db', [SystemSitesDbController::class, 'show']);
 Route::put('/system/sites-db', [SystemSitesDbController::class, 'update']);
 Route::get('/system/telemetry', [SystemTelemetryController::class, 'show']);

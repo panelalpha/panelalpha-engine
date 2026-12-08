@@ -278,6 +278,24 @@ class ServiceHardenerTest extends TestCase
         );
     }
 
+    /**
+     * jawanndenn's postgres drops everything and adds DAC_READ_SEARCH back; without it the entrypoint's
+     * `find /var/lib/postgresql/data` is denied and the database restarts forever.
+     */
+    public function test_dac_read_search_is_replaced_by_dac_override(): void
+    {
+        $service = ServiceHardener::harden('postgres', [
+            'image' => 'postgres:17.5-alpine3.21',
+            'cap_drop' => ['ALL'],
+            'cap_add' => ['CHOWN', 'DAC_READ_SEARCH', 'FOWNER', 'SETGID', 'SETUID'],
+        ]);
+
+        $this->assertSame(['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETGID', 'SETUID'], $service['cap_add']);
+        // Asked for both, it is listed once.
+        $both = ServiceHardener::harden('db', ['image' => 'postgres', 'cap_add' => ['CAP_DAC_OVERRIDE', 'CAP_DAC_READ_SEARCH']]);
+        $this->assertSame(['CAP_DAC_OVERRIDE'], $both['cap_add']);
+    }
+
     public function test_a_single_capability_written_as_a_string_is_kept_as_a_list(): void
     {
         $service = ServiceHardener::harden('app', ['image' => 'acme/app', 'cap_add' => 'NET_BIND_SERVICE']);
@@ -350,8 +368,9 @@ class ServiceHardenerTest extends TestCase
 
     public function test_a_healthcheck_naming_localhost_outside_a_url_is_left_as_written(): void
     {
-        $test = ['CMD', 'mysqladmin', 'ping', '-h', 'localhost'];
-        $service = ServiceHardener::harden('db', ['image' => 'mysql:8.4', 'healthcheck' => ['test' => $test]]);
+        // Not a MySQL ping: that one is moved to TCP on purpose, because MySQL's `localhost` means the socket.
+        $test = ['CMD', 'redis-cli', '-h', 'localhost', 'ping'];
+        $service = ServiceHardener::harden('cache', ['image' => 'redis:7.4', 'healthcheck' => ['test' => $test]]);
         $domain = ServiceHardener::harden('web', [
             'image' => 'nginx:1.27',
             'healthcheck' => ['test' => 'wget -qO- http://localhost.localdomain/'],
@@ -980,6 +999,24 @@ class ServiceHardenerTest extends TestCase
         $this->assertSame('0.75', ServiceHardener::harden('app', ['image' => 'acme/app'])['cpus']);
     }
 
+    public function test_a_system_projects_services_get_no_default_cpu_cap(): void
+    {
+        // The panel serves every customer from one container: at 0.75 of a core 29 parallel page loads took 15-26 s.
+        $service = ServiceHardener::harden('panel', ['image' => 'ghcr.io/panelalpha/single-server-pro'], systemProject: true);
+
+        $this->assertArrayNotHasKey('cpus', $service);
+        $this->assertStringNotContainsString('OMP_NUM_THREADS', json_encode($service['environment'] ?? []), 'no thread pools sized to a cap it does not have');
+        $this->assertSame(1024, $service['pids_limit']);
+        $this->assertArrayHasKey('mem_limit', $service);
+    }
+
+    public function test_a_cpu_setting_a_system_project_made_is_kept(): void
+    {
+        $service = ServiceHardener::harden('panel', ['image' => 'acme/panel', 'cpus' => '8'], systemProject: true);
+
+        $this->assertSame('8', $service['cpus']);
+    }
+
     public function test_a_cpu_setting_the_project_made_is_respected(): void
     {
         $this->assertSame('2', ServiceHardener::harden('app', ['image' => 'acme/app', 'cpus' => '2'])['cpus']);
@@ -1082,12 +1119,43 @@ class ServiceHardenerTest extends TestCase
         $this->assertSame(["sharelatex/sharelatex@{$digest}", "localhost:5000/acme/app@{$digest}"], $asked);
     }
 
-    public function test_an_image_that_sizes_its_own_heap_is_left_alone(): void
+    public function test_an_image_whose_own_heap_cap_fits_the_container_is_left_alone(): void
     {
-        $service = ServiceHardener::harden('app', ['image' => 'acme/node-app'], null, false, [], null, null,
-            static fn (string $image): array => ['NODE_OPTIONS=--max-old-space-size=4096']);
+        $service = ServiceHardener::harden('app', [
+            'image' => 'acme/node-app',
+            'mem_limit' => '4g',
+        ], null, false, [], null, null,
+            static fn (string $image): array => ['NODE_OPTIONS=--max-old-space-size=2508']);
 
         $this->assertArrayNotHasKey('NODE_OPTIONS', $service['environment']);
+    }
+
+    public function test_an_image_asking_for_more_heap_than_the_container_holds_is_held_to_it(): void
+    {
+        // ToolJet CE: the image ships --max-old-space-size=4096, the recipe caps the
+        // container at 1536m, and the boot is OOM-killed by the cgroup.
+        $service = ServiceHardener::harden('tooljet', [
+            'image' => 'tooljet/tooljet-ce:v3.20.235-lts',
+            'mem_limit' => '1536m',
+            'command' => 'npm run start:prod',
+        ], 2048, false, [], null, null,
+            static fn (string $image): array => [
+                'NODE_ENV=production',
+                'NODE_OPTIONS=--max-old-space-size=4096',
+            ]);
+
+        $this->assertSame('--max-old-space-size=1075', $service['environment']['NODE_OPTIONS']);
+    }
+
+    public function test_the_images_other_options_survive_the_lowered_heap_cap(): void
+    {
+        $service = ServiceHardener::harden('app', [
+            'image' => 'acme/node-app',
+            'mem_limit' => '512m',
+        ], null, false, [], null, null,
+            static fn (string $image): array => ['NODE_OPTIONS=--require $HOME/pnp.cjs --max-old-space-size=4096 --enable-source-maps']);
+
+        $this->assertSame('--require $$HOME/pnp.cjs --max-old-space-size=358 --enable-source-maps', $service['environment']['NODE_OPTIONS']);
     }
 
     public function test_an_image_without_node_options_gets_the_plain_cap(): void
@@ -1209,6 +1277,73 @@ class ServiceHardenerTest extends TestCase
 
         $other = ServiceHardener::harden('db', ['image' => 'mysql:8', 'volumes' => ['d:/var/lib/postgresql/data']]);
         $this->assertArrayNotHasKey('environment', $other);
+    }
+
+    /**
+     * GeoPulse: `pg_isready` on the socket passed against the init's temporary server, which listens on no TCP
+     * port, and the backend that waited for it healthy was refused on geopulse-postgres:5432 and failed the deploy.
+     */
+    #[DataProvider('postgresReadinessChecks')]
+    public function test_a_postgres_readiness_check_asks_over_tcp(string $image, mixed $test, mixed $expected): void
+    {
+        $service = ServiceHardener::harden('db', ['image' => $image, 'healthcheck' => ['test' => $test, 'interval' => '5s']]);
+
+        $this->assertSame($expected, $service['healthcheck']['test']);
+        $this->assertSame('5s', $service['healthcheck']['interval']);
+    }
+
+    /** @return array<string, array{string, mixed, mixed}> */
+    public static function postgresReadinessChecks(): array
+    {
+        return [
+            'CMD-SHELL' => [
+                'postgis/postgis:18-3.6',
+                ['CMD-SHELL', 'pg_isready -U ${GEOPULSE_POSTGRES_USERNAME} -d ${GEOPULSE_POSTGRES_DB}'],
+                ['CMD-SHELL', 'pg_isready -h localhost -U ${GEOPULSE_POSTGRES_USERNAME} -d ${GEOPULSE_POSTGRES_DB}'],
+            ],
+            'CMD' => ['postgres:17', ['CMD', 'pg_isready', '-U', 'app'], ['CMD', 'pg_isready', '-h', 'localhost', '-U', 'app']],
+            'bare CMD' => ['postgres:17', ['CMD', 'pg_isready'], ['CMD', 'pg_isready', '-h', 'localhost']],
+            'string' => ['postgres:16-alpine', 'pg_isready -U app || exit 1', 'pg_isready -h localhost -U app || exit 1'],
+            'full path, chained' => [
+                'docker.io/library/postgres:18',
+                ['CMD-SHELL', '/usr/bin/pg_isready -U app && psql -U app -c "select 1"'],
+                ['CMD-SHELL', '/usr/bin/pg_isready -h localhost -U app && psql -U app -c "select 1"'],
+            ],
+            'pgvector alias' => ['pgvector/pgvector:pg17', ['CMD-SHELL', 'pg_isready'], ['CMD-SHELL', 'pg_isready -h localhost']],
+        ];
+    }
+
+    #[DataProvider('readinessChecksLeftAlone')]
+    public function test_a_readiness_check_that_already_names_a_host_or_is_not_postgres_is_left_alone(array $service): void
+    {
+        $hardened = ServiceHardener::harden('db', $service);
+
+        $this->assertSame($service['healthcheck']['test'], $hardened['healthcheck']['test']);
+    }
+
+    /** @return array<string, array{array<string, mixed>}> */
+    public static function readinessChecksLeftAlone(): array
+    {
+        $pg = static fn (mixed $test, array $more = []): array => [['image' => 'postgres:17', 'healthcheck' => ['test' => $test], ...$more]];
+
+        return [
+            '-h' => $pg(['CMD-SHELL', 'pg_isready -h db -U app']),
+            '-h glued' => $pg(['CMD', 'pg_isready', '-hdb']),
+            '--host' => $pg(['CMD', 'pg_isready', '--host=localhost']),
+            'conninfo' => $pg(['CMD-SHELL', 'pg_isready -d "host=db dbname=app"']),
+            'uri' => $pg(['CMD-SHELL', 'pg_isready -d postgres://app@db/app']),
+            'PGHOST in the command' => $pg(['CMD-SHELL', 'PGHOST=db pg_isready']),
+            'PGHOST in the environment' => $pg(['CMD', 'pg_isready'], ['environment' => ['PGHOST' => '/tmp']]),
+            'another check' => $pg(['CMD-SHELL', 'psql -U app -c "select 1"']),
+            'NONE' => $pg(['NONE']),
+            'not postgres' => [['image' => 'mysql:8', 'healthcheck' => ['test' => ['CMD-SHELL', 'pg_isready']]]],
+            'a word containing it' => $pg(['CMD-SHELL', 'my_pg_isready.sh']),
+        ];
+    }
+
+    public function test_a_postgres_service_without_a_healthcheck_gets_none(): void
+    {
+        $this->assertArrayNotHasKey('healthcheck', ServiceHardener::harden('db', ['image' => 'postgres:17']));
     }
 
     /** An app logging every request filled the account's quota through an uncapped json-file log. */

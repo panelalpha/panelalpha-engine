@@ -5,11 +5,14 @@ label: Adminer
 priority: 934
 runtime: php
 port: 8000
-docroot: .
-# Adminer is not servable as it sits in the repository: there is no index.php
-# anywhere, and adminer/ holds .inc.php fragments rather than an entry point.
+docroot: public
+# Adminer is not servable as it sits in the repository: adminer/ holds .inc.php
+# fragments around a development index.php, not the distributed entry point.
 # The shipped artefact is a single file that compile.php concatenates, which is
 # why the plain PHP platform reaches it, finds no document root and serves 403.
+# The build puts that one file alone in public/, the document root: the
+# repository root holds compile.php, lang.php and the whole source, none of
+# which may be requested over the web (compile.php writes files when it runs).
 env:
   APP_ENV: production
   LOG_CHANNEL: stderr
@@ -24,5 +27,5 @@ detect:
 commands:
   - id: compile
     stage: build
-    description: 'compile.php inlines every driver, language and asset into one adminer.php -- the form Adminer is actually distributed and run in. It is renamed to index.php so the document root has an entry point; without it the build produces a file nobody can route to. Runs after the source is copied, which is the only point at which compile.php and adminer/ both exist.'
-    run: 'php compile.php && mv adminer.php index.php'
+    description: 'compile.php inlines every driver, language and asset into one file -- the form Adminer is actually distributed and run in: adminer.php on a -dev version, adminer-<version>.php on a release commit (a default branch sitting on "Release x.y.z"). It is moved to public/index.php, alone in the document root, so the site has an entry point and nothing else of the repository is published; without it the build produces a file nobody can route to. Runs after the source is copied, which is the only point at which compile.php and adminer/ both exist.'
+    run: 'php compile.php && mkdir -p public && mv "$(ls adminer.php adminer-*.php 2>/dev/null | head -n 1)" public/index.php'

@@ -22,6 +22,7 @@ class HostScriptReportTest extends TestCase
     {
         yield 'the tenant firewall' => [HostScriptReport::TENANT_NETWORK_FIREWALL];
         yield 'the host firewall' => [HostScriptReport::HOST_FIREWALL];
+        yield 'the quota module' => [HostScriptReport::QUOTA_MODULE];
     }
 
     #[DataProvider('failedFiles')]

@@ -39,6 +39,7 @@ class Handler extends ExceptionHandler
         ProjectBusyException::class,
         DeployBusyException::class,
         TunnelHostnameUnavailableException::class,
+        BackupContainerReadOnlyException::class,
     ];
 
     /**
@@ -60,6 +61,11 @@ class Handler extends ExceptionHandler
      */
     public function register()
     {
+        // The api group's JsonMiddleware sets `Accept: application/json` only once a
+        // route matched: a wrong method (405) or a refusal before it was answered
+        // with Laravel's HTML error page. Every /api answer is JSON, whatever the
+        // client sent.
+        $this->shouldRenderJsonWhen(static fn (Request $request): bool => $request->is('api', 'api/*') || $request->expectsJson());
         $this->map(ModelNotFoundException::class, fn (ModelNotFoundException $e) => self::modelNotFound($e));
         $this->renderConflictsAs409();
         $this->renderable(fn (DockerErrorException $e) => self::dockerError($e));
@@ -97,6 +103,13 @@ class Handler extends ExceptionHandler
             $e->getMessage(),
             ['code' => TunnelHostnameUnavailableException::CODE]
         ));
+        $this->renderable(fn (BackupContainerReadOnlyException $e, $request) => self::readOnlyContainer($e, $request));
+    }
+
+    /** A write or delete a read-only backup store refused, as a 409 naming the store. */
+    private static function readOnlyContainer(BackupContainerReadOnlyException $e, Request $request): JsonResponse
+    {
+        return Refusal::json(409, 'container', BackupContainerReadOnlyException::CODE, $e->getMessage(), self::project($request), ['container' => $e->container]);
     }
 
     /**
@@ -162,6 +175,7 @@ class Handler extends ExceptionHandler
         $lines = match (true) {
             $e instanceof ValidationException => collect($e->errors())->flatten()->all(),
             $e instanceof NotFoundException,
+            $e instanceof BackupContainerReadOnlyException,
             $e instanceof DeployAlreadyRunningException,
             $e instanceof DockerErrorException,
             $e instanceof GitException => [$e->getMessage()],

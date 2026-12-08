@@ -2,7 +2,9 @@
 
 namespace Tests\Integration\Task;
 
+use App\Exceptions\ProblemException;
 use App\Exceptions\TaskCancelledException;
+use App\Lib\Task\CodedFailure;
 use App\Models\Task;
 use App\Models\TaskLog;
 use Illuminate\Contracts\Queue\Job as QueueJob;
@@ -60,6 +62,53 @@ class AttachTaskTest extends SqliteTaskTestCase
         $this->assertSame(42, $result);
         $this->assertSame(0, Task::count());
         $this->assertSame(0, TaskLog::count());
+    }
+
+    public function test_a_failure_with_a_code_leaves_it_on_the_task_beside_the_sentence(): void
+    {
+        $coded = $this->failedWith(new CodedFailure('checksum_mismatch', 'Checksum mismatch'));
+        $wrapped = $this->failedWith(new RuntimeException('Restore failed: Checksum mismatch', 0, new CodedFailure('checksum_mismatch', 'Checksum mismatch')));
+        $refused = $this->failedWith(ProblemException::conflict('name', 'template_exists', 'The store already holds a template named shop.'));
+        $plain = $this->failedWith(new RuntimeException('disk full'));
+
+        $this->assertSame(['Checksum mismatch', 'checksum_mismatch'], [$coded['error'], $coded['error_code']]);
+        $this->assertSame(['Restore failed: Checksum mismatch', 'checksum_mismatch'], [$wrapped['error'], $wrapped['error_code']]);
+        $this->assertSame('template_exists', $refused['error_code']);
+        $this->assertSame('disk full', $plain['error']);
+        $this->assertArrayNotHasKey('error_code', $plain);
+    }
+
+    public function test_a_failure_leaves_the_facts_it_names_on_the_task_and_never_the_task_s_own_fields(): void
+    {
+        $coded = $this->failedWith(new CodedFailure('backup_key_mismatch', 'Key not held', facts: ['key_fingerprint' => 'aaaaaaaaaaaaaaaa', 'error' => 'x', 'error_code' => 'y', 'list' => ['a']]));
+        $wrapped = $this->failedWith(new RuntimeException('Restore failed', 0, new CodedFailure('backup_key_mismatch', 'Key not held', facts: ['key_fingerprint' => 'bbbbbbbbbbbbbbbb'])));
+        $refused = $this->failedWith(ProblemException::one('source.name', 'backup_key_mismatch', 'Key not held', ['key_fingerprint' => 'cccccccccccccccc', 'stage' => 'cloning']));
+        $deploy = $this->failedWith(ProblemException::deploy('build_failed', 'The build failed', 'build'));
+
+        $this->assertSame(['aaaaaaaaaaaaaaaa', 'Key not held', 'backup_key_mismatch'], [$coded['key_fingerprint'], $coded['error'], $coded['error_code']]);
+        $this->assertArrayNotHasKey('list', $coded);
+        $this->assertSame(['bbbbbbbbbbbbbbbb', 'Restore failed', 'backup_key_mismatch'], [$wrapped['key_fingerprint'], $wrapped['error'], $wrapped['error_code']]);
+        $this->assertSame('cccccccccccccccc', $refused['key_fingerprint']);
+        $this->assertArrayNotHasKey('stage', $refused);
+        $this->assertSame('build_failed', $deploy['error_code']);
+        $this->assertArrayNotHasKey('stage', $deploy);
+        $this->assertArrayNotHasKey('deploy_log_offset', $deploy);
+    }
+
+    /** @return array<string, mixed> the details of a task whose work threw $e */
+    private function failedWith(\Throwable $e): array
+    {
+        $task = Task::start(jobType: StubTaskJob::class, queue: 'default');
+        $job = new StubTaskJob();
+        $job->attachTask($task);
+        try {
+            $job->runTask(static fn () => throw $e);
+            $this->fail('The work did not throw.');
+        } catch (\Throwable $thrown) {
+            $this->assertSame($e, $thrown);
+        }
+
+        return $task->refresh()->details ?? [];
     }
 
     public function test_missing_task_row_is_treated_as_unattached(): void

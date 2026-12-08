@@ -373,6 +373,44 @@ class AppCredentialDeliveryTest extends TestCase
         $this->assertFileDoesNotExist($this->home . '/' . AppCredentials::ENV_FILE);
     }
 
+    /** A restore in place brought back the file as it was backed up; the login the project holds now is written over it. */
+    public function test_the_stored_login_is_written_again_over_a_file_that_came_back_from_a_backup(): void
+    {
+        $stored = [
+            'fields' => [
+                'DEMO_ADMIN_USER' => ['kind' => 'username', 'value' => 'admin'],
+                'DEMO_ADMIN_PASSWORD' => ['kind' => 'password', 'value' => 'the-one-held-now'],
+            ],
+            'login_path' => '/login',
+            'created_at' => '2026-11-01T00:00:00+00:00',
+            'seeded' => true,
+        ];
+        $model = $this->model();
+        $model->setAppCredentials($stored);
+        $model->save();
+        mkdir($this->home . '/.panelalpha', 0700);
+        $file = $this->home . '/' . AppCredentials::ENV_FILE;
+        file_put_contents($file, "DEMO_ADMIN_USER='admin'\nDEMO_ADMIN_PASSWORD='as-backed-up'\n");
+
+        (new ProjectAggregate($this->system, $model))->deliverStoredAppCredentials();
+
+        $this->assertSame(AppCredentials::envFile($stored), file_get_contents($file));
+        $this->assertSame(0600, fileperms($file) & 0777);
+        $this->assertFileExists($this->home . '/' . AppCredentials::SEEDED_MARKER);
+        $this->assertSame($stored, $model->fresh()?->getAppCredentials(), 'the record is not changed');
+    }
+
+    public function test_a_project_holding_no_login_leaves_a_file_that_came_back_as_it_is(): void
+    {
+        mkdir($this->home . '/.panelalpha', 0700);
+        $file = $this->home . '/' . AppCredentials::ENV_FILE;
+        file_put_contents($file, "DEMO_ADMIN_PASSWORD='as-backed-up'\n");
+
+        (new ProjectAggregate($this->system, $this->model()))->deliverStoredAppCredentials();
+
+        $this->assertSame("DEMO_ADMIN_PASSWORD='as-backed-up'\n", file_get_contents($file));
+    }
+
     private function writeProject(string $yaml, ?string $prepare): void
     {
         file_put_contents($this->projectDir . '/index.html', '<!DOCTYPE html><title>x</title>');

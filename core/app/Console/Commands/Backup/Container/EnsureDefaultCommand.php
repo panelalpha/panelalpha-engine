@@ -7,8 +7,8 @@ use Illuminate\Console\Command;
 use Throwable;
 
 /**
- * Gives a host with no store the local one the engine backs up into, so a
- * panel can back a project up without being configured first.
+ * Gives a host with no store it can write into the local one the engine backs
+ * up into, so a panel can back a project up without being configured first.
  */
 class EnsureDefaultCommand extends Command
 {
@@ -18,14 +18,19 @@ class EnsureDefaultCommand extends Command
 
     protected $signature = 'backup:container:ensure-default';
 
-    protected $description = 'Create the default local backup container when the host has none';
+    protected $description = 'Create the default local backup container when the host has none to write into';
 
     public function handle(): int
     {
-        $existing = BackupContainer::query()->orderBy('id')->first();
+        $existing = BackupContainer::query()->where('read_only', false)->orderBy('id')->first();
         if ($existing !== null) {
             $existing->claimDefaultWhenNone();
             $this->info("A backup container already exists ({$existing->name}); nothing created.");
+
+            return 0;
+        }
+        if (BackupContainer::query()->where('name', self::NAME)->exists()) {
+            $this->info("The backup container '".self::NAME."' is read-only and no other one can be written into; nothing created.");
 
             return 0;
         }

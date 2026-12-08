@@ -16,7 +16,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Description(<<<'MARKDOWN'
     Test backup container connectivity
 
-    Writes and removes a probe file. A failure answers 422 with `message`: the driver, host and location, then the storage's own error, its secrets masked.
+    Writes and removes a probe file; for a read-only store it lists the location instead and writes nothing. A failure answers 422 with `message`: the driver, host and location, then the storage's own error, its secrets masked.
     MARKDOWN)]
 #[IsDestructive]
 class BackupContainerTestTool extends ApiTool

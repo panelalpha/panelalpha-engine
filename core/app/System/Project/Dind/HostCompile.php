@@ -37,6 +37,7 @@ use App\Lib\Deploy\Platform\Runtime\MissingBuildTool;
 use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
 use App\Lib\Deploy\Platform\Runtime\PhpRuntime;
+use App\Lib\Deploy\Platform\Runtime\Python\BuildTooling;
 use App\Lib\Deploy\Platform\Runtime\PythonRuntime;
 use App\Lib\Deploy\Platform\Runtime\Requirement;
 use App\Lib\Deploy\Platform\Runtime\Ruby\RubyApp;
@@ -383,8 +384,9 @@ class HostCompile
     }
 
     /**
-     * Compile, again on another JDK when the build refuses this one, and a failed bun compile on Node when
-     * $mayRetryOnNode, never where node_modules ships: that would leave bun-only packages for Node.
+     * Compile, again on another JDK when the build refuses this one, in the Debian Go image when a Go build needs cgo,
+     * and a failed bun compile on Node when $mayRetryOnNode, never where node_modules ships: that would leave bun-only
+     * packages for Node.
      *
      * @param  array<string, mixed>  $decision
      */
@@ -407,10 +409,13 @@ class HostCompile
             $this->runContainer($projectDir, $image, $installCmd, $buildCmd, $recipeEnv, $isolateNodeModules, $isNode, $appRoot, $this->engineSteps($decision, $projectDir));
         } catch (\Exception $e) {
             $jdkImage = $e instanceof DeployCancelledException ? null : self::retryJdkImage($decision, $e->getMessage());
+            $cgoImage = $e instanceof DeployCancelledException ? null : self::retryCgoImage($decision, $image, $e->getMessage());
             $unfrozen = $isNode ? self::unfrozenInstallAfter($e, $installCmd) : null;
-            $toolchainImage = $isNode ? self::toolchainImageAfter($e, $image) : null;
+            $toolchainImage = $isNode ? $this->toolchainImageAfter($e, $image) : null;
             if ($jdkImage !== null) {
                 $this->compileOnOtherJdk($decision, $projectDir, $jdkImage, $installCmd, $buildCmd, $recipeEnv, $appRoot);
+            } elseif ($cgoImage !== null) {
+                $this->compileWithCgo($decision, $e, $projectDir, $image, $cgoImage, $installCmd, $buildCmd, $recipeEnv, $appRoot);
             } elseif ($unfrozen !== null) {
                 $this->compileWithoutFrozenLockfile($logger, $projectDir, $image, $installCmd, $buildCmd, $recipeEnv, $isolateNodeModules, $appRoot);
             } elseif ($toolchainImage !== null) {
@@ -485,15 +490,31 @@ class HostCompile
         $this->runContainer($projectDir, $image, $unfrozen, $build, $env, $isolateNodeModules, true, $appRoot, StaleLockfile::keptSteps($install));
     }
 
-    /** The full image of a slim $image whose compile died on a program only the full one carries. */
-    private static function toolchainImageAfter(\Exception $failure, string $image): ?string
+    /**
+     * The full image of a slim $image whose compile died on a program only the full one carries; for the bun
+     * image, which has no full variant, the bun image with that program installed (bldrs-ai/Share's version
+     * stamp runs `git rev-parse`), on top of the node-gyp toolchain when $image already carried it.
+     */
+    private function toolchainImageAfter(\Exception $failure, string $image): ?string
     {
-        $toolchain = NodeRuntime::toolchainImage($image);
-        if ($toolchain === $image || $failure instanceof DeployCancelledException) {
+        if ($failure instanceof DeployCancelledException) {
             return null;
         }
+        $tool = MissingBuildTool::in($failure->getMessage());
+        if ($tool === null) {
+            return null;
+        }
+        if (HostNodeBuild::isBunImage($image)) {
+            $packages = trim($image) === HostNodeBuild::BUN_IMAGE ? [] : HostNodeBuild::TOOLCHAIN_PACKAGES;
+            $packages[] = MissingBuildTool::aptPackage($tool);
+            $tools = $this->project->innerDocker()->bases()
+                ->ensureNodeBuildTools(HostNodeBuild::BUN_IMAGE, array_values(array_unique($packages)));
 
-        return MissingBuildTool::in($failure->getMessage()) === null ? null : $toolchain;
+            return $tools === $image ? null : $tools;
+        }
+        $toolchain = NodeRuntime::toolchainImage($image);
+
+        return $toolchain === $image ? null : $toolchain;
     }
 
     /**
@@ -510,7 +531,7 @@ class HostCompile
         bool $isolateNodeModules,
         string $appRoot = ''
     ): void {
-        $logger?->info('The build ran '.MissingBuildTool::in($failure->getMessage()).', which the slim image lacks; compiling again in '.$image);
+        $logger?->info('The build ran '.MissingBuildTool::in($failure->getMessage()).', which its image lacks; compiling again in '.$image);
         $this->runContainer($projectDir, $image, $install, $build, $env, $isolateNodeModules, true, $appRoot);
     }
 
@@ -760,14 +781,59 @@ class HostCompile
     {
         foreach (array_unique([$appRoot, '']) as $candidate) {
             $root = $this->packageJson($projectDir, $candidate);
-            $pnpmWorkspace = $this->project->projectTree()
-                ->readIn($projectDir, self::subtreePrefix($candidate).'pnpm-workspace.yaml') !== null;
-            if ($root !== null && JsPackageManager::isJsWorkspace($root, $pnpmWorkspace ? ['pnpm-workspace.yaml' => true] : [])) {
-                return ['package' => $root, 'root' => $candidate, 'workspace' => true];
+            if ($root === null) {
+                continue;
             }
+            $prefix = self::subtreePrefix($candidate);
+            $pnpmWorkspace = $this->project->projectTree()
+                ->readIn($projectDir, $prefix.'pnpm-workspace.yaml') !== null;
+            if (! JsPackageManager::isJsWorkspace($root, $pnpmWorkspace ? ['pnpm-workspace.yaml' => true] : [])) {
+                continue;
+            }
+            if (! $this->workspaceBuildsSomething($projectDir, $prefix, $root, $pnpmWorkspace)) {
+                continue;
+            }
+
+            return ['package' => $root, 'root' => $candidate, 'workspace' => true];
         }
 
         return null;
+    }
+
+    /**
+     * Whether running `build` across the members can do anything at all.
+     *
+     * `npm run build --workspaces` is a hard failure — `npm error No workspaces found!` — when every declared
+     * glob matches nothing, and `--if-present` then builds nothing for a member that exists but declares no
+     * `build`. afterlogic/aurora-files is both at once: its only entry is `modules/CoreWebclient`, installed by
+     * Composer (so absent from the checkout the pass reads), and that module carries no `build` script — its
+     * assets come from the root's `js:build`. Nothing to run, so the pass is skipped instead of failing the
+     * deploy after a fifteen-minute Composer install.
+     *
+     * A glob cannot be resolved here, and members pnpm lists in its own file are not read here either: both are
+     * assumed to build, as before.
+     *
+     * @param  array<string, mixed>  $root  the workspace root package.json, decoded
+     */
+    private function workspaceBuildsSomething(string $projectDir, string $prefix, array $root, bool $pnpmWorkspace): bool
+    {
+        $declared = JsPackageManager::workspaces($root);
+        if ($declared === []) {
+            return $pnpmWorkspace;
+        }
+
+        foreach ($declared as $workspace) {
+            if (str_contains($workspace, '*')) {
+                return true;
+            }
+            $member = $this->packageJson($projectDir, $prefix.$workspace);
+            $scripts = is_array($member['scripts'] ?? null) ? $member['scripts'] : [];
+            if (is_string($scripts['build'] ?? null) && trim($scripts['build']) !== '') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -817,7 +883,7 @@ class HostCompile
             $this->runContainer($projectDir, $image, $installCmd, $buildCmd, $recipeEnv, $cached, true, $frontend['root']);
         } catch (\Exception $e) {
             $unfrozen = self::unfrozenInstallAfter($e, $installCmd);
-            $toolchainImage = self::toolchainImageAfter($e, $image);
+            $toolchainImage = $this->toolchainImageAfter($e, $image);
             if ($unfrozen !== null) {
                 $this->compileWithoutFrozenLockfile($logger, $projectDir, $image, $installCmd, $buildCmd, $recipeEnv, $cached, $frontend['root']);
             } elseif ($toolchainImage !== null) {
@@ -981,21 +1047,46 @@ class HostCompile
         if ($strategy === Strategies::JAVA && $declared !== '') {
             return $this->javaCompileImage($declared, $projectDir);
         }
+        if ($strategy === Strategies::PYTHON || $strategy === Strategies::DJANGO) {
+            return $this->pythonCompileImage($declared, $projectDir);
+        }
 
         return PythonBase::imageFor($this->project, $projectDir, $declared);
     }
 
     /**
+     * Python builds in the shared base carrying the headers a source build needs ({@see PythonBase}), plus
+     * Node when the project's own setup script builds a frontend (omnigent's web UI). Only the build gets
+     * Node: the wheel carries what it produced, and the container still runs the recipe's image.
+     */
+    private function pythonCompileImage(string $declared, string $projectDir): string
+    {
+        $image = PythonBase::imageFor($this->project, $projectDir, $declared);
+        $node = BuildTooling::nodeImageFor($projectDir);
+
+        return $node === null
+            ? $image
+            : ($this->project->innerDocker()->bases()->ensureNodeBuild($image, $node) ?? $image);
+    }
+
+    /**
      * Rust compiles in the full image (slim has no g++, make, pkg-config or OpenSSL headers), plus the tools
-     * its build scripts call; {@see bundleRustRuntimeLibraries()} covers the gap.
+     * its build scripts call; {@see bundleRustRuntimeLibraries()} covers the gap. A project's own build script
+     * that runs npm or pnpm needs a Node toolchain beside cargo, which no apt package here provides.
      */
     private function rustCompileImage(string $declared, string $projectDir): string
     {
         $image = RustRuntime::compileImage($declared);
         $tools = RustBuildTools::packages($projectDir);
+        if ($tools !== []) {
+            $image = $this->project->innerDocker()->bases()->ensureRustBuild($image, $tools) ?? $image;
+        }
+        $node = RustBuildTools::nodeImageFor($projectDir);
+        if ($node !== null) {
+            return $this->project->innerDocker()->bases()->ensureNodeBuild($image, $node) ?? $image;
+        }
 
-        return $tools === [] ? $image
-            : ($this->project->innerDocker()->bases()->ensureRustBuild($image, $tools) ?? $image);
+        return $image;
     }
 
     /**
@@ -1096,6 +1187,52 @@ class HostCompile
             $jdkImage,
             $this->project->userModel()->getChownString()
         );
+    }
+
+    /**
+     * The Debian Go image for a Go compile in the alpine one that failed on packages it needs cgo for
+     * ({@see GoRuntime::cgoDiagnosis()}); null for any other failure, strategy or image, an operator's own included.
+     *
+     * @param  array<string, mixed>  $decision
+     */
+    public static function retryCgoImage(array $decision, string $image, string $failure): ?string
+    {
+        if (($decision['strategy'] ?? null) !== Strategies::GO
+            || trim((string) ($decision['image'] ?? '')) !== $image
+            || GoRuntime::cgoPackages($failure) === []
+        ) {
+            return null;
+        }
+
+        return GoRuntime::cgoImage($image);
+    }
+
+    /**
+     * Compile again where cgo works, then run the app there: the binary links glibc, which alpine lacks.
+     *
+     * @param  array<string, mixed>  $decision
+     * @param  array<string, mixed>  $env
+     */
+    private function compileWithCgo(
+        array $decision,
+        \Exception $failure,
+        string $projectDir,
+        string $image,
+        string $cgoImage,
+        string $install,
+        string $build,
+        array $env,
+        string $appRoot
+    ): void {
+        $logger = $this->project->shell()->logger();
+        $logger?->info(
+            'The Go build needs cgo for '.implode(', ', GoRuntime::cgoPackages($failure->getMessage()))
+            ." and {$image} has no C compiler; compiling again in {$cgoImage}, which the app then runs on"
+        );
+        $this->runContainer($projectDir, $cgoImage, $install, $build, $env, false, false, $appRoot, $this->engineSteps($decision, $projectDir));
+        if (! $this->project->composeWriter()->replaceAppImage($image, $cgoImage, $this->project->userModel()->getChownString())) {
+            $logger?->warn("Could not point the app at {$cgoImage}; it may not start on {$image}");
+        }
     }
 
     /**
@@ -1639,7 +1776,13 @@ class HostCompile
     private function hostBuildFailure(Process $process, string $fallback): HostBuildFailedException
     {
         $message = FailureOutput::fromStreams($process->getErrorOutput(), $process->getOutput());
-        if ($process->getExitCode() === 137 || str_contains($process->getErrorOutput(), DindHostBuilder::OOM_REPORT)) {
+        if (str_contains($process->getErrorOutput(), DindHostBuilder::SERVER_OOM_REPORT)) {
+            $message = 'The server ran out of memory during the host build, and the kernel killed the build while its '
+                .'container was below its limit of '.$this->hostBuilder()->memoryLimitMb().' MB. The memory went to '
+                .'the server\'s other projects and builds; neither DEPLOY_BUILD_MEMORY nor the project\'s memory limit '
+                .'would have helped.'
+                .($message === '' ? '' : "\n".$message);
+        } elseif ($process->getExitCode() === 137 || str_contains($process->getErrorOutput(), DindHostBuilder::OOM_REPORT)) {
             $message = 'The host build container ran out of memory at its limit of '
                 .$this->hostBuilder()->memoryLimitMb().' MB and the kernel killed the build. That limit is set '
                 .'for the server (DEPLOY_BUILD_MEMORY), not by the project\'s memory limit.'

@@ -201,6 +201,8 @@ final class DockerBrokerCases
         yield 'attach' => [fn () => $account()->attach('dind', user: '1001:1001', workDir: '/home/alice/project'), false];
         yield 'engineUpWithoutDependencies' => [fn () => Privileged::engineCompose(self::ENGINE)->upWithoutDependencies('registry-proxy'), false];
         yield 'sitesDbCacheSizes' => [fn () => Privileged::engineCompose(self::ENGINE)->sitesDbCacheSizes(), false];
+        yield 'sitesPgsqlReady' => [fn () => Privileged::engineCompose(self::ENGINE)->sitesPgsqlReady(), false];
+        yield 'sitesPgsqlRemove' => [fn () => Privileged::engineCompose(self::ENGINE)->sitesPgsqlRemove(), false];
     }
 
     /** @return iterable<string, array{\Closure(): list<string>, bool}> */
@@ -211,17 +213,27 @@ final class DockerBrokerCases
         $logins = ['alice', 'bob_2'];
 
         yield 'engineRunningServices' => [fn () => $s()->runningServices(), false];
+        yield 'engineWebserverContainers' => [fn () => $s()->webserverContainers(), false];
         yield 'nginxConfigTest' => [fn () => $s()->nginxConfigTest(), true];
         yield 'apacheConfigTest' => [fn () => $s()->apacheConfigTest(), true];
         yield 'openTcpSockets' => [fn () => $s()->openTcpSockets(), false];
         yield 'nginxReload' => [fn () => $s()->nginxReload(), false];
+        yield 'nginxVersion' => [fn () => $s()->nginxVersion(), false];
         yield 'modsecurityNginxCheck' => [fn () => $s()->modsecurityNginxCheck($testDir), true];
         yield 'modsecurityApacheCheck' => [fn () => $s()->modsecurityApacheCheck($testDir), true];
         yield 'apacheGraceful' => [fn () => $s()->apacheGraceful(), false];
         yield 'apacheRestart' => [fn () => $s()->apacheRestart(), false];
+        yield 'apacheVersion' => [fn () => $s()->apacheVersion(), false];
         yield 'litespeedControl' => [fn () => $s()->litespeedControl('condrestart'), false];
         yield 'litespeedVersion' => [fn () => $s()->litespeedVersion(), false];
         yield 'litespeedConfigTest' => [fn () => $s()->litespeedConfigTest(), false];
+        yield 'phpServerApacheGraceful' => [fn () => $s()->phpServerApacheGraceful(), false];
+        yield 'phpServerApacheRestart' => [fn () => $s()->phpServerApacheRestart(), false];
+        yield 'phpServerNginxReload' => [fn () => $s()->phpServerNginxReload(), false];
+        yield 'phpServerLitespeedControl' => [fn () => $s()->phpServerLitespeedControl('condrestart'), false];
+        yield 'phpServerNginxVersion' => [fn () => $s()->phpServerNginxVersion(), false];
+        yield 'phpServerApacheVersion' => [fn () => $s()->phpServerApacheVersion(), false];
+        yield 'phpServerLitespeedVersion' => [fn () => $s()->phpServerLitespeedVersion(), false];
         yield 'litespeedResetAdminPassword' => [fn () => $s()->litespeedResetAdminPassword(), false];
         yield 'eximUpdateConfig' => [fn () => $s()->eximUpdateConfig(), false];
         yield 'eximRestart' => [fn () => $s()->eximRestart(), false];

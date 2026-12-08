@@ -131,6 +131,23 @@ class BuildContextIgnoreWriterTest extends TestCase
         $this->assertTrue(BuildContextIgnore::isEngineWritten($this->read('Dockerfile.dockerignore')));
     }
 
+    /**
+     * saasyland's changelog runs `git log` from a Vite plugin no scan reaches; the history the app config
+     * asks for has to reach the build, or the fetch was for nothing.
+     */
+    public function test_an_app_config_asking_for_the_full_history_keeps_git(): void
+    {
+        mkdir($this->project . '/.panelalpha');
+        $this->put('.panelalpha/panelalpha.yaml', "git:\n  history: full\n");
+        $this->put('panelalpha.Dockerfile', "FROM oven/bun:1\nCOPY . .\nRUN bun run build\n");
+
+        $this->writer()->write($this->project, 'panelalpha.Dockerfile', true, null);
+
+        $written = $this->read('panelalpha.Dockerfile.dockerignore');
+        $this->assertDoesNotMatchRegularExpression('/^\.git$/m', $written);
+        $this->assertMatchesRegularExpression('/^docker-compose\.panelalpha\.yml$/m', $written);
+    }
+
     private function writer(): BuildContextIgnoreWriter
     {
         $model = new ModelsUser();
@@ -182,6 +199,11 @@ class BuildContextIgnoreWriterTest extends TestCase
                     public function fileGetContents(string $path): string
                     {
                         return (string) file_get_contents($path);
+                    }
+
+                    public function directoryExists(string $path): bool
+                    {
+                        return is_dir($path);
                     }
 
                     public function writeFileReplacingPath(string $path, string $contents, ?string $chown = null, ?string $chmod = null): void

@@ -94,6 +94,75 @@ final class SourceSpec
         ];
     }
 
+    /** The project a `backup` source names in the store. */
+    public function backupProject(): ?string
+    {
+        return $this->string('project');
+    }
+
+    /** The backup's id, as the engine that wrote it numbered it. */
+    public function backupId(): ?string
+    {
+        $backup = $this->fields['backup'] ?? null;
+
+        return is_int($backup) ? (string) $backup : $this->string('backup');
+    }
+
+    /** The store of a template or of a project's backup: its id or its name, as sent. */
+    public function templateContainer(): ?string
+    {
+        $container = $this->fields['container'] ?? null;
+
+        return is_int($container) ? (string) $container : $this->string('container');
+    }
+
+    public function templateName(): ?string
+    {
+        return $this->string('name');
+    }
+
+    /** @return array<string, mixed>|null the administrator a WordPress template is to get, as sent */
+    public function templateWordpress(): ?array
+    {
+        $wordpress = $this->fields['wordpress'] ?? null;
+
+        return is_array($wordpress) ? $wordpress : null;
+    }
+
+    public function image(): ?string
+    {
+        return $this->type === CreateShape::SOURCE_IMAGE ? $this->string('image') : null;
+    }
+
+    public function port(): ?int
+    {
+        $port = $this->fields['port'] ?? null;
+
+        return is_int($port) ? $port : null;
+    }
+
+    /** @return array<string, string> volume name => path in the container */
+    public function volumes(): array
+    {
+        $volumes = $this->fields['volumes'] ?? null;
+
+        return is_array($volumes) ? array_map('strval', array_filter($volumes, 'is_string')) : [];
+    }
+
+    /** @return string|list<string>|null */
+    public function command(): string|array|null
+    {
+        $command = $this->fields['command'] ?? null;
+
+        return is_array($command) ? array_values(array_map('strval', $command)) : $this->string('command');
+    }
+
+    /** An image's registry login name; its token is {@see token()}. */
+    public function registryUsername(): ?string
+    {
+        return $this->type === CreateShape::SOURCE_IMAGE && $this->authType() === CreateShape::AUTH_TOKEN ? $this->authString('username') : null;
+    }
+
     private function string(string $key): ?string
     {
         return self::trimmed($this->fields[$key] ?? null);

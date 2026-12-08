@@ -50,16 +50,25 @@ class CreateStaging implements ShouldQueue
                 throw new \RuntimeException("Staging '{$this->destUsername}' has no live parent.");
             }
 
+            $this->logTaskStep("Staging copy of '{$source->username}' into '{$dest->username}' started"
+                .($this->copyDatabases ? '' : ', without its databases'));
             $result = (new System)->projects()->copy(
                 $source->username,
                 $dest->username,
                 $this->copyDatabases,
-                fn (string $line) => $this->logTask($line),
+                fn (string $line) => $this->logTaskStep($line),
             );
 
+            $databases = $result?->databasePairs() ?? [];
+            $warnings = $result?->warnings ?? [];
+            foreach ($warnings as $warning) {
+                $this->logTaskStep((string) $warning, 'warning');
+            }
+            $this->logTaskStep('Staging copy completed'.($this->copyDatabases ? ': '.count($databases).' database(s) copied' : ''));
+
             $this->task()?->mergeDetails([
-                'databases' => $result?->databasePairs() ?? [],
-                'warnings' => $result?->warnings ?? [],
+                'databases' => $databases,
+                'warnings' => $warnings,
             ]);
         });
     }

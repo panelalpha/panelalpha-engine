@@ -78,6 +78,18 @@ YAML
         }
     }
     /** Docs' `createbuckets`: yhub waits for it to finish, the backend only for it to start; it exits 0 and must stay down. */
+    public function test_a_system_projects_services_are_left_without_the_default_cpu_cap(): void
+    {
+        $compose = ['services' => ['panel' => ['image' => 'acme/panel'], 'pinned' => ['image' => 'acme/x', 'cpus' => '2']]];
+
+        $system = ComposeHarden::applyReporting($compose, systemProject: true)['compose']['services'];
+        $customer = ComposeHarden::applyReporting($compose)['compose']['services'];
+
+        $this->assertArrayNotHasKey('cpus', $system['panel']);
+        $this->assertSame('2', $system['pinned']['cpus']);
+        $this->assertSame('0.75', $customer['panel']['cpus']);
+    }
+
     public function test_a_job_waited_on_to_finish_by_one_service_and_to_start_by_another_is_not_restarted(): void
     {
         $compose = ['services' => [

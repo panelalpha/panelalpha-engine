@@ -94,7 +94,7 @@ put /opt/engine/webserver-config/litespeed/vhosts/app-lite-aa.conf 994:994
 <<< end of /opt/engine/webserver-config/litespeed/vhosts/app-lite-aa.conf
 exec ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/opt/engine/webserver-logs/litespeed/app-lite-aa"]
 run ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/home/alice/alice.test/.lscache"]
-run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:alice","/home/alice/alice.test/.lscache"]
+run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:1003","/home/alice/alice.test/.lscache"]
 run ["test","-e","/opt/engine/users/alice/ssl-certs/alice.test.pem"]
 put /opt/engine/webserver-config/litespeed/vhosts/alice.test.xml 994:994
 <?xml version="1.0" encoding="UTF-8"?>
@@ -222,6 +222,8 @@ put /opt/engine/webserver-config/litespeed/vhosts/alice.test.xml 994:994
     <enable>1</enable>
     <logLevel>0</logLevel>
     <rules>
+# Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]
 RewriteCond %{QUERY_STRING} pmassotoken=
 RewriteRule .* - [E=pmapass:1]
 RewriteCond %{HTTP_COOKIE} PMASignonSession
@@ -252,7 +254,7 @@ RewriteRule ^/phpmyadmin/(.*)$ http://alice-phpmyadmin/$1 [P,L]
 run ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/opt/engine/webserver-logs/litespeed/alice.test"]
 run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:www-data","/opt/engine/webserver-logs/litespeed/alice.test"]
 run ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/home/bob/bob.test/.lscache"]
-run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody:bob","/home/bob/bob.test/.lscache"]
+run ["/usr/local/lib/panelalpha/pa-root","files.changeOwnerRecursively","--","nobody","/home/bob/bob.test/.lscache"]
 run ["test","-e","/opt/engine/users/bob/ssl-certs/bob.test.pem"]
 run ["test","-e","/opt/engine/users/bob/ssl-certs/bob.test.key"]
 put /opt/engine/webserver-config/litespeed/vhosts/bob.test.xml 994:994
@@ -396,6 +398,8 @@ RewriteRule ^ - [R=503,L]
     <enable>1</enable>
     <logLevel>0</logLevel>
     <rules>
+# Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]
 RewriteCond %{QUERY_STRING} pmassotoken=
 RewriteRule .* - [E=pmapass:1]
 RewriteCond %{HTTP_COOKIE} PMASignonSession
@@ -461,7 +465,7 @@ put /opt/engine/webserver-config/litespeed/vhosts/fallback.xml 994:994
     <enable>1</enable>
     <rules>
 RewriteCond %{REQUEST_URI} !^/404\.html$
-RewriteRule .* /404.html [L]
+RewriteRule .* /.panelalpha-no-site [L]
     </rules>
   </rewrite>
 </virtualHostConfig>
@@ -470,193 +474,18 @@ exec ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/opt/eng
 put /opt/engine/webserver-config/litespeed/httpd_config.xml -
 <?xml version="1.0" encoding="UTF-8"?>
 <httpServerConfig>
+  <!-- panelalpha-cloudflare-realip-begin -->
+<useIpInProxyHeader>0</useIpInProxyHeader>
+<!-- panelalpha-cloudflare-realip-end -->
   <serverName>engine</serverName>
   <security>
     <censorshipControl>
       <enableCensorship>0</enableCensorship>
     </censorshipControl>
     <accessDenyDir>/</accessDenyDir>
-  </security>
-  <listenerList>
-<listener>
-  <name>198.51.100.10</name>
-  <address>198.51.100.10:80</address>
-  <secure>0</secure>
-  <vhostMapList>
-    <vhostMap>
-      <vhost>alice.test</vhost>
-      <domain>alice.test, www.alice.test</domain>
-    </vhostMap>
-    <vhostMap>
-      <vhost>bob.test</vhost>
-      <domain>bob.test</domain>
-    </vhostMap>
-    <vhostMap>
-      <vhost>app-lite-aa</vhost>
-      <domain>*</domain>
-    </vhostMap>
-    <vhostMap>
-      <vhost>fallback</vhost>
-      <domain>*</domain>
-    </vhostMap>
-  </vhostMapList>
-</listener>
-
-<listener>
-  <name>198.51.100.10-SSL</name>
-  <address>198.51.100.10:443</address>
-  <reusePort>1</reusePort>
-  <secure>1</secure>
-  <keyFile>/usr/local/lsws/admin/conf/webadmin.key</keyFile>
-  <certFile>/usr/local/lsws/admin/conf/webadmin.crt</certFile>
-  <vhostMapList>
-    <vhostMap>
-      <vhost>alice.test</vhost>
-      <domain>alice.test, www.alice.test</domain>
-    </vhostMap>
-    <vhostMap>
-      <vhost>bob.test</vhost>
-      <domain>bob.test</domain>
-    </vhostMap>
-    <vhostMap>
-      <vhost>app-lite-aa</vhost>
-      <domain>*</domain>
-    </vhostMap>
-    <vhostMap>
-      <vhost>fallback</vhost>
-      <domain>*</domain>
-    </vhostMap>
-  </vhostMapList>
-</listener>
-
-<listener>
-  <name>2001:db8::7</name>
-  <address>[2001:db8::7]:80</address>
-  <secure>0</secure>
-  <vhostMapList>
-    <vhostMap>
-      <vhost>alice.test</vhost>
-      <domain>alice.test, www.alice.test</domain>
-    </vhostMap>
-    <vhostMap>
-      <vhost>bob.test</vhost>
-      <domain>bob.test</domain>
-    </vhostMap>
-    <vhostMap>
-      <vhost>app-lite-aa</vhost>
-      <domain>*</domain>
-    </vhostMap>
-    <vhostMap>
-      <vhost>fallback</vhost>
-      <domain>*</domain>
-    </vhostMap>
-  </vhostMapList>
-</listener>
-
-<listener>
-  <name>2001:db8::7-SSL</name>
-  <address>[2001:db8::7]:443</address>
-  <reusePort>1</reusePort>
-  <secure>1</secure>
-  <keyFile>/usr/local/lsws/admin/conf/webadmin.key</keyFile>
-  <certFile>/usr/local/lsws/admin/conf/webadmin.crt</certFile>
-  <vhostMapList>
-    <vhostMap>
-      <vhost>alice.test</vhost>
-      <domain>alice.test, www.alice.test</domain>
-    </vhostMap>
-    <vhostMap>
-      <vhost>bob.test</vhost>
-      <domain>bob.test</domain>
-    </vhostMap>
-    <vhostMap>
-      <vhost>app-lite-aa</vhost>
-      <domain>*</domain>
-    </vhostMap>
-    <vhostMap>
-      <vhost>fallback</vhost>
-      <domain>*</domain>
-    </vhostMap>
-  </vhostMapList>
-</listener>
-
-<listener>
-  <name>listener-app-lite-ca</name>
-  <address>*:8443</address>
-  <reusePort>1</reusePort>
-  <secure>1</secure>
-  <keyFile>/opt/engine/crt/server.key</keyFile>
-  <certFile>/opt/engine/crt/server.cert</certFile>
-  <vhostMapList>
-    <vhostMap>
-      <vhost>app-lite-ca</vhost>
-      <domain>client.example.test</domain>
-    </vhostMap>
-  </vhostMapList>
-</listener>
-</listenerList>
-  <virtualHostList>
-<virtualHost>
-  <name>alice.test</name>
-  <vhRoot>/home/alice/alice.test/public_html</vhRoot>
-  <configFile>$SERVER_ROOT/conf/vhosts/alice.test.xml</configFile>
-  <allowSymbolLink>1</allowSymbolLink>
-  <enableScript>1</enableScript>
-  <restrained>1</restrained>
-  <setUIDMode>2</setUIDMode>
-  <chrootMode>0</chrootMode>
-</virtualHost>
-
-<virtualHost>
-  <name>bob.test</name>
-  <vhRoot>/home/bob/bob.test/web</vhRoot>
-  <configFile>$SERVER_ROOT/conf/vhosts/bob.test.xml</configFile>
-  <allowSymbolLink>1</allowSymbolLink>
-  <enableScript>1</enableScript>
-  <restrained>1</restrained>
-  <setUIDMode>2</setUIDMode>
-  <chrootMode>0</chrootMode>
-</virtualHost>
-
-<virtualHost>
-    <name>fallback</name>
-    <vhRoot>/opt/engine/webserver-config/document-root</vhRoot>
-    <configFile>$SERVER_ROOT/conf/vhosts/fallback.xml</configFile>
-    <allowSymbolLink>1</allowSymbolLink>
-    <enableScript>0</enableScript>
-    <restrained>1</restrained>
-</virtualHost>
-<virtualHost>
-  <name>app-lite-ca</name>
-  <vhRoot>/opt/engine/webserver-config/document-root</vhRoot>
-  <configFile>$SERVER_ROOT/conf/vhosts/app-lite-ca.conf</configFile>
-  <allowSymbolLink>1</allowSymbolLink>
-  <enableScript>0</enableScript>
-  <restrained>1</restrained>
-</virtualHost>
-<virtualHost>
-  <name>app-lite-aa</name>
-  <vhRoot>/opt/engine/webserver-config/document-root</vhRoot>
-  <configFile>$SERVER_ROOT/conf/vhosts/app-lite-aa.conf</configFile>
-  <allowSymbolLink>1</allowSymbolLink>
-  <enableScript>0</enableScript>
-  <restrained>1</restrained>
-</virtualHost></virtualHostList>
-</httpServerConfig>
-
-<<< end of /opt/engine/webserver-config/litespeed/httpd_config.xml
-put /opt/engine/webserver-config/litespeed/httpd_config.xml -
-<?xml version="1.0" encoding="UTF-8"?>
-<httpServerConfig>
-  <!-- panelalpha-cloudflare-realip-begin -->
-<useIpInProxyHeader>2</useIpInProxyHeader>
-<!-- panelalpha-cloudflare-realip-end -->
-<serverName>engine</serverName>
-  <security>
-    <censorshipControl>
-      <enableCensorship>0</enableCensorship>
-    </censorshipControl>
-    <accessDenyDir>/</accessDenyDir>
+    <accessControl>
+      <allow>ALL</allow>
+    </accessControl>
   </security>
   <listenerList>
 <listener>

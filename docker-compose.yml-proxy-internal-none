@@ -1,0 +1,3 @@
+# No internal nginx-proxy: nginx-proxy is itself the front on 80/443 (the default).
+# docker-compose.yml includes it through the host-state link docker-compose.yml-proxy-internal.
+services: {}

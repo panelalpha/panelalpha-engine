@@ -96,7 +96,7 @@ final class DeployLock
     }
 
     /** What to tell a second writer: the holder's own name when the lock file carries one. */
-    private static function busyMessage(string $username): string
+    public static function busyMessage(string $username): string
     {
         return match (self::heldBy($username)) {
             self::HOLDER_BACKUP => 'A backup is already running for this user.',

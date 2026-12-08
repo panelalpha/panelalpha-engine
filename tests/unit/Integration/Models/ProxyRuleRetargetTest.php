@@ -195,7 +195,8 @@ class ProxyRuleRetargetTest extends TestCase
         $updateBlock = substr($source, $applyPos, $nextPos - $applyPos);
 
         $retargetPos = strpos($updateBlock, 'ProxyRule::retargetServerName');
-        $createPos = strpos($updateBlock, '->create();');
+        // A rename skips the host render on create and renders once after the row swap, so the call takes an argument.
+        $createPos = strpos($updateBlock, '->create(');
         $this->assertNotFalse($retargetPos, 'project_update must retarget proxy rules on domain change');
         $this->assertNotFalse($createPos, 'project_update must still create the new domain vhost');
         $this->assertLessThan(

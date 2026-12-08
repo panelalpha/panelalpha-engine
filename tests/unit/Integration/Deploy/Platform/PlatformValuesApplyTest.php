@@ -121,6 +121,26 @@ class PlatformValuesApplyTest extends TestCase
         ]), ['strategy' => 'test', 'kept' => true]];
     }
 
+    /** @return array{0: PlatformManifest, 1: array<string, mixed>} */
+    protected function javaWithAntrunPython(): array
+    {
+        $this->write('pom.xml', '<project><packaging>pom</packaging></project>');
+        $this->write('ranger-util/pom.xml', '<project><build><plugins><plugin><artifactId>maven-antrun-plugin</artifactId>'
+            .'<configuration><target><exec executable="python3" failonerror="true"/></target></configuration>'
+            .'</plugin></plugins></build></project>');
+
+        return [PlatformRegistry::find('java'), ['strategy' => 'java']];
+    }
+
+    /** @return array{0: PlatformManifest, 1: array<string, mixed>} */
+    protected function plainJavaProject(): array
+    {
+        $this->write('pom.xml', '<project><build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId>'
+            .'</plugin></plugins></build></project>');
+
+        return [PlatformRegistry::find('java'), ['strategy' => 'java']];
+    }
+
     /** @return array<string, mixed> */
     protected function outcome(string $fixture): array
     {
@@ -128,6 +148,23 @@ class PlatformValuesApplyTest extends TestCase
         $applied = PlatformValues::apply($manifest, ProjectContext::at($this->dir), $decision);
 
         return json_decode(str_replace($this->dir, '<dir>', (string) json_encode($applied)), true);
+    }
+
+    /**
+     * Ranger's maven-antrun step runs python3, which the Maven image does not carry, so the deploy
+     * died at `running`.
+     */
+    public function test_a_java_build_whose_pom_runs_python3_asks_for_it_in_the_build_stage(): void
+    {
+        $outcome = $this->outcome('javaWithAntrunPython');
+
+        $this->assertTrue($outcome['build_python']);
+        $this->assertContains('python3 in the build stage (a Maven or Gradle step runs it)', $outcome['toolchain']);
+    }
+
+    public function test_a_plain_java_build_asks_for_no_python(): void
+    {
+        $this->assertArrayNotHasKey('build_python', $this->outcome('plainJavaProject'));
     }
 
     public function test_a_dotnet_build_whose_target_runs_npm_gets_a_node_build_image(): void

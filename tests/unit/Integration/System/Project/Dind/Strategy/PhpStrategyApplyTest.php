@@ -7,6 +7,7 @@ use App\Lib\Deploy\DetectProjectStrategy;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpBuild;
 use App\System\Project\Dind\HostCompile;
 use App\System\Project\Dind\InnerDocker;
+use App\System\Project\Dind\ProjectEnvironment;
 use App\System\Project\Dind\Strategy\PhpStrategy;
 use Tests\TestCase;
 
@@ -93,6 +94,24 @@ class PhpStrategyApplyTest extends TestCase
         $this->assertMatchesGolden('php-symfony-installed');
     }
 
+    /** The env stage runs after the strategy: the nested `.env` copies are written before the frontend compiles. */
+    public function test_nested_env_copies_are_written_between_composer_and_the_frontend_build(): void
+    {
+        $this->putFile('index.php', "<?php echo 1;\n");
+        $environment = $this->createStub(ProjectEnvironment::class);
+        $environment->method('materializeNestedEnvExamplesForBuild')->willReturnCallback(function (...$args): void {
+            $this->record('materializeNestedEnvExamplesForBuild', $args);
+        });
+
+        $this->apply([], false, DetectProjectStrategy::detect($this->dir), ['tag' => 'panelalpha/php:8.3-test', 'baked' => []], null, $environment);
+
+        $order = array_values(array_filter(
+            array_map(static fn (string $event): string => strtok(substr($event, strpos($event, '] ') + 2), "\n"), $this->events),
+            static fn (string $kind): bool => in_array($kind, ['runPhpBuild', 'materializeNestedEnvExamplesForBuild', 'runForPhp'], true)
+        ));
+        $this->assertSame(['runPhpBuild', 'materializeNestedEnvExamplesForBuild', 'runForPhp'], $order);
+    }
+
     public function test_the_account_database_is_pinned_rather_than_given_a_sidecar(): void
     {
         config()->set('env.USERS_DB_HOST', 'localhost');
@@ -117,7 +136,7 @@ class PhpStrategyApplyTest extends TestCase
      * @param  array{tag: ?string, baked: list<string>}  $base
      * @param  array{services: array<string, mixed>, volumes: array<string, mixed>, env: array<string, string>}|null  $sidecars
      */
-    private function apply(array $details, bool $artisan, array $decision, array $base, ?array $sidecars = null): void
+    private function apply(array $details, bool $artisan, array $decision, array $base, ?array $sidecars = null, ?ProjectEnvironment $environment = null): void
     {
         $inner = $this->createStub(InnerDocker::class);
         $inner->method('ensurePhpBaseImage')->willReturnCallback(function (...$args) use ($base): array {
@@ -135,7 +154,7 @@ class PhpStrategyApplyTest extends TestCase
             return false;
         });
 
-        (new PhpStrategy($this->harnessDind($details, $sidecars, true, $inner, $host)))
+        (new PhpStrategy($this->harnessDind($details, $sidecars, true, $inner, $host, environment: $environment)))
             ->apply($this->dir, '1001:1001', $artisan, null, $decision);
     }
 

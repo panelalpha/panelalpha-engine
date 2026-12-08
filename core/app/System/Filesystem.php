@@ -47,6 +47,25 @@ class Filesystem
     }
 
     /**
+     * A copy staged beside $target and renamed over it, so $target becomes a new file and never changes in place. A
+     * shared object a running process has mapped (the ionCube loader php-fpm loaded) must be replaced this way: `cp`
+     * over it rewrites the pages the process runs and its workers crash (SIGSEGV) until it restarts.
+     */
+    public function replaceFileWithCopy(string $source, string $target, ?string $chown = null): void
+    {
+        $this->makeDirWithParents(dirname($target), $chown);
+        $staged = $this->stagedPathFor($target);
+        try {
+            $this->system->exec(Privileged::files()->copy($source, $staged));
+            $this->setOwnerAndMode($staged, $chown, null);
+            $this->renameOnto($staged, $target);
+        } catch (\Throwable $e) {
+            $this->system->runProcess(Privileged::files()->removeIfExists($staged));
+            throw $e;
+        }
+    }
+
+    /**
      * Write $contents via a temp file and `mv -T` over $path: a symlink a tenant planted is replaced, not followed.
      * In an account home it is owned and moded in the root-only stage, so no chown or chmod names a swappable path.
      */
@@ -290,7 +309,9 @@ class Filesystem
         [$copy, $render] = $this->templateTargets($dir, $templateDir, $exclude);
 
         foreach ($copy as $source => $target) {
-            $this->copyFile($source, $target, $chown);
+            str_ends_with($target, '.so')
+                ? $this->replaceFileWithCopy($source, $target, $chown)
+                : $this->copyFile($source, $target, $chown);
         }
 
         foreach ($render as $template => $target) {

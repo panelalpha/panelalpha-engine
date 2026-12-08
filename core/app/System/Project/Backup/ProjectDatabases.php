@@ -9,7 +9,7 @@ use App\System\Services\Mysql\ImportAccount;
 use Illuminate\Support\Facades\Log;
 
 /** The account's databases on the shared MariaDB, dumped and restored as gzipped SQL. */
-class ProjectDatabases
+class ProjectDatabases implements DumpedDatabases
 {
     public function __construct(
         private UserProject $project,

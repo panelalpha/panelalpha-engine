@@ -21,6 +21,7 @@ apt-get 11.9s, build 2.2s, inside a 53.1s critical path" is.
 | Operator base images | [`docs/05-capabilities/base-images.md`](docs/05-capabilities/base-images.md) | §10a: what keeps them, how a deploy finds them |
 | REST + MCP behaviour | [`tests/api/README.md`](tests/api/README.md) | §1a: what it covers, what a green run does and does not prove |
 | Root broker | [`docs/05-capabilities/security.md`](docs/05-capabilities/security.md) | [`dockerfiles/root-broker/README.md`](dockerfiles/root-broker/README.md), every action in the generated [`ACTIONS.md`](dockerfiles/root-broker/ACTIONS.md) |
+| Request flow, edge mode | [`docs/05-capabilities/request-flow.md`](docs/05-capabilities/request-flow.md) | §13: two containers instead of one, and what a webserver change must be checked against |
 
 > **Adding support for a third-party application?** §11 in this file is the
 > playbook: detect without paying for a deploy, when an app needs a manifest,
@@ -1014,6 +1015,14 @@ Record the command that produced the verdict.
 
 ### Before you ship the manifest
 
+A recipe for one repository (`<host>/<owner>/<repo>/panelalpha.yaml` and what sits beside it) is not shipped in
+this repository: open it in panelalpha/panelalpha-engine-recipes (GitLab, merged into `master`, synced to GitHub),
+which engines download at install, at update and daily. The engine ships none: `core/resources/sources/` holds only
+`_schema.json`. To try one on a test engine before it is merged, put it under
+`/var/www/html/storage/recipes/local/<host>/<owner>/<repo>/` in core: the operator's own recipes win over the
+downloaded ones ([docs](docs/07-supported-projects/app-recipes.md)).
+
+
 ```bash
 cd core
 ./vendor/bin/phpunit --filter Platform
@@ -1057,3 +1066,54 @@ Before building, another tag of the same repository built from the same sources,
 dated tag, is re-tagged instead. The images are published from PanelAlpha's release tooling when the engine is
 tagged; until a version is published, hosts build its images.
 
+## 13. Edge mode: the customer's webserver on 80/443
+
+`proxy_server` is settable (`ProxyServer`): nginx-proxy, or apache/nginx/litespeed/openlitespeed
+at the edge. **The two modes use different containers**, and a change to either is not verified
+until it is checked in both.
+
+| | front on 80/443 | inner server | who serves PHP sites |
+|---|---|---|---|
+| `nginx-proxy` (default) | `sites-http` = app-nginx | `sites-backend` on 127.0.0.1:8098 when `php_webserver` is shared | the PHP webserver |
+| edge server | `sites-http` = that server's image | `sites-proxy` = app-nginx on 127.0.0.1:8099 (internal) | the edge server itself |
+
+- **Host state, three links** in the engine dir: `docker-compose.yml-webserver` (the front),
+  `docker-compose.yml-php-server` (the shared PHP server, `-account` for none) and
+  `docker-compose.yml-proxy-internal` (`-none`, or `-nginx-proxy` in edge mode). **That third
+  link is the statement of edge mode**: `Webserver::isEdge()` reads it, never the front's name, so
+  a 1.x engine fronted by apache is not mistaken for it.
+- **The internal nginx-proxy renders into the same `webserver-config/nginx-proxy` directory** as
+  the front does, one mode at a time: `NginxProxy::internal()` moves its 80/443 listeners to one
+  plain loopback listener and leaves `:8443`, projects' extra HTTPS ports and `stream {}` on the
+  host. It renders **no vhost for a PHP site**: that site is the edge's own.
+- **An edge vhost for a Docker project is one generic location** (`templates/edge/`), never a
+  per-path list. What makes the upgrade generic is easy to lose: Apache needs
+  `upgrade=websocket` (2.4.47+), nginx `proxy_http_version 1.1` plus the `Upgrade`/`Connection`
+  pair, and (Open)LiteSpeed both `context /` **and** `websocket /`. Dropped, the failure is a
+  silent 404 from the app, not an error.
+- **Two traps that cost a live test each, both about ports and stacks**, not about vhosts:
+  - **The two servers cannot both be up.** The internal nginx-proxy keeps `:8443`, projects'
+    extra ports and `stream {}` while the edge holds 80/443, and the front wants all of them
+    back, so a switch stops one before it starts the other. It cannot "start the new one first".
+    A container of the mode being left is removed **by its service label**: once the host-state
+    link names the empty variant, `docker compose rm` refuses the service and the container
+    keeps its ports.
+  - **`php_webserver` changes with the mode, so the accounts' PHP stack changes.** An edge
+    apache or nginx talks FastCGI to the account's php-fpm, an edge LiteSpeed pair to lsphp;
+    `account` is Apache plus php-fpm inside the container. A switch that skips `users:rebuild
+    --all` leaves the edge's vhost pointing at a port nothing listens on (a 502/503), so the
+    switch rebuilds the projects after the front is up.
+- **The `*.panelalpha.online` relay connects to the origin without SNI** (HTTP/1.1, `Host: <name>`), so
+  its handshake gets the default vhost of `:443` and the Host header another. Apache 2.4.64+ answers that
+  with 421 under its default `SSLVHostSNIPolicy secure` when the two certificates differ; the main template
+  sets `authonly`. Reproduce it without the relay: `curl -k https://<server IP>/ -H 'Host: <name>'`
+  (an IP URL sends no SNI).
+- **LiteSpeed Enterprise's stock `httpd_config.xml` has no `<extProcessorList>`**, so the proxy
+  handler an internal-mode vhost names must be added with the list created when it is missing;
+  else every context answers 403 and the vhost looks correct.
+- **The switch** is `webserver.sh --proxy-server`: it renders both sides first (`system:webserver:render`,
+  no reload, no project rebuild), swaps the front, then rebuilds every project on the PHP stack
+  the mode implies and checks that 80/443 answer. A test of the ordering or the rollback belongs
+  in `tests/scripts/webserver-proxy-server.test.sh`; the renderings in
+  `tests/unit/Integration/System/Webserver/EdgeProxyServerTest.php`. Changing vhost rendering
+  means running both modes; changing the broker's service table means the broker tests too.

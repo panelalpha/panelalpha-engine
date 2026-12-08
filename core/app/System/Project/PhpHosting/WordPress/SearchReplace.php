@@ -35,8 +35,24 @@ final class SearchReplace
         return [
             'search' => $search,
             'replacement' => $replacement,
-            'message' => trim($result['stdout']),
+            'message' => self::message($result),
         ];
+    }
+
+    /**
+     * What WP-CLI said: its summary on stdout, else the warning it wrote to stderr instead, such as the one for a
+     * replacement identical to the search, which skips the run and printed nothing on stdout.
+     *
+     * @param  array{stdout?: string, stderr?: string}  $result
+     */
+    private static function message(array $result): string
+    {
+        $stdout = trim($result['stdout'] ?? '');
+        if ($stdout !== '') {
+            return $stdout;
+        }
+
+        return trim((string) preg_replace('/^(?:Warning|Error): /m', '', trim($result['stderr'] ?? '')));
     }
 
     /** Whether an extra argument is a table name or one of the allowed flags. */

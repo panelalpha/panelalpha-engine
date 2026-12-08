@@ -2,17 +2,24 @@
 
 namespace App\System\Services\Webserver;
 
+use App\Lib\Domains\MainDomainRename;
 use App\Lib\Helpers\Config;
 use App\Models\Domain;
 use App\Models\User;
 use App\System as EngineSystem;
 use App\System\Privileged;
 use App\System\Project\Domain as ProjectDomain;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 abstract class AbstractWebserver implements WebserverInterface
 {
     protected EngineSystem $system;
+
+    private bool $behindFront = false;
+
+    /** Whether this driver is the edge server on 80/443, which also forwards Docker projects and the panel inward. */
+    private bool $edge = false;
 
     public function __construct(EngineSystem $system)
     {
@@ -38,7 +45,7 @@ abstract class AbstractWebserver implements WebserverInterface
     /**
      * @return array{
      *   name: string,
-     *   version: string,
+     *   version: ?string,
      *   slug: string,
      *   metadata: array,
      * }
@@ -47,18 +54,25 @@ abstract class AbstractWebserver implements WebserverInterface
     {
         return [
             'name' => 'Unknown',
-            'version' => 'Unknown',
+            'version' => null,
             'slug' => 'unknown',
             'metadata' => [],
         ];
     }
 
+    /**
+     * The catch-all's route to the panel. It answers the host's addresses and the names in `fallback_proxy_names`
+     * ({@see PanelHostNames}); every other name it gets is one no site claims any more, and answers 404.
+     *
+     * @return array<string, mixed>
+     */
     protected function getFallbackVars(): array
     {
         $default = [
             'fallback_proxy' => false,
             'fallback_proxy_host' => 'localhost',
             'fallback_proxy_port' => 8080,
+            'fallback_proxy_names' => [],
         ];
 
         if (! config('env.APP_LITE_PROXY_ENABLED')) {
@@ -73,6 +87,7 @@ abstract class AbstractWebserver implements WebserverInterface
             'fallback_proxy' => true,
             'fallback_proxy_host' => config('env.APP_LITE_PROXY_CA_HOST'),
             'fallback_proxy_port' => config('env.APP_LITE_PROXY_CA_PORT'),
+            'fallback_proxy_names' => PanelHostNames::current(),
         ];
     }
 
@@ -228,18 +243,217 @@ abstract class AbstractWebserver implements WebserverInterface
         $this->system->exec(Privileged::engineServices($this->system->composeFilePath())->nginxReload());
     }
 
+    /** This driver's own logs, which for the shared PHP server behind the front is not the front's. */
     public function logsDirPath(): string
     {
-        $webserver = $this->system->webserver()->getCurrentWebserver();
-
-        return $this->system->engineDirPath().'/webserver-logs/'.$webserver;
+        return $this->system->engineDirPath().'/webserver-logs/'.$this->slug();
     }
 
     public function domainsConfigsDirPath(): string
     {
-        $webserver = $this->system->webserver()->getCurrentWebserver();
+        return $this->system->engineDirPath().'/webserver-config/'.$this->slug().'/vhosts';
+    }
 
-        return $this->system->engineDirPath().'/webserver-config/'.$webserver.'/vhosts';
+    /**
+     * The files under $dir, relative to it, as root reads them through the broker. The engine runs as www-data, and a
+     * webserver may keep its config where www-data cannot read (OpenLiteSpeed's is 0750 lsadm), where a glob finds
+     * nothing and silently skips every cleanup.
+     *
+     * @param  int  $maxDepth  how many directories down a file may be; 0 is $dir itself
+     * @return list<string> none when $dir is missing
+     */
+    protected function filesUnder(string $dir, int $maxDepth = 0): array
+    {
+        $process = $this->system->runProcess(Privileged::files()->relativeFilePaths($dir));
+        if (! $process->isSuccessful()) {
+            return [];
+        }
+        $files = [];
+        foreach (explode("\n", $process->getOutput()) as $path) {
+            if ($path !== '' && substr_count($path, '/') <= $maxDepth) {
+                $files[] = $path;
+            }
+        }
+        sort($files);
+
+        return $files;
+    }
+
+    /** The webserver this driver renders for; a driver of no known class renders for the front. */
+    public function slug(): string
+    {
+        return match (true) {
+            $this instanceof NginxProxy => 'nginx-proxy',
+            $this instanceof Nginx => 'nginx',
+            $this instanceof Apache => 'apache',
+            $this instanceof Openlitespeed => 'openlitespeed',
+            $this instanceof Litespeed => 'litespeed',
+            default => $this->system->webserver()->getCurrentWebserver(),
+        };
+    }
+
+    /**
+     * Renders and reloads this webserver as the shared PHP server behind nginx-proxy (`sites-backend`) rather than as
+     * the front: it then listens only on 127.0.0.1:8098, without TLS, app-lite, ACME or ModSecurity, all of which the
+     * front does. Only `Webserver::phpServerDriver()` places a driver so.
+     */
+    public function placeBehindFront(): static
+    {
+        $this->behindFront = $this->slug() !== 'nginx-proxy';
+
+        return $this;
+    }
+
+    protected function behindFront(): bool
+    {
+        return $this->behindFront;
+    }
+
+    /**
+     * Marks this driver as the edge server: the front on 80/443, serving the PHP sites itself and forwarding one
+     * generic vhost per Docker project, and one for the bare host IP, to the internal nginx-proxy on
+     * 127.0.0.1:8099. Only `Webserver::driver()` places a driver so.
+     */
+    public function edge(bool $edge = true): static
+    {
+        $this->edge = $edge && $this->slug() !== 'nginx-proxy';
+
+        return $this;
+    }
+
+    protected function isEdge(): bool
+    {
+        return $this->edge;
+    }
+
+    /**
+     * A PHP site's own redirects, for a server that answers the visitor itself (an edge server, or one with no front):
+     * Force HTTPS on :80 and the domain's redirect URL on both ports, as nginx-proxy renders them. A server behind the
+     * front gets neither: the front has redirected before a request reaches it, and every request it sees is plain
+     * HTTP, so a Force HTTPS there would loop.
+     *
+     * @return array{force_https_redirect: bool, redirect_url: ?string}
+     */
+    protected function siteRedirectTemplateVars(Domain $domain, bool $behindFront): array
+    {
+        if ($behindFront) {
+            return ['force_https_redirect' => false, 'redirect_url' => null];
+        }
+
+        return [
+            'force_https_redirect' => $domain->forceHttpsRedirectEnabled(),
+            'redirect_url' => self::renderableRedirectUrl($domain->getRedirectUrl()),
+        ];
+    }
+
+    /**
+     * A redirect URL fit to be written into any server's config: one with whitespace, quotes or a character the
+     * configs give a meaning to ($, ;, braces, backticks, a backslash, angle brackets) is left out and logged, as
+     * nginx-proxy does.
+     */
+    protected static function renderableRedirectUrl(?string $url): ?string
+    {
+        if ($url === null || $url === '') {
+            return null;
+        }
+        if (preg_match('/[\s"\'\\\\$;{}`<>]/', $url) === 1) {
+            Log::warning('Refusing to render a redirect URL with config metacharacters for a domain; clear or re-enter it in the panel.');
+
+            return null;
+        }
+
+        return $url;
+    }
+
+    /**
+     * What an edge server forwards a Docker project's requests to: the internal nginx-proxy, which routes them by
+     * Host to the project's own container port (proxy rules, zero-downtime RouteSwitch).
+     *
+     * @return array{edge_proxy_host: string, edge_proxy_port: int}
+     */
+    protected function edgeProxyVars(): array
+    {
+        return ['edge_proxy_host' => ProxyServer::INTERNAL_HOST, 'edge_proxy_port' => ProxyServer::INTERNAL_PORT];
+    }
+
+    /**
+     * The variables an edge server's vhost needs for a Docker project: the domain, its names, and TLS with the
+     * certificate the engine already holds for it (nginx-proxy's own files, so a switch keeps it).
+     *
+     * @return array<string, mixed>
+     */
+    protected function edgeDockerTemplateVars(Domain $domain): array
+    {
+        $user = $domain->getUser();
+        $connection = $this->projectDomain($domain);
+        $ips = $user->getBindIpAddresses();
+        $certDir = $connection->project()->projectDirPath().'/ssl-certs';
+
+        $vars = [
+            'domain' => $domain->domain,
+            'aliases' => $domain->getVhostAltNames(),
+            'user' => $user->username,
+            'suspended' => $user->status === 'suspended',
+            'ips_v4' => $ips['ipv4'],
+            'ips_v6' => $ips['ipv6'],
+            'ssl_enabled' => false,
+            // As nginx-proxy: :80 redirects only when the domain asks for it, and otherwise serves the app over HTTP.
+            'force_https_redirect' => $domain->forceHttpsRedirectEnabled(),
+            'ssl_cert_pem_file' => "{$certDir}/{$domain->domain}.pem",
+            'ssl_cert_file' => "{$certDir}/{$domain->domain}.crt",
+            'ssl_cert_key_file' => "{$certDir}/{$domain->domain}.key",
+            'ssl_cert_ca_file' => "{$certDir}/{$domain->domain}.ca",
+            ...$this->httpAcmeChallengeTemplateVars($domain),
+            ...$this->edgeProxyVars(),
+        ];
+        if ($this->edgeHasCertificate($connection)) {
+            $vars['ssl_enabled'] = true;
+        }
+
+        return $vars;
+    }
+
+    /**
+     * Whether the certificate this driver's TLS block loads exists: nginx and the LiteSpeed pair read `.pem` and
+     * `.key`, Apache `.crt`. A vhost naming a missing file fails the config test of every site on the host.
+     */
+    protected function edgeHasCertificate(ProjectDomain $connection): bool
+    {
+        return $connection->hasServableCertificate();
+    }
+
+    /**
+     * The edge server's catch-all vhost for the bare host IP: the panel, and anything else no site claims, forwarded
+     * to the internal nginx-proxy exactly as nginx-proxy's own default server would have answered it.
+     *
+     * @return array<string, mixed>
+     */
+    protected function edgePanelTemplateVars(): array
+    {
+        $ips = $this->getAllIpsVars();
+
+        return [
+            'ips_v4' => $ips['ips_v4'],
+            'ips_v6' => $ips['ips_v6'],
+            ...$this->getSslCertVars(),
+            ...$this->edgeProxyVars(),
+        ];
+    }
+
+    /**
+     * The template variables that place a site or default server: the account's addresses on 80 at the front,
+     * 127.0.0.1:8098 behind it.
+     *
+     * @param  array{ipv4: array<string>, ipv6: array<string>}  $ips
+     * @return array{ips_v4: array<string>, ips_v6: array<string>, http_port: int, behind_front: bool}
+     */
+    protected function listenVars(array $ips): array
+    {
+        if ($this->behindFront()) {
+            return ['ips_v4' => [PhpServer::LISTEN_HOST], 'ips_v6' => [], 'http_port' => PhpServer::LISTEN_PORT, 'behind_front' => true];
+        }
+
+        return ['ips_v4' => $ips['ipv4'], 'ips_v6' => $ips['ipv6'], 'http_port' => 80, 'behind_front' => false];
     }
 
     public function rebuildDomainConfig(Domain $domain): void
@@ -288,6 +502,17 @@ abstract class AbstractWebserver implements WebserverInterface
     }
 
     /**
+     * Whether adding or deleting one name rewrites every site's configuration from the saved rows: the (Open)LiteSpeed
+     * pair do, one file for the whole host, and each rewrite is followed by a restart. A main domain rename renders
+     * the host once, after its rows are swapped, so the calls before that pass no render to them
+     * ({@see MainDomainRename}).
+     */
+    public function rewritesEverySite(): bool
+    {
+        return false;
+    }
+
+    /**
      * Every webserver writes one vhost per domain, each its own way; declared here because
      * {@see rebuildDomainConfigs()} calls it.
      */
@@ -305,10 +530,34 @@ abstract class AbstractWebserver implements WebserverInterface
     protected function rebuildDomainConfigs(?array $domains = null): void
     {
         foreach ($domains ?? Domain::getAll() as $domain) {
-            $this->createDomainConfig($domain);
+            if ($this->rendersDomain($domain)) {
+                $this->createDomainConfig($domain);
+            }
         }
 
-        $this->pruneDomainConfigs();
+        $this->pruneDomainConfigs($this->behindFront() ? $this->renderedDomainNames() : null);
+    }
+
+    /**
+     * Behind the proxy server, only the PHP hosting sites it routes here: a Docker or git project never reaches this
+     * webserver, so it gets no vhost, and one left from before is pruned.
+     */
+    public function rendersDomain(Domain $domain): bool
+    {
+        return ! $this->behindFront() || PhpServer::servesUser($domain->getUser());
+    }
+
+    /** @return list<string> */
+    private function renderedDomainNames(): array
+    {
+        $names = [];
+        foreach (Domain::getAll() as $domain) {
+            if ($this->rendersDomain($domain)) {
+                $names[] = (string) $domain->domain;
+            }
+        }
+
+        return $names;
     }
 
     /**

@@ -137,6 +137,7 @@ class DeployReportShapeTest extends TestCase
                     ['domain' => 'sub.example.test', 'type' => str_repeat('t', 65), 'tunnel' => 5],
                 ],
                 'log_tail' => ['#12 building', 'ENOSPC: no space left on device', 'acme7x was here'],
+                'build_memory_mb' => 4096,
                 'source_bundle' => ['bytes' => 1024, 'files' => 3],
             ],
             'a private repository with an address nothing parses' => [
@@ -264,6 +265,7 @@ class DeployReportShapeTest extends TestCase
                 'limits' => [
                     'cpu' => 1.5,
                     'memory_mb' => 4096,
+                    'build_memory_mb' => 4096,
                 ],
                 'health' => [
                     'checked' => true,
@@ -391,6 +393,7 @@ class DeployReportShapeTest extends TestCase
                 'limits' => [
                     'cpu' => null,
                     'memory_mb' => null,
+                    'build_memory_mb' => null,
                 ],
                 'repo' => [
                     'present' => true,
@@ -434,6 +437,7 @@ class DeployReportShapeTest extends TestCase
                 'limits' => [
                     'cpu' => null,
                     'memory_mb' => null,
+                    'build_memory_mb' => null,
                 ],
                 'health' => [
                     'checked' => false,
@@ -487,6 +491,7 @@ class DeployReportShapeTest extends TestCase
                 'limits' => [
                     'cpu' => null,
                     'memory_mb' => null,
+                    'build_memory_mb' => null,
                 ],
             ],
             'no remote, a checkout' => [
@@ -521,6 +526,7 @@ class DeployReportShapeTest extends TestCase
                 'limits' => [
                     'cpu' => null,
                     'memory_mb' => null,
+                    'build_memory_mb' => null,
                 ],
                 'domain' => [
                     'fallback_reason' => '<account> lost panelalpha_online: HTTP 403',
@@ -567,6 +573,7 @@ class DeployReportShapeTest extends TestCase
                 'limits' => [
                     'cpu' => null,
                     'memory_mb' => null,
+                    'build_memory_mb' => null,
                 ],
                 'repo' => [
                     'present' => false,

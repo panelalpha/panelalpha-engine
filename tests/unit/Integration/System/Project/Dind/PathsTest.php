@@ -23,7 +23,7 @@ class PathsTest extends TestCase
     {
         $path = tempnam(sys_get_temp_dir(), 'compose');
         // The label on a service, as every generator writes it: a mention in a
-        // comment is not engine output (engine#778).
+        // comment is not engine output.
         file_put_contents($path, "services:\n  app:\n    image: nginx:alpine\n    labels:\n      "
             . GeneratedCompose::LABEL . ": framework-recipe\n");
 

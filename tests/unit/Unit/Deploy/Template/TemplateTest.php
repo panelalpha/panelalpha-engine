@@ -104,6 +104,7 @@ class TemplateTest extends TestCase
             'install_command' => '',
             'build_command' => '',
             'port' => 3000,
+            'python_install' => null,
             'entrypoint' => 'panelalpha-entrypoint.sh',
         ]));
     }

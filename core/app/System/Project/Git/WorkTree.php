@@ -253,7 +253,43 @@ abstract class WorkTree
             GitRef::assertName($branch);
         }
 
-        $this->executeOverNetwork(Commands::clone($repoUrl, $branch, $target), $token, self::cloneTimeout());
+        $command = Commands::clone($repoUrl, $branch, $target);
+
+        try {
+            $this->executeOverNetwork($command, $token, self::cloneTimeout());
+
+            return;
+        } catch (GitException $e) {
+            if (! GitUrl::connectionCut($e->getMessage())) {
+                throw $e;
+            }
+        }
+
+        // The host cut the connection instead of answering: not a refusal of the repository, and the same clone usually
+        // goes through at once. Once only, from an empty target, since git leaves a partial checkout it would refuse to
+        // clone into.
+        $this->emptyFailedCloneTarget($target);
+        $this->executeOverNetwork($command, $token, self::cloneTimeout());
+    }
+
+    /**
+     * What a cut clone left behind is dropped, so the retry finds the empty directory the first attempt found. Only
+     * inside the account's home: the target is the project directory the caller prepared and emptied.
+     */
+    private function emptyFailedCloneTarget(string $target): void
+    {
+        $home = rtrim($this->homeDirPath(), '/');
+        $target = rtrim($target, '/');
+
+        if ($home === '' || $target === $home || ! str_starts_with($target.'/', $home.'/')) {
+            return;
+        }
+
+        try {
+            $this->system()->exec(Privileged::files()->emptyDirectory($target));
+        } catch (\Throwable) {
+            // Best effort: a retry that cannot clear the target fails with git's own "already exists", as it did before.
+        }
     }
 
     /** DEPLOY_CLONE_TIMEOUT, in seconds; 600 when unset or not positive. */

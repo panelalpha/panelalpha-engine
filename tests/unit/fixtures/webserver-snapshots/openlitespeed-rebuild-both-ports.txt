@@ -166,6 +166,9 @@ context / {
 context /alice-error-pages/ {
   location                /opt/panelalpha/shared-hosting/webserver-config/error-pages/
   allowBrowse             1
+  rewrite  {
+    enable                  0
+  }
 }
 
 rewrite  {
@@ -173,6 +176,8 @@ rewrite  {
   autoLoadHtaccess        1
   logLevel                0
   RewriteEngine On
+  # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+  RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]
   RewriteCond %{QUERY_STRING} pmassotoken=
   RewriteRule .* - [E=pmapass:1]
   RewriteCond %{HTTP_COOKIE} PMASignonSession
@@ -196,9 +201,9 @@ module cache {
   respCookieCache 1
   ignoreReqCacheCtrl 0
   ignoreRespCacheCtrl 0
-  enableCache 1
+  enableCache 0
   expireInSeconds 43200
-  enablePrivateCache 1
+  enablePrivateCache 0
   privateExpireInSeconds 3600
   ls_enabled 0
 }
@@ -225,7 +230,7 @@ accesslog /opt/engine/webserver-logs/openlitespeed/fallback/access.log {
 rewrite  {
   enable                  1
   RewriteCond %{REQUEST_URI} !^/404\.html$
-  RewriteRule .* /404.html [L]
+  RewriteRule .* /.panelalpha-no-site [L]
 }
 <<< end of /opt/engine/webserver-config/openlitespeed/vhosts/fallback.conf
 exec ["/usr/local/lib/panelalpha/pa-root","files.makeDirectories","--","/opt/engine/webserver-logs/openlitespeed/fallback"]
@@ -313,4 +318,15 @@ virtualhost app-lite-aa {
   enableScript            0
   restrained              1
 }
+
+# panelalpha-cloudflare-realip-begin
+useIpInProxyHeader 0
+accessControl {
+  allow ALL
+}
+# panelalpha-cloudflare-realip-end
+
 <<< end of /opt/engine/webserver-config/openlitespeed/httpd_config.conf
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed/vhosts"]
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed"]
+run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed-admin"]

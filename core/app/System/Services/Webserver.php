@@ -2,32 +2,86 @@
 
 namespace App\System\Services;
 
+use App\Lib\Domains\MainDomainRename;
 use App\Models\Domain;
 use App\System as EngineSystem;
 use App\System\Privileged;
+use App\System\Services\Webserver\AbstractWebserver;
 use App\System\Services\Webserver\Apache;
 use App\System\Services\Webserver\Litespeed;
 use App\System\Services\Webserver\Nginx;
 use App\System\Services\Webserver\NginxProxy;
 use App\System\Services\Webserver\Openlitespeed;
+use App\System\Services\Webserver\PhpServer;
+use App\System\Services\Webserver\ProxyServer;
 use App\System\Services\Webserver\WebserverInterface;
+use App\System\Services\Webserver\WebserverServers;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
  * Host webserver container (sites-http) and webserver.sh lifecycle.
+ *
+ * sites-http is the front on 80/443: the proxy server, nginx-proxy on a fresh install (`proxyServer()`). Behind it a
+ * shared PHP server (`phpServer()`, `sites-backend`) may serve the PHP hosting sites; the per-domain and reload calls
+ * below go to both, the front's own settings only to the front, LiteSpeed's to whichever webserver serves PHP.
+ *
+ * A customer may keep their webserver at the edge instead (`ProxyServer::isEdge()`): the edge server is then what
+ * sites-http runs and what serves PHP sites, and nginx-proxy runs as `sites-proxy` on 127.0.0.1:8099 for Docker
+ * projects and the panel only. Both are then domain drivers, so a domain gets its vhost from each.
  */
 class Webserver implements WebserverInterface
 {
+    /** A finished switch's report, keyed by when it started (see getLatestChangeWebserverInfo()). */
+    public const CHANGE_INFO_CACHE_PREFIX = 'webserver-change:';
+
+    public const CHANGE_INFO_CACHE_SECONDS = 86400;
+
     protected static ?string $currentWebserver = null;
+
+    protected static ?string $currentPhpServer = null;
+
+    protected static ?bool $edge = null;
+
+    /** Set by the constructor, so a double that replaces the reload path without a host is not an error. */
+    private bool $hosted = false;
 
     public function __construct(
         private EngineSystem $system,
-    ) {}
+    ) {
+        $this->hosted = true;
+    }
 
     public function isRunning(): bool
     {
         return $this->system->isComposeServiceRunning('sites-http');
+    }
+
+    /** Whether the internal nginx-proxy runs behind an edge server (Docker projects and the panel only). */
+    public function isInternalProxyRunning(): bool
+    {
+        return ! $this->edgeMode() || $this->system->isComposeServiceRunning(ProxyServer::INTERNAL_SERVICE);
+    }
+
+    /**
+     * Whether the webserver on 80/443 is a customer's own edge server rather than nginx-proxy. The host state says so,
+     * and both of its links must: `docker-compose.yml-proxy-internal` includes nginx-proxy, which only happens while it
+     * works behind the edge, and the front is one of the edge servers. An engine fronted by Apache from before the
+     * nginx-proxy front (no internal link) is not an edge, and neither is nginx-proxy beside an internal link a failed
+     * or interrupted switch left: nginx-proxy would then render as an edge server and as the internal proxy at once.
+     */
+    public function isEdge(): bool
+    {
+        if (! $this->hosted) {
+            return false;
+        }
+        if (self::$edge !== null) {
+            return self::$edge;
+        }
+
+        return self::$edge = ProxyServer::internalFromEngineDir($this->system->engineDirPath()) === ProxyServer::NGINX_PROXY
+            && ProxyServer::isEdge($this->getCurrentWebserver());
     }
 
     /** Whether an nginx-proxy vhost file exists for the domain, whichever webserver driver is selected. */
@@ -42,9 +96,147 @@ class Webserver implements WebserverInterface
      */
     public function detectWebserver(): string
     {
-        self::$currentWebserver = null;
+        self::forgetDetected();
 
         return $this->getCurrentWebserver();
+    }
+
+    /**
+     * Forget what this process read about the proxy server, the PHP webserver and edge mode. A queue worker lives
+     * across a `webserver.sh --php-webserver` or `--proxy-server` switch: without this, a project it creates afterwards gets the PHP stack of the
+     * webserver before the switch and no vhost in the shared one, while nginx-proxy (which reads the link afresh)
+     * already routes the site there.
+     */
+    public static function forgetDetected(): void
+    {
+        self::$currentWebserver = null;
+        self::$currentPhpServer = null;
+        self::$edge = null;
+    }
+
+    /**
+     * The proxy server: the webserver on 80/443, what sites-http runs. A request goes proxy server -> PHP webserver
+     * -> PHP; it is always nginx-proxy, except on an engine fronted by another webserver its update has not moved yet.
+     */
+    public function proxyServer(): string
+    {
+        return $this->getCurrentWebserver();
+    }
+
+    /**
+     * {@see isEdge()}, false for a double built without a host: a stand-in that replaces the reload path has no engine
+     * directory to read the host state from, and must not fail on that.
+     */
+    private function edgeMode(): bool
+    {
+        return $this->hosted && $this->isEdge();
+    }
+
+    /** The internal nginx-proxy's driver, or null while nginx-proxy is itself the front. */
+    public function internalProxyDriver(): ?NginxProxy
+    {
+        if (! $this->edgeMode()) {
+            return null;
+        }
+
+        return (new NginxProxy($this->system))->internal();
+    }
+
+    /**
+     * The PHP webserver, as the API and webserver.sh --php-webserver name it: `account` (Apache in each account
+     * container) or the shared apache, nginx, litespeed or openlitespeed behind the proxy server. An engine whose
+     * front still serves PHP itself names that front.
+     */
+    public function phpWebserver(): string
+    {
+        $serving = $this->phpServingWebserver();
+
+        return $serving === 'nginx-proxy' ? PhpServer::ACCOUNT : $serving;
+    }
+
+    /**
+     * PHP, what runs it in the account container behind the PHP webserver: php-fpm, or lsphp for the LiteSpeed
+     * family, and the versions an account can choose. Each site's own version is in its domain's `php_version`.
+     *
+     * @return array{runtime: string, versions: list<string>}
+     */
+    public function phpRuntime(): array
+    {
+        try {
+            $versions = array_values($this->system->php()->listAvailablePhpVersions());
+        } catch (\Throwable) {
+            $versions = [];
+        }
+
+        return ['runtime' => $this->isLiteSpeed() ? 'lsphp' : 'php-fpm', 'versions' => $versions];
+    }
+
+    /**
+     * The shared PHP server behind the front, or `account` (Apache in each account container). Only nginx-proxy
+     * fronts one: an engine still fronted by another webserver serves its PHP sites itself.
+     */
+    public function phpServer(): string
+    {
+        if ($this->getCurrentWebserver() !== 'nginx-proxy') {
+            return PhpServer::ACCOUNT;
+        }
+
+        return self::$currentPhpServer ??= PhpServer::fromEngineDir($this->system->engineDirPath());
+    }
+
+    public function hasSharedPhpServer(): bool
+    {
+        return PhpServer::isShared($this->phpServer());
+    }
+
+    /**
+     * The webserver whose driver serves PHP hosting sites, which decides the account's PHP stack: the shared PHP
+     * server when there is one, else the front (nginx-proxy = Apache in the account container).
+     */
+    public function phpServingWebserver(): string
+    {
+        $phpServer = $this->phpServer();
+
+        return PhpServer::isShared($phpServer) ? $phpServer : $this->getCurrentWebserver();
+    }
+
+    /** The shared PHP server's driver, or null when PHP sites are served by the front or the account containers. */
+    public function phpServerDriver(): ?WebserverInterface
+    {
+        if (! $this->hasSharedPhpServer()) {
+            return null;
+        }
+        $driver = $this->driver($this->phpServer());
+
+        return $driver instanceof AbstractWebserver ? $driver->placeBehindFront() : $driver;
+    }
+
+    /** The driver LiteSpeed's own settings, cache and admin password belong to: the PHP server's, else the front's. */
+    public function phpDriver(): WebserverInterface
+    {
+        return $this->phpServerDriver() ?? $this->driver();
+    }
+
+    /**
+     * The front's driver and, behind it, the shared PHP server's and the internal nginx-proxy's, for the calls that
+     * render or drop a domain's configuration or reload it. A Docker or git project's domain never reaches the shared
+     * PHP server, so it is left out; the front always gets it, and at the edge the front is what routes it inward.
+     *
+     * @return list<WebserverInterface>
+     */
+    private function domainDrivers(?Domain $domain = null): array
+    {
+        $drivers = [$this->driver()];
+        $backend = $this->phpServerDriver();
+        if ($backend !== null && ($domain === null || PhpServer::servesUser($domain->getUser()))) {
+            $drivers[] = $backend;
+        }
+        $internal = $this->internalProxyDriver();
+        if ($internal !== null) {
+            $drivers[] = $internal;
+        }
+
+        return $drivers;
     }
 
     public function getCurrentWebserver(): string
@@ -59,10 +251,18 @@ class Webserver implements WebserverInterface
         return $webserver;
     }
 
+    /** For messages: "runs apache", or "serves PHP sites with nginx behind nginx-proxy" when a shared PHP server does. */
+    public function describePhpServing(): string
+    {
+        return $this->hasSharedPhpServer()
+            ? "serves PHP sites with {$this->phpServer()} behind {$this->getCurrentWebserver()}"
+            : "runs {$this->getCurrentWebserver()}";
+    }
+
     /** LiteSpeed or OpenLiteSpeed: the only webservers with a LiteSpeed cache and config entries. */
     public function isLiteSpeed(): bool
     {
-        return in_array($this->getCurrentWebserver(), ['litespeed', 'openlitespeed'], true);
+        return in_array($this->phpServingWebserver(), ['litespeed', 'openlitespeed'], true);
     }
 
     /** The label in docker-compose.yml-webserver, lowercased, or null when there is none. */
@@ -112,9 +312,10 @@ class Webserver implements WebserverInterface
 
     public function driver(?string $slug = null): WebserverInterface
     {
+        $front = $slug === null || $slug === self::$currentWebserver;
         $slug ??= $this->getCurrentWebserver();
 
-        return match ($slug) {
+        $driver = match ($slug) {
             'litespeed' => new Litespeed($this->system),
             'openlitespeed' => new Openlitespeed($this->system),
             'apache' => new Apache($this->system),
@@ -122,26 +323,92 @@ class Webserver implements WebserverInterface
             'nginx-proxy' => new NginxProxy($this->system),
             default => throw new \Exception("Invalid webserver: {$slug}"),
         };
+
+        // An edge server is the front: it also renders one generic vhost per Docker project and one for the panel,
+        // each forwarding to the internal nginx-proxy. Any other use of the driver (the shared PHP server behind
+        // nginx-proxy, a 1.x front before its update) is not the edge.
+        $driver->edge($front && $this->edgeMode());
+
+        return $driver;
     }
 
+    /**
+     * The proxy server's driver details (`name`, `version`, `slug`) and the request flow's three names: `proxy_server`,
+     * `php_webserver` and `php`. `metadata` holds the (Open)LiteSpeed panel facts of whichever serves PHP. `servers` is
+     * each webserver container of the mode, with its state, version and ports ({@see WebserverServers}).
+     */
     public function getDetails(): array
     {
-        return $this->driver()->getDetails();
+        $details = $this->driver()->getDetails();
+        $backend = $this->phpServerDriver();
+        if ($backend !== null) {
+            $backendDetails = $backend->getDetails();
+            $details['metadata'] = $backendDetails['metadata'] ?? [];
+            // The stack, not only the proxy server: "Nginx + Apache" read as Apache in each account container on an
+            // engine whose PHP sites a shared nginx or OpenLiteSpeed serves.
+            $details['name'] = 'Nginx + '.$backendDetails['name'];
+        }
+
+        // WebserverDetailsSchema says `metadata` is an object; a PHP [] encodes as a JSON array, which breaks clients
+        // generated from the spec.
+        $details['metadata'] = (object) ($details['metadata'] ?? []);
+
+        return [
+            ...$details,
+            'proxy_server' => $this->proxyServer(),
+            'proxy_server_choices' => ProxyServer::choices(),
+            'edge_mode' => $this->isEdge(),
+            'php_webserver' => $this->phpWebserver(),
+            'php' => $this->phpRuntime(),
+            'servers' => $this->servers(),
+        ];
+    }
+
+    /**
+     * The webservers that run on the host, one entry per container, a stopped or missing one as such.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function servers(): array
+    {
+        return (new WebserverServers($this->system, $this))->list();
     }
 
     public function resetWebPanelPassword(): string
     {
-        return $this->driver()->resetWebPanelPassword();
+        return $this->phpDriver()->resetWebPanelPassword();
     }
 
     public function updateConfig(string $name, string $value): void
     {
-        $this->driver()->updateConfig($name, $value);
+        $this->phpDriver()->updateConfig($name, $value);
     }
 
     public function rebuildDomainConfig(Domain $domain): void
     {
-        $this->driver()->rebuildDomainConfig($domain);
+        foreach ($this->domainDrivers($domain) as $driver) {
+            $driver->rebuildDomainConfig($domain);
+        }
+    }
+
+    /**
+     * One project's sites on the front, which a PHP webserver switch asks of each project as it finishes: a site is
+     * down only while its own project is rebuilt, not until the whole fleet is. The PHP backend is left out, since the
+     * project's rebuild has just rendered and reloaded it; a whole-host rewrite of a shared (Open)LiteSpeed backend per
+     * project would restart it for every one of them.
+     */
+    public function routeOnFront(Domain ...$domains): void
+    {
+        $front = $this->driver();
+        if ($domains === [] || ($front instanceof AbstractWebserver && $front->rewritesEverySite())) {
+            return;
+        }
+        $internal = $this->internalProxyDriver();
+        foreach ($domains as $domain) {
+            $front->rebuildDomainConfig($domain);
+            $internal?->rebuildDomainConfig($domain);
+        }
+        $this->reloadRouting();
     }
 
     /**
@@ -149,16 +416,64 @@ class Webserver implements WebserverInterface
      */
     public function rebuildConfig(?array $domains = null): void
     {
-        $this->driver()->rebuildConfig($domains);
+        foreach ($this->domainDrivers() as $driver) {
+            $driver->rebuildConfig($domains);
+        }
+    }
+
+    /**
+     * A certificate or an ACME challenge of $domain made visible. Only the front (and, behind an edge, the internal
+     * proxy on the extra HTTPS ports) answers ACME and terminates TLS; a shared PHP server behind the front does
+     * neither, so it is neither rendered nor restarted here. On (Open)LiteSpeed that restart takes seconds, and an
+     * issuance publishes three times, which outruns the panel's 30-second wait for the engine.
+     */
+    public function publishCertificate(Domain $domain): void
+    {
+        $front = $this->driver();
+        $front->rebuildDomainConfig($domain);
+        $front->reload();
+        // Behind an edge, the internal proxy still terminates TLS on the extra HTTPS ports (8443 and its siblings).
+        $internal = $this->internalProxyDriver();
+        if ($internal !== null) {
+            $internal->rebuildDomainConfig($domain);
+            $this->reloadPhpServer($internal);
+        }
     }
 
     public function reload(bool $rebindIpListeners = false): void
     {
         $this->driver()->reload($rebindIpListeners);
+        $backend = $this->phpServerDriver();
+        if ($backend !== null) {
+            $this->reloadPhpServer($backend);
+        }
+        $internal = $this->internalProxyDriver();
+        if ($internal !== null) {
+            $this->reloadPhpServer($internal);
+        }
     }
 
+    /**
+     * A PHP server not started yet (webserver.sh and the update render its configuration before they start it) reads
+     * the configuration when it starts, so a failed reload is only logged; the front's reload above still throws.
+     */
+    private function reloadPhpServer(WebserverInterface $backend): void
+    {
+        try {
+            $backend->reload();
+        } catch (\Throwable $e) {
+            Log::warning('The shared PHP server could not be reloaded; it reads the new configuration when it starts: '
+                .Str::limit($e->getMessage(), 200));
+        }
+    }
+
+    /**
+     * Applies a routing change. Behind an edge server the internal nginx-proxy routes the Docker projects (the edge
+     * only forwards to it), so it is reloaded first: a reload of the edge alone would leave a moved route where it was.
+     */
     public function reloadRouting(): void
     {
+        $this->internalProxyDriver()?->reloadRouting();
         $this->driver()->reloadRouting();
     }
 
@@ -172,9 +487,14 @@ class Webserver implements WebserverInterface
         $this->driver()->restart();
     }
 
-    public function addDomain(Domain $domain): void
+    public function addDomain(Domain $domain, bool $render = true): void
     {
-        $this->driver()->addDomain($domain);
+        foreach ($this->domainDrivers($domain) as $driver) {
+            if (! $render && $driver instanceof AbstractWebserver && $driver->rewritesEverySite()) {
+                continue;
+            }
+            $driver->addDomain($domain);
+        }
     }
 
     /**
@@ -185,9 +505,19 @@ class Webserver implements WebserverInterface
         return $this->driver()->listDomains();
     }
 
-    public function deleteDomainConfig(string $domainName): void
+    /**
+     * @param  bool  $render  false while a main domain rename is under way: it renders the host once, after its rows are
+     *                        swapped ({@see MainDomainRename}).
+     */
+    public function deleteDomainConfig(string $domainName, bool $render = true): void
     {
-        $this->driver()->deleteDomainConfig($domainName);
+        foreach ($this->domainDrivers() as $driver) {
+            if (! $render && $driver instanceof AbstractWebserver && $driver->rewritesEverySite()) {
+                continue;
+            }
+            $driver->deleteDomainConfig($domainName);
+        }
+        $this->deleteFromIdleServers([$domainName]);
     }
 
     /**
@@ -195,12 +525,55 @@ class Webserver implements WebserverInterface
      */
     public function deleteDomainsConfigs(array $domainNames): void
     {
-        $this->driver()->deleteDomainsConfigs($domainNames);
+        foreach ($this->domainDrivers() as $driver) {
+            $driver->deleteDomainsConfigs($domainNames);
+        }
+        $this->deleteFromIdleServers($domainNames);
+    }
+
+    /** The webservers that keep per-domain vhost files; only the running ones read theirs. */
+    private const VHOST_SERVERS = ['apache', 'nginx', 'litespeed', 'openlitespeed'];
+
+    /**
+     * A webserver switched off keeps the vhost files it had, so a name deleted meanwhile is removed from its directory
+     * too, or switching back would bring a deleted site back. Files only: a webserver that is not running is not
+     * reloaded, and one whose directory was never made has nothing to remove.
+     *
+     * @param  array<string>  $domainNames
+     */
+    private function deleteFromIdleServers(array $domainNames): void
+    {
+        foreach ($this->idleServers() as $slug => $driver) {
+            try {
+                $driver->deleteDomainsConfigs($domainNames);
+            } catch (\Throwable $e) {
+                Log::info("The {$slug} vhost files of a deleted domain were not removed: ".$e->getMessage());
+            }
+        }
+    }
+
+    /** @return array<string, WebserverInterface> the vhost-keeping webservers that are not running, by slug */
+    protected function idleServers(): array
+    {
+        $running = [];
+        foreach ($this->domainDrivers() as $driver) {
+            if ($driver instanceof AbstractWebserver) {
+                $running[] = $driver->slug();
+            }
+        }
+        $idle = [];
+        foreach (array_diff(self::VHOST_SERVERS, $running) as $slug) {
+            $idle[$slug] = $this->driver($slug);
+        }
+
+        return $idle;
     }
 
     public function deleteDomainLogsDir(string $domainName): void
     {
-        $this->driver()->deleteDomainLogsDir($domainName);
+        foreach ($this->domainDrivers() as $driver) {
+            $driver->deleteDomainLogsDir($domainName);
+        }
     }
 
     /**
@@ -208,7 +581,9 @@ class Webserver implements WebserverInterface
      */
     public function deleteDomainsLogsDirs(array $domainNames): void
     {
-        $this->driver()->deleteDomainsLogsDirs($domainNames);
+        foreach ($this->domainDrivers() as $driver) {
+            $driver->deleteDomainsLogsDirs($domainNames);
+        }
     }
 
     public function toggleModsecurity(): void
@@ -218,7 +593,7 @@ class Webserver implements WebserverInterface
 
     public function toggleLscache(): void
     {
-        $this->driver()->toggleLscache();
+        $this->phpDriver()->toggleLscache();
     }
 
     /**
@@ -240,6 +615,50 @@ class Webserver implements WebserverInterface
     public function getLatestChangeWebserverInfo(): ?array
     {
         $latestLink = '/opt/panelalpha/log/change-webserver/latest';
+        $fs = $this->system->filesystem();
+
+        // A finished run's files no longer change, and each read is a call to the root broker: it is read once, then
+        // found by the time its pid file was written, which a new run (from the API or a shell) writes anew.
+        $startedAt = $fs->mtime("$latestLink/pid");
+        $key = $startedAt === null ? null : self::CHANGE_INFO_CACHE_PREFIX.$startedAt;
+        $cached = $key === null ? null : Cache::get($key);
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        $info = $this->readLatestChange($latestLink);
+        if ($key !== null && $info !== null && self::finishedAWhileAgo($info)) {
+            Cache::put($key, $info, self::CHANGE_INFO_CACHE_SECONDS);
+        }
+
+        return $info;
+    }
+
+    /**
+     * The script writes exit_code, then one last line to stdout: a run read in the same moments is read again.
+     *
+     * @param  array{finished_at: ?int, exit_code: ?int}  $info
+     */
+    private static function finishedAWhileAgo(array $info): bool
+    {
+        return $info['exit_code'] !== null && $info['finished_at'] !== null && $info['finished_at'] <= time() - 5;
+    }
+
+    /**
+     * @return ?array{
+     *   started_at: ?int,
+     *   finished_at: ?int,
+     *   pid: ?int,
+     *   exit_code: ?int,
+     *   tail_stdout: ?string,
+     *   tail_stderr: ?string,
+     *   from_version: ?string,
+     *   to_version: ?string,
+     *   logs_path: string
+     * }
+     */
+    private function readLatestChange(string $latestLink): ?array
+    {
         $fs = $this->system->filesystem();
         if (! $fs->directoryExists($latestLink)) {
             return null;
@@ -291,14 +710,78 @@ class Webserver implements WebserverInterface
         }
     }
 
+    /** Runs `webserver.sh --proxy-server` on the host, which switches the server on 80/443. */
+    public function runChangeProxyServerScript(string $proxyServer, ?string $serialNumber = null): void
+    {
+        $process = $this->system->runProcess(
+            Privileged::host()->changeProxyServer($this->system->engineDirPath(), $proxyServer, $serialNumber)
+        );
+
+        if ($process->getExitCode() !== 0) {
+            $message = 'Failed to run change proxy server script: ';
+            $message .= ($process->getErrorOutput() ?: $process->getOutput());
+            $message .= ' (exit code '.(string) $process->getExitCode().')';
+            throw new \Exception($message);
+        }
+    }
+
     /**
-     * Whether sites-http already runs `$webserver`, so switching to it would only recreate it and rebuild every
-     * project. False when either cannot be read: the switch then repairs whatever is wrong.
+     * Whether `change-webserver $webserver` would change nothing. In edge mode the edge server is both the front and
+     * the PHP webserver, so only it is active; otherwise nginx-proxy is the front and `$webserver` names the PHP
+     * server (`nginx-proxy` = Apache in each account container). False when the state cannot be read: the switch then
+     * repairs whatever is wrong.
      */
     public function isActive(string $webserver): bool
     {
         try {
-            return $this->detectWebserver() === $webserver && $this->isRunning();
+            $proxyServer = $this->detectWebserver();
+            if (! $this->isRunning()) {
+                return false;
+            }
+
+            // Edge mode: the edge server is both the front and the PHP webserver, so only it is active.
+            if (ProxyServer::isEdge($proxyServer)) {
+                return $webserver === $proxyServer;
+            }
+
+            if ($proxyServer !== 'nginx-proxy') {
+                return false;
+            }
+
+            $phpServer = $this->phpServer();
+            if ($phpServer !== ($webserver === 'nginx-proxy' ? PhpServer::ACCOUNT : $webserver)) {
+                return false;
+            }
+
+            // A switch whose rollback failed too can leave a shared PHP webserver running behind `account`, none
+            // behind a shared one, or another shared one than the link names (link openlitespeed, litespeed on
+            // 127.0.0.1:8098). Switching again is what puts that right, so none of these is "already active".
+            $backendRunning = $this->system->isComposeServiceRunning(PhpServer::SERVICE);
+            if (! PhpServer::isShared($phpServer)) {
+                return ! $backendRunning;
+            }
+
+            return $backendRunning && PhpServer::runningFromListing(
+                $this->system->exec(Privileged::docker()->containersLabelled(PhpServer::LABEL))
+            ) === [$phpServer];
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether `webserver.sh --proxy-server $proxyServer` would change nothing: that server is the front, the PHP
+     * webserver it implies is the same, and the internal nginx-proxy runs exactly when it should.
+     */
+    public function isProxyServerActive(string $proxyServer): bool
+    {
+        try {
+            if (! $this->isRunning() || $this->proxyServer() !== $proxyServer) {
+                return false;
+            }
+
+            return $this->phpWebserver() === ProxyServer::phpWebserverFor($proxyServer, $this->phpServer())
+                && $this->isInternalProxyRunning();
         } catch (\Throwable) {
             return false;
         }
@@ -348,27 +831,48 @@ class Webserver implements WebserverInterface
 
     public function rebuildDomains(): void
     {
-        $driver = $this->driver();
-        $driver->rebuildConfig();
-        $driver->reload();
+        $this->renderConfiguration(true);
+    }
+
+    /**
+     * Every webserver's main configuration and every domain's vhost, for the mode the host state names. With $reload
+     * each is reloaded; without it the configuration is only written, which is what a switch between the proxy servers
+     * wants: the front is started on it a moment later, and the container it replaces cannot read it.
+     */
+    public function renderConfiguration(bool $reload = false): void
+    {
+        foreach ($this->domainDrivers() as $index => $driver) {
+            $driver->rebuildConfig();
+            if (! $reload) {
+                continue;
+            }
+            // domainDrivers() names the front first; a front reload that fails throws, the others only log.
+            if ($index === 0) {
+                $driver->reload();
+            } else {
+                $this->reloadPhpServer($driver);
+            }
+        }
     }
 
     /**
      * Restarts sites-http from the host (an in-container restart exits PID 1), refused while `nginx -t` fails, which
      * would crash-loop it; what nginx said names every account's paths, so only the log gets it.
+     *
+     * $service is the internal nginx-proxy (`sites-proxy`) while an edge server is the front.
      */
-    public function restartWebserverContainerFromHost(): void
+    public function restartWebserverContainerFromHost(string $service = 'sites-http'): void
     {
-        if ($this->webserverConfigProblem() !== null) {
+        if ($this->webserverConfigProblem($service) !== null) {
             throw new \Exception(
-                'Refusing to restart sites-http: the rendered configuration does not pass `nginx -t`. '
+                "Refusing to restart {$service}: the rendered configuration does not pass `nginx -t`. "
                 .'The running container is left as it is, so sites keep serving. '
                 .'What nginx said is in the engine log.'
             );
         }
 
         $this->system->runProcessOnHost(
-            Privileged::compose($this->system->composeFilePath())->restart('sites-http')
+            Privileged::compose($this->system->composeFilePath())->restart($service)
         );
     }
 
@@ -376,13 +880,14 @@ class Webserver implements WebserverInterface
     private const CONFIG_TEST_TIMEOUT = 20;
 
     /**
-     * `nginx -t`'s verdict when it fails, run inside sites-http so vhost paths resolve as the webserver's do;
-     * null when the config passes, the webserver is not nginx, or the test could not run.
+     * `nginx -t`'s verdict when it fails, run inside the container that reads the config so vhost paths resolve as the
+     * webserver's do; null when the config passes, the webserver is not nginx, or the test could not run.
      */
-    private function webserverConfigProblem(): ?string
+    private function webserverConfigProblem(string $service = 'sites-http'): ?string
     {
+        $internal = $service === ProxyServer::INTERNAL_SERVICE;
         try {
-            $webserver = $this->detectWebserver();
+            $webserver = $internal ? 'nginx-proxy' : $this->detectWebserver();
         } catch (\Throwable $e) {
             return null;
         }
@@ -390,9 +895,10 @@ class Webserver implements WebserverInterface
             return null;
         }
 
+        $services = Privileged::engineServices($this->system->composeFilePath());
         try {
             $process = $this->system->runProcessOnHost(
-                Privileged::engineServices($this->system->composeFilePath())->nginxConfigTest(),
+                $internal ? $services->proxyNginxConfigTest() : $services->nginxConfigTest(),
                 [],
                 self::CONFIG_TEST_TIMEOUT
             );
@@ -467,6 +973,54 @@ class Webserver implements WebserverInterface
         }
 
         $this->queueOnHost($queue);
+        // Behind an edge server the Docker projects' vhosts live in the internal nginx-proxy, which has to reread them.
+        $this->scheduleInternalProxyReloadInBackground();
+    }
+
+    /**
+     * The internal nginx-proxy's reload, once this request is answered: it is what routes Docker projects while an
+     * edge server holds 80/443, and a reload is all it needs (one loopback listener never moves).
+     */
+    public function scheduleInternalProxyReloadInBackground(): void
+    {
+        if (! $this->edgeMode()) {
+            return;
+        }
+
+        $queue = Privileged::webserver()->queueReload(
+            $this->system->composeFilePath(),
+            'nginx',
+            false,
+            false,
+            true
+        );
+        if ($queue !== null) {
+            $this->queueOnHost($queue);
+        }
+    }
+
+    /**
+     * The reload of whatever serves PHP sites, once this request is answered: the shared PHP server's when there is
+     * one (OpenLiteSpeed reads `.htaccess` and a flushed cache only on a reload), else the front's.
+     */
+    public function schedulePhpServerReloadInBackground(): void
+    {
+        try {
+            $this->detectWebserver();
+            $phpServer = $this->phpServer();
+        } catch (\Exception $e) {
+            return;
+        }
+        if (! PhpServer::isShared($phpServer)) {
+            $this->scheduleWebserverReloadInBackground();
+
+            return;
+        }
+
+        $queue = Privileged::webserver()->queueReload($this->system->composeFilePath(), $phpServer, false, true);
+        if ($queue !== null) {
+            $this->queueOnHost($queue);
+        }
     }
 
     /**

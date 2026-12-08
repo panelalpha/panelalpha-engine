@@ -9,6 +9,7 @@ RUN apt-get update -y \
         findutils \
         git \
         gzip \
+        jq \
         logrotate \
         openssl \
         python3 \
@@ -28,7 +29,10 @@ RUN apt-get update -y \
     && rm -rf /var/lib/apt/lists/* \
     && test "$(id -u www-data):$(id -g www-data)" = 33:33
 
-# the broker's code is mounted from the engine tree at /usr/local/lib/panelalpha
+# The broker's code is not in this image: docker-compose.yml mounts dockerfiles/root-broker read-only at
+# /usr/local/lib/panelalpha, and the container runs whatever the engine tree holds there. So the image's source hash
+# (panelalpha.sources.sha256, which the installer takes over this Dockerfile and the files it COPYs or ADDs) leaves
+# that code out on purpose: an update that changes only the broker's code keeps this image and needs no rebuild.
 RUN ln -s /usr/local/lib/panelalpha/pa-broker /usr/local/bin/pa-broker
 
 ARG PANELALPHA_SOURCES=

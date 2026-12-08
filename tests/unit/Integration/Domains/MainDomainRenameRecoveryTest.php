@@ -106,7 +106,7 @@ class MainDomainRenameRecoveryTest extends TestCase
     {
         $user = $this->project('old.example.test');
         $old = $this->vhost('old.example.test');
-        $old->expects('delete')->with(true)->once();
+        $old->expects('delete')->with(true, false)->once();
         $old->expects('rebuild')->andThrow(new RuntimeException('webserver down'));
         $new = $this->vhost('new.example.test');
         $new->expects('create')->once();

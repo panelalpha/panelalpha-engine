@@ -28,6 +28,7 @@ use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Deploy\Port\ComposePortScan;
 use App\Lib\Deploy\Telemetry\Telemetry;
 use App\Lib\Deploy\Workload\Workload;
+use App\Lib\Project\Image\ImageSource;
 use App\System\Privileged\RootAccountCompose;
 use App\System\Project\Dind as DindProject;
 use App\System\Project\Dind\Generation\CheckoutAside;
@@ -73,6 +74,9 @@ final class AppLauncher
 
     /** A swap that gave up beside the running version for a volume both copies write to: it gates the in-place start. */
     private ?ZeroDowntimeRedeploy $inPlaceFor = null;
+
+    /** Explainer rules for a download that failed during the build and usually succeeds on the next try. */
+    private const FLAKY_DOWNLOAD_RULES = ['google-fonts-download-failed'];
 
     public function __construct(
         private DindProject $project,
@@ -236,7 +240,7 @@ final class AppLauncher
     }
 
     /**
-     * An `image:` docker cannot parse (`app:$TAG` with TAG unset, a placeholder digest) used to reach `compose up` and
+     * An `image:` docker cannot parse (`app:$TAG` with TAG unset, a placeholder digest) would reach `compose up` and
      * come back as the daemon's "invalid reference format", which names neither the service nor the variable: said
      * here, before a build, with both.
      *
@@ -343,7 +347,7 @@ final class AppLauncher
         $announce = 'Starting application (docker compose up -d)';
 
         return $this->retryOnceIfPortTaken(
-            $this->retryOnceIfDiskFull($this->run($command, $announce), $command, $reload),
+            $this->retryOnce($this->run($command, $announce), $command, $reload),
             $command,
             $announce
         );
@@ -576,14 +580,20 @@ final class AppLauncher
         return $this->run($command, $announce);
     }
 
-    /** The host port Docker refused to publish, from its own error line. */
+    /**
+     * The host port Docker refused to publish, from its own error line: `Bind for 0.0.0.0:8080 failed: port is
+     * already allocated` up to Docker 29.9, `failed to bind host port 127.0.0.1:42617/tcp: address already in use`
+     * from there.
+     */
     public static function portAlreadyAllocated(string $output): ?int
     {
-        if (preg_match('/Bind for \S*?:(\d+) failed: port is already allocated/i', $output, $m) !== 1) {
+        $pattern = '/Bind for \S*?:(\d+) failed: port is already allocated'
+            .'|failed to bind host port (?:\S*?:)?(\d+)(?:\/(?:tcp|udp|sctp))?: address already in use/i';
+        if (preg_match($pattern, $output, $m) !== 1) {
             return null;
         }
 
-        return (int) $m[1];
+        return (int) ($m[2] ?? $m[1]);
     }
 
     /**
@@ -618,6 +628,9 @@ final class AppLauncher
         $this->project->alignAppPort();
         $report = $this->project->appHealth()->report();
         if ($report !== null && $this->routeToTheAnsweringPort($report)) {
+            $report = $this->project->appHealth()->report();
+        }
+        if ($report !== null && $this->followTheProbedPortScheme($report)) {
             $report = $this->project->appHealth()->report();
         }
         $this->rememberAnsweringVersion($report);
@@ -701,7 +714,7 @@ final class AppLauncher
     private function buildForRelease(array $services, ?bool $ranBefore, \Closure $reload): ?array
     {
         $buildCommand = $this->composeWithLogins()->build(...$services);
-        $build = $this->retryOnceIfDiskFull(
+        $build = $this->retryOnce(
             $this->run(
                 $buildCommand,
                 'Building the image the Procfile release runs in (docker compose build '.implode(' ', $services).')'
@@ -833,13 +846,17 @@ final class AppLauncher
 
     /**
      * On a redeploy, the registry images the run file names and the account lacks, pulled while the running
-     * version serves: a missing tag fails here, with that version untouched. Null when nothing was missing or it all arrived.
+     * version serves: a missing tag fails here, with that version untouched. A project that runs a published image
+     * pulls every tag again, so a redeploy of `latest` starts the newest; with nothing running, a failed pull is left
+     * to `compose up`, which may still start the copy the account holds. Null when nothing was missing or it all arrived.
      *
      * @return ?array{stdout: string, stderr: string, exit_code: int, previous_kept: true, not_started: true}
      */
     private function pullImages(): ?array
     {
-        if (ZeroDowntimeRedeploy::canonicalId($this->project, null) === null) {
+        $refresh = ImageSource::isSourceOf($this->project->userModel());
+        $running = ZeroDowntimeRedeploy::canonicalId($this->project, null) !== null;
+        if (! $running && ! $refresh) {
             return null;
         }
         $config = ZeroDowntimeRedeploy::composeConfig($this->project);
@@ -848,10 +865,12 @@ final class AppLauncher
             return null;
         }
         $process = $this->run(
-            $this->composeWithLogins()->pull($services, missingOnly: true),
-            'Pulling the images the new version needs while the running one serves (docker compose pull)'
+            $this->composeWithLogins()->pull($services, missingOnly: ! $refresh),
+            $refresh
+                ? 'Pulling the newest image of each tag (docker compose pull)'
+                : 'Pulling the images the new version needs while the running one serves (docker compose pull)'
         );
-        if ($process->getExitCode() === 0) {
+        if ($process->getExitCode() === 0 || ! $running) {
             return null;
         }
 
@@ -926,7 +945,7 @@ final class AppLauncher
             $this->project->shell()->logger()?->info($announce);
         } else {
             $command = $this->composeWithLogins()->build();
-            $process = $this->retryOnceIfDiskFull($this->run($command, $announce.': docker compose build'), $command, $reload);
+            $process = $this->retryOnce($this->run($command, $announce.': docker compose build'), $command, $reload);
             if ($process->getExitCode() !== 0) {
                 return self::previousKept($process);
             }
@@ -1251,6 +1270,48 @@ final class AppLauncher
     }
 
     /**
+     * The one retry a failed build gets: after an ENOSPC reclaim, or else after a download that failed mid-build.
+     *
+     * @param  list<string>  $command
+     * @param  \Closure(): void  $preload  puts back the images the reclaim deletes
+     */
+    private function retryOnce(Process $process, array $command, \Closure $preload): Process
+    {
+        $retried = $this->retryOnceIfDiskFull($process, $command, $preload);
+
+        return $retried !== $process ? $retried : $this->retryOnceIfDownloadFailed($process, $command);
+    }
+
+    /**
+     * Builds once more when the build failed on a download that usually succeeds the next time (next/font/google
+     * fetches each font file once, and one failed request fails `next build`). BuildKit keeps every finished
+     * layer, so only the failed step runs again.
+     *
+     * @param  list<string>  $command
+     */
+    private function retryOnceIfDownloadFailed(Process $process, array $command): Process
+    {
+        if ($process->getExitCode() === 0) {
+            return $process;
+        }
+        $rule = DeployFailureExplainer::match($process->getErrorOutput()."\n".$process->getOutput())['rule'] ?? null;
+        if (! in_array($rule, self::FLAKY_DOWNLOAD_RULES, true)) {
+            return $process;
+        }
+
+        $this->project->shell()->logger()?->info(
+            'A download during the build failed ('.$rule.'); building once more'
+        );
+        Telemetry::signal(
+            $this->project->userModel()->username,
+            'download-retry',
+            'A download during the build failed ('.$rule.'); built once more'
+        );
+
+        return $this->run($command);
+    }
+
+    /**
      * Reclaims and retries once when the build hit ENOSPC; the prune takes every base no container
      * holds, and panelalpha/* exists on no registry compose would ask, so $preload puts them back.
      *
@@ -1295,8 +1356,9 @@ final class AppLauncher
         $described = [];
         foreach (DependencyFailure::failed($composeOutput) as $failed) {
             $logs = $this->failedDependencyLogs($failed['kind'], $failed['name']);
-            $probe = $failed['state'] === 'unhealthy' ? DependencyFailure::probe($this->failedDependencyHealth($failed['name'])) : '';
-            $line = DependencyFailure::describe($failed['name'], $failed['state'], DependencyFailure::cause($logs), $probe);
+            $probe = $failed['state'] === DependencyFailure::UNHEALTHY ? DependencyFailure::probe($this->failedDependencyHealth($failed['name'])) : '';
+            $cause = DependencyFailure::cause($logs, $failed['state'] !== DependencyFailure::UNHEALTHY);
+            $line = DependencyFailure::describe($failed['name'], $failed['state'], $cause, $probe);
             $shell->logger()?->info($line);
             $described[] = $line;
         }
@@ -1386,6 +1448,64 @@ final class AppLauncher
         DeployOutcome::of($logger)?->listensOn($better['port']);
 
         return true;
+    }
+
+    /**
+     * Remember the scheme the routed port answered over, and route over it now.
+     *
+     * An app that terminates TLS on its own port is proxied to over plain http, where nginx cannot
+     * finish the handshake: the app answers inside the account and every visitor gets a 502. A
+     * recipe declares `port_scheme: https`, but an arbitrary repository has nobody to declare it,
+     * and the health probe has just measured it. The measurement is kept on the project so later
+     * deploys route right from the start, and dropped when a later probe finds plain http again.
+     *
+     * @param  array<string, mixed>  $report
+     */
+    private function followTheProbedPortScheme(array $report): bool
+    {
+        $model = $this->project->userModel();
+        $routed = $model->getAppPort();
+        if ($routed === null || $model->getDeclaredAppPortScheme() !== null) {
+            return false;
+        }
+        $scheme = self::probedPortScheme($routed, $report['ports'] ?? []);
+        if ($scheme === null) {
+            return false;
+        }
+        $probed = $scheme === 'https' ? 'https' : null;
+        if ($model->getProbedAppPortScheme() === $probed) {
+            return false;
+        }
+
+        $model->setProbedAppPortScheme($probed);
+        $model->save();
+        $this->project->shell()->logger()?->info($probed === 'https'
+            ? "The application answers only over https on port {$routed}; the site proxies to it over https"
+            : "The application answers over http on port {$routed}; the site proxies to it over http");
+        $this->project->networking()->applyRoutes($model, $routed);
+
+        return true;
+    }
+
+    /**
+     * The scheme the probe's answer for $port came over: 'https' when the app spoke TLS there
+     * only (http got nothing back, {@see AppHealth::probeScript()}), 'http' when plain http
+     * answered, null when the port did not answer or was not probed.
+     *
+     * @param  list<array<string, mixed>>  $results  the health probe's per-port results
+     */
+    public static function probedPortScheme(int $port, array $results): ?string
+    {
+        foreach ($results as $result) {
+            if ((int) ($result['port'] ?? 0) !== $port) {
+                continue;
+            }
+            $scheme = $result['scheme'] ?? null;
+
+            return $scheme === 'https' ? 'https' : ($scheme === 'http' ? 'http' : null);
+        }
+
+        return null;
     }
 
     /**

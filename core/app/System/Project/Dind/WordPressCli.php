@@ -262,7 +262,7 @@ class WordPressCli
         $allowRoot = explode(':', $owner, 2)[0] === '0' ? ['--allow-root'] : [];
         $result = $this->dind->accountDaemon()->exec($id, [
             'php', '-d', 'memory_limit='.self::MEMORY_LIMIT, ...WpCli::PHP_FLAGS, self::CONTAINER_PHAR, '--path='.$path,
-            '--exec='.MustUsePlugin::MEND_ON_LOAD, ...$allowRoot, ...$rest,
+            '--exec='.MustUsePlugin::MEND_ON_LOAD, '--exec='.MustUsePlugin::webserverContext($this->dind->userModel()), ...$allowRoot, ...$rest,
         ], $owner, $path, self::ENVIRONMENT, self::TIMEOUT_SECONDS);
 
         return ['stdout' => $result['stdout'], 'stderr' => $result['stderr'], 'exit_code' => $result['exit_code']];

@@ -2,11 +2,13 @@
 
 namespace App\Lib\Deploy\Compose;
 
+use App\Lib\Deploy\Sidecar\EnvSidecars;
 use App\Lib\Project\ApiAccess;
 
 /**
  * The environment a generated service runs with, in the order its layers outrank one another: a strategy's values are
- * defaults, the app config restates them and the account outranks both, except what {@see isReserved()}. No Laravel dependencies.
+ * defaults, the app config restates them and the account outranks both, except what {@see isReserved()} and a local
+ * datastore URL the engine moved to its companion ({@see movedToSidecars()}). No Laravel dependencies.
  */
 final class ComposeEnvironment
 {
@@ -46,9 +48,9 @@ final class ComposeEnvironment
     {
         $overrides = array_merge(
             self::overridable(ComposeValues::stringMap($appConfig)),
-            self::overridable(self::escapedForCompose(array_filter(
-                ComposeValues::stringMap($account),
-                static fn (string $value): bool => $value !== ''
+            self::overridable(self::escapedForCompose(array_diff_key(
+                array_filter(ComposeValues::stringMap($account), static fn (string $value): bool => $value !== ''),
+                array_flip(self::movedToSidecars($decision, $account))
             )))
         );
 
@@ -62,6 +64,28 @@ final class ComposeEnvironment
         );
 
         return $decision;
+    }
+
+    /**
+     * The account's datastore URLs at a local host that the decision already points at the companion the engine started
+     * for them ({@see EnvSidecars::pointsAtItsSidecar()}): {@see layer()} keeps the decision's, as localhost inside the
+     * app's container is the app itself.
+     *
+     * @param  array<string, mixed>  $decision
+     * @param  array<string, string>  $account  the account's own `env_vars`
+     * @return list<string>
+     */
+    public static function movedToSidecars(array $decision, array $account): array
+    {
+        $env = ComposeValues::stringMap($decision['env'] ?? null);
+        $moved = [];
+        foreach (ComposeValues::stringMap($account) as $key => $value) {
+            if (isset($env[$key]) && EnvSidecars::pointsAtItsSidecar($value, $env[$key])) {
+                $moved[] = (string) $key;
+            }
+        }
+
+        return $moved;
     }
 
     /**

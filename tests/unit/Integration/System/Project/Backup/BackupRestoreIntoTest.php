@@ -52,6 +52,16 @@ class BackupRestoreIntoTest extends TestCase
             $table->timestamps();
         });
 
+        // A replacing restore asks which directories the project's other domains are served from.
+        Schema::create('domains', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('user_id');
+            $table->string('domain');
+            $table->string('type');
+            $table->json('details')->nullable();
+            $table->timestamps();
+        });
+
         Schema::create('backup_containers', function (Blueprint $table) {
             $table->id();
             $table->string('name')->unique();
@@ -70,6 +80,7 @@ class BackupRestoreIntoTest extends TestCase
             $table->string('note')->nullable();
             $table->json('contents')->nullable();
             $table->json('async_status')->nullable();
+            $table->json('manifest_encryption')->nullable();
             $table->json('restore_details')->nullable();
             $table->text('error')->nullable();
             $table->timestamps();
@@ -126,6 +137,7 @@ class BackupRestoreIntoTest extends TestCase
             'restoreVolume:proj_dbdata',
             'dumpDatabase',
             'restoreDatabase:bob_app',
+            'discardVolumeAside:proj_dbdata',
             'discardProjectAside:project.pre-restore',
         ], $copy->calls);
         $this->assertArrayNotHasKey('alice_app', $copy->restoredDumps);
@@ -196,7 +208,9 @@ class BackupRestoreIntoTest extends TestCase
 
         $target->refresh();
         $this->assertSame('failed', $target->asyncStatus()['restore']);
-        $this->assertStringStartsWith('Restore failed: ', (string) $target->getDetails()['error']);
+        $this->assertSame('Restore failed: Volume proj_dbdata could not be restored: volume restore failed', $target->getDetails()['error']);
+        $this->assertContains('rollbackVolume:proj_dbdata', $copy->calls);
+        $this->assertNotContains('discardVolumeAside:proj_dbdata', $copy->calls);
         $this->assertNull($backup->fresh()->restore_details);
         $this->assertNull($backup->fresh()->error);
     }

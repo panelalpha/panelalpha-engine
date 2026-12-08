@@ -513,6 +513,17 @@ class PruneHostImagesCommandTest extends TestCase
         $this->assertNotSame([], $this->removed());
     }
 
+    /** A registry nothing was pushed to has no repositories directory: it is empty, not a warning every hour. */
+    public function test_a_registry_with_no_repositories_yet_is_empty_and_not_warned_about(): void
+    {
+        $this->host->failing['docker.registryTagLinks'] = "find: '/var/lib/registry/docker/registry/v2/repositories': No such file or directory\n";
+
+        Artisan::call('system:image:prune');
+
+        $this->assertStringNotContainsString('Could not list the cache registry', Artisan::output());
+        $this->assertNotSame([], $this->removed());
+    }
+
     public function test_a_dry_run_names_the_registry_tags_it_would_remove(): void
     {
         $this->host->registry = [$this->plain . '-x0123abcd' => ['a', time() - 10 * 86400], $this->plain . '-x89abcdef' => ['b', time() - 3600]];

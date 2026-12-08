@@ -82,11 +82,18 @@ final class Local extends AbstractStorage
         return $this->resolveKey($key);
     }
 
+    /** As root when the web user cannot: an object the CLI wrote is root-owned. One that stays is for the caller to find. */
     public function delete(string $key): void
     {
         $path = $this->resolveKey($key);
-        if (is_file($path)) {
-            @unlink($path);
+        if (! is_file($path) || @unlink($path)) {
+            return;
+        }
+
+        try {
+            $this->asRoot(Privileged::backupStore()->removeTree($path));
+        } catch (RuntimeException|InvalidArgumentException $e) {
+            Log::warning("Could not remove the backup object {$key}: ".$e->getMessage());
         }
     }
 
@@ -132,6 +139,23 @@ final class Local extends AbstractStorage
         }
     }
 
+    public function listFiles(string $prefix): array
+    {
+        $root = $this->rootRealPath();
+        $dir = $this->normalizeRelativePath($prefix) === '' ? $root : $this->resolvePrefixDir($prefix);
+        if ($root === null || $dir === null || ! is_dir($dir) || is_link($dir)) {
+            return [];
+        }
+
+        $files = [];
+        foreach ($this->filesBelow($dir) as $path => $size) {
+            $files[substr($path, strlen($root) + 1)] = $size;
+        }
+        ksort($files);
+
+        return $files;
+    }
+
     public function exists(string $key): bool
     {
         $path = $this->resolveKey($key);
@@ -172,6 +196,17 @@ final class Local extends AbstractStorage
         @unlink($probe);
     }
 
+    public function testReadable(): void
+    {
+        $root = $this->rootRealPath();
+        if ($root === null || ! is_dir($root)) {
+            throw new RuntimeException("Backup storage root does not exist: {$this->root}");
+        }
+        if (! is_readable($root) || @scandir($root) === false) {
+            throw new RuntimeException("Backup storage root is not readable: {$this->root}");
+        }
+    }
+
     /**
      * As root, the directories a deleted prefix left empty on its way up, the storage root excluded.
      * Best effort: the objects are already gone, so a failure here only leaves empty directories.
@@ -200,6 +235,28 @@ final class Local extends AbstractStorage
         }
 
         return $parents;
+    }
+
+    /**
+     * Links are not followed and not listed: no key this driver writes is one.
+     *
+     * @return array<string, int>
+     */
+    private function filesBelow(string $dir): array
+    {
+        $files = [];
+        try {
+            $entries = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS));
+            foreach ($entries as $entry) {
+                if ($entry->isFile() && ! $entry->isLink()) {
+                    $files[$entry->getPathname()] = (int) $entry->getSize();
+                }
+            }
+        } catch (UnexpectedValueException $e) {
+            throw new RuntimeException("Could not list backup objects under {$dir}: ".$e->getMessage(), 0, $e);
+        }
+
+        return $files;
     }
 
     /** A location that cannot be listed holds something this driver must not remove. */

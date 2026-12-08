@@ -777,11 +777,9 @@ class FileManager
     public function diskUsage(string $directory = '/'): int
     {
         $path = $this->resolvePath($directory);
-        $process = $this->runAsAccount($this->commands()->diskUsageExcluding($path, $this->dockerDataRoot()));
-        $this->assertSucceeded($process);
-        $mb = Str::before($process->getOutput(), "\t");
 
-        return (int) $mb;
+        // A folder the account cannot read is left out of the total, not a failure of the count.
+        return (int) DiskUsage::total($this->runAsAccount($this->commands()->diskUsageExcluding($path, $this->dockerDataRoot())));
     }
 
     /**

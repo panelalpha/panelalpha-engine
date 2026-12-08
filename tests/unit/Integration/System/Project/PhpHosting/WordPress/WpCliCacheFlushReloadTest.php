@@ -27,8 +27,8 @@ class WpCliCacheFlushReloadTest extends TestCase
     public function test_a_flush_on_openlitespeed_schedules_a_reload(): void
     {
         $webserver = Mockery::mock(Webserver::class);
-        $webserver->shouldReceive('getCurrentWebserver')->andReturn('openlitespeed');
-        $webserver->shouldReceive('scheduleWebserverReloadInBackground')->once();
+        $webserver->shouldReceive('phpServingWebserver')->andReturn('openlitespeed');
+        $webserver->shouldReceive('schedulePhpServerReloadInBackground')->once();
 
         $result = $this->cli($webserver)->run(['cache', 'flush']);
 
@@ -39,7 +39,7 @@ class WpCliCacheFlushReloadTest extends TestCase
     {
         Log::spy();
         $webserver = Mockery::mock(Webserver::class);
-        $webserver->shouldReceive('getCurrentWebserver')->andThrow(new \RuntimeException('webserver unknown'));
+        $webserver->shouldReceive('phpServingWebserver')->andThrow(new \RuntimeException('webserver unknown'));
 
         $result = $this->cli($webserver)->run(['cache', 'flush']);
 
@@ -54,8 +54,8 @@ class WpCliCacheFlushReloadTest extends TestCase
     public function test_a_command_other_than_a_flush_reloads_nothing(): void
     {
         $webserver = Mockery::mock(Webserver::class);
-        $webserver->shouldNotReceive('scheduleWebserverReloadInBackground');
-        $webserver->shouldReceive('getCurrentWebserver')->andReturn('openlitespeed');
+        $webserver->shouldNotReceive('schedulePhpServerReloadInBackground');
+        $webserver->shouldReceive('phpServingWebserver')->andReturn('openlitespeed');
 
         $this->assertSame(0, $this->cli($webserver)->run(['cache', 'type'])['exit_code']);
     }

@@ -12,6 +12,7 @@ PROTECTED = (
     'webserver.sh', 'updater.sh', 'installer.sh', 'docker-compose.yml', 'docker-compose.override.yml', '.env',
     'dockerfiles/entrypoint-root-broker.sh', 'config', 'config/core/services/scheduler/run',
     'config/root-broker/services/tenant-network/run', 'config/root-broker/services/.lib/host-script.sh',
+    'config/root-broker/services/quota-module/run', 'scripts/ensure-quota-module.sh',
     'core/app/System.php', 'templates/user/default/project/x',
     'paemd-pages/x', 'data', 'data/logrotate/status', 'config/logrotate/core-nginx.conf', 'config/tenant-api-access.sh',
     'users-x/a', 'crt-x', 'docker-compose.yml-webserver', 'docker-compose.yml-nginx-proxy', 'docker-compose.prod.yml',

@@ -57,11 +57,12 @@ class LiteSpeedConfigCharacterisationTest extends TestCase
         $this->assertSnapshot('litespeed-rebuild', $this->host->snapshot());
     }
 
+    /** A Cloudflare list beside the config is not trusted: LiteSpeed would take the first X-Forwarded-For address. */
     public function test_litespeed_rebuild_config_with_the_app_proxy_and_cloudflare(): void
     {
         $this->enableAppProxy(8443, null);
         $this->host->files['/opt/engine/webserver-config/litespeed/cloudflare-realip.xml']
-            = "<!-- panelalpha-cloudflare-realip-begin -->\n<useIpInProxyHeader>2</useIpInProxyHeader>\n<!-- panelalpha-cloudflare-realip-end -->\n";
+            = "<!-- panelalpha-cloudflare-realip-begin -->\n<useIpInProxy>2</useIpInProxy>\n<!-- panelalpha-cloudflare-realip-end -->\n";
 
         (new Litespeed($this->host))->rebuildConfig();
 
@@ -129,6 +130,44 @@ class LiteSpeedConfigCharacterisationTest extends TestCase
         $this->assertSnapshot('litespeed-serial-first', $this->host->snapshot());
     }
 
+    /**
+     * A vhost that turns LSCache's policy on caches every PHP response without Cache-Control headers (an hour per
+     * visitor, twelve publicly), so on OpenLiteSpeed a saved PHP setting would not show for minutes and phpinfo()
+     * would answer from the cache. Only what the application marks cacheable is kept, as on LiteSpeed.
+     */
+    public function test_openlitespeed_caches_only_what_the_application_marks_cacheable(): void
+    {
+        (new Openlitespeed($this->host))->rebuildConfig();
+
+        $vhosts = implode("\n", array_filter(
+            $this->host->files,
+            static fn (string $path): bool => str_contains($path, '/openlitespeed/vhosts/'),
+            ARRAY_FILTER_USE_KEY,
+        ));
+        $this->assertGreaterThan(0, substr_count($vhosts, "module cache {\n"));
+        $this->assertSame(substr_count($vhosts, "module cache {\n"), substr_count($vhosts, "\n  enableCache 0\n"));
+        $this->assertSame(substr_count($vhosts, "module cache {\n"), substr_count($vhosts, "\n  enablePrivateCache 0\n"));
+        $this->assertStringNotContainsString('enableCache 1', $vhosts);
+        $this->assertStringNotContainsString('enablePrivateCache 1', $vhosts);
+    }
+
+    /**
+     * OpenLiteSpeed serves an error page as a request for its URL; with the site's rewrites on it, WordPress answered
+     * the deny rule's 404 for `wp-content/debug.log` with a 301 to `debug.log/`.
+     */
+    public function test_openlitespeed_serves_its_error_pages_outside_the_sites_rewrites(): void
+    {
+        (new Openlitespeed($this->host))->rebuildConfig();
+
+        $vhost = $this->host->files['/opt/engine/webserver-config/openlitespeed/vhosts/alice.test.conf'];
+        $this->assertStringContainsString('RewriteRule (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ - [NC,R=404,L]', $vhost);
+        $this->assertStringContainsString("errorpage 404 {\n  url                     /alice-error-pages/404.html\n}", $vhost);
+        $this->assertStringContainsString(
+            "context /alice-error-pages/ {\n  location                /opt/panelalpha/shared-hosting/webserver-config/error-pages/\n  allowBrowse             1\n  rewrite  {\n    enable                  0\n  }\n}",
+            $vhost,
+        );
+    }
+
     public function test_litespeed_serial_number_replaces_and_prunes_backups(): void
     {
         $this->seedSerialBackups('litespeed');
@@ -152,11 +191,12 @@ class LiteSpeedConfigCharacterisationTest extends TestCase
         $this->assertSnapshot('openlitespeed-rebuild', $this->host->snapshot());
     }
 
+    /** A Cloudflare list beside the config is not trusted: OpenLiteSpeed would take the first X-Forwarded-For address. */
     public function test_openlitespeed_rebuild_config_with_the_app_proxy_and_cloudflare(): void
     {
         $this->enableAppProxy(null, 9443);
         $this->host->files['/opt/engine/webserver-config/openlitespeed/cloudflare-realip.conf']
-            = "# panelalpha-cloudflare-realip-begin\nuseIpInProxyHeader 2\n# panelalpha-cloudflare-realip-end\n";
+            = "# panelalpha-cloudflare-realip-begin\nserver {\n  useIpInProxy 2\n}\n# panelalpha-cloudflare-realip-end\n";
 
         (new Openlitespeed($this->host))->rebuildDomainConfig($this->aliceDomain());
 
@@ -181,7 +221,8 @@ class LiteSpeedConfigCharacterisationTest extends TestCase
     {
         (new Openlitespeed($this->host))->deleteDomainConfig('nobody.test');
 
-        $this->assertSame([], $this->host->journal);
+        // Only the broker's look for a vhost file it might still have.
+        $this->assertSame(['run ["/usr/local/lib/panelalpha/pa-root","files.relativeFilePaths","--","/opt/engine/webserver-config/openlitespeed/vhosts"]'], $this->host->journal);
     }
 
     public function test_openlitespeed_toggle_modsecurity_on(): void
@@ -255,7 +296,7 @@ class LiteSpeedConfigCharacterisationTest extends TestCase
 
     private function seedAccounts(): void
     {
-        $alice = $this->makeUser('alice', ['lsphp_settings' => 'PHP_LSAPI_CHILDREN=4'], 'alice.test');
+        $alice = $this->makeUser('alice', ['lsphp_settings' => 'PHP_LSAPI_CHILDREN=4', 'GID' => 1003], 'alice.test');
         $domain = $this->makeMainDomain($alice, 'alice.test');
         $domain->setDetails(['php_version' => '8.2', 'aliases' => ['www.alice.test']]);
         $domain->save();

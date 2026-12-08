@@ -52,10 +52,12 @@ class ComposeHarden
      * @param  array<string, list<?string>|string>  $env
      * @param  list<string>  $procFiles  lxcfs files the account serves ({@see withProcMounts()})
      * @param  (callable(string): list<string>)|null  $imageEnvironment  an image's `Config.Env`
+     * @param  bool  $systemProject  a project the engine itself runs ({@see ServiceHardener::harden()})
      * @return array{compose: array<string, mixed>, removed: list<string>}
      */
-    public static function applyReporting(array $compose, ?int $accountMemoryMb = null, ?array $asWritten = null, array $env = [], ?string $accountUser = null, ?string $projectDir = null, array $procFiles = [], ?callable $imageEnvironment = null): array
+    public static function applyReporting(array $compose, ?int $accountMemoryMb = null, ?array $asWritten = null, array $env = [], ?string $accountUser = null, ?string $projectDir = null, array $procFiles = [], ?callable $imageEnvironment = null, bool $systemProject = false): array
     {
+        [$compose] = CheckoutBindVolumes::asServiceBinds($compose);
         [$compose, $removed] = ServiceHardener::withoutUnsafeFileSources($compose, $env, $accountUser, $projectDir);
         if (! is_array($compose['services'] ?? null)) {
             return ['compose' => $compose, 'removed' => $removed];
@@ -73,7 +75,7 @@ class ComposeHarden
                 foreach (ServiceHardener::forbiddenMounts($service, $env, $accountUser, $projectDir) as $mount) {
                     $removed[] = "{$name}: volume {$mount}";
                 }
-                $compose['services'][$name] = ServiceHardener::harden((string) $name, $service, $accountMemoryMb, $keepLoopback, $env, $accountUser, $projectDir, $imageEnvironment);
+                $compose['services'][$name] = ServiceHardener::harden((string) $name, $service, $accountMemoryMb, $keepLoopback, $env, $accountUser, $projectDir, $imageEnvironment, $systemProject);
             }
         }
         [$compose, $entries] = ServiceHardener::withoutVolumeDriverOptions($compose);

@@ -129,6 +129,29 @@ class BackupClassicRestoreSafetyTest extends TestCase
     }
 
     /** What a failed rollback left aside is the home's own files: a retry refuses rather than delete them. */
+    /**
+     * A restore with "Delete Existing Files" of a backup taken before an addon domain was added: the addon's directory
+     * stays, while a subdomain the backup does have is put back as the backup holds it.
+     */
+    public function test_a_replacing_restore_keeps_another_domains_directory_the_backup_lacks(): void
+    {
+        $this->requiresRoot();
+        $home = $this->home();
+        $this->writeFile($home . '/public_html/index.php', 'live site');
+        $this->writeFile($home . '/addon.test/public_html/index.html', 'addon site');
+        $this->writeFile($home . '/blog.test/public_html/index.html', 'live blog');
+        $this->writeFile($home . '/.restore-9/public_html/index.php', 'restored site');
+        $this->writeFile($home . '/.restore-9/blog.test/public_html/index.html', 'restored blog');
+        $homeFiles = $this->homeFiles($this->executingSystem());
+
+        $homeFiles->swap('.restore-9', '.pre-restore-9', ['.restore-9', '.pre-restore-9'], ['addon.test', 'blog.test']);
+
+        $this->assertSame('restored site', file_get_contents($home . '/public_html/index.php'));
+        $this->assertSame('addon site', file_get_contents($home . '/addon.test/public_html/index.html'));
+        $this->assertSame('restored blog', file_get_contents($home . '/blog.test/public_html/index.html'));
+        $this->assertSame(['blog.test', 'public_html'], $this->entries($home . '/.pre-restore-9'));
+    }
+
     public function test_a_retry_refuses_an_aside_that_still_holds_the_home(): void
     {
         $this->requiresRoot();

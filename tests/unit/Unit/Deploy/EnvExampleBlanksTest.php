@@ -191,6 +191,35 @@ class EnvExampleBlanksTest extends TestCase
         $this->assertSame([], ProjectEnvironment::withBlankOwnSecretsFilled($template, 's', ['NEXTAUTH_SECRET' => 'x', 'SESSION_SECRET' => 'y', 'PAD_ENCRYPTION_KEY' => 'z'])[1]);
     }
 
+    /**
+     * cookout's `.env.example` lists every variable it reads, `PATH=` and `HOME=` among them, empty. Copied to `.env`
+     * and loaded through `env_file:`, the container started with an empty PATH and runc could not find node's
+     * `docker-entrypoint.sh` ("executable file not found in $PATH"), so the deploy failed at the start.
+     */
+    public function test_an_empty_process_variable_is_left_to_the_image(): void
+    {
+        $template = "PORT=8080\nCOOKOUT_STATE_DIR=\nXDG_STATE_HOME=\nHOME=\nPATH=\nHOSTNAME=\"\"\nCLAUDECODE=\n";
+
+        [$trimmed, $blanks] = ProjectEnvironment::withoutTemplatePlaceholders($template);
+        $values = $this->values($trimmed);
+
+        $this->assertSame(['HOME', 'PATH', 'HOSTNAME'], $blanks);
+        foreach (['HOME', 'PATH', 'HOSTNAME'] as $key) {
+            $this->assertArrayNotHasKey($key, $values);
+        }
+        $this->assertSame(['PORT' => '8080', 'COOKOUT_STATE_DIR' => '', 'XDG_STATE_HOME' => '', 'CLAUDECODE' => ''], $values);
+        $this->assertStringContainsString('# PATH= # a blank in .env.example, left to the image', $trimmed);
+    }
+
+    /** A process variable the template does set, or the account sets, is a value and stays. */
+    public function test_a_set_process_variable_is_kept(): void
+    {
+        [$trimmed, $blanks] = ProjectEnvironment::withoutTemplatePlaceholders("HOME=/data\nPATH=\n", ['PATH' => '/opt/bin:/usr/bin']);
+
+        $this->assertSame([], $blanks);
+        $this->assertSame(['HOME' => '/data', 'PATH' => ''], $this->values($trimmed));
+    }
+
     public function test_a_third_party_credential_left_blank_is_still_not_invented(): void
     {
         $this->assertFalse(ComposePlaceholders::isPublishedSecret('STRIPE_API_KEY', 'YOUR_STRIPE_API_KEY'));

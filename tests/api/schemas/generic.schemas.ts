@@ -70,6 +70,46 @@ export const mysqlDatabaseListSchema = z.object({
   data: z.array(mysqlDatabaseSchema),
 });
 
+export const pgsqlDatabaseSchema = z
+  .object({
+    id: z.number().int(),
+    database: z.string().min(1),
+    created_at: z.string().optional(),
+    updated_at: z.string().optional(),
+  })
+  .passthrough();
+
+/** A listed database also carries its size on the server. */
+export const pgsqlDatabaseListSchema = z.object({
+  data: z.array(pgsqlDatabaseSchema.extend({ size_bytes: z.number().int().nonnegative() })),
+});
+
+export const pgsqlUserSchema = z
+  .object({
+    id: z.number().int(),
+    user: z.string().min(1),
+    created_at: z.string().optional(),
+    updated_at: z.string().optional(),
+  })
+  .passthrough();
+
+/** A listed user also names the project databases it holds privileges on. */
+export const pgsqlUserListSchema = z.object({
+  data: z.array(pgsqlUserSchema.extend({ databases: z.array(z.string()) })),
+});
+
+export const pgsqlServerInfoSchema = z.object({
+  data: z.object({
+    host: z.string().min(1),
+    port: z.string().regex(/^\d+$/),
+  }),
+});
+
+/** `ALL PRIVILEGES`, a `, `-joined list of table privileges, or `` when the user holds none. */
+export const pgsqlPrivilegesSchema = z.object({
+  data: z.string(),
+});
+
 export const modSecurityConfigSchema = z
   .object({
     mode: z.string(),

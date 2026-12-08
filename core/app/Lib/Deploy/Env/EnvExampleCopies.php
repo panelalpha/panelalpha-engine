@@ -9,6 +9,9 @@ use App\Lib\Deploy\Platform\ProjectContext;
 /**
  * The `.env` files a checkout is missing and cannot start without: from a `.env.example`
  * ({@see EnvTemplates}) a few levels deep, from compose's `env_file:` (empty if need be), and `.env.local`.
+ *
+ * A stack that ships only a variant template (`.env.selfhost.example`) gets the same treatment, once
+ * that template names the env file the compose file asks for.
  */
 final class EnvExampleCopies
 {
@@ -98,8 +101,10 @@ final class EnvExampleCopies
         }
 
         $copies = [];
-        self::collectExamples($projectDir, '', 0, $copies, $includeMade);
-        $copies += self::composeDeclared($projectDir, $includeMade);
+        $declared = self::declaredEnvFiles($projectDir);
+        $variant = self::variantTemplate($projectDir, $declared);
+        self::collectExamples($projectDir, '', 0, $copies, $includeMade, $variant);
+        $copies += self::composeDeclared($projectDir, $includeMade, $variant);
         $copies += self::localCopy($projectDir, $includeMade);
 
         return $copies;
@@ -162,10 +167,11 @@ final class EnvExampleCopies
     /**
      * @param  array<string, array{example: string, dest: string, relative: string}>  $copies
      */
-    private static function collectExamples(string $projectDir, string $rel, int $depth, array &$copies, bool $includeMade): void
+    private static function collectExamples(string $projectDir, string $rel, int $depth, array &$copies, bool $includeMade, ?string $variant = null): void
     {
         $dir = $rel === '' ? $projectDir : $projectDir.'/'.$rel;
-        $template = EnvTemplates::first(static fn (string $name): bool => is_file($dir.'/'.$name)) ?? self::EXAMPLE;
+        $template = EnvTemplates::first(static fn (string $name): bool => is_file($dir.'/'.$name))
+            ?? ($rel === '' && $variant !== null ? basename($variant) : self::EXAMPLE);
         foreach ([$template => self::ENV, self::LOCAL_EXAMPLE => self::LOCAL] as $example => $target) {
             $source = $dir.'/'.$example;
             $dest = $dir.'/'.$target;
@@ -179,6 +185,38 @@ final class EnvExampleCopies
                 self::collectExamples($projectDir, $childRel, $depth + 1, $copies, $includeMade);
             }
         }
+    }
+
+    /**
+     * The stack's own template ({@see EnvTemplates::isVariant()}), when it names the env file the compose
+     * file asks for: Ignidash ships `.env.selfhost.example` saying "Copy this file to .env.local" beside a
+     * `.env.cloud.example` that names nothing, and two variants are never guessed between.
+     *
+     * @param  list<string>  $declared  project-relative env files the compose file names
+     */
+    private static function variantTemplate(string $projectDir, array $declared): ?string
+    {
+        $variants = [];
+        foreach (ProjectContext::entries($projectDir) as $entry) {
+            if (EnvTemplates::isVariant($entry) && is_file($projectDir.'/'.$entry)) {
+                $variants[] = $projectDir.'/'.$entry;
+            }
+        }
+        sort($variants);
+        foreach ($variants as $path) {
+            $raw = AccountHomeRead::contents($path);
+            if (! is_string($raw)) {
+                continue;
+            }
+            foreach ($declared as $relative) {
+                // `.env` itself is named by every template's own text, so it settles nothing.
+                if (basename($relative) !== self::ENV && str_contains($raw, basename($relative))) {
+                    return $path;
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -207,22 +245,27 @@ final class EnvExampleCopies
     /**
      * @return array<string, array{example: string, dest: string, relative: string}>
      */
-    private static function composeDeclared(string $projectDir, bool $includeMade): array
+    private static function composeDeclared(string $projectDir, bool $includeMade, ?string $variant = null): array
     {
-        $raw = self::composeContents($projectDir);
-        if ($raw === null) {
-            return [];
-        }
-
         $copies = [];
-        foreach (ComposeEnvFiles::declaredIn($raw) as $relative) {
+        foreach (self::declaredEnvFiles($projectDir) as $relative) {
             $dest = $projectDir.'/'.$relative;
             if (($includeMade || ! is_file($dest)) && is_dir(dirname($dest))) {
-                $copies[$dest] = self::copy(self::sourceFor($projectDir, $dest), $dest, $relative);
+                $copies[$dest] = self::copy(self::sourceFor($projectDir, $dest, $variant), $dest, $relative);
             }
         }
 
         return $copies;
+    }
+
+    /**
+     * @return list<string> project-relative env files the compose file names
+     */
+    private static function declaredEnvFiles(string $projectDir): array
+    {
+        $raw = self::composeContents($projectDir);
+
+        return $raw === null ? [] : ComposeEnvFiles::declaredIn($raw);
     }
 
     private static function composeContents(string $projectDir): ?string
@@ -233,8 +276,11 @@ final class EnvExampleCopies
         return is_string($raw) && $raw !== '' ? $raw : null;
     }
 
-    /** '' means "create the file empty"; the file's own template (`.env.docker.example`) comes first. */
-    private static function sourceFor(string $projectDir, string $dest): string
+    /**
+     * '' means "create the file empty"; the file's own template (`.env.docker.example`) comes first, and
+     * the stack's own template last, as it is still better than an empty file.
+     */
+    private static function sourceFor(string $projectDir, string $dest, ?string $variant = null): string
     {
         $candidates = [
             ...array_map(static fn (string $suffix): string => $dest.$suffix, self::OWN_TEMPLATE_SUFFIXES),
@@ -242,6 +288,9 @@ final class EnvExampleCopies
             $projectDir.'/'.self::EXAMPLE,
             $projectDir.'/'.self::ENV,
         ];
+        if ($variant !== null) {
+            $candidates[] = $variant;
+        }
         foreach ($candidates as $candidate) {
             if (is_file($candidate)) {
                 return $candidate;

@@ -62,6 +62,9 @@ expect "flags first"           "main:--set litespeed" --serial-no=ABC --backgrou
 expect "flags interleaved"     "main:--set litespeed" --set --serial-no=ABC litespeed --background
 expect "no flags at all"       "main:--set nginx"     --set nginx
 expect "no arguments"          "main:"
+# --php-webserver, the name the API and the docs use; --set stays its alias.
+expect "--php-webserver"       "main:--php-webserver litespeed" --php-webserver litespeed --serial-no=ABC --background
+expect "--php-webserver=VALUE" "main:--php-webserver=nginx"     --background --php-webserver=nginx
 
 # Both spellings of the serial, wherever they sit.
 expect_serial "--serial-no=VALUE"  "ABC" --set litespeed --serial-no=ABC
@@ -90,9 +93,9 @@ expect_rebuild() {
 }
 
 expect_rebuild "rebuild from the broker" \
-    "python3 -m rootbroker.enginecommand core php artisan users:rebuild --all --wipe-vhosts-dir -v" broker
+    "python3 -m rootbroker.enginecommand core php artisan users:rebuild --all --wipe-vhosts-dir --webserver-switch -v" broker
 expect_rebuild "rebuild by hand on the host" \
-    "docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec core php artisan users:rebuild --all --wipe-vhosts-dir -v" host
+    "docker compose -f /opt/panelalpha/shared-hosting/docker-compose.yml exec core php artisan users:rebuild --all --wipe-vhosts-dir --webserver-switch -v" host
 
 # A switch to the webserver sites-http already runs touches nothing; any other state switches.
 expect_switch() {
@@ -103,6 +106,8 @@ expect_switch() {
 #!/bin/sh
 echo "docker \$*" >>"$scratch/calls"
 case "\$*" in
+# The image check reads the service's spec before the front starts; the stub's own image passes it.
+*"config --format json"*) echo '{"services":{"sites-http":{"image":"ghcr.io/panelalpha/app-nginx:v2.5.0"}}}' ;;
 *" ps sites-http "*) [ -n "$running_label" ] && echo 'com.docker.compose.service=sites-http,com.panelalpha.webserver=$running_label' ;;
 esac
 exit 0

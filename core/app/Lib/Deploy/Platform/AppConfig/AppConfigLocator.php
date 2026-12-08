@@ -6,8 +6,8 @@ use App\Lib\Deploy\Platform\SourceRecipes;
 use App\Lib\Deploy\Source\RepoUrl;
 
 /**
- * Where a project's app config lives: the repository wins over the engine's directory for it, as an upstream describing its own
- * hosting knows more. In each, `.panelalpha/` comes first, then markdown before YAML, the format existing pages are written in.
+ * Where a project's app config lives: the repository wins over the engine's recipe for it (the operator's own, then
+ * the downloaded one), as an upstream describing its own hosting knows more. In each, `.panelalpha/` comes first, then markdown before YAML, the format existing pages are written in.
  */
 final class AppConfigLocator
 {
@@ -44,11 +44,10 @@ final class AppConfigLocator
             return $candidates;
         }
 
-        $candidates[] = [
-            'path' => SourceRecipes::defaultDirectory().'/'.$slug,
-            'kind' => self::KIND_DIRECTORY,
-            'origin' => self::ORIGIN_ENGINE,
-        ];
+        $recipe = SourceRecipes::directoryFor($gitUrl);
+        if ($recipe !== null) {
+            $candidates[] = ['path' => $recipe, 'kind' => self::KIND_DIRECTORY, 'origin' => self::ORIGIN_ENGINE];
+        }
         $legacy = PaemdPage::pagesDirectory().'/'.$slug;
         $candidates[] = ['path' => $legacy.'/'.AppConfig::MARKDOWN_FILENAME, 'kind' => self::KIND_MARKDOWN, 'origin' => self::ORIGIN_ENGINE];
         $candidates[] = ['path' => $legacy.'/'.AppConfig::YAML_FILENAME, 'kind' => self::KIND_YAML, 'origin' => self::ORIGIN_ENGINE];
@@ -103,7 +102,7 @@ final class AppConfigLocator
             return basename($path);
         }
 
-        foreach ([SourceRecipes::defaultDirectory(), PaemdPage::pagesDirectory()] as $root) {
+        foreach ([...SourceRecipes::roots(), PaemdPage::pagesDirectory()] as $root) {
             if (! str_starts_with($path, $root.'/')) {
                 continue;
             }

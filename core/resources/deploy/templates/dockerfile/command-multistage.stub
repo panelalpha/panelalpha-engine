@@ -1,5 +1,8 @@
 FROM {{ image }} AS build
 WORKDIR /app
+{{# python_install }}
+RUN {{ python_install }}
+{{/ python_install }}
 {{# build_node_image }}
 COPY --from={{ build_node_image }} /usr/local/bin/ /usr/local/bin/
 COPY --from={{ build_node_image }} /usr/local/lib/node_modules/ /usr/local/lib/node_modules/

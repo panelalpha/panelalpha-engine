@@ -3,15 +3,17 @@
 namespace Tests\Unit\System\Project\Backup;
 
 use App\Lib\Backup\ArchivePriority;
-use App\Support\JobDeadline;
 use App\Models\Setting;
 use App\Models\User;
+use App\Support\JobDeadline;
 use App\System;
 use App\System\Project as ProjectAggregate;
+use App\System\Project\Backup\AccountConfig;
 use App\System\Project\Backup\HomeFiles;
 use App\System\Project\Backup\ProjectFiles;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Process\Process;
 
 /**
  * A backup asks the root broker for its `tar` at the priority the settings ask
@@ -63,6 +65,18 @@ class BackupArchivePriorityTest extends TestCase
         ], $this->tarsOfBothArchives());
     }
 
+    public function test_the_account_config_tar_leaves_out_deploy_scratch_cron_logs_and_the_tunnel_token(): void
+    {
+        $system = $this->recordingSystem();
+
+        (new AccountConfig($this->projectOf($system), JobDeadline::startingNow()))->archive('/tmp/panelalpha.tar.gz');
+
+        $this->assertSame([[
+            '/usr/local/lib/panelalpha/pa-root', '--host', 'files.createArchive', '--', '/home/alice', '/tmp/panelalpha.tar.gz',
+            '.panelalpha', '.panelalpha/archives', '.panelalpha/archive-extract-*', '.panelalpha/cron', '.panelalpha/cloudflared.env',
+        ]], $system->ran);
+    }
+
     private static function store(?string $nice, ?string $ioniceClass): void
     {
         Setting::setRuntimeSettings([
@@ -74,28 +88,50 @@ class BackupArchivePriorityTest extends TestCase
     /** @return list<list<string>> */
     private function tarsOfBothArchives(): array
     {
-        $system = new class extends System {
-            /** @var list<list<string>> */
-            public array $ran = [];
-
-            public function __construct() {}
-
-            public function exec(string|array $cmd, array $env = [], int $timeout = 600): string
-            {
-                $this->ran[] = (array) $cmd;
-
-                return '';
-            }
-        };
-
-        $user = new User();
-        $user->username = 'alice';
-        $project = new ProjectAggregate($system, $user);
+        $system = $this->recordingSystem();
+        $project = $this->projectOf($system);
         $deadline = JobDeadline::startingNow();
 
         (new ProjectFiles($project, $deadline))->archive('/tmp/project.tar.gz');
         (new HomeFiles($project, $deadline))->archive('/tmp/home.tar.gz');
 
         return $system->ran;
+    }
+
+    private function recordingSystem(): System
+    {
+        return new class extends System
+        {
+            /** @var list<list<string>> */
+            public array $ran = [];
+
+            public function __construct() {}
+
+            public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
+            {
+                $this->ran[] = (array) $cmd;
+
+                return new class extends Process
+                {
+                    public function __construct()
+                    {
+                        parent::__construct([]);
+                    }
+
+                    public function isSuccessful(): bool
+                    {
+                        return true;
+                    }
+                };
+            }
+        };
+    }
+
+    private function projectOf(System $system): ProjectAggregate
+    {
+        $user = new User;
+        $user->username = 'alice';
+
+        return new ProjectAggregate($system, $user);
     }
 }

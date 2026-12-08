@@ -78,6 +78,37 @@ class JsPackageManagerTest extends TestCase
     }
 
     /**
+     * tealios/errata gitignores bun.lock and builds with `bun install --frozen-lockfile && vite build`: npm's fresh
+     * install refused its peer ranges with ERESOLVE (react-router-devtools ^1.132 resolving to a release that peers a
+     * newer react-router than the pinned one), while bun installs the same manifest.
+     */
+    public function test_a_project_without_a_lockfile_that_asks_for_bun_is_bun(): void
+    {
+        foreach ([
+            'engines' => ['engines' => ['bun' => '>=1.1']],
+            '@types/bun' => ['devDependencies' => ['@types/bun' => 'latest']],
+            'errata build script' => ['scripts' => ['build' => 'bun install --frozen-lockfile && vite build']],
+            'bunx script' => ['scripts' => ['build' => 'tsc && bunx vite build']],
+        ] as $case => $package) {
+            $this->assertSame('bun', JsPackageManager::detectPackageManager([], $package), $case);
+        }
+
+        // Nothing that asks for Bun, or a word that merely contains "bun": still npm.
+        $this->assertSame('npm', JsPackageManager::detectPackageManager([], ['scripts' => ['build' => 'vite build']]));
+        $this->assertSame('npm', JsPackageManager::detectPackageManager([], ['scripts' => ['bundle' => 'rollup -c']]));
+
+        // Any lockfile, a packageManager field or a pnpm-workspace.yaml still decides first.
+        $bunScripts = ['scripts' => ['dev' => 'bun --hot src/index.ts']];
+        $this->assertSame('npm', JsPackageManager::detectPackageManager(['package-lock.json' => true], $bunScripts));
+        $this->assertSame('yarn', JsPackageManager::detectPackageManager(['yarn.lock' => true], $bunScripts));
+        $this->assertSame('pnpm', JsPackageManager::detectPackageManager(['pnpm-workspace.yaml' => true], $bunScripts));
+        $this->assertSame(
+            'pnpm',
+            JsPackageManager::detectPackageManager([], $bunScripts + ['packageManager' => 'pnpm@9.1.0'])
+        );
+    }
+
+    /**
      * certd/certd gitignores every lockfile and keeps pnpm-workspace.yaml: only pnpm reads that file, while npm's
      * strict peer resolution aborts on the workspace's own dev dependencies (pinia 2 against
      * pinia-plugin-persistedstate, which peers pinia >= 3).

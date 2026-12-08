@@ -15,20 +15,22 @@ use Illuminate\Validation\ValidationException;
 
 trait LiteSpeedTrait
 {
+    /** lswsctrl in sites-http, or in the shared PHP server behind the front. */
+    private function litespeedControl(string $verb): array
+    {
+        $services = Privileged::engineServices($this->system->composeFilePath());
+
+        return $this->behindFront() ? $services->phpServerLitespeedControl($verb) : $services->litespeedControl($verb);
+    }
+
     public function createDomainConfig(Domain $domain): void
     {
         $this->rebuildConfig();
     }
 
-    private function getVersion(): string
+    private function getVersion(): ?string
     {
-        try {
-            $ver = $this->system->exec(Privileged::engineServices($this->system->composeFilePath())->litespeedVersion());
-
-            return trim($ver);
-        } catch (\Exception $e) {
-            return 'Unknown';
-        }
+        return (new WebserverVersion($this->system))->litespeed($this->getSlug());
     }
 
     public function resetWebPanelPassword(): string
@@ -161,12 +163,26 @@ trait LiteSpeedTrait
 
         $listeners = [];
         foreach ($users as $user) {
+            // Behind nginx-proxy only PHP hosting sites reach this webserver; Docker and git projects go to their own container.
+            if ($this->behindFront() && ! PhpServer::servesUser($user)) {
+                continue;
+            }
             $aliasesByDomain = [];
             foreach ($this->domainsOf($user, $domains) as $domain) {
                 $aliasesByDomain[$domain->domain] = $domain->getVhostAltNames();
                 $allDomains[] = $domain;
             }
-            $listeners = $this->withListenerDomains($listeners, $user->getBindIpAddresses(), $aliasesByDomain);
+            // Behind nginx-proxy one loopback listener serves every site; the front owns the account addresses.
+            $ips = $this->behindFront()
+                ? ['ipv4' => [PhpServer::LISTEN_HOST], 'ipv6' => []]
+                : $user->getBindIpAddresses();
+            $listeners = $this->withListenerDomains($listeners, $ips, $aliasesByDomain);
+        }
+
+        // Behind nginx-proxy the loopback listener is the PHP webserver's only one, and webserver.sh waits for it on
+        // 8098; with no PHP site it would have no domain to come from, so it is written with the fallback alone.
+        if ($this->behindFront()) {
+            $listeners[PhpServer::LISTEN_HOST] ??= [];
         }
 
         return [$listeners, $allDomains];
@@ -208,13 +224,36 @@ trait LiteSpeedTrait
     }
 
     /**
+     * (Open)LiteSpeed stops when its config has no listener ("No listener is available, stop server!"), and every site
+     * it serves goes down with it. A render with no domain to put on a listener (the last site moved away, or a rename
+     * between its steps) keeps one with the fallback alone: loopback behind the front, the default addresses otherwise.
+     *
+     * @param  array<string, array<string, array<string>>>  $listeners
+     * @return array<string, array<string, array<string>>>
+     */
+    private function neverWithoutListener(array $listeners): array
+    {
+        if ($listeners !== []) {
+            return $listeners;
+        }
+        $ips = $this->behindFront()
+            ? ['ipv4' => [PhpServer::LISTEN_HOST], 'ipv6' => []]
+            : User::defaultBindIpAddresses();
+        foreach ([...$ips['ipv4'], ...$ips['ipv6']] as $ip) {
+            $listeners[$ip] = [];
+        }
+
+        return $listeners;
+    }
+
+    /**
      * The app proxy's listener maps, its own listeners and its virtual hosts, empty while it is off.
      *
      * @return array{0: array<string, array<string>>, 1: array<string>, 2: array<string>}
      */
     private function appLiteListeners(): array
     {
-        if (! config('env.APP_LITE_PROXY_ENABLED')) {
+        if (! config('env.APP_LITE_PROXY_ENABLED') || $this->behindFront() || $this->isEdge()) {
             return [[], [], []];
         }
 
@@ -268,6 +307,7 @@ trait LiteSpeedTrait
     private function listenersString(string $listenerTemplate, array $listeners, array $otherListenerMaps, array $otherListeners): string
     {
         $listenersStrings = [];
+        $behindFront = $this->behindFront();
         foreach ($listeners as $ip => $listenerDomains) {
             $isv6 = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) ? true : false;
             $templateVars = [
@@ -275,6 +315,8 @@ trait LiteSpeedTrait
                 'listen_address' => $isv6 ? "[{$ip}]" : $ip,
                 'domains' => $listenerDomains,
                 'other_listener_maps' => $otherListenerMaps,
+                'http_port' => $behindFront ? PhpServer::LISTEN_PORT : 80,
+                'behind_front' => $behindFront,
             ];
             $listenersStrings[] = Blade::render($listenerTemplate, $templateVars);
         }
@@ -300,13 +342,140 @@ trait LiteSpeedTrait
         return $virtualHosts;
     }
 
+    /**
+     * An edge server's vhost for a Docker project: TLS ends at the listener, and everything goes to the internal
+     * nginx-proxy on loopback. Only the vhost config is a proxy; the main-config entry is the edge virtualhost
+     * template, whose document root holds nothing but the ACME challenge.
+     */
+    private function edgeDockerVirtualHost(Domain $domain): string
+    {
+        $slug = $this->getSlug();
+        $extension = $slug === 'litespeed' ? 'xml' : 'conf';
+        $template = $this->system->filesystem()->fileGetContents(
+            $this->system->templatesDirPath()."/edge/vhostconf-{$slug}-docker.blade.php"
+        );
+        $config = Blade::render($template, [
+            'slug' => $slug,
+            ...$this->edgeDockerTemplateVars($domain),
+        ]);
+        $configPath = $this->system->engineDirPath()."/webserver-config/{$slug}/vhosts/{$domain->domain}.{$extension}";
+        $this->system->filesystem()->filePutContents($configPath, $config, '994:994');
+        $this->system->exec(Privileged::files()->makeDirectories(
+            $this->system->engineDirPath()."/webserver-logs/{$slug}/{$domain->domain}"
+        ));
+
+        $entry = $this->system->filesystem()->fileGetContents(
+            $this->system->templatesDirPath()."/edge/virtualhost-{$slug}-docker.blade.php"
+        );
+
+        return Blade::render($entry, ['domain' => $domain->domain]);
+    }
+
+    /** The edge server's catch-all vhost config: `fallback *` maps here, and everything goes to the internal proxy. */
+    private function rebuildEdgePanelVirtualHostConfig(): void
+    {
+        $slug = $this->getSlug();
+        $template = $this->system->filesystem()->fileGetContents(
+            $this->system->templatesDirPath()."/edge/vhostconf-{$slug}-panel.blade.php"
+        );
+        $config = Blade::render($template, ['slug' => $slug, ...$this->edgePanelTemplateVars()]);
+        $configPath = $this->system->engineDirPath()."/webserver-config/{$slug}/vhosts/fallback.".($slug === 'litespeed' ? 'xml' : 'conf');
+        $this->system->filesystem()->filePutContents($configPath, $config, '994:994');
+        $this->system->exec(Privileged::files()->makeDirectories(
+            $this->system->engineDirPath()."/webserver-logs/{$slug}/fallback"
+        ));
+    }
+
+    /**
+     * The proxy "external app" the edge server's Docker-project vhosts name: one entry in the main config while this
+     * server is the edge, removed when it is not.
+     */
+    private function applyEdgeProxyProcessor(): void
+    {
+        $slug = $this->getSlug();
+        if ($slug === 'litespeed') {
+            $this->applyLitespeedEdgeProxyProcessor();
+
+            return;
+        }
+
+        $configPath = $this->system->engineDirPath().'/webserver-config/openlitespeed/httpd_config.conf';
+        $config = $this->system->filesystem()->fileGetContents($configPath);
+        $hadBlock = str_contains($config, '# panelalpha-edge-proxy-begin');
+        $config = preg_replace('/# panelalpha-edge-proxy-begin.*?# panelalpha-edge-proxy-end\s*/s', '', $config) ?? $config;
+        if (! $this->isEdge()) {
+            if ($hadBlock) {
+                $this->system->filesystem()->filePutContents($configPath, trim($config)."\n");
+            }
+
+            return;
+        }
+        $block = "# panelalpha-edge-proxy-begin\n"
+            ."extprocessor proxy-nginx-proxy {\n"
+            ."  type                    proxy\n"
+            .'  address                 http://'.ProxyServer::internalUpstream()."\n"
+            ."  maxConns                100\n"
+            ."  initTimeout             60\n"
+            ."  retryTimeout            0\n"
+            ."  respBuffer              0\n"
+            ."  autoStart               1\n"
+            ."}\n"
+            .'# panelalpha-edge-proxy-end';
+        $this->system->filesystem()->filePutContents($configPath, trim($config)."\n\n".$block."\n");
+    }
+
+    private function applyLitespeedEdgeProxyProcessor(): void
+    {
+        $configPath = $this->system->engineDirPath().'/webserver-config/litespeed/httpd_config.xml';
+        $config = $this->system->filesystem()->fileGetContents($configPath);
+        $hadBlock = str_contains($config, '<!-- panelalpha-edge-proxy-begin -->');
+        $config = preg_replace('/<!-- panelalpha-edge-proxy-begin -->.*?<!-- panelalpha-edge-proxy-end -->\s*/s', '', $config) ?? $config;
+        if (! $this->isEdge()) {
+            if ($hadBlock) {
+                $this->system->filesystem()->filePutContents($configPath, $config);
+            }
+
+            return;
+        }
+        $block = "<!-- panelalpha-edge-proxy-begin -->\n"
+            ."<extProcessor>\n"
+            ."  <name>proxy-nginx-proxy</name>\n"
+            ."  <type>proxy</type>\n"
+            .'  <address>'.ProxyServer::internalUpstream()."</address>\n"
+            ."  <maxConns>100</maxConns>\n"
+            ."  <initTimeout>60</initTimeout>\n"
+            ."  <retryTimeout>0</retryTimeout>\n"
+            ."  <respBuffer>0</respBuffer>\n"
+            ."  <autoStart>1</autoStart>\n"
+            ."</extProcessor>\n"
+            .'<!-- panelalpha-edge-proxy-end -->';
+        // The image's own httpd_config.xml has no extProcessorList on a fresh install, so the list is created when it
+        // is missing rather than the entry being silently dropped (its handler is what the vhosts' context names).
+        if (preg_match('/(<extProcessorList>\s*)/', $config) === 1) {
+            $newConfig = preg_replace('/(<extProcessorList>\s*)/', '$1'.$block."\n", $config, 1);
+        } else {
+            $newConfig = preg_replace(
+                '/(\s*<\/httpServerConfig>)/',
+                "\n<extProcessorList>\n".$block."\n</extProcessorList>\n".'$1',
+                $config,
+                1
+            );
+        }
+        if ($newConfig === null) {
+            throw new \Exception('Could not add the internal proxy to LiteSpeed httpd_config.xml');
+        }
+        $this->system->filesystem()->filePutContents($configPath, $newConfig);
+    }
+
     /** The domain's own LSCache store, created for the account while the cache is on. */
     private function prepareCacheStore(User $user, Domain $domain, bool $cacheEnabled): string
     {
         $cacheStorePath = $this->system->projectHomeDirPath($user->username).'/'.$domain->domain.'/.lscache';
         if ($cacheEnabled) {
             $this->system->runProcess(Privileged::files()->makeDirectories($cacheStorePath));
-            $this->system->runProcess(Privileged::files()->changeOwnerRecursively("nobody:{$user->username}", $cacheStorePath));
+            // By number: the root broker that runs chown has no group per account, so a name is an invalid group.
+            $gid = $user->getGid();
+            $this->system->runProcess(Privileged::files()->changeOwnerRecursively($gid === null ? 'nobody' : "nobody:{$gid}", $cacheStorePath));
         }
 
         return $cacheStorePath;
@@ -335,7 +504,11 @@ trait LiteSpeedTrait
      */
     private function virtualHostsString(array $virtualHosts, array $otherVhosts): string
     {
-        $this->rebuildFallbackVirtualHostConfig();
+        if ($this->isEdge()) {
+            $this->rebuildEdgePanelVirtualHostConfig();
+        } else {
+            $this->rebuildFallbackVirtualHostConfig();
+        }
         $virtualHosts[] = $this->fallbackVirtualHost();
 
         foreach ($otherVhosts as $otherVhost) {
@@ -363,74 +536,88 @@ trait LiteSpeedTrait
         $this->system->exec(Privileged::files()->makeDirectories($logDir));
     }
 
-    public function applyCloudflareRealIpConfig(): void
+    /**
+     * Which peer may name the visitor in X-Forwarded-For. Behind nginx-proxy that is the front on loopback, which sends
+     * the address it saw alone; anywhere else nobody: with the setting left out (Open)LiteSpeed believes the header
+     * from any of its own addresses, so a request made on the server could name any visitor, and it takes the FIRST
+     * address of the list, which a visitor writes even through Cloudflare, so Cloudflare's ranges are not trusted.
+     * The setting is `useIpInProxyHeader`, and the trusted address is the server-level accessControl's `T` entry:
+     * (Open)LiteSpeed reads the first accessControl.
+     */
+    private function withRealIpConfig(string $config): string
     {
-        if ($this instanceof Openlitespeed) {
-            $this->applyOpenlitespeedCloudflareRealIpConfig();
-
-            return;
-        }
-        if ($this instanceof Litespeed) {
-            $this->applyLitespeedCloudflareRealIpConfig();
-        }
+        return $this instanceof Openlitespeed
+            ? self::openlitespeedRealIpConfig($config, $this->behindFront())
+            : self::litespeedRealIpConfig($config, $this->behindFront());
     }
 
-    private function applyOpenlitespeedCloudflareRealIpConfig(): void
+    public static function openlitespeedRealIpConfig(string $config, bool $trustFront): string
     {
-        $snippetPath = $this->system->engineDirPath().'/webserver-config/openlitespeed/cloudflare-realip.conf';
-        if (! $this->system->filesystem()->fileExists($snippetPath)) {
-            return;
+        $config = preg_replace('/# panelalpha-cloudflare-realip-begin.*?# panelalpha-cloudflare-realip-end\s*/s', '', $config) ?? $config;
+        $block = "# panelalpha-cloudflare-realip-begin\nuseIpInProxyHeader ".($trustFront ? 2 : 0)."\n";
+        if (preg_match('/^accessControl\s*\{.*?^\}/ms', $config, $match, PREG_OFFSET_CAPTURE) === 1) {
+            $acl = preg_replace_callback(
+                '/^(\s*allow\s+)(.*)$/m',
+                fn (array $allow) => $allow[1].self::withFrontEntry($allow[2], $trustFront),
+                $match[0][0],
+                1,
+                $found,
+            ) ?? $match[0][0];
+            if ($found === 0) {
+                $acl = preg_replace('/\}$/', '  allow '.self::withFrontEntry('ALL', $trustFront)."\n}", $acl) ?? $acl;
+            }
+            $config = substr_replace($config, $acl, $match[0][1], strlen($match[0][0]));
+        } else {
+            $block .= "accessControl {\n  allow ".self::withFrontEntry('ALL', $trustFront)."\n}\n";
         }
 
-        $snippet = trim($this->system->filesystem()->fileGetContents($snippetPath));
-        $configPath = $this->system->engineDirPath().'/webserver-config/openlitespeed/httpd_config.conf';
-        $config = $this->system->filesystem()->fileGetContents($configPath);
-        $config = preg_replace(
-            '/# panelalpha-cloudflare-realip-begin.*?# panelalpha-cloudflare-realip-end\s*/s',
-            '',
-            $config
-        ) ?? $config;
-        $config = trim($config)."\n\n".$snippet."\n";
-        $this->system->filesystem()->filePutContents($configPath, $config);
+        return trim($config)."\n\n".$block."# panelalpha-cloudflare-realip-end\n";
     }
 
-    private function applyLitespeedCloudflareRealIpConfig(): void
+    public static function litespeedRealIpConfig(string $config, bool $trustFront): string
     {
-        $snippetPath = $this->system->engineDirPath().'/webserver-config/litespeed/cloudflare-realip.xml';
-        if (! $this->system->filesystem()->fileExists($snippetPath)) {
-            return;
+        $config = preg_replace('/<!-- panelalpha-cloudflare-realip-begin -->.*?<!-- panelalpha-cloudflare-realip-end -->\s*/s', '', $config) ?? $config;
+        $setting = "<!-- panelalpha-cloudflare-realip-begin -->\n<useIpInProxyHeader>".($trustFront ? 2 : 0)
+            ."</useIpInProxyHeader>\n<!-- panelalpha-cloudflare-realip-end -->";
+        $newConfig = preg_replace('/(<httpServerConfig>)(\s*)/', '$1$2'.$setting.'$2', $config, 1, $placed);
+        if ($newConfig === null || $placed === 0) {
+            throw new \Exception('Could not set which proxy LiteSpeed trusts in httpd_config.xml');
         }
 
-        $snippet = $this->system->filesystem()->fileGetContents($snippetPath);
-        $innerSnippet = preg_replace(
-            '/<!-- panelalpha-cloudflare-realip-begin -->|<!-- panelalpha-cloudflare-realip-end -->/s',
-            '',
-            $snippet
-        );
-        if ($innerSnippet === null) {
-            return;
+        $allow = fn (string $entries) => '<allow>'.self::withFrontEntry($entries, $trustFront).'</allow>';
+        if (preg_match('#<security>.*?</security>#s', $newConfig, $security, PREG_OFFSET_CAPTURE) !== 1) {
+            return preg_replace('#</httpServerConfig>#', "  <security>\n    <accessControl>\n      ".$allow('ALL')
+                ."\n    </accessControl>\n  </security>\n</httpServerConfig>", $newConfig, 1) ?? $newConfig;
         }
-        $innerSnippet = trim($innerSnippet);
-
-        $configPath = $this->system->engineDirPath().'/webserver-config/litespeed/httpd_config.xml';
-        $config = $this->system->filesystem()->fileGetContents($configPath);
-        $config = preg_replace(
-            '/<!-- panelalpha-cloudflare-realip-begin -->.*?<!-- panelalpha-cloudflare-realip-end -->\s*/s',
-            '',
-            $config
-        ) ?? $config;
-
-        $replacement = "<!-- panelalpha-cloudflare-realip-begin -->\n{$innerSnippet}\n<!-- panelalpha-cloudflare-realip-end -->\n";
-        $newConfig = preg_replace(
-            '/(<httpServerConfig>\s*)/',
-            '$1'.$replacement,
-            $config,
-            1
-        );
-        if ($newConfig === null) {
-            throw new \Exception('Could not inject Cloudflare real IP config into LiteSpeed httpd_config.xml');
+        $section = $security[0][0];
+        if (preg_match('#<accessControl>.*?</accessControl>#s', $section, $acl) === 1) {
+            $newAcl = preg_replace_callback('#<allow>(.*?)</allow>#s', fn (array $m) => $allow($m[1]), $acl[0], 1, $found) ?? $acl[0];
+            if ($found === 0) {
+                $newAcl = str_replace('</accessControl>', '  '.$allow('ALL')."\n      </accessControl>", $newAcl);
+            }
+            $section = str_replace($acl[0], $newAcl, $section);
+        } else {
+            $section = str_replace('</security>', "  <accessControl>\n      ".$allow('ALL')."\n    </accessControl>\n  </security>", $section);
         }
 
-        $this->system->filesystem()->filePutContents($configPath, $newConfig);
+        return substr_replace($newConfig, $section, $security[0][1], strlen($security[0][0]));
+    }
+
+    /** The allow list with the front's loopback marked trusted (`T`) behind the front, and without it anywhere else. */
+    private static function withFrontEntry(string $entries, bool $trustFront): string
+    {
+        $front = PhpServer::LISTEN_HOST.'T';
+        $kept = array_values(array_filter(
+            array_map('trim', explode(',', $entries)),
+            fn (string $entry) => $entry !== '' && $entry !== $front,
+        ));
+        if ($kept === []) {
+            $kept = ['ALL'];
+        }
+        if ($trustFront) {
+            $kept[] = $front;
+        }
+
+        return implode(', ', $kept);
     }
 }

@@ -34,7 +34,25 @@ class ProjectSourceController extends Controller
             .'its own prefix (409 `database_exists` when one of those names is taken), the source\'s document root '
             .'under its own domain, and a WordPress pointed at its databases and main domain. A failed copy leaves the '
             .'project empty again, with the reason in the task\'s `details.error`. 422 on `source.from`: '
-            .'`source_project_not_found`, `source_is_target`, `source_kind_mismatch`. `build` is not sent with it. '
+            .'`source_project_not_found`, `source_is_target`, `source_kind_mismatch`; 422 `copy_pgsql_unsupported` on '
+            .'`source.copy_databases` for a source with PostgreSQL databases, which a fill does not copy (send '
+            .'`copy_databases` false to fill with the files alone). `build` is not sent with it. '
+            .'**template**: `container` and `name` fill a project that holds nothing yet, by the same rules, from a '
+            .'template in a backup store of the same kind (422 `source_kind_mismatch` on `source.name`, '
+            .'`template_not_found`, `manifest_invalid`, `restore_into_pgsql_unsupported`); `wordpress` {admin_user, admin_email, admin_password} is '
+            .'required for a WordPress template. The project keeps its name, domains, limits and settings and takes the '
+            .'template\'s files, databases under its own prefix, ~/.panelalpha for a container, and new WordPress salts; '
+            .'a failed fill puts it back to empty. Only an unscoped token may send it (`details.action` `fill_from_template`). '
+            .'**backup**: `container`, `project` and `backup` fill a project that holds nothing yet, by the same rules, '
+            .'from a project\'s backup in a backup store, whichever engine wrote it (422 on `source.backup`: '
+            .'`source_kind_mismatch`, `stored_backup_not_found`, `manifest_invalid`, `manifest_schema_unsupported`, '
+            .'`backup_not_whole`, `manifest_incomplete`, `backup_items_missing`, `restore_into_pgsql_unsupported`). Its WordPress keeps its users, keys '
+            .'and salts and no administrator is set; a failed fill puts the project back to empty. Only an unscoped '
+            .'token may send it (`details.action` `fill_from_backup`). A template or a backup whose secret values are '
+            .'sealed with a backup key this engine does not hold is refused 409 `backup_key_mismatch` on `source.name` '
+            .'or `source.backup`, with the `key_fingerprint` it needs, and the project stays empty. The task of a template or backup fill carries '
+            .'`details.domain` and, when it fails, `details.error_code` with the codes POST /projects lists, and '
+            .'`project_not_empty` when the project stopped being empty before the task ran. '
             .'`build.env_vars` are merged onto the project\'s own (null clears them); `build.recipe` is '
             .'stored for later deploys that name none, and `build.stages` apply to this deploy only. Answers 202 with the deploy task, followed like a create '
             .'(`details.action` `attach_source`, `deploy_archive` or `attach_copy`); 409 with `task_id` while another '
@@ -63,7 +81,10 @@ class ProjectSourceController extends Controller
             .'project_create: git {url, branch, auth} for a container project created without a source, archive '
             .'{upload_id | url | path}, which replaces a container project\'s ~/project, or project {from, '
             .'copy_databases}, which fills a project that holds nothing yet with a copy of another project of the '
-            .'same kind on this engine (a suspended one too). Answers a task id; follow it with task_get.'],
+            .'same kind on this engine (a suspended one too), or template {container, name, wordpress?}, which fills an '
+            .'empty project from a template in a backup store, or backup {container, project, backup}, which fills an '
+            .'empty project from a project\'s backup in a backup store, whichever engine wrote it. Answers a task id; '
+            .'follow it with task_get.'],
     )]
     public function update(string $username, ProjectSourceSetRequest $request, ProjectSourceSetter $setter): JsonResponse
     {

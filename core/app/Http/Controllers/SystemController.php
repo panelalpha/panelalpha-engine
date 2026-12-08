@@ -9,6 +9,7 @@ use App\Http\Requests\EximConfigUpdateRequest;
 use App\Http\Requests\EximTestEmailSendRequest;
 use App\Http\Requests\System\Ipv4NatMapUpsertRequest;
 use App\Http\Requests\SystemUpdateCheckRequest;
+use App\Lib\Deploy\Platform\RecipeSource\RecipeUpdater;
 use App\Lib\Deploy\Telemetry\HostFacts;
 use App\Lib\Domains\DomainAllocator;
 use App\Lib\Domains\DomainPlan;
@@ -26,18 +27,30 @@ use App\Models\Ipv4NatMap;
 use App\Models\Setting;
 use App\Models\User;
 use App\Rules\AcmeDirectoryUrl;
+use App\Support\ServerTiming;
 use App\System;
 use App\System\AccountContainers;
 use App\System\HostScriptReport;
 use App\System\Network;
 use App\System\Services\Webserver\Litespeed;
+use App\System\Services\Webserver\PhpServer;
+use App\System\Services\Webserver\ProxyServer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
 
 class SystemController extends Controller
 {
+    /** The slow, host-wide parts of GET /system/info (each a broker call) are kept this long. */
+    public const INFO_CACHE_SECONDS = 60;
+
+    public const INFO_CACHE_PREFIX = 'system-info:';
+
+    /** The served certificate's facts, keyed by its contents: a new certificate is a new key. */
+    public const CERTIFICATE_FACTS_CACHE_SECONDS = 3600;
+
     #[OA\Get(
         path: '/system/info',
         summary: 'Get system information',
@@ -55,6 +68,7 @@ class SystemController extends Controller
         $webserver = $system->webserver();
         $url = self::engineUrl();
         $caller = TokenAbilities::forCurrentRequest();
+        $timing = new ServerTiming;
 
         $data = [
             'version' => config('system.version'),
@@ -64,27 +78,44 @@ class SystemController extends Controller
             'mcp_url' => $url !== '' ? $url.'/mcp' : null,
             'cert_domain' => Setting::get('cert_domain'),
             'default_tunnel' => self::defaultTunnel(),
-            'served_certificate' => self::servedCertificate($url),
-            ...self::sitesDomain(),
+            'served_certificate' => $timing->measure('certificate', fn () => self::servedCertificate($url)),
+            ...$timing->measure('domains', fn () => self::sitesDomain()),
             'default_ipv4' => Setting::get('default_ipv4'),
-            'host' => HostFacts::hostFor($caller, $system),
+            'host' => $timing->measure('host', fn () => self::host($caller, $system)),
             'default_ipv6' => Setting::get('default_ipv6'),
             'default_backup_container' => self::defaultBackupContainer(),
             'ipv4_nat_mode' => Ipv4NatMap::isNatModeEnabled(),
             'ipv4_nat_maps' => Ipv4NatMap::all(),
-            'webserver' => $webserver->getDetails(),
-            'latest_webserver_change' => $system->getLatestChangeWebserverInfo(),
-            'latest_update' => $system->getLatestUpdateInfo(),
+            'webserver' => $timing->measure('webserver', fn () => $webserver->getDetails()),
+            'latest_webserver_change' => $timing->measure('webserver_change', fn () => $system->getLatestChangeWebserverInfo()),
+            'latest_update' => $timing->measure('update', fn () => $system->getLatestUpdateInfo()),
             'panelalpha_online' => self::panelalphaOnline(),
-            'unreadable_secrets' => self::unreadableSecrets($caller, SystemProjects::forRequest()->unlist(User::query())->cursor()),
-            'orphan_account_containers' => self::orphanAccountContainers($system, $caller),
-            'tenant_network_firewall' => (new HostScriptReport($system, HostScriptReport::TENANT_NETWORK_FIREWALL))->reportFor($caller),
-            'host_firewall' => (new HostScriptReport($system, HostScriptReport::HOST_FIREWALL))->reportFor($caller),
+            'unreadable_secrets' => $timing->measure('secrets', fn () => self::unreadableSecrets($caller, SystemProjects::forRequest()->unlist(User::query())->cursor())),
+            'orphan_account_containers' => $timing->measure('orphans', fn () => self::orphanAccountContainers($system, $caller)),
+            'tenant_network_firewall' => $timing->measure('tenant_firewall', fn () => (new HostScriptReport($system, HostScriptReport::TENANT_NETWORK_FIREWALL))->reportFor($caller)),
+            'host_firewall' => $timing->measure('host_firewall', fn () => (new HostScriptReport($system, HostScriptReport::HOST_FIREWALL))->reportFor($caller)),
+            'quota_module' => $timing->measure('quota_module', fn () => (new HostScriptReport($system, HostScriptReport::QUOTA_MODULE))->reportFor($caller)),
+            'recipes' => $timing->measure('recipes', fn () => self::recipes()),
         ];
 
+        // What each part took, for a client (or a test) to see which one is slow without a profiler.
         return new JsonResponse([
             'data' => $data,
-        ]);
+        ], 200, ['Server-Timing' => $timing->header()]);
+    }
+
+    /**
+     * Where the app recipes come from and what the last download found; null when the store cannot be read.
+     *
+     * @return ?array<string, mixed>
+     */
+    public static function recipes(): ?array
+    {
+        try {
+            return RecipeUpdater::fromConfig()->status();
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /** The configured default_tunnel, raw; null while unset. Only `none` changes the ladder. */
@@ -124,7 +155,7 @@ class SystemController extends Controller
      * Where a project created without a domain of its own lands (<name>.<sites_base_domain>), and whether
      * sites there can hold a real certificate: a caller cannot know either without it.
      *
-     * @return array{sites_base_domain: mixed, project_domain_bases: list<array<string, mixed>>, sites_certificates: array{issuer: string, shared_zone: bool, shared_zone_issuance: bool}}
+     * @return array{sites_base_domain: mixed, project_domain_bases: list<array<string, mixed>>, sites_certificates: array{issuer: string, shared_zone: bool, shared_zone_issuance: bool, auto_issuance: bool}}
      */
     private static function sitesDomain(): array
     {
@@ -137,6 +168,7 @@ class SystemController extends Controller
                 'issuer' => Issuers::configured()->id(),
                 'shared_zone' => $base === null || SharedZones::covers((string) $base),
                 'shared_zone_issuance' => Issuers::sharedZoneIssuanceAllowed(),
+                'auto_issuance' => Issuers::automaticIssuanceEnabled(),
             ],
         ];
     }
@@ -162,8 +194,28 @@ class SystemController extends Controller
      */
     private static function orphanAccountContainers(System $system, TokenAbilities $caller): array
     {
-        return (new AccountContainers($system))
-            ->orphanReport(User::query()->pluck('username'), $caller->projects());
+        $within = $caller->projects();
+
+        return Cache::remember(
+            self::INFO_CACHE_PREFIX.'orphans:'.sha1((string) json_encode($within)),
+            self::INFO_CACHE_SECONDS,
+            static fn (): array => (new AccountContainers($system))->orphanReport(User::query()->pluck('username'), $within),
+        );
+    }
+
+    /**
+     * The machine's facts: `docker info` through the broker is most of what they cost, and they do not change between
+     * two looks a few seconds apart, as a panel page's parallel requests are.
+     *
+     * @return ?array<string, mixed>
+     */
+    private static function host(TokenAbilities $caller, System $system): ?array
+    {
+        if ($caller->isProjectScoped()) {
+            return null;
+        }
+
+        return Cache::remember(self::INFO_CACHE_PREFIX.'host', self::INFO_CACHE_SECONDS, static fn (): array => HostFacts::host($system));
     }
 
     /**
@@ -214,8 +266,13 @@ class SystemController extends Controller
             return null;
         }
 
-        $facts = CertificateFacts::fromPem($pem);
-        if ($facts === null) {
+        // Parsing and checking the chain against the trust store is the cost: the same certificate gives the same facts.
+        $facts = Cache::remember(
+            self::INFO_CACHE_PREFIX.'certificate:'.sha1($pem),
+            self::CERTIFICATE_FACTS_CACHE_SECONDS,
+            static fn (): ?array => CertificateFacts::fromPem($pem),
+        );
+        if (! is_array($facts)) {
             return null;
         }
 
@@ -245,9 +302,9 @@ class SystemController extends Controller
         path: '/system/ssl-config',
         summary: 'Set how certificates for project sites are obtained',
         description: 'Only the fields present are changed. `issuer` self_signed (the default) means '
-            ."the engine signs each project domain's certificate itself; acme means it obtains one "
-            .'from an authority over HTTP-01 as each domain is created, which needs the domain to '
-            .'resolve to this host. `sites_base_domain` is what a project without a domain of its '
+            ."the engine signs each project domain's certificate itself as the domain is created; acme means it "
+            .'obtains one from an authority over HTTP-01 right then, which needs the domain to resolve to this '
+            .'host. Either way `auto_issuance` replaces a self-signed one later, once the DNS points here. `sites_base_domain` is what a project without a domain of its '
             .'own is named under: <project>.<that>.',
         security: [['bearerAuth' => []]],
         tags: ['System'],
@@ -282,6 +339,14 @@ class SystemController extends Controller
                         .'self-signed one and the reason is logged. Domains a customer owns are never '
                         .'affected either way.'
                 ),
+                new OA\Property(
+                    property: 'auto_issuance',
+                    type: 'boolean',
+                    nullable: true,
+                    description: "Whether a project domain still on the engine's self-signed certificate is "
+                        ."given a Let's Encrypt one once its DNS points here, checked every five minutes "
+                        .'with a growing wait per name. On by default; the shared-zone rule above still applies.'
+                ),
             ],
         )),
         responses: [
@@ -293,13 +358,14 @@ class SystemController extends Controller
     )]
     public function updateSslConfig(Request $request): JsonResponse
     {
-        /** @var array{issuer?: ?string, sites_base_domain?: ?string, acme_directory_url?: ?string, acme_email?: ?string} $params */
+        /** @var array{issuer?: ?string, sites_base_domain?: ?string, acme_directory_url?: ?string, acme_email?: ?string, shared_zone_issuance?: ?bool, auto_issuance?: ?bool} $params */
         $params = $request->validate([
             'issuer' => 'string|nullable|in:self_signed,acme',
             'sites_base_domain' => 'string|nullable|max:253',
             'acme_directory_url' => ['nullable', 'string', 'max:2048', new AcmeDirectoryUrl],
             'acme_email' => 'email|nullable|max:255',
             'shared_zone_issuance' => 'boolean|nullable',
+            'auto_issuance' => 'boolean|nullable',
         ]);
 
         if (array_key_exists('sites_base_domain', $params)) {
@@ -314,6 +380,10 @@ class SystemController extends Controller
 
         if (array_key_exists('shared_zone_issuance', $params)) {
             Setting::set('ssl_shared_zone_issuance', $params['shared_zone_issuance'] ? '1' : '0');
+        }
+
+        if (array_key_exists('auto_issuance', $params)) {
+            Setting::set('ssl_auto_issuance', $params['auto_issuance'] === false ? '0' : '1');
         }
 
         return new JsonResponse(['data' => self::sslConfig()]);
@@ -358,6 +428,7 @@ class SystemController extends Controller
             'sites_base_domain' => $base !== null && $base !== '' ? $base : null,
             'shared_zone' => $base === null || $base === '' || SharedZones::covers((string) $base),
             'shared_zone_issuance' => Issuers::sharedZoneIssuanceAllowed(),
+            'auto_issuance' => Issuers::automaticIssuanceEnabled(),
             'acme_directory_url' => Issuers::directoryUrl(),
             'acme_email' => Issuers::email(),
         ];
@@ -528,57 +599,86 @@ class SystemController extends Controller
         ]);
     }
 
+    #[OA\Get(
+        path: '/system/webserver',
+        summary: 'Read the request flow: proxy server, PHP webserver and PHP',
+        description: 'A request goes proxy server -> PHP webserver -> PHP. The proxy server (nginx-proxy, on 80/443) does '
+            .'TLS, ModSecurity, site passwords, logs and statistics, and routes Docker projects and the panel directly. '
+            .'The PHP webserver serves PHP hosting sites behind it: Apache in each account container (`account`, the '
+            .'default) or one shared apache, nginx, litespeed or openlitespeed. PHP runs in the account container: '
+            .'php-fpm, or lsphp behind the LiteSpeed family.',
+        security: [['bearerAuth' => []]],
+        tags: ['System'],
+        responses: [
+            new OA\Response(response: 200, description: 'The request flow', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'data', ref: '#/components/schemas/WebserverDetails')],
+            )),
+        ],
+    )]
+    public function webserverDetails(): JsonResponse
+    {
+        return new JsonResponse(['data' => app(System::class)->webserver()->getDetails()]);
+    }
+
     #[OA\Put(
-        path: '/system/change-webserver',
-        summary: 'Change the active webserver',
+        path: '/system/proxy-server',
+        summary: 'Choose the proxy server: nginx-proxy, or the customer\'s webserver at the edge',
+        description: 'Chooses what holds 80/443. `nginx-proxy` (the default) does everything there: TLS, Docker projects, '
+            .'the panel, ModSecurity and site passwords, and PHP sites through the PHP webserver behind it. Any other '
+            .'value is an edge server: apache, nginx, litespeed or openlitespeed holds 80/443 exactly as before Docker '
+            .'projects existed, serves the PHP sites itself, and forwards one generic vhost per Docker project and one '
+            .'for the bare host IP to nginx-proxy on 127.0.0.1:8099, which keeps routing Docker projects and binding '
+            .'the panel\'s Admin Area on :8443, projects\' extra HTTP ports and raw TCP/UDP. Choosing an edge server '
+            .'sets the PHP webserver to it; choosing `nginx-proxy` makes the edge server the shared PHP webserver '
+            .'behind nginx-proxy. The switch rebuilds every project and runs in the background; read how it ended from '
+            .'`latest_webserver_change` in GET /system/info.',
         security: [['bearerAuth' => []]],
         tags: ['System'],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
-            required: ['new_webserver'],
-            properties: [new OA\Property(
-                property: 'new_webserver',
-                type: 'string',
-                enum: ['nginx-proxy'],
-                description: 'Only nginx-proxy can be selected on this engine: every other webserver is temporarily refused because only nginx-proxy works with DinD projects.',
-                x: ['mcp-description' => 'Only nginx-proxy is accepted on this engine; every other webserver is temporarily refused.'],
-            )],
+            required: ['proxy_server'],
+            properties: [
+                new OA\Property(
+                    property: 'proxy_server',
+                    type: 'string',
+                    enum: ProxyServer::CHOICES,
+                    description: 'nginx-proxy (the default), or apache, nginx, litespeed or openlitespeed at the edge.',
+                ),
+                new OA\Property(property: 'serial_number', type: 'string', nullable: true, description: 'LiteSpeed only: its serial number; without one LiteSpeed starts on its trial.'),
+            ],
         )),
         responses: [
-            new OA\Response(response: 200, description: 'Webserver change initiated; or, when the requested webserver is already active, nothing is run and `data` is the latest change run', content: new OA\JsonContent(
+            new OA\Response(response: 200, description: 'The switch has started; or, when that proxy server already runs, nothing is run and `data` is the latest change run', content: new OA\JsonContent(
                 properties: [
-                    new OA\Property(property: 'message', type: 'string', description: 'Only when the requested webserver is already active'),
+                    new OA\Property(property: 'message', type: 'string', description: 'Only when that proxy server is already active'),
                     new OA\Property(property: 'data', type: 'object', nullable: true),
                 ],
             )),
-            new OA\Response(response: 422, description: 'Any webserver other than nginx-proxy is temporarily refused', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'An unknown proxy server, or a serial number for anything but LiteSpeed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 409, description: 'A webserver change is already running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
-    public function changeWebserver(Request $request): JsonResponse
+    public function setProxyServer(Request $request): JsonResponse
     {
-        /**
-         * @var array{
-         *   new_webserver: string,
-         *   serial_number?: ?string,
-         * }
-         */
+        /** @var array{proxy_server: string, serial_number?: ?string} $params */
         $params = $request->validate([
-            'new_webserver' => 'required|string',
+            'proxy_server' => 'required|string',
             'serial_number' => 'nullable|string',
         ]);
+        if (! in_array($params['proxy_server'], ProxyServer::CHOICES, true)) {
+            throw ValidationException::withMessages(['proxy_server' => 'Invalid value']);
+        }
 
-        self::assertWebserverChoice($params['new_webserver']);
-        $serialNumber = self::serialNumberFor($params['new_webserver'], $params['serial_number'] ?? null);
-
+        $proxyServer = $params['proxy_server'];
+        $serialNumber = self::serialNumberFor($proxyServer, $params['serial_number'] ?? null);
         $system = app(System::class);
 
         if ($system->isChangeWebserverScriptRunning()) {
             return new JsonResponse(['message' => 'Change webserver script is already running'], 409);
         }
 
-        if ($serialNumber === null && $system->isWebserverActive($params['new_webserver'])) {
+        if ($serialNumber === null && $system->isProxyServerActive($proxyServer)) {
             return new JsonResponse([
-                'message' => "Webserver '{$params['new_webserver']}' is already active; nothing was changed",
+                'message' => "Proxy server '{$proxyServer}' is already active; nothing was changed",
                 'data' => $system->getLatestChangeWebserverInfo(),
             ]);
         }
@@ -587,39 +687,167 @@ class SystemController extends Controller
             (new Litespeed($system))->validateSerialNumberForConfig($serialNumber);
         }
 
-        $system->runChangeWebserverScript($params['new_webserver'], $serialNumber);
+        $system->runChangeProxyServerScript($proxyServer, $serialNumber);
 
-        $currentUpdate = $system->getLatestChangeWebserverInfo();
+        return new JsonResponse(['data' => $system->getLatestChangeWebserverInfo()]);
+    }
 
-        return new JsonResponse([
-            'data' => $currentUpdate,
+    #[OA\Put(
+        path: '/system/php-webserver',
+        summary: 'Choose the PHP webserver',
+        description: 'Chooses what serves PHP hosting sites behind the proxy server (nginx-proxy, which never changes, so '
+            .'Docker projects and the panel keep their routing): `account` keeps Apache inside each account container; '
+            .'apache, nginx, litespeed or openlitespeed run one shared webserver on 127.0.0.1:8098 that serves every PHP '
+            .'site from the account files, with PHP (php-fpm, or lsphp for the LiteSpeed family) in the account '
+            .'container. The switch rebuilds every project and runs in the background; read how it ended from '
+            .'`latest_webserver_change` in GET /system/info.',
+        security: [['bearerAuth' => []]],
+        tags: ['System'],
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
+            required: ['php_webserver'],
+            properties: [
+                new OA\Property(
+                    property: 'php_webserver',
+                    type: 'string',
+                    enum: PhpServer::CHOICES,
+                    description: '`account` (Apache in each account container, the default), apache, nginx, litespeed or openlitespeed.',
+                ),
+                new OA\Property(property: 'serial_number', type: 'string', nullable: true, description: 'LiteSpeed only: its serial number; without one LiteSpeed starts on its trial.'),
+            ],
+        )),
+        responses: [
+            new OA\Response(response: 200, description: 'The switch has started; or, when that PHP webserver already serves PHP sites, nothing is run and `data` is the latest change run', content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'message', type: 'string', description: 'Only when that PHP webserver is already active'),
+                    new OA\Property(property: 'data', type: 'object', nullable: true),
+                ],
+            )),
+            new OA\Response(response: 422, description: 'An unknown PHP webserver, or a serial number for anything but LiteSpeed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'A webserver change is already running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ],
+    )]
+    public function setPhpWebserver(Request $request): JsonResponse
+    {
+        /** @var array{php_webserver: string, serial_number?: ?string} $params */
+        $params = $request->validate([
+            'php_webserver' => 'required|string',
+            'serial_number' => 'nullable|string',
         ]);
+        if (! in_array($params['php_webserver'], PhpServer::CHOICES, true)) {
+            throw ValidationException::withMessages(['php_webserver' => 'Invalid value']);
+        }
+        self::refusePhpWebserverInEdgeMode(app(System::class), 'php_webserver');
+
+        return $this->switchPhpWebserver(
+            $params['php_webserver'],
+            $params['serial_number'] ?? null,
+            "PHP webserver '{$params['php_webserver']}' is already active; nothing was changed",
+        );
+    }
+
+    #[OA\Put(
+        path: '/system/change-webserver',
+        summary: 'Change the webserver that serves PHP sites (deprecated: PUT /system/php-webserver)',
+        description: 'The earlier spelling of PUT /system/php-webserver, kept for existing clients: `new_webserver` is '
+            .'the PHP webserver, and `nginx-proxy` is accepted for `account`. The proxy server stays nginx-proxy '
+            .'whatever is chosen.',
+        deprecated: true,
+        security: [['bearerAuth' => []]],
+        tags: ['System'],
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
+            required: ['new_webserver'],
+            properties: [
+                new OA\Property(
+                    property: 'new_webserver',
+                    type: 'string',
+                    enum: ['nginx-proxy', ...PhpServer::CHOICES],
+                    description: 'The PHP webserver; `nginx-proxy` and `account` both mean Apache in each account container (the default).',
+                    x: ['mcp-description' => 'The PHP webserver: nginx-proxy/account (Apache per account, default), apache, nginx, litespeed or openlitespeed.'],
+                ),
+                new OA\Property(property: 'serial_number', type: 'string', nullable: true, description: 'LiteSpeed only: its serial number.'),
+            ],
+        )),
+        responses: [
+            new OA\Response(response: 200, description: 'As PUT /system/php-webserver', content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'message', type: 'string', description: 'Only when the requested webserver is already active'),
+                    new OA\Property(property: 'data', type: 'object', nullable: true),
+                ],
+            )),
+            new OA\Response(response: 422, description: 'An unknown webserver, or a serial number for anything but LiteSpeed', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'A webserver change is already running', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+        ],
+    )]
+    public function changeWebserver(Request $request): JsonResponse
+    {
+        /** @var array{new_webserver: string, serial_number?: ?string} $params */
+        $params = $request->validate([
+            'new_webserver' => 'required|string',
+            'serial_number' => 'nullable|string',
+        ]);
+        self::refusePhpWebserverInEdgeMode(app(System::class), 'new_webserver');
+        $phpWebserver = $params['new_webserver'] === 'nginx-proxy' ? PhpServer::ACCOUNT : $params['new_webserver'];
+        if (! in_array($phpWebserver, PhpServer::CHOICES, true)) {
+            throw ValidationException::withMessages(['new_webserver' => 'Invalid value']);
+        }
+        $named = $phpWebserver === PhpServer::ACCOUNT ? 'nginx-proxy' : $phpWebserver;
+
+        return $this->switchPhpWebserver(
+            $phpWebserver,
+            $params['serial_number'] ?? null,
+            "Webserver '{$named}' is already active; nothing was changed",
+        );
     }
 
     /**
-     * Only nginx-proxy is accepted for now, being the one webserver that works with DinD projects.
+     * Runs `webserver.sh --php-webserver` in the background, unless a change is running (409) or that PHP webserver
+     * already serves PHP sites behind nginx-proxy (nothing to rebuild). The proxy server never changes.
      *
      * @throws ValidationException
      */
-    private static function assertWebserverChoice(string $webserver): void
+    private function switchPhpWebserver(string $phpWebserver, ?string $serialNumber, string $alreadyActive): JsonResponse
     {
-        if (! in_array($webserver, [
-            'nginx',
-            'nginx-proxy',
-            'apache',
-            'litespeed',
-            'openlitespeed',
-        ])) {
-            throw ValidationException::withMessages([
-                'new_webserver' => 'Invalid value',
+        $serialNumber = self::serialNumberFor($phpWebserver, $serialNumber);
+        $system = app(System::class);
+
+        if ($system->isChangeWebserverScriptRunning()) {
+            return new JsonResponse(['message' => 'Change webserver script is already running'], 409);
+        }
+
+        if ($serialNumber === null && $system->isWebserverActive($phpWebserver)) {
+            return new JsonResponse([
+                'message' => $alreadyActive,
+                'data' => $system->getLatestChangeWebserverInfo(),
             ]);
         }
 
-        if ($webserver !== 'nginx-proxy') {
-            throw ValidationException::withMessages([
-                'new_webserver' => 'Switching the webserver away from nginx-proxy is temporarily disabled. Only nginx-proxy is supported right now (required for DinD projects).',
-            ]);
+        if ($serialNumber !== null) {
+            (new Litespeed($system))->validateSerialNumberForConfig($serialNumber);
         }
+
+        $system->runChangeWebserverScript($phpWebserver, $serialNumber);
+
+        return new JsonResponse(['data' => $system->getLatestChangeWebserverInfo()]);
+    }
+
+    /**
+     * An edge server is both the front on 80/443 and the PHP webserver: there is no separate PHP webserver to choose,
+     * and the message says how to get one back.
+     *
+     * @throws ValidationException
+     */
+    private static function refusePhpWebserverInEdgeMode(System $system, string $field): void
+    {
+        $webserver = $system->webserver();
+        if (! $webserver->isEdge()) {
+            return;
+        }
+        $proxyServer = $webserver->proxyServer();
+
+        throw ValidationException::withMessages([$field => [
+            "The proxy server is '{$proxyServer}': in edge mode the PHP webserver is the edge server itself. "
+            .'Choose nginx-proxy as the proxy server first, which makes it the shared PHP webserver behind nginx-proxy.',
+        ]]);
     }
 
     /** @throws ValidationException when a serial number is sent for anything but LiteSpeed */

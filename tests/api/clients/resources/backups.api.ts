@@ -57,6 +57,14 @@ export class BackupsApi extends EngineApiBase {
     return response.json();
   }
 
+  async updateBackupContainerRaw(
+    id: number,
+    data: UpdateBackupContainerRequest
+  ): Promise<{ status: number; body: any }> {
+    const response = await this.api.put(`backup-containers/${id}`, { data });
+    return this.rawCall(response);
+  }
+
   async deleteBackupContainer(
     id: number,
     options: { deleteBackups?: boolean } = {}
@@ -176,6 +184,17 @@ export class BackupsApi extends EngineApiBase {
     return this.api.get(`projects/${username}/backups/${backupId}/items/${itemId}/download`);
   }
 
+  async restoreProjectBackupIntoRaw(
+    username: string,
+    id: number,
+    data: Record<string, unknown>
+  ): Promise<{ status: number; body: any }> {
+    const response = await this.api.post(`projects/${username}/backups/${id}/restore-into`, {
+      data,
+    });
+    return this.rawCall(response);
+  }
+
   async listKeptBackupsRaw(projectUsername?: string): Promise<{ status: number; body: any }> {
     const query = projectUsername === undefined ? '' : `?project_username=${projectUsername}`;
     const response = await this.api.get(`backups/kept${query}`);
@@ -189,6 +208,75 @@ export class BackupsApi extends EngineApiBase {
 
   async deleteKeptBackupRaw(id: number): Promise<{ status: number; body: any }> {
     const response = await this.api.delete(`backups/kept/${id}`);
+    return this.rawCall(response);
+  }
+
+  async restoreKeptBackupIntoRaw(
+    id: number,
+    data: Record<string, unknown>
+  ): Promise<{ status: number; body: any }> {
+    const response = await this.api.post(`backups/kept/${id}/restore-into`, { data });
+    return this.rawCall(response);
+  }
+
+  async createTemplateRaw(
+    username: string,
+    data: { container: string; name: string }
+  ): Promise<{ status: number; body: any }> {
+    const response = await this.api.post(`projects/${username}/templates`, { data });
+    return this.rawCall(response);
+  }
+
+  async listTemplatesRaw(container: number | string): Promise<{ status: number; body: any }> {
+    const response = await this.api.get(`backup-containers/${container}/templates`);
+    return this.rawCall(response);
+  }
+
+  async getTemplateRaw(
+    container: number | string,
+    name: string
+  ): Promise<{ status: number; body: any }> {
+    const response = await this.api.get(`backup-containers/${container}/templates/${name}`);
+    return this.rawCall(response);
+  }
+
+  async deleteTemplateRaw(
+    container: number | string,
+    name: string
+  ): Promise<{ status: number; body: any }> {
+    const response = await this.api.delete(`backup-containers/${container}/templates/${name}`);
+    return this.rawCall(response);
+  }
+
+  async getBackupKeyRaw(): Promise<{ status: number; body: any }> {
+    return this.rawCall(await this.api.get('system/backup-key'));
+  }
+
+  async setBackupKeyRaw(body: Record<string, unknown>): Promise<{ status: number; body: any }> {
+    return this.rawCall(await this.api.put('system/backup-key', { data: body }));
+  }
+
+  async deleteBackupKeyRaw(fingerprint: string): Promise<{ status: number; body: any }> {
+    return this.rawCall(await this.api.delete(`system/backup-key/${fingerprint}`));
+  }
+
+  async listStoredBackupsRaw(
+    container: number | string,
+    project?: string
+  ): Promise<{ status: number; body: any }> {
+    const query = project === undefined ? '' : `?project=${encodeURIComponent(project)}`;
+    const response = await this.api.get(`backup-containers/${container}/stored-backups${query}`);
+    return this.rawCall(response);
+  }
+
+  async getStoredBackupRaw(
+    container: number | string,
+    project: string,
+    backup: number | string
+  ): Promise<{ status: number; body: any }> {
+    const response = await this.api.get(
+      `backup-containers/${container}/stored-backups/${project}/${backup}`
+    );
     return this.rawCall(response);
   }
 

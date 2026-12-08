@@ -6,9 +6,12 @@ use App\Models\BackupContainer;
 use Aws\S3\S3Client;
 use InvalidArgumentException;
 use League\Flysystem\AwsS3V3\AwsS3V3Adapter;
+use League\Flysystem\FileAttributes;
 use League\Flysystem\Filesystem;
+use League\Flysystem\FilesystemException;
 use League\Flysystem\FilesystemOperator;
 use League\Flysystem\UnableToDeleteFile;
+use League\Flysystem\UnableToListContents;
 use League\Flysystem\UnableToReadFile;
 use League\Flysystem\UnableToRetrieveMetadata;
 use League\Flysystem\UnableToWriteFile;
@@ -65,6 +68,25 @@ final class S3 extends AbstractStorage
         }
     }
 
+    public function listFiles(string $prefix): array
+    {
+        $normalized = $this->normalizeRelativePath($prefix);
+
+        try {
+            $files = [];
+            foreach ($this->filesystem->listContents($normalized, true) as $attributes) {
+                if ($attributes instanceof FileAttributes) {
+                    $files[$attributes->path()] = (int) ($attributes->fileSize() ?? $this->filesystem->fileSize($attributes->path()));
+                }
+            }
+        } catch (UnableToListContents $exception) {
+            throw new RuntimeException("Could not list backup objects under {$prefix}", 0, $exception);
+        }
+        ksort($files);
+
+        return $files;
+    }
+
     public function exists(string $key): bool
     {
         return $this->filesystem->fileExists($this->normalizeKey($key));
@@ -86,6 +108,15 @@ final class S3 extends AbstractStorage
             $this->filesystem->delete(self::PROBE_FILE);
         } catch (UnableToWriteFile|UnableToDeleteFile $exception) {
             throw new RuntimeException('Backup storage is not writable: '.$exception->reason(), 0, $exception);
+        }
+    }
+
+    public function testReadable(): void
+    {
+        try {
+            $this->filesystem->listContents('', false)->toArray();
+        } catch (FilesystemException $exception) {
+            throw new RuntimeException('Backup storage is not readable: '.$exception->getMessage(), 0, $exception);
         }
     }
 

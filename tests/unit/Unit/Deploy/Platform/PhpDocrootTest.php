@@ -88,9 +88,10 @@ class PhpDocrootTest extends TestCase
             'flarum' => 'public',
             'magento' => 'pub',
             'opencart' => 'upload',
-            // Both say `docroot: .`, which is now kept rather than folded away.
+            // `docroot: .` is kept rather than folded away.
             'matomo' => PhpDocroot::ROOT,
-            'adminer' => PhpDocroot::ROOT,
+            // Only the compiled entry point, never the repository root with compile.php in it.
+            'adminer' => 'public',
             // php, phpmyadmin and chamilo used the `if [ -d /app/public ]`
             // form, which is exactly what an undeclared docroot means.
             'php' => '',

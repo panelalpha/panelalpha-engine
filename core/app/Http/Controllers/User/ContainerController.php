@@ -5,6 +5,7 @@ namespace App\Http\Controllers\User;
 use App\Exceptions\ProblemException;
 use App\Http\Controllers\Concerns\StreamsNdjson;
 use App\Http\Controllers\Controller;
+use App\Http\Resources\ContainerResource;
 use App\Lib\Project\LogTime;
 use App\OpenApi\ApiDefinitions;
 use App\System;
@@ -12,6 +13,7 @@ use App\System\Project\Dind;
 use App\System\Project\Dind\ContainerOperations;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Validation\Rule;
 use OpenApi\Attributes as OA;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -79,11 +81,9 @@ class ContainerController extends Controller
             )),
         ],
     )]
-    public function index(string $username): JsonResponse
+    public function index(string $username): AnonymousResourceCollection
     {
-        $dind = $this->getDind($username);
-
-        return new JsonResponse(['data' => $dind->getContainers()]);
+        return ContainerResource::collection($this->getDind($username)->getContainers());
     }
 
     #[OA\Post(

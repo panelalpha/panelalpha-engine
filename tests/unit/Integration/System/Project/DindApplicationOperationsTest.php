@@ -105,6 +105,33 @@ class DindApplicationOperationsTest extends TestCase
         $this->assertStringNotContainsString('service docker stop', $this->flattenExecuted(), 'the account\'s dockerd stays up');
     }
 
+    public function test_a_first_deploy_stopped_for_disk_takes_its_stack_down_and_keeps_its_volumes(): void
+    {
+        $this->app->useStoragePath($this->tmpRoot . '/storage');
+        $model = $this->dindModel(['deploy_strategy' => 'compose']);
+        file_put_contents($this->tmpRoot . '/users/alice/docker-compose.yml', "services:\n  dind:\n    image: test\n");
+        file_put_contents($this->homeRoot . '/alice/project/docker-compose.yml', "services:\n  app:\n    image: test\n");
+
+        $this->assertTrue($this->dind($model)->takeDownFirstDeployStack());
+
+        $this->assertSame([['down', '--remove-orphans']], $this->composeDowns());
+        $this->assertStringNotContainsString('service docker stop', $this->flattenExecuted(), 'the reclaim after it needs dockerd');
+    }
+
+    /** @param array<string, mixed> $details */
+    #[DataProvider('deployedBefore')]
+    public function test_a_redeploy_stopped_for_disk_leaves_its_stack_up(array $details): void
+    {
+        $this->app->useStoragePath($this->tmpRoot . '/storage');
+        $model = $this->dindModel(['deploy_strategy' => 'compose'] + $details);
+        file_put_contents($this->tmpRoot . '/users/alice/docker-compose.yml', "services:\n  dind:\n    image: test\n");
+        file_put_contents($this->homeRoot . '/alice/project/docker-compose.yml', "services:\n  app:\n    image: test\n");
+
+        $this->assertFalse($this->dind($model)->takeDownFirstDeployStack());
+
+        $this->assertSame([], $this->composeDowns());
+    }
+
     /**
      * Cancelled right after "Deploy started", before the redeploy noted the
      * running app: nothing is recorded yet, and the live version stays up.

@@ -335,13 +335,25 @@ def enqueue_engine_update(context, engine, license_key):
 
 
 def change_webserver(context, engine, webserver, serial):
-    """The web server switch, run on the broker's own files in the host's network namespace only, so its rebuild in
-    core goes through the host's Engine API."""
+    """The PHP webserver switch, run on the broker's own files in the host's network namespace only, so its rebuild
+    in core goes through the host's Engine API."""
     engine_directory(context.policy, engine)
     for script in WEBSERVER:
         engine_script(context.policy, script)
     return [
-        'bash', engine + '/' + WEBSERVER[0], '--set', webserver,
+        'bash', engine + '/' + WEBSERVER[0], '--php-webserver', webserver,
+        *([f'--serial-no={serial}'] if serial else []),
+        '--background',
+    ]
+
+
+def change_proxy_server(context, engine, proxy_server, serial):
+    """The proxy server switch: nginx-proxy on 80/443, or an edge server with nginx-proxy working internally."""
+    engine_directory(context.policy, engine)
+    for script in WEBSERVER:
+        engine_script(context.policy, script)
+    return [
+        'bash', engine + '/' + WEBSERVER[0], '--proxy-server', proxy_server,
         *([f'--serial-no={serial}'] if serial else []),
         '--background',
     ]
@@ -403,6 +415,10 @@ ACTIONS = {
     ),
     'changeWebserver': host(
         reads(values.path, values.name, values.optional(values.operand)), change_webserver, secret=(2,), detach=True,
+        namespaces=('net',),
+    ),
+    'changeProxyServer': host(
+        reads(values.path, values.name, values.optional(values.operand)), change_proxy_server, secret=(2,), detach=True,
         namespaces=('net',),
     ),
     'processExists': host(reads(values.positive), lambda context, pid: ['kill', '-0', '--', pid]),

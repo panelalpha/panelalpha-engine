@@ -1,8 +1,12 @@
 {{-- DinD / container-app vhost: routing driven by ProxyRule rows for this domain. --}}
 {{-- Legacy WordPress/PHP-FPM keeps templates/virtualHost-nginx-proxy.blade.php. --}}
+{{-- Behind an edge server ($edge_internal) this is the internal nginx-proxy: one plain listener on loopback, the edge --}}
+{{-- terminated TLS and forwards everything here with Host, X-Forwarded-For, -Proto, -Host and -Port. --}}
 @if (!empty($overlay_http))
 {!! $overlay_http !!}
 @endif
+{{-- The edge server owns :80 for a Docker domain: it answers ACME, redirects when HTTPS is forced, and forwards the rest here. --}}
+@if (empty($edge_internal))
 server {
 @forelse (($proxy_http['ips_v4'] ?? $ips_v4) as $ip)
     listen {{ $ip }}:80;
@@ -23,8 +27,17 @@ server {
     access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/access.log combined;
     access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/bytes.log bytes;
     error_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/error.log error;
+@if (!empty($ip_access_enabled))
+    # The project's IP rules; the ACME challenge and the error pages stay open (allow all there).
+@foreach ($ip_access_directives as $directive)
+    {!! $directive !!}
+@endforeach
+@endif
 @if (!empty($http_acme_challenges_enabled))
     location ^~ /.well-known/acme-challenge/ {
+@if (!empty($ip_access_enabled))
+        allow all;
+@endif
         alias {{ $http_acme_challenges_dir }}/;
         default_type text/plain;
     }
@@ -95,6 +108,9 @@ server {
 {!! $site_password_locations !!}
 @endif
     location /{{ $user }}-error-pages/ {
+@if (!empty($ip_access_enabled))
+        allow all;
+@endif
         alias /opt/panelalpha/shared-hosting/webserver-config/error-pages/;
         internal;
     }
@@ -154,7 +170,19 @@ server {
         }
     }
 }
-@if (!empty($ssl_enabled))
+@endif
+@if (!empty($edge_internal))
+    server {
+        listen {{ $internal_http_listen }};
+        server_name  {{ $domain }}@if (!empty($aliases)) {{ implode(' ', $aliases) }}@endif;
+{{-- The edge is the only client: it is on loopback, and it names the visitor in X-Forwarded-For. --}}
+        set_real_ip_from 127.0.0.1;
+        real_ip_header X-Forwarded-For;
+        real_ip_recursive on;
+@foreach ($trusted_fronts ?? [] as $front)
+        set_real_ip_from {{ $front }};
+@endforeach
+@elseif (!empty($ssl_enabled))
     server {
 @foreach ($https_ports ?? [443] as $https_port)
 @forelse (($proxy_https['ips_v4'] ?? $ips_v4) as $ip)
@@ -177,9 +205,16 @@ server {
         ssl_certificate {{ $ssl_cert_pem_file }};
         ssl_certificate_key {{ $ssl_cert_key_file }};
         proxy_hide_header Strict-Transport-Security;
+@endif
         access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/access.log combined;
         access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/bytes.log bytes;
         error_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/error.log error;
+@if (!empty($ip_access_enabled))
+        # The project's IP rules; the ACME challenge and the error pages stay open (allow all there).
+@foreach ($ip_access_directives as $directive)
+        {!! $directive !!}
+@endforeach
+@endif
         # Connection: upgrade only when the client asked to upgrade. Set per server,
         # not in a main-config map, so a vhost never needs a newer nginx.conf.
         set $pa_connection_upgrade "";
@@ -213,9 +248,9 @@ server {
                 proxy_set_header Host $host;
                 proxy_set_header X-Real-IP $remote_addr;
                 proxy_set_header X-Forwarded-For $remote_addr;
-                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header X-Forwarded-Proto {{ !empty($edge_internal) ? '$pa_visitor_scheme' : '$scheme' }};
                 proxy_set_header X-Forwarded-Host $host;
-                proxy_set_header X-Forwarded-Port $server_port;
+                proxy_set_header X-Forwarded-Port {{ !empty($edge_internal) ? '$pa_visitor_port' : '$server_port' }};
                 proxy_set_header Upgrade $http_upgrade;
                 proxy_set_header Connection $pa_connection_upgrade;
                 proxy_read_timeout 3600s;
@@ -231,9 +266,9 @@ server {
                 grpc_set_header Host $host;
                 grpc_set_header X-Real-IP $remote_addr;
                 grpc_set_header X-Forwarded-For $remote_addr;
-                grpc_set_header X-Forwarded-Proto $scheme;
+                grpc_set_header X-Forwarded-Proto {{ !empty($edge_internal) ? '$pa_visitor_scheme' : '$scheme' }};
                 grpc_set_header X-Forwarded-Host $host;
-                grpc_set_header X-Forwarded-Port $server_port;
+                grpc_set_header X-Forwarded-Port {{ !empty($edge_internal) ? '$pa_visitor_port' : '$server_port' }};
 @if (!empty($cookie_isolation_grpc))
                 {!! $cookie_isolation_grpc !!}
 @endif
@@ -267,6 +302,9 @@ server {
 {!! $site_password_locations !!}
 @endif
         location /{{ $user }}-error-pages/ {
+@if (!empty($ip_access_enabled))
+            allow all;
+@endif
             alias /opt/panelalpha/shared-hosting/webserver-config/error-pages/;
             internal;
         }
@@ -306,7 +344,7 @@ server {
             proxy_set_header   Host              $host;
             proxy_set_header   X-Real-IP         $remote_addr;
             proxy_set_header   X-Forwarded-For   $remote_addr;
-            proxy_set_header   X-Forwarded-Proto $scheme;
+            proxy_set_header   X-Forwarded-Proto {{ !empty($edge_internal) ? '$pa_visitor_scheme' : '$scheme' }};
             proxy_pass http://$enginehost/api/internal/hub-sso/{{ $user }};
         }
         location /panelalpha-sso {
@@ -315,7 +353,7 @@ server {
             proxy_set_header   Host              $host;
             proxy_set_header   X-Real-IP         $remote_addr;
             proxy_set_header   X-Forwarded-For   $remote_addr;
-            proxy_set_header   X-Forwarded-Proto $scheme;
+            proxy_set_header   X-Forwarded-Proto {{ !empty($edge_internal) ? '$pa_visitor_scheme' : '$scheme' }};
             set $ssopass 0;
             if ($arg_token) {
                 set $ssopass 1;
@@ -325,7 +363,6 @@ server {
             }
         }
     }
-@endif
 @foreach ($proxy_extra ?? [] as $extra)
 server {
 @forelse (($extra['ips_v4'] ?? $ips_v4) as $ip)
@@ -345,6 +382,12 @@ server {
 @endif
     access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/access.log combined;
     error_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/error.log error;
+@if (!empty($ip_access_enabled))
+    # The project's IP rules; the ACME challenge and the error pages stay open (allow all there).
+@foreach ($ip_access_directives as $directive)
+    {!! $directive !!}
+@endforeach
+@endif
     # Connection: upgrade only when the client asked to upgrade. Set per server,
     # not in a main-config map, so a vhost never needs a newer nginx.conf.
     set $pa_connection_upgrade "";

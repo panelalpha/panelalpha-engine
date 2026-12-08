@@ -89,8 +89,10 @@ final class HostBrokerCases
         yield 'enqueueEngineUpdate, key 0' => fn () => $h()->enqueueEngineUpdate(self::ENGINE, '0');
         yield 'seedEngineUpdatePlaceholder' => fn () => $h()->seedEngineUpdatePlaceholder();
         yield 'recordEngineUpdateRefusal' => fn () => $h()->recordEngineUpdateRefusal("Can't open /var/run/atd.pid to signal atd. No atd running?\n", 1);
-        yield 'changeWebserver' => fn () => $h()->changeWebserver(self::ENGINE, 'nginx-proxy', null);
+        yield 'changeWebserver' => fn () => $h()->changeWebserver(self::ENGINE, 'account', null);
         yield 'changeWebserver, serial' => fn () => $h()->changeWebserver(self::ENGINE, 'litespeed', 'SER-1a2B');
+        yield 'changeProxyServer' => fn () => $h()->changeProxyServer(self::ENGINE, 'nginx-proxy', null);
+        yield 'changeProxyServer, serial' => fn () => $h()->changeProxyServer(self::ENGINE, 'litespeed', 'SER-1a2B');
         yield 'processExists' => fn () => $h()->processExists(4321);
     }
 

@@ -1,0 +1,36 @@
+# The shared PHP server behind nginx-proxy: nginx serves every PHP hosting site from /home, PHP in the account
+# container, on 127.0.0.1:8098 only (the engine renders its config so). docker-compose.yml includes it through the
+# host-state link docker-compose.yml-php-server, which webserver.sh --set points here.
+services:
+  sites-backend:
+    profiles: ["hosting", "full"]
+    build:
+      context: ./dockerfiles
+      dockerfile: Dockerfile-nginx
+    image: ghcr.io/panelalpha/app-nginx:v2.5.0
+    pull_policy: missing
+    labels:
+      - com.panelalpha.php-server=nginx
+    depends_on:
+      - core
+    restart: always
+    # Log files stay open per site; at the default 1024 a reload past ~170 sites fails.
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 524288
+    hostname: php-server.shared-hosting.palocal
+    network_mode: host
+    dns:
+      - 127.0.0.54
+    volumes:
+      - /home:/home
+      - ./webserver-config/nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./webserver-config/nginx/vhosts:/etc/nginx/conf.d
+      - ./third-party/modsecurity-3.0.15/lib/libmodsecurity.so.3.0.15:/usr/lib/libmodsecurity.so.3
+      - ./third-party/modsecurity-3.0.15/deps/libyajl.so.2:/usr/lib/libyajl.so.2
+      - ./third-party/modsecurity-3.0.15/connector-nginx-1.31.9/ngx_http_modsecurity_module.so:/etc/nginx/modules/ngx_http_modsecurity_module.so
+      - ./config/modsecurity:/opt/modsecurity
+      - /opt/panelalpha:/opt/panelalpha
+    mem_limit: ${MEM_LIMIT_SITES_BACKEND_NGINX:-3G}
+    memswap_limit: ${MEMSWAP_LIMIT_SITES_BACKEND_NGINX:-0}

@@ -132,6 +132,32 @@ class CreateStagingJobTest extends TestCase
         )->once();
     }
 
+    /** The task log gets a start and a result, not only the database copies. */
+    public function test_the_task_log_says_what_is_copied_into_what_and_why_it_failed(): void
+    {
+        $live = $this->makeUser('stg-live', ['template' => 'dind']);
+        $dest = $this->makeUser('stg-copy', ['template' => 'classic']);
+        $dest->staging = $live->id;
+        $dest->save();
+        $task = $this->task($dest->username);
+
+        $this->failedRun(new CreateStaging($dest->username, (int) $dest->id, false), $task);
+
+        $this->assertSame([
+            "Staging copy of 'stg-live' into 'stg-copy' started, without its databases",
+            "Failed: Projects 'stg-live' (dind) and 'stg-copy' (classic) have different templates.",
+        ], $this->steps($task));
+    }
+
+    /** @return list<string> */
+    private function steps(Task $task): array
+    {
+        return array_map(
+            static fn (string $log): string => (string) (json_decode($log, true)['msg'] ?? $log),
+            \App\Models\TaskLog::query()->where('task_id', $task->id)->orderBy('id')->pluck('log')->all(),
+        );
+    }
+
     private function failedRun(CreateStaging $job, Task $task): \Throwable
     {
         try {

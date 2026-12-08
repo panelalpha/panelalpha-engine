@@ -21,6 +21,17 @@ final class RootEngineServices
         return $this->root('engineRunningServices', []);
     }
 
+    /**
+     * Each container of the engine's webservers (sites-http, sites-proxy, sites-backend), stopped ones too: one JSON
+     * object a line with its service, state, health, start and finish times and com.panelalpha.* labels.
+     *
+     * @return list<string>
+     */
+    public function webserverContainers(): array
+    {
+        return $this->root('engineWebserverContainers', []);
+    }
+
     /** @return list<string> */
     public function nginxConfigTest(): array
     {
@@ -45,6 +56,46 @@ final class RootEngineServices
         return $this->root(__FUNCTION__, []);
     }
 
+    /** `nginx -t` in the internal nginx-proxy behind an edge server (`sites-proxy`). @return list<string> */
+    public function proxyNginxConfigTest(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /** The internal nginx-proxy's listeners, as `openTcpSockets()` gives the front's. @return list<string> */
+    public function proxyOpenTcpSockets(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /** The internal nginx-proxy's reload: one loopback listener, so it never moves a socket. @return list<string> */
+    public function proxyNginxReload(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /** @return list<string> */
+    public function proxyNginxVersion(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /** @return list<string> */
+    public function proxyModsecurityNginxCheck(string $testDir): array
+    {
+        return $this->root(__FUNCTION__, [Arguments::path($testDir)]);
+    }
+
+    /**
+     * `nginx -v`, its line on stdout.
+     *
+     * @return list<string>
+     */
+    public function nginxVersion(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
     /** @return list<string> */
     public function modsecurityNginxCheck(string $testDir): array
     {
@@ -65,6 +116,71 @@ final class RootEngineServices
 
     /** @return list<string> */
     public function apacheRestart(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /**
+     * The graceful restart of Apache as the shared PHP server behind nginx-proxy (`sites-backend`).
+     *
+     * @return list<string>
+     */
+    public function phpServerApacheGraceful(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /** @return list<string> */
+    public function phpServerApacheRestart(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /**
+     * nginx as the shared PHP server behind nginx-proxy (`sites-backend`): it listens on loopback only, so a
+     * reload is all a change needs.
+     *
+     * @return list<string>
+     */
+    public function phpServerNginxReload(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /**
+     * `lswsctrl` in (Open)LiteSpeed as the shared PHP server behind nginx-proxy (`sites-backend`).
+     *
+     * @return list<string>
+     */
+    public function phpServerLitespeedControl(string $verb): array
+    {
+        if (! in_array($verb, self::LITESPEED_VERBS, true)) {
+            throw InvalidArgument::of('lswsctrl command', $verb);
+        }
+
+        return $this->root(__FUNCTION__, [$verb]);
+    }
+
+    /** `nginx -v` in nginx as the shared PHP server behind nginx-proxy (`sites-backend`). @return list<string> */
+    public function phpServerNginxVersion(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /** `httpd -v` in Apache as the shared PHP server behind nginx-proxy (`sites-backend`). @return list<string> */
+    public function phpServerApacheVersion(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /** (Open)LiteSpeed's VERSION file as the shared PHP server behind nginx-proxy (`sites-backend`). @return list<string> */
+    public function phpServerLitespeedVersion(): array
+    {
+        return $this->root(__FUNCTION__, []);
+    }
+
+    /** @return list<string> */
+    public function apacheVersion(): array
     {
         return $this->root(__FUNCTION__, []);
     }

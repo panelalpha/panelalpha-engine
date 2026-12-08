@@ -53,6 +53,11 @@ detect:
     # a Node server with its page in web/): `vite build` can only fail on
     # `Could not resolve entry module "index.html"`; see ViteWithoutEntryProbe.
     - probe: vite-without-entry
+    # Vite's config without Vite installed to run it: the default build below is
+    # `npx vite build`, and a project that takes Vite from Vite+ (`vite-plus`,
+    # binary `vp`) or from a transitive dependency installs no `vite` binary, so
+    # the compile dies on `sh: 1: vite: not found`; see ViteWithoutViteProbe.
+    - probe: vite-without-vite
     # A PHP front controller at the root (Tiki, with no root composer.json):
     # Vite builds its assets, as for Laravel, and is not the application.
     - file: index.php

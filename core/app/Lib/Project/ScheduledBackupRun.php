@@ -36,6 +36,11 @@ final class ScheduledBackupRun
         return new self(ScheduledBackupOutcome::NothingSelected, $schedule);
     }
 
+    public static function readOnlyContainer(BackupSchedule $schedule): self
+    {
+        return new self(ScheduledBackupOutcome::ReadOnlyContainer, $schedule);
+    }
+
     public static function disabled(BackupSchedule $schedule): self
     {
         return new self(ScheduledBackupOutcome::Disabled, $schedule);

@@ -2,10 +2,12 @@
 
 namespace App\Models;
 
+use App\Exceptions\BackupContainerReadOnlyException;
 use App\Integrations\Storage\AbstractStorage;
 use App\Integrations\Storage\BackupStorage;
 use App\Integrations\Storage\Ftp;
 use App\Integrations\Storage\Local;
+use App\Integrations\Storage\ReadOnlyStorage;
 use App\Integrations\Storage\S3;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -20,6 +22,7 @@ use InvalidArgumentException;
  * @property string $driver
  * @property string $location
  * @property bool $is_default
+ * @property bool $read_only
  * @property ?array $credentials
  * @property Carbon $created_at
  * @property Carbon $updated_at
@@ -75,6 +78,7 @@ class BackupContainer extends Model
         'driver',
         'location',
         'credentials',
+        'read_only',
     ];
 
     protected $hidden = [
@@ -84,6 +88,7 @@ class BackupContainer extends Model
     protected $casts = [
         'credentials' => 'encrypted:array',
         'is_default' => 'boolean',
+        'read_only' => 'boolean',
     ];
 
     public static function findByIdOrName(string $idOrName): ?self
@@ -118,7 +123,7 @@ class BackupContainer extends Model
 
     /**
      * Deletes the container and the disabled schedules it leaves behind in one transaction, so a refused delete keeps
-     * them all; its storage driver then releases what the location still holds for it.
+     * them all; its storage driver then releases what the location still holds for it, unless the store is read-only.
      */
     public function deleteWithEmptyLocation(): void
     {
@@ -130,7 +135,17 @@ class BackupContainer extends Model
                 $this->promoteOldestToDefault();
             }
         });
-        $this->storageClass()::releaseLocation($this);
+        if (! $this->read_only) {
+            $this->storageClass()::releaseLocation($this);
+        }
+    }
+
+    /** Refuses a write into, or a delete from, a read-only store; $refused says what was not done. */
+    public function assertWritable(string $refused): void
+    {
+        if ($this->read_only) {
+            throw BackupContainerReadOnlyException::of($this, $refused);
+        }
     }
 
     /** The store named by id or name, or the default one when none is named. */
@@ -145,27 +160,28 @@ class BackupContainer extends Model
         return self::query()->where('is_default', true)->orderBy('id')->first();
     }
 
-    /** Makes this store the only default one. */
+    /** Makes this store the only default one; a read-only store, which nothing is backed up into, is refused. */
     public function makeDefault(): void
     {
+        $this->assertWritable('it cannot be the default container');
         DB::transaction(function (): void {
             self::query()->whereKeyNot($this->getKey())->where('is_default', true)->update(['is_default' => false]);
             $this->forceFill(['is_default' => true])->save();
         });
     }
 
-    /** The first store on a host is the default one, so a panel finds somewhere to back up into. */
+    /** The first writable store on a host is the default one, so a panel finds somewhere to back up into. */
     public function claimDefaultWhenNone(): void
     {
-        if (! $this->is_default && self::defaultContainer() === null) {
+        if (! $this->is_default && ! $this->read_only && self::defaultContainer() === null) {
             $this->makeDefault();
         }
     }
 
-    /** A host that lost its default store hands the flag to the oldest one left. */
+    /** A host that lost its default store hands the flag to the oldest writable one left. */
     private function promoteOldestToDefault(): void
     {
-        $next = self::query()->orderBy('id')->first();
+        $next = self::query()->where('read_only', false)->orderBy('id')->first();
         $next?->makeDefault();
     }
 
@@ -183,9 +199,18 @@ class BackupContainer extends Model
         return array_values(array_filter($values, static fn (mixed $value): bool => is_string($value) && $value !== ''));
     }
 
+    /** The store's storage; a read-only store's refuses every write and delete, whoever asks. */
     public function storage(): BackupStorage
     {
-        return $this->storageClass()::fromContainer($this);
+        $storage = $this->storageClass()::fromContainer($this);
+
+        return $this->read_only ? new ReadOnlyStorage($storage, $this->name) : $storage;
+    }
+
+    /** Where a local store keeps an object, to serve it as a file; null for a remote store. */
+    public function localPath(string $key): ?string
+    {
+        return $this->driver === 'local' ? Local::fromContainer($this)->path($key) : null;
     }
 
     /** @return class-string<AbstractStorage> */

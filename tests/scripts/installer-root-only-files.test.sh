@@ -214,8 +214,11 @@ check "what a link points at keeps its mode" "666" "$(stat -c %a "$W/outside")"
 main=$(sed -n '/^resolve_engine_version$/,$p' "$SCRIPT_DIR/installer.sh")
 install=$(sed -n '/^install_panelalpha_engine() {/,/^}$/p' "$SCRIPT_DIR/installer.sh")
 start=$(sed -n '/^start_engine_stack() {/,/^}$/p' "$SCRIPT_DIR/installer.sh")
-check "the update starts containers in one place" "2 2" \
-    "$(grep -c 'docker compose .* up -d' "$SCRIPT_DIR/installer.sh") $(grep -c 'docker compose .* up -d' <<<"$start")"
+php_server=$(sed -n '/^start_php_server() {/,/^}$/p' "$SCRIPT_DIR/installer.sh")
+# The shared PHP server behind nginx-proxy is the one exception: it starts once its configuration is rendered, after
+# start_engine_stack, so a configuration left from a 1.x front on 80/443 never competes with nginx-proxy.
+check "the update starts containers in one place, and the PHP server after its render" "3 2 1" \
+    "$(grep -c 'docker compose .* up -d' "$SCRIPT_DIR/installer.sh") $(grep -c 'docker compose .* up -d' <<<"$start") $(grep -c 'docker compose .* up -d sites-backend' <<<"$php_server")"
 check "and that place runs from install_panelalpha_engine alone" "1 1" \
     "$(grep -cx ' *start_engine_stack' "$SCRIPT_DIR/installer.sh") $(grep -cx ' *start_engine_stack' <<<"$install")"
 check "which runs after the copy" "unzip_panelalpha_engine install_panelalpha_engine" \

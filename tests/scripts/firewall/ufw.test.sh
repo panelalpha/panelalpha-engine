@@ -42,8 +42,10 @@ flock -n "$LOCK" true 2>/dev/null || echo "fail2ban-client \$*" >>"$W/locked"
 FAKE
 # systemctl says fail2ban is stopped while $W/f2b-down exists.
 # csf and lfd are running while $W/running-<unit> exists, and loaded while $W/loaded-<unit> does.
+# A call naming a unit the host does not have ($W/missing-<unit>) is refused whole, as systemctl refuses it.
 cat >"$W/bin/systemctl" <<FAKE
 #!/bin/bash
+for a in "\$@"; do [ ! -f "$W/missing-\$a" ] || exit 5; done
 echo "systemctl \$*" >>"$W/calls"
 case "\$*" in *fail2ban*) flock -n "$LOCK" true 2>/dev/null || echo "systemctl \$*" >>"$W/locked" ;; esac
 case "\$*" in
@@ -150,7 +152,7 @@ reset() {
     rm -rf "$W/calls" "$W/unlocked" "$W/locked" "$W/chains" "$W/etc" "$W/engine" "$W/backups" "$W/src-csf" \
         "$W/src-csf.tgz" "$W/csget" "$W/configserver" \
         "$W/ufw-refuses" "$W/ufw-writes" "$W/ufw-closes" "$W/ufw-loads" "$W/dpkg-missing" "$W/apt-fails" "$W"/restore-* "$W"/iptables-* "$W"/ip6tables-* \
-        "$W/docker-ports" "$W/docker-subnets" "$W/f2b-down" "$W/no-wait" "$W"/running-* "$W"/loaded-* "$W/bin/csf"
+        "$W/docker-ports" "$W/docker-subnets" "$W/f2b-down" "$W/no-wait" "$W"/running-* "$W"/loaded-* "$W"/missing-* "$W/bin/csf"
     mkdir -p "$W/etc/ufw" "$W/etc/fail2ban" "$W/engine/scripts/firewall" "$W/engine/data" "$W/backups"
     printf 'IPV6=no\nDEFAULT_INPUT_POLICY="DROP"\nMANAGE_BUILTINS=yes\n' >"$W/etc/default-ufw"
     printf 'COMPOSE_PROFILES=full\nCSF_UI=0\nCSF_UI_PASSWORD=secret\n' >"$W/engine/.env"
@@ -330,6 +332,7 @@ expect "allow moved on top, after the denies" "1" "$([ "$(line_of "ufw prepend a
 expect "lfd's block left behind" "0" "$(calls "$PUB2_99")"
 expect "the docker line left behind" "0" "$(calls "${CONT2_NET%/*}")"
 expect "CSF's own uninstaller ran" "1" "$(calls csf-uninstall)"
+expect "csf is stopped and cleared" "1 1" "$(calls 'systemctl disable --now csf') $(calls 'systemctl reset-failed csf')"
 expect "CSF's config is backed up" "1" "$(ls "$W/backups" | grep -c '^panelalpha-csf-.*\.tgz$')"
 expect "and removed" "no" "$([ -d "$W/etc/csf" ] && echo yes || echo no)"
 expect "CSF UI settings leave .env" "0" "$(grep -c CSF_UI "$W/engine/.env")"
@@ -340,7 +343,7 @@ expect "ufw is configured before CSF goes" "1" "$([ "$(line_of 'ufw default deny
 expect "every ufw write, and CSF's uninstaller, holds the ufw lock" "" "$(cat "$W/unlocked" 2>/dev/null)"
 expect "and fail2ban is never driven while it is held" "" "$(cat "$W/locked" 2>/dev/null)"
 
-# The engine's ports and ufw's defaults.
+
 expect "every sshd port stays open" "2" "$(grep -cE 'ufw allow proto tcp from any to any port (22|2200) comment panelalpha: ssh' "$W/calls")"
 for p in "80 comment panelalpha: http" "443 comment panelalpha: https" "2011 comment panelalpha: engine api" "21 comment panelalpha: ftp" "30000:30009 comment panelalpha: ftp passive" "2222 comment panelalpha: sftp"; do
     expect "port ${p%% *} is opened and marked" "1" "$(calls "ufw allow proto tcp from any to any port $p")"
@@ -378,6 +381,21 @@ expect "and the jail says it too, over a distribution's own [sshd]" "journalmatc
 expect "SFTP is facility local5" "1" "$(grep -c '^journalmatch = SYSLOG_IDENTIFIER=sshd SYSLOG_FACILITY=21$' "$W/etc/fail2ban/filter.d/panelalpha-sftp.conf")"
 expect "FTP by its syslog name" "1" "$(grep -c '^journalmatch = SYSLOG_IDENTIFIER=pure-ftpd$' "$W/etc/fail2ban/filter.d/panelalpha-ftp.conf")"
 expect "the API filter counts 401s on /api and /mcp" "1" "$(grep -c '"\[A-Z\]+ /(?:api|mcp)' "$W/etc/fail2ban/filter.d/panelalpha-api.conf")"
+# The filter's regex on lines in core's pa_api format (config/core/nginx.conf).
+# In ERE: \S is a class, a non-capturing group a group, and "]" first in a class is literal there.
+api_re=$(sed -n 's/^failregex = //p' "$W/etc/fail2ban/filter.d/panelalpha-api.conf" | sed 's/<HOST>/([^ ]+)/; s/(?:/(/; s/\\S/[^ ]/g; s/\[^\\]]/[^]]/g')
+api_line() { printf '%s - - [10/Oct/2026:12:00:00 +0000] "GET %s HTTP/2.0" %s 31 "-" "%s" %s\n' "$PUB2_4" "$1" "$2" "$3" "$4"; }
+expect "a refused token counts, by the caller's address" "$PUB2_4" "$(api_line /api/projects 401 curl/8 token | grep -oE "$api_re" | cut -d' ' -f1)"
+expect "on MCP too" "$PUB2_4" "$(api_line /mcp 401 claude token | grep -oE "$api_re" | cut -d' ' -f1)"
+expect "a request that sent no token does not: an uptime monitor guesses nothing" "" "$(api_line /api 401 UptimeRobot/2.0 none | grep -E "$api_re")"
+expect "nor one that a token got through" "" "$(api_line /api/projects 200 curl/8 token | grep -E "$api_re")"
+expect "nor a user agent that ends like one" "" "$(api_line /api 401 'x" token' none | grep -E "$api_re")"
+expect "nor a line from before the field, which fail2ban may still read" "" "$(printf '%s - - [10/Oct/2026:12:00:00 +0000] "GET /api HTTP/2.0" 401 31 "-" "curl/8"\n' "$PUB2_4" | grep -E "$api_re")"
+nginx_conf="$DIR/../../config/core/nginx.conf"
+expect "core logs the API in that format" "1" "$(grep -c '^ *access_log /var/log/nginx/api-access.log pa_api;$' "$nginx_conf")"
+expect "which ends with whether a token was sent" "1" "$(grep -c "\"\$http_user_agent\" \$pa_api_credential';$" "$nginx_conf")"
+expect "from the Authorization header" "1" "$(grep -c '^ *map \$http_authorization \$pa_api_credential {$' "$nginx_conf")"
+expect "a ban by the API jail closes the API's port alone" "banaction = panelalpha-ufw-port|port = 2011|protocol = tcp" "$(section engine-api | grep -E '^(banaction|port|protocol)' | tr '\n' '|' | sed 's/|$//')"
 expect "with CSF's trusted addresses ignored" "ignoreip = $TN_LOOPBACK/8 ::1 $PUB14 $PUB5" "$(section DEFAULT | grep '^ignoreip')"
 expect "by the API jail too, which has its own ignoreip" "ignoreip = $TN_LOOPBACK/8 ::1 $PUB14 $PUB5 $(sorted "$PRIV_NET" "$TN_DOCKER_BRIDGE_CIDR" fd00:1::/64)" "$(section engine-api | grep '^ignoreip')"
 expect "and an API list to read it from" "yes" "$([ -f "$W/etc/fail2ban/panelalpha-api-ignoreip" ] && echo yes)"
@@ -439,6 +457,21 @@ store_ufw ufw route prepend deny from "$PUB3_9" to any
 store_ufw sh -c "$(f2b_action actionban)"
 store_ufw sh -c "$(f2b_action actionunban)"
 expect "an operator's deny for a banned address outlives the ban" "from $PUB3_9 to any|deny|keep out;route from $PUB3_9 to any|deny|;" "$(stored)"
+# The engine API's action: the same pair for the jail's port and protocol,
+# which fail2ban passes in from the jail.
+port_action="$W/etc/fail2ban/action.d/panelalpha-ufw-port.conf"
+expect "the API's action builds on the host-wide one" "before = panelalpha-ufw.conf" "$(grep '^before' "$port_action")"
+f2b_port_action() { # <actionban|actionunban>
+    f2b_action "$1" >/dev/null
+    awk -v k="$1" '$1 == k { on = 1; sub(/^[^=]*= /, ""); print; next } on && /^[[:space:]]/ { sub(/^[[:space:]]+/, ""); print; next } { on = 0 }' "$port_action" |
+        sed "s|<ufwlock>|$(sed -n 's/^ufwlock = //p' "$action" | sed 's/[&|]/\\&/g')|; s|<ip>|$PUB3_9|; s|<comment>|by Fail2Ban|; s|<protocol>|tcp|; s|<port>|2011|"
+}
+rm -f "$W/ufw-store" "$W/unlocked"
+store_ufw sh -c "$(f2b_port_action actionban)"
+expect "an API ban denies :2011 alone, on the host and published" "proto tcp from $PUB3_9 to any port 2011|deny|by Fail2Ban;route proto tcp from $PUB3_9 to any port 2011|deny|by Fail2Ban;" "$(stored)"
+expect "under the lock" "" "$(cat "$W/unlocked" 2>/dev/null)"
+store_ufw sh -c "$(f2b_port_action actionunban)"
+expect "and lifting it deletes both" "" "$(stored)"
 # Held elsewhere for longer than the wait: nothing is written, and it says so.
 rules "allow tcp 22 $TN_ANY_CIDR any $TN_ANY_CIDR in comment=$(hex 'panelalpha: ssh')"
 rm -f "$W/calls" "$W/held"
@@ -1089,7 +1122,11 @@ rules "${ENGINE_ROUTES[@]}" "deny any any $TN_ANY_CIDR any $PUB2_9 in comment=$(
 rules6 "deny any any ::/0 any 2001:db8::7 in comment=$(hex 'by Fail2Ban after 10 attempts against engine-api')"
 run install >/dev/null
 expect "an earlier ban is extended to published ports" "1" "$(calls "ufw route prepend deny from $PUB2_9 to any comment by Fail2Ban after 5 attempts against sshd")"
-expect "an IPv6 one too" "1" "$(calls 'ufw route prepend deny from 2001:db8::7 to any comment by Fail2Ban after 10 attempts against engine-api')"
+expect "an engine API ban from before is narrowed to :2011, on the host" "1" "$(calls 'ufw prepend deny proto tcp from 2001:db8::7 to any port 2011 comment by Fail2Ban after 10 attempts against engine-api')"
+expect "and on the published port" "1" "$(calls 'ufw route prepend deny proto tcp from 2001:db8::7 to any port 2011 comment by Fail2Ban after 10 attempts against engine-api')"
+expect "then its rule for every port goes" "1" "$(calls 'ufw delete deny from 2001:db8::7 to any comment by Fail2Ban after 10 attempts against engine-api')"
+expect "after the narrow rules are in" "1" "$([ "$(line_of 'ufw delete deny from 2001:db8::7')" -gt "$(line_of 'ufw route prepend deny proto tcp from 2001:db8::7')" ] && echo 1)"
+expect "and a ban by another jail keeps every port" "0" "$(calls "ufw prepend deny proto tcp from $PUB2_9")"
 expect "one that has it is left alone" "0" "$(calls "ufw route prepend deny from $PUB2_10")"
 expect "and so is a deny that is not a ban" "0" "$(calls "ufw route prepend deny from $PUB7")"
 expect "after fail2ban takes the new action" "1" "$([ "$(line_of "ufw route prepend deny from $PUB2_9")" -gt "$(line_of 'systemctl restart fail2ban')" ] && echo 1)"
@@ -1109,6 +1146,37 @@ expect "unhook takes the hook down" "1" "$(calls 'iptables -X PA-PUBLISHED')"
 expect "and leaves ufw on" "0" "$(calls 'ufw --force disable')"
 
 reset
+rules "allow tcp 22 $TN_ANY_CIDR any $TN_ANY_CIDR in comment=$(hex 'panelalpha: ssh')" \
+    "allow tcp 2011 $TN_ANY_CIDR any $TN_ANY_CIDR in comment=$(hex 'panelalpha: engine api')" \
+    "allow tcp 30000:30009 $TN_ANY_CIDR any $TN_ANY_CIDR in comment=$(hex 'panelalpha: ftp passive')" \
+    "allow tcp 8444 $TN_ANY_CIDR any $TN_ANY_CIDR in comment=$(hex 'panelalpha: proxy rule 7')" \
+    "deny any any $TN_ANY_CIDR any $PUB3_9 in comment=$(hex 'by Fail2Ban after 5 attempts against sshd')" \
+    "allow tcp 8080 $TN_ANY_CIDR any $TN_ANY_CIDR in comment=$(hex 'my app')" \
+    "allow tcp 2011 $TN_ANY_CIDR any $PUB7 in" \
+    "${ENGINE_ROUTES[0]}"
+rules6 "allow tcp 2011 ::/0 any ::/0 in comment=$(hex 'panelalpha: engine api')"
+rm -f "$W/calls" "$W/unlocked"
+run unhook >/dev/null
+expect "unhook deletes the engine's rules by their comment" "1" "$(calls "^ufw delete allow proto tcp from any to any port 2011 comment panelalpha: engine api$")"
+expect "  its passive FTP range" "1" "$(calls "^ufw delete allow proto tcp from any to any port 30000:30009 comment panelalpha: ftp passive$")"
+expect "  a proxy rule's port" "1" "$(calls "^ufw delete allow proto tcp from any to any port 8444 comment panelalpha: proxy rule 7$")"
+expect "  its route rules" "1" "$(calls "^ufw route delete allow proto tcp from any to any port 2011 comment panelalpha: engine api$")"
+expect "  and its jail's bans" "1" "$(calls "^ufw delete deny from $PUB3_9 to any comment by Fail2Ban after 5 attempts against sshd$")"
+expect "  each once, though ufw lists an IPv6 copy" "4" "$(calls '^ufw delete ')"
+expect "  under the lock" "" "$(cat "$W/unlocked" 2>/dev/null)"
+expect "the SSH allow stays" "0" "$(calls 'ufw delete allow proto tcp from any to any port 22 ')"
+expect "an operator's rules stay, one on an engine port too" "0" "$(calls 'port 8080\|from '"$PUB7")"
+expect "and ufw stays on" "0" "$(calls 'ufw --force disable')"
+
+reset
+mkdir -p "$W/etc/fail2ban/jail.d" "$W/etc/fail2ban/filter.d" "$W/etc/fail2ban/action.d"
+touch "$W/etc/fail2ban/jail.d/panelalpha.local" "$W/etc/fail2ban/filter.d/panelalpha-sshd.conf" \
+    "$W/etc/fail2ban/filter.d/panelalpha-api.conf" "$W/etc/fail2ban/filter.d/sshd.conf" "$W/etc/fail2ban/panelalpha-ignoreip"
+run uninstall >/dev/null
+expect "uninstall removes the jail's filters and trusted list" "" "$(ls "$W/etc/fail2ban/filter.d" "$W/etc/fail2ban" 2>/dev/null | grep panelalpha)"
+expect "  and leaves fail2ban's own" "1" "$(ls "$W/etc/fail2ban/filter.d" | grep -c '^sshd.conf$')"
+
+reset
 run published-off >/dev/null
 expect "published-off takes the hook down" "1" "$(calls 'iptables -X PA-PUBLISHED')"
 
@@ -1123,6 +1191,7 @@ expect "under the lock" "" "$(cat "$W/unlocked" 2>/dev/null)"
 expect "removes the hooks" "no" "$([ -e "$W/etc/ufw/before.init" ] || [ -e "$W/etc/ufw/after.init" ] && echo yes || echo no)"
 expect "and the jail" "no" "$([ -e "$W/etc/fail2ban/jail.d/panelalpha.local" ] && echo yes || echo no)"
 expect "and its action" "no" "$([ -e "$W/etc/fail2ban/action.d/panelalpha-ufw.conf" ] && echo yes || echo no)"
+expect "and the API's" "no" "$([ -e "$W/etc/fail2ban/action.d/panelalpha-ufw-port.conf" ] && echo yes || echo no)"
 
 # scripts/firewall.sh: the provider comes from FIREWALL_PROVIDER in the engine's .env.
 dispatch() { env_run bash "$(cd "$DIR/.." && pwd)/firewall.sh" "$@" >"$W/out" 2>&1; echo $?; }
@@ -1154,6 +1223,13 @@ expect "usage text" "1" "$(grep -c '^Usage:' "$W/out")"
 
 expect "an unknown command is refused" "1" "$(run frobnicate)"
 expect "with the usage" "1" "$(grep -c '^Usage:' "$W/out")"
+
+# CSF without an lfd unit: a call naming lfd too would be refused whole, and csf would keep running.
+reset
+csf "$PUB14\n" ''
+touch "$W/missing-lfd"
+expect "a CSF host without lfd: installed" "0" "$(run install)"
+expect "  csf is still stopped and cleared" "1 1" "$(calls 'systemctl disable --now csf') $(calls 'systemctl reset-failed csf')"
 
 echo
 [ "$failures" = 0 ] && echo "All passed." || echo "$failures failed."

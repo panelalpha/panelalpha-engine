@@ -26,6 +26,7 @@ interface World {
   modsecMode: string;
   smtpPassword: string;
   failing: string[];
+  pgsqlOff: boolean;
 }
 
 function fakeApi(world: World): EngineApi {
@@ -33,6 +34,15 @@ function fakeApi(world: World): EngineApi {
     world.failing.includes(name)
       ? Promise.reject(new Error(`API call failed\n  Expected: 200  —  Got: 500\n  Response: boom`))
       : value();
+
+  const pgsql = () =>
+    world.pgsqlOff
+      ? Promise.reject(
+          new Error(
+            'API call failed\n  Expected: 200  —  Got: 409\n  Response: {"message":"PostgreSQL is not enabled on this engine.","problems":[{"field":"pgsql","code":"pgsql_not_enabled"}]}'
+          )
+        )
+      : list([]);
 
   return {
     listAllUsers: () =>
@@ -48,6 +58,8 @@ function fakeApi(world: World): EngineApi {
     listUserDomains: (u: string) => list([{ domain: `${u}.example.test` }]),
     listMySqlDatabases: () => list([]),
     listMySqlUsers: () => list([]),
+    listPgsqlDatabases: () => pgsql(),
+    listPgsqlUsers: () => pgsql(),
     listFtpAccounts: () => list([]),
     listSftpAccounts: () => list([]),
     listCronJobs: () => list([]),
@@ -103,6 +115,7 @@ const baseWorld = (overrides: Partial<World> = {}): World => ({
   modsecMode: 'DetectionOnly',
   smtpPassword: 'hunter2-planted',
   failing: [],
+  pgsqlOff: false,
   ...overrides,
 });
 
@@ -128,6 +141,13 @@ test.describe('takeSnapshot', () => {
       error: expect.stringContaining('Got: 500'),
     });
     expect(snapshot.sections['modsec-mode'].kind).toBe('config');
+  });
+
+  test('an engine with PostgreSQL off has empty pgsql sections, not errors', async () => {
+    const snapshot = await snap({ projects: ['pw0123abcd'], pgsqlOff: true });
+    for (const section of ['project-pgsql-db', 'project-pgsql-user']) {
+      expect(snapshot.sections[section], section).toEqual({ kind: 'resource', items: {} });
+    }
   });
 
   test('sections without a list endpoint are marked unsupported with a reason', async () => {

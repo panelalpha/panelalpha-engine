@@ -49,6 +49,8 @@ class PhpRuntimeWpCliCharacterisationTest extends TestCase
         $this->assertSame([
             '/usr/local/lsws/lsphp74/bin/php', '-d', 'memory_limit=768M', ...WpCli::PHP_FLAGS, '/opt/wp-cli.phar',
             '--exec='.MustUsePlugin::MEND_ON_LOAD,
+            // shop.test is served over HTTPS, so the run is told so.
+            '--exec='.MustUsePlugin::HTTPS_ON_LOAD.MustUsePlugin::WEBSERVER_CONTEXT_ON_LOAD,
             '--path=/home/alice/shop.test/public_html', 'option', 'get', 'home',
         ], LocalRoot::inAccount($host->commands[0]));
     }

@@ -92,7 +92,7 @@ class ManifestSubjectTest extends TestCase
         );
 
         $this->assertSame(
-            ['repository', 'repository', 'repository', 'engine', 'paemd', 'paemd'],
+            ['repository', 'repository', 'repository', 'paemd', 'paemd'],
             $origins
         );
     }

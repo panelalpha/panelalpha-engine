@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Jobs\Concerns\AttachTask;
 use App\Lib\Project\ProjectRestore;
+use App\Lib\Project\Restore\KeptBackupSource;
 use App\Models\Backup as BackupRecord;
 use App\Models\User;
 use App\Support\JobBudget;
@@ -45,8 +46,8 @@ class RestoreBackupInto implements ShouldQueue
                 throw new RuntimeException('The backup no longer exists.');
             }
 
-            $source = User::query()->find($record->user_id);
-            if ($source === null) {
+            $source = $record->user_id === null ? null : User::query()->find($record->user_id);
+            if ($record->user_id !== null && $source === null) {
                 throw new RuntimeException('Backup user not found');
             }
 
@@ -55,8 +56,25 @@ class RestoreBackupInto implements ShouldQueue
                 throw new RuntimeException("Project '{$this->targetUsername}' no longer exists.");
             }
 
-            app(ProjectRestore::class)->restore($source, $record, $target);
+            $this->restore(app(ProjectRestore::class), $source, $record, $target);
         });
+    }
+
+    /** A backup no project owns any more was kept from a deleted one, and is restored from what it recorded of it. */
+    private function restore(ProjectRestore $restore, ?User $source, BackupRecord $record, User $target): void
+    {
+        if ($source === null) {
+            $restore->restoreFrom(KeptBackupSource::of($record), $record, $target, $this->taskLog(...));
+
+            return;
+        }
+
+        $restore->restore($source, $record, $target, $this->taskLog(...));
+    }
+
+    private function taskLog(string $line): void
+    {
+        $this->logTaskStep($line);
     }
 
     public function failed(?Throwable $e): void

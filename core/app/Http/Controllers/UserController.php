@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Auth\SystemProjects;
 use App\Auth\TokenAbilities;
+use App\Exceptions\BackupContainerReadOnlyException;
 use App\Exceptions\DeployAlreadyRunningException;
 use App\Exceptions\DeployBusyException;
 use App\Exceptions\ProblemException;
@@ -13,6 +14,7 @@ use App\Http\Requests\ArchiveModeInput;
 use App\Http\Requests\DeployPlanInput;
 use App\Http\Requests\ProjectCreateRequest;
 use App\Http\Requests\ProjectDeleteRequest;
+use App\Http\Requests\ProjectListAllRequest;
 use App\Http\Requests\ProjectSourceAttachRequest;
 use App\Http\Requests\RecipeChoiceInput;
 use App\Http\Requests\UserCloneRequest;
@@ -119,6 +121,16 @@ class UserController extends Controller
      */
     private function listedProjects(): Builder
     {
+        return SystemProjects::forRequest()->unlist($this->reachedProjects());
+    }
+
+    /**
+     * The projects the caller's token reaches, the system ones included.
+     *
+     * @return Builder<User>
+     */
+    private function reachedProjects(): Builder
+    {
         $query = User::query()->with(['liveUser', 'stagingUser']);
 
         $projects = TokenAbilities::forCurrentRequest()->projects();
@@ -126,7 +138,7 @@ class UserController extends Controller
             $query->whereIn('username', $projects);
         }
 
-        return SystemProjects::forRequest()->unlist($query);
+        return $query;
     }
 
     #[OA\Get(
@@ -136,16 +148,35 @@ class UserController extends Controller
         tags: ['Projects'],
         parameters: [
             new OA\Parameter(name: 'with_domain_names', in: 'query', required: false, schema: new OA\Schema(type: 'boolean')),
+            new OA\Parameter(
+                name: 'include_system',
+                in: 'query',
+                required: false,
+                description: 'Set to 1 to list the system projects too, each with `system: true` and the same `usage`, '
+                    .'`disk` and `config` as every other entry; every other entry has `system: false`. Read-only: no other '
+                    .'operation reaches a system project because of it. Only a token with no route and no project limit '
+                    .'may ask; any other is refused with 403 and code `'.ProjectListAllRequest::NEEDS_FULL_TOKEN.'`.',
+                schema: new OA\Schema(type: 'string', enum: ['0', '1', 'true', 'false'], default: '0'),
+                x: ['mcp-hide' => true]
+            ),
         ],
         responses: [
-            new OA\Response(response: 200, description: 'Full list of users', content: new OA\JsonContent(
+            new OA\Response(response: 200, description: 'Every project the token reaches; with include_system also the system projects, flagged `system: true`', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', type: 'array', items: new OA\Items(ref: '#/components/schemas/User'))],
             )),
+            new OA\Response(response: 403, description: 'include_system was asked for with a token limited to some routes or projects', content: new OA\JsonContent(
+                properties: [
+                    new OA\Property(property: 'message', type: 'string'),
+                    new OA\Property(property: 'code', type: 'string', example: ProjectListAllRequest::NEEDS_FULL_TOKEN),
+                    new OA\Property(property: 'problems', type: 'array', items: new OA\Items(type: 'object')),
+                ],
+            )),
+            new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
-    public function listAll(Request $request): UserCollection
+    public function listAll(ProjectListAllRequest $request): UserCollection
     {
-        $query = $this->listedProjects();
+        $query = $request->includesSystem() ? $this->reachedProjects() : $this->listedProjects();
 
         if ($request->boolean('with_domain_names')) {
             $query->with('domains');
@@ -165,7 +196,28 @@ class UserController extends Controller
             .'(schema ProjectSource): `none` an empty project (a container one waits for files), `git` a repository '
             .'(HTTPS, with an optional token; or an SSH remote with a deploy key from POST /vault/deploy-keys), '
             .'`archive` a .zip/.tar.gz from POST /uploads or a URL, `project` a copy of another project, `wordpress` a '
-            .'php_hosting project with WordPress installed. `runtime` is `container` or `php_hosting`; a source implies '
+            .'php_hosting project with WordPress installed, `template` a project restored from a template in a backup '
+            .'store (`container`, `name`; its runtime is the template\'s, and the body takes `name`, `domain.name`, '
+            .'`email`, `limits` and `settings` beside it; `wordpress` {admin_user, admin_email, admin_password} is '
+            .'required for a WordPress template; unscoped tokens only; a restore-into task, `details.action` '
+            .'`create_from_template`, polled like the others; the new project never starts suspended), `backup` a project '
+            .'restored from a project\'s backup in a backup store (`container`, `project`, `backup` as GET '
+            .'/backup-containers/{container}/stored-backups lists them), read from its manifest whichever engine wrote it, '
+            .'so a site comes back on another server or after its engine is lost: the same body fields as a template, '
+            .'under the same name or another; its databases, logins and URL are pointed at the new project, its '
+            .'WordPress keeps its users, keys and salts, and no administrator is set; 422 on `source.backup`: '
+            .'`stored_backup_not_found`, `manifest_invalid`, `manifest_schema_unsupported`, `backup_not_whole` (a backup '
+            .'of the files or the databases alone), `manifest_incomplete`, `backup_items_missing`, '
+            .'`restore_into_pgsql_unsupported` (one holding PostgreSQL databases); unscoped tokens only; '
+            .'`details.action` `create_from_backup`. A template or a backup whose manifest has its secret values sealed '
+            .'with a backup key this engine does not hold (GET /system/backup-key) is refused before anything is made: '
+            .'409 `backup_key_mismatch` on `source.name` or `source.backup`, with the `key_fingerprint` it needs. The task of a `template` or `backup` create carries `details.domain`, the '
+            .'new project\'s domain, allocated when none was sent, and when it fails `details.error_code` beside '
+            .'`details.error`: `checksum_mismatch` (an item does not match the manifest\'s sha256), `template_changed` or '
+            .'`backup_changed` (the manifest changed since the call), `template_not_found`, `stored_backup_not_found`, '
+            .'`backup_items_missing`, `manifest_invalid`, `manifest_schema_unsupported`, `backup_key_mismatch` (with `details.key_fingerprint`, the key the manifest needs), `archive_unsafe` (an archive '
+            .'holds what no account may get), `store_unreachable`, `container_not_found`, `database_exists`; a failure '
+            .'of another kind has no code. `runtime` is `container` or `php_hosting`; a source implies '
             .'its own (git and archive: container, wordpress: php_hosting, project: the original\'s), omitted it is '
             .'container, and a contradicting one is refused. Limits, hosting settings, dedicated addresses and build '
             .'options sit in objects of their own. A key the body does not have is refused (`unknown_field`), and a '
@@ -188,8 +240,14 @@ class UserController extends Controller
             .'"branch": "main"} (private: "auth": {"type": "token", "token": "vault:<key>"}; SSH remote: "auth": {"type": '
             .'"deploy_key", "key": "vault:<key>"} from vault_deploy_key_create), {"type": "archive", "url": "https://..."} or '
             .'{"type": "archive", "upload_id": "..."} from upload_create, {"type": "project", "from": "<name>"} to copy a '
-            .'project, {"type": "wordpress", "title": "...", "admin": {"user", "email", "password"}}, or omit it for an '
-            .'empty container project. Leave `domain` out unless the user has a domain of their own: then {"name": "...", '
+            .'project, {"type": "wordpress", "title": "...", "admin": {"user", "email", "password"}}, {"type": "template", '
+            .'"container": "<store>", "name": "<template>"} to restore a template from a backup store (a WordPress one '
+            .'also takes "wordpress": {"admin_user", "admin_email", "admin_password"}), {"type": "backup", "container": '
+            .'"<store>", "project": "<name>", "backup": "<id>"} to restore a project\'s backup from a backup store, '
+            .'whichever engine wrote it (stored_backup_list shows them), {"type": "image", "image": "n8nio/n8n:latest"} to '
+            .'run a published image from any registry, nothing built ("port" when the image exposes none or several, '
+            .'"volumes": {"data": "/path"} for what must outlive a redeploy, private: "auth": {"type": "token", "username": '
+            .'"...", "token": "vault:<key>"}), or omit it for an empty container project. Leave `domain` out unless the user has a domain of their own: then {"name": "...", '
             .'"tunnel": "none"}. For a public github.com repository `data.inspection` says before the clone whether it may deploy. '
             .'When the user wants one answer with the finished project and can wait, project_create_sync deploys inside the call and returns the project.'],
         security: [['bearerAuth' => []]],
@@ -286,6 +344,7 @@ class UserController extends Controller
                 new OA\Property(property: 'cpu_limit', type: 'number', format: 'float', example: 1.0, nullable: true, description: 'CPU cores, -1 for unlimited'),
                 new OA\Property(property: 'bandwidth_limit', type: 'integer', nullable: true, description: 'MB a month, -1 for unlimited. Reported against the month\'s transfer, never enforced'),
                 new OA\Property(property: 'mysql_databases_limit', type: 'integer', nullable: true, description: '-1 for unlimited'),
+                new OA\Property(property: 'pgsql_databases_limit', type: 'integer', nullable: true, description: '-1 for unlimited'),
                 new OA\Property(property: 'ftp_accounts_limit', type: 'integer', nullable: true, description: '-1 for unlimited'),
                 new OA\Property(property: 'sftp_accounts_limit', type: 'integer', nullable: true, description: '-1 for unlimited'),
                 new OA\Property(property: 'addon_domains_limit', type: 'integer', nullable: true, description: '-1 for unlimited'),
@@ -1125,6 +1184,7 @@ class UserController extends Controller
                 new OA\Property(property: 'device_write_bps', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
                 new OA\Property(property: 'bandwidth_limit', type: 'integer', nullable: true, description: 'MB a month, -1 for unlimited; null clears the limit. Reported against the month\'s transfer, never enforced', x: ['mcp-nullable' => true]),
                 new OA\Property(property: 'mysql_databases_limit', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
+                new OA\Property(property: 'pgsql_databases_limit', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
                 new OA\Property(property: 'ftp_accounts_limit', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
                 new OA\Property(property: 'sftp_accounts_limit', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
                 new OA\Property(property: 'addon_domains_limit', type: 'integer', nullable: true, description: '-1 for unlimited; null clears the limit', x: ['mcp-nullable' => true]),
@@ -1165,6 +1225,7 @@ class UserController extends Controller
          *   device_write_bps?: int,
          *   bandwidth_limit?: int,
          *   mysql_databases_limit?: int,
+         *   pgsql_databases_limit?: int,
          *   ftp_accounts_limit?: int,
          *   sftp_accounts_limit?: int,
          *   addon_domains_limit?: int,
@@ -1357,7 +1418,7 @@ class UserController extends Controller
             )),
             new OA\Response(response: 403, description: ApiDefinitions::OPERATOR_ONLY_RESPONSE.' send `keep_backups`', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Project not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'The delete is refused: a task, deploy or push is working on the project, or its staging copy still exists. '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
+            new OA\Response(response: 409, description: 'The delete is refused: a task, deploy or push is working on the project, its staging copy still exists, or a backup it would delete is in a read-only backup container (`backup_container_read_only`; nothing is torn down). '.ApiDefinitions::PROTECTED_RESPONSE, content: new OA\JsonContent(ref: '#/components/schemas/ProjectConflictResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -1385,7 +1446,7 @@ class UserController extends Controller
     {
         try {
             return $this->projectDeleter()->delete($user, $keepBackups);
-        } catch (ProjectBusyException|ProblemException $e) {
+        } catch (ProjectBusyException|ProblemException|BackupContainerReadOnlyException $e) {
             throw $e;
         } catch (\Exception $e) {
             Log::warning(

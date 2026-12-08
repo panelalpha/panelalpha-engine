@@ -9,10 +9,12 @@ import functools
 from .. import cli, composefiles, dockerapi, paths, values
 from ..refused import Refused
 from . import enginesettings, engineservices, hostapi
-from .engineservices import SITES_HTTP, Service, engine_file
+from .engineservices import SITES_BACKEND, SITES_HTTP, SITES_PGSQL, SITES_PROXY, Service, engine_file
 from .sequence import Command, flag, group, reads
 
 ACCOUNT_SERVICES = ('php', 'dind')
+WEBSERVER_SERVICES = (SITES_HTTP, SITES_PROXY, SITES_BACKEND)
+PANELALPHA_LABEL = 'com.panelalpha.'
 SHELL = 'bash'
 
 
@@ -78,6 +80,31 @@ def service_containers(daemon, output, project, service):
     return 0
 
 
+def webserver_containers(daemon, output, project):
+    """One JSON object a line for each container of sites-http, sites-proxy and sites-backend, stopped ones too: its
+    service, state, health, start and finish times, exit code, restart count, image and com.panelalpha.* labels."""
+    for container in Service(project).containers(daemon):
+        labels = container.get('Labels') or {}
+        service = labels.get(dockerapi.SERVICE)
+        if service not in WEBSERVER_SERVICES or not isinstance(container.get('Id'), str):
+            continue
+        inspected = daemon.json('GET', f'/containers/{dockerapi.quoted(container["Id"])}/json') or {}
+        state = inspected.get('State') or {}
+        health = state.get('Health') or {}
+        output.stdout(cli.json_line({
+            'Service': service,
+            'State': state.get('Status') or container.get('State'),
+            'Health': health.get('Status'),
+            'StartedAt': state.get('StartedAt'),
+            'FinishedAt': state.get('FinishedAt'),
+            'ExitCode': state.get('ExitCode'),
+            'RestartCount': inspected.get('RestartCount'),
+            'Image': container.get('Image'),
+            'Labels': {name: labels[name] for name in sorted(labels) if name.startswith(PANELALPHA_LABEL)},
+        }, ascii=True))
+    return 0
+
+
 def cpu_percent(daemon, output, project, service):
     """One `docker compose stats --no-stream --format {{.CPUPerc}}` line per container of the service."""
     return cli.printed(output, [f'{percent:.2f}%' for percent in Service(project, service).cpu_percents(daemon)])
@@ -94,6 +121,13 @@ def account_running_services(context, file):
     account_file(context, file)
     context.compose_file(file, ('ps', '--services', '--filter', 'status=running'))
     return (composefiles.project_name(account_user(context, file)),)
+
+
+def engine_webserver_containers(context, file):
+    """None, for the engine's own project, with its file checked as `engine_file` checks it."""
+    engine_file(context, file)
+    context.compose_file(file, ('ps', '-a', '--format', 'json'))
+    return (None,)
 
 
 def engine_running_services(context, file):
@@ -149,10 +183,15 @@ ACTIONS = {
         reads(values.path, values.name),
         lambda context, directory, service: engine_compose(context, directory, 'up', '-d', '--no-deps', '--', service),
     ),
+    'sitesPgsqlRemove': Command(
+        reads(values.path),
+        lambda context, directory: engine_compose(context, directory, 'rm', '-s', '-f', '--', SITES_PGSQL),
+    ),
     'runningServices': hostapi.asking(reads(values.path), running_services, account_running_services),
     'engineRunningServices': hostapi.asking(reads(values.path), running_services, engine_running_services),
-    'restart': service_lookup(restart_containers, 'restart', on_host=True),
+    'restart': service_lookup(restart_containers, 'restart', on_host=True, engine_services=(SITES_HTTP, SITES_PROXY)),
     'serviceContainers': service_lookup(service_containers, 'ps', '-a', '--format', 'json'),
+    'engineWebserverContainers': hostapi.asking(reads(values.path), webserver_containers, engine_webserver_containers),
     'cpuPercent': service_lookup(cpu_percent, 'stats', '--no-stream', '--format', '{{.CPUPerc}}', engine_services=()),
     **engineservices.ACTIONS,
     **enginesettings.ACTIONS,

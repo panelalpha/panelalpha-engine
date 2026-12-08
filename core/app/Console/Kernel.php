@@ -89,6 +89,24 @@ class Kernel extends ConsoleKernel
         $this->scheduleMonitoring($schedule);
         $this->scheduleHubReports($schedule);
         $this->scheduleAutomaticBackups($schedule);
+        $this->scheduleRecipeUpdates($schedule);
+    }
+
+    /**
+     * The app recipes, once a day: an hourly tick that runs only when the last check is a day old, so a new engine
+     * checks within the hour and a missed day is caught up. Each engine ticks at its own minute, from its app key, so
+     * engines do not reach the recipes repository all at once.
+     */
+    private function scheduleRecipeUpdates(Schedule $schedule): void
+    {
+        $schedule->command('recipes:update --if-due')->hourlyAt(self::recipeMinute((string) config('app.key')))
+            ->runInBackground()->withoutOverlapping(self::MUTEX_LONG_RUNNING);
+    }
+
+    /** The minute of the hour this engine checks for recipes. */
+    public static function recipeMinute(string $appKey): int
+    {
+        return crc32('recipes:'.$appKey) % 60;
     }
 
     /**
@@ -190,9 +208,11 @@ class Kernel extends ConsoleKernel
     /**
      * Renewals are exempt from Let's Encrypt's new-certificate rate limit; off-peak, never two at once.
      * Proxy rules follow the server's certificates hourly, since certbot changes those outside the engine.
+     * A new domain's first certificate is tried every five minutes, each name on its own backoff.
      */
     private function scheduleCertificateRenewal(Schedule $schedule): void
     {
+        $schedule->command('ssl:project-cert:auto')->everyFiveMinutes()->withoutOverlapping(self::MUTEX_LONG_RUNNING);
         $schedule->command('ssl:project-cert:renew')->dailyAt('03:10')->withoutOverlapping(self::MUTEX_DAILY);
         $schedule->command('proxy:rule:refresh-certificates')->hourly()->withoutOverlapping(self::MUTEX_HOURLY);
     }

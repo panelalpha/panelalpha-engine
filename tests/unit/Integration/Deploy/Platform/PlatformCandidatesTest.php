@@ -3,13 +3,14 @@
 namespace Tests\Integration\Deploy\Platform;
 
 use App\Lib\Deploy\DetectProjectStrategy;
-use App\Lib\Deploy\Platform\UnknownRecipeException;
 use App\Lib\Deploy\Inspect\AppInspector;
 use App\Lib\Deploy\Platform\ManifestException;
 use App\Lib\Deploy\Platform\PlatformCandidates;
 use App\Lib\Deploy\Platform\ProjectContext;
-use PHPUnit\Framework\TestCase;
+use App\Lib\Deploy\Platform\UnknownRecipeException;
+use Tests\Support\RecipeFixtures;
 use Tests\Support\TestNetwork;
+use Tests\TestCase;
 
 /**
  * The recipes that could deploy a project, and pinning one of them.
@@ -21,6 +22,8 @@ use Tests\Support\TestNetwork;
  */
 class PlatformCandidatesTest extends TestCase
 {
+    use RecipeFixtures;
+
     private const APP_WITH_DATABASE = <<<'YAML'
         services:
           app:
@@ -46,6 +49,7 @@ class PlatformCandidatesTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->useRecipeFixtures();
         $this->tmpDir = sys_get_temp_dir() . '/candidates-' . bin2hex(random_bytes(8));
         mkdir($this->tmpDir, 0777, true);
     }

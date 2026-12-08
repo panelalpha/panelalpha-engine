@@ -212,4 +212,23 @@ class GitUrlTest extends TestCase
         $this->assertSame(['git', '-c', 'http.version=HTTP/1.1', 'ls-remote'], array_slice($retried, (int) $git, 4));
         $this->assertSame(array_slice($wrapped, 0, (int) $git), array_slice($retried, 0, (int) $git), 'the env wrapper is kept');
     }
+
+    /** A host that cuts the connection said nothing about the repository: that is what the clone retries. */
+    public function test_only_a_cut_connection_counts_as_a_cut_connection(): void
+    {
+        $this->assertTrue(GitUrl::connectionCut(
+            "fatal: unable to access 'https://github.com/MickyGX/curatorr/': Send failure: Connection reset by peer"
+        ));
+        $this->assertTrue(GitUrl::connectionCut(
+            "fatal: unable to access 'https://github.com/koel/koel/': Recv failure: Connection reset by peer"
+        ));
+        $this->assertTrue(GitUrl::connectionCut('kex_exchange_identification: read: Connection reset by peer'));
+        $this->assertTrue(GitUrl::connectionCut('error: RPC failed; curl 92 HTTP/2 stream 0 was not closed cleanly: PROTOCOL_ERROR (err 1)'));
+        $this->assertTrue(GitUrl::connectionCut('fatal: the remote end hung up unexpectedly: unexpected disconnect while reading sideband packet'));
+
+        $this->assertFalse(GitUrl::connectionCut("fatal: repository 'https://github.com/acme/app/' not found"));
+        $this->assertFalse(GitUrl::connectionCut("fatal: could not read Username for 'https://github.com': terminal prompts disabled"));
+        $this->assertFalse(GitUrl::connectionCut('fatal: expected flush after ref listing'));
+        $this->assertFalse(GitUrl::connectionCut('error: RPC failed; HTTP 500 curl 22 The requested URL returned error: 500'));
+    }
 }

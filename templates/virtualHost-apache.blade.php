@@ -1,4 +1,4 @@
-<VirtualHost @forelse ($ips_v4 as $ip) {{ $ip }}:80 @empty *:80 @endforelse @foreach ($ips_v6 as $ip) [{{ $ip }}]:80 @endforeach>
+<VirtualHost @forelse ($ips_v4 as $ip) {{ $ip }}:{{ $http_port ?? 80 }} @empty *:{{ $http_port ?? 80 }} @endforelse @foreach ($ips_v6 as $ip) [{{ $ip }}]:{{ $http_port ?? 80 }} @endforeach>
     ServerName {{ $domain }}
     @if (!empty($aliases))
         ServerAlias {{ implode(' ', $aliases) }}
@@ -23,6 +23,14 @@
         ForceType text/plain
     </Directory>
 @endif
+@if (empty($suspended) && !empty($redirect_url))
+    RedirectMatch 301 "^/(?!\.well-known/acme-challenge/)" "{!! $redirect_url !!}"
+@elseif (empty($suspended) && !empty($force_https_redirect))
+    RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+@endif
+    # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+    RedirectMatch 404 "(?i)(?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$"
     SetEnvIfExpr "%{QUERY_STRING} =~ /pmassotoken=/" pmapass=1
     SetEnvIfExpr "%{HTTP_COOKIE} =~ /PMASignonSession/" pmapass=1
     RewriteCond %{REQUEST_URI} ^/phpmyadmin$
@@ -79,6 +87,9 @@
     SSLCertificateFile {{ $ssl_cert_file }}
     SSLCertificateKeyFile {{ $ssl_cert_key_file }}
     SSLCertificateChainFile {{ $ssl_cert_ca_file }}
+@if (empty($suspended) && !empty($redirect_url))
+    RedirectMatch 301 "^/" "{!! $redirect_url !!}"
+@endif
 @if (!empty($cookie_isolation_request))
     {!! $cookie_isolation_request !!}
 @endif
@@ -86,6 +97,8 @@
     {!! $cookie_isolation_response !!}
 @endif
     RewriteEngine On
+    # Never served: the per-domain PHP settings, and logs, database dumps and backups left in the document root.
+    RedirectMatch 404 "(?i)(?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$"
     SetEnvIfExpr "%{QUERY_STRING} =~ /pmassotoken=/" pmapass=1
     SetEnvIfExpr "%{HTTP_COOKIE} =~ /PMASignonSession/" pmapass=1
     RewriteCond %{REQUEST_URI} ^/phpmyadmin$

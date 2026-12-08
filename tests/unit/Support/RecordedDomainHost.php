@@ -50,7 +50,7 @@ class RecordedDomainHost
                 parent::__construct($project, $model);
             }
 
-            public function create(): void
+            public function create(bool $renderOnHost = true): void
             {
                 $this->host->record('create '.$this->model()->domain);
             }
@@ -60,7 +60,7 @@ class RecordedDomainHost
                 $this->host->record('rebuild '.$this->model()->domain);
             }
 
-            public function delete(bool $keepCertificate = false): void
+            public function delete(bool $keepCertificate = false, bool $renderOnHost = true): void
             {
                 $this->host->record('delete '.$this->model()->domain);
             }

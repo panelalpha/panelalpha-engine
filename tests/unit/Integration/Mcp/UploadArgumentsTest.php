@@ -93,7 +93,7 @@ class UploadArgumentsTest extends TestCase
     }
 
     /**
-     * engine#785: a narrowed token must not read the metadata service or an
+     * A narrowed token must not read the metadata service or an
      * internal endpoint. The refusal happens before any request is made.
      *
      * A resolver is substituted so the check does not depend on the test

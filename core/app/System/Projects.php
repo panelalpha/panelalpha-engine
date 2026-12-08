@@ -9,10 +9,13 @@ use App\Jobs\CreateStaging;
 use App\Jobs\FillProject;
 use App\Jobs\PushState;
 use App\Jobs\RenameMysqlDatabase;
+use App\Jobs\RenamePgsqlDatabase;
 use App\Lib\Deploy\Checkout\EngineArtifacts;
 use App\Lib\Deploy\DetectAppPort;
 use App\Lib\Project\ClassicAppType;
+use App\Lib\Project\Create\CreateShape;
 use App\Lib\Project\ProjectRebuild;
+use App\Lib\Project\Restore\RestoredContainerSite;
 use App\Models\Domain as DomainModel;
 use App\Models\Task;
 use App\Models\User as ModelsUser;
@@ -27,6 +30,8 @@ use App\System\Project\Dind\Paths;
 use App\System\Project\Dind\ProvisionedAppDatabase;
 use App\System\Project\EmptyTarget;
 use App\System\Project\HomeSwap;
+use App\System\Project\OtherDomainRoots;
+use App\System\Project\PhpHosting\CopiedSite;
 use App\System\Project\PhpHosting\WordPress\ContainerSiteCopy;
 use App\System\Project\PhpHosting\WordPress\Install;
 use App\System\Project\PhpHosting\WordPress\InstallLocator;
@@ -43,6 +48,7 @@ use App\System\Services\Mysql\DatabaseCopyResult;
 use App\System\Services\Mysql\ImportAccount;
 use App\System\Services\Mysql\TableReplacement;
 use App\System\Services\Mysql\Tables;
+use App\System\Services\Pgsql\ProjectDatabaseCopier;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 
@@ -82,6 +88,7 @@ class Projects
      * it does, the push has committed and a failed cleanup only warns.
      *
      * @param  list<array{database: string, name: string}>|null  $tables
+     * @param  (callable(string): void)|null  $log  told each step, for the task's log
      */
     public function pushToApp(
         string $sourceUsername,
@@ -89,25 +96,44 @@ class Projects
         bool $files = true,
         bool $databases = true,
         ?array $tables = null,
+        ?callable $log = null,
     ): DatabaseCopyResult {
+        $log ??= static function (string $line): void {};
+        $what = array_keys(array_filter(['the files' => $files, $tables !== null ? count($tables).' table(s)' : 'the databases' => $databases]));
+        $log("Pushing {$sourceUsername} to {$targetUsername}: ".($what === [] ? 'nothing' : implode(' and ', $what)));
         $push = $this->preparePush($sourceUsername, $targetUsername, $files, $databases, $tables);
 
         try {
             $this->refuseUnfinishedPush($push);
             $this->prepareWhileRunning($push);
+            $log('Pausing both apps for the copy');
             $this->pauseAppForCopy($push->fromProject);
             $this->pauseAppForCopy($push->toProject);
+            if ($databases) {
+                $log('Copying the databases');
+            }
             $this->copyPushDatabases($push);
             if ($files) {
+                $log('Copying the files');
                 $this->stagePushedFiles($push);
+                $log('Swapping the pushed files in');
                 $this->swapInPushedFiles($push);
             }
+            $log("Starting {$targetUsername} with what was pushed");
             $this->startPushedTarget($push);
         } catch (\Throwable $e) {
+            $log('Rolling the push back');
             throw $this->rollBackPush($push, $e);
         }
 
-        return $this->commitPush($push);
+        $result = $this->commitPush($push);
+        $copied = count($result->databasePairs());
+        $log('Push finished'.($databases ? ": {$copied} database(s) copied" : ''));
+        foreach ($result->warnings as $warning) {
+            $log('Warning: '.$warning);
+        }
+
+        return $result;
     }
 
     /**
@@ -146,7 +172,7 @@ class Projects
     {
         $from = ModelsUser::findByUsernameOrFail($sourceUsername);
         $to = ModelsUser::findByUsernameOrFail($targetUsername);
-        app(EmptyTarget::class)->assert($to, fillingFrom: $from->username);
+        app(EmptyTarget::class)->assert($to, ['type' => CreateShape::SOURCE_PROJECT, 'from' => $from->username]);
         $this->assertWordPressCanBeCopied($from, $copyDatabases);
 
         $targetSnapshot = ModelsUser::copiedDeploySnapshot($to->getDetails());
@@ -287,7 +313,7 @@ class Projects
         ];
         $this->cleanupIncomingDir($fill->incomingDir);
         $this->resumeBoth($fill->fromProject, $fill->toProject);
-        if ($unrestored === [] && ! $fill->keptRollbacks) {
+        if ($fill->unrestoredData === [] && ! $fill->keptRollbacks) {
             $this->removeRollbackDir($fill->rollbackDir);
         }
 
@@ -461,8 +487,9 @@ class Projects
 
         if ($push->keptRollbacks) {
             throw new \RuntimeException(
-                "A previous push left the target's database rollback dumps in the core container at {$push->rollbackDir}; "
-                .'restore or remove them before pushing again.'
+                "A previous push left the target's database rollback dumps in the core container at {$push->rollbackDir}, "
+                ."as it could not restore the target's databases from them. Once those databases are as they should be, "
+                ."discard the dumps with `pae project:push-rollbacks:discard {$push->to->username}`, then push again."
             );
         }
 
@@ -499,6 +526,20 @@ class Projects
         $push->result = $push->isDindDest
             ? $this->pushAppDatabase($push->from, $push->to, $push->rollbackDir, $push->rollbacks, $push->provisioned)
             : $this->pushClassicDatabases($push);
+        $this->pushPgsqlDatabases($push);
+    }
+
+    /** A push of selected tables carries MySQL tables only; PostgreSQL databases are then left as they are. */
+    private function pushPgsqlDatabases(PushAttempt $push): void
+    {
+        if ($push->replacesTables() || $push->from->pgsqlDatabases->isEmpty()) {
+            return;
+        }
+
+        $this->prepareRollbackDir($push->rollbackDir);
+        $push->result = $push->result->withWarnings(
+            $this->pgsqlCopier()->pushInto($push->from, $push->to, $push->rollbackDir, $push->pgsqlRollbacks, $push->pgsqlCreated)
+        );
     }
 
     private function pushClassicDatabases(PushAttempt $push): DatabaseCopyResult
@@ -520,12 +561,27 @@ class Projects
             Privileged::files()->makeDirectories($push->incomingDir),
             'Failed to create .incoming directory'
         );
-        $this->rsyncHomeIntoIncoming($push->fromHome, $push->incomingDir, $push->isDindDest);
+        $sourceEntry = $this->pushedSiteEntry($push);
+        if ($sourceEntry === null) {
+            $this->rsyncHomeIntoIncoming($push->fromHome, $push->incomingDir, $push->isDindDest);
+        } else {
+            $this->runPushProcess(
+                Privileged::files()->mirror($push->fromHome.'/'.$sourceEntry, $push->incomingDir.'/'.$sourceEntry.'/'),
+                'Failed to rsync source home into .incoming',
+            );
+        }
         $push->toProject->handStagedHomeToAccount($push->incomingDir);
         if ($push->isDindDest) {
             $this->keepTargetRunFileValues($push->from, $push->to, $push->toProject, $push->incomingDir, $push->provisioned);
         } else {
             $this->rebaseIncomingDocumentRoot($push->from, $push->to, $push->incomingDir);
+        }
+        if ($sourceEntry !== null) {
+            $staged = self::rebasedDocumentRoot('/'.$sourceEntry.'/', (string) $push->from->domain, (string) $push->to->domain);
+            $push->siteEntries = array_values(array_unique(array_filter(
+                [trim($staged, '/'), OtherDomainRoots::siteEntry($push->to)],
+                static fn (?string $entry): bool => $entry !== null && $entry !== '',
+            )));
         }
         $push->volumesStaged = $push->isDindDest && $push->databases;
         $push->result = $push->result->withWarnings(
@@ -537,7 +593,14 @@ class Projects
     /** The target's home and volumes go aside into .pre-push and the staged copy takes their place. */
     private function swapInPushedFiles(PushAttempt $push): void
     {
-        $push->homeSwap->swap($push->incomingDir, $push->prePushDir, self::PUSH_SWAP_SKIP_ENTRIES, 'push swap');
+        $push->homeSwap->swap(
+            $push->incomingDir,
+            $push->prePushDir,
+            self::PUSH_SWAP_SKIP_ENTRIES,
+            'push swap',
+            $push->isDindDest ? [] : OtherDomainRoots::entries($push->to),
+            $push->siteEntries,
+        );
         $push->volumesSwapStarted = true;
         $push->toProject->copyVolumesForClone()?->swapIncomingVolumes();
         $push->toProject->fixPermissions();
@@ -558,7 +621,12 @@ class Projects
             return;
         }
 
+        $kept = $push->homeSwap->keptEntries();
         foreach ($push->toProject->php()->domainDirectiveRelativePaths() as $relative) {
+            // A directory the swap left in place still holds its own settings.
+            if (in_array(explode('/', ltrim($relative, '/'))[0], $kept, true)) {
+                continue;
+            }
             $path = $push->toHome.'/'.ltrim($relative, '/');
             if (! $this->pathIsDirectoryAsRoot(dirname($path))) {
                 continue;
@@ -610,7 +678,7 @@ class Projects
         $unrestored = $this->undoPush($push, $e);
         $this->cleanupIncomingDir($push->incomingDir);
         $this->resumeBoth($push->fromProject, $push->toProject);
-        if ($unrestored === [] && ! $push->keptRollbacks) {
+        if ($push->unrestoredData === [] && ! $push->keptRollbacks) {
             $this->removeRollbackDir($push->rollbackDir);
         }
 
@@ -623,13 +691,16 @@ class Projects
     private function undoPush(PushAttempt $push, \Throwable $e): array
     {
         $restoreFiles = $push->homeSwap->hasStarted() || $push->volumesSwapStarted;
-
-        return [
-            ...($restoreFiles
-                ? $this->restorePushedFiles($push)
-                : $this->restorePushedVolumes($push)),
+        $files = $restoreFiles ? $this->restorePushedFiles($push) : $this->restorePushedVolumes($push);
+        $push->unrestoredData = [
             ...$this->restorePushTables($e, $push->tableReplacement),
             ...$this->restorePushDatabases($push->rollbacks, $push->createdDatabases, $push->from, $push->to),
+            ...$this->pgsqlCopier()->restorePush($push->pgsqlRollbacks, $push->pgsqlCreated, $push->to),
+        ];
+
+        return [
+            ...$files,
+            ...$push->unrestoredData,
             ...$this->removeProvisionedAppDatabase($push->provisioned, $push->to),
             ...$this->restoreTargetSnapshot($push->to, $push->targetSnapshot),
             ...$this->putBackHeldImage($push->heldImage),
@@ -1024,6 +1095,21 @@ class Projects
         return $heldImage;
     }
 
+    /**
+     * The source home entry a push into a classic home carries: the main site's own directory, so the target keeps its
+     * other domains' document roots and every other file in its home. Null stages the whole home, as for a container
+     * project or a site served from the home itself (or one whose directory is missing).
+     */
+    private function pushedSiteEntry(PushAttempt $push): ?string
+    {
+        if ($push->isDindDest) {
+            return null;
+        }
+        $entry = OtherDomainRoots::siteEntry($push->from);
+
+        return $entry !== null && $this->pathIsDirectoryAsRoot($push->fromHome.'/'.$entry) ? $entry : null;
+    }
+
     private function rsyncHomeIntoIncoming(
         string $fromHome,
         string $incomingDir,
@@ -1091,12 +1177,21 @@ class Projects
         ModelsUser $dest,
         DomainModel $domain,
     ): void {
-        $sourceRoot = self::sourceDocumentRoot($source);
-        $rebased = self::rebasedDocumentRoot($sourceRoot, $source->domain, $dest->domain);
+        $this->rebaseDocumentRootFrom($destProject, self::sourceDocumentRoot($source), (string) $source->domain, $dest, $domain);
+    }
+
+    private function rebaseDocumentRootFrom(
+        Project $destProject,
+        string $sourceRoot,
+        string $sourceDomain,
+        ModelsUser $dest,
+        DomainModel $domain,
+    ): void {
+        $rebased = self::rebasedDocumentRoot($sourceRoot, $sourceDomain, $dest->domain);
 
         if ($rebased !== $sourceRoot) {
             $home = rtrim($destProject->homeDirPath(), '/');
-            $this->moveAccountDirectory($home.'/'.$source->domain, $home.'/'.$dest->domain);
+            $this->moveAccountDirectory($home.'/'.$sourceDomain, $home.'/'.$dest->domain);
             $destProject->fixPermissions();
         }
 
@@ -1268,9 +1363,20 @@ class Projects
         );
     }
 
+    /** @param  list<string>  $knownHosts  the hosts the source of $copy answered on, which its container WordPress stops naming */
+    public function pointRestoredContainerSiteAtItself(ModelsUser $copy, array $knownHosts): void
+    {
+        RestoredContainerSite::in($this->system)->pointAtItselfFromItsOwnAddresses($copy, $knownHosts);
+    }
+
     private function databaseCopier(): DatabaseCopier
     {
         return new DatabaseCopier($this->system->mysql());
+    }
+
+    private function pgsqlCopier(): ProjectDatabaseCopier
+    {
+        return new ProjectDatabaseCopier($this->system->pgsql());
     }
 
     private function appDatabaseCopy(): AppDatabaseCopy
@@ -1386,15 +1492,20 @@ class Projects
         ?callable $log = null,
     ): ?DatabaseCopyResult {
         $copy = $this->newCopyAttempt($source, $dest, $asStaging, $copyDatabases);
+        $step = $log ?? static function (string $line): void {};
 
         try {
             $this->assertCanCopy($copy);
+            $step("Creating {$dest->username}");
             $this->createCopyDestination($copy);
             $this->prepareCopyWhileRunning($copy);
+            $step("Pausing {$source->username} and copying its files".($copyDatabases ? ', app data and volumes' : ''));
             $this->copyWhileSourcePaused($copy);
             $this->adoptAppPort($copy);
             $domainModel = $this->copyDomain($copy);
             $this->copyClassicSite($copy, $domainModel, $log);
+            $this->copyPgsqlDatabases($copy, $log);
+            $step("Starting {$dest->username}");
             $this->serveCopy($copy, $domainModel);
             $this->startCopiedApp($copy);
             $this->markCopySucceeded($copy);
@@ -1554,6 +1665,14 @@ class Projects
         }
     }
 
+    /** PostgreSQL databases and users are copied under the new prefix whatever the template. */
+    private function copyPgsqlDatabases(CopyAttempt $copy, ?callable $log): void
+    {
+        if ($copy->copyDatabases) {
+            $this->pgsqlCopier()->copyProjectDatabases($copy->source, $copy->dest, $log ?? static function (string $line): void {});
+        }
+    }
+
     /** A container copy with no app to start serves its document root, as its source does until something is deployed. */
     private function serveCopy(CopyAttempt $copy, DomainModel $domainModel): void
     {
@@ -1599,15 +1718,26 @@ class Projects
      */
     public function serveRestoredSite(ModelsUser $source, ModelsUser $copy, DatabaseCopyResult $databases): void
     {
+        $this->serveSiteCopiedFrom(new CopiedSite(
+            (string) $source->domain,
+            self::sourceDocumentRoot($source),
+            rtrim($this->system->project($source)->homeDirPath(), '/'),
+            ClassicAppType::installPathOf($source),
+        ), $copy, $databases);
+    }
+
+    /** {@see serveRestoredSite()} for a source known by where it served its site. */
+    public function serveSiteCopiedFrom(CopiedSite $source, ModelsUser $copy, DatabaseCopyResult $databases): void
+    {
         $domain = $copy->getMainDomain() ?? throw new \RuntimeException("Project '{$copy->username}' has no main domain.");
         $copyProject = $this->system->project($copy);
-        $this->rebaseDocumentRoot($copyProject, $source, $copy, $domain);
+        $this->rebaseDocumentRootFrom($copyProject, $source->documentRoot, $source->domain, $copy, $domain);
 
         $home = rtrim($copyProject->homeDirPath(), '/');
         $install = $this->wordPressInstalls()->find(
             $home,
             $home.$domain->getDocumentRoot(),
-            $this->restoredInstallPath($source, $copy, $home),
+            self::restoredInstallPath($source, $copy, $home),
         );
         if ($install === null) {
             return;
@@ -1618,15 +1748,14 @@ class Projects
     }
 
     /** Where the source recorded its WordPress, under the copy's home and domain; null when it recorded none there. */
-    private function restoredInstallPath(ModelsUser $source, ModelsUser $copy, string $copyHome): ?string
+    private static function restoredInstallPath(CopiedSite $source, ModelsUser $copy, string $copyHome): ?string
     {
-        $recorded = ClassicAppType::installPathOf($source);
-        $sourceHome = rtrim($this->system->project($source)->homeDirPath(), '/');
-        if ($recorded === null || ! str_starts_with($recorded, $sourceHome.'/')) {
+        $recorded = $source->installPath;
+        if ($recorded === null || ! str_starts_with($recorded, $source->home.'/')) {
             return null;
         }
 
-        return $copyHome.self::rebasedDocumentRoot(substr($recorded, strlen($sourceHome)), (string) $source->domain, (string) $copy->domain);
+        return $copyHome.self::rebasedDocumentRoot(substr($recorded, strlen($source->home)), $source->domain, (string) $copy->domain);
     }
 
     /**
@@ -1635,9 +1764,9 @@ class Projects
      * and the cache plugin writes its own again. One that names no other home reaches only the copy's own cache, as
      * every project runs its own Redis, and stays.
      */
-    private function removeSourceCacheDropIns(ModelsUser $source, ModelsUser $copy, Install $install): void
+    private function removeSourceCacheDropIns(CopiedSite $source, ModelsUser $copy, Install $install): void
     {
-        $sourceHome = rtrim($this->system->project($source)->homeDirPath(), '/').'/';
+        $sourceHome = $source->home.'/';
         $filesystem = $this->system->filesystem();
         foreach (self::CACHE_DROP_INS as $dropIn) {
             $path = $install->dir.'/wp-content/'.$dropIn;
@@ -1861,7 +1990,7 @@ class Projects
     {
         $rename = Task::query()
             ->whereIn('username', array_map(static fn (ModelsUser $user): string => $user->username, $users))
-            ->where('job_type', RenameMysqlDatabase::class)
+            ->whereIn('job_type', [RenameMysqlDatabase::class, RenamePgsqlDatabase::class])
             ->whereNotIn('status', Task::TERMINAL_STATUSES)
             ->orderBy('id')
             ->first();
@@ -1954,7 +2083,25 @@ class Projects
      */
     public static function assertDatabaseNamesFit(ModelsUser $source, string $destPrefix, string $field = 'new_username'): void
     {
-        $problems = self::databaseNameProblems($source, $destPrefix, $field);
+        self::refuseNameProblems(self::databaseNameProblems($source, $destPrefix, $field));
+    }
+
+    /**
+     * {@see assertDatabaseNamesFit()} for a source named by its prefix, its databases and its MySQL users.
+     *
+     * @param  list<string>  $databases
+     * @param  list<string>  $users
+     */
+    public static function assertCopiedNamesFit(string $sourcePrefix, array $databases, array $users, string $destPrefix, string $field = 'new_username'): void
+    {
+        self::refuseNameProblems(self::copiedNameProblems($sourcePrefix, $databases, $users, $destPrefix, $field));
+    }
+
+    /**
+     * @param  list<array{field: string, code: string, message: string}>  $problems
+     */
+    private static function refuseNameProblems(array $problems): void
+    {
         if ($problems !== []) {
             throw ProblemException::of($problems);
         }
@@ -1969,11 +2116,40 @@ class Projects
             return [];
         }
 
-        $sourcePrefix = $source->getMysqlPrefix();
-        $problems = self::mappedDatabaseNameProblems($source, $sourcePrefix, $destPrefix, $field);
+        return [
+            ...self::copiedNameProblems(
+                $source->getMysqlPrefix(),
+                $source->mysqlDatabases->pluck('database')->map(strval(...))->all(),
+                $source->mysqlUsers->pluck('user')->map(strval(...))->all(),
+                $destPrefix,
+                $field,
+            ),
+            ...ProjectDatabaseCopier::nameProblems($source, $destPrefix, $field),
+        ];
+    }
 
-        foreach ($source->mysqlUsers as $row) {
-            $name = $row->user;
+    /**
+     * @param  list<string>  $databases
+     * @param  list<string>  $users
+     * @return list<array{field: string, code: string, message: string}>
+     */
+    private static function copiedNameProblems(string $sourcePrefix, array $databases, array $users, string $destPrefix, string $field): array
+    {
+        return [
+            ...self::mappedDatabaseNameProblems($databases, $sourcePrefix, $destPrefix, $field),
+            ...self::mappedUserNameProblems($users, $sourcePrefix, $destPrefix, $field),
+        ];
+    }
+
+    /**
+     * @param  list<string>  $users
+     * @return list<array{field: string, code: string, message: string}>
+     */
+    private static function mappedUserNameProblems(array $users, string $sourcePrefix, string $destPrefix, string $field): array
+    {
+        $problems = [];
+
+        foreach ($users as $name) {
             $mapped = DatabaseCopier::mapName($name, $sourcePrefix, $destPrefix);
             if (strlen($mapped) > 32) {
                 $problems[] = [
@@ -1988,14 +2164,14 @@ class Projects
     }
 
     /**
+     * @param  list<string>  $databases
      * @return list<array{field: string, code: string, message: string}>
      */
-    private static function mappedDatabaseNameProblems(ModelsUser $source, string $sourcePrefix, string $destPrefix, string $field): array
+    private static function mappedDatabaseNameProblems(array $databases, string $sourcePrefix, string $destPrefix, string $field): array
     {
         $problems = [];
 
-        foreach ($source->mysqlDatabases as $row) {
-            $name = $row->database;
+        foreach ($databases as $name) {
             $mapped = DatabaseCopier::mapName($name, $sourcePrefix, $destPrefix);
             if (! Mysql::isValidDatabaseName($name)) {
                 $problems[] = [
@@ -2045,24 +2221,25 @@ class Projects
 
     /**
      * Without its files a push carries only databases: a container project's application database the engine made for
-     * it, a PHP hosting project's MySQL databases. A source without them would stop and restart both apps to carry nothing.
+     * it, a PHP hosting project's MySQL databases, and either one's PostgreSQL databases. A source without them would stop
+     * and restart both apps to carry nothing.
      *
      * @return list<array{field: string, code: string, message: string}>
      */
     public static function emptyPushProblems(ModelsUser $from, ModelsUser $to, bool $files, bool $databases): array
     {
-        if ($files || ! $databases) {
+        if ($files || ! $databases || $from->pgsqlDatabases()->exists()) {
             return [];
         }
         if (self::isDind($to)) {
             return AppDatabase::isOwnedBy($from) ? [] : [self::nothingToPush(
-                "Nothing to push: files are disabled, and '{$from->username}' has no application database, "
-                    .'the only database a container project pushes without its files.'
+                "Nothing to push: files are disabled, and '{$from->username}' has neither an application database "
+                    .'nor a PostgreSQL database, the only databases a container project pushes without its files.'
             )];
         }
 
         return $from->mysqlDatabases()->exists() ? [] : [self::nothingToPush(
-            "Nothing to push: files are disabled, and '{$from->username}' has no MySQL databases."
+            "Nothing to push: files are disabled, and '{$from->username}' has no MySQL or PostgreSQL databases."
         )];
     }
 

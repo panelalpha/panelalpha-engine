@@ -10,6 +10,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Tests\Support\InMemoryDatabase;
+use Tests\Support\RecipeFixtures;
 use Tests\TestCase;
 
 /**
@@ -19,6 +20,8 @@ use Tests\TestCase;
  */
 class AppCredentialsDetailsTest extends TestCase
 {
+    use RecipeFixtures;
+
     use InMemoryDatabase;
 
     private const STORED = [
@@ -33,6 +36,7 @@ class AppCredentialsDetailsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->useRecipeFixtures();
         config(['app.key' => 'base64:' . base64_encode(str_repeat('k', 32))]);
         $this->app->forgetInstance('encrypter');
         $this->bootInMemoryDatabase();

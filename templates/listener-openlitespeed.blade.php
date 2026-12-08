@@ -1,5 +1,5 @@
 listener {{ $ip  }} {
-  address                 {{ $listen_address }}:80
+  address                 {{ $listen_address }}:{{ $http_port ?? 80 }}
   secure                  0
 @foreach($domains as $domain => $aliases)
   map {{ $domain }} {{ $domain }}@foreach($aliases as $alias), {{ $alias }}@endforeach 
@@ -10,6 +10,7 @@ listener {{ $ip  }} {
   map fallback *
 }
 
+@if (empty($behind_front))
 listener {{ $ip }}-SSL {
   address                 {{ $listen_address }}:443
   secure                  1
@@ -23,3 +24,4 @@ listener {{ $ip }}-SSL {
 @endforeach
   map fallback *
 }
+@endif

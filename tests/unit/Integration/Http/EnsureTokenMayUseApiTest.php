@@ -250,6 +250,7 @@ class EnsureTokenMayUseApiTest extends TestCase
             ['GET', 'api/system/telemetry'], ['PUT', 'api/system/telemetry'],
             ['GET', 'api/system/prewarm'], ['GET', 'api/system/sites-db'], ['GET', 'api/system/mcp-scope'],
             ['PUT', 'api/system/prewarm'], ['PUT', 'api/system/mcp-scope'], ['PUT', 'api/system/sites-db'],
+            ['GET', 'api/system/mail/failures'],
             ['PUT', 'api/mcp-tokens/{id}/commands'],
             ['GET', 'api/api-tokens'], ['GET', 'api/api-tokens/operations'], ['GET', 'api/api-tokens/openapi'], ['POST', 'api/api-tokens'], ['PUT', 'api/api-tokens/{id}/routes'],
             ['PUT', 'api/api-tokens/{id}/revoke'], ['DELETE', 'api/api-tokens/{id}'],
@@ -259,7 +260,7 @@ class EnsureTokenMayUseApiTest extends TestCase
             $this->assertSame(403, $response->getStatusCode(), $route[0] . ' ' . $route[1]);
         }
 
-        foreach ([['GET', 'api/system/telemetry'], ['PUT', 'api/system/engine-address']] as $route) {
+        foreach ([['GET', 'api/system/telemetry'], ['PUT', 'api/system/engine-address'], ['GET', 'api/system/mail/failures']] as $route) {
             $this->assertSame(403, $this->through($abilities, internal: true, route: $route), 'tool call: ' . $route[1]);
         }
     }
@@ -632,7 +633,13 @@ class EnsureTokenMayUseApiTest extends TestCase
     {
         $scoped = TokenAbilities::build(api: true, mcp: true, projects: ['alice']);
 
-        foreach ([['GET', 'api/backups/kept'], ['GET', 'api/backups/kept/{id}'], ['DELETE', 'api/backups/kept/{id}']] as $route) {
+        $routes = [
+            ['GET', 'api/backups/kept'],
+            ['GET', 'api/backups/kept/{id}'],
+            ['DELETE', 'api/backups/kept/{id}'],
+            ['POST', 'api/backups/kept/{id}/restore-into'],
+        ];
+        foreach ($routes as $route) {
             foreach ([false, true] as $internal) {
                 $this->assertSame(403, $this->through($scoped, internal: $internal, route: $route, params: ['id' => '7']), implode(' ', $route));
             }
@@ -661,6 +668,133 @@ class EnsureTokenMayUseApiTest extends TestCase
 
         $this->assertSame(403, $this->through($scoped, internal: true, route: $route, params: ['username' => 'alice'], body: ['keep_backups' => true]));
         $this->assertSame(200, $this->through(TokenAbilities::build(api: true, mcp: false), route: $route, params: ['username' => 'alice'], body: ['keep_backups' => true]));
+    }
+
+    /** A template outlives every project and token, so only the operator writes, reads, deletes or restores one. */
+    public function test_a_scoped_token_is_refused_every_template_route(): void
+    {
+        $scoped = TokenAbilities::build(api: true, mcp: true, projects: ['alice']);
+        $unscoped = TokenAbilities::build(api: true, mcp: false);
+        $global = [
+            ['GET', 'api/backup-containers/{container}/templates'],
+            ['GET', 'api/backup-containers/{container}/templates/{name}'],
+            ['DELETE', 'api/backup-containers/{container}/templates/{name}'],
+        ];
+        foreach ($global as $route) {
+            $params = ['container' => '1', 'name' => 'shop'];
+            $this->assertSame(403, $this->through($scoped, route: $route, params: $params), implode(' ', $route));
+            $this->assertSame(403, $this->through($scoped, internal: true, route: $route, params: $params), implode(' ', $route));
+            $this->assertSame(200, $this->through($unscoped, route: $route, params: $params), implode(' ', $route));
+        }
+
+        $create = ['POST', 'api/projects/{username}/templates'];
+        $response = $this->dispatched($scoped, route: $create, params: ['username' => 'alice'], body: ['container' => '1', 'name' => 'shop']);
+        $this->assertSame(403, $response->getStatusCode());
+        $this->assertSame(
+            'This token is limited to projects alice; only an unscoped token may call POST /projects/{username}/templates.',
+            $response->getData(true)['message'],
+        );
+        $this->assertSame(200, $this->through($unscoped, route: $create, params: ['username' => 'alice']));
+    }
+
+    public function test_a_scoped_token_may_not_make_or_fill_a_project_from_a_template(): void
+    {
+        $scoped = TokenAbilities::build(api: true, mcp: true, projects: ['alice']);
+        $template = ['type' => 'template', 'container' => '1', 'name' => 'shop'];
+        $calls = [
+            [['POST', 'api/projects'], [], ['name' => 'alice', 'source' => $template]],
+            [['PUT', 'api/projects/{username}/source'], ['username' => 'alice'], $template],
+        ];
+        foreach ($calls as [$route, $params, $body]) {
+            $sent = $route[0] === 'PUT' ? ['source' => $body] : $body;
+            $response = $this->dispatched($scoped, route: $route, params: $params, body: $sent);
+            $this->assertSame(403, $response->getStatusCode(), implode(' ', $route));
+            $this->assertSame(
+                'This token is limited to projects alice; only an unscoped token may make a project from a template in a backup store.',
+                $response->getData(true)['message'],
+            );
+            $this->assertSame(403, $this->through($scoped, internal: true, route: $route, params: $params, body: $sent));
+            $this->assertSame(200, $this->through(TokenAbilities::build(api: true, mcp: false), route: $route, params: $params, body: $sent));
+        }
+
+        $this->assertSame(200, $this->through(
+            $scoped,
+            route: ['PUT', 'api/projects/{username}/source'],
+            params: ['username' => 'alice'],
+            body: ['source' => ['type' => 'git', 'url' => 'https://example.test/a.git']],
+        ));
+    }
+
+    /**
+     * A copy reads `source.from` whole, files and databases, so a scoped token may copy only from a project
+     * in its scope, whichever door the call came through. `POST /projects` is refused to a scoped token anyway; it is
+     * here so the copy source is refused first, should that route ever open to one.
+     */
+    public function test_a_scoped_token_may_copy_only_from_a_project_in_its_scope(): void
+    {
+        $scoped = TokenAbilities::build(api: true, mcp: true, projects: ['alice', 'carol']);
+        $calls = [
+            [['PUT', 'api/projects/{username}/source'], ['username' => 'alice'], []],
+            [['POST', 'api/projects'], [], ['name' => 'alice']],
+        ];
+        foreach ($calls as [$route, $params, $body]) {
+            $from = fn (string $project): array => $body + ['source' => ['type' => 'project', 'from' => $project, 'copy_databases' => true]];
+
+            $response = $this->dispatched($scoped, route: $route, params: $params, body: $from('bob'));
+            $this->assertSame(403, $response->getStatusCode(), implode(' ', $route));
+            $this->assertSame(
+                sprintf('This token is limited to projects alice, carol; %s %s is outside it.', $route[0], str_replace('api/', '/', $route[1])),
+                $response->getData(true)['message'],
+            );
+            $this->assertSame(403, $this->through($scoped, internal: true, route: $route, params: $params, body: $from('bob')), implode(' ', $route));
+
+            if ($route[0] === 'PUT') {
+                $this->assertSame(200, $this->through($scoped, route: $route, params: $params, body: $from('carol')), implode(' ', $route));
+            }
+            $this->assertSame(200, $this->through(TokenAbilities::build(api: true, mcp: false), route: $route, params: $params, body: $from('bob')), implode(' ', $route));
+        }
+    }
+
+    /** The backup key belongs to the host: a token scoped to some projects neither sees its fingerprints nor changes it. */
+    public function test_a_scoped_token_is_refused_the_backup_key(): void
+    {
+        $scoped = TokenAbilities::build(api: true, mcp: true, projects: ['alice']);
+        $unscoped = TokenAbilities::build(api: true, mcp: false);
+        $routes = [['GET', 'api/system/backup-key'], ['PUT', 'api/system/backup-key'], ['DELETE', 'api/system/backup-key/{fingerprint}']];
+        foreach ($routes as $route) {
+            $params = str_contains($route[1], '{fingerprint}') ? ['fingerprint' => '3f9a1c0b77d2e4a6'] : [];
+            $this->assertSame(403, $this->through($scoped, route: $route, params: $params), implode(' ', $route));
+            $this->assertSame(403, $this->through($scoped, internal: true, route: $route, params: $params), implode(' ', $route));
+            $this->assertSame(200, $this->through($unscoped, route: $route, params: $params), implode(' ', $route));
+        }
+    }
+
+    /** Another engine's backups belong to no project of this one, so only the operator lists, reads or restores them. */
+    public function test_a_scoped_token_is_refused_the_stored_backups_of_a_store(): void
+    {
+        $scoped = TokenAbilities::build(api: true, mcp: true, projects: ['alice']);
+        $unscoped = TokenAbilities::build(api: true, mcp: false);
+        $params = ['container' => '1', 'project' => 'alice', 'backup' => '12'];
+        foreach (['api/backup-containers/{container}/stored-backups', 'api/backup-containers/{container}/stored-backups/{project}/{backup}'] as $uri) {
+            $this->assertSame(403, $this->through($scoped, route: ['GET', $uri], params: $params), $uri);
+            $this->assertSame(403, $this->through($scoped, internal: true, route: ['GET', $uri], params: $params), $uri);
+            $this->assertSame(200, $this->through($unscoped, route: ['GET', $uri], params: $params), $uri);
+        }
+
+        $backup = ['type' => 'backup', 'container' => '1', 'project' => 'alice', 'backup' => '12'];
+        $calls = [
+            [['POST', 'api/projects'], [], ['name' => 'alice', 'source' => $backup]],
+            [['PUT', 'api/projects/{username}/source'], ['username' => 'alice'], ['source' => $backup]],
+        ];
+        foreach ($calls as [$route, $routeParams, $body]) {
+            $response = $this->dispatched($scoped, route: $route, params: $routeParams, body: $body);
+            $this->assertSame(403, $response->getStatusCode(), implode(' ', $route));
+            $this->assertSame(
+                'This token is limited to projects alice; only an unscoped token may make a project from a backup in a backup store.',
+                $response->getData(true)['message'],
+            );
+            $this->assertSame(200, $this->through($unscoped, route: $route, params: $routeParams, body: $body));
+        }
     }
 
     public function test_an_unscoped_token_is_not_project_refused(): void

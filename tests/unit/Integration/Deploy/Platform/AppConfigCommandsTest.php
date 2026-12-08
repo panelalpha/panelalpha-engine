@@ -10,9 +10,8 @@ use Tests\Support\AppConfigCommandsFixtures;
 /**
  * An app config's staged commands, in the scripts the deploy actually runs.
  *
- * Until now they reached the two host stages and were dropped on the four
- * container ones, so a project could declare an install-stage command and
- * watch it never run. These assert the whole schedule.
+ * A command dropped from any of the two host stages or the four container
+ * ones never runs, and nothing says so. These assert the whole schedule.
  */
 class AppConfigCommandsTest extends TestCase
 {

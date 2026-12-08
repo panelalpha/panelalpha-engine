@@ -95,6 +95,36 @@ class EngineUpdateTest extends TestCase
         $this->assertSame($dir, $latest['logs_path']);
     }
 
+    /** The installer writes its percentage and step into the run directory; the API passes them on. */
+    public function test_the_installers_progress_and_step_are_reported(): void
+    {
+        $fs = new FakeUpdateFilesystem();
+        $dir = EngineUpdate::LOGS_DIR . '/latest';
+        $fs->directories = [$dir];
+        $fs->files = ["{$dir}/pid" => '4321', "{$dir}/exit_code" => '0', "{$dir}/progress" => "40\n", "{$dir}/step" => "\x1B[32mPulling images\x1B[0m\n"];
+
+        $latest = (new EngineUpdate($this->system($fs)))->latest();
+
+        $this->assertSame(40, $latest['progress']);
+        $this->assertSame('Pulling images', $latest['step']);
+    }
+
+    /** A run that never reached the installer, or a value that is no percentage, has no progress. */
+    public function test_a_missing_or_odd_progress_is_null(): void
+    {
+        $fs = new FakeUpdateFilesystem();
+        $dir = EngineUpdate::LOGS_DIR . '/latest';
+        $fs->directories = [$dir];
+        $engineUpdate = new EngineUpdate($this->system($fs));
+
+        foreach ([null, '', 'half', '-5', '150', '4.5'] as $value) {
+            $fs->files = ["{$dir}/pid" => '4321', "{$dir}/exit_code" => '0', "{$dir}/progress" => $value];
+            $latest = $engineUpdate->latest();
+            $this->assertNull($latest['progress'], var_export($value, true));
+            $this->assertNull($latest['step']);
+        }
+    }
+
     /** `latest` is a symlink re-pointed after the run ended, so its own time is not the run's start. */
     public function test_the_started_at_is_the_run_start_not_the_latest_symlink_time(): void
     {

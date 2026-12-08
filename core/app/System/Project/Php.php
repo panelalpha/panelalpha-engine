@@ -50,11 +50,16 @@ class Php
      * @param  array<string, string>  $settings
      *
      * @throws \InvalidArgumentException
+     * @throws ValidationException a name PHP does not know, or a value it cannot read
      */
     public function updateCustomIniSettings(string $phpVersion, array $settings): void
     {
+        $contents = $this->encodeIniMap($settings);
+        $stored = $this->storedCustomIniSettings($phpVersion);
+        PhpDirectiveValues::refuseUnknownNames($settings, $stored);
+        PhpDirectiveValues::refuseUnreadable($settings, $stored);
         $this->applyPhpErrorLogConfig();
-        file_put_contents($this->customIniFilePath($phpVersion), $this->encodeIniMap($settings));
+        file_put_contents($this->customIniFilePath($phpVersion), $contents);
         $this->restartPhpHandler($phpVersion);
     }
 
@@ -99,10 +104,40 @@ class Php
         if ($settings === []) {
             $this->removeDirectivesFile($system, $path);
         } else {
-            $this->installDirectivesFile($this->encodedDirectives($settings), $path);
+            $contents = $this->encodedDirectives($settings);
+            $stored = $this->storedDomainDirectives($system, $path);
+            PhpDirectiveValues::refuseUnknownNames($settings, $stored);
+            PhpDirectiveValues::refuseUnreadable($settings, $stored);
+            $this->installDirectivesFile($contents, $path);
         }
 
         $this->reloadDomainPhpHandler($domain);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function storedCustomIniSettings(string $phpVersion): array
+    {
+        try {
+            return $this->getCustomIniSettings($phpVersion);
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * Empty when the file is missing or unreadable: a value can only be let through as already stored when it reads back.
+     *
+     * @return array<string, string>
+     */
+    private function storedDomainDirectives(System $system, string $path): array
+    {
+        try {
+            return $system->fileExists($path) ? $this->parseIniMap($system->fileGetContents($path)) : [];
+        } catch (\Throwable) {
+            return [];
+        }
     }
 
     /**

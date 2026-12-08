@@ -6,6 +6,8 @@ use App\Jobs\DeleteBackup;
 use App\Jobs\DeleteBackupContainer;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
+use App\Models\Task;
+use App\Models\TaskLog;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
@@ -103,6 +105,41 @@ class BackupDeletionJobsTest extends TestCase
         (new DeleteBackup(404))->handle();
 
         $this->assertSame(0, BackupRecord::query()->count());
+    }
+
+    /** A delete writes what it deletes, and its result, to its task log. */
+    public function test_a_delete_says_what_it_deletes_and_that_it_is_done(): void
+    {
+        $record = $this->backup($this->container('nas'), ['delete' => 'pending']);
+        $task = Task::start(jobType: DeleteBackup::class, queue: 'default', username: 'alice');
+
+        (new DeleteBackup($record->id))->attachTask($task)->handle();
+
+        $this->assertSame([
+            "Deleting backup {$record->id} from backup container 'nas'",
+            "Backup {$record->id} deleted",
+        ], $this->steps($task));
+        $this->assertSame(Task::STATUS_COMPLETED, $task->refresh()->status);
+    }
+
+    public function test_a_backup_already_gone_says_so_in_its_task_log(): void
+    {
+        $this->makeUser('alice');
+        $task = Task::start(jobType: DeleteBackup::class, queue: 'default', username: 'alice');
+
+        (new DeleteBackup(404))->attachTask($task)->handle();
+
+        $this->assertSame(['Backup 404 is already gone: nothing to delete'], $this->steps($task));
+        $this->assertSame(Task::STATUS_COMPLETED, $task->refresh()->status);
+    }
+
+    /** @return list<string> */
+    private function steps(Task $task): array
+    {
+        return array_map(
+            static fn (string $log): string => (string) (json_decode($log, true)['msg'] ?? $log),
+            TaskLog::query()->where('task_id', $task->id)->orderBy('id')->pluck('log')->all(),
+        );
     }
 
     public function test_a_failed_delete_is_written_onto_the_record(): void

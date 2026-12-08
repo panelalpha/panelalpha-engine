@@ -39,6 +39,15 @@ abstract class ProjectFleetCommand extends Command
     /** Run once after the loop, whether or not every project succeeded. */
     protected function afterAll(): void {}
 
+    /**
+     * The line that reports a failed turn. It names the project, so a failure is findable in a run over every project,
+     * and carries the reason: the panel and webserver.sh read only the last lines of a run.
+     */
+    protected function failed(User $user, \Exception $e): string
+    {
+        return sprintf("Project '%s' failed: %s", $user->username, $e->getMessage());
+    }
+
     public function handle(): int
     {
         $projects = $this->selectedProjects();
@@ -50,23 +59,32 @@ abstract class ProjectFleetCommand extends Command
 
         $ok = true;
         foreach ($projects as $selected) {
-            $user = $this->stillThere($selected);
-            if ($user === null) {
-                continue;
-            }
-            try {
-                $this->output->write($this->progress($user)."\n");
-                $this->applyTo($user);
-                $this->info($this->finished($user));
-            } catch (\Exception $e) {
-                $this->error($e->getMessage());
-                $ok = false;
-            }
+            $ok = $this->runFor($selected) && $ok;
         }
 
         $this->afterAll();
 
         return (int) ! $ok;
+    }
+
+    /** One project's turn of the loop: false when it failed, said; a project deleted since the list was read is skipped. */
+    protected function runFor(User $selected): bool
+    {
+        $user = $this->stillThere($selected);
+        if ($user === null) {
+            return true;
+        }
+        try {
+            $this->output->write($this->progress($user)."\n");
+            $this->applyTo($user);
+            $this->info($this->finished($user));
+        } catch (\Exception $e) {
+            $this->error($this->failed($user, $e));
+
+            return false;
+        }
+
+        return true;
     }
 
     /**

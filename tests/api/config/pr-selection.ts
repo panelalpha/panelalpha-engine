@@ -215,6 +215,18 @@ export const PR_RULES: readonly PrRule[] = [
     specs: ['mysql/*', 'flows/mysql-tenant'],
   },
   {
+    id: 'pgsql',
+    reason: 'PostgreSQL databases, users, privileges and the database rename job',
+    paths: [
+      'core/app/Http/Controllers/User/Pgsql/**',
+      'core/app/Http/Controllers/User/PgsqlController.php',
+      'core/app/System/Services/Pgsql.php',
+      'core/app/System/Services/Pgsql/**',
+      'core/app/Jobs/RenamePgsqlDatabase.php',
+    ],
+    specs: ['pgsql/*'],
+  },
+  {
     id: 'backup',
     reason: 'project backups, restores, backup containers and storage',
     paths: [

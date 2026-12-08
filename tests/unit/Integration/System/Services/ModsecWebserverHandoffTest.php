@@ -199,7 +199,7 @@ class ModsecWebserverHandoffTest extends TestCase
                         $this->host->handoffs[] = 'reload';
                     }
 
-                    public function restartWebserverContainerFromHost(): void
+                    public function restartWebserverContainerFromHost(string $service = 'sites-http'): void
                     {
                         $this->host->handoffs[] = 'restart';
                     }

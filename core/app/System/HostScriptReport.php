@@ -17,6 +17,12 @@ final class HostScriptReport
     /** The broker's entrypoint puts the host firewall's Docker hook back each time the broker starts. */
     public const HOST_FIREWALL = '/opt/panelalpha/log/host-firewall.failed';
 
+    /**
+     * The broker's quota-module service checks at every start and daily that the running kernel has quota_v2, and
+     * installs it after a kernel update that left it out (scripts/ensure-quota-module.sh).
+     */
+    public const QUOTA_MODULE = '/opt/panelalpha/log/quota-module.failed';
+
     public function __construct(
         private System $system,
         private string $failedFile,

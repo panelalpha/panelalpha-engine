@@ -2,7 +2,7 @@
 
 namespace App\System\Privileged;
 
-/** sites-db commands as shell lines, for callers that pipe them. The root password stays in sites-db. */
+/** sites-db and sites-pgsql commands as shell lines, for callers that pipe them. The root password stays in sites-db. */
 final class RootEngineComposeLines
 {
     private const AREA = 'compose';
@@ -46,6 +46,24 @@ final class RootEngineComposeLines
     public function sitesDbDropTable(string $database, string $table): string
     {
         return $this->line(__FUNCTION__, [self::database($database), self::table($table)]);
+    }
+
+    /** A plain dump without owners or grants, as sites-pgsql's superuser. */
+    public function sitesPgsqlDump(string $database): string
+    {
+        return $this->line(__FUNCTION__, [self::database($database)]);
+    }
+
+    /** The piped dump loaded as the database's owner role, into a database the caller emptied. */
+    public function sitesPgsqlRestore(string $database): string
+    {
+        return $this->line(__FUNCTION__, [self::database($database)]);
+    }
+
+    /** sitesPgsqlDump() of $from loaded as sitesPgsqlRestore() loads it into $to, inside sites-pgsql. */
+    public function sitesPgsqlCopy(string $from, string $to): string
+    {
+        return $this->line(__FUNCTION__, [self::database($from), self::database($to)]);
     }
 
     /** @param  list<string>  $values */

@@ -72,7 +72,7 @@ class PhpStrategy
         );
 
         $this->writeEntrypoint($strategy, $decision, $projectDir, $chown, $artisan, $needsMysql, $appConfig);
-        $this->runHostBuild($projectDir, $files, $decision, $build);
+        $this->runHostBuild($projectDir, $chown, $files, $decision, $build);
         $this->writeCompose(
             $projectDir,
             $chown,
@@ -148,11 +148,13 @@ class PhpStrategy
 
     /**
      * Composer first, then the frontend, on the host: a PHP project's asset build imports CSS and JS out of vendor/.
+     * The env stage runs after the strategy, so the nested `.env` files a workspace package's build reads are
+     * written from their templates here, before the frontend compiles.
      *
      * @param  array<string, true>  $files
      * @param  array<string, mixed>  $decision
      */
-    private function runHostBuild(string $projectDir, array $files, array $decision, PhpBuild $build): void
+    private function runHostBuild(string $projectDir, ?string $chown, array $files, array $decision, PhpBuild $build): void
     {
         $this->dind->hostCompile()->runPhpBuild(
             $this->runtimeImage($build),
@@ -163,6 +165,7 @@ class PhpStrategy
             $build->baseImagePackages
         );
         $frontendBuild = $decision['frontend_build'] ?? null;
+        $this->dind->environment()->materializeNestedEnvExamplesForBuild($projectDir, $chown);
         $this->dind->hostCompile()->runForPhp(
             $projectDir,
             $files,

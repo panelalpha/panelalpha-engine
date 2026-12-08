@@ -430,7 +430,7 @@ final class NextWorkspaceProbe implements PlatformProbe
 
     /**
      * A config of its own beats a bare dependency, and the name breaks the rest: Teable's nestjs-backend imports
-     * Next to serve the app in apps/nextjs-app, and the listing order used to pick the backend.
+     * Next to serve the app in apps/nextjs-app, and the listing order alone would pick the backend.
      *
      * @param  array{next: bool, config: bool, routes: bool}  $shape
      */

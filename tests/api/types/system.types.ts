@@ -36,6 +36,11 @@ export interface SystemInfo {
         slug?: string;
         type?: string;
         metadata?: Record<string, unknown>;
+        proxy_server?: string;
+        edge_mode?: boolean;
+        php_webserver?: string;
+        /** Each webserver container of the mode, running or not, then any other the engine still has. */
+        servers?: WebserverServer[];
       };
   version: string;
   php_versions?: PhpVersion[];
@@ -55,6 +60,25 @@ export interface SystemInfo {
   ipv4_nat_maps?: Ipv4NatMap[];
   latest_webserver_change?: SystemChangeStatus | null;
   latest_update?: SystemChangeStatus | null;
+}
+
+export interface WebserverServer {
+  role: 'front' | 'edge' | 'internal_proxy' | 'php_webserver';
+  service: 'sites-http' | 'sites-proxy' | 'sites-backend';
+  slug: string;
+  name: string;
+  version: string | null;
+  /** Whether the host state says this mode runs it. */
+  configured: boolean;
+  /** Docker's state, `missing` without a container, `unknown` when the containers could not be read. */
+  state: string;
+  health: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  exit_code: number | null;
+  restart_count: number | null;
+  image: string | null;
+  ports: { port: number; address: string; purpose: string }[];
 }
 
 export interface ProjectDomainBase {
@@ -121,6 +145,7 @@ export interface UserUsage {
   ftp_accounts: UsageLimitPair;
   sftp_accounts: UsageLimitPair;
   mysql_databases: UsageLimitPair;
+  pgsql_databases: UsageLimitPair;
 }
 
 export interface SslConfig {

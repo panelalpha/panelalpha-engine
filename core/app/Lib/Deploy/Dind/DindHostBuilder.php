@@ -32,6 +32,15 @@ final class DindHostBuilder implements HostBuilder
      */
     public const OOM_REPORT = 'Out of memory: the kernel killed a process in the host build container';
 
+    /**
+     * Printed instead of {@see OOM_REPORT} when the kill came while the container was below its own limit: the whole
+     * server ran out, and the kernel picks a host build first (its `--oom-score-adj` is 1000). The broker's script tells
+     * the two apart by the container's `memory.events`: `oom_kill` counts a kill by any OOM killer, `oom` only the
+     * container reaching its limit.
+     */
+    public const SERVER_OOM_REPORT = 'Out of memory: the server ran out of memory and the kernel killed a process in the '
+        .'host build container while it was below its own limit';
+
     private string $memoryLimit;
 
     /**

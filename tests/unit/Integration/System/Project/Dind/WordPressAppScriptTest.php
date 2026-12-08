@@ -245,6 +245,6 @@ class WordPressAppScriptTest extends TestCase
 
     private function pluginSource(): string
     {
-        return dirname(__DIR__, 6).'/core/resources/sources/github.com/wordpress/wordpress/files/wp-content/mu-plugins/panelalpha-app.php';
+        return dirname(__DIR__, 6).'/core/resources/wordpress/panelalpha-app.php';
     }
 }

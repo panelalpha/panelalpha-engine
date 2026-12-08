@@ -1,5 +1,8 @@
 """What each host build script does with its values, read from the broker's own builders."""
 
+import os
+import subprocess
+import tempfile
 import unittest
 
 import support  # noqa: F401
@@ -174,8 +177,13 @@ class StepsTest(unittest.TestCase):
 
     def test_a_go_build_fails_without_a_program_and_names_what_it_picked_among(self):
         self.assertEqual(scripts.go_build('app', '.', False, ()), (
-            f'{scripts.GO_GIT} && go build -o app . && {{ [ -x app ] || '
+            f'{scripts.GO_GIT} && {{ go build -o app . || {{ {scripts.go_cgo_diagnosis(".")}; exit 1; }}; }} && {{ [ -x app ] || '
             '{ echo "PANELALPHA: no runnable Go program found"; exit 1; }; }'
+        ))
+        self.assertEqual(scripts.go_cgo_diagnosis('./cmd/api'), (
+            '[ "$(go env CGO_ENABLED)" != 0 ] || CGO_ENABLED=1 go list -e -deps'
+            " -f '{{.ImportPath}} {{.Standard}} {{len .CgoFiles}}' ./cmd/api 2>/dev/null"
+            ' | awk \'$2 == "false" && $3 > 0 { print "PANELALPHA: Go package needs cgo: " $1 }\' | head -n 5 >&2'
         ))
         script = scripts.go_build('server', './cmd/api', True, ('cmd/api', 'cmd/worker'))
         self.assertTrue(script.startswith("echo 'PANELALPHA: several Go main packages (cmd/api, cmd/worker); building "
@@ -322,9 +330,39 @@ class ComposerInstallTest(unittest.TestCase):
 class OomReportTest(unittest.TestCase):
     def test_a_failure_on_an_oom_kill_says_so_on_its_way_out(self):
         self.assertEqual(scripts.reporting_oom('true'), (
-            'trap \'rc=$?; if [ "$rc" -ne 0 ] && grep -qs "^oom_kill [1-9]" /sys/fs/cgroup/memory.events; then echo '
-            '"Out of memory: the kernel killed a process in the host build container" >&2; fi; exit "$rc"\' EXIT; true'
+            'trap \'rc=$?; if [ "$rc" -ne 0 ] && grep -qs "^oom_kill [1-9]" /sys/fs/cgroup/memory.events; then '
+            'if grep -qs "^oom [1-9]" /sys/fs/cgroup/memory.events; then echo '
+            '"Out of memory: the kernel killed a process in the host build container" >&2; else echo '
+            '"Out of memory: the server ran out of memory and the kernel killed a process in the host build container '
+            'while it was below its own limit" >&2; fi; fi; exit "$rc"\' EXIT; true'
         ))
+
+    def test_the_report_names_whose_memory_ran_out(self):
+        """memory.events as the kernel left it in a build container: its own limit (oom and oom_kill), the whole
+        server running out (oom_kill alone, measured on a pa-vm), and no kill at all."""
+        cases = {
+            'low 0\nhigh 0\nmax 108\noom 3\noom_kill 1\noom_group_kill 0\n': scripts.OOM_REPORT,
+            'low 0\nhigh 0\nmax 0\noom 0\noom_kill 1\noom_group_kill 0\n': scripts.SERVER_OOM_REPORT,
+            'low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n': '',
+        }
+        for events, report in cases.items():
+            with tempfile.TemporaryDirectory() as root:
+                path = os.path.join(root, 'memory.events')
+                with open(path, 'w') as f:
+                    f.write(events)
+                script = scripts.reporting_oom('exit 137').replace('/sys/fs/cgroup/memory.events', path)
+                run = subprocess.run(['sh', '-c', script], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 137, events)
+            self.assertEqual(run.stderr.strip(), report, events)
+
+    def test_a_build_that_succeeded_reports_nothing(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, 'memory.events')
+            with open(path, 'w') as f:
+                f.write('oom 1\noom_kill 1\n')
+            script = scripts.reporting_oom('true').replace('/sys/fs/cgroup/memory.events', path)
+            run = subprocess.run(['sh', '-c', script], capture_output=True, text=True)
+        self.assertEqual((run.returncode, run.stderr), (0, ''))
 
 
 if __name__ == '__main__':

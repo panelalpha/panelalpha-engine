@@ -44,6 +44,11 @@ class BackupContainerRoutesTest extends TestCase
         $this->assertArrayHasKey('PUT /{id}', $routes);
         $this->assertArrayHasKey('DELETE /{id}', $routes);
         $this->assertArrayHasKey('POST /{id}/test', $routes);
-        $this->assertCount(6, $routes);
+        $this->assertArrayHasKey('GET /{container}/templates', $routes);
+        $this->assertArrayHasKey('GET /{container}/templates/{name}', $routes);
+        $this->assertArrayHasKey('DELETE /{container}/templates/{name}', $routes);
+        $this->assertArrayHasKey('GET /{container}/stored-backups', $routes);
+        $this->assertArrayHasKey('GET /{container}/stored-backups/{project}/{backup}', $routes);
+        $this->assertCount(11, $routes);
     }
 }

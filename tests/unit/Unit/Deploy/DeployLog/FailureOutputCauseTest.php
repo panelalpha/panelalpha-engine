@@ -145,8 +145,7 @@ OUT;
     }
 
     /**
-     * UniVA's OpenCut: the cause is webpack's `Module not found`, which no rule knows, so the region stays the runner's own line — exactly
-     * what telemetry reported before this change.
+     * UniVA's OpenCut: the cause is webpack's `Module not found`, which no rule knows, so the region stays the runner's own line.
      */
     public function test_a_cause_no_rule_knows_keeps_the_runners_line(): void
     {
@@ -245,5 +244,22 @@ OUT;
             '[INFO] /app/ani-rss-ui/node/node: error while loading shared libraries',
             FailureOutput::select($output)
         );
+    }
+
+    /**
+     * antiwork/gumroad: a tail that kept the load failure but not the `error during build:` banner above it still leads
+     * with it, so the explainer names the file rather than the exit code.
+     */
+    public function test_an_unloadable_dependency_leads_when_the_banner_was_cut_away(): void
+    {
+        $output = "#18 164.2 [UNLOADABLE_DEPENDENCY] Could not load app/javascript/utils/routes\n"
+            ."#18 164.2    ╭─[ app/javascript/data/view_event.ts:4:25 ]\n"
+            ."#18 164.2    │                                  ╰─────────── No such file or directory (os error 2)\n"
+            ."#18 ERROR: process \"/bin/sh -c npm run build\" did not complete successfully: exit code: 1\n";
+
+        $region = FailureOutput::select($output);
+
+        $this->assertStringStartsWith('#18 164.2 [UNLOADABLE_DEPENDENCY]', $region);
+        $this->assertSame('vite-unloadable-dependency', DeployFailureExplainer::match($region)['rule'] ?? null);
     }
 }

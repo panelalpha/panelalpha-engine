@@ -4,12 +4,15 @@ namespace App\Integrations\Storage;
 
 use App\Models\BackupContainer;
 use InvalidArgumentException;
+use League\Flysystem\FileAttributes;
 use League\Flysystem\Filesystem;
+use League\Flysystem\FilesystemException;
 use League\Flysystem\FilesystemOperator;
 use League\Flysystem\Ftp\FtpAdapter;
 use League\Flysystem\Ftp\FtpConnectionOptions;
 use League\Flysystem\PhpseclibV3\SftpAdapter;
 use League\Flysystem\PhpseclibV3\SftpConnectionProvider;
+use League\Flysystem\UnableToCreateDirectory;
 use League\Flysystem\UnableToDeleteDirectory;
 use League\Flysystem\UnableToDeleteFile;
 use League\Flysystem\UnableToListContents;
@@ -20,13 +23,24 @@ use RuntimeException;
 
 final class Ftp extends AbstractStorage
 {
+    /** The root is created as $rootPath from $outsideRoot, or as the root of $filesystem itself when that is not given. */
     public function __construct(
         private readonly FilesystemOperator $filesystem,
+        private readonly ?FilesystemOperator $outsideRoot = null,
+        private readonly string $rootPath = '',
     ) {}
 
     public static function fromContainer(BackupContainer $container): self
     {
-        return new self(self::filesystem($container));
+        if ($container->driver === 'sftp') {
+            return new self(self::sftpFilesystem($container));
+        }
+
+        return new self(
+            new Filesystem(new FtpAdapter(self::ftpConnectionOptions($container))),
+            new Filesystem(new FtpAdapter(self::ftpConnectionOptions($container, self::ftpStartingDirectory($container->location)))),
+            $container->location,
+        );
     }
 
     public function put(string $key, $stream): void
@@ -110,6 +124,25 @@ final class Ftp extends AbstractStorage
         }
     }
 
+    public function listFiles(string $prefix): array
+    {
+        $normalized = $this->normalizeRelativePath($prefix);
+
+        try {
+            $files = [];
+            foreach ($this->filesystem->listContents($normalized, true) as $attributes) {
+                if ($attributes instanceof FileAttributes) {
+                    $files[$attributes->path()] = (int) ($attributes->fileSize() ?? $this->filesystem->fileSize($attributes->path()));
+                }
+            }
+        } catch (UnableToListContents $exception) {
+            throw new RuntimeException("Could not list backup objects under {$prefix}", 0, $exception);
+        }
+        ksort($files);
+
+        return $files;
+    }
+
     public function exists(string $key): bool
     {
         return $this->filesystem->fileExists($this->normalizeKey($key));
@@ -127,10 +160,37 @@ final class Ftp extends AbstractStorage
     public function test(): void
     {
         try {
+            $this->createRoot();
             $this->filesystem->write(self::PROBE_FILE, 'ok');
             $this->filesystem->delete(self::PROBE_FILE);
-        } catch (UnableToWriteFile|UnableToDeleteFile $exception) {
+        } catch (UnableToCreateDirectory|UnableToWriteFile|UnableToDeleteFile $exception) {
             throw new RuntimeException('Backup storage is not writable: '.$exception->reason(), 0, $exception);
+        } catch (FilesystemException $exception) {
+            throw new RuntimeException('Backup storage is not writable: '.$exception->getMessage(), 0, $exception);
+        }
+    }
+
+    /** With the folders above it: a write only creates the folders above the file, and none for a file in the root. */
+    private function createRoot(): void
+    {
+        ($this->outsideRoot ?? $this->filesystem)->createDirectory($this->rootPath);
+    }
+
+    public function testReadable(): void
+    {
+        try {
+            $this->filesystem->listContents('', false)->toArray();
+            $this->assertRootExists();
+        } catch (FilesystemException $exception) {
+            throw new RuntimeException('Backup storage is not readable: '.$exception->getMessage(), 0, $exception);
+        }
+    }
+
+    /** SFTP lists a missing folder as an empty one. */
+    private function assertRootExists(): void
+    {
+        if (! $this->filesystem->directoryExists('')) {
+            throw new RuntimeException('Backup storage is not readable: the location does not exist');
         }
     }
 
@@ -144,28 +204,26 @@ final class Ftp extends AbstractStorage
         return $normalized;
     }
 
-    private static function filesystem(BackupContainer $container): FilesystemOperator
+    private static function sftpFilesystem(BackupContainer $container): FilesystemOperator
     {
         $credentials = self::requireCredentials($container, $container->driver);
-        $host = self::requireCredential($credentials, 'host', $container->driver);
-        $username = self::requireCredential($credentials, 'username', $container->driver);
         $password = $credentials['password'] ?? '';
+        $provider = new SftpConnectionProvider(
+            host: self::requireCredential($credentials, 'host', $container->driver),
+            username: self::requireCredential($credentials, 'username', $container->driver),
+            password: $password !== '' ? $password : null,
+            privateKey: $credentials['private_key'] ?? null,
+            passphrase: $credentials['passphrase'] ?? null,
+            port: (int) ($credentials['port'] ?? 22),
+        );
 
-        if ($container->driver === 'sftp') {
-            $provider = new SftpConnectionProvider(
-                host: $host,
-                username: $username,
-                password: $password !== '' ? $password : null,
-                privateKey: $credentials['private_key'] ?? null,
-                passphrase: $credentials['passphrase'] ?? null,
-                port: (int) ($credentials['port'] ?? 22),
-            );
-            $adapter = new SftpAdapter($provider, $container->location);
+        return new Filesystem(new SftpAdapter($provider, $container->location));
+    }
 
-            return new Filesystem($adapter);
-        }
-
-        return new Filesystem(new FtpAdapter(self::ftpConnectionOptions($container)));
+    /** @internal Where a connection that can create the location starts: the server's top, or the login folder for a relative location. */
+    public static function ftpStartingDirectory(string $location): string
+    {
+        return str_starts_with($location, '/') ? '/' : '';
     }
 
     /**
@@ -174,7 +232,7 @@ final class Ftp extends AbstractStorage
      *
      * @internal
      */
-    public static function ftpConnectionOptions(BackupContainer $container): FtpConnectionOptions
+    public static function ftpConnectionOptions(BackupContainer $container, ?string $root = null): FtpConnectionOptions
     {
         $credentials = self::requireCredentials($container, $container->driver);
         $host = self::requireCredential($credentials, 'host', $container->driver);
@@ -182,7 +240,7 @@ final class Ftp extends AbstractStorage
 
         return new FtpConnectionOptions(
             host: $host,
-            root: $container->location,
+            root: $root ?? $container->location,
             username: $username,
             password: $credentials['password'] ?? '',
             port: (int) ($credentials['port'] ?? 21),

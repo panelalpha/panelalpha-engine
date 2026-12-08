@@ -19,8 +19,11 @@ use App\Models\Backup as BackupRecord;
 use App\Models\Domain as DomainModel;
 use App\Models\ProxyRule;
 use App\Models\User as ModelsUser;
+use App\Support\JobDeadline;
 use App\System as EngineSystem;
 use App\System\Project\Backup;
+use App\System\Project\Backup\AccountConfig;
+use App\System\Project\Backup\AccountConfigRestore;
 use App\System\Project\Cron;
 use App\System\Project\Deployment\DeploymentWorkflow;
 use App\System\Project\Deployment\RollBackProject;
@@ -28,6 +31,8 @@ use App\System\Project\Deployment\TemplateDeployMechanics;
 use App\System\Project\Dind;
 use App\System\Project\Dind\AppCredentialDelivery;
 use App\System\Project\Dind\CopiedAppFiles;
+use App\System\Project\Dind\CopiedFrom;
+use App\System\Project\Dind\CopiedFromProject;
 use App\System\Project\Dind\CopiedImages;
 use App\System\Project\Dind\CopiedRunFile;
 use App\System\Project\Dind\CopyVolumes;
@@ -170,6 +175,29 @@ class Project
         return new Backup($this, $record);
     }
 
+    /** A backup kept from a deleted project whose MySQL prefix was $sourcePrefix, to be restored into this project. */
+    public function keptBackup(BackupRecord $record, string $sourcePrefix): Backup
+    {
+        return Backup::keptFor($this, $record, $sourcePrefix);
+    }
+
+    /** The ~/.panelalpha $record holds put into this account, which a backup restore leaves out; false when it holds none. */
+    public function restoreAccountConfig(BackupRecord $record): bool
+    {
+        $record->loadMissing(['container', 'items']);
+        if ($record->container === null) {
+            throw new \RuntimeException('Backup container not found for record '.$record->id);
+        }
+
+        return (new AccountConfigRestore($this, $record))->restore($record->container->storage());
+    }
+
+    /** $source's ~/.panelalpha as its account holds it now, for a backup taken before backups held it. */
+    public function copyAccountConfigFrom(self $source): void
+    {
+        (new AccountConfig($this, JobDeadline::startingNow()))->copyFrom($source);
+    }
+
     public function snapshots(): Snapshots
     {
         return Snapshots::of($this);
@@ -307,6 +335,7 @@ class Project
     public function destroy(bool $keepBackups = false): array
     {
         $this->assertDeletable();
+        $this->assertBackupsDeletable($keepBackups);
         $user = $this->model;
         $kept = $keepBackups ? KeptBackups::of($this) : null;
 
@@ -321,6 +350,7 @@ class Project
         $this->tearDownHosting();
         $this->deleteFtpLogins($user);
         $this->deleteMysqlDatabasesAndUsers($user);
+        $this->deletePgsqlDatabasesAndUsers($user);
         $this->deleteOwnedRows($user);
         DeployLogger::deleteUserLogs($user->username);
         $this->deleteAccountRow($user, $kept);
@@ -483,12 +513,39 @@ class Project
         }
     }
 
+    /**
+     * Not best-effort, for the reason MySQL's are not: a database or user left
+     * on the shared server is handed to the next project given this prefix.
+     */
+    private function deletePgsqlDatabasesAndUsers(ModelsUser $user): void
+    {
+        /** @var list<string> $databases */
+        $databases = $user->pgsqlDatabases->pluck('database')->all();
+        /** @var list<string> $users */
+        $users = $user->pgsqlUsers->pluck('user')->all();
+        if ($databases === [] && $users === []) {
+            return;
+        }
+
+        $pgsql = $this->system->pgsql();
+        foreach ($users as $pgsqlUser) {
+            if ($pgsql->users()->userExists($pgsqlUser)) {
+                $pgsql->users()->deleteUser($pgsqlUser, $databases);
+            }
+        }
+        foreach ($databases as $database) {
+            $pgsql->databases()->deleteDatabase($database);
+        }
+    }
+
     /** The hook_deliveries rows go with deploy_hooks through the DB-level cascade. */
     private function deleteOwnedRows(ModelsUser $user): void
     {
         $user->mysqlUsers()->delete();
         $user->mysqlSsoUsers()->delete();
         $user->mysqlDatabases()->delete();
+        $user->pgsqlUsers()->delete();
+        $user->pgsqlDatabases()->delete();
         $user->ftpAccounts()->delete();
         $user->deployHooks()->delete();
     }
@@ -499,6 +556,20 @@ class Project
         $user = $this->model;
         if ($user->stagingUser()->exists()) {
             throw ProblemException::conflict('project', 'staging', self::stagingRefusal($user));
+        }
+    }
+
+    /** A backup the delete would remove from a read-only store stops it before anything is torn down. */
+    public function assertBackupsDeletable(bool $keepBackups): void
+    {
+        $user = $this->model;
+        foreach ($user->backups()->with(['container', 'items'])->get() as $record) {
+            if (! $record instanceof BackupRecord || ($keepBackups && KeptBackups::keeps($record))) {
+                continue;
+            }
+            $record->container?->assertWritable(
+                "project '{$user->username}' was not deleted, as its backup {$record->id} there cannot be deleted"
+            );
         }
     }
 
@@ -889,13 +960,24 @@ class Project
      */
     public function repointCopiedRunFile(ModelsUser $source, ?string $path = null): void
     {
+        $this->repointRunFileCopiedFrom(new CopiedFromProject($source), $path);
+    }
+
+    /** {@see repointCopiedRunFile()} for files copied from a project known by what they name of it. */
+    public function repointRunFileCopiedFrom(CopiedFrom $source, ?string $path = null): void
+    {
         if ($this->runtime instanceof Dind) {
-            (new CopiedRunFile($this->runtime))->repointFrom($source, $path ?? $this->runtime->userAppComposeFilePath());
+            (new CopiedRunFile($this->runtime))->repoint($source, $path ?? $this->runtime->userAppComposeFilePath());
         }
     }
 
     /** Files the copied application wrote with $source's database login get this project's ({@see CopiedAppFiles}). */
     public function repointCopiedAppFiles(ModelsUser $source): void
+    {
+        $this->repointAppFilesCopiedFrom(new CopiedFromProject($source));
+    }
+
+    public function repointAppFilesCopiedFrom(CopiedFrom $source): void
     {
         if ($this->runtime instanceof Dind) {
             (new CopiedAppFiles($this->runtime))->repointFrom($source);
@@ -930,9 +1012,22 @@ class Project
     /** The login a recipe generated for $source, which the copied data was set up with, delivered to this account. */
     public function adoptCopiedAppCredentials(ModelsUser $source): void
     {
-        $stored = $source->getAppCredentials();
+        $this->adoptAppCredentialsCopiedFrom(new CopiedFromProject($source));
+    }
+
+    public function adoptAppCredentialsCopiedFrom(CopiedFrom $source): void
+    {
+        $stored = $source->appCredentials();
         if ($this->runtime instanceof Dind && $stored !== null) {
             (new AppCredentialDelivery($this->runtime))->adoptCopied($stored);
+        }
+    }
+
+    /** The login the project holds written into its account again ({@see AppCredentialDelivery::deliverStored()}). */
+    public function deliverStoredAppCredentials(): void
+    {
+        if ($this->runtime instanceof Dind) {
+            (new AppCredentialDelivery($this->runtime))->deliverStored();
         }
     }
 
@@ -942,10 +1037,15 @@ class Project
      */
     public function adoptCopiedEnvVars(ModelsUser $source): void
     {
+        $this->adoptEnvVarsCopiedFrom(new CopiedFromProject($source));
+    }
+
+    public function adoptEnvVarsCopiedFrom(CopiedFrom $source): void
+    {
         if (! $this->runtime instanceof Dind) {
             return;
         }
-        $details = ModelsUser::copiedEnvDetails($source->getDetails());
+        $details = ModelsUser::copiedEnvDetails($source->details());
         if (is_array($details['env_vars'])) {
             $details['env_vars'] = (new CopiedRunFile($this->runtime))
                 ->repointedEnvVars($source, ApiAccess::withoutReservedKeys($details['env_vars']));
@@ -1334,6 +1434,34 @@ class Project
         $dir = $this->homeDirPath().'/.wp-cli';
         if (! is_dir($dir)) {
             $this->system->exec(Privileged::files()->makeDirectories($dir));
+        }
+        $this->handWpCliHomeToAccount($dir);
+    }
+
+    /**
+     * Root makes it after the home was handed to the account, so it is handed over here, and one an earlier run left
+     * root's too: WP-CLI caches in it as the account, and a restore that keeps existing files merges into it as the
+     * account, which tar cannot do in a directory the account does not own.
+     */
+    private function handWpCliHomeToAccount(string $dir): void
+    {
+        $uid = $this->model->getUid();
+        $gid = $this->model->getGid();
+        if ($uid === null || $gid === null) {
+            return;
+        }
+        $info = @lstat($dir);
+        if ($info !== false && ($info['mode'] & 0170000) !== 0040000) {
+            return;
+        }
+        if ($info !== false && $info['uid'] === $uid && $info['gid'] === $gid) {
+            return;
+        }
+        // Best effort: WP-CLI still runs with a directory it cannot write, only without its cache.
+        // Recursive, so a cache root wrote in it follows; the broker takes a link it meets, never what it points at.
+        $process = $this->system->runProcess(Privileged::files()->changeOwnerRecursively("{$uid}:{$gid}", $dir));
+        if (! $process->isSuccessful()) {
+            Log::warning("Could not hand {$dir} to the account: ".trim($process->getErrorOutput()));
         }
     }
 

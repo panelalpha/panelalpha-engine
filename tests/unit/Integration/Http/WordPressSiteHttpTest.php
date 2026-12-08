@@ -195,7 +195,9 @@ class WordPressSiteHttpTest extends TestCase
             'admin_email' => 'o@example.com',
             'admin_password' => 'owner-password',
         ])->assertOk();
-        $this->assertContains('--admin_user=owner', $this->wpCalls()[count($this->wpCalls()) - 1]);
+        $installs = array_values(array_filter($this->wpCalls(), static fn (array $call): bool => array_slice($call, 0, 2) === ['core', 'install']));
+        $this->assertCount(1, $installs);
+        $this->assertContains('--admin_user=owner', $installs[0]);
     }
 
     public function test_a_core_update_that_left_the_old_version_is_refused(): void
@@ -300,7 +302,8 @@ class WordPressSiteHttpTest extends TestCase
         foreach ($this->broker->valuesOf('account-container.exec') as $values) {
             $at = array_search('/opt/wp-cli.phar', $values, true);
             if ($at !== false) {
-                $calls[] = array_slice($values, $at + 2);
+                // After the phar and the engine's two --exec: the mend and the rewrites.
+                $calls[] = array_slice($values, $at + 3);
             }
         }
 

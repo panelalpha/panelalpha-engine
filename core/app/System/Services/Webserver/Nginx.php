@@ -15,7 +15,7 @@ class Nginx extends AbstractWebserver implements WebserverInterface
     {
         return [
             'name' => 'Nginx',
-            'version' => 'Unknown',
+            'version' => (new WebserverVersion($this->system))->nginx(),
             'slug' => 'nginx',
             'metadata' => [],
         ];
@@ -43,12 +43,25 @@ class Nginx extends AbstractWebserver implements WebserverInterface
         $confTemplate = $this->system->filesystem()->fileGetContents($confTemplatePath);
 
         $modseConfig = Setting::getModsecConfig();
+        $ips = $this->getAllIpsVars();
         $templateVars = [
-            'modsecurity_enabled' => $modseConfig['mode'] !== 'off',
-            ...$this->getAllIpsVars(),
             ...$this->getFallbackVars(),
             ...$this->getSslCertVars(),
+            ...$this->listenVars(['ipv4' => $ips['ips_v4'], 'ipv6' => $ips['ips_v6']]),
         ];
+        // Behind nginx-proxy the front runs ModSecurity and the panel's catch-all; this server only serves PHP sites.
+        $templateVars['modsecurity_enabled'] = ! $templateVars['behind_front'] && $modseConfig['mode'] !== 'off';
+        if ($templateVars['behind_front']) {
+            $templateVars['fallback_proxy'] = false;
+        }
+        if ($this->isEdge()) {
+            // As the edge server this front's own default server is the panel's catch-all, and it forwards to the
+            // internal nginx-proxy rather than to the panel, so one code path answers every name no site claims.
+            $templateVars['fallback_proxy'] = true;
+            $templateVars['fallback_proxy_host'] = $this->edgeProxyVars()['edge_proxy_host'];
+            $templateVars['fallback_proxy_port'] = $this->edgeProxyVars()['edge_proxy_port'];
+            $templateVars['edge_upstream'] = true;
+        }
         $conf = Blade::render($confTemplate, $templateVars);
         $this->writeCookieIsolationScript();
         $this->system->filesystem()->filePutContents($confPath, $conf);
@@ -66,7 +79,7 @@ class Nginx extends AbstractWebserver implements WebserverInterface
     {
         $confPath = $this->system->engineDirPath().'/webserver-config/nginx/vhosts/app-lite.conf';
         $appLiteProxyEnabled = (bool) config('env.APP_LITE_PROXY_ENABLED');
-        if (! $appLiteProxyEnabled) {
+        if (! $appLiteProxyEnabled || $this->behindFront()) {
             $this->system->runProcess(Privileged::files()->removeIfExists($confPath));
 
             return;
@@ -106,6 +119,12 @@ class Nginx extends AbstractWebserver implements WebserverInterface
     /** A rebind restarts the container from the host: `/etc/init.d/nginx restart` inside it exits PID 1 and loops. */
     public function reload(bool $rebindIpListeners = false): void
     {
+        if ($this->behindFront()) {
+            // Behind the front it listens on 127.0.0.1:8098 only, so there is never an address to rebind.
+            $this->system->exec(Privileged::engineServices($this->system->composeFilePath())->phpServerNginxReload());
+
+            return;
+        }
         if ($rebindIpListeners) {
             $this->system->webserver()->restartWebserverContainerFromHost();
 
@@ -116,16 +135,45 @@ class Nginx extends AbstractWebserver implements WebserverInterface
 
     public function restart(): void
     {
+        if ($this->behindFront()) {
+            $this->reload();
+
+            return;
+        }
         $this->system->webserver()->restartWebserverContainerFromHost();
     }
 
     public function createDomainConfig(Domain $domain): void
     {
+        if ($this->isEdge() && $domain->getUser()->getTemplate() === 'dind') {
+            $this->createDockerDomainConfig($domain);
+
+            return;
+        }
+
         $virtualHostTemplate = file_get_contents($this->system->templatesDirPath().'/virtualHost-nginx.blade.php');
 
         $templateVars = array_merge($this->domainTemplateVars($domain), $this->cookieIsolationTemplateVars($domain));
         $this->ensureCookieIsolationMainConfig($templateVars);
         $virtualHost = Blade::render($virtualHostTemplate, $templateVars);
+        $virtualHostPath = $this->system->engineDirPath().'/webserver-config/nginx/vhosts/'.$domain->domain.'.conf';
+        $this->system->filesystem()->filePutContents($virtualHostPath, $virtualHost);
+
+        $this->system->exec(Privileged::files()->makeDirectories($this->system->engineDirPath().'/webserver-logs/nginx/'.$domain->domain));
+    }
+
+    /**
+     * The edge server's vhost for a Docker project: TLS with the project's own certificate, then everything, upgrades
+     * included, to the internal nginx-proxy on loopback.
+     */
+    private function createDockerDomainConfig(Domain $domain): void
+    {
+        $template = file_get_contents($this->system->templatesDirPath().'/edge/virtualHost-nginx-docker.blade.php');
+        $virtualHost = Blade::render($template, [
+            'slug' => 'nginx',
+            ...$this->edgeDockerTemplateVars($domain),
+            'https_ports' => [443],
+        ]);
         $virtualHostPath = $this->system->engineDirPath().'/webserver-config/nginx/vhosts/'.$domain->domain.'.conf';
         $this->system->filesystem()->filePutContents($virtualHostPath, $virtualHost);
 
@@ -184,11 +232,14 @@ class Nginx extends AbstractWebserver implements WebserverInterface
             'relative_document_root' => $domain->getDocumentRoot(),
             'user' => $user->username,
             'suspended' => $user->status === 'suspended',
-            'ips_v4' => $ips['ipv4'],
-            'ips_v6' => $ips['ipv6'],
+            ...$this->listenVars($ips),
             'php_port' => $this->phpPortForVersion($domain->getPhpVersion()),
         ];
-        $templateVars = array_merge($templateVars, $this->httpAcmeChallengeTemplateVars($domain));
+        if ($templateVars['behind_front']) {
+            // The front answers ACME challenges and terminates TLS for a site behind it.
+            return [...$templateVars, 'http_acme_challenges_enabled' => false, 'http_acme_challenges_dir' => ''];
+        }
+        $templateVars = array_merge($templateVars, $this->httpAcmeChallengeTemplateVars($domain), $this->siteRedirectTemplateVars($domain, false));
         if ($connection->hasServableCertificate()) {
             $templateVars = $this->withServableCertificate($templateVars, $project->projectDirPath().'/ssl-certs', $domain->domain);
         }

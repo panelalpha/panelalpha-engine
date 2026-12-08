@@ -7,6 +7,7 @@ use App\Http\Requests\SftpAccountStoreRequest;
 use App\Http\Requests\SftpAccountUpdateRequest;
 use App\Http\Resources\SftpAccountCollection;
 use App\Http\Resources\SftpAccountResource;
+use App\Lib\Limits\CreateLock;
 use App\Lib\Limits\ResourceLimit;
 use App\Models\SftpAccount;
 use App\Models\User;
@@ -91,7 +92,7 @@ class SftpAccountController extends Controller
             ], 404));
         }
 
-        $this->refuseOverLimit($user);
+        $this->refuseOverLimit($user, $user->sftp_accounts_count);
 
         /**
          * @var array{
@@ -112,13 +113,18 @@ class SftpAccountController extends Controller
             $params['password'] = $this->hashPassword($params['password']);
         }
 
-        $sftpAccount = $this->createAccount([
-            'user_id' => $user->id,
-            'username' => $params['username'],
-            'auth_method' => $params['auth_method'],
-            'password' => $params['password'] ?? null,
-            'public_key' => $params['public_key'] ?? null,
-        ]);
+        // Counted again under the lock: a create sent alongside this one has added its row by then.
+        $sftpAccount = CreateLock::hold($user, 'sftp_accounts', function () use ($user, $params): SftpAccount {
+            $this->refuseOverLimit($user, $user->sftpAccounts()->count());
+
+            return $this->createAccount([
+                'user_id' => $user->id,
+                'username' => $params['username'],
+                'auth_method' => $params['auth_method'],
+                'password' => $params['password'] ?? null,
+                'public_key' => $params['public_key'] ?? null,
+            ]);
+        });
 
         $system->sftp()->rebuildSftpAccounts();
 
@@ -301,9 +307,9 @@ class SftpAccountController extends Controller
         return $sftpAccount;
     }
 
-    private function refuseOverLimit(User $user): void
+    private function refuseOverLimit(User $user, int $count): void
     {
-        $limit = ResourceLimit::reached($user->getSftpAccountsLimit(), $user->sftp_accounts_count);
+        $limit = ResourceLimit::reached($user->getSftpAccountsLimit(), $count);
         if ($limit !== null) {
             abort(new JsonResponse([
                 'message' => "SFTP accounts limit of {$limit} reached.",

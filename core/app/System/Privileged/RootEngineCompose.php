@@ -16,6 +16,26 @@ final class RootEngineCompose
     }
 
     /**
+     * Stops and removes sites-pgsql's container; its data volume stays.
+     *
+     * @return list<string>
+     */
+    public function sitesPgsqlRemove(): array
+    {
+        return $this->compose(__FUNCTION__, []);
+    }
+
+    /**
+     * Succeeds once sites-pgsql accepts connections over TCP.
+     *
+     * @return list<string>
+     */
+    public function sitesPgsqlReady(): array
+    {
+        return $this->compose(__FUNCTION__, []);
+    }
+
+    /**
      * The running mariadbd's three cache sizes in bytes, on one line.
      *
      * @return list<string>

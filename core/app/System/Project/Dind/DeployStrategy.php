@@ -26,6 +26,7 @@ use App\System\Project\Dind\Strategy\PrepareStage;
 use App\System\Project\Dind\Strategy\RailpackStrategy;
 use App\System\Project\Dind\Strategy\RubyStrategy;
 use App\System\Project\Dind\Strategy\UserComposeStrategy;
+use App\System\Services\Pgsql;
 
 /**
  * Dispatches a detect decision to the {@see Strategy} writer that puts the compose file (and what it
@@ -109,6 +110,13 @@ class DeployStrategy
      */
     public function composeDecision(array $decision): array
     {
+        $moved = ComposeEnvironment::movedToSidecars($decision, $this->secrets()->userEnvVars());
+        if ($moved !== []) {
+            $this->dind->shell()->logger()?->info(
+                'Your '.implode(', ', $moved).' names a datastore on the app\'s own host, where nothing answers inside its '
+                .'container: the app is given the address of the one the engine started for that value instead'
+            );
+        }
         $decision = ComposeEnvironment::layer(
             ComposeEnvironment::withApiAccess(
                 ComposeEnvironment::withInstanceSecret($decision, $this->secrets()->instanceSecret()),
@@ -138,7 +146,7 @@ class DeployStrategy
     }
 
     /**
-     * Pin the engine's database host whenever the app's env names it (a hand-set `DB_HOST`, say):
+     * Pin the engine's database hosts whenever the app's env names one (a hand-set `DB_HOST`, say):
      * the nested Docker resolves none of the engine's names.
      *
      * @param  array<string, mixed>  $decision
@@ -146,7 +154,26 @@ class DeployStrategy
      */
     private function withDatabaseHostPinned(array $decision): array
     {
-        $host = $this->engineDatabaseHostname();
+        $decision = $this->withHostPinned(
+            $decision,
+            $this->engineHostname(AppDatabase::hostname(...)),
+            fn (): array => AppDatabase::extraHosts($this->dind)
+        );
+
+        return $this->withHostPinned(
+            $decision,
+            $this->engineHostname(Pgsql::hostname(...)),
+            fn (): array => PgsqlHostPin::extraHosts($this->dind)
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $decision
+     * @param  callable(): list<string>  $extraHosts
+     * @return array<string, mixed>
+     */
+    private function withHostPinned(array $decision, ?string $host, callable $extraHosts): array
+    {
         if ($host === null) {
             return $decision;
         }
@@ -155,21 +182,25 @@ class DeployStrategy
         if ($named === []) {
             return $decision;
         }
-        $extraHosts = AppDatabase::extraHosts($this->dind);
-        if ($extraHosts === []) {
+        $pins = $extraHosts();
+        if ($pins === []) {
             return $decision;
         }
         $existing = ComposeValues::stringList($decision['extra_hosts'] ?? null);
-        $decision['extra_hosts'] = $this->oneEntryPerHostName([...$existing, ...$extraHosts]);
+        $decision['extra_hosts'] = $this->oneEntryPerHostName([...$existing, ...$pins]);
 
         return $decision;
     }
 
-    /** Null when no container is bound to resolve it (a unit test). */
-    private function engineDatabaseHostname(): ?string
+    /**
+     * Null when no container is bound to resolve it (a unit test).
+     *
+     * @param  callable(): string  $hostname
+     */
+    private function engineHostname(callable $hostname): ?string
     {
         try {
-            return AppDatabase::hostname();
+            return $hostname();
         } catch (\Throwable) {
             return null;
         }

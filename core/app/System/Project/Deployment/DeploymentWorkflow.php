@@ -156,7 +156,7 @@ final class DeploymentWorkflow
         $deployLogger?->recordFailureOutput($e->getMessage());
         $match = DeployFailureExplainer::match($e->getMessage());
         $message = $match['message'] ?? $e->getMessage();
-        $hint = $mechanics->customEnvFailureHint();
+        $hint = self::customEnvHint($mechanics, $match);
         if ($hint !== null) {
             $message .= ' | '.$hint;
         }
@@ -210,13 +210,13 @@ final class DeploymentWorkflow
      */
     private function failRunStart(DeployMechanics $mechanics, ModelsUser $user, ?DeployLogger $deployLogger, ?callable $beforeRetention, array $warnings, array $failures, array $failureOutputs): never
     {
-        $hint = $mechanics->customEnvFailureHint();
+        $match = DeployFailureExplainer::match(implode("\n", $failureOutputs));
+        $hint = self::customEnvHint($mechanics, $match);
         if ($hint !== null) {
             $warnings[] = $hint;
         }
         $messages = array_merge($failures, $warnings);
         $summary = implode(' | ', $messages);
-        $match = DeployFailureExplainer::match(implode("\n", $failureOutputs));
         $failure = DeployFailureExplainer::failure($summary, $match, DeployFailureExplainer::APP_DID_NOT_START, $summary);
         $stage = $deployLogger?->currentStage();
         $deployLogger?->finishFailed($failure);
@@ -233,6 +233,7 @@ final class DeploymentWorkflow
 
         if ($warnings === []) {
             $mechanics->persistSuccess();
+            $mechanics->afterServing();
             $deployLogger?->finish(DeployLogger::STATUS_SUCCESS);
 
             return;
@@ -240,6 +241,7 @@ final class DeploymentWorkflow
 
         $warnings = [...$warnings, ...self::customEnvSuspicion($mechanics, $serving)];
         $mechanics->persistPartialSuccess($warnings);
+        $mechanics->afterServing();
         $deployLogger?->finishPartial($warnings);
     }
 
@@ -254,6 +256,19 @@ final class DeploymentWorkflow
         $hint = $serving !== [] ? $mechanics->customEnvFailureHint() : null;
 
         return $hint !== null ? [new Finding(DeployMechanics::CUSTOM_ENV_SUSPECTED, $hint)] : [];
+    }
+
+    /**
+     * The variables hint, withheld when the failure was explained as the account's Docker daemon: nothing a project sets
+     * can stop the daemon mid-build, and the hint sends the customer to change what cannot be the cause.
+     *
+     * @param  ?array{rule: string, message: string}  $match
+     */
+    private static function customEnvHint(DeployMechanics $mechanics, ?array $match): ?string
+    {
+        return in_array($match['rule'] ?? null, DeployFailureExplainer::DAEMON_FAULT_RULES, true)
+            ? null
+            : $mechanics->customEnvFailureHint();
     }
 
     /**
@@ -552,14 +567,14 @@ final class DeploymentWorkflow
             }
             $raw = $result['stderr'] ?: $result['stdout'];
             $deployLogger?->recordFailureOutput($raw);
-            $message = $this->failureSentence($raw);
-            $hint = $mechanics->customEnvFailureHint();
+            $message = $this->failureSentence($raw, $deployLogger);
+            $region = trim(FailureOutput::select($raw));
+            $match = ($region !== '' ? DeployFailureExplainer::match($region, $raw) : null) ?? DeployFailureExplainer::match($raw);
+            $hint = self::customEnvHint($mechanics, $match);
             if ($hint !== null) {
                 $deployLogger?->info($hint);
             }
             $full = self::startFailure($message, DeployFailureExplainer::imageBuildFailed($raw)).($hint !== null ? " | {$hint}" : '');
-            $region = trim(FailureOutput::select($raw));
-            $match = ($region !== '' ? DeployFailureExplainer::match($region) : null) ?? DeployFailureExplainer::match($raw);
             $failure = DeployFailureExplainer::failure($raw, $match, DeployFailureExplainer::APP_DID_NOT_START, $full);
             $stage = $deployLogger?->currentStage();
             $deployLogger?->finishFailed($failure);
@@ -587,6 +602,8 @@ final class DeploymentWorkflow
             ...(Workload::isWorker($user) ? [] : PublicUrl::warnings((string) $user->domain, $user->getDetails())),
         ];
         self::logDomainNotices($logger, $user);
+        // An archive deploy or a rebuild serves too: its build cache is trimmed as a checkout redeploy's is.
+        $mechanics->afterServing();
 
         $warnings === []
             ? $logger?->finish(DeployLogger::STATUS_SUCCESS)
@@ -624,7 +641,7 @@ final class DeploymentWorkflow
     {
         $logger?->recordFailureOutput($output);
 
-        return self::startFailure($this->failureSentence($output), $hostBuildFailed || DeployFailureExplainer::imageBuildFailed($output));
+        return self::startFailure($this->failureSentence($output, $logger), $hostBuildFailed || DeployFailureExplainer::imageBuildFailed($output));
     }
 
     /** A new version the switch refused for an empty page did start: only the sentence is said. One never built says so. */
@@ -639,16 +656,17 @@ final class DeploymentWorkflow
 
     /**
      * The explainer's sentence, else the failing region, as the first deploy reports it ({@see UserController}):
-     * the whole output of a compose up is mostly pull progress.
+     * the whole output of a compose up is mostly pull progress. An image build that ran out of memory says the figure
+     * it had, which only the deploy's logger knows.
      */
-    private function failureSentence(string $output): string
+    private function failureSentence(string $output, ?DeployLogger $logger = null): string
     {
         $verdict = WorkerSettle::verdictIn($output);
-        if ($verdict === null) {
-            return $this->outputSentence($output);
-        }
+        $sentence = $verdict === null
+            ? $this->outputSentence($output)
+            : $verdict."\n".$this->outputSentence(str_replace($verdict, '', $output));
 
-        return $verdict."\n".$this->outputSentence(str_replace($verdict, '', $output));
+        return DeployFailureExplainer::withImageBuildMemory($sentence, $logger?->imageBuildMemory());
     }
 
     /** What the output says went wrong: the explainer's sentence, else the failing region. */
@@ -658,7 +676,7 @@ final class DeploymentWorkflow
         if ($region === '' && ! $this->explainNoiseOnlyOutput) {
             return trim($output);
         }
-        $explanation = DeployFailureExplainer::explain($region !== '' ? $region : $output);
+        $explanation = $region !== '' ? DeployFailureExplainer::explain($region, $output) : DeployFailureExplainer::explain($output);
         if ($explanation !== null) {
             return $explanation;
         }

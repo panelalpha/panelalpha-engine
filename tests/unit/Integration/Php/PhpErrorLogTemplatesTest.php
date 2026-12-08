@@ -50,6 +50,20 @@ class PhpErrorLogTemplatesTest extends TestCase
         }
     }
 
+    /** A site's mail leaves with its own From address as the envelope sender, not msmtprc's no-reply@localhost. */
+    public function test_every_php_version_sends_mail_with_the_from_header_as_the_envelope_sender(): void
+    {
+        $checked = 0;
+        foreach (['user/default/project/php', 'user-config/php'] as $dir) {
+            foreach ($this->phpTemplates('default.ini', $dir) as $version => $file) {
+                $this->assertMatchesRegularExpression('/^'.preg_quote(PhpErrorLogConfig::SENDMAIL_PATH_LINE, '/').'$/m', (string) file_get_contents($file), $file);
+                $checked++;
+            }
+        }
+
+        $this->assertGreaterThanOrEqual(12, $checked);
+    }
+
     public function test_every_fpm_pool_catches_worker_output(): void
     {
         foreach ($this->phpTemplates('fpm/pool.d/www.conf.blade.php') as $version => $file) {

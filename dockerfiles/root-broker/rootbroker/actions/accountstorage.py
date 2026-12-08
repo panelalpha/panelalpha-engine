@@ -1,7 +1,7 @@
 """`account-docker` actions on the account daemon's storage: volumes, the prunes, and the build cache's size.
 
 The prunes are the Engine API requests `docker system prune -af [--volumes]`, `image prune -af` and
-`builder prune -af` make, in the CLI's order.
+`builder prune -af [--max-used-space]` make, in the CLI's order.
 """
 
 import json
@@ -60,6 +60,11 @@ def prune_build_cache(daemon, output):
     return reclaimed(output, pruned(daemon, '/build/prune?all=1'))
 
 
+def prune_build_cache_above(daemon, output, space):
+    """`docker builder prune -af --max-used-space <bytes>`: the least recently used cache goes until what is left fits."""
+    return reclaimed(output, pruned(daemon, '/build/prune?' + urllib.parse.urlencode({'all': '1', 'max-used-space': space})))
+
+
 def prune_system(daemon, output, with_volumes):
     """`docker system prune -af [--volumes]`: stopped containers, unused networks, the anonymous volumes when asked,
     every unused image and the whole build cache."""
@@ -83,6 +88,7 @@ ACTIONS = {
     'pruneAnonymousVolumes': asking(nothing, prune_anonymous_volumes),
     'pruneImages': asking(nothing, prune_images),
     'pruneBuildCache': asking(nothing, prune_build_cache),
+    'pruneBuildCacheAbove': asking(reads(values.count), prune_build_cache_above),
     'pruneSystem': asking(reads(flag('volumes')), prune_system),
     'buildCacheBytes': asking(nothing, build_cache_bytes),
 }

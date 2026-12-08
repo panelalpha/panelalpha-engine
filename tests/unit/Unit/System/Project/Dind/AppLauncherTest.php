@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\System\Project\Dind;
 
+use App\Lib\Deploy\DeployLog\DependencyFailure;
 use App\System;
 use App\System\Project\Dind;
 use App\System\Project\Dind\AccountDaemon;
@@ -84,7 +85,7 @@ class AppLauncherTest extends TestCase
         );
 
         $this->assertSame(
-            "error: service project-db-1 did not start (unhealthy) [health check: ERROR 1045 (28000): Access denied]: mysqld: ready for connections.\n"
+            'error: service project-db-1 '.DependencyFailure::RUNNING.' [health check: ERROR 1045 (28000): Access denied]'."\n"
             . 'error: service migrate did not start (exited with code 1): Error: no database',
             $cause
         );

@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'MARKDOWN'
     Delete a backup container
 
-    A store a project's enabled automatic backup schedule uses is refused with 409 naming the projects; a disabled schedule does not hold it and is removed with the store. A store that still holds backups is refused with 409 unless `delete_backups` is set, which removes the backups with the store (as an asynchronous task, answered 202 with a task_id). With `delete_backups` the backups it holds go for good; this cannot be undone. Ask the operator to confirm first.
+    A store a project's enabled automatic backup schedule uses is refused with 409 naming the projects; a disabled schedule does not hold it and is removed with the store. A store that still holds backups is refused with 409 unless `delete_backups` is set, which removes the backups with the store (as an asynchronous task, answered 202 with a task_id). A read-only store that holds backups is refused with 409 `backup_container_read_only` with or without `delete_backups`, as its backups are never deleted; one that holds none is removed and everything in its location stays. With `delete_backups` the backups it holds go for good; this cannot be undone. Ask the operator to confirm first.
     MARKDOWN)]
 #[IsDestructive]
 #[IsIdempotent]
@@ -61,6 +61,7 @@ class BackupContainerDeleteTool extends ApiTool
         return [
             'id' => $schema->integer()->required(),
             'delete_backups' => $schema->boolean()->description('Set to remove the store and its backups together; without it a non-empty store is refused with 409.'),
+            'confirm' => $schema->boolean()->description('Must be true, and sent only once the operator agreed: this cannot be undone. Without it the call is refused with 422 confirm_required and nothing changes.')->required(),
         ];
     }
 }

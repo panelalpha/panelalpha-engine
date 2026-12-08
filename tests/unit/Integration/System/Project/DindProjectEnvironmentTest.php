@@ -453,6 +453,56 @@ class DindProjectEnvironmentTest extends TestCase
         $this->assertSame(TestNetwork::LOOPBACK, $env['DB_HOST']);
     }
 
+    /**
+     * A PHP project's frontend compiles before the env stage. TuraIDC's site package asserts
+     * VITE_CONSOLE_SITE_URL, which its own frontend-user-v3-www/.env.example sets: the nested
+     * copies come first, the root .env is still made from its template by apply().
+     */
+    public function test_nested_copies_for_a_build_leave_the_root_env_to_apply(): void
+    {
+        file_put_contents($this->projectDir . '/.env.example', "APP_NAME=Root\n");
+        mkdir($this->projectDir . '/www');
+        file_put_contents($this->projectDir . '/www/.env.example', "VITE_CONSOLE_SITE_URL=http://localhost:5173/console\n");
+
+        $dind = $this->dind($this->dindModel());
+        $dind->environment()->materializeNestedEnvExamplesForBuild($this->projectDir, null);
+
+        $this->assertSame(
+            'http://localhost:5173/console',
+            $this->vars((string) file_get_contents($this->projectDir . '/www/.env'))['VITE_CONSOLE_SITE_URL']
+        );
+        $this->assertFileDoesNotExist($this->projectDir . '/.env');
+
+        file_put_contents($this->projectDir . '/www/.env', "VITE_CONSOLE_SITE_URL=https://console.example.test\n");
+        $dind->applyProjectEnvVars();
+
+        $this->assertSame('Root', $this->vars((string) file_get_contents($this->projectDir . '/.env'))['APP_NAME']);
+        $this->assertSame("VITE_CONSOLE_SITE_URL=https://console.example.test\n", file_get_contents($this->projectDir . '/www/.env'));
+    }
+
+    /**
+     * Ignidash: compose starts `convex-init` from `env_file: .env.local`, the repository ships its stack
+     * template as the file to copy there, and the initializer refuses a blank BETTER_AUTH_SECRET -- an
+     * empty `.env.local` failed the whole deploy before the app was ever started.
+     */
+    public function test_a_compose_env_file_from_a_stack_template_gets_its_blank_secrets(): void
+    {
+        file_put_contents(
+            $this->projectDir.'/.env.selfhost.example',
+            "# Copy this file to .env.local\nSELF_HOSTED=true\nBETTER_AUTH_SECRET=\n"
+        );
+        file_put_contents(
+            $this->projectDir.'/docker-compose.yml',
+            "services:\n  convex-init:\n    image: acme/convex-init\n    env_file:\n      - .env.local\n"
+        );
+
+        $this->dind($this->dindModel(['deploy_strategy' => 'compose']))->applyProjectEnvVars();
+
+        $env = $this->vars((string) file_get_contents($this->projectDir.'/.env.local'));
+        $this->assertSame('true', $env['SELF_HOSTED']);
+        $this->assertGreaterThanOrEqual(32, strlen((string) $env['BETTER_AUTH_SECRET']));
+    }
+
     /** A nested file copied from a real .env (not a template) is left exactly as it is. */
     public function test_a_nested_copy_of_a_real_env_is_not_rewritten(): void
     {

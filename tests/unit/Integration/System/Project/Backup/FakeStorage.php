@@ -92,6 +92,19 @@ final class FakeStorage implements BackupStorage
         }
     }
 
+    public function listFiles(string $prefix): array
+    {
+        $files = [];
+        foreach ($this->objects as $key => $contents) {
+            if (trim($prefix, '/') === '' || str_starts_with($key, rtrim($prefix, '/').'/')) {
+                $files[$key] = strlen($contents);
+            }
+        }
+        ksort($files);
+
+        return $files;
+    }
+
     public function exists(string $key): bool
     {
         return array_key_exists($key, $this->objects);

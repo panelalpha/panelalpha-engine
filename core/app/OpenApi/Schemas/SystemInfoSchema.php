@@ -79,6 +79,7 @@ use OpenApi\Attributes as OA;
                 new OA\Property(property: 'issuer', type: 'string', example: 'letsencrypt'),
                 new OA\Property(property: 'shared_zone', type: 'boolean', example: false),
                 new OA\Property(property: 'shared_zone_issuance', type: 'boolean', example: false),
+                new OA\Property(property: 'auto_issuance', type: 'boolean', example: true),
             ],
             type: 'object',
         ),
@@ -100,7 +101,11 @@ use OpenApi\Attributes as OA;
         ),
         new OA\Property(property: 'ipv4_nat_mode', type: 'boolean', example: false),
         new OA\Property(property: 'ipv4_nat_maps', type: 'array', items: new OA\Items(type: 'object')),
-        new OA\Property(property: 'webserver', type: 'object', description: 'The active webserver\'s details, as getDetails() returns them.'),
+        new OA\Property(
+            property: 'webserver',
+            description: 'The request flow, as GET /system/webserver answers it.',
+            allOf: [new OA\Schema(ref: '#/components/schemas/WebserverDetails')],
+        ),
         new OA\Property(property: 'latest_webserver_change', type: 'object', nullable: true),
         new OA\Property(
             property: 'latest_update',
@@ -172,6 +177,37 @@ use OpenApi\Attributes as OA;
                 .'Null for a token scoped to projects.',
             nullable: true,
             allOf: [new OA\Schema(ref: '#/components/schemas/HostScriptReport')],
+        ),
+        new OA\Property(
+            property: 'quota_module',
+            description: 'The quota_v2 kernel module that filesystem quota needs (scripts/ensure-quota-module.sh), which the root '
+                .'broker checks at every start and daily, and installs from linux-modules-extra for the running kernel '
+                .'after a kernel update left it out. Failing: the module is missing and could not be installed, so project '
+                .'disk and inode limits are not enforced. Null for a token scoped to projects.',
+            nullable: true,
+            allOf: [new OA\Schema(ref: '#/components/schemas/HostScriptReport')],
+        ),
+        new OA\Property(
+            property: 'recipes',
+            description: 'Where this engine\'s app recipes come from. A project\'s own `.panelalpha/` wins over every recipe; '
+                .'otherwise the operator\'s own (`local`, in core storage under recipes/local/) win over the set downloaded '
+                .'from the recipes repository (`downloaded`), per repository. The engine ships none. The download runs at install, at every engine update and daily; a failed one keeps the set in '
+                .'use. Null when the recipe store cannot be read.',
+            nullable: true,
+            required: ['download', 'url', 'branch', 'commit', 'checked_at', 'result', 'message', 'downloaded', 'left_out', 'local'],
+            properties: [
+                new OA\Property(property: 'download', type: 'boolean', example: true, description: 'Whether recipes are downloaded (setting recipes_download, RECIPES_DOWNLOAD).'),
+                new OA\Property(property: 'url', type: 'string', example: 'https://github.com/panelalpha/panelalpha-engine-recipes', description: 'The recipes repository (RECIPES_SOURCE).'),
+                new OA\Property(property: 'branch', type: 'string', example: 'master', description: 'Its branch (RECIPES_BRANCH).'),
+                new OA\Property(property: 'commit', type: 'string', nullable: true, example: '3f2a9c1d0e8b7a6f5e4d3c2b1a0f9e8d7c6b5a49', description: 'The commit of the downloaded set in use; null when none is.'),
+                new OA\Property(property: 'checked_at', type: 'string', format: 'date-time', nullable: true, description: 'When the repository was last checked; null when never.'),
+                new OA\Property(property: 'result', type: 'string', nullable: true, enum: ['updated', 'unchanged', 'failed', 'disabled'], description: 'What the last check did.'),
+                new OA\Property(property: 'message', type: 'string', nullable: true, example: 'Up to date.', description: 'What the last check said, the reason when it failed.'),
+                new OA\Property(property: 'downloaded', type: 'integer', example: 950, description: 'Recipes in the downloaded set in use.'),
+                new OA\Property(property: 'left_out', type: 'integer', example: 0, description: 'Recipes of that set that could not be read and were left out (or kept from the set before).'),
+                new OA\Property(property: 'local', type: 'integer', example: 1, description: 'The operator\'s own recipes.'),
+            ],
+            type: 'object',
         ),
         new OA\Property(
             property: 'host',

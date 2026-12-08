@@ -346,6 +346,12 @@ class DomainSslResetTest extends TestCase
                     {
                         return $this->host;
                     }
+
+                    /** No shared PHP webserver behind the front. */
+                    public function phpServerDriver(): ?WebserverInterface
+                    {
+                        return null;
+                    }
                 };
             }
 

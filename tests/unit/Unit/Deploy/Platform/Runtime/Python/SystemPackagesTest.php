@@ -85,7 +85,7 @@ class SystemPackagesTest extends TestCase
     }
 
     /**
-     * `dimensionalOS/dimos`, 2026-11-23: PyAudio publishes source distributions, so pip
+     * `dimensionalOS/dimos`: PyAudio publishes source distributions, so pip
      * compiles its PortAudio extension and gcc stops at `fatal error: portaudio.h: No such
      * file or directory` — the image carries neither the header nor the library it wraps.
      */
@@ -200,12 +200,12 @@ class SystemPackagesTest extends TestCase
     }
 
     /**
-     * PowerDNS-Admin, 2026-11-23: an ordinary requirements.txt naming Postgres,
-     * MySQL, lxml, PyYAML, cryptography and python-ldap — thirteen packages
-     * with the four every project gets. One over the cap the image used to
-     * have meant no base image was built at all: the deploy ran on the stock
-     * `python:3.12-slim`, which has neither pkg-config nor a compiler, and died
-     * on `/bin/sh: 1: pkg-config: not found` (Monitoring 13017daa…).
+     * PowerDNS-Admin: an ordinary requirements.txt naming Postgres, MySQL, lxml,
+     * PyYAML, cryptography and python-ldap — thirteen packages with the four
+     * every project gets. A cap on that count would leave it with no base image
+     * at all: the deploy would run on the stock `python:3.12-slim`, which has
+     * neither pkg-config nor a compiler, and die on
+     * `/bin/sh: 1: pkg-config: not found`.
      */
     public function test_a_manifest_that_matches_many_entries_still_gets_an_image(): void
     {

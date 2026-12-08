@@ -10,6 +10,10 @@ use App\Lib\Deploy\Template\Template;
  */
 class GitUrl
 {
+    /** The connection opened and was then cut, before the remote said anything about the repository. */
+    private const CONNECTION_CUT_OUTPUT = '/connection reset by peer|recv failure|send failure'
+        .'|was not closed cleanly|unexpected disconnect while reading sideband packet/i';
+
     public static function isHttpsWithoutCredentials(string $repoUrl): bool
     {
         $parsed = parse_url($repoUrl);
@@ -119,6 +123,15 @@ class GitUrl
     public static function refusedOverHttp2(string $stderr): bool
     {
         return preg_match('/expected flush after ref listing/i', $stderr) === 1;
+    }
+
+    /**
+     * The git host cut the connection instead of answering: a reset or a half-closed stream. It says nothing about the
+     * repository (that was never read), and the same request usually goes through at once.
+     */
+    public static function connectionCut(string $stderr): bool
+    {
+        return preg_match(self::CONNECTION_CUT_OUTPUT, $stderr) === 1;
     }
 
     /**

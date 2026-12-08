@@ -44,7 +44,7 @@ class StagingController extends Controller
                 new OA\Property(property: 'domain', type: 'string', nullable: true),
                 new OA\Property(
                     property: 'copy_databases',
-                    description: 'Copy the source project\'s MySQL databases under the destination prefix. Defaults to true. '
+                    description: 'Copy the source project\'s MySQL and PostgreSQL databases under the destination prefix. Defaults to true. '
                         .'A classic WordPress site cannot be copied without them: false is refused with 422 '
                         .'`wordpress_copy_needs_databases` before anything is copied.',
                     type: 'boolean',
@@ -175,7 +175,7 @@ class StagingController extends Controller
                 ),
                 new OA\Property(
                     property: 'databases',
-                    description: 'Replace the target MySQL databases with the source data. Defaults to true. On a container '
+                    description: 'Replace the target MySQL and PostgreSQL databases with the source data. Defaults to true. On a container '
                         .'project that is the application database the engine made, plus the data volumes when `files` is '
                         .'true too; on PHP hosting, every MySQL database of the source. With `files` false and no such '
                         .'database on the source, the push is refused (nothing_to_push).',
@@ -184,7 +184,7 @@ class StagingController extends Controller
                 ),
                 new OA\Property(
                     property: 'tables',
-                    description: 'Replace only these source tables, leaving the target\'s other tables untouched. Only valid for a classic project with `databases` true. Each item is an object with `database`, the source database, and `name`, the table in it.',
+                    description: 'Replace only these source tables, leaving the target\'s other tables untouched. Only valid for a classic project with `databases` true. Each item is an object with `database`, a source MySQL database, and `name`, the table in it; PostgreSQL databases are left as they are.',
                     type: 'array',
                     maxItems: 500,
                     minItems: 1,

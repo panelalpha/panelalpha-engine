@@ -45,6 +45,12 @@ SYSTEMD_UNIT_DIR="${SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
 CRON_DIR="${CRON_DIR:-/etc/cron.d}"
 LOCAL_BIN_DIR="${LOCAL_BIN_DIR:-/usr/local/bin}"
 ENGINE_CONF_DIR="${ENGINE_CONF_DIR:-/etc/panelalpha}"
+FAIL2BAN_DIR="${FAIL2BAN_DIR:-/etc/fail2ban}"
+LETSENCRYPT_DIR="${LETSENCRYPT_DIR:-/etc/letsencrypt}"
+# The engine's certificate for the server's address (scripts/letsencrypt-lib.sh).
+LE_IP_CERT_NAME="panelalpha-engine-ip-cert"
+# When the engine directory was made: anonymous volumes left dangling since then are the engine's.
+ENGINE_SINCE=''
 DOCKER_NETWORK_NAME="pash-default-network"
 TENANT_NETWORK_NAME="pash-tenants"
 BUILD_NETWORK_NAME="panelalpha-build"
@@ -75,12 +81,18 @@ Always removes:
   - engine-installer.sh, log/engine-*, tmp/engine, letsencrypt cron
   - the installer's files, staging trees and build caches (see below)
   - Docker networks $TENANT_NETWORK_NAME, $DOCKER_NETWORK_NAME and $BUILD_NETWORK_NAME (when unused)
-  - the Docker Hub mirror entry the installer added to $DOCKER_DAEMON_JSON
+  - the Docker Hub mirror entry the installer added to $DOCKER_DAEMON_JSON, and the
+    $DOCKER_DAEMON_JSON.bak.* copies the Sysbox setup made
+  - the engine's ufw rules (ports 2011, 21, 30000:30009, 2222, 80, 443, the Admin
+    Area's and proxy rules') and its fail2ban bans, jail, filters and trusted lists;
+    the SSH allow and the operator's own rules stay
 
-Does NOT remove:
+Does NOT remove (listed at the end with how to remove each):
   - $APP_LITE_DIR or $APP_DIR (panel)
-  - /etc/letsencrypt (reuse on reinstall; rate limits)
+  - $LETSENCRYPT_DIR (reuse on reinstall; rate limits)
   - engine backups in $PANELALPHA_DIR/backups (listed when they are there)
+  - Sysbox and the Docker settings it needs (unless --remove-sysbox), ufw itself
+    (unless --remove-firewall), and the packages the installer added
 
 Optional flags (off by default):
   --keep-projects              Leave hosting accounts and /home data
@@ -182,7 +194,8 @@ confirm_uninstall() {
     echo "  - engine-installer.sh, log/engine-*, tmp/engine, letsencrypt cron"
     echo "  - the installer's files, the staging trees and the build caches"
     echo "  - Docker networks $TENANT_NETWORK_NAME, $DOCKER_NETWORK_NAME and $BUILD_NETWORK_NAME (if unused)"
-    echo "  - the Docker Hub mirror entry the installer added to $DOCKER_DAEMON_JSON"
+    echo "  - the Docker Hub mirror entry the installer added to $DOCKER_DAEMON_JSON, and its .bak.* copies"
+    echo "  - the engine's ufw rules and its fail2ban bans, jail and filters (the SSH allow stays)"
     if has_panel; then
         echo ""
         echo_warning "Panel detected (app-lite and/or app). It will be LEFT in place."
@@ -237,7 +250,24 @@ uninstall_firewall() {
         bash "$ENGINE_DIR/scripts/firewall.sh" --uninstall || true
     else
         bash "$ENGINE_DIR/scripts/firewall.sh" --unhook || true
+        remove_fail2ban_jail
     fi
+}
+
+# The engine's login bans watch logs and run an action that go with it, so its
+# jail goes even when ufw and fail2ban stay.
+remove_fail2ban_jail() {
+    local files=("$FAIL2BAN_DIR/jail.d/panelalpha.local" "$FAIL2BAN_DIR/action.d/panelalpha-ufw.conf"
+        "$FAIL2BAN_DIR/action.d/panelalpha-ufw-port.conf"
+        "$FAIL2BAN_DIR"/filter.d/panelalpha-*.conf "$FAIL2BAN_DIR/panelalpha-ignoreip" "$FAIL2BAN_DIR/panelalpha-api-ignoreip")
+    local f found=0
+    for f in "${files[@]}"; do
+        [ -e "$f" ] && found=1
+    done
+    [ "$found" = 1 ] || return 0
+    rm -f "${files[@]}"
+    systemctl restart fail2ban >/dev/null 2>&1 || true
+    echo_info "Removed the engine's fail2ban jail, its filters and trusted lists"
 }
 
 uninstall_sysbox_if_requested() {
@@ -378,6 +408,7 @@ uninstall_engine_stack() {
         return 0
     fi
 
+    ENGINE_SINCE=$(engine_dir_since)
     # Firewall/Sysbox scripts live under shared-hosting — run before rm -rf.
     uninstall_firewall
     uninstall_engine_users
@@ -393,6 +424,34 @@ uninstall_engine_stack() {
     uninstall_sysbox_if_requested
     rm -rf "$ENGINE_DIR"
     echo_info "Removed $ENGINE_DIR"
+}
+
+# Epoch seconds the engine directory was made (its birth time, else its oldest
+# file's change time); empty when it cannot be told.
+engine_dir_since() {
+    local born
+    born=$(stat -c %W "$ENGINE_DIR" 2>/dev/null || echo 0)
+    if [ -z "$born" ] || [ "$born" = 0 ] || [ "$born" = - ]; then
+        born=$(find "$ENGINE_DIR" -maxdepth 1 -printf '%C@\n' 2>/dev/null | cut -d. -f1 | sort -n | head -n 1)
+    fi
+    printf '%s' "$born"
+}
+
+# Anonymous volumes nothing uses that appeared since the engine was installed:
+# its containers' (`compose run`, recreated services). A named volume, or one
+# from before the engine, is somebody else's and stays (warn_leftovers names it).
+remove_engine_anonymous_volumes() {
+    command -v docker >/dev/null 2>&1 || return 0
+    [ -n "$ENGINE_SINCE" ] || return 0
+    local volume created removed=0
+    while IFS= read -r volume; do
+        [ -n "$volume" ] || continue
+        created=$(docker volume inspect --format '{{.CreatedAt}}' "$volume" 2>/dev/null) || continue
+        created=$(date -d "$created" +%s 2>/dev/null) || continue
+        [ "$created" -ge "$ENGINE_SINCE" ] || continue
+        docker volume rm "$volume" >/dev/null 2>&1 && removed=$((removed + 1))
+    done < <(docker volume ls -q --filter dangling=true --filter label=com.docker.volume.anonymous 2>/dev/null || true)
+    [ "$removed" = 0 ] || echo_info "Removed ${removed} anonymous Docker volumes the engine left"
 }
 
 # The images the engine's compose files name, read while the tree is still there.
@@ -475,17 +534,35 @@ remove_docker_network() {
     command -v nft >/dev/null 2>&1 && nft delete table bridge pa_tenants 2>/dev/null || true
     command -v nft >/dev/null 2>&1 && nft delete table inet pa_egress 2>/dev/null || true
     rm -f /opt/panelalpha/log/tenant-egress.json /opt/panelalpha/log/tenant-egress.json.lock
-    systemctl disable panelalpha-tenant-guard.service panelalpha-tenant-bind.service >/dev/null 2>&1 || true
-    rm -f "$SYSTEMD_UNIT_DIR/panelalpha-tenant-guard.service" "$SYSTEMD_UNIT_DIR/panelalpha-tenant-bind.service"
+    # Stopped too: removed while active, they stayed listed as "not-found active".
+    # A oneshot with no ExecStop: stopping it undoes nothing it did.
+    remove_units panelalpha-tenant-guard.service panelalpha-tenant-bind.service
+}
+
+# Each unit on its own: systemctl given several refuses the whole call when one of them does not exist (the quota unit
+# on a kernel without quota_v2), and the others then stay enabled, or listed as "not-found active".
+remove_units() { # <unit...>
+    local unit
+    for unit in "$@"; do
+        systemctl disable --now "$unit" >/dev/null 2>&1 || true
+    done
+    for unit in "$@"; do
+        rm -f "$SYSTEMD_UNIT_DIR/$unit"
+    done
     systemctl daemon-reload >/dev/null 2>&1 || true
+    # One whose file was already gone stays "not-found active": disable cannot reach it, stop still does.
+    for unit in "$@"; do
+        systemctl stop "$unit" >/dev/null 2>&1 || true
+        systemctl reset-failed "$unit" >/dev/null 2>&1 || true
+    done
 }
 
 # The homes' nosuid,nodev mount (harden-home-mounts.sh) and their quota
 # (configure-quota.sh) are gone from the next boot on; the live ones are left to it.
+# The units are stopped as well, or they stay listed as "not-found active": both
+# are oneshots with no ExecStop, so stopping one unmounts and turns off nothing.
 remove_boot_units() {
-    systemctl disable panelalpha-home-mounts.service panelalpha-quota.service >/dev/null 2>&1 || true
-    rm -f "$SYSTEMD_UNIT_DIR/panelalpha-home-mounts.service" "$SYSTEMD_UNIT_DIR/panelalpha-quota.service"
-    systemctl daemon-reload >/dev/null 2>&1 || true
+    remove_units panelalpha-home-mounts.service panelalpha-quota.service
 }
 
 restore_systemd_resolved_if_requested() {
@@ -578,6 +655,36 @@ remove_engine_daemon_json() {
     systemctl reload docker >/dev/null 2>&1 || true
 }
 
+# The Sysbox setup copies daemon.json aside before each change it makes, one
+# file per install or update.
+remove_daemon_json_backups() {
+    local backups=("$DOCKER_DAEMON_JSON".bak.*)
+    [ -e "${backups[0]}" ] || return 0
+    rm -f "${backups[@]}"
+    echo_info "Removed ${#backups[@]} copies of $DOCKER_DAEMON_JSON the Sysbox setup kept"
+}
+
+# What stays on the host on purpose, each with how to remove it, so the owner
+# knows what is left before reusing the box.
+report_kept() {
+    local kept=()
+    if [ -d "$LETSENCRYPT_DIR/live/$LE_IP_CERT_NAME" ]; then
+        kept+=("the certificate for this server's address in $LETSENCRYPT_DIR (a reinstall reuses it): certbot delete --cert-name $LE_IP_CERT_NAME, or rm -r $LETSENCRYPT_DIR/{live,archive}/$LE_IP_CERT_NAME $LETSENCRYPT_DIR/renewal/$LE_IP_CERT_NAME.conf")
+    fi
+    if [ "$REMOVE_SYSBOX" != 1 ] && command -v sysbox-runc >/dev/null 2>&1; then
+        kept+=("Sysbox (sysbox-ce, its services, the sysbox-runc runtime and the bridge address settings in $DOCKER_DAEMON_JSON): run this again with --remove-sysbox")
+    fi
+    if [ "$REMOVE_FIREWALL" != 1 ] && command -v ufw >/dev/null 2>&1; then
+        kept+=("ufw, on, with the SSH allow and your own rules: ufw status numbered; --remove-firewall turns it off")
+    fi
+    if [ "$REMOVE_DOCKER" != 1 ] && command -v docker >/dev/null 2>&1; then
+        kept+=("Docker Engine: --remove-docker purges it")
+    fi
+    kept+=("the packages the installer added (quota, fail2ban, jq and the like): apt-get purge <package> once nothing else needs it")
+    echo_warning "Left on this host:"
+    printf '  - %s\n' "${kept[@]}" >&2
+}
+
 remove_docker_if_requested() {
     if [ "$REMOVE_DOCKER" != 1 ]; then
         return 0
@@ -647,10 +754,13 @@ remove_docker_network
 remove_boot_units
 clean_engine_sidecars
 remove_engine_daemon_json
+remove_daemon_json_backups
 restore_systemd_resolved_if_requested
+remove_engine_anonymous_volumes
 purge_engine_images_if_requested
 remove_docker_if_requested
 warn_leftovers
+report_kept
 
 echo ""
 echo -e "${b_green_color}PanelAlpha engine uninstall completed.${reset_color}"

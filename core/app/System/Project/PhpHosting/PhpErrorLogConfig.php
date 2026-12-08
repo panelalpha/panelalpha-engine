@@ -9,7 +9,8 @@ use App\System\Project\PhpHosting;
 /**
  * Makes every installed PHP version of an existing project log into its own `log/php`, as new projects' templates do,
  * in a directory the account's worker can write to, keeps a start-up warning out of it, and has PHP re-read a
- * document root's user INI within seconds.
+ * document root's user INI within seconds. Its mail leaves with the site's own sender, and msmtp no longer tries a log
+ * file the account cannot write.
  */
 final class PhpErrorLogConfig
 {
@@ -35,7 +36,18 @@ final class PhpErrorLogConfig
         'log_errors' => 'log_errors = On',
         'error_log' => 'error_log = /var/log/php/php_error.log',
         'user_ini.cache_ttl' => 'user_ini.cache_ttl = '.self::USER_INI_CACHE_TTL,
+        'sendmail_path' => self::SENDMAIL_PATH_LINE,
     ];
+
+    /**
+     * msmtp takes the envelope sender from the message's From header (wp_mail()'s wordpress@<site>), not msmtprc's
+     * fallback no-reply@localhost: bounces then go to the site, and the relay keeps a sender domain the engine serves
+     * for the project (templates/config/exim/rewrite.conf) and rewrites any other to the server's name.
+     */
+    public const SENDMAIL_PATH_LINE = 'sendmail_path = "/usr/sbin/sendmail -t -i --read-envelope-from"';
+
+    /** The account's msmtp config, mounted read-only at /etc/msmtprc. */
+    private const MSMTPRC = 'msmtp/msmtprc';
 
     /**
      * From 8.4 PHP reserves a JIT buffer by default, and with the ionCube loader
@@ -82,6 +94,25 @@ final class PhpErrorLogConfig
 
         $this->ensureLogDir($project, "{$projectDir}/log/php");
         $this->ensureLogFile($project, "{$projectDir}/log/php");
+        $this->dropMsmtpLogFile("{$projectDir}/".self::MSMTPRC);
+    }
+
+    /**
+     * msmtp ran as the account and could not open /var/log/msmtp.log (the project's engine-owned `log`), so every
+     * mail() printed "cannot log to /var/log/msmtp.log: Permission denied". The relay logs each message already.
+     * Rewritten in place: the container's bind mount follows the file, not its name.
+     */
+    private function dropMsmtpLogFile(string $path): void
+    {
+        if (! is_file($path)) {
+            return;
+        }
+
+        $contents = (string) file_get_contents($path);
+        $without = (string) preg_replace('/^[ \t]*logfile\b.*(?:\n|$)/m', '', $contents);
+        if ($without !== $contents) {
+            file_put_contents($path, $without);
+        }
     }
 
     /**

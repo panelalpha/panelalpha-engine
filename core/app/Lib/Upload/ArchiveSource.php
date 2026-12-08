@@ -3,10 +3,11 @@
 namespace App\Lib\Upload;
 
 use App\Lib\Project\Create\CreateShape;
+use App\Lib\Project\Image\ImageSource;
 
 /**
- * Where an archive deploy reads its archive from: a file in the project home, an upload or a URL. An upload or a URL
- * is put into the project for that one deploy and removed after it.
+ * Where an archive deploy reads its archive from: a file in the project home, an upload, a URL, or an image source's
+ * compose file. Anything but the file is put into the project for that one deploy and removed after it.
  */
 final class ArchiveSource
 {
@@ -15,6 +16,8 @@ final class ArchiveSource
     public const UPLOAD = 'upload';
 
     public const URL = 'url';
+
+    public const IMAGE = 'image';
 
     private function __construct(public readonly string $kind, public readonly string $value) {}
 
@@ -33,12 +36,24 @@ final class ArchiveSource
         return new self(self::URL, $url);
     }
 
+    public static function image(ImageSource $source): self
+    {
+        return new self(self::IMAGE, (string) json_encode($source->toArray(), JSON_UNESCAPED_SLASHES));
+    }
+
+    public function imageSource(): ?ImageSource
+    {
+        $data = $this->kind === self::IMAGE ? json_decode($this->value, true) : null;
+
+        return is_array($data) ? ImageSource::fromArray($data) : null;
+    }
+
     /** @param ?array<string, mixed> $data */
     public static function fromArray(?array $data): ?self
     {
         $kind = $data['kind'] ?? null;
         $value = $data['value'] ?? null;
-        if (! in_array($kind, [self::PATH, self::UPLOAD, self::URL], true) || ! is_string($value)) {
+        if (! in_array($kind, [self::PATH, self::UPLOAD, self::URL, self::IMAGE], true) || ! is_string($value)) {
             return null;
         }
 
@@ -60,10 +75,15 @@ final class ArchiveSource
     /**
      * What the project records as its source, for GET /projects/{name}: the one key it came by.
      *
-     * @return array<string, string>
+     * @return array<string, mixed>
      */
     public function recorded(): array
     {
+        $image = $this->imageSource();
+        if ($image !== null) {
+            return $image->recorded();
+        }
+
         return ['type' => CreateShape::SOURCE_ARCHIVE] + match ($this->kind) {
             self::UPLOAD => ['upload_id' => $this->value],
             self::URL => ['url' => self::shownUrl($this->value)],
@@ -81,6 +101,7 @@ final class ArchiveSource
         return match ($this->kind) {
             self::UPLOAD => ['upload_id' => $this->value],
             self::URL => ['archive_url' => self::shownUrl($this->value)],
+            self::IMAGE => ['image' => (string) $this->imageSource()?->image],
             default => [],
         };
     }

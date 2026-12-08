@@ -43,6 +43,24 @@ class RequestVault
             : self::read($value, $project, $types, $field);
     }
 
+    /**
+     * {@see resolve()} for an engine-wide secret no project owns: a `project` entry is refused unread.
+     *
+     * @param  string|list<string>|null  $type
+     *
+     * @throws ValidationException naming `$field` when a reference cannot be used
+     */
+    public static function resolveGlobal(string $field, mixed $value, string|array|null $type = null): mixed
+    {
+        $entry = self::entry(is_string($value) ? $value : null);
+        if ($entry !== null && ! $entry->isGlobal()) {
+            self::fail($field, 'Vault entry '.trim((string) $value).' is a project secret, and this field is not a '
+                ."project's. Create the entry with scope `global`.");
+        }
+
+        return self::resolve($field, $value, null, $type);
+    }
+
     /** @param  list<string>  $types */
     private static function read(mixed $value, ?string $project, array $types, string $field): mixed
     {

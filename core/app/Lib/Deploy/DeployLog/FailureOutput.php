@@ -29,12 +29,14 @@ final class FailureOutput
     private const MEMORY_EXHAUSTED = '/(?:ResourceExhausted:|did not complete successfully:)[^\n]*cannot allocate memory/';
 
     /**
-     * A host build container the kernel OOM-killed: {@see DindHostBuilder::OOM_REPORT}, printed on the way out, and the sentence
-     * HostCompile puts in front of the output. Both come after the compile errors the kill caused (WolfStack: rustc killed at
+     * A host build container the kernel OOM-killed: {@see DindHostBuilder::OOM_REPORT} (or {@see DindHostBuilder::SERVER_OOM_REPORT}
+     * when the whole server ran out), printed on the way out, and the sentence HostCompile puts in front of the output. Both come after the compile errors the kill caused (WolfStack: rustc killed at
      * `lto = "thin"`, its `could not compile` some twenty lines above), so a cause region started there never reaches them.
      */
     private const HOST_BUILD_OOM = '/^(?:Out of memory: the kernel killed a process in the host build container'
-        .'|The host build container ran out of memory at its limit)/';
+        .'|Out of memory: the server ran out of memory and the kernel killed a process in the host build container'
+        .'|The host build container ran out of memory at its limit'
+        .'|The server ran out of memory during the host build)/';
 
     /** BuildKit's `#<step> <seconds> ` in front of a step's output line, or all of an empty one. */
     private const STEP_PREFIX = '/^#\d+ \d+(?:\.\d+)?(?: |$)/';
@@ -68,17 +70,23 @@ final class FailureOutput
      * webpack or gradle; Maven only by goal and summary lines (all carry a bracket), Go by `.go:` or the last wrapped `imports`, tar's owner refusal before Flutter's advice,
      * and an error a turbo task prints under its `<package>:<task>: ` prefix.
      * Vite and Rolldown open their report with `error during build:` and list what went wrong below it, so that banner leads
-     * and an unresolved import is a cause on its own when the tail cut the banner away.
+     * and an unresolved import, or a path Rolldown could not load, is a cause on its own when the tail cut the banner away.
      */
     private const CAUSE = [
         '/^#\d+ ERROR:/',
         '/^error during build:\s*$/',
         '/\bCould not resolve [\'"][^\'"\n]+[\'"] in \S+/',
+        '/\[UNLOADABLE_DEPENDENCY\] Could not load \S+/',
         '/Cannot change ownership to uid \d+, gid \d+: Invalid argument/',
         '/^failed to solve:/',
         '/^Error response from daemon:/',
         '/^runc (?:create|run) failed:/',
         '/^E: (?!List directory \/var\/lib\/apt\/lists\/partial is missing)/',
+        // apt's per-source network failure, which it prints below the `Err:` it explains
+        // and above the `E: Unable to locate package` it then reports (open-chat: the
+        // build could not reach archive.ubuntu.com:80). Without it the region starts at
+        // that `E:` line and the reason for it is cut off.
+        '/^\s*(?:Could not connect to [\w.-]+:\w+ \(|Unable to connect to [\w.-]+:\w+:)/',
         '/^npm error (?!npm error)/',
         '/^npm ERR!/',
         '/^gyp ERR!/',
@@ -124,6 +132,24 @@ final class FailureOutput
 
     /** How much of a runner's own output to keep above the exit line it closed with: a workspace build's cause sits well above it. */
     private const SUMMARY_CONTEXT = 24;
+
+    /**
+     * Cargo's line for a crate rustc failed. It names the crate and nothing else: why is in what rustc printed above it, and
+     * cargo 1.100 follows it with `build failed, waiting for other jobs` and every other crate's warnings (chirpstack, omni).
+     */
+    private const CARGO_COMPILE_FAILED = '/^error: could not compile `[^`]+`/';
+
+    /** rustc's own error, with or without a code (`error[E0599]: …`, `error: proc macro panicked`); not cargo's summary or rustc's count. */
+    private const RUSTC_ERROR = '/^error(?:\[E\d{4}\])?: (?!could not compile `|aborting due to )/';
+
+    /** A rustc or cargo warning, which opens a block like an error does. */
+    private const RUSTC_WARNING = '/^warning(?:\[[\w-]+\])?: /';
+
+    /** A line under a rustc diagnostic's header: its location, source excerpt, gutter, notes and help. */
+    private const RUSTC_DETAIL = '/^\s*(?:-->|:::|\||\d+\s*\||=\s|help:|note:|\.\.\.\s*$)/';
+
+    /** How far above cargo's summary the crate's first rustc error can sit: a crate's errors run to dozens of lines each (docs.rs). */
+    private const RUSTC_LINES = 160;
 
     /**
      * A task runner reporting that the script it ran exited, which repeats the exit code and names no cause of its own. Bun
@@ -189,6 +215,12 @@ final class FailureOutput
         '/^Packages: \+\d+$/',
         '/^\++$/',
         '/^Done in \d+(?:\.\d+)?m?s(?: using \S+ v\S+)?\.?$/',
+        // A Cargo build script's directives to Cargo, which Cargo echoes under `--- stdout` when the script fails. A `-sys`
+        // crate that probes pkg-config prints twenty and more `cargo:rerun-if-env-changed=` lines, so the region after
+        // `failed to run custom build command` held nothing else and the reason under `--- stderr` never reached the
+        // explainer (libdbus-sys, libspa-sys, raugeas_sys, gdk-sys: "its build script failed"). `cargo:warning=` and
+        // `cargo::error=` carry the script's own words and stay.
+        '/^(?:#\d+ \d+(?:\.\d+)? )?\s*cargo::?(?!warning=|error=)[a-z][\w-]*=/',
         '/^\s*$/',
     ];
 
@@ -215,7 +247,27 @@ final class FailureOutput
             }
         }
 
-        return self::causeRegion($lines, $window) ?? self::summaryRegion($window) ?? trim(implode("\n", $window));
+        return self::causeRegion($lines, $window)
+            ?? self::cargoRegionAboveWindow($lines)
+            ?? self::summaryRegion($window)
+            ?? trim(implode("\n", $window));
+    }
+
+    /**
+     * Cargo's warnings can fill the whole window after a crate failed (artcraft-services: 80 lines of `unused dependency`
+     * blocks), so no cause is left in it while cargo's summary sits above it: the region is that crate's, from rustc's error.
+     *
+     * @param  list<string>  $lines
+     */
+    private static function cargoRegionAboveWindow(array $lines): ?string
+    {
+        for ($k = count($lines) - 1; $k >= 0; $k--) {
+            if (preg_match(self::CARGO_COMPILE_FAILED, trim((string) preg_replace(self::STEP_PREFIX, '', $lines[$k]))) === 1) {
+                return self::rustcRegion($lines, $k);
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -269,6 +321,7 @@ final class FailureOutput
 
                 return self::stepCause($lines, $at)
                     ?? self::scriptBlock($lines, $at)
+                    ?? self::rustcRegion($lines, $at)
                     ?? trim(implode("\n", array_slice($lines, self::npmBlockStart($lines, $at), self::CONTEXT)));
             }
         }
@@ -466,6 +519,67 @@ final class FailureOutput
         }
 
         return trim(implode("\n", array_slice($lines, $start, $at - $start + 1)));
+    }
+
+    /**
+     * A Rust crate that did not compile: rustc's first error for the crate, with its location and notes, then cargo's summary and
+     * what followed it without the warning blocks. Leading with the summary reported `could not compile` and the warnings cargo
+     * prints after it (chirpstack's unused `dwell_time_400ms`, omni's unused dependencies) while the error was above the region.
+     * Null when $at is neither the summary nor a rustc error with a summary below it, or no rustc error sits above the summary.
+     *
+     * @param  list<string>  $lines
+     */
+    private static function rustcRegion(array $lines, int $at): ?string
+    {
+        $bare = static fn (int $i): string => trim((string) preg_replace(self::STEP_PREFIX, '', $lines[$i]));
+        if (preg_match(self::CARGO_COMPILE_FAILED, $bare($at)) !== 1 && preg_match(self::RUSTC_ERROR, $bare($at)) !== 1) {
+            return null;
+        }
+        $summary = null;
+        for ($k = $at; $k < count($lines) && $k - $at <= self::RUSTC_LINES; $k++) {
+            if (preg_match(self::CARGO_COMPILE_FAILED, $bare($k)) === 1) {
+                $summary = $k;
+                break;
+            }
+        }
+        if ($summary === null) {
+            return null;
+        }
+
+        $first = null;
+        for ($k = $summary - 1; $k >= 0 && $summary - $k <= self::RUSTC_LINES; $k--) {
+            if (preg_match(self::CARGO_COMPILE_FAILED, $bare($k)) === 1) {
+                break;
+            }
+            if (preg_match(self::RUSTC_ERROR, $bare($k)) === 1) {
+                $first = $k;
+            }
+        }
+        if ($first === null) {
+            return null;
+        }
+
+        $region = [$lines[$first]];
+        for ($k = $first + 1; $k < $summary && count($region) < self::CONTEXT - 1 && preg_match(self::RUSTC_DETAIL, $bare($k)) === 1; $k++) {
+            $region[] = $lines[$k];
+        }
+
+        $after = [];
+        $inWarning = false;
+        for ($k = $summary; $k < count($lines) && count($after) < self::CONTEXT; $k++) {
+            if (preg_match(self::RUSTC_WARNING, $bare($k)) === 1) {
+                $inWarning = true;
+
+                continue;
+            }
+            if ($inWarning && preg_match(self::RUSTC_DETAIL, $bare($k)) === 1) {
+                continue;
+            }
+            $inWarning = false;
+            $after[] = $lines[$k];
+        }
+
+        return trim(implode("\n", [...$region, ...$after]));
     }
 
     /**

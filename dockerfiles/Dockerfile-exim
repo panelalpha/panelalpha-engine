@@ -7,9 +7,16 @@ RUN apt-get update && \
 
 # RUN DEBIAN_FRONTEND=noninteractive apt-get install procps htop nano iputils-ping net-tools curl netcat-traditional -y
 
+# /var/log/exim4 is the host's logs/exim, so the failures exim logs survive a recreate. Exim writes its logs 0640
+# into a setgid directory, so they take its group: www-data (33 in this image and in core's), which lets core read
+# them for GET /system/mail/failures without making them world-readable. A host directory Docker or an older
+# release created as root:root is fixed here, before exim writes to it.
 COPY <<EOF /docker-entrypoint.sh
 #!/bin/bash
 set -e
+chown Debian-exim:www-data /var/log/exim4
+chmod 2750 /var/log/exim4
+find /var/log/exim4 -maxdepth 1 -type f -exec chown Debian-exim:www-data {} + -exec chmod 0640 {} +
 service exim4 start
 tail -f /dev/null
 EOF

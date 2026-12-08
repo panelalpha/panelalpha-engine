@@ -4,6 +4,7 @@ namespace App\System\Project\Dind\Inner;
 
 use App\Lib\Deploy\Dind\DindBuildStorage;
 use App\Lib\Deploy\Engine\AccountStorage;
+use App\System\Project\Dind;
 use App\System\Project\Dind\AccountDaemon;
 use App\System\Project\Dind\InnerDocker;
 
@@ -56,6 +57,8 @@ class StorageReclaim
     /**
      * Safe to prune everything only when the account holds no container, stopped ones included. A daemon that
      * cannot say throws rather than reading as holding none.
+     *
+     * @phpstan-impure asks the daemon each time: a stack taken down in between changes the answer
      */
     public function canAggressivelyReclaim(): bool
     {
@@ -78,12 +81,15 @@ class StorageReclaim
     }
 
     /**
-     * After a step was stopped for disk. With nothing running the daemon restarts first, since the killed
-     * build's half-written layer stays leased until it does; with the app still up only unused data goes.
+     * After a step was stopped for disk. A first deploy's half-started stack goes first ({@see Dind::takeDownFirstDeployStack()}):
+     * left up, its containers keep every image they use. With nothing running the daemon then restarts, since the killed
+     * build's half-written layer stays leased until it does; with a redeploy's app still up only unused data goes.
      */
     public function reclaimAfterDiskLimit(): void
     {
-        if ($this->canAggressivelyReclaim()) {
+        $idle = $this->canAggressivelyReclaim()
+            || ($this->inner->dind()->takeDownFirstDeployStack() && $this->canAggressivelyReclaim());
+        if ($idle) {
             $this->restartEngine();
             $this->reclaim(true);
 

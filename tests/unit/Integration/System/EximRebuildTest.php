@@ -289,7 +289,8 @@ class EximRebuildTest extends TestCase
         $this->assertSame("dc_hide_mailname='true'\n"
             . "dc_local_interfaces='{$loopback} ; {$gateway} ; {$tenantGateway}'\n"
             . "dc_relay_nets='{$relayed} ; {$tenants}'\n"
-            . "dc_readhost=''\n", file_get_contents($path));
+            . "dc_readhost=''\n"
+            . "dc_other_hostnames=''\n", file_get_contents($path));
         $this->assertSame(['update-exim4.conf', 'exim4-restart'], $system->journal);
     }
 
@@ -305,7 +306,8 @@ class EximRebuildTest extends TestCase
         $this->assertSame(
             "dc_local_interfaces='" . TestNetwork::LOOPBACK . ' ; ' . Exim::FALLBACK_BRIDGE_GATEWAY . "'\n"
             . "dc_relay_nets='" . TestNetwork::LOOPBACK_CIDR . ' ; ' . TestNetwork::PRIVATE_172_CIDR . "'\n"
-            . "dc_readhost='mail.host.example'\n",
+            . "dc_readhost='mail.host.example'\n"
+            . "dc_other_hostnames=''\n",
             file_get_contents($path)
         );
     }
@@ -394,6 +396,46 @@ class EximRebuildTest extends TestCase
             file_get_contents($this->tmpRoot . '/config/exim/panelalpha/senders'),
             'the keys the rule looks up: `server`, and the sending host\'s address with the lowercased domain'
         );
+    }
+
+    /**
+     * Bounces to no-reply@<address>.panelalpha.direct would go to this host's public address, where Exim takes no
+     * mail, and sit in the queue. That name is a local domain, and a router after Debian's drops its mail.
+     */
+    public function test_mail_to_the_engines_own_sending_name_is_local_and_dropped(): void
+    {
+        Setting::set('cert_domain', '');
+        Setting::set('default_ipv4', TestNetwork::public(10));
+        $name = str_replace('.', '-', TestNetwork::public(10)) . '.panelalpha.direct';
+        file_put_contents($this->tmpRoot . '/config/exim/update-exim4.conf.conf', "dc_other_hostnames=''\n");
+        file_put_contents($this->tmpRoot . '/config/exim/router.conf', '');
+        $system = $this->recordingSystem();
+
+        $this->eximWithConfig($system, [])->rebuildNetworks();
+
+        $this->assertStringContainsString("dc_other_hostnames='{$name}'\n", (string) file_get_contents($this->tmpRoot . '/config/exim/update-exim4.conf.conf'));
+        $router = (string) file_get_contents($this->tmpRoot . '/config/exim/router.conf');
+        $this->assertStringContainsString(Exim::OWN_SENDER_ROUTER . ":\n", $router);
+        $this->assertStringContainsString("  domains = {$name}\n", $router);
+        $this->assertStringContainsString("  data = :blackhole:\n", $router);
+        $this->assertSame(['update-exim4.conf', 'exim4-restart'], $system->journal);
+
+        $this->eximWithConfig($system, [])->rebuildEximConfig();
+        $this->assertStringContainsString("dc_other_hostnames='{$name}'\n", (string) file_get_contents($this->tmpRoot . '/config/exim/update-exim4.conf.conf'));
+        $this->assertSame($router, file_get_contents($this->tmpRoot . '/config/exim/router.conf'));
+    }
+
+    /** A sending domain of the operator's own may have mailboxes elsewhere: its mail still leaves. */
+    public function test_a_configured_sending_domain_is_never_made_local(): void
+    {
+        Setting::set('default_ipv4', TestNetwork::public(10));
+        file_put_contents($this->tmpRoot . '/config/exim/router.conf', "stale router\n");
+        $system = $this->recordingSystem();
+
+        $this->eximWithConfig($system, ['sender_domain' => 'mail.host.example'])->rebuildEximConfig();
+
+        $this->assertStringContainsString("dc_other_hostnames=''\n", (string) file_get_contents($this->tmpRoot . '/config/exim/update-exim4.conf.conf'));
+        $this->assertSame('', file_get_contents($this->tmpRoot . '/config/exim/router.conf'));
     }
 
     /** A server with no name of its own never sends as the mail container's hostname. */
@@ -576,6 +618,7 @@ class EximRebuildTest extends TestCase
             . "dc_smarthost='{{ \$dc_smarthost }}'\n"
             . "dc_local_interfaces='{{ \$dc_local_interfaces }}'\n"
             . "dc_relay_nets='{{ \$dc_relay_nets }}'\n"
+            . "dc_other_hostnames='{{ \$dc_other_hostnames }}'\n"
         );
         file_put_contents(
             $dir . '/exim-passwd.blade.php',

@@ -3,6 +3,7 @@
 namespace App\Mcp\Tools\Api;
 
 use App\Lib\Findings\Hints\FindingPresenter;
+use App\Mcp\ToolPolicy;
 use App\Mcp\Tools\Concerns\OmitsTitle;
 use App\Rules\RuleExpectation;
 use Illuminate\Http\Request as HttpRequest;
@@ -92,6 +93,11 @@ abstract class ApiTool extends Tool
         return $this->httpMethod() . ' ' . $this->path();
     }
 
+    public function requiresConfirmation(): bool
+    {
+        return ToolPolicy::requiresConfirmation($this->httpMethod(), $this->path());
+    }
+
     /**
      * The tool argument carrying the project username, or null for an endpoint
      * that is not about one project.
@@ -158,6 +164,18 @@ abstract class ApiTool extends Tool
     }
 
     /**
+     * Former names of this tool's arguments, still accepted so a client written
+     * against the old schema keeps working, but not advertised: alias => the
+     * argument that replaced it. See the generator's LEGACY_ARGUMENT_NAMES.
+     *
+     * @return array<string, string>
+     */
+    protected function argumentAliases(): array
+    {
+        return [];
+    }
+
+    /**
      * Values sent when the caller leaves a parameter out, keyed by API name.
      * Generated from `x-mcp-default` on the OpenAPI property, so an agent can
      * get a different default from a REST caller where that fits.
@@ -181,9 +199,17 @@ abstract class ApiTool extends Tool
      */
     public function handle(Request $request): Response
     {
-        $arguments = $request->all();
+        [$arguments, $aliasProblems] = $this->withArgumentAliases($request->all());
+        if (($refusal = $this->unconfirmedRefusal($arguments)) !== null) {
+            return $refusal;
+        }
+
         $validator = Validator::make($arguments, $this->rules());
-        $problems = [...$this->unknownArgumentProblems($arguments), ...($validator->fails() ? RuleExpectation::problems($validator) : [])];
+        $problems = [
+            ...$aliasProblems,
+            ...$this->unknownArgumentProblems($arguments),
+            ...($validator->fails() ? RuleExpectation::problems($validator) : []),
+        ];
         if ($problems !== []) {
             return $this->argumentRefusal($problems);
         }
@@ -201,6 +227,75 @@ abstract class ApiTool extends Tool
         }
 
         return $this->toolResult($response, $input);
+    }
+
+    /**
+     * The arguments under the names the tool exposes: one sent by a former name
+     * is taken as the argument that replaced it, so a client written against
+     * the old schema keeps working. The value is then validated, dispatched and
+     * reported under the argument, never under the alias.
+     *
+     * A call sending both is refused: two values for one parameter cannot be
+     * told apart, and picking one silently would drop what the caller meant.
+     *
+     * @param  array<string, mixed>  $arguments
+     * @return array{0: array<string, mixed>, 1: list<array{field: string, code: string, message: string}>}
+     */
+    private function withArgumentAliases(array $arguments): array
+    {
+        $aliases = $this->argumentAliases();
+        if ($aliases === []) {
+            return [$arguments, []];
+        }
+
+        $problems = [];
+        foreach ($aliases as $alias => $argument) {
+            if (!array_key_exists($alias, $arguments)) {
+                continue;
+            }
+
+            $value = $arguments[$alias];
+            unset($arguments[$alias]);
+
+            if (array_key_exists($argument, $arguments)) {
+                $problems[] = [
+                    'field' => $argument,
+                    'code' => $argument . '_alias_conflict',
+                    'message' => "`{$alias}` is an old name for `{$argument}`. Send one of them, not both.",
+                ];
+
+                continue;
+            }
+
+            $arguments[$argument] = $value;
+        }
+
+        return [$arguments, $problems];
+    }
+
+    /**
+     * A destructive call without `confirm: true` is refused before its other
+     * arguments are even looked at, with the 422 `confirm_required` an API
+     * refusal comes back in (backup_restore's own). Only a JSON `true` counts:
+     * a model that sends "yes" or 1 has not been told what it is confirming.
+     *
+     * @param  array<string, mixed>  $arguments
+     */
+    private function unconfirmedRefusal(array $arguments): ?Response
+    {
+        $confirm = ToolPolicy::CONFIRM_ARGUMENT;
+        if (! $this->requiresConfirmation() || ($arguments[$confirm] ?? null) === true) {
+            return null;
+        }
+
+        return $this->argumentRefusal([[
+            'field' => $confirm,
+            'code' => $confirm . '_required',
+            'message' => "`{$this->name()}` cannot be undone, so it runs only with `{$confirm}: true`. "
+                . 'Tell the operator what will be lost, and call it again with `confirm: true` once they agree.',
+            'expected' => 'true',
+            'examples' => ['true'],
+        ]]);
     }
 
     /**
@@ -535,6 +630,11 @@ abstract class ApiTool extends Tool
         }
         if ($this->returnsFile()) {
             $rules = DownloadWindow::rules() + $rules;
+        }
+        // Checked in handle() before validation; listed so it is not refused as unknown.
+        // Not forwarded: it is the tool's argument, not the endpoint's, unless the endpoint declares it too.
+        if ($this->requiresConfirmation()) {
+            $rules[ToolPolicy::CONFIRM_ARGUMENT] ??= 'required|boolean';
         }
 
         return $rules;

@@ -13,6 +13,18 @@ use App\Lib\Deploy\Compose\SecretFileEnvironment;
  */
 class SidecarCredentials
 {
+    /**
+     * Where a workstation's toolchain keeps what it installed: in the dev compose a path in its own volumes or binds,
+     * in the image built in its place wrong. ifmeorg/ifme's `BUNDLE_PATH=/bundle/vendor` hid the gems the Rails build
+     * installed, and its app restarted on `bundler: command not found: puma`.
+     *
+     * @var list<string>
+     */
+    private const TOOLCHAIN_PATH_KEYS = [
+        'PATH', 'BUNDLE_PATH', 'BUNDLE_APP_CONFIG', 'BUNDLE_BIN', 'GEM_HOME', 'GEM_PATH',
+        'NODE_PATH', 'VIRTUAL_ENV', 'PYTHONPATH', 'PYTHONUSERBASE', 'COMPOSER_HOME', 'COMPOSER_VENDOR_DIR',
+    ];
+
     /** `${NAME}` with no default or `:?`; `$${...}` is compose's escape. */
     private const BARE_REFERENCE = '/(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)\}/';
 
@@ -36,8 +48,13 @@ class SidecarCredentials
     ): array {
         $passwords ??= SidecarPasswords::legacy();
         $engine = self::sidecarEngine($name, $service, $observedPorts);
-        if ($engine === null || SidecarEngine::dialect($engine)['driver'] === null) {
+        if ($engine === null) {
             return $service;
+        }
+        if (SidecarEngine::dialect($engine)['driver'] === null) {
+            // No credentials to settle, but what the image needs to be usable still applies: typesense's
+            // healthcheck, since the app waits for it to be healthy.
+            return self::withServiceOverrides($service, $engine, self::environmentMap($service['environment'] ?? null));
         }
 
         $declared = self::environmentMap($service['environment'] ?? null);
@@ -116,7 +133,11 @@ class SidecarCredentials
                 $env[$key] = self::resolvedComposeValue((string) $value, self::fallbackFor((string) $key, $passwords));
             }
         }
+        $waived = self::waivedPasswords($engine, $env);
         foreach (SidecarEngine::initVariablesFor($engine) as $variable) {
+            if (in_array($variable, $waived, true)) {
+                continue;
+            }
             if (! array_key_exists($variable, $env)) {
                 unset($env[$variable.'_FILE']);
             }
@@ -127,6 +148,32 @@ class SidecarCredentials
         }
 
         return $env;
+    }
+
+    /**
+     * The superuser password variables the service asked the engine not to write: a repository that
+     * declares `MYSQL_ALLOW_EMPTY_PASSWORD` (or a random root password) keeps its database's credential
+     * to itself. The image gives root exactly that, and the scripts the repository runs inside the
+     * container authenticate with it — jpatokal/openflights seeds its schema as passwordless root — so a
+     * generated password written here strands them with `ERROR 1045`, the entrypoint aborts mid-init and
+     * the service never turns healthy.
+     *
+     * A `*_FILE` waiver is not one of these: {@see SecretFileEnvironment} already turned it into the plain
+     * variable, so there is nothing left to generate.
+     *
+     * @param  array<string, string>  $env
+     * @return list<string>
+     */
+    private static function waivedPasswords(string $engine, array $env): array
+    {
+        $vocabulary = SidecarDialects::passwordVariablesFor($engine);
+        foreach ($vocabulary['waived_passwords'] ?? [] as $key) {
+            if (array_key_exists($key, $env)) {
+                return $vocabulary['passwords'];
+            }
+        }
+
+        return [];
     }
 
     /**
@@ -189,7 +236,8 @@ class SidecarCredentials
 
     /**
      * The workstation app service's whole `environment:`, for the app built in
-     * its place. An unresolvable reference is dropped, never injected.
+     * its place. An unresolvable reference is dropped, never injected, and so is
+     * a toolchain path (TOOLCHAIN_PATH_KEYS): the build decides where it installs.
      *
      * @param  array<string, mixed>  $service
      * @param  ?string  $seed  per-account secret for `${VAR:?}` credentials
@@ -200,7 +248,7 @@ class SidecarCredentials
         $out = [];
         foreach (self::environmentMap($service['environment'] ?? null) as $key => $value) {
             $key = trim((string) $key);
-            if ($key === '' || ComposeEnvironment::isReserved($key)) {
+            if ($key === '' || ComposeEnvironment::isReserved($key) || in_array(strtoupper($key), self::TOOLCHAIN_PATH_KEYS, true)) {
                 continue;
             }
             $resolved = self::harvestedValue($key, $value, $seed);

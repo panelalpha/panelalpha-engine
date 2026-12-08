@@ -29,14 +29,106 @@ class HomeSwapTest extends TestCase
 
         $this->assertSame([
             'mkdir -p -- /home/alice/.pre-push',
+            'ls -1A -- /home/alice/.incoming',
             'ls -1A -- /home/alice',
             'mv -- /home/alice/project /home/alice/.pre-push/',
-            'ls -1A -- /home/alice/.incoming',
             'mv -- /home/alice/.incoming/project /home/alice/',
             'mv -- /home/alice/.incoming/.htaccess /home/alice/',
             'test -d /home/alice/.incoming',
             'rmdir -- /home/alice/.incoming',
         ], $this->commands());
+    }
+
+    /**
+     * The directory of an addon domain or subdomain stays where it is when the incoming files do not bring one: a
+     * restore of a backup taken before the domain existed, or a push from a staging copy that never had it.
+     */
+    public function test_another_domains_directory_stays_unless_the_incoming_files_bring_their_own(): void
+    {
+        $system = $this->recordingSystem([
+            '/home/alice' => "public_html\naddon.test\nblog.test\n.incoming\n",
+            '/home/alice/.incoming' => "public_html\nblog.test\n",
+        ]);
+
+        (new HomeSwap($system, '/home/alice', 60))->swap(
+            '/home/alice/.incoming',
+            '/home/alice/.pre-restore-7',
+            ['.incoming', '.pre-restore-7'],
+            'restore',
+            ['addon.test', 'blog.test'],
+        );
+
+        $this->assertSame([
+            'mkdir -p -- /home/alice/.pre-restore-7',
+            'ls -1A -- /home/alice/.incoming',
+            'ls -1A -- /home/alice',
+            'mv -- /home/alice/public_html /home/alice/.pre-restore-7/',
+            'mv -- /home/alice/blog.test /home/alice/.pre-restore-7/',
+            'mv -- /home/alice/.incoming/public_html /home/alice/',
+            'mv -- /home/alice/.incoming/blog.test /home/alice/',
+            'test -d /home/alice/.incoming',
+            'rmdir -- /home/alice/.incoming',
+        ], $this->commands());
+    }
+
+    /**
+     * A push into a classic home replaces only the site's own directory: other domains' document roots, a directory the
+     * customer made (~/qa-sibling-proof) and the home's own dotfiles stay, whatever the staging copy had.
+     */
+    public function test_a_push_of_the_site_alone_leaves_everything_else_in_the_home(): void
+    {
+        $system = $this->recordingSystem([
+            '/home/alice' => "shop.test
+addon.test
+qa-sibling-proof
+.ssh
+notes.txt
+docker
+.incoming
+.pre-push
+",
+            '/home/alice/.incoming' => "shop.test
+",
+        ]);
+        $swap = new HomeSwap($system, '/home/alice', 60);
+
+        $swap->swap(
+            '/home/alice/.incoming',
+            '/home/alice/.pre-push',
+            ['docker', '.incoming', '.pre-push'],
+            'push swap',
+            ['addon.test'],
+            ['shop.test'],
+        );
+
+        $moves = array_values(array_filter($this->commands(), static fn (string $c): bool => str_starts_with($c, 'mv ')));
+        $this->assertSame([
+            'mv -- /home/alice/shop.test /home/alice/.pre-push/',
+            'mv -- /home/alice/.incoming/shop.test /home/alice/',
+        ], $moves);
+        $this->assertSame(['addon.test', 'qa-sibling-proof', '.ssh', 'notes.txt'], $swap->keptEntries());
+    }
+
+    public function test_a_site_push_with_anything_else_incoming_is_refused_before_a_move(): void
+    {
+        $system = $this->recordingSystem([
+            '/home/alice' => "shop.test
+qa-sibling-proof
+",
+            '/home/alice/.incoming' => "shop.test
+qa-sibling-proof
+",
+        ]);
+
+        try {
+            (new HomeSwap($system, '/home/alice', 60))->swap(
+                '/home/alice/.incoming', '/home/alice/.pre-push', ['.incoming', '.pre-push'], 'push swap', [], ['shop.test'],
+            );
+            $this->fail('the swap went ahead');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('qa-sibling-proof', $e->getMessage());
+        }
+        $this->assertSame([], array_values(array_filter($this->commands(), static fn (string $c): bool => str_starts_with($c, 'mv '))));
     }
 
     public function test_a_failed_move_keeps_the_push_context_wording(): void

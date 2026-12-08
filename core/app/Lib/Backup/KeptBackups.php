@@ -37,7 +37,7 @@ final class KeptBackups
             ->with('items')
             ->orderBy('id')
             ->get()
-            ->filter(static fn (BackupRecord $backup): bool => $backup->backupStatus() === 'completed' && $backup->items->isNotEmpty())
+            ->filter(self::keeps(...))
             ->values();
         $unrecorded = $kept->contains(static fn (BackupRecord $backup): bool => $backup->deleted_project === null);
 
@@ -48,6 +48,12 @@ final class KeptBackups
             $user->getMysqlPrefix(),
             $unrecorded ? DeletedProjectSnapshot::of($project, $mysql ?? $project->system()->mysql()) : null,
         );
+    }
+
+    /** Whether a project delete with `keep_backups` keeps this backup: a completed one that stored something. */
+    public static function keeps(BackupRecord $backup): bool
+    {
+        return $backup->backupStatus() === 'completed' && $backup->items->isNotEmpty();
     }
 
     /** @return list<int> */

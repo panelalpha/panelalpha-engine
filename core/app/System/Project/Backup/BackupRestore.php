@@ -3,26 +3,44 @@
 namespace App\System\Project\Backup;
 
 use App\Integrations\Storage\BackupStorage;
+use App\Lib\Task\TaskStep;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupItem;
 use App\Support\JobDeadline;
 use App\System\Project as UserProject;
+use App\System\Project\OtherDomainRoots;
 use App\System\Project\PhpHosting;
 use App\System\Project\PhpHosting\WpConfigRestriction;
 use Illuminate\Support\Collection;
 use Throwable;
 
-/** Puts a completed backup's items back; the first failure undoes every item restored before it. */
+/**
+ * Puts a completed backup's items back; the first failure undoes every item restored before it. A container project
+ * restored in place gets its ~/.panelalpha back with its files: the directory holds what the run file in ~/project
+ * starts with, so the two come back together or not at all ({@see RestoredInPlace} for what then wins).
+ */
 final class BackupRestore
 {
     private const string PROJECT_INCOMING = 'project.incoming';
 
-    private const string PROJECT_PRE_RESTORE = 'project.pre-restore';
+    public const string PROJECT_PRE_RESTORE = 'project.pre-restore';
+
+    private const string MYSQL = 'database';
+
+    private const string PGSQL = 'pgsql_database';
 
     /** Set by a restore rollback step that failed; a stopped stack then stays stopped. */
     private bool $rollbackStepFailed = false;
 
     private ?DatabaseRestore $databaseRestore = null;
+
+    private ?DatabaseRestore $pgsqlRestore = null;
+
+    /** Whether this restore replaced the account's ~/.panelalpha, which then waits aside. */
+    private bool $accountConfigReplaced = false;
+
+    /** @var list<string> */
+    private array $skippedPaths = [];
 
     private StagingDirectory $staging;
 
@@ -30,6 +48,7 @@ final class BackupRestore
 
     /**
      * @param  \Closure(): BackupStorage  $storage
+     * @param  (\Closure(string): void)|null  $step  told each step, for the task's log
      */
     public function __construct(
         private UserProject $project,
@@ -39,6 +58,7 @@ final class BackupRestore
         private AppStack $stack,
         private \Closure $storage,
         private ?RestoreCopy $copy = null,
+        private ?\Closure $step = null,
     ) {
         $this->staging = new StagingDirectory($project);
         $this->transfer = new BackupTransfer($record, $deadline);
@@ -48,28 +68,37 @@ final class BackupRestore
     {
         $record = $this->record;
         $this->rollbackStepFailed = false;
+        $this->accountConfigReplaced = false;
 
         try {
             $storage = ($this->storage)();
             $selectedItems = $this->restorableItems($only, $exclude);
 
             $this->project->system()->filesystem()->assertFreeSpace(
-                $this->sumSelectedBytes($selectedItems),
+                $this->sumSelectedBytes($selectedItems->concat($this->accountStateItems($selectedItems))),
             );
 
+            $this->announce($selectedItems);
+            if ($this->copy === null) {
+                $this->step('Stopping the app while it is restored');
+            }
             $this->withStackStopped(
                 $record->id,
                 fn (string $stagingDir) => $this->restoreWhileStopped($selectedItems, $storage, $stagingDir),
             );
+            if ($this->copy === null) {
+                $this->step('The app is started again');
+            }
 
             $this->saveStatus('completed');
         } catch (Throwable $e) {
             $this->saveStatus('failed', $e->getMessage());
+            $this->copy?->failed($e);
         }
     }
 
     /**
-     * Classic restore: no stack to stop, the databases come back through MariaDB and the home is swapped or overwritten.
+     * Classic restore: no stack to stop, the databases come back through their own servers and the home is swapped or overwritten.
      * A copy stages under its own name, so a restore of the same backup in place never shares its directory.
      */
     public function restoreClassic(array $only, array $exclude, bool $deleteExistingFiles): void
@@ -87,12 +116,15 @@ final class BackupRestore
             );
             $this->staging->ensure($stagingDir);
 
-            $stagedPaths = $this->transfer->download($selectedItems, $storage, $stagingDir);
+            $this->announce($selectedItems);
+            $stagedPaths = $this->download($selectedItems, $storage, $stagingDir);
+            $this->copy?->checkStaged($selectedItems, $stagedPaths);
             $this->restoreClassicItems($selectedItems, $stagedPaths, $stagingDir, $deleteExistingFiles);
 
             $this->saveStatus('completed');
         } catch (Throwable $e) {
             $this->saveStatus('failed', $e->getMessage());
+            $this->copy?->failed($e);
         } finally {
             $this->staging->clean($stagingDir);
         }
@@ -112,16 +144,19 @@ final class BackupRestore
         bool $deleteExistingFiles,
     ): void {
         $databases = $this->startDatabaseRestore($stagingDir);
+        $pgsqlDatabases = $this->startPgsqlRestore($stagingDir);
 
         try {
-            $this->restoreClassicDatabases($selectedItems, $stagedPaths, $databases);
+            $this->restoreClassicDatabases($selectedItems, $stagedPaths, $databases, $pgsqlDatabases);
 
             $filesItem = $this->findItemByType($selectedItems, 'files');
             if ($filesItem !== null) {
+                $this->step($deleteExistingFiles ? 'Putting the files back' : 'Putting the files back over the ones there now');
                 $this->restoreClassicFiles($stagedPaths[$filesItem->id], $deleteExistingFiles);
             }
         } catch (Throwable $e) {
             $databases->rollBack();
+            $pgsqlDatabases->rollBack();
 
             throw $this->restoreFailure($e);
         }
@@ -137,7 +172,7 @@ final class BackupRestore
 
         $home = $this->content->home;
         $incoming = '.restore-'.$this->record->id;
-        $aside = '.pre-restore-'.$this->record->id;
+        $aside = self::homeAside($this->record->id);
         $skip = [$incoming, $aside];
 
         $home->removeEntry($incoming);
@@ -145,15 +180,38 @@ final class BackupRestore
         $home->extract($archivePath, $home->path($incoming));
 
         try {
-            $home->swap($incoming, $aside, $skip);
+            $home->swap($incoming, $aside, $skip, OtherDomainRoots::entries($this->project->model()));
         } catch (Throwable $e) {
             $this->attemptRollback(fn () => $home->rollback($incoming, $aside));
 
             throw $e;
         }
 
-        $home->discardAside($aside);
+        if (! $this->keepsAside()) {
+            $home->discardAside($aside);
+        }
         $this->handHomeToAccount();
+    }
+
+    /**
+     * The directories a restore that kept existing files left as they were, as the account does not own them.
+     *
+     * @return list<string>
+     */
+    public function skippedPaths(): array
+    {
+        return $this->skippedPaths;
+    }
+
+    /** Where a classic restore moves the home it replaces. */
+    public static function homeAside(int $backupId): string
+    {
+        return '.pre-restore-'.$backupId;
+    }
+
+    private function keepsAside(): bool
+    {
+        return $this->copy?->keepsAside() ?? false;
     }
 
     /** The scratch directory goes whether the merge lands or not; the live home is only ever added to. */
@@ -164,7 +222,7 @@ final class BackupRestore
 
         $home->removeEntry($incoming);
         try {
-            $home->merge($archivePath, $incoming);
+            $this->skippedPaths = $home->merge($archivePath, $incoming);
         } finally {
             $home->removeEntry($incoming);
         }
@@ -190,19 +248,30 @@ final class BackupRestore
      * @param  Collection<int, BackupItem>  $selectedItems
      * @param  array<int, string>  $stagedPaths
      */
-    private function restoreClassicDatabases(Collection $selectedItems, array $stagedPaths, DatabaseRestore $databases): void
-    {
+    private function restoreClassicDatabases(
+        Collection $selectedItems,
+        array $stagedPaths,
+        DatabaseRestore $databases,
+        DatabaseRestore $pgsqlDatabases,
+    ): void {
         foreach ($selectedItems as $item) {
-            if (($item->details['type'] ?? null) !== 'database') {
-                continue;
-            }
-
+            $type = $item->details['type'] ?? null;
             $name = (string) ($item->details['name'] ?? '');
-            if ($this->copy === null) {
-                $this->content->databases->ensureRow($name);
+            if ($type === self::MYSQL) {
+                $this->restoreClassicDatabaseItem($databases, $name, $stagedPaths[$item->id]);
+            } elseif ($type === self::PGSQL) {
+                $this->restorePgsqlDatabaseItem($pgsqlDatabases, $name, $stagedPaths[$item->id]);
             }
-            $this->restoreDatabaseItem($databases, $name, $stagedPaths[$item->id]);
         }
+    }
+
+    /** A database restored in place whose row was dropped since the dump gets it back; a copy's gets one of its own. */
+    private function restoreClassicDatabaseItem(DatabaseRestore $databases, string $name, string $sqlGzPath): void
+    {
+        if ($this->copy === null) {
+            $this->content->databases->ensureRow($name);
+        }
+        $this->restoreDatabaseItem($databases, $name, $sqlGzPath);
     }
 
     /**
@@ -210,7 +279,8 @@ final class BackupRestore
      */
     private function restorableItems(array $only, array $exclude): Collection
     {
-        $selectedItems = ItemFilter::select($this->record->items, $only, $exclude);
+        $restored = $this->record->items->filter(static fn (BackupItem $item): bool => $item->isRestored())->values();
+        $selectedItems = ItemFilter::select($restored, $only, $exclude);
         if (
             $selectedItems->isEmpty()
             && (ItemFilter::isNonEmpty($only) || ItemFilter::isNonEmpty($exclude))
@@ -226,22 +296,82 @@ final class BackupRestore
      */
     private function restoreWhileStopped(Collection $selectedItems, BackupStorage $storage, string $stagingDir): void
     {
-        $stagedPaths = $this->transfer->download($selectedItems, $storage, $stagingDir);
+        $stagedPaths = $this->download($selectedItems->concat($this->accountStateItems($selectedItems)), $storage, $stagingDir);
+        $this->copy?->checkStaged($selectedItems, $stagedPaths);
 
         $filesItem = $this->findItemByType($selectedItems, 'files');
         if ($filesItem !== null) {
+            $this->step('Putting the project files back');
             $this->swapInProjectArchive($stagedPaths[$filesItem->id]);
+            $this->restoreAccountState($stagedPaths);
         }
 
-        $this->restoreComponents($selectedItems, $stagedPaths, $stagingDir, $filesItem !== null);
+        $restoredVolumes = $this->restoreComponents($selectedItems, $stagedPaths, $stagingDir, $filesItem !== null);
 
-        if ($filesItem !== null) {
+        $this->discardVolumesAside($restoredVolumes);
+        if ($filesItem !== null && ! $this->keepsAside()) {
             $this->content->files->discardAside(self::PROJECT_PRE_RESTORE);
+        }
+        if ($this->accountConfigReplaced) {
+            $this->content->config->discardAside();
         }
 
         if ($this->copy === null) {
             $this->stack->start();
         }
+    }
+
+    /**
+     * The account config and the manifest of a backup restored in place with its files; none for a copy, whose caller
+     * brings the config into the new account, or when the files are left out of the restore.
+     *
+     * @param  Collection<int, BackupItem>  $selectedItems
+     * @return Collection<int, BackupItem>
+     */
+    private function accountStateItems(Collection $selectedItems): Collection
+    {
+        if ($this->copy !== null || $this->findItemByType($selectedItems, 'files') === null) {
+            return new Collection;
+        }
+
+        return (new Collection([$this->record->accountConfigItem(), $this->record->manifestItem()]))->filter()->values();
+    }
+
+    /**
+     * ~/.panelalpha as the backup holds it, in place of the account's own, then both it and ~/project made to agree with
+     * the project's record; a failure puts the directory and the files back.
+     *
+     * @param  array<int, string>  $stagedPaths
+     */
+    private function restoreAccountState(array $stagedPaths): void
+    {
+        if ($this->copy !== null) {
+            return;
+        }
+        $config = $this->record->accountConfigItem();
+        $manifest = $this->record->manifestItem();
+
+        try {
+            if ($config !== null) {
+                $this->accountConfigReplaced = true;
+                $this->content->config->restoreInPlace($stagedPaths[$config->id], $this->content->files);
+            }
+            (new RestoredInPlace($this->project))->agreeWithRecord($manifest === null ? null : $stagedPaths[$manifest->id]);
+        } catch (Throwable $e) {
+            $this->rollBackAccountConfig();
+            $this->rollBackProjectFiles(' after account config restore error');
+
+            throw $this->restoreFailure($e);
+        }
+    }
+
+    private function rollBackAccountConfig(): void
+    {
+        if (! $this->accountConfigReplaced) {
+            return;
+        }
+        $this->attemptRollback(fn () => $this->content->config->rollBack());
+        $this->accountConfigReplaced = false;
     }
 
     private function swapInProjectArchive(string $archivePath): void
@@ -262,35 +392,51 @@ final class BackupRestore
      *
      * @param  Collection<int, BackupItem>  $selectedItems
      * @param  array<int, string>  $stagedPaths
+     * @return list<string> the docker names of the volumes restored, each holding what it replaced aside
      */
     private function restoreComponents(
         Collection $selectedItems,
         array $stagedPaths,
         string $stagingDir,
         bool $filesSwapped,
-    ): void {
+    ): array {
         $restoredVolumes = [];
         $databases = $this->startDatabaseRestore($stagingDir);
+        $pgsqlDatabases = $this->startPgsqlRestore($stagingDir);
 
         try {
             foreach ($selectedItems as $item) {
                 $type = $item->details['type'] ?? null;
+                $name = (string) ($item->details['name'] ?? '');
                 if ($type === 'volume') {
                     $restoredVolumes[] = $this->restoreVolumeItem($item, $stagedPaths[$item->id]);
-                } elseif ($type === 'database') {
-                    $this->restoreDatabaseItem($databases, (string) ($item->details['name'] ?? ''), $stagedPaths[$item->id]);
+                } elseif ($type === self::MYSQL) {
+                    $this->restoreDatabaseItem($databases, $name, $stagedPaths[$item->id]);
+                } elseif ($type === self::PGSQL) {
+                    $this->restorePgsqlDatabaseItem($pgsqlDatabases, $name, $stagedPaths[$item->id]);
                 }
             }
         } catch (Throwable $e) {
-            $this->rollBackComponents($restoredVolumes, $databases, $filesSwapped);
+            $this->rollBackComponents($restoredVolumes, [$databases, $pgsqlDatabases], $filesSwapped);
 
             throw $this->restoreFailure($e);
+        }
+
+        return $restoredVolumes;
+    }
+
+    /** @param  list<string>  $dockerNames */
+    private function discardVolumesAside(array $dockerNames): void
+    {
+        foreach ($dockerNames as $dockerName) {
+            $this->content->volumes->discardAside($dockerName);
         }
     }
 
     /** A copy loads each dump under the new project's prefix, with the source's names rewritten out of it. */
     private function restoreDatabaseItem(DatabaseRestore $databases, string $name, string $sqlGzPath): void
     {
+        $this->step("Restoring the database {$name}");
         if ($this->copy === null) {
             $databases->restore($name, $sqlGzPath);
 
@@ -299,7 +445,23 @@ final class BackupRestore
 
         $target = $this->copy->databaseName($name);
         $this->content->databases->ensureRow($target);
-        $databases->restoreCopy($name, $target, $sqlGzPath, $this->copy->account($target));
+        $account = $this->copy->account($target);
+        $databases->restoreBehindDump(
+            $target,
+            fn () => $this->content->databases->restoreCopy($name, $target, $sqlGzPath, $account),
+        );
+    }
+
+    /** A copy never carries one: {@see PgsqlNotCarried} refuses a backup holding PostgreSQL databases first. */
+    private function restorePgsqlDatabaseItem(DatabaseRestore $databases, string $name, string $sqlGzPath): void
+    {
+        if ($this->copy !== null) {
+            throw new \RuntimeException("PostgreSQL database '{$name}' cannot be restored into another project.");
+        }
+
+        $this->step("Restoring the PostgreSQL database {$name}");
+        $this->content->pgsqlDatabases->ensureRow($name);
+        $databases->restore($name, $sqlGzPath);
     }
 
     private function restoreFailure(Throwable $e): \RuntimeException
@@ -318,12 +480,14 @@ final class BackupRestore
     {
         $volumes = $this->content->volumes;
         $dockerName = (string) ($item->details['docker_name'] ?? '');
+        $this->step('Restoring the volume '.(string) ($item->details['name'] ?? $dockerName));
         $volumes->ensure($dockerName);
         try {
             $volumes->restore($dockerName, $archivePath);
         } catch (Throwable $e) {
             $this->attemptRollback(fn () => $volumes->rollback($dockerName));
-            throw $e;
+
+            throw new \RuntimeException("Volume {$dockerName} could not be restored: ".$e->getMessage(), 0, $e);
         }
 
         return $dockerName;
@@ -331,14 +495,18 @@ final class BackupRestore
 
     /**
      * @param  list<string>  $restoredVolumes
+     * @param  list<DatabaseRestore>  $databases
      */
-    private function rollBackComponents(array $restoredVolumes, DatabaseRestore $databases, bool $filesSwapped): void
+    private function rollBackComponents(array $restoredVolumes, array $databases, bool $filesSwapped): void
     {
         foreach (array_reverse($restoredVolumes) as $dockerName) {
             $this->attemptRollback(fn () => $this->content->volumes->rollback($dockerName));
         }
 
-        $databases->rollBack();
+        foreach ($databases as $restore) {
+            $restore->rollBack();
+        }
+        $this->rollBackAccountConfig();
 
         if ($filesSwapped) {
             $this->rollBackProjectFiles(' after component restore error');
@@ -388,9 +556,16 @@ final class BackupRestore
         return $this->databaseRestore = new DatabaseRestore($this->content->databases, $stagingDir);
     }
 
+    private function startPgsqlRestore(string $stagingDir): DatabaseRestore
+    {
+        return $this->pgsqlRestore = new DatabaseRestore($this->content->pgsqlDatabases, $stagingDir, 'pre-restore-pgsql-');
+    }
+
     private function rollbackFailed(): bool
     {
-        return $this->rollbackStepFailed || ($this->databaseRestore?->undoFailed() ?? false);
+        return $this->rollbackStepFailed
+            || ($this->databaseRestore?->undoFailed() ?? false)
+            || ($this->pgsqlRestore?->undoFailed() ?? false);
     }
 
     /** Run one rollback step; a failure is recorded, not thrown. */
@@ -436,5 +611,37 @@ final class BackupRestore
     private function sumSelectedBytes(Collection $items): int
     {
         return (int) $items->sum('size_bytes');
+    }
+
+    private function step(string $line): void
+    {
+        if ($this->step !== null) {
+            ($this->step)($line);
+        }
+    }
+
+    /** @param  Collection<int, BackupItem>  $selectedItems */
+    private function announce(Collection $selectedItems): void
+    {
+        $names = $selectedItems->map(static fn (BackupItem $item): string => (string) ($item->details['type'] ?? '') === 'files'
+            ? 'files'
+            : (string) ($item->details['name'] ?? $item->details['type'] ?? 'item'))->all();
+        $this->step("Restoring backup {$this->record->id}: ".count($names).' item(s), '
+            .TaskStep::bytes($this->sumSelectedBytes($selectedItems)).' ('.implode(', ', $names).')');
+    }
+
+    /**
+     * Each item is checked against the checksum the manifest lists before anything is put back.
+     *
+     * @param  Collection<int, BackupItem>  $items
+     * @return array<int, string>
+     */
+    private function download(Collection $items, BackupStorage $storage, string $stagingDir): array
+    {
+        $this->step('Downloading '.$items->count().' item(s), '.TaskStep::bytes($this->sumSelectedBytes($items)).', and checking each checksum');
+        $staged = $this->transfer->download($items, $storage, $stagingDir);
+        $this->step('Downloaded; every checksum matches');
+
+        return $staged;
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Jobs\Concerns\AttachTask;
+use App\Lib\Backup\ContainerRemoval;
 use App\Lib\Backup\StoredBackupRemoval;
 use App\Models\Backup as BackupRecord;
 use App\Models\BackupContainer;
@@ -43,6 +44,7 @@ class DeleteBackupContainer implements ShouldQueue
                 return;
             }
 
+            ContainerRemoval::assertBackupsDeletable($container, $container->backups()->count());
             foreach ($container->backups()->with('container')->get() as $backup) {
                 $this->deleteBackup($backup);
             }

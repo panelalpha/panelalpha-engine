@@ -41,6 +41,27 @@ class RestoreBackupIntoJobTest extends TestCase
         $this->assertSame($target->id, $target->fresh()->id);
     }
 
+    public function test_the_restores_steps_and_its_failure_are_written_to_the_task_log(): void
+    {
+        $source = $this->user('alice');
+        $this->user('bob');
+        $backup = $this->backup($source);
+        app()->instance(ProjectRestore::class, $this->fakeRestore(new RuntimeException('restore blew up')));
+        $task = \App\Models\Task::start(jobType: RestoreBackupInto::class, queue: 'default', username: 'bob');
+
+        try {
+            (new RestoreBackupInto($backup->id, 'bob'))->attachTask($task)->handle();
+            $this->fail('Expected the restore failure.');
+        } catch (RuntimeException) {
+        }
+
+        $messages = array_map(
+            static fn (string $log): string => (string) (json_decode($log, true)['msg'] ?? $log),
+            \App\Models\TaskLog::query()->where('task_id', $task->id)->orderBy('id')->pluck('log')->all(),
+        );
+        $this->assertSame(['a step of the restore', 'Failed: restore blew up'], $messages);
+    }
+
     public function test_a_backup_that_no_longer_exists_fails_the_job(): void
     {
         $this->expectException(RuntimeException::class);
@@ -91,8 +112,11 @@ class RestoreBackupIntoJobTest extends TestCase
 
             public function __construct(private ?RuntimeException $failure = null) {}
 
-            public function restore(User $source, BackupRecord $record, User $target): void
+            public function restore(User $source, BackupRecord $record, User $target, ?callable $log = null): void
             {
+                if ($log !== null) {
+                    $log('a step of the restore');
+                }
                 if ($this->failure !== null) {
                     throw $this->failure;
                 }

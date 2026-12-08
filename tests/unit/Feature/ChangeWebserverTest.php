@@ -48,4 +48,30 @@ class ChangeWebserverTest extends TestCase
             'The LiteSpeed serial number is invalid.'
         );
     }
+
+    public function test_php_webserver_rejects_a_serial_number_for_anything_but_litespeed(): void
+    {
+        $this->authenticate();
+        foreach (['account', 'nginx', 'openlitespeed'] as $phpWebserver) {
+            $response = $this->putJson('/api/system/php-webserver', [
+                'php_webserver' => $phpWebserver,
+                'serial_number' => 'ABC-123',
+            ]);
+
+            $response->assertStatus(422);
+            $response->assertJsonValidationErrors(['serial_number']);
+        }
+    }
+
+    public function test_php_webserver_refuses_an_invalid_litespeed_serial_number(): void
+    {
+        $this->authenticate();
+        $response = $this->putJson('/api/system/php-webserver', [
+            'php_webserver' => 'litespeed',
+            'serial_number' => 'invalid-serial-number',
+        ]);
+
+        $response->assertStatus(422);
+        $response->assertJsonPath('errors.serial_number.0', 'The LiteSpeed serial number is invalid.');
+    }
 }

@@ -18,23 +18,32 @@ use Tests\Support\LocalRoot;
  */
 class StorageReclaimAfterDiskLimitTest extends TestCase
 {
-    private function reclaim(bool $idle): StorageReclaim
+    /**
+     * @param  list<bool>  $idle  what canAggressivelyReclaim() answers, in turn; the last answer repeats
+     * @param  bool  $firstDeploy  whether the account takes a first deploy's stack down
+     */
+    private function reclaim(array $idle, bool $firstDeploy = false): StorageReclaim
     {
+        $calls = new \ArrayObject();
+        $dind = $this->createStub(Dind::class);
+        $dind->method('takeDownFirstDeployStack')->willReturnCallback(static function () use ($calls, $firstDeploy): bool {
+            $calls[] = 'take the first deploy down';
+
+            return $firstDeploy;
+        });
         $inner = $this->createStub(InnerDocker::class);
-        $inner->method('dind')->willReturn($this->createStub(Dind::class));
+        $inner->method('dind')->willReturn($dind);
 
-        return new class ($inner, $idle) extends StorageReclaim {
-            /** @var list<string> */
-            public array $calls = [];
-
-            public function __construct(InnerDocker $inner, private bool $idle)
+        return new class ($inner, $idle, $calls) extends StorageReclaim {
+            /** @param list<bool> $idle */
+            public function __construct(InnerDocker $inner, private array $idle, public \ArrayObject $calls)
             {
                 parent::__construct($inner);
             }
 
             public function canAggressivelyReclaim(): bool
             {
-                return $this->idle;
+                return count($this->idle) > 1 ? array_shift($this->idle) : $this->idle[0];
             }
 
             public function reclaim(bool $emergency): void
@@ -51,14 +60,36 @@ class StorageReclaimAfterDiskLimitTest extends TestCase
 
     public function test_an_idle_account_restarts_its_daemon_before_pruning_everything(): void
     {
-        $reclaim = $this->reclaim(true);
+        $reclaim = $this->reclaim([true]);
 
         $reclaim->reclaimAfterDiskLimit();
 
-        $this->assertSame(['restart dockerd', 'prune everything (emergency)'], $reclaim->calls);
+        $this->assertSame(['restart dockerd', 'prune everything (emergency)'], $reclaim->calls->getArrayCopy());
     }
 
-    public function test_a_running_app_keeps_its_daemon_and_its_images(): void
+    /** Measured on 2.4.1: left up, the stack kept 1.8G of images in an account limited to 1.5G after the failure. */
+    public function test_a_first_deploy_takes_its_half_started_stack_down_then_prunes_everything(): void
+    {
+        $reclaim = $this->reclaim([false, true], firstDeploy: true);
+
+        $reclaim->reclaimAfterDiskLimit();
+
+        $this->assertSame(
+            ['take the first deploy down', 'restart dockerd', 'prune everything (emergency)'],
+            $reclaim->calls->getArrayCopy()
+        );
+    }
+
+    public function test_a_first_deploy_whose_containers_outlive_the_down_keeps_its_daemon(): void
+    {
+        $reclaim = $this->reclaim([false], firstDeploy: true);
+
+        $reclaim->reclaimAfterDiskLimit();
+
+        $this->assertSame(['take the first deploy down'], $reclaim->calls->getArrayCopy());
+    }
+
+    public function test_a_redeploys_running_app_keeps_its_daemon_and_its_images(): void
     {
         $asked = [];
         $system = $this->createStub(System::class);

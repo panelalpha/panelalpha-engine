@@ -219,6 +219,9 @@ check "--reinstall lets the running commit through" "continued exit:0" "$(REINST
 check "--reinstall does not let an older one through" "exit:101" "$(REINSTALL=1 guard 2.2.0)"
 check "--update-engine with --repo reinstalls the running commit" "continued exit:0" "$(UPDATE_ENGINE=1 guard 2.3.0 "$SAME" | tr '\n' ' ' | sed 's/ $//')"
 check "--update-engine does not let an older one through" "exit:101" "$(UPDATE_ENGINE=1 guard 2.2.0)"
+UPDATE_ENGINE=1 guard 2.3.0 "$SAME" >/dev/null
+check "and says which version and commit it installs again" "yes" \
+    "$(yesno grep -q 'Already on 2.3.0 (aaaaaaaa), the commit main names: installing it again' "$W/guard-out")"
 check "an unreadable target is refused" "exit:101" "$(guard '')"
 check "an unknown running version does not block a repair" "continued exit:0" "$(RUNNING='' guard 2.2.0 | tr '\n' ' ' | sed 's/ $//')"
 check "an install records the version it installs" "continued exit:0" "$(ENGINE_OP=install guard 2.2.0 | tr '\n' ' ' | sed 's/ $//')"

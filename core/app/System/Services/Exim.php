@@ -45,6 +45,9 @@ class Exim
      */
     public const UNNAMED_SENDER = 'panelalpha-sender.invalid';
 
+    /** The router the engine writes: mail to the name it sends as, which has no mailbox anywhere, is taken and dropped. */
+    public const OWN_SENDER_ROUTER = 'panelalpha_own_sender_discard';
+
     /** How long a domain's A and AAAA answer is reused: the map is rewritten every minute, DNS is asked far less. */
     public const SENDER_DNS_TTL_SECONDS = 600;
 
@@ -66,6 +69,7 @@ class Exim
         $changed = $this->writePasswdClient($config) || $changed;
         $changed = $this->writeRewriteConfIfChanged() || $changed;
         $changed = $this->writeTransportConf($config) || $changed;
+        $changed = $this->writeRouterConfIfChanged() || $changed;
         $this->refreshSenderMap();
 
         if ($changed) {
@@ -88,6 +92,7 @@ class Exim
             'dc_readhost' => $config['sender_domain'],
             'dc_eximconfig_configtype' => $type,
             'dc_smarthost' => $smarthost,
+            'dc_other_hostnames' => $this->ownSenderDomainList(),
             ...$this->networkSettings(),
         ];
         $updateConf = Blade::render($updateConfTemplate, $templateVars);
@@ -419,14 +424,20 @@ class Exim
 
         $lines = array_filter(
             explode("\n", rtrim($current, "\n")),
-            fn (string $line) => ! preg_match('/^(dc_local_interfaces|dc_relay_nets|dc_readhost)=/', $line)
+            fn (string $line) => ! preg_match('/^(dc_local_interfaces|dc_relay_nets|dc_readhost|dc_other_hostnames)=/', $line)
         );
-        foreach ([...$this->networkSettings(), 'dc_readhost' => $this->eximConfig()['sender_domain']] as $key => $value) {
+        $engineLines = [
+            ...$this->networkSettings(),
+            'dc_readhost' => $this->eximConfig()['sender_domain'],
+            'dc_other_hostnames' => $this->ownSenderDomainList(),
+        ];
+        foreach ($engineLines as $key => $value) {
             $lines[] = "{$key}='{$value}'";
         }
         $updateConf = implode("\n", $lines)."\n";
         $changed = $this->writeConfigFileIfChanged($path, $current, $updateConf);
         $changed = $this->writeRewriteConfIfChanged() || $changed;
+        $changed = $this->writeRouterConfIfChanged() || $changed;
         $this->refreshSenderMap();
 
         if ($changed) {
@@ -448,6 +459,50 @@ class Exim
     private function writeRewriteConfIfChanged(): bool
     {
         return $this->installIfChanged($this->system->engineDirPath().'/config/exim/rewrite.conf', $this->rewriteConf());
+    }
+
+    private function writeRouterConfIfChanged(): bool
+    {
+        return $this->installIfChanged($this->system->engineDirPath().'/config/exim/router.conf', $this->routerConf());
+    }
+
+    /**
+     * The names mail is sent as that nobody receives mail for: a name under panelalpha.direct (`<address>.panelalpha.direct`),
+     * which has no MX and points at this host, where Exim takes no mail from outside, so a bounce or a reply to it would
+     * sit in the queue. A sending domain of the operator's own may have real mailboxes elsewhere: never listed.
+     *
+     * @return list<string>
+     */
+    public function ownSenderDomains(): array
+    {
+        $name = $this->senderName();
+
+        return str_ends_with($name, '.'.DomainPlan::PANELALPHA_DIRECT) ? [$name] : [];
+    }
+
+    /** Exim's local domains beyond its own hostname (`dc_other_hostnames`), colon-separated. */
+    private function ownSenderDomainList(): string
+    {
+        return implode(':', $this->ownSenderDomains());
+    }
+
+    /**
+     * Debian's routers deliver a local domain's address to a local user only; this one, after them, takes every other
+     * address at the names {@see ownSenderDomains()} lists and drops it, so nothing for them is queued or bounced again.
+     */
+    private function routerConf(): string
+    {
+        $domains = $this->ownSenderDomains();
+        if ($domains === []) {
+            return '';
+        }
+
+        return "# Written by the engine: mail to the name it sends as is taken and dropped, as no one receives mail there.\n"
+            .self::OWN_SENDER_ROUTER.":\n"
+            .'  debug_print = "R: '.self::OWN_SENDER_ROUTER." for \$local_part@\$domain\"\n"
+            ."  driver = redirect\n"
+            .'  domains = '.implode(' : ', $domains)."\n"
+            ."  data = :blackhole:\n";
     }
 
     private function installIfChanged(string $path, string $contents): bool

@@ -86,6 +86,10 @@ final class MainDomainRename
      * A vhost is rendered from the rules named after it, so a failure puts the routing back
      * before the old vhost is rendered again.
      *
+     * The host is rendered once: the new name is put in place and the old one taken off without a render, and only
+     * the row swap is followed by one ({@see republishOnHost()}). (Open)LiteSpeed rewrite every site from the saved
+     * rows and restart on each rewrite, so the three renders this used to make cost minutes on a host with many sites.
+     *
      * @param  list<array<string, mixed>>  $routing
      */
     private static function moveDomain(User $user, Domain $domain, Domain $newDomain, array $routing, string $oldFqdn, string $newFqdn): void
@@ -95,7 +99,7 @@ final class MainDomainRename
         $newVhost = self::projectVhost($newDomain);
         try {
             self::retargetRouting($user, $oldFqdn, $newFqdn);
-            $newVhost->create();
+            $newVhost->create(renderOnHost: false);
         } catch (\Throwable $e) {
             self::restoreRouting($user, $routing, $oldFqdn, $newFqdn);
             throw $e;
@@ -110,8 +114,24 @@ final class MainDomainRename
             self::restoreVhosts($oldVhost, $newVhost);
             throw $e;
         }
+        self::republishOnHost($newVhost, $newFqdn);
         self::releaseTunnels($oldNameTunnels);
         self::expireTunnels($user, $expiredTunnels);
+    }
+
+    /**
+     * The rename's one host render, with the old row gone and the new one saved: (Open)LiteSpeed render every site from
+     * the saved rows, so the new name is on its listener and the old name is pruned here. The rename itself is done, so
+     * a failure is reported and left to `pae project:domain:rebuild` rather than undoing it.
+     */
+    private static function republishOnHost(ProjectDomain $vhost, string $newFqdn): void
+    {
+        try {
+            $vhost->republishOnHost();
+        } catch (\Throwable $e) {
+            Log::error("Rendering {$newFqdn} on the webserver after a rename failed; "
+                .'`pae project:domain:rebuild` puts it back: '.$e->getMessage());
+        }
     }
 
     private static function projectVhost(Domain $domain): ProjectDomain
@@ -156,7 +176,7 @@ final class MainDomainRename
     private static function deleteVhostIgnoringFailure(ProjectDomain $vhost): void
     {
         try {
-            $vhost->delete(keepCertificate: true);
+            $vhost->delete(keepCertificate: true, renderOnHost: false);
         } catch (\Throwable $e) {
             Log::warning("Could not delete the old vhost of {$vhost->model()->domain} during a rename: ".$e->getMessage());
         }

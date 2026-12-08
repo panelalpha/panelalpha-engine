@@ -2,10 +2,14 @@
 
 namespace App\Http\Requests;
 
+use App\Lib\Backup\Stored\ProjectBackupRestore;
+use App\Lib\Backup\Stored\StoredBackup;
+use App\Lib\Backup\Template\TemplateRestore;
 use App\Lib\Project\Create\CreateBody;
 use App\Lib\Project\Create\CreateFields;
 use App\Lib\Project\Create\CreateShape;
 use App\Lib\Project\Create\ProjectSpec;
+use App\Lib\Project\Create\SourceSpec;
 use App\Lib\Project\NewProjectRules;
 use Illuminate\Contracts\Validation\Validator;
 
@@ -28,9 +32,33 @@ class ProjectCreateRequest extends UserStoreRequest
 
         $this->body = CreateBody::forCreate($this->all());
         $this->body->assertWellFormed();
-        $flat = $this->body->flat();
+        $flat = [...$this->body->flat(), ...$this->storedRuntime()];
         [$changes] = NewProjectRules::normalised($flat, $this->hostMemory());
         $this->replace(array_replace($flat, $changes));
+    }
+
+    /**
+     * A template or a backup in a store decides the new project's kind, so its limits are checked as that kind takes them.
+     *
+     * @return array<string, ?string>
+     */
+    private function storedRuntime(): array
+    {
+        $source = $this->body?->source();
+        if ($source === null || ! in_array($source->type, CreateShape::STORED_SOURCE_TYPES, true)) {
+            return [];
+        }
+
+        return ['template' => self::stored($source)->manifest->runsInContainers() ? CreateShape::templateFor(CreateShape::RUNTIME_CONTAINER) : null];
+    }
+
+    private static function stored(SourceSpec $source): StoredBackup
+    {
+        if ($source->type === CreateShape::SOURCE_BACKUP) {
+            return app(ProjectBackupRestore::class)->resolve($source->templateContainer(), $source->backupProject(), $source->backupId());
+        }
+
+        return app(TemplateRestore::class)->resolve($source->templateContainer(), $source->templateName(), $source->templateWordpress())[0];
     }
 
     public function rules(): array

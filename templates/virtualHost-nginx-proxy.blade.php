@@ -21,8 +21,17 @@ server {
     access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/access.log combined;
     access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/bytes.log bytes;
     error_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/error.log error;
+@if (!empty($ip_access_enabled))
+    # The project's IP rules; the ACME challenge and the error pages stay open (allow all there).
+@foreach ($ip_access_directives as $directive)
+    {!! $directive !!}
+@endforeach
+@endif
 @if (!empty($http_acme_challenges_enabled))
     location ^~ /.well-known/acme-challenge/ {
+@if (!empty($ip_access_enabled))
+        allow all;
+@endif
         alias {{ $http_acme_challenges_dir }}/;
         default_type text/plain;
     }
@@ -36,8 +45,9 @@ server {
 @if (!empty($cookie_isolation_server))
     {!! $cookie_isolation_server !!}
 @endif
-    # The per-domain PHP settings the engine writes into the document root.
-    location ~ /\.user\.ini$ {
+    # Files in the document root never served: the per-domain PHP settings the engine writes there, and logs, database
+    # dumps and backups a site or a plugin leaves in it (WordPress's wp-content/debug.log, with its stack traces).
+    location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ {
         return 404;
     }
     location / {
@@ -73,14 +83,22 @@ server {
             proxy_set_header Connection $pa_connection_upgrade;
             proxy_read_timeout 3600s;
             proxy_send_timeout 3600s;
+@if (!empty($php_server_upstream))
+            # The shared PHP server behind this front serves the site from /home.
+            proxy_pass http://{{ $php_server_upstream }};
+@else
             set $userhost {{ $user }};
             proxy_pass http://$userhost:{{ $app_port }};
+@endif
         @endif
     }
 @if (!empty($site_password_enabled))
 {!! $site_password_locations !!}
 @endif
     location /{{ $user }}-error-pages/ {
+@if (!empty($ip_access_enabled))
+        allow all;
+@endif
         alias /opt/panelalpha/shared-hosting/webserver-config/error-pages/;
         internal;
     }
@@ -164,6 +182,12 @@ server {
         access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/access.log combined;
         access_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/bytes.log bytes;
         error_log /opt/panelalpha/shared-hosting/webserver-logs/nginx-proxy/{{ $domain }}/error.log error;
+@if (!empty($ip_access_enabled))
+        # The project's IP rules; the ACME challenge and the error pages stay open (allow all there).
+@foreach ($ip_access_directives as $directive)
+        {!! $directive !!}
+@endforeach
+@endif
         # Connection: upgrade only when the client asked to upgrade. Set per server,
         # not in a main-config map, so a vhost never needs a newer nginx.conf.
         set $pa_connection_upgrade "";
@@ -173,7 +197,7 @@ server {
 @if (!empty($cookie_isolation_server))
         {!! $cookie_isolation_server !!}
 @endif
-        location ~ /\.user\.ini$ {
+        location ~* (?:\.(?:log|sql|bak)|\.sql\.gz|/\.user\.ini)$ {
             return 404;
         }
         location / {
@@ -209,18 +233,26 @@ server {
                 proxy_send_timeout 3600s;
                 proxy_ssl_server_name on;
                 proxy_ssl_name $host;
+@if (!empty($php_server_upstream))
+                # The shared PHP server behind this front: plain HTTP, X-Forwarded-Proto tells it the visitor used TLS.
+                proxy_pass http://{{ $php_server_upstream }};
+@else
                 set $userhost {{ $user }};
                 @if($app_ssl_port == 443)
                 proxy_pass https://$userhost:{{ $app_ssl_port }};
                 @else
                 proxy_pass http://$userhost:{{ $app_ssl_port }};
                 @endif
+@endif
             @endif
         }
 @if (!empty($site_password_enabled))
 {!! $site_password_locations !!}
 @endif
         location /{{ $user }}-error-pages/ {
+@if (!empty($ip_access_enabled))
+            allow all;
+@endif
             alias /opt/panelalpha/shared-hosting/webserver-config/error-pages/;
             internal;
         }

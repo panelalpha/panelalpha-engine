@@ -11,7 +11,6 @@ use App\Http\Resources\BackupCollection;
 use App\Http\Resources\BackupResource;
 use App\Http\Resources\UserResource;
 use App\Integrations\Storage\BackupStorage;
-use App\Integrations\Storage\Local;
 use App\Jobs\CreateBackup;
 use App\Jobs\DeleteBackup;
 use App\Jobs\RestoreBackup;
@@ -33,6 +32,11 @@ class BackupController extends Controller
     #[OA\Get(
         path: '/projects/{username}/backups',
         summary: 'List backups for a project',
+        description: 'The project\'s backups, newest first. Each carries `encryption`, how the secret values of its '
+            .'manifest are sealed, as the engine recorded it when it wrote the manifest (no store is read): null for '
+            .'plain, `{cipher, key_fingerprint, readable}` for one sealed with a backup key, or `{"recorded": false}` '
+            .'for a backup written before the engine recorded this, which is unknown and not plain. A token scoped to '
+            .'the project sees it too: a fingerprint names a key and is not one.',
         security: [['bearerAuth' => []]],
         tags: ['Backups'],
         parameters: [
@@ -71,7 +75,7 @@ class BackupController extends Controller
         security: [['bearerAuth' => []]],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             properties: [
-                new OA\Property(property: 'container', description: 'Backup container id or name; one that does not exist answers 422 `container_not_found`. Without it the default store is used (`default_backup_container` in GET /system/info); a host with no default answers 422 `no_default_container`.', type: 'string'),
+                new OA\Property(property: 'container', description: 'Backup container id or name; one that does not exist answers 422 `container_not_found`. Without it the default store is used (`default_backup_container` in GET /system/info); a host with no default answers 422 `no_default_container`. A read-only store answers 409 `backup_container_read_only`.', type: 'string'),
                 new OA\Property(property: 'files', description: 'Include the project files (default true).', type: 'boolean'),
                 new OA\Property(property: 'databases', description: 'Include the databases; on DinD this also includes the volumes (default true).', type: 'boolean'),
                 new OA\Property(property: 'note', description: 'Free-form note shown with the backup.', type: 'string', nullable: true, maxLength: 255),
@@ -99,6 +103,7 @@ class BackupController extends Controller
 
         $container = $request->backupContainer()
             ?? throw ProblemException::one('container', 'container_not_found', 'Backup container not found');
+        $container->assertWritable("no backup of '{$user->username}' was taken into it");
 
         $backup = BackupRecord::prepare($user, $container, 'api', $contents, $request->note());
         $task = Task::start(
@@ -232,7 +237,16 @@ class BackupController extends Controller
             .'the new project\'s login and domain, and a database beside the application\'s keeps the password of each '
             .'login that uses it, under the new prefix, with its names changed in the restored files and env vars; '
             .'one whose login does not sign in with mysql_native_password is refused with 422 '
-            .'`restore_into_database_unsupported`, naming it. `limits` and `settings` give the new project its '
+            .'`restore_into_database_unsupported`, naming it. A backup holding PostgreSQL databases is restored only into '
+            .'the project it was taken of, and refused with 422 `restore_into_pgsql_unsupported`. The account\'s '
+            .'~/.panelalpha, where an application '
+            .'keeps the settings it starts with, comes from the backup, or from the source\'s account as it is now '
+            .'for a backup taken before backups held it, and a WordPress in the project\'s containers gets its '
+            .'addresses on the new domain. What the restored files and dumps name of the source, its databases and '
+            .'logins, deploy fields, environment, application database password, address and domain, is read from the '
+            .'backup\'s manifest, as the source was when the backup was taken; a backup without a manifest is read from '
+            .'the source as it is now. A manifest sealed with a backup key this engine does not hold is refused with '
+            .'409 `backup_key_mismatch`, naming its `key_fingerprint`. `limits` and `settings` give the new project its '
             .'resource limits and hosting settings as POST /projects takes them (or the flat create\'s '
             .'`disk_space_limit`, `memory_limit`, `php_fpm_pool_settings`, ... instead of the objects), checked as '
             .'the new project\'s kind takes them; they are in force before the project is provisioned, so the restore '
@@ -274,8 +288,8 @@ class BackupController extends Controller
         responses: [
             new OA\Response(response: 202, description: 'Restore accepted; the new project is in the body', content: new OA\JsonContent(ref: '#/components/schemas/User')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'Backup is not completed, or a database or database user the new project would get already exists', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 422, description: 'Validation error, `backup_exceeds_disk_limit` or `restore_into_database_unsupported`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'Backup is not completed, its manifest is sealed with a backup key this engine does not hold (`backup_key_mismatch`), or a database or database user the new project would get already exists', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'Validation error, `backup_exceeds_disk_limit`, `restore_into_database_unsupported` or `restore_into_pgsql_unsupported`', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function restoreInto(string $username, string $id, BackupRestoreIntoRequest $request, ProjectRestore $restore): JsonResponse
@@ -310,6 +324,7 @@ class BackupController extends Controller
         responses: [
             new OA\Response(response: 202, description: 'Delete accepted', content: new OA\JsonContent(ref: '#/components/schemas/Backup')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: '`backup_container_read_only`: the backup is in a read-only store, so it stays', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
     )]
     public function destroy(string $username, string $id): JsonResponse
@@ -317,6 +332,7 @@ class BackupController extends Controller
         $user = $this->projectOr404($username);
 
         $backup = $this->backupOr404($user, $id);
+        $backup->container?->assertWritable("backup {$backup->id} was not deleted");
 
         $backup->setDeleteStatus('pending');
         $backup->error = null;
@@ -348,7 +364,7 @@ class BackupController extends Controller
             new OA\Parameter(name: 'item', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
         ],
         responses: [
-            new OA\Response(response: 200, description: 'Backup item stream', content: new OA\MediaType(mediaType: 'application/gzip', schema: new OA\Schema(type: 'string', format: 'binary'))),
+            new OA\Response(response: 200, description: 'Backup item stream: gzip archives and dumps, and `manifest.json` as JSON', content: new OA\MediaType(mediaType: 'application/gzip', schema: new OA\Schema(type: 'string', format: 'binary'))),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 409, description: 'Backup is not completed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
         ],
@@ -373,9 +389,10 @@ class BackupController extends Controller
             return new JsonResponse(['message' => "Backup object not found: {$remotePath}"], 404);
         }
         $filename = $username.'-backup-'.$backup->id.'-'.basename($remotePath);
-        if ($storage instanceof Local) {
-            $response = response()->download($storage->path($remotePath), $filename);
-            $response->headers->set('Content-Type', 'application/gzip');
+        $localPath = $backup->container->localPath($remotePath);
+        if ($localPath !== null) {
+            $response = response()->download($localPath, $filename);
+            $response->headers->set('Content-Type', $backupItem->contentType());
 
             return $response;
         }
@@ -384,7 +401,7 @@ class BackupController extends Controller
             $this->streamBody($storage, $remotePath),
             $filename,
             [
-                'Content-Type' => 'application/gzip',
+                'Content-Type' => $backupItem->contentType(),
                 'Content-Length' => (string) $storage->size($remotePath),
                 'Accept-Ranges' => 'none',
             ],

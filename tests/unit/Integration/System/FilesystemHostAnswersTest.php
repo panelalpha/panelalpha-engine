@@ -77,6 +77,32 @@ class FilesystemHostAnswersTest extends TestCase
         $this->assertContains(['chmod', '--', '640', '/opt/target/conf/site.conf'], $this->plainCommands());
     }
 
+    /**
+     * The ionCube loader every account's php-fpm maps comes from the template: a rebuild that `cp`s it over the mapped
+     * file rewrites the pages php-fpm runs and its workers crash with SIGSEGV. It is staged beside and renamed over.
+     */
+    public function test_a_shared_object_from_a_template_is_replaced_never_rewritten_in_place(): void
+    {
+        $template = $this->root . '/template';
+        mkdir($template . '/php/ext/ioncube', 0777, true);
+        file_put_contents($template . '/php/ext/ioncube/ioncube_loader_lin_8.4.so', "\x7fELF loader");
+        file_put_contents($template . '/static.txt', 'as is');
+
+        $this->filesystem()->makeDirFromTemplate('/opt/target', $template, []);
+
+        $loader = '/opt/target/php/ext/ioncube/ioncube_loader_lin_8.4.so';
+        $copies = array_values(array_filter($this->plainCommands(), static fn (array $c): bool => $c[0] === 'cp'));
+        $renames = array_values(array_filter($this->plainCommands(), static fn (array $c): bool => $c[0] === 'mv'));
+        $loaderCopy = array_values(array_filter($copies, static fn (array $c): bool => str_contains((string) end($c), 'ioncube')));
+
+        $this->assertCount(1, $loaderCopy);
+        $staged = (string) end($loaderCopy[0]);
+        $this->assertMatchesRegularExpression('~^' . preg_quote($loader, '~') . '\.tmp-[0-9a-f]{16}$~', $staged);
+        $this->assertSame("\x7fELF loader", $this->copied[$staged]);
+        $this->assertSame([['mv', '-T', '--', $staged, $loader]], $renames);
+        $this->assertSame('as is', $this->copied['/opt/target/static.txt'], 'any other file is still copied as before');
+    }
+
     public function test_a_home_path_the_broker_cannot_resolve_reads_as_nothing(): void
     {
         $this->answers['files.existingRealPaths'] = FakeProcess::of(1);

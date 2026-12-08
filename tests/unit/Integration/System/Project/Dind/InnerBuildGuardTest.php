@@ -3,6 +3,7 @@
 namespace Tests\Integration\System\Project\Dind;
 
 use App\Lib\Deploy\Dind\DindHostBuilder;
+use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\Dind\InnerBuildLimit;
 use App\Lib\Deploy\Engine\ContainerEngine;
 use App\Models\User;
@@ -112,6 +113,32 @@ class InnerBuildGuardTest extends TestCase
 
         $this->assertCount(2, $this->commands);
         Log::shouldHaveReceived('warning')->with('Could not stop the image build guard for alice: No such container: alice')->once();
+    }
+
+    /** The failure sentence and the report name the figure the build had; a guard never set names none. */
+    public function test_the_deploy_keeps_the_figure_the_build_had(): void
+    {
+        $logger = DeployLogger::start('alice');
+        try {
+            (new InnerBuildGuard($this->project('8192m', 4096)))->during(static fn () => null);
+            $this->assertSame(4096, $logger->imageBuildMemory());
+        } finally {
+            $logger->finish(DeployLogger::STATUS_SUCCESS);
+            DeployLogger::deleteUserLogs('alice');
+        }
+    }
+
+    public function test_a_guard_that_cannot_be_set_names_no_figure(): void
+    {
+        $this->failApply = new \RuntimeException('mkdir: cannot create directory: Read-only file system');
+        $logger = DeployLogger::start('alice');
+        try {
+            (new InnerBuildGuard($this->project('8192m', 4096)))->during(static fn () => null);
+            $this->assertNull($logger->imageBuildMemory());
+        } finally {
+            $logger->finish(DeployLogger::STATUS_SUCCESS);
+            DeployLogger::deleteUserLogs('alice');
+        }
     }
 
     public function test_the_deploy_log_line_names_the_figure(): void

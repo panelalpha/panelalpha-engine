@@ -15,13 +15,19 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../scripts" && pwd)"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-for fn in installer_error_message installer_signal_name; do
+for fn in installer_error_message installer_signal_name random_alnum; do
     sed -n "/^${fn}() {/,/^}\$/p" "${SCRIPT_DIR}/installer.sh" >>"${WORK_DIR}/funcs.sh"
 done
 sed -n '/^repo_label() {/,/^finish_installation() {/p' "${SCRIPT_DIR}/installer.sh" \
     | head -n -1 >>"${WORK_DIR}/funcs.sh"
 # shellcheck source=/dev/null
 source "${WORK_DIR}/funcs.sh"
+# The edition-image half of the same functions reads these; a --repo run has none.
+DEPLOY_IMAGE=''
+# A finished install: its pae commands are there (engine_install_unfinished).
+PAE_ARTISAN_PATH="${WORK_DIR}/pae-artisan"
+printf '#!/bin/sh\n' >"$PAE_ARTISAN_PATH" && chmod +x "$PAE_ARTISAN_PATH"
+PANEL_EDITION_PAID=0
 
 failures=0
 pass() { echo "PASS: $1"; }
@@ -274,7 +280,7 @@ case "$args" in
 esac
 reported=$(report_deployed_project 2>&1)
 case "$reported" in
-*'to create your account in the panel'"'"'s setup wizard'*) pass 'the outro sends the owner to the setup wizard' ;;
+*'to create your admin account in the panel'"'"'s setup wizard'*) pass 'the outro sends the owner to the setup wizard' ;;
 *) fail 'the outro sends the owner to the setup wizard' 'setup wizard' "$reported" ;;
 esac
 DEPLOY_ENV_VARS=()
@@ -363,6 +369,28 @@ sample=$(printf '%s\n' '' '' 'In ProjectCreator.php line 371:' '                
     '  docker: not found  ' '                     ' '')
 expect 'reason from an uncaught exception' 'docker: not found' "$(deploy_error_reason "$sample")"
 
+# A develop engine (2.5.0) is not offered the older 2.4.1 release as an update.
+if engine_update_available 2.5.0 2b68c7a8 2.4.1 695d1f3d; then
+    fail 'older release → no update' 'not available' 'available'
+else
+    pass 'older release → no update'
+fi
+if engine_update_available 2.5.0 '' 2.4.1 695d1f3d; then
+    fail 'older release, unknown local sha → no update' 'not available' 'available'
+else
+    pass 'older release, unknown local sha → no update'
+fi
+if engine_update_available 2.4.1 695d1f3d 2.5.0 2b68c7a8; then
+    pass 'newer release → update'
+else
+    fail 'newer release → update' 'available' 'not'
+fi
+if engine_update_available 2.5.0 2b68c7a8 2.10.0 aaaaaaaa; then
+    pass 'newer release compares as versions, not text (2.10.0 > 2.5.0)'
+else
+    fail 'newer release compares as versions, not text (2.10.0 > 2.5.0)' 'available' 'not'
+fi
+
 # ---- decide_repo_deploy_mode -----------------------------------------------
 
 PANELALPHA_DIR="${WORK_DIR}/pa"
@@ -373,6 +401,22 @@ PANELALPHA_ENGINE_VERSION='main'
 ENGINE_OP='update'
 UPDATE_ENGINE=0
 DEPLOY_ONLY=0
+
+# The real peek, against a local repository: a branch ref reads its version, not "unknown (<sha>)".
+if command -v git >/dev/null 2>&1; then
+    PEEK_REPO="${WORK_DIR}/engine-src"
+    mkdir -p "${PEEK_REPO}/core/config"
+    printf "<?php\n\nreturn [\n    'version' => '2.5.0',\n];\n" >"${PEEK_REPO}/core/config/system.php"
+    git -C "$PEEK_REPO" init -q
+    git -C "$PEEK_REPO" add -A
+    git -C "$PEEK_REPO" -c user.name=t -c user.email=t@example.test commit -qm init
+    git -C "$PEEK_REPO" branch -m test/c-plus-fixes-10
+    peek_sha=$(git -C "$PEEK_REPO" rev-parse --short=8 HEAD)
+    ENGINE_REPO="file://${PEEK_REPO}" PANELALPHA_ENGINE_VERSION='test/c-plus-fixes-10' peek_target_engine_identity
+    expect 'the target version is read from the ref' "2.5.0 ${peek_sha}" "${PEEK_TARGET_VERSION} ${PEEK_TARGET_COMMIT}"
+    ENGINE_REPO="file://${PEEK_REPO}" PANELALPHA_ENGINE_VERSION='no-such-ref' peek_target_engine_identity
+    expect '  a ref that is not there reads as nothing' ' ' "${PEEK_TARGET_VERSION} ${PEEK_TARGET_COMMIT}"
+fi
 
 resolve_engine_version() { :; }
 detect_installed_engine_version() { printf '%s' "${STUB_INSTALLED:-}"; }
@@ -436,6 +480,19 @@ expect 'missing installed sha → not silent deploy-only path uses warning' '1' 
 case "$(cat "${WORK_DIR}/decide-unknown.out")" in
 *'2.0.1 (unknown) → 2.0.1 (b9f8c105)'*) pass 'warning shows unknown local sha' ;;
 *) fail 'warning shows unknown local sha' '2.0.1 (unknown) → 2.0.1 (b9f8c105)' "$(cat "${WORK_DIR}/decide-unknown.out")" ;;
+esac
+
+STUB_INSTALLED=2.5.0
+STUB_INSTALLED_SHA=2b68c7a8
+STUB_TARGET=v2.4.1
+STUB_TARGET_COMMIT=695d1f3d
+DEPLOY_ONLY=0
+decide_repo_deploy_mode >"${WORK_DIR}/decide-older.out" 2>&1
+expect 'older release → deploy only' '1' "$DEPLOY_ONLY"
+case "$(cat "${WORK_DIR}/decide-older.out")" in
+*'update available'* | *'--update-engine'*) fail 'older release → no update offered' 'no update notice' "$(cat "${WORK_DIR}/decide-older.out")" ;;
+*'2.5.0 (2b68c7a8) is newer than the release 2.4.1 (695d1f3d)'*) pass 'older release → no update offered' ;;
+*) fail 'older release → no update offered' 'newer than the release' "$(cat "${WORK_DIR}/decide-older.out")" ;;
 esac
 
 DEPLOY_ONLY=0

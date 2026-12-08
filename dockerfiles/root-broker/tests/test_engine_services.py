@@ -24,10 +24,13 @@ MODSECURITY = 'config/modsecurity/.custom-rules-test-0a1b2c3d4e5f'
 CONTAINERS = {
     'sites-http': 'c' * 64,
     'sites-db': 'd' * 64,
+    'sites-pgsql': '7' * 64,
     'mail': 'a' * 64,
     'sftp': 'b' * 64,
     'ftp': 'f' * 64,
     'lighthouse': '9' * 64,
+    'sites-backend': '5' * 64,
+    'sites-proxy': '4' * 64,
 }
 EMAIL = "o'brien+test@example.com"
 LOGINS = ['alice', 'bob_2']
@@ -110,12 +113,20 @@ SITES_DB_COPY = ['bash', '-c', engineservices.import_as(
     '\'alice_wp\' | ' + SITES_DB_REWRITE,
 )]
 SITES_DB_RESTORE_COPY = ['bash', '-c', engineservices.import_as('bob_app', 'bob_wp', SITES_DB_REWRITE)]
+SITES_PGSQL_DUMP = ['bash', '-c', 'set -o pipefail; pg_dump -U postgres --no-owner --no-privileges '
+                                 "--dbname='alice_app'"]
+SITES_PGSQL_RESTORE = ['bash', '-c', "set -o pipefail; psql -U postgres -q -v ON_ERROR_STOP=1 --dbname='bob_app' "
+                                    "-c 'SET ROLE \"bob_app:owner\"' -f -"]
+SITES_PGSQL_COPY = ['bash', '-c', "set -o pipefail; pg_dump -U postgres --no-owner --no-privileges --dbname='alice_app' "
+                                 "| psql -U postgres -q -v ON_ERROR_STOP=1 --dbname='bob_app' "
+                                 "-c 'SET ROLE \"bob_app:owner\"' -f -"]
 # (action, 'file' or 'dir' first value, the rest of the values, on the host, service, Cmd, Env, passing)
 EXECS = [
     ('nginxConfigTest', 'file', [], True, 'sites-http', ['nginx', '-t'], [], ()),
     ('apacheConfigTest', 'file', [], True, 'sites-http', ['apachectl', '-t'], [], ()),
     ('openTcpSockets', 'file', [], False, 'sites-http', ['cat', '/proc/net/tcp'], [], ()),
     ('nginxReload', 'file', [], False, 'sites-http', ['sh', '-c', '/etc/init.d/nginx reload'], [], ()),
+    ('nginxVersion', 'file', [], False, 'sites-http', ['sh', '-c', 'nginx -v 2>&1'], [], ()),
     ('modsecurityNginxCheck', 'file', ['{engine}/{modsecurity}'], True, 'sites-http',
      ['sh', '-c', MODSECURITY_CHECK, 'sh', '{engine}/{modsecurity}', '/panelalpha-modsecurity-check/',
       'panelalpha_check'], [], ()),
@@ -123,10 +134,26 @@ EXECS = [
      ['httpd', '-t', '-f', '{engine}/{modsecurity}/httpd.conf'], [], ()),
     ('apacheGraceful', 'file', [], False, 'sites-http', ['apachectl', '-k', 'graceful'], [], ()),
     ('apacheRestart', 'file', [], False, 'sites-http', ['apachectl', '-k', 'restart'], [], ()),
+    ('apacheVersion', 'file', [], False, 'sites-http', ['httpd', '-v'], [], ()),
     ('litespeedControl', 'file', ['condrestart'], False, 'sites-http',
      ['/usr/local/lsws/bin/lswsctrl', 'condrestart'], [], ()),
     ('litespeedVersion', 'file', [], False, 'sites-http', ['cat', '/usr/local/lsws/VERSION'], [], ()),
     ('litespeedConfigTest', 'file', [], False, 'sites-http', ['/usr/local/lsws/bin/lshttpd', '-r'], [], ()),
+    ('phpServerApacheGraceful', 'file', [], False, 'sites-backend', ['apachectl', '-k', 'graceful'], [], ()),
+    ('phpServerApacheRestart', 'file', [], False, 'sites-backend', ['apachectl', '-k', 'restart'], [], ()),
+    ('phpServerNginxReload', 'file', [], False, 'sites-backend', ['sh', '-c', '/etc/init.d/nginx reload'], [], ()),
+    ('phpServerNginxVersion', 'file', [], False, 'sites-backend', ['sh', '-c', 'nginx -v 2>&1'], [], ()),
+    ('phpServerApacheVersion', 'file', [], False, 'sites-backend', ['httpd', '-v'], [], ()),
+    ('phpServerLitespeedVersion', 'file', [], False, 'sites-backend', ['cat', '/usr/local/lsws/VERSION'], [], ()),
+    ('phpServerLitespeedControl', 'file', ['condrestart'], False, 'sites-backend',
+     ['/usr/local/lsws/bin/lswsctrl', 'condrestart'], [], ()),
+    ('proxyNginxConfigTest', 'file', [], True, 'sites-proxy', ['nginx', '-t'], [], ()),
+    ('proxyOpenTcpSockets', 'file', [], False, 'sites-proxy', ['cat', '/proc/net/tcp'], [], ()),
+    ('proxyNginxReload', 'file', [], False, 'sites-proxy', ['sh', '-c', '/etc/init.d/nginx reload'], [], ()),
+    ('proxyNginxVersion', 'file', [], False, 'sites-proxy', ['sh', '-c', 'nginx -v 2>&1'], [], ()),
+    ('proxyModsecurityNginxCheck', 'file', ['{engine}/{modsecurity}'], True, 'sites-proxy',
+     ['sh', '-c', MODSECURITY_CHECK, 'sh', '{engine}/{modsecurity}', '/panelalpha-modsecurity-check/',
+      'panelalpha_check'], [], ()),
     ('litespeedResetAdminPassword', 'file', [], False, 'sites-http', ['bash', '-c', LITESPEED_PASSWORD],
      ['PA_LITESPEED_ADMIN_PASSWORD=s3cr3t'], ('PA_LITESPEED_ADMIN_PASSWORD',)),
     ('eximUpdateConfig', 'file', [], False, 'mail', ['update-exim4.conf'], [], ()),
@@ -162,6 +189,11 @@ EXECS = [
     ('sitesDbDropTable', 'dir', ['bob_wp', 'wp_posts'], False, 'sites-db',
      ['bash', '-c', 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mariadb -uroot -e '
                     '\'DROP TABLE IF EXISTS `wp_posts`\' -- \'bob_wp\''], [], ()),
+    ('sitesPgsqlReady', 'dir', [], False, 'sites-pgsql',
+     ['pg_isready', '-q', '-h', '127.0.0.1', '-U', 'postgres'], [], ()),
+    ('sitesPgsqlDump', 'dir', ['alice_app'], False, 'sites-pgsql', SITES_PGSQL_DUMP, [], ()),
+    ('sitesPgsqlRestore', 'dir', ['bob_app'], False, 'sites-pgsql', SITES_PGSQL_RESTORE, [], ()),
+    ('sitesPgsqlCopy', 'dir', ['alice_app', 'bob_app'], False, 'sites-pgsql', SITES_PGSQL_COPY, [], ()),
 ]
 
 
@@ -262,7 +294,7 @@ class ExecTest(EngineTest):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, b'')
                 self.assertEqual(self.bodies(f'/containers/{container}/exec')[-1], {
-                    'AttachStdout': True, 'AttachStderr': True, 'AttachStdin': name in ('sitesDbRestore', 'sitesDbRestoreCopy'),
+                    'AttachStdout': True, 'AttachStderr': True, 'AttachStdin': name in ('sitesDbRestore', 'sitesDbRestoreCopy', 'sitesPgsqlRestore'),
                     'Tty': False, 'Cmd': expected, 'Env': environment,
                 })
 
@@ -334,6 +366,44 @@ class LookupTest(EngineTest):
                          result.stderr)
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.asked[0][1]).query)
         self.assertEqual(query['all'], ['1'])
+
+    def test_webserver_containers_reports_each_webserver_container_of_the_engine_stopped_ones_too(self):
+        self.routes[('GET', '/containers/json')] = (200, [
+            {'Id': '1' * 64, 'Image': 'ghcr.io/panelalpha/engine-apache:v2.5.0', 'State': 'running',
+             'Labels': {dockerapi.SERVICE: 'sites-http', 'com.panelalpha.webserver': 'apache', 'other': 'x'}},
+            {'Id': '2' * 64, 'Image': 'ghcr.io/panelalpha/app-nginx:v2.5.0', 'State': 'exited',
+             'Labels': {dockerapi.SERVICE: 'sites-proxy', 'com.panelalpha.webserver': 'nginx-proxy',
+                        'com.panelalpha.proxy-server': 'internal'}},
+            {'Id': '3' * 64, 'Labels': {dockerapi.SERVICE: 'core'}},
+        ])
+        self.routes[('GET', '/containers/' + '1' * 64 + '/json')] = (200, {
+            'RestartCount': 0, 'State': {'Status': 'running', 'StartedAt': '2026-12-06T10:00:00Z',
+                                         'FinishedAt': '0001-01-01T00:00:00Z', 'ExitCode': 0,
+                                         'Health': {'Status': 'healthy'}},
+        })
+        self.routes[('GET', '/containers/' + '2' * 64 + '/json')] = (200, {
+            'RestartCount': 2, 'State': {'Status': 'exited', 'StartedAt': '2026-12-06T09:00:00Z',
+                                         'FinishedAt': '2026-12-06T11:00:00Z', 'ExitCode': 137},
+        })
+        result = self.ask('compose.engineWebserverContainers', self.engine_file())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = [json.loads(line) for line in result.stdout.decode().splitlines()]
+        self.assertEqual(lines, [
+            {'Service': 'sites-http', 'State': 'running', 'Health': 'healthy', 'StartedAt': '2026-12-06T10:00:00Z',
+             'FinishedAt': '0001-01-01T00:00:00Z', 'ExitCode': 0, 'RestartCount': 0,
+             'Image': 'ghcr.io/panelalpha/engine-apache:v2.5.0', 'Labels': {'com.panelalpha.webserver': 'apache'}},
+            {'Service': 'sites-proxy', 'State': 'exited', 'Health': None, 'StartedAt': '2026-12-06T09:00:00Z',
+             'FinishedAt': '2026-12-06T11:00:00Z', 'ExitCode': 137, 'RestartCount': 2,
+             'Image': 'ghcr.io/panelalpha/app-nginx:v2.5.0',
+             'Labels': {'com.panelalpha.proxy-server': 'internal', 'com.panelalpha.webserver': 'nginx-proxy'}},
+        ])
+        self.assertEqual(self.filters(self.asked[0][1])['label'][0], 'com.docker.compose.project=shared-hosting')
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.asked[0][1]).query)
+        self.assertEqual(query['all'], ['1'])
+
+    def test_webserver_containers_refuses_an_accounts_file(self):
+        result = self.ask('compose.engineWebserverContainers', self.account_file())
+        self.assertNotEqual(result.returncode, 0)
 
     def test_cpu_percent_is_the_cli_s_formula_on_one_sample(self):
         self.routes[('GET', '/containers/json')] = (200, [{'Id': '1' * 64, 'Labels': {dockerapi.SERVICE: 'dind'}}])
@@ -427,6 +497,23 @@ class QueuedReloadTest(EngineTest):
                 self.assertTrue(self.wait_for(lambda: self.commands(path)[-1:] == [command]))
                 self.assertEqual(self.restarted(), [])
 
+    def test_a_php_server_reload_runs_in_sites_backend(self):
+        for reload, command in (('php-server-litespeed', ['/usr/local/lsws/bin/lswsctrl', 'condrestart']),
+                                ('php-server-apache', ['apachectl', '-k', 'graceful']),
+                                ('php-server-nginx', ['/etc/init.d/nginx', 'reload'])):
+            with self.subTest(reload=reload):
+                self.asked.clear()
+                path = f'/containers/{CONTAINERS["sites-backend"]}/exec'
+                self.routes[('POST', path)] = (201, {'Id': EXEC_ID})
+                self.routes[('POST', f'/exec/{EXEC_ID}/start')] = (101, Hijack(b''))
+                self.routes[('GET', f'/exec/{EXEC_ID}/json')] = (200, {'ExitCode': 0, 'Running': False})
+                self.assertEqual(self.ask_reload(reload).returncode, 0)
+                self.assertTrue(self.wait_for(lambda: self.commands(path)[-1:] == [command]))
+                self.assertEqual(self.commands(f'/containers/{CONTAINERS["sites-http"]}/exec'), [])
+
+    def test_a_php_server_kind_of_no_reload_is_refused(self):
+        self.assertEqual(self.ask_reload('php-server-nginx-rebind').returncode, 77)
+
     def test_a_rebinding_restart_is_refused_only_on_nginxs_own_verdict(self):
         refused = Hijack(frame(2, b'nginx: [emerg] unknown directive "bogus"\nnginx: configuration file test failed\n'))
         result = self.plain('nginx-rebind', refused)
@@ -481,13 +568,14 @@ class NativeActionsTest(unittest.TestCase):
     def test_every_native_compose_or_webserver_action_is_covered_here(self):
         covered = {f'compose.{name}' for name, *_ in EXECS}
         covered |= {'compose.runningServices', 'compose.engineRunningServices', 'compose.serviceContainers',
+                    'compose.engineWebserverContainers',
                     'compose.cpuPercent', 'compose.restart', 'webserver.queueReload',
                     'compose.engineSetEnv', 'compose.engineEnvValues'}
         self.assertEqual(self.native(), covered)
 
     def test_up_down_and_build_stay_compose(self):
         for name in ('compose.up', 'compose.down', 'compose.downWithVolumes', 'compose.build', 'compose.attach',
-                     'compose.engineUpWithoutDependencies'):
+                     'compose.engineUpWithoutDependencies', 'compose.sitesPgsqlRemove'):
             with self.subTest(action=name):
                 self.assertFalse(registry()[name].native)
 

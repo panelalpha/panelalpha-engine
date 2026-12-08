@@ -84,6 +84,21 @@ final class AccountTeardown
         }
     }
 
+    /**
+     * A deploy step stopped for disk. A first deploy's stack is taken down as a cancel takes it, since nothing served
+     * before it: what it started holds the images and keeps running, and the account stays over its limit after the
+     * failure. False for a redeploy, whose containers may be the version still serving.
+     */
+    public function takeDownFirstDeployStack(): bool
+    {
+        if ($this->isRedeploy()) {
+            return false;
+        }
+        $this->tryStep($this->project->userAppCompose()->down(false, removeOrphans: true), 120, true);
+
+        return true;
+    }
+
     /** The app ran nothing when this redeploy started: whatever it started goes back to stopped. */
     private function stoppedWhenTheRedeployStarted(): bool
     {

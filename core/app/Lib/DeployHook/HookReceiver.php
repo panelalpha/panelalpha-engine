@@ -5,6 +5,7 @@ namespace App\Lib\DeployHook;
 use App\Jobs\RunHookDelivery;
 use App\Models\DeployHook;
 use App\Models\HookDelivery;
+use App\Support\RateLimitWindow;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,6 +19,8 @@ class HookReceiver
 {
     /** Unverified requests (no recognised provider, or a bad signature) a single hook tolerates in a minute before 429. */
     private const int MAX_UNVERIFIED_REQUESTS_PER_MINUTE = 30;
+
+    private const int THROTTLE_WINDOW_SECONDS = 60;
 
     /** How long a hook remembers a signed push body it received; a replay of an older one is acted on again. */
     private const int DIGEST_RETENTION_DAYS = 90;
@@ -93,6 +96,8 @@ class HookReceiver
      */
     private function tooManyUnverified(DeployHook $hook): bool
     {
+        RateLimitWindow::forgetIfFromAnotherClock(RateLimiter::getFacadeRoot(), $this->throttleKey($hook), self::THROTTLE_WINDOW_SECONDS);
+
         return RateLimiter::tooManyAttempts($this->throttleKey($hook), self::MAX_UNVERIFIED_REQUESTS_PER_MINUTE);
     }
 
@@ -102,7 +107,7 @@ class HookReceiver
      */
     private function rejectUnproven(DeployHook $hook, string $provider, string $reason, int $status, string $message): HookResponse
     {
-        RateLimiter::hit($this->throttleKey($hook), 60);
+        RateLimiter::hit($this->throttleKey($hook), self::THROTTLE_WINDOW_SECONDS);
         $this->record($hook, $provider, null, HookDelivery::OUTCOME_REJECTED, $reason);
 
         return new HookResponse($status, ['message' => $message]);

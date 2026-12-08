@@ -19,11 +19,12 @@ An update installs only a newer release than the one running. This holds for an 
 **The websites keep running.** An update touches only what changed:
 
 - Docker is restarted only when its firewall chains are missing, for example after something cleared the server's firewall rules.
-- The webserver for your sites is restarted only when its configuration changed.
+- The webserver for your sites is reloaded onto a changed configuration, which keeps every site online. It is restarted, for a few seconds, only when it has to listen on different addresses, when the reload fails or when it is not running.
 - The SFTP service is recreated only when the start-up script a release ships for it changed, so a fix to how uploads are written reaches a server on its own. An SFTP session that is open at that moment ends.
 - The engine's own certificate is not requested again unless it is due for renewal.
 - Container projects stop for a moment only when the update upgrades Sysbox, the runtime their containers run on. Those that were running start again on their own: [Before you update to 2.4](#before-you-update-to-24).
 - While the engine's database is being migrated, its scheduler and background workers wait, so no job runs new code against the old database.
+- The [app recipes](../07-supported-projects/app-recipes.md) are downloaded again. When that fails the update still finishes, the engine keeps the recipes it has and tries again the next day.
 - The engine's own images are downloaded for the version being installed, and a newer build of them for the same version, such as one with operating system security fixes, is downloaded on the next update. An image is built on the server only when none is published for exactly that version's sources.
 
 **Existing projects are brought up to date too.** When a release changes how projects are set up, the update applies it to the projects you already have: CPU limits on running containers, the web server settings of traditional PHP hosting projects, the permissions of `wp-config.php` and clean-up of old address maps. You do nothing. The engine's configuration mounts of traditional PHP hosting projects also become read-only, but each takes effect only when its container is next recreated. To apply it at once, which restarts those sites, run `pae projects:config-mounts:restrict --all --recreate`. If one of these steps fails for some project, the update still finishes and prints a warning that names the command to run again, for example `pae projects:wp-config:restrict --all`.
@@ -131,6 +132,9 @@ The number should be higher than the one you noted in step 1. Then open one of y
 
 ## Troubleshooting
 
+**"In-place upgrade from PanelAlpha Engine 1.0 to 2.0 is not supported."**
+This VPS is still on Engine 1.0, which is moved rather than updated: see [Moving from Engine 1.0](moving-from-engine-1.md).
+
 **Support asked me to install a specific version.**
 Name it after `sh -s --`. Check your spelling before pressing Enter: a typo in the version flag quietly installs something other than the version you meant.
 
@@ -142,7 +146,7 @@ curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --versi
 An update started from the engine (the API or your assistant) is already in progress, and only one can run at a time. Wait for it to finish.
 
 **The version number did not change.**
-You already had the newest version (`Already up to date`), the newest release is older than yours (`Refusing to install`), or the update failed. The log is in `/opt/panelalpha/log/engine-updates/`. If you start updates from your assistant, the engine information it reads reports what the last update did, the version it ran on and the version it was installing, and for a run that failed or never finished, the reason and the last lines of the updater's output.
+You already had the newest version (`Already up to date`), the newest release is older than yours (`Refusing to install`), or the update failed. The log is in `/opt/panelalpha/log/engine-updates/`. The engine information your assistant reads reports what the last update did, whether it was started from your assistant or on the VPS: the version it ran on and the version it was installing, and for a run that failed or never finished, the reason. For an update started from your assistant it also shows the last lines of the updater's output.
 
 **Support asked me to install an older version, or the same one again.**
 The updater refuses both unless you say so:

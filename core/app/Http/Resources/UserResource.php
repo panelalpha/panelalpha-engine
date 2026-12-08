@@ -18,6 +18,8 @@ use App\Lib\Usage\StoredProjectUsage;
 use App\Models\User;
 use App\System\Project\Dind\AppDatabase;
 use App\System\Project\Dind\Networking;
+use App\System\Project\SiteIpAccess;
+use App\System\Project\SitePasswordProtection;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -188,6 +190,9 @@ class UserResource extends JsonResource
         $passwordProtected = ! empty($details['site_password_enabled'])
             && is_string($details['site_password_hash'] ?? null)
             && $details['site_password_hash'] !== '';
+        $passwordUsername = $passwordProtected && is_string($details[SitePasswordProtection::DETAIL_USERNAME] ?? null)
+            ? $details[SitePasswordProtection::DETAIL_USERNAME]
+            : null;
 
         unset(
             $details['git_token'],
@@ -203,6 +208,8 @@ class UserResource extends JsonResource
             $details['site_password_hash'],
             $details['site_password_enabled'],
             $details['site_password_version'],
+            $details[SitePasswordProtection::DETAIL_USERNAME],
+            $details[SiteIpAccess::DETAIL],
             $details[User::DETAIL_PROTECTED],
             $details[User::DETAIL_SYSTEM],
             $details[ProjectPublicRouting::DETAIL],
@@ -210,6 +217,7 @@ class UserResource extends JsonResource
         );
 
         $details['password_protection'] = $passwordProtected;
+        $details['password_protection_username'] = $passwordUsername;
 
         return FindingPresenter::inDetails($details, (string) $user->username);
     }

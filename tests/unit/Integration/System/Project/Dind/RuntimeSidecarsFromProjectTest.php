@@ -49,8 +49,7 @@ class RuntimeSidecarsFromProjectTest extends TestCase
 
     /**
      * Zerobyte: every service kept from its workstation file was
-     * its e2e suite. Dropping them must not drop the production variant's env
-     * too, which the app used to get with them.
+     * its e2e suite. Dropping them must not drop the production variant's env too.
      */
     public function test_a_workstation_file_left_with_only_a_test_suite_still_gives_the_app_its_env(): void
     {
@@ -155,6 +154,30 @@ class RuntimeSidecarsFromProjectTest extends TestCase
         $this->assertSame(['db', 'redis'], array_keys($result['services']));
     }
 
+    /** Apache Allura names its production stack `docker-compose-prod.yml`, with a hyphen instead of a dot. */
+    public function test_a_hyphenated_production_compose_beats_the_development_one(): void
+    {
+        $result = $this->sidecarsFromFiles([
+            'docker-compose.yml' => self::LINKACE_DEV,
+            'docker-compose-prod.yml' => self::LINKACE_PRODUCTION,
+        ]);
+
+        $this->assertSame(['db', 'redis'], array_keys($result['services']));
+    }
+
+    /** Widening the glob to hyphenated names must not read an override as a stack template. */
+    public function test_a_hyphenated_override_is_not_a_template(): void
+    {
+        // The workstation file keeps nothing, so the template ladder runs and would adopt the override.
+        $result = $this->sidecarsFromFiles([
+            'docker-compose.yml' => "services:\n  web:\n    build: .\n    volumes:\n      - .:/app\n"
+                ."  mailpit:\n    image: axllent/mailpit:latest\n",
+            'docker-compose-override.yml' => "services:\n  redis:\n    image: docker.io/library/redis:8.2\n",
+        ]);
+
+        $this->assertArrayNotHasKey('redis', $result['services']);
+    }
+
     public function test_without_a_production_compose_the_development_one_still_supplies_the_database(): void
     {
         $result = $this->sidecarsFromFiles(['docker-compose.yml' => self::LINKACE_DEV]);
@@ -240,6 +263,29 @@ class RuntimeSidecarsFromProjectTest extends TestCase
         ]);
 
         $this->assertArrayHasKey('db', $result['services']);
+    }
+
+    /**
+     * todo-list-app (PA-598): `app` is `node:22-alpine` on `./:/app`, no `build:`. The Dockerfile build in its
+     * place needs its MYSQL_DB, or it exits with ER_NO_DB_ERROR; the credentials are the kept mysql's.
+     */
+    public function test_a_stock_image_app_service_gives_the_build_its_database_name(): void
+    {
+        $result = $this->sidecarsFromFiles([
+            'compose.yaml' => (string) file_get_contents(dirname(__DIR__, 4) . '/fixtures/compose/todo-list-app-compose.yaml'),
+        ]);
+
+        $this->assertSame(['mysql'], array_keys($result['services']));
+        $decision = (new RuntimeSidecars($this->stubbedDind($this->stubbedSystem([]))))
+            ->mergeRuntimeSidecars(['env' => []], $result);
+
+        $env = $decision['env'];
+        $this->assertSame('todos', $env['MYSQL_DB'] ?? null);
+        $this->assertSame('mysql', $env['MYSQL_HOST'] ?? null);
+        $this->assertSame($result['env']['MYSQL_USER'], $env['MYSQL_USER'] ?? null);
+        $this->assertSame($result['env']['MYSQL_PASSWORD'], $env['MYSQL_PASSWORD'] ?? null);
+        $this->assertNotSame('root', $env['MYSQL_USER']);
+        $this->assertNotSame('secret', $env['MYSQL_PASSWORD']);
     }
 
     private const KANBOARD_APP = "services:\n  app:\n    image: kanboard/kanboard:latest\n    volumes:\n      - data:/var/www/app/data\n";

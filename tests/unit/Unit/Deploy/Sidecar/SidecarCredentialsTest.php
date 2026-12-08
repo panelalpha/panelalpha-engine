@@ -204,6 +204,59 @@ class SidecarCredentialsTest extends TestCase
         $this->assertNotSame($env['MYSQL_PASSWORD'], $env['MYSQL_ROOT_PASSWORD']);
     }
 
+    /**
+     * jpatokal/openflights: `MYSQL_ALLOW_EMPTY_PASSWORD=yes` is the repository saying its database's root
+     * credential is an empty password, and its initdb script seeds the schema as passwordless root. A
+     * generated root password written over the waiver is a credential that script never learns — it is
+     * refused with `ERROR 1045`, the entrypoint aborts and the sidecar never turns healthy.
+     */
+    public function test_pin_sidecar_credentials_writes_no_root_password_when_the_service_allows_an_empty_one(): void
+    {
+        $service = [
+            'image' => 'mysql:8.4',
+            'environment' => ['MYSQL_ALLOW_EMPTY_PASSWORD' => 'yes'],
+        ];
+
+        $env = SidecarCredentials::pinSidecarCredentials('db', $service, [3306], SidecarPasswords::derived('account-seed'))['environment'];
+
+        $this->assertSame('yes', $env['MYSQL_ALLOW_EMPTY_PASSWORD']);
+        $this->assertArrayNotHasKey('MYSQL_ROOT_PASSWORD', $env);
+        $this->assertArrayNotHasKey('MARIADB_ROOT_PASSWORD', $env);
+    }
+
+    /** A random root password is the author's too: nothing may be generated for it. */
+    public function test_pin_sidecar_credentials_writes_no_root_password_when_the_service_randomises_it(): void
+    {
+        $service = [
+            'image' => 'mariadb:11',
+            'environment' => ['MARIADB_RANDOM_ROOT_PASSWORD' => 'yes'],
+        ];
+
+        $env = SidecarCredentials::pinSidecarCredentials('db', $service, [3306], SidecarPasswords::derived('account-seed'))['environment'];
+
+        $this->assertArrayNotHasKey('MARIADB_ROOT_PASSWORD', $env);
+        $this->assertArrayNotHasKey('MYSQL_ROOT_PASSWORD', $env);
+        // The application's own user is not a root credential and is still settled.
+        $this->assertSame(
+            SidecarPasswords::derived('account-seed')->for('MYSQL_PASSWORD'),
+            $env['MYSQL_PASSWORD']
+        );
+    }
+
+    /** A `_FILE` waiver is not one of those: its value is inlined, so the variable is written as usual. */
+    public function test_pin_sidecar_credentials_still_writes_a_password_for_a_service_that_names_a_file(): void
+    {
+        $service = [
+            'image' => 'mysql:8.4',
+            'environment' => ['MYSQL_ROOT_PASSWORD_FILE' => '/run/secrets/root'],
+        ];
+
+        $env = SidecarCredentials::pinSidecarCredentials('db', $service, [3306], SidecarPasswords::derived('account-seed'))['environment'];
+
+        $this->assertArrayHasKey('MYSQL_ROOT_PASSWORD', $env);
+        $this->assertArrayNotHasKey('MYSQL_ROOT_PASSWORD_FILE', $env);
+    }
+
     public function test_pin_sidecar_credentials_keeps_a_compose_default_password(): void
     {
         $service = [
@@ -316,6 +369,23 @@ class SidecarCredentialsTest extends TestCase
             'CFG_LOG_LEVEL' => 'info',
             'WORKERS' => '4',
         ], SidecarCredentials::envFromWorkstationAppService($service));
+    }
+
+    /**
+     * ifmeorg/ifme's dev compose points bundler at its own volume; carried to the Rails build, which installed its gems
+     * elsewhere, the app restarted on `bundler: command not found: puma`.
+     */
+    public function test_env_from_workstation_app_service_leaves_toolchain_paths_to_the_build(): void
+    {
+        $service = ['environment' => [
+            'BUNDLE_PATH=/bundle/vendor',
+            'GEM_HOME=/bundle',
+            'path=/workstation/bin',
+            'NODE_PATH=/app/client/node_modules',
+            'PSQL_HOST=db',
+        ]];
+
+        $this->assertSame(['PSQL_HOST' => 'db'], SidecarCredentials::envFromWorkstationAppService($service));
     }
 
     public function test_published_secrets_in_flags_a_literal_secret_like_key(): void

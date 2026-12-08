@@ -210,9 +210,10 @@ class ProjectCreator
 
         $params = self::namedParams($input);
         self::assertRequestChecksPass($params, $input->nameField);
-        $followUp?->assertUsable();
-        $unclaimed = UnclaimedVaultEntries::among(self::sentSecrets($input), $params['username']);
+        $unclaimed = UnclaimedVaultEntries::among([...self::sentSecrets($input), ...$followUp?->sentSecrets() ?? []], $params['username']);
         try {
+            $followUp?->assertUsable($params['username'], self::isWorker($params));
+
             return $this->provisionFromSource($params, $input, $followUp);
         } catch (\Throwable $refused) {
             self::releaseUnlessCreated($unclaimed, $params['username']);
@@ -312,6 +313,7 @@ class ProjectCreator
      *   device_write_bps?: int,
      *   bandwidth_limit?: int,
      *   mysql_databases_limit?: int,
+     *   pgsql_databases_limit?: int,
      *   ftp_accounts_limit?: int,
      *   sftp_accounts_limit?: int,
      *   addon_domains_limit?: int,
