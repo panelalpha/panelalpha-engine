@@ -4,6 +4,7 @@ namespace Tests\Integration\Ssl;
 
 use App\Console\Kernel;
 use App\Lib\Ssl\AutomaticCertificates;
+use App\Lib\Ssl\RateLimited;
 use App\Models\CertificateAttempt;
 use App\Models\Domain;
 use App\Models\Setting;
@@ -37,6 +38,9 @@ class AutomaticCertificatesTest extends TestCase
 
     /** @var list<string> */
     private array $resolved = [];
+
+    /** @var array<string, Carbon> name => the authority's retry time */
+    private array $rateLimited = [];
 
     protected function setUp(): void
     {
@@ -187,6 +191,46 @@ class AutomaticCertificatesTest extends TestCase
         $this->assertWaitUntil('2026-12-07 12:05:00', attempts: 1);
     }
 
+    /** Let's Encrypt's 429 names when to come back; the run stops ordering, as the next order would be refused too. */
+    public function test_a_rate_limit_waits_for_the_authoritys_retry_time_and_ends_the_runs_orders(): void
+    {
+        $this->project('shop', 'shop.example.com');
+        $this->project('blog', 'blog.example.com');
+        $this->rateLimited = ['shop.example.com' => Carbon::parse('2026-12-07 13:18:48')];
+
+        $result = $this->certificates()->run();
+
+        $this->assertSame(['shop.example.com'], $this->ordered, 'a second order in the same run');
+        $this->assertSame([], $result['failures']);
+        $this->assertSame(['shop.example.com: too many certificates, retry after 2026-12-07 13:18:48 UTC'], $result['rate_limited']);
+        $this->assertWaitUntil('2026-12-07 13:19:00', attempts: 1);
+        $this->assertNull(CertificateAttempt::for('blog.example.com'), 'blog is ordered on the next run');
+    }
+
+    public function test_a_retry_time_sooner_than_the_usual_wait_keeps_the_usual_wait(): void
+    {
+        $this->project('shop', 'shop.example.com');
+        $this->rateLimited = ['shop.example.com' => Carbon::parse('2026-12-07 12:01:00')];
+
+        $this->certificates()->run();
+
+        $this->assertWaitUntil('2026-12-07 12:05:00', attempts: 1);
+    }
+
+    public function test_the_scheduled_command_reports_a_rate_limit_as_a_warning_and_succeeds(): void
+    {
+        $this->project('shop', 'shop.example.com');
+        $this->rateLimited = ['shop.example.com' => Carbon::parse('2026-12-07 13:18:48')];
+        $this->app->instance(AutomaticCertificates::class, $this->certificates());
+
+        $exit = Artisan::call('ssl:project-cert:auto');
+
+        $output = Artisan::output();
+        $this->assertSame(0, $exit);
+        $this->assertStringContainsString('rate limited, waiting for the authority\'s retry time: shop.example.com', $output);
+        $this->assertStringContainsString('0 issued, 0 waiting for DNS, 0 failed, 1 rate limited', $output);
+    }
+
     public function test_a_certificate_somebody_chose_is_never_replaced(): void
     {
         $this->project('shop', 'shop.example.com');
@@ -291,6 +335,16 @@ class AutomaticCertificatesTest extends TestCase
         $this->assertSame(['panel.example.com'], $this->ordered);
     }
 
+    public function test_the_named_domain_on_a_rate_limit_is_a_warning_line_not_a_failure(): void
+    {
+        $this->project('panel', 'panel.example.com');
+        $this->rateLimited = ['panel.example.com' => Carbon::parse('2026-12-07 13:18:48')];
+        $this->app->instance(AutomaticCertificates::class, $this->certificates());
+
+        $this->assertSame(0, Artisan::call('ssl:project-cert:auto', ['--domain' => 'panel.example.com']));
+        $this->assertSame('rate limited panel.example.com: too many certificates, retry after 2026-12-07 13:18:48 UTC', trim(Artisan::output()));
+    }
+
     private function certificates(): AutomaticCertificates
     {
         return new AutomaticCertificates(
@@ -302,6 +356,11 @@ class AutomaticCertificatesTest extends TestCase
             onSelfSigned: fn (Domain $domain): bool => ! in_array($domain->domain, $this->trusted, true),
             requestCertificate: function (Domain $domain): void {
                 $this->ordered[] = (string) $domain->domain;
+                if (isset($this->rateLimited[$domain->domain])) {
+                    $at = $this->rateLimited[$domain->domain];
+
+                    throw new RateLimited("too many certificates, retry after {$at->format('Y-m-d H:i:s')} UTC", $at);
+                }
                 if (in_array($domain->domain, $this->refused, true)) {
                     throw new RuntimeException('urn:ietf:params:acme:error:connection');
                 }

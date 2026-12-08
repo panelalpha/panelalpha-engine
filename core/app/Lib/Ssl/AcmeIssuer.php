@@ -6,7 +6,6 @@ use App\Lib\HttpAcmeChallengeStore;
 use App\System;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
-use skoerfgen\ACMECert\ACMECert;
 
 /**
  * A certificate from Let's Encrypt or any RFC 8555 authority over HTTP-01, served by the running webserver, as certbot
@@ -54,7 +53,11 @@ final class AcmeIssuer implements Issuer
         return SharedZones::ineligibleReason($domain, $this->sharedZoneAllowed);
     }
 
-    /** Reloads after installing: the proxy reads the certificate off disk, and keeps serving the old one until then. */
+    /**
+     * Reloads after installing: the proxy reads the certificate off disk, and keeps serving the old one until then.
+     *
+     * @throws RateLimited when the authority refuses on a rate limit; the order is not sent again
+     */
     public function issue(IssuableDomain $domain): void
     {
         $name = $domain->model()->domain;
@@ -86,9 +89,9 @@ final class AcmeIssuer implements Issuer
         $this->publish($domain);
     }
 
-    private function registeredClient(): ACMECert
+    private function registeredClient(): AcmeClient
     {
-        $client = new ACMECert($this->directoryUrl);
+        $client = new AcmeClient($this->directoryUrl);
         $client->setLogger(static function (string $message): void {
             Log::info('[acme] '.$message);
         });

@@ -38,7 +38,15 @@ class ProjectCertAuto extends Command
         foreach ($result['failures'] as $failure) {
             $this->error("could not issue {$failure}");
         }
-        $this->line(count($result['issued']).' issued, '.count($result['waiting']).' waiting for DNS, '.count($result['failures']).' failed');
+        // A rate limit is the authority's schedule, not a fault: a warning, and the run still succeeds.
+        foreach ($result['rate_limited'] as $limited) {
+            $this->warn("rate limited, waiting for the authority's retry time: {$limited}");
+        }
+        $line = count($result['issued']).' issued, '.count($result['waiting']).' waiting for DNS, '.count($result['failures']).' failed';
+        if ($result['rate_limited'] !== []) {
+            $line .= ', '.count($result['rate_limited']).' rate limited';
+        }
+        $this->line($line);
 
         return $result['failures'] === [] ? self::SUCCESS : self::FAILURE;
     }
@@ -46,7 +54,7 @@ class ProjectCertAuto extends Command
     /**
      * One line saying what became of the name, for the installer to repeat.
      *
-     * @param  array{issued: list<string>, waiting: list<string>, failures: list<string>, skipped: array<string, string>}  $result
+     * @param  array{issued: list<string>, waiting: list<string>, failures: list<string>, skipped: array<string, string>, rate_limited: list<string>}  $result
      */
     private function reportOne(string $name, array $result): int
     {
@@ -62,6 +70,11 @@ class ProjectCertAuto extends Command
         }
         if (isset($result['skipped'][$name])) {
             $this->line("skipped {$name}: {$result['skipped'][$name]}");
+
+            return self::SUCCESS;
+        }
+        foreach ($result['rate_limited'] as $limited) {
+            $this->warn("rate limited {$limited}");
 
             return self::SUCCESS;
         }

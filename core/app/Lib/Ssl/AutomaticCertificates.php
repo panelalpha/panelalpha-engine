@@ -19,6 +19,10 @@ use Throwable;
  * is. Each name not ready yet waits longer before the next try (5 minutes doubling to a day): Let's Encrypt allows
  * five failed validations per name an hour, and a name whose DNS never moves here must not be asked about forever
  * at the same pace.
+ *
+ * A rate limit is the authority saying when to come back: the name waits until then, the run sends no further order
+ * (the limits are per account and per registered domain, so the next one would be refused too), and it is a warning,
+ * not a failure.
  */
 final class AutomaticCertificates
 {
@@ -62,14 +66,14 @@ final class AutomaticCertificates
     /**
      * One pass over every domain, or only the one named, then whatever its wait: the installer asks for the panel's
      * name the moment the panel answers on it, rather than leaving it self-signed until the next scheduled run. One
-     * domain's failure is recorded and does not stop the next. Each failure is "<domain>: <reason>"; skipped maps a
-     * name to why it was not tried.
+     * domain's failure is recorded and does not stop the next. Each failure and rate limit is "<domain>: <reason>"; skipped
+     * maps a name to why it was not tried.
      *
-     * @return array{issued: list<string>, waiting: list<string>, failures: list<string>, skipped: array<string, string>}
+     * @return array{issued: list<string>, waiting: list<string>, failures: list<string>, skipped: array<string, string>, rate_limited: list<string>}
      */
     public function run(?string $only = null): array
     {
-        $result = ['issued' => [], 'waiting' => [], 'failures' => [], 'skipped' => []];
+        $result = ['issued' => [], 'waiting' => [], 'failures' => [], 'skipped' => [], 'rate_limited' => []];
         if (! Issuers::automaticIssuanceEnabled()) {
             return $result;
         }
@@ -135,6 +139,12 @@ final class AutomaticCertificates
                 $attempt?->delete();
                 Log::info("Issued a certificate for {$name} automatically");
                 $result['issued'][] = $name;
+            } catch (RateLimited $e) {
+                $until = $this->postpone($name, $attempt, $e->getMessage(), $now, $e->retryAfter);
+                Log::warning("Automatic certificate for {$name} is rate limited by the authority; next try after {$until->toDateTimeString()} UTC: ".$e->getMessage());
+                $result['rate_limited'][] = "{$name}: ".$e->getMessage();
+
+                break;
             } catch (Throwable $e) {
                 $this->postpone($name, $attempt, $e->getMessage(), $now);
                 Log::warning("Automatic certificate for {$name} failed: ".$e->getMessage());
@@ -166,15 +176,29 @@ final class AutomaticCertificates
         return null;
     }
 
-    private function postpone(string $name, ?CertificateAttempt $attempt, string $reason, Carbon $now): void
+    /**
+     * @param  Carbon|null  $notBefore  the authority's own retry time, when later than the usual wait
+     * @return Carbon when the name is due again
+     */
+    private function postpone(string $name, ?CertificateAttempt $attempt, string $reason, Carbon $now, ?Carbon $notBefore = null): Carbon
     {
         $attempt ??= new CertificateAttempt(['domain' => $name, 'attempts' => 0]);
         $attempt->attempts++;
         // From the minute the run started: the scheduler starts runs on the minute, and a time seconds past it would
         // miss the run the wait was meant to land on.
-        $attempt->next_attempt_at = $now->copy()->startOfMinute()->addMinutes(self::waitMinutes($attempt->attempts));
+        $next = $now->copy()->startOfMinute()->addMinutes(self::waitMinutes($attempt->attempts));
+        if ($notBefore !== null && $notBefore->greaterThan($next)) {
+            // The first run at or after it: runs start on the minute.
+            $next = $notBefore->copy()->setTimezone($next->getTimezone());
+            if ($next->second > 0) {
+                $next = $next->startOfMinute()->addMinute();
+            }
+        }
+        $attempt->next_attempt_at = $next;
         $attempt->last_reason = mb_substr($reason, 0, 1024);
         $attempt->save();
+
+        return $next;
     }
 
     private function forgetRemovedDomains(): void

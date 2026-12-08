@@ -6,6 +6,7 @@ use App\Lib\Deploy\DeployLog\StepWatchdog;
 use App\Lib\HttpAcmeChallengeStore;
 use App\Lib\Ssl\AcmeIssuer;
 use App\Lib\Ssl\IssuableDomain;
+use App\Lib\Ssl\RateLimited;
 use App\Models\Domain;
 use App\System;
 use App\System\Filesystem;
@@ -44,7 +45,14 @@ class AcmeIssuerIssueTest extends TestCase
             '/directory' => $json(['newNonce' => $base.'/nonce', 'newAccount' => $base.'/account', 'newOrder' => $base.'/order']),
             '/nonce' => http_response_code(200),
             '/account' => $json(['status' => 'valid'], 201, $base.'/account/1'),
-            '/order' => $json(['status' => 'pending'] + $order, 201, $base.'/order/1'),
+            '/order' => file_exists(__DIR__.'/rate-limited')
+                ? (static function (): void {
+                    http_response_code(429);
+                    header('Content-Type: application/problem+json');
+                    header('Retry-After: '.trim((string) file_get_contents(__DIR__.'/rate-limited')));
+                    echo json_encode(['type' => 'urn:ietf:params:acme:error:rateLimited', 'detail' => 'too many certificates (50) already issued for "acme.com" in the last 168h0m0s, retry after 2026-12-07 23:18:48 UTC: see https://letsencrypt.org/docs/rate-limits/', 'status' => 429]);
+                })()
+                : $json(['status' => 'pending'] + $order, 201, $base.'/order/1'),
             '/authz/1' => $json([
                 'identifier' => ['type' => 'dns', 'value' => trim((string) file_get_contents(__DIR__.'/name'))],
                 'status' => file_exists($validated) ? 'valid' : 'pending',
@@ -126,6 +134,41 @@ class AcmeIssuerIssueTest extends TestCase
         $this->assertArrayNotHasKey('cert', $installed);
         $this->assertSame(2, $installed['published']);
         $this->assertArrayNotHasKey(self::CHALLENGES.'/tok_1', $host->files);
+    }
+
+    /**
+     * Let's Encrypt names hours for its weekly limits. ACMECert sent a refused order again at once whenever the answer
+     * had a Retry-After (it waits only under five minutes), so each refusal was two new-order requests.
+     */
+    public function test_a_rate_limited_order_is_sent_once_and_names_the_authoritys_retry_time(): void
+    {
+        $directory = $this->authority('');
+        file_put_contents($this->dir.'/rate-limited', '5400');
+        $host = self::host();
+        $installed = [];
+        $domain = $this->domain($installed);
+        $issuer = new AcmeIssuer($directory, null, new HttpAcmeChallengeStore($host), $host);
+        $before = time();
+
+        try {
+            $issuer->issue($domain);
+            $this->fail('a rate-limited order must not install anything');
+        } catch (RateLimited $e) {
+            $this->assertStringContainsString('too many certificates (50) already issued', $e->getMessage());
+            $this->assertNotNull($e->retryAfter);
+            $this->assertEqualsWithDelta($before + 5400, $e->retryAfter->getTimestamp(), 5);
+        }
+
+        $this->assertSame(1, count(array_filter($this->requests(), static fn (string $r): bool => $r === 'POST /order')));
+        $this->assertArrayNotHasKey('cert', $installed);
+    }
+
+    public function test_without_a_retry_after_header_the_retry_time_comes_from_the_detail(): void
+    {
+        $limited = RateLimited::from('too many certificates (50) already issued for "traefik.me" in the last 168h0m0s, retry after 2026-12-07 23:18:48 UTC: see https://letsencrypt.org/docs/rate-limits/ (urn:ietf:params:acme:error:rateLimited)', null);
+
+        $this->assertSame('2026-12-07 23:18:48', $limited->retryAfter?->utc()->format('Y-m-d H:i:s'));
+        $this->assertNull(RateLimited::from('slow down', null)->retryAfter);
     }
 
     /**
