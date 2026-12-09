@@ -195,9 +195,8 @@ class DomainRenameVhostRollbackTest extends TestCase
         $this->assertSame('new.test', User::findByUsernameOrFail('alice')->domain);
         $this->assertSame(['new.test'], DomainModel::query()->pluck('domain')->all());
         Log::shouldHaveReceived('error')->once()->withArgs(
-            static fn (string $message): bool => str_contains($message, 'new.test')
-                && str_contains($message, 'pae project:domain:rebuild')
-                && str_contains($message, 'the reload timed out')
+            static fn (string $message, array $context): bool => str_contains($message, 'pae project:domain:rebuild')
+                && $context === ['domain' => 'new.test', 'error' => 'the reload timed out']
         );
     }
 

@@ -131,8 +131,10 @@ final class MainDomainRename
         try {
             $vhost->republishOnHost();
         } catch (\Throwable $e) {
-            Log::error("Rendering {$newFqdn} on the webserver after a rename failed; "
-                .'`pae project:domain:rebuild` puts it back: '.$e->getMessage());
+            Log::error(
+                'Rendering a renamed domain on the webserver failed; `pae project:domain:rebuild` puts it back.',
+                ['domain' => $newFqdn, 'error' => $e->getMessage()],
+            );
         }
     }
 

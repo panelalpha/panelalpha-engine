@@ -489,7 +489,7 @@ class Projects
             throw new \RuntimeException(
                 "A previous push left the target's database rollback dumps in the core container at {$push->rollbackDir}, "
                 ."as it could not restore the target's databases from them. Once those databases are as they should be, "
-                ."discard the dumps with `pae project:push-rollbacks:discard {$push->to->username}`, then push again."
+                ."discard the dumps kept for {$push->to->username}, then push again."
             );
         }
 

@@ -123,7 +123,7 @@ class ProjectsPushUndoFailuresTest extends TestCase
 
         $this->record->failStart = false;
         $e = $this->pushFails();
-        $this->assertStringContainsString('pae project:push-rollbacks:discard live', $e->getMessage());
+        $this->assertStringContainsString('discard the dumps kept for live', $e->getMessage());
     }
 
     /** @return array{0: User, 1: User} */
