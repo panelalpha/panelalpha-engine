@@ -3,6 +3,7 @@
 namespace Tests\Integration\Http;
 
 use App\Exceptions\ProblemException;
+use App\Exceptions\ProjectBusyException;
 use App\Http\Middleware\Authenticate;
 use App\Lib\Domains\MainDomainRename;
 use App\Lib\Host\HostCpus;
@@ -334,6 +335,24 @@ class ProjectUpdateTest extends TestCase
         $this->assertSame('old.test', $alice->domain);
         $this->assertSame(['old.test'], Domain::query()->pluck('domain')->all());
         $this->assertSame('old.test', $rule->fresh()?->server_name);
+    }
+
+    public function test_a_rename_that_lost_the_race_to_another_changes_nothing(): void
+    {
+        $alice = $this->makeUser('alice', ['template' => 'wordpress'], 'old.test');
+        $this->makeMainDomain($alice, 'old.test');
+        // Another request renamed the project after this one read it.
+        User::query()->whereKey($alice->id)->update(['domain' => 'first.test']);
+
+        try {
+            MainDomainRename::apply($alice, 'second.test');
+            $this->fail('the rename went ahead');
+        } catch (ProjectBusyException $e) {
+            $this->assertSame(409, $e->getCode());
+        }
+
+        $this->assertSame('first.test', User::findByUsernameOrFail('alice')->domain);
+        $this->assertSame(['old.test'], Domain::query()->pluck('domain')->all());
     }
 
     public function test_an_unknown_project_is_still_404(): void

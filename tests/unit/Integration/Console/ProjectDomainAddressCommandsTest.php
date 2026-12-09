@@ -29,11 +29,10 @@ class ProjectDomainAddressCommandsTest extends TestCase
         $this->makeMainDomain($blog, 'blog.example.test');
     }
 
-    public function test_the_help_says_both_commands_work_only_on_a_container_project(): void
+    public function test_the_help_says_only_the_ports_command_needs_a_container_project(): void
     {
-        foreach ([new ProjectDomainMainCommand, new ProjectDomainHttpsPortsCommand] as $command) {
-            $this->assertStringContainsString('container project', $command->getDescription(), (string) $command->getName());
-        }
+        $this->assertStringContainsString('container project', (new ProjectDomainHttpsPortsCommand)->getDescription());
+        $this->assertStringNotContainsString('container', (new ProjectDomainMainCommand)->getDescription());
     }
 
     public function test_the_project_is_required(): void
@@ -63,6 +62,20 @@ class ProjectDomainAddressCommandsTest extends TestCase
             ->assertExitCode(0);
 
         $this->assertSame('shop.example.com', User::findByUsernameOrFail('shop')->domain);
+    }
+
+    public function test_an_addon_of_a_php_hosting_project_becomes_its_main_domain(): void
+    {
+        $site = $this->makeUser('site', ['template' => 'default'], 'site.example.test');
+        $this->makeMainDomain($site, 'site.example.test');
+        Domain::query()->create(['user_id' => $site->id, 'domain' => 'site.example.com', 'type' => 'addon', 'details' => ['document_root' => '/site.example.com/public_html']]);
+
+        $this->artisan('project:domain:main site.example.com --project=site')
+            ->expectsOutputToContain('site.example.com is the main domain of site now; site.example.test stays as an addon domain.')
+            ->expectsOutputToContain('Each domain keeps serving its own document root.')
+            ->assertExitCode(0);
+
+        $this->assertSame('site.example.com', User::findByUsernameOrFail('site')->domain);
     }
 
     public function test_the_ports_are_shown_without_options(): void

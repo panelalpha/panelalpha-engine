@@ -18,7 +18,7 @@ class ProjectDomainMainCommand extends Command
                             {domain : An addon domain of the project}
                             {--project= : Project username}';
 
-    protected $description = 'Make a container project\'s addon domain its main domain; the old main domain stays as an addon';
+    protected $description = 'Make an addon domain of a project its main domain; the old main domain stays as an addon';
 
     public function handle(DomainAddressChange $address): int
     {
@@ -52,9 +52,13 @@ class ProjectDomainMainCommand extends Command
             return self::SUCCESS;
         }
         $this->info("{$domain->domain} is the main domain of {$project->username} now; {$before} stays as an addon domain.");
-        $this->line($task === null
-            ? 'The project has not been deployed, so nothing is redeployed.'
-            : "Redeploying so the app is told its new address (task {$task->id}).");
+        if ($task !== null) {
+            $this->line("Redeploying so the app is told its new address (task {$task->id}).");
+        } elseif ($project->getTemplate() === 'dind') {
+            $this->line('The project has not been deployed, so nothing is redeployed.');
+        } else {
+            $this->line('Each domain keeps serving its own document root.');
+        }
 
         return self::SUCCESS;
     }

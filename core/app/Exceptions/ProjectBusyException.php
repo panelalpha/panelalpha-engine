@@ -81,6 +81,12 @@ class ProjectBusyException extends \RuntimeException
         };
     }
 
+    /** Another request changed the project's main domain after this one read it. */
+    public static function mainDomainChanged(string $project): self
+    {
+        return new self("Project '{$project}' is busy: its main domain was changed by another request.", 'Read the project again before changing it.');
+    }
+
     public static function pushRunning(string $project): self
     {
         return new self("Project '{$project}' is busy: a push is running.", self::WAIT);

@@ -88,11 +88,12 @@ class DomainAddressChange
     /** @param list<int> $ports */
     private function change(User $user, Domain $domain, bool $makeMain, bool $portsAsked, array $ports, int $main): void
     {
-        if ($portsAsked) {
-            $this->ports->apply($domain, $ports, $main);
-        }
+        // The switch first: a request that lost the race to another switch changes nothing.
         if ($makeMain) {
             MainDomainSwitch::apply($user, $domain);
+        }
+        if ($portsAsked) {
+            $this->ports->apply($domain, $ports, $main);
         }
     }
 }

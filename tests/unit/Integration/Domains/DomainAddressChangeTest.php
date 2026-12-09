@@ -3,6 +3,7 @@
 namespace Tests\Integration\Domains;
 
 use App\Exceptions\ProblemException;
+use App\Exceptions\ProjectBusyException;
 use App\Lib\Domains\DomainAddressChange;
 use App\Lib\Domains\HttpsPorts;
 use App\Lib\Domains\HttpsPortsChange;
@@ -69,15 +70,105 @@ class DomainAddressChangeTest extends TestCase
         $this->assertSame(0, $this->redeploys);
     }
 
-    public function test_only_an_addon_of_a_container_project_becomes_main(): void
+    public function test_an_addon_of_a_php_hosting_project_becomes_main_without_a_redeploy(): void
     {
-        $classic = $this->project('blog', deployed: true, template: 'wordpress');
-        $this->assertRefused('main', MainDomainSwitch::CONTAINER_ONLY, fn () => $this->change()->apply($classic, $this->addon($classic, 'blog.example.com'), ['main' => true]));
+        $user = $this->project('blog', deployed: false, template: 'wordpress');
+        $addon = $this->addon($user, 'blog.example.com');
 
-        $user = $this->project('shop', deployed: true);
-        $sub = $this->addon($user, 'api.shop.example.test', 'sub');
-        $this->assertRefused('main', MainDomainSwitch::NOT_ADDON, fn () => $this->change()->apply($user, $sub, ['main' => true]));
-        $this->assertSame('shop.example.test', User::findByUsernameOrFail('shop')->domain);
+        $this->assertNull($this->change()->apply($user, $addon, ['main' => true]));
+
+        $user = User::findByUsernameOrFail('blog');
+        $this->assertSame('blog.example.com', $user->domain);
+        $this->assertSame(['blog.example.com' => 'main', 'blog.example.test' => 'addon'], Domain::query()->orderBy('domain')->pluck('type', 'domain')->all());
+        $this->assertSame(
+            ['blog.example.com' => '/blog.example.com/public_html', 'blog.example.test' => '/blog.example.test/public_html'],
+            Domain::query()->orderBy('domain')->get()->mapWithKeys(static fn (Domain $domain): array => [$domain->domain => $domain->getDocumentRoot()])->all(),
+        );
+        $this->assertSame(0, $this->redeploys);
+
+        $this->change()->apply($user, Domain::findByNameOrFail('blog.example.test'), ['main' => true]);
+        $this->assertSame(['blog.example.com' => 'addon', 'blog.example.test' => 'main'], Domain::query()->orderBy('domain')->pluck('type', 'domain')->all());
+        $this->assertSame('blog.example.test', User::findByUsernameOrFail('blog')->domain);
+    }
+
+    public function test_of_switches_made_at_once_only_the_first_goes_through(): void
+    {
+        foreach (['shop' => 'dind', 'blog' => 'wordpress'] as $name => $template) {
+            $this->project($name, deployed: false, template: $template);
+            $addons = [];
+            $requests = [];
+            foreach (range(1, 5) as $i) {
+                $addons[] = $this->addon(User::findByUsernameOrFail($name), "a{$i}.{$name}.example.com");
+            }
+            // Five requests that all read the project before any of them changed it.
+            foreach ($addons as $addon) {
+                $requests[] = [User::findByUsernameOrFail($name), Domain::findByNameOrFail((string) $addon->domain)];
+            }
+
+            $busy = 0;
+            foreach ($requests as [$user, $addon]) {
+                try {
+                    $this->change()->apply($user, $addon, ['main' => true]);
+                } catch (ProjectBusyException $e) {
+                    $this->assertSame(409, $e->getCode());
+                    $busy++;
+                }
+            }
+
+            $this->assertSame(4, $busy, $name);
+            $mains = Domain::query()->where('user_id', User::findByUsernameOrFail($name)->id)->where('type', 'main')->pluck('domain')->all();
+            $this->assertSame(["a1.{$name}.example.com"], $mains, $name);
+            $this->assertSame("a1.{$name}.example.com", User::findByUsernameOrFail($name)->domain, $name);
+        }
+    }
+
+    public function test_a_lost_race_leaves_the_ports_asked_with_it_alone(): void
+    {
+        $user = $this->project('shop', deployed: false);
+        $first = $this->addon($user, 'one.example.com');
+        $second = $this->addon($user, 'two.example.com');
+        $stale = User::findByUsernameOrFail('shop');
+
+        $this->change()->apply($user, $first, ['main' => true]);
+        $this->expectException(ProjectBusyException::class);
+        try {
+            $this->change()->apply($stale, $second, ['main' => true, 'https_ports' => [443, 8443]]);
+        } finally {
+            $this->assertSame([], $this->portChanges);
+            $this->assertSame('addon', $second->fresh()?->type);
+        }
+    }
+
+    public function test_a_switch_leaves_one_main_domain_where_a_race_left_two(): void
+    {
+        $user = $this->project('shop', deployed: false);
+        $this->addon($user, 'stray.example.com', 'main');
+        $addon = $this->addon($user, 'shop.example.com');
+
+        $this->change()->apply($user, $addon, ['main' => true]);
+
+        $this->assertSame(
+            ['shop.example.com' => 'main', 'shop.example.test' => 'addon', 'stray.example.com' => 'addon'],
+            Domain::query()->orderBy('domain')->pluck('type', 'domain')->all(),
+        );
+    }
+
+    public function test_only_an_addon_becomes_main(): void
+    {
+        foreach (['shop' => 'dind', 'blog' => 'wordpress'] as $name => $template) {
+            $user = $this->project($name, deployed: true, template: $template);
+            $sub = $this->addon($user, "api.{$name}.example.test", 'sub');
+            $this->assertRefused('main', MainDomainSwitch::NOT_ADDON, fn () => $this->change()->apply($user, $sub, ['main' => true]));
+            $this->assertSame("{$name}.example.test", User::findByUsernameOrFail($name)->domain);
+        }
+    }
+
+    public function test_a_php_hosting_project_takes_the_servers_own_name_only_with_the_operators_permission(): void
+    {
+        $user = $this->project('blog', deployed: false, template: 'wordpress');
+
+        $this->assertRefused('main', 'host_domain_not_allowed', fn () => $this->change()->apply($user, $this->addon($user, 'host.example.test'), ['main' => true]));
+        $this->assertSame('blog.example.test', User::findByUsernameOrFail('blog')->domain);
     }
 
     public function test_the_servers_own_name_becomes_main_only_with_the_operators_permission(): void

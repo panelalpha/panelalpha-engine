@@ -150,7 +150,7 @@ Make shop.example.com the main domain of shop. Once https://shop.example.com/
 works, delete shop.panelalpha.online.
 ```
 
-This is for container projects only, and the new main domain has to be an addon domain: a subdomain is refused (add the name as an addon first), and so is a project on PHP hosting, which is renamed instead. Without the assistant: `pae project:domain:main shop.example.com --project=shop`.
+The new main domain has to be an addon domain: a subdomain is refused (add the name as an addon first). On traditional PHP hosting the switch works the same way and takes a moment: each domain keeps its own document root and certificate, so the site under each name stays what it was, nothing is redeployed and no certificate is requested. Only what the project counts as its main site follows the new main domain: the address it is listed under, the default folder of `pae git:connect` and of WP-CLI when WordPress was not installed by the engine, and the PHP version WP-CLI runs with. A WordPress site keeps the address saved in its settings; change that with a search-replace if the site should move to the new name. Of two changes of the main domain made at once, a switch or a rename, the first goes through and the other is refused with 409 (`project_busy`) and changes nothing. Without the assistant: `pae project:domain:main shop.example.com --project=shop`.
 
 Ports work the same way. A domain of a container project answers HTTPS on 443 unless you give it other ports: add the port, make it the domain's main port, then remove 443 if it should stop answering there.
 
@@ -380,7 +380,7 @@ Make shop.example.com the main domain of tshop. When https://shop.example.com/
 works, delete the old main domain.
 ```
 
-Mode: full. Tools: `domain_update` with `main`, `task_get`, `domain_delete`. Check: the old main domain stays as an addon and answers until it is deleted. The project is redeployed so the app learns its new address. Deleting the main domain before the switch is refused. A subdomain, or a project on PHP hosting, cannot become the main domain.
+Mode: full. Tools: `domain_update` with `main`, `task_get`, `domain_delete`. Check: the old main domain stays as an addon and answers until it is deleted. The project is redeployed so the app learns its new address; a project on PHP hosting is not redeployed, and each domain keeps serving its own document root. Deleting the main domain before the switch is refused. A subdomain cannot become the main domain.
 
 **HTTPS on another port**
 

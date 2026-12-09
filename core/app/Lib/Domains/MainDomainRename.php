@@ -3,6 +3,7 @@
 namespace App\Lib\Domains;
 
 use App\Exceptions\ProblemException;
+use App\Exceptions\ProjectBusyException;
 use App\Integrations\Tunnels\PanelAlphaConnect;
 use App\Integrations\Tunnels\TunnelManager;
 use App\Lib\Project\PublicRouting\HostDomain;
@@ -63,6 +64,7 @@ final class MainDomainRename
             throw self::renameFailed($newFqdn, $e);
         }
         $user->domain = $newFqdn;
+        $user->syncOriginalAttribute('domain');
 
         $user->setDetails(['domain' => self::allocationFor($newFqdn)]);
         if ($oldFqdn !== '') {
@@ -202,14 +204,16 @@ final class MainDomainRename
 
     /**
      * Claims the name before any proxy rule or vhost is touched, so a name another project
-     * took since validation is refused by the unique index before anything was rewritten.
+     * took since validation is refused by the unique index before anything was rewritten, and a
+     * rename or switch that got there first refuses this one.
      *
      * @throws ProblemException domain_taken
+     * @throws ProjectBusyException when another request changed the main domain since $user was read
      */
     private static function claimName(User $user, string $newFqdn): void
     {
         try {
-            User::query()->whereKey($user->getKey())->update(['domain' => $newFqdn]);
+            MainDomainClaim::take($user, $newFqdn);
         } catch (UniqueConstraintViolationException) {
             throw ProblemException::one('domain', 'domain_taken', "{$newFqdn} is already on this engine.");
         }

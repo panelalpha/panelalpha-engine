@@ -333,9 +333,10 @@ class DomainController extends Controller
     #[OA\Put(
         path: '/projects/{username}/domains/{domain}',
         summary: 'Update a domain',
-        description: 'A container project moves to another of its domains with `main: true`: the old main domain stays as an addon '
-            .'until it is deleted. `https_ports` lists the ports the domain answers HTTPS on (443 by default) and `https_port` '
-            .'is the one the project\'s public URL names; a port other than 443 needs the operator\'s permission. When the '
+        description: 'An addon domain becomes the project\'s main domain with `main: true`: the old main domain stays as an addon '
+            .'until it is deleted, and each domain keeps its own document root. A subdomain is refused '
+            .'(`main_domain_switch_not_addon`). `https_ports` lists the ports the domain answers HTTPS on (443 by default) '
+            .'and `https_port` is the one the project\'s public URL names; a port other than 443 needs the operator\'s permission. When the '
             .'public URL changes, the project is redeployed so its app is told the new one: `redeploy_task` is that task.',
         security: [['bearerAuth' => []]],
         tags: ['Domains'],
@@ -358,7 +359,7 @@ class DomainController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Domain updated', content: new OA\JsonContent(ref: '#/components/schemas/Domain')),
             new OA\Response(response: 404, description: 'Not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
-            new OA\Response(response: 409, description: 'A deploy is running, so the public URL cannot change now', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 409, description: 'A deploy is running, so the public URL cannot change now, or another request changed the main domain first', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error, an alias already on this engine, or a port or main domain refused', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]

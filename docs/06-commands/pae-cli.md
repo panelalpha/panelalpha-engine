@@ -236,7 +236,7 @@ A remote store needs its own connection details. `pae backup:container:create --
 | `pae domain:show {domain}` | Shows how that hostname is routed. |
 | `pae domain:create {domain} --project={project}` | Adds a domain to a project. |
 | `pae domain:delete {domain}` | Removes a hostname from the project that owns it; `--project={project}` refuses a domain of any other project. Its folder and document root stay in the project home. |
-| `pae project:domain:main {domain} --project={project}` | Makes an addon domain of a container project its main domain; the old main domain stays as an addon. Redeploys the project so its application is told the new address. |
+| `pae project:domain:main {domain} --project={project}` | Makes an addon domain of a project its main domain; the old main domain stays as an addon. Redeploys a container project so its application is told the new address; on PHP hosting each domain keeps its own document root and nothing is redeployed. |
 | `pae project:domain:https-ports {domain} --project={project} --ports=443,8443 --main=8443` | Shows or changes the ports a container project's domain answers HTTPS on, and the one its address names. A port other than 443 needs `system:public-routing:allow --ports`. |
 | `pae ssl:project-cert:request {domain}` | Requests a Let's Encrypt certificate for a site. |
 | `pae ssl:project-cert:auto` | Requests a Let's Encrypt certificate for every site still on a self-signed one whose DNS points here; runs every five minutes on its own. |

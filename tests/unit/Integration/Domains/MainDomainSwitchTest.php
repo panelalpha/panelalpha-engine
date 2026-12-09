@@ -14,8 +14,9 @@ use Tests\Support\InMemoryDatabase;
 use Tests\TestCase;
 
 /**
- * Making an addon the main domain of a container project: the old main becomes an addon, the project takes the
- * name, and an addon without rules of its own is routed to the app the generated rules already point at.
+ * Making an addon the main domain: the old main becomes an addon and the project takes the name. A container
+ * project's addon without rules of its own is routed to the app the generated rules already point at; a PHP hosting
+ * project's vhosts are left as they are.
  */
 class MainDomainSwitchTest extends TestCase
 {
@@ -56,10 +57,37 @@ class MainDomainSwitchTest extends TestCase
         $this->assertSame(['https', 'https'], $rules->pluck('upstream_protocol')->all());
     }
 
+    public function test_a_php_hosting_project_changes_rows_only(): void
+    {
+        $user = $this->makeUser('blog', ['template' => 'wordpress'], 'blog.example.test');
+        $this->makeMainDomain($user, 'blog.example.test');
+        $addon = $this->makeMainDomain($user, 'new.example.test');
+        $addon->type = 'addon';
+        $addon->save();
+        $project = Mockery::mock(Project::class);
+        $project->expects('domain')->never();
+        $addon->setRelation('user', $this->ownerWithProject($user, $project));
+
+        $this->assertNull(MainDomainSwitch::refusal($user, $addon));
+        MainDomainSwitch::apply($user, $addon);
+
+        $this->assertSame(['blog.example.test' => 'addon', 'new.example.test' => 'main'], Domain::query()->orderBy('domain')->pluck('type', 'domain')->all());
+        $user = User::findByUsernameOrFail('blog');
+        $this->assertSame('new.example.test', $user->domain);
+        $this->assertSame('requested', $user->getDetails()['domain']['source'] ?? null);
+        $this->assertSame(0, ProxyRule::query()->count(), 'a PHP hosting site answers for its names itself');
+    }
+
     private function ownerRenderingWith(User $user, ProjectDomain $vhost): User
     {
         $project = Mockery::mock(Project::class);
         $project->allows('domain')->andReturn($vhost);
+
+        return $this->ownerWithProject($user, $project);
+    }
+
+    private function ownerWithProject(User $user, Project $project): User
+    {
         $owner = new class ($project) extends User {
             protected $table = 'users';
 
