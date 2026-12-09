@@ -88,7 +88,7 @@ pulls() { grep -o ' pull .*' "$TMP/calls" | sed 's/^ pull --policy always --quie
 
 import_engine_image_functions
 for fn in engine_image_inputs engine_image_sources engine_image_built_from engine_built_images engine_published_sources \
-    engine_retag_built_from ensure_engine_image; do
+    engine_retag_built_from engine_image_id ensure_engine_image_now ensure_engine_image; do
     check "$fn is installer.sh's own" "$(sed -n "/^${fn}() {/,/^}\$/p" "$SCRIPT_DIR/installer.sh" | bash -c 'source /dev/stdin; declare -f '"$fn")" \
         "$(declare -f "$fn")"
 done

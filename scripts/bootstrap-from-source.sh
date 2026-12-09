@@ -88,6 +88,8 @@ parse_args() {
 green='\e[32m'; yellow='\e[33m'; plain='\e[39m'
 step() { echo -e "${green}>>> $1${plain}"; }
 warn() { echo -e "${yellow}>>> $1${plain}"; }
+# installer.sh's name for it, in the functions taken from there.
+echo_warning() { warn "$1"; }
 
 # N letters and digits, read from a bounded amount of /dev/urandom at a time. A pipe that reads /dev/urandom until
 # its reader exits (cat /dev/urandom | tr | head) never ends where SIGPIPE is ignored, as under a systemd unit
@@ -439,8 +441,9 @@ free_dns_proxy_port() {
 # installer.sh's own: the images the tree builds, their source hashes, and whether to pull, keep or build each.
 import_engine_image_functions() {
     local fn
+    ENGINE_IMAGES_CHANGED=0
     for fn in engine_image_inputs engine_image_sources engine_image_built_from engine_built_images \
-        engine_published_sources engine_retag_built_from ensure_engine_image; do
+        engine_published_sources engine_retag_built_from engine_image_id ensure_engine_image_now ensure_engine_image; do
         source <(sed -n "/^${fn}() {/,/^}\$/p" scripts/installer.sh)
     done
 }
