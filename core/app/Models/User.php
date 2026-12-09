@@ -784,6 +784,7 @@ class User extends Authenticatable
         return $query->first();
     }
 
+    /** @return HasMany<Domain, $this> */
     public function domains(): HasMany
     {
         return $this->hasMany(Domain::class);

@@ -23,7 +23,7 @@ final class OtherDomainRoots
 
         $entries = [];
         foreach ($domains as $domain) {
-            if (! $domain instanceof Domain || $domain->type === 'main') {
+            if ($domain->type === 'main') {
                 continue;
             }
             $entry = self::topEntry($domain->getDocumentRoot());

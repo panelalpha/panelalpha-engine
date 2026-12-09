@@ -317,10 +317,6 @@ final class TelemetryFields
         ]);
 
         foreach (self::safely(fn (): array => $this->user->domains()->get()->all(), []) as $domain) {
-            if (! $domain instanceof Domain) {
-                continue;
-            }
-
             self::addDomainHostnames($found, $domain);
         }
 

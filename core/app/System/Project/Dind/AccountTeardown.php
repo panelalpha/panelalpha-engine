@@ -287,7 +287,7 @@ final class AccountTeardown
      * {@see tryStep()} for a request to the account's dockerd: the daemon refusing it, a stopped account included,
      * is quiet as a failed command's exit is.
      *
-     * @param  \Closure(AccountDaemon): void  $request
+     * @param  \Closure(AccountDaemon): mixed  $request
      */
     private function tryDaemonStep(string $step, \Closure $request): void
     {

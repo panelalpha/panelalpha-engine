@@ -1171,12 +1171,6 @@ parameters:
 			path: app/Lib/DeployHook/HookEvent.php
 
 		-
-			message: '#^Parameter \#2 \$domain of static method App\\Integrations\\Tunnels\\PanelAlphaConnect\:\:recordPanelAlphaTunnel\(\) expects App\\Models\\Domain, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Lib/Domains/CopyDomain.php
-
-		-
 			message: '#^Called ''Model\:\:make\(\)'' which performs unnecessary work, use ''new Model\(\)''\.$#'
 			identifier: larastan.noModelMake
 			count: 1
@@ -1885,12 +1879,6 @@ parameters:
 			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
 			count: 2
-			path: app/System/Projects.php
-
-		-
-			message: '#^Method App\\System\\Projects\:\:copyDomain\(\) should return App\\Models\\Domain but returns Illuminate\\Database\\Eloquent\\Model\.$#'
-			identifier: return.type
-			count: 1
 			path: app/System/Projects.php
 
 		-

@@ -110,7 +110,7 @@ class StorageReclaim
      * Best-effort: a prune that times out or meets a daemon error must not fail
      * the deploy it was meant to help, and the next prune still runs.
      *
-     * @param  \Closure(AccountDaemon): void  $prune
+     * @param  \Closure(AccountDaemon): mixed  $prune
      */
     private function prune(string $what, \Closure $prune): void
     {
