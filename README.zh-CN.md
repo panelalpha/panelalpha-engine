@@ -101,7 +101,7 @@ curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --repo 
 
 完成后，它会显示新网站的地址；如果你没有传 `--no-password`，还会显示打开网站用的密码。私有仓库、自定义密码，或在已经装有 Engine 的服务器上运行应用，请参阅：[One-line app installation command](docs/02-getting-started/install.md#one-line-app-installation-command)。
 
-想把这两步分开做？用下面的命令只安装 Engine，稍后再通过你的助手部署应用（见第 2 步）：
+想把这两步分开做？用下面的命令只安装 Engine，稍后再通过你的助手部署应用（见第 3 步）：
 
 ```bash
 curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh
@@ -111,7 +111,7 @@ curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh
 
 ### 第 2 步：连接你的 AI 智能体
 
-安装结束时，引擎会问你用哪个助手，并打印出要在你自己电脑上执行的确切命令。以后想再接一个，在服务器上运行：
+安装结束时，引擎会打印一条现成的 Claude Code 命令，在你自己的电脑上执行。想接其他助手，在服务器上运行：
 
 ```bash
 pae connect
@@ -151,9 +151,9 @@ pae connect
 
 > 好了。可以在 `invoicer.panelalpha.online` 打开。
 
-每个项目一创建就会拿到一个免费的 `panelalpha.online` 地址。等你准备好了，再要自己的域名，证书会一起配好。
+如果你的 VPS 有公网 IPv4 地址，每个项目一创建就会拿到一个免费的 `panelalpha.online` 地址，除非你为站点设置了自己的基础域名。等你准备好了，再要自己的域名，证书会一起配好。
 
-更想自己在服务器上做？[直接从 git 部署](docs/README.md#3-put-your-project-online)。
+私有仓库或 zip 文件：[让你的项目上线](docs/README.md#3-put-your-project-online)。
 
 ---
 
@@ -169,7 +169,7 @@ pae connect
 | `先把它推到 staging。` | 一个有独立地址的关联副本。满意了就推上线，两个方向都能推。 |
 | `在这里装个 WordPress，管理员 anna。` | WordPress 装好待用，之后的事情都有 WP-CLI 可用。 |
 | `给这个项目建一个 MySQL 数据库，再建个用户。` | 数据库、用户和权限都办好，你不用碰 SQL。 |
-| `把昨天的备份恢复回来。` | 备份恢复完成，并且在那之前先把当前状态存了一份，以防万一。 |
+| `把昨天的备份恢复回来。` | 你确认后，备份会替换正在运行的项目。这个备份之后新建的内容都会丢失。 |
 | `这个内部工具只让我们办公室访问。` | 一条防火墙规则，把该项目限制到你指定的地址。 |
 | `给 n8n.mydomain.com 配一个 Cloudflare 隧道。` | DNS 和隧道都配好，这也是从 NAT 后面的服务器对外提供服务的办法。 |
 | `上周我们有多少流量？` | 该项目以及整台服务器的用量、日志和限额。 |
@@ -220,7 +220,7 @@ pae connect
 - **你得到的是一句话，不是调用栈。** "这个项目需要 PHP 8.2，但它是用 PHP 8.1 构建的。""构建时内存不够了。"完整的技术输出仍然在下面，谁需要谁看。
 - **接下来由你的助手接手。** 它读日志，看站点实际返回了什么，把代码里能修的修掉，然后重新部署。这些工作跑在你本来就付费的 AI 订阅上，而不是 API 令牌上。
 - **引擎会从中学习。** 一份匿名报告会送回 PanelAlpha。一台服务器上的一次故障，可能只是你的仓库。同一个故障出现在三十台服务器上，那就是识别逻辑或某个框架配方里的 bug，它会变成下一次更新里的修复。
-- **如果错的是引擎本身**，说出来，它会自己把证据收集齐：让助手提交，或运行 `pae telemetry:bug-report <项目>`。
+- **如果错的是引擎本身**，说出来，它会自己把证据收集齐：让助手提交，或运行 `pae telemetry:bug-report <project>`。
 
 完整流程：[部署失败时](docs/02-getting-started/what-happens.md) · [这个报错是什么意思](docs/02-getting-started/reading-errors.md)。
 
@@ -299,7 +299,7 @@ PanelAlpha Engine 是免费开源的，采用 Apache 2.0 许可证。你付的�
 <details>
 <summary><b>引擎把我的项目认错了，怎么办？</b></summary>
 
-提交一份错误报告，它会自己把证据收齐。让助手提交，或者在服务器上运行 `pae telemetry:bug-report <项目>`。想先看清会发送什么，加上 `--dry-run`。
+提交一份错误报告，它会自己把证据收齐。让助手提交，或者在服务器上运行 `pae telemetry:bug-report <project>`。想先看清会发送什么，加上 `--dry-run`。
 </details>
 
 ---

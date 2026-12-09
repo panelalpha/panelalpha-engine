@@ -101,7 +101,7 @@ curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --repo 
 
 Aan het einde toont hij het adres van je nieuwe site en, als je `--no-password` niet meegeeft, het wachtwoord waarmee je die opent. Voor privérepository's, een eigen wachtwoord of een applicatie op een server waar Engine al op staat, zie: [One-line app installation command](docs/02-getting-started/install.md#one-line-app-installation-command).
 
-Liever de twee stappen los? Gebruik het commando hieronder om alleen Engine te installeren en deploy je applicatie later via je assistent (zie stap 2):
+Liever de twee stappen los? Gebruik het commando hieronder om alleen Engine te installeren en deploy je applicatie later via je assistent (zie stap 3):
 
 ```bash
 curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh
@@ -111,7 +111,7 @@ Dat is alles. Je server is klaar. Voor een eigen naam, je eigen TLS-certificaat 
 
 ### Stap 2: Verbind je AI-agent
 
-Aan het eind van de installatie vraagt de engine welke assistent je gebruikt en drukt het exacte commando af dat je op je eigen computer draait. Wil je er later nog een verbinden, draai dan op de server:
+Aan het eind van de installatie toont de engine een kant-en-klaar commando voor Claude Code dat je op je eigen computer draait. Wil je een andere assistent verbinden, draai dan op de server:
 
 ```bash
 pae connect
@@ -151,9 +151,9 @@ rol github.com/anna/invoicer uit op mijn server
 
 > Klaar. Bereikbaar op `invoicer.panelalpha.online`
 
-Elk project krijgt meteen een gratis `panelalpha.online`-adres, het moment dat het bestaat. Als je zover bent, vraag je om je eigen domein, en het certificaat komt daarbij.
+Heeft je VPS een publiek IPv4-adres, dan krijgt elk project een gratis `panelalpha.online`-adres zodra het bestaat, tenzij je een eigen basisdomein voor sites hebt ingesteld. Als je zover bent, vraag je om je eigen domein, en het certificaat komt daarbij.
 
-Liever zelf vanaf de server? [Rechtstreeks vanuit git uitrollen](docs/README.md#3-put-your-project-online).
+Een privé-repository of een zipbestand: [Zet je project online](docs/README.md#3-put-your-project-online).
 
 ---
 
@@ -169,7 +169,7 @@ Geen commando's om te leren, en ook geen toverformules. Dit zijn voorbeelden van
 | `Push het eerst naar staging.` | Een gekoppelde kopie met een eigen adres. Push hem live als je tevreden bent, in beide richtingen. |
 | `Installeer hier WordPress, admin anna.` | WordPress geïnstalleerd en klaar, met WP-CLI voor alles daarna. |
 | `Maak een MySQL-database voor dit project met een gebruiker.` | Database, gebruiker en rechten, zonder dat jij SQL aanraakt. |
-| `Zet de back-up van gisteren terug.` | De back-up wordt teruggezet, en de huidige staat wordt eerst bewaard, voor de zekerheid. |
+| `Zet de back-up van gisteren terug.` | Na je bevestiging vervangt de back-up het live project. Alles wat sinds die back-up is gemaakt, is weg. |
 | `Laat alleen ons kantoor bij deze interne tool.` | Een firewallregel die het project beperkt tot de adressen die je noemt. |
 | `Zet een Cloudflare-tunnel op voor n8n.mydomain.com.` | DNS en tunnel geregeld, en zo serveer je ook vanaf een server achter NAT. |
 | `Hoeveel verkeer kregen we vorige week?` | Verbruik, logs en limieten voor dat project, en voor de hele server. |

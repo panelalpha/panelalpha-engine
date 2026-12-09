@@ -101,7 +101,7 @@ curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --repo 
 
 À la fin, il affiche l'adresse de votre nouveau site et, si vous n'avez pas passé `--no-password`, le mot de passe qui l'ouvre. Pour les dépôts privés, un mot de passe de votre choix ou une application sur un serveur où Engine est déjà installé, voir : [One-line app installation command](docs/02-getting-started/install.md#one-line-app-installation-command).
 
-Vous préférez faire les deux étapes séparément ? Utilisez la commande ci-dessous pour installer seulement Engine, puis déployez votre application plus tard depuis votre assistant (voir l'étape 2) :
+Vous préférez faire les deux étapes séparément ? Utilisez la commande ci-dessous pour installer seulement Engine, puis déployez votre application plus tard depuis votre assistant (voir l'étape 3) :
 
 ```bash
 curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh
@@ -111,7 +111,7 @@ C'est tout. Votre serveur est prêt. Pour un nom à vous, votre propre certifica
 
 ### Étape 2 : Connectez votre agent IA
 
-À la fin de l'installation, le moteur demande quel assistant vous utilisez et affiche la commande exacte à lancer sur votre ordinateur. Pour en connecter un autre plus tard, lancez ceci sur le serveur :
+À la fin de l'installation, le moteur affiche une commande prête pour Claude Code, à lancer sur votre ordinateur. Pour connecter un autre assistant, lancez ceci sur le serveur :
 
 ```bash
 pae connect
@@ -151,9 +151,9 @@ déploie github.com/anna/invoicer sur mon serveur
 
 > C'est fait. Disponible sur `invoicer.panelalpha.online`
 
-Chaque projet reçoit une adresse `panelalpha.online` gratuite dès sa création. Quand vous êtes prêt, vous demandez votre propre domaine, et le certificat vient avec.
+Si votre VPS a une adresse IPv4 publique, chaque projet reçoit une adresse `panelalpha.online` gratuite dès sa création, sauf si vous avez configuré votre propre domaine de base pour les sites. Quand vous êtes prêt, vous demandez votre propre domaine, et le certificat vient avec.
 
-Vous préférez le faire depuis le serveur ? [Déployer directement depuis git](docs/README.md#3-put-your-project-online).
+Un dépôt privé ou une archive zip : [Mettre votre projet en ligne](docs/README.md#3-put-your-project-online).
 
 ---
 
@@ -169,7 +169,7 @@ Aucune commande à apprendre, et aucune formule magique non plus. Ces exemples m
 | `Pousse-le d'abord sur le staging.` | Une copie liée avec sa propre adresse. Vous la passez en production quand elle vous convient, dans les deux sens. |
 | `Installe WordPress ici, admin anna.` | WordPress installé et prêt, avec WP-CLI pour tout ce qui suit. |
 | `Crée une base MySQL pour ce projet, avec un utilisateur.` | Base, utilisateur et droits, sans que vous touchiez au SQL. |
-| `Restaure la sauvegarde d'hier.` | La sauvegarde est restaurée, et l'état actuel est mis de côté avant, au cas où. |
+| `Restaure la sauvegarde d'hier.` | Après votre confirmation, la sauvegarde remplace le projet en ligne. Tout ce qui a été créé depuis cette sauvegarde est perdu. |
 | `Ne laisse que notre bureau accéder à cet outil interne.` | Une règle de pare-feu qui limite ce projet aux adresses que vous indiquez. |
 | `Monte un tunnel Cloudflare pour n8n.mydomain.com.` | DNS et tunnel configurés, ce qui est aussi la façon de servir depuis un serveur derrière du NAT. |
 | `Combien de trafic avons-nous eu la semaine dernière ?` | L'utilisation, les logs et les limites de ce projet, et ceux du serveur entier. |
@@ -220,7 +220,7 @@ La plupart des premiers déploiements passent. Ceux qui échouent viennent gén�
 - **Vous obtenez une phrase, pas une trace.** « Ce projet a besoin de PHP 8.2, mais il a été construit avec PHP 8.1. » « Le build a manqué de mémoire. » La sortie technique complète reste dessous, si quelqu'un la veut.
 - **Ensuite, votre assistant prend le relais.** Il lit le log, regarde ce que le site renvoie vraiment, corrige dans votre code ce qui peut l'être, et redéploie. Ce travail tourne sur l'abonnement IA que vous payez déjà, pas sur des jetons d'API.
 - **Le moteur en tire des leçons.** Un rapport anonyme part chez PanelAlpha. Une panne sur votre serveur, cela peut être votre dépôt. La même panne sur trente serveurs, c'est un bug dans la détection ou dans une recette de framework, et cela devient un correctif dans la mise à jour suivante.
-- **Quand c'est le moteur qui s'est trompé**, dites-le et il rassemble les preuves : demandez à votre assistant de le faire, ou lancez `pae telemetry:bug-report <projet>`.
+- **Quand c'est le moteur qui s'est trompé**, dites-le et il rassemble les preuves : demandez à votre assistant de le faire, ou lancez `pae telemetry:bug-report <project>`.
 
 Toute la procédure : [quand un déploiement échoue](docs/02-getting-started/what-happens.md) · [ce que veut dire l'erreur](docs/02-getting-started/reading-errors.md).
 
@@ -299,7 +299,7 @@ Oui. Chaque projet est un compte séparé avec ses domaines, ses bases, ses fich
 <details>
 <summary><b>Le moteur s'est trompé sur mon projet. Et maintenant ?</b></summary>
 
-Déposez un rapport de bug et il rassemble les preuves lui-même. Demandez-le à votre assistant, ou lancez `pae telemetry:bug-report <projet>` sur le serveur. Avec `--dry-run`, vous voyez d'abord exactement ce qui partirait.
+Déposez un rapport de bug et il rassemble les preuves lui-même. Demandez-le à votre assistant, ou lancez `pae telemetry:bug-report <project>` sur le serveur. Avec `--dry-run`, vous voyez d'abord exactement ce qui partirait.
 </details>
 
 ---

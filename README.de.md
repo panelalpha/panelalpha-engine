@@ -101,7 +101,7 @@ curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --repo 
 
 Am Ende zeigt er die Adresse deiner neuen Seite und, wenn du nicht `--no-password` angibst, das Passwort, das sie öffnet. Für private Repositories, ein eigenes Passwort oder eine Anwendung auf einem Server, auf dem Engine schon läuft, siehe: [One-line app installation command](docs/02-getting-started/install.md#one-line-app-installation-command).
 
-Lieber die zwei Schritte getrennt? Mit dem folgenden Befehl installierst du nur Engine und stellst deine Anwendung später über deinen Assistenten bereit (siehe Schritt 2):
+Lieber die zwei Schritte getrennt? Mit dem folgenden Befehl installierst du nur Engine und stellst deine Anwendung später über deinen Assistenten bereit (siehe Schritt 3):
 
 ```bash
 curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh
@@ -111,7 +111,7 @@ Das war's. Dein Server ist bereit. Für einen eigenen Namen, ein eigenes TLS-Zer
 
 ### Schritt 2: KI-Agent verbinden
 
-Am Ende der Installation fragt die Engine, welchen Assistenten du benutzt, und gibt den fertigen Befehl für deinen eigenen Rechner aus. Um später einen weiteren zu verbinden, führe auf dem Server aus:
+Am Ende der Installation gibt die Engine einen fertigen Befehl für Claude Code aus, den du auf deinem eigenen Rechner ausführst. Um einen anderen Assistenten zu verbinden, führe auf dem Server aus:
 
 ```bash
 pae connect
@@ -151,9 +151,9 @@ rolle github.com/anna/invoicer auf meinem Server aus
 
 > Fertig. Erreichbar unter `invoicer.panelalpha.online`
 
-Jedes Projekt bekommt sofort eine kostenlose `panelalpha.online`-Adresse, sobald es existiert. Wenn du so weit bist, bittest du um deine eigene Domain, und das Zertifikat kommt mit.
+Hat dein VPS eine öffentliche IPv4-Adresse, bekommt jedes Projekt eine kostenlose `panelalpha.online`-Adresse, sobald es existiert, außer du hast eine eigene Basis-Domain für Sites eingerichtet. Wenn du so weit bist, bittest du um deine eigene Domain, und das Zertifikat kommt mit.
 
-Lieber selbst vom Server aus? [Direkt aus Git ausrollen](docs/README.md#3-put-your-project-online).
+Ein privates Repository oder eine ZIP-Datei: [Dein Projekt online bringen](docs/README.md#3-put-your-project-online).
 
 ---
 
@@ -169,7 +169,7 @@ Keine Befehle zu lernen, und auch keine Zauberformeln. Das hier zeigt nur, wie d
 | `Schieb es zuerst auf Staging.` | Eine verknüpfte Kopie mit eigener Adresse. Wenn es passt, schiebst du sie live, in beide Richtungen. |
 | `Installier hier WordPress, Admin anna.` | WordPress installiert und startklar, und für alles danach steht WP-CLI bereit. |
 | `Leg eine MySQL-Datenbank für dieses Projekt an, mit Benutzer.` | Datenbank, Benutzer und Rechte, ohne dass du SQL anfasst. |
-| `Stell das gestrige Backup wieder her.` | Das Backup wird eingespielt, der aktuelle Stand vorher gesichert, für alle Fälle. |
+| `Stell das gestrige Backup wieder her.` | Nach deiner Bestätigung ersetzt das Backup das laufende Projekt. Alles, was seit diesem Backup entstanden ist, ist weg. |
 | `Lass nur unser Büro auf dieses interne Tool zugreifen.` | Eine Firewall-Regel, die das Projekt auf die Adressen begrenzt, die du nennst. |
 | `Richte einen Cloudflare-Tunnel für n8n.mydomain.com ein.` | DNS und Tunnel konfiguriert, und genau so lieferst du auch von einem Server hinter NAT aus. |
 | `Wie viel Traffic hatten wir letzte Woche?` | Verbrauch, Logs und Limits für dieses Projekt und für den ganzen Server. |
@@ -220,7 +220,7 @@ Die meisten ersten Deploys laufen. Die, die es nicht tun, haben meist ein Proble
 - **Du bekommst einen Satz, keinen Stacktrace.** "Dieses Projekt braucht PHP 8.2, wurde aber mit PHP 8.1 gebaut." "Dem Build ist der Speicher ausgegangen." Die vollständige Ausgabe steht weiterhin darunter, falls sie jemand braucht.
 - **Ab da übernimmt dein Assistent.** Er liest das Log, sieht, was die Seite wirklich ausliefert, repariert im Code, was reparierbar ist, und rollt erneut aus. Diese Arbeit läuft über das KI-Abo, das du ohnehin bezahlst, nicht über API-Tokens.
 - **Die Engine lernt daraus.** Ein anonymer Bericht geht an PanelAlpha. Ein Fehler auf deinem Server kann dein Repository sein. Derselbe Fehler auf dreißig Servern ist ein Bug in der Erkennung oder in einem Framework-Rezept, und der wird zum Fix im nächsten Update.
-- **Wenn die Engine diejenige war, die es falsch gemacht hat**, sag es, und sie sammelt die Belege: bitte deinen Assistenten darum, oder führe `pae telemetry:bug-report <projekt>` aus.
+- **Wenn die Engine diejenige war, die es falsch gemacht hat**, sag es, und sie sammelt die Belege: bitte deinen Assistenten darum, oder führe `pae telemetry:bug-report <project>` aus.
 
 Das ganze Vorgehen: [wenn ein Deploy fehlschlägt](docs/02-getting-started/what-happens.md) · [was die Fehlermeldung heißt](docs/02-getting-started/reading-errors.md).
 
@@ -299,7 +299,7 @@ Ja. Jedes Projekt ist ein eigenes Konto mit eigenen Domains, Datenbanken, Dateie
 <details>
 <summary><b>Die Engine hat mein Projekt falsch verstanden. Was jetzt?</b></summary>
 
-Reich einen Fehlerbericht ein, und sie sammelt die Belege selbst. Bitte deinen Assistenten darum oder führe auf dem Server `pae telemetry:bug-report <projekt>` aus. Mit `--dry-run` siehst du vorher genau, was gesendet würde.
+Reich einen Fehlerbericht ein, und sie sammelt die Belege selbst. Bitte deinen Assistenten darum oder führe auf dem Server `pae telemetry:bug-report <project>` aus. Mit `--dry-run` siehst du vorher genau, was gesendet würde.
 </details>
 
 ---

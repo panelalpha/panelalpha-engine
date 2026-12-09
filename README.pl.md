@@ -101,7 +101,7 @@ curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --repo 
 
 Na końcu wypisuje adres nowej strony i, jeśli nie podasz `--no-password`, hasło, które ją otwiera. Jeśli chodzi o prywatne repozytoria, własne hasło albo uruchomienie aplikacji na serwerze, na którym Engine już jest, zobacz: [One-line app installation command](docs/02-getting-started/install.md#one-line-app-installation-command).
 
-Wolisz zrobić te dwa kroki osobno? Użyj poniższej komendy, żeby zainstalować tylko Engine, a aplikację wdroż później z poziomu asystenta (zobacz krok 2):
+Wolisz zrobić te dwa kroki osobno? Użyj poniższej komendy, żeby zainstalować tylko Engine, a aplikację wdroż później z poziomu asystenta (zobacz krok 3):
 
 ```bash
 curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh
@@ -111,7 +111,7 @@ To wszystko. Serwer jest gotowy. Jeśli chodzi o własną nazwę, własny certyf
 
 ### Krok 2: Podłącz swojego agenta AI
 
-Na koniec instalacji silnik pyta, którego asystenta używasz, i wypisuje gotową komendę do uruchomienia na Twoim komputerze. Żeby podłączyć kolejnego później, uruchom na serwerze:
+Na koniec instalacji silnik wypisuje gotową komendę dla Claude Code do uruchomienia na Twoim komputerze. Żeby podłączyć innego asystenta, uruchom na serwerze:
 
 ```bash
 pae connect
@@ -151,9 +151,9 @@ wdróż github.com/anna/invoicer na moim serwerze
 
 > Gotowe. Dostępne pod `invoicer.panelalpha.online`
 
-Każdy projekt dostaje darmowy adres `panelalpha.online` w momencie powstania. Gdy będziesz gotowy, poproś o własną domenę, a certyfikat przychodzi razem z nią.
+Jeśli Twój VPS ma publiczny adres IPv4, każdy projekt dostaje darmowy adres `panelalpha.online` w momencie powstania, chyba że ustawisz własną domenę bazową dla stron. Gdy będziesz gotowy, poproś o własną domenę, a certyfikat przychodzi razem z nią.
 
-Wolisz zrobić to sam z poziomu serwera? [Wdróż wprost z gita](docs/README.md#3-put-your-project-online).
+Prywatne repozytorium albo plik zip: [Wrzuć projekt do sieci](docs/README.md#3-put-your-project-online).
 
 ---
 
@@ -169,7 +169,7 @@ Nie ma komend do nauczenia się i nie ma magicznych formułek. To przykłady poz
 | `Najpierw wypchnij to na staging.` | Powiązana kopia z własnym adresem. Na live, gdy będziesz zadowolony, w obie strony. |
 | `Zainstaluj tu WordPressa, admin anna.` | WordPress gotowy, z WP-CLI do wszystkiego potem. |
 | `Załóż bazę MySQL dla tego projektu i użytkownika do niej.` | Baza, użytkownik i uprawnienia, bez ruszania SQL. |
-| `Przywróć wczorajszą kopię zapasową.` | Kopia wraca, a obecny stan jest najpierw zapisany, na wszelki wypadek. |
+| `Przywróć wczorajszą kopię zapasową.` | Po Twoim potwierdzeniu kopia zastępuje działający projekt. Wszystko, co powstało od tej kopii, znika. |
 | `Niech do tego narzędzia dochodzi tylko biuro.` | Reguła zapory ograniczająca ten projekt do podanych adresów. |
 | `Zrób tunel Cloudflare dla n8n.mydomain.com.` | DNS i tunel, czyli też sposób, żeby serwować stronę z serwera za NAT-em. |
 | `Ile ruchu mieliśmy w zeszłym tygodniu?` | Użycie, logi i limity tego projektu, i serwera jako całości. |
@@ -220,7 +220,7 @@ Większość pierwszych wdrożeń działa. Te, które nie, to zwykle problem w r
 - **Dostajesz zdanie, nie ślad.** „Ten projekt potrzebuje PHP 8.2, a został zbudowany z PHP 8.1.” „Buildowi skończyła się pamięć.” Pełny output nadal jest pod spodem, jeśli ktoś go chce.
 - **Od tego miejsca przejmuje asystent.** Czyta log, patrzy, co strona naprawdę serwuje, naprawia w kodzie to, co da się naprawić, i wdraża jeszcze raz. Ta praca idzie na abonament AI, który i tak płacisz, nie na tokeny API.
 - **Silnik się z tego uczy.** Anonimowy raport wraca do PanelAlpha. Jedna porażka na Twoim serwerze może być Twoim repozytorium. Ta sama na trzydziestu serwerach to błąd w detekcji albo w przepisie na framework, i staje się poprawką w następnej aktualizacji.
-- **Gdy to silnik się pomylił**, powiedz o tym, a zbierze dowody: poproś asystenta, albo uruchom `pae telemetry:bug-report <projekt>`.
+- **Gdy to silnik się pomylił**, powiedz o tym, a zbierze dowody: poproś asystenta, albo uruchom `pae telemetry:bug-report <project>`.
 
 Cała procedura: [gdy wdrożenie się nie udaje](docs/02-getting-started/what-happens.md) · [co oznacza błąd](docs/02-getting-started/reading-errors.md).
 
@@ -299,7 +299,7 @@ Tak. Każdy projekt to osobne konto z własnymi domenami, bazami, plikami i limi
 <details>
 <summary><b>Silnik źle zrozumiał mój projekt. Co teraz?</b></summary>
 
-Złóż zgłoszenie błędu, a sam zbierze dowody. Poproś asystenta albo uruchom na serwerze `pae telemetry:bug-report <projekt>`. Najpierw `--dry-run`, jeśli chcesz zobaczyć dokładnie, co zostałoby wysłane.
+Złóż zgłoszenie błędu, a sam zbierze dowody. Poproś asystenta albo uruchom na serwerze `pae telemetry:bug-report <project>`. Najpierw `--dry-run`, jeśli chcesz zobaczyć dokładnie, co zostałoby wysłane.
 </details>
 
 ---

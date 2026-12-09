@@ -101,7 +101,7 @@ curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --repo 
 
 No final, ele mostra o endereço do seu novo site e, se você não passar `--no-password`, a senha que o abre. Para repositórios privados, uma senha sua ou uma aplicação em um servidor que já tem o Engine, veja: [One-line app installation command](docs/02-getting-started/install.md#one-line-app-installation-command).
 
-Prefere fazer as duas etapas separadas? Use o comando abaixo para instalar só o Engine e implante sua aplicação depois, pelo seu assistente (veja o passo 2):
+Prefere fazer as duas etapas separadas? Use o comando abaixo para instalar só o Engine e implante sua aplicação depois, pelo seu assistente (veja o passo 3):
 
 ```bash
 curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh
@@ -111,7 +111,7 @@ curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh
 
 ### Passo 2: Conecte seu agente de IA
 
-No fim da instalação o motor pergunta qual assistente você usa e imprime o comando exato para rodar no seu computador. Para conectar outro depois, rode no servidor:
+No fim da instalação o motor imprime um comando pronto para o Claude Code, para rodar no seu computador. Para conectar outro assistente, rode no servidor:
 
 ```bash
 pae connect
@@ -151,9 +151,9 @@ publica github.com/anna/invoicer no meu servidor
 
 > Pronto. Disponível em `invoicer.panelalpha.online`
 
-Todo projeto ganha um endereço `panelalpha.online` gratuito assim que nasce. Quando quiser, peça seu próprio domínio, e o certificado vem junto.
+Se o seu VPS tem um endereço IPv4 público, todo projeto ganha um endereço `panelalpha.online` gratuito assim que nasce, a menos que você tenha configurado seu próprio domínio base para os sites. Quando quiser, peça seu próprio domínio, e o certificado vem junto.
 
-Prefere fazer pelo servidor? [Publicar direto do git](docs/README.md#3-put-your-project-online).
+Um repositório privado ou um arquivo zip: [Coloque seu projeto no ar](docs/README.md#3-put-your-project-online).
 
 ---
 
@@ -169,7 +169,7 @@ Não há comandos para decorar, nem frases mágicas. Isto mostra o nível de det
 | `Manda primeiro para staging.` | Uma cópia ligada com endereço próprio. Você manda para produção quando gostar, nos dois sentidos. |
 | `Instala WordPress aqui, admin anna.` | WordPress instalado e pronto, com WP-CLI para tudo o que vier depois. |
 | `Cria um banco MySQL para este projeto e um usuário.` | Banco, usuário e permissões, sem você tocar em SQL. |
-| `Restaura o backup de ontem.` | O backup é restaurado, e o estado atual é guardado antes, por garantia. |
+| `Restaura o backup de ontem.` | Depois que você confirma, o backup substitui o projeto no ar. Tudo o que foi criado depois desse backup se perde. |
 | `Deixa só o nosso escritório acessar esta ferramenta interna.` | Uma regra de firewall limitando aquele projeto aos endereços que você indicar. |
 | `Configura um túnel Cloudflare para n8n.mydomain.com.` | DNS e túnel prontos, que é também como você serve de um servidor atrás de NAT. |
 | `Quanto tráfego tivemos na semana passada?` | Uso, logs e limites daquele projeto, e do servidor inteiro. |
@@ -220,7 +220,7 @@ A maioria dos primeiros deploys dá certo. Os que não dão costumam ser problem
 - **Você recebe uma frase, não um stack trace.** "Este projeto precisa de PHP 8.2, mas foi construído com PHP 8.1." "A build ficou sem memória." A saída técnica completa continua logo abaixo, se alguém quiser.
 - **Daí em diante quem assume é seu assistente.** Ele lê o log, olha o que o site realmente entrega, conserta no seu código o que dá para consertar e publica de novo. Esse trabalho roda na assinatura de IA que você já paga, não em tokens de API.
 - **O motor aprende com isso.** Um relatório anônimo vai para a PanelAlpha. Uma falha no seu servidor pode ser o seu repositório. A mesma falha em trinta servidores é um bug na detecção ou na receita de um framework, e isso vira correção na próxima atualização.
-- **E quando quem errou foi o motor**, diga isso e ele junta as evidências: peça ao seu assistente, ou rode `pae telemetry:bug-report <projeto>`.
+- **E quando quem errou foi o motor**, diga isso e ele junta as evidências: peça ao seu assistente, ou rode `pae telemetry:bug-report <project>`.
 
 O procedimento inteiro: [quando um deploy falha](docs/02-getting-started/what-happens.md) · [o que o erro quer dizer](docs/02-getting-started/reading-errors.md).
 
@@ -299,7 +299,7 @@ Dá. Cada projeto é uma conta separada com seus domínios, bancos, arquivos e l
 <details>
 <summary><b>O motor entendeu meu projeto errado. E agora?</b></summary>
 
-Envie um relatório de bug e ele junta as evidências sozinho. Peça ao seu assistente, ou rode no servidor `pae telemetry:bug-report <projeto>`. Use `--dry-run` antes se quiser ver exatamente o que seria enviado.
+Envie um relatório de bug e ele junta as evidências sozinho. Peça ao seu assistente, ou rode no servidor `pae telemetry:bug-report <project>`. Use `--dry-run` antes se quiser ver exatamente o que seria enviado.
 </details>
 
 ---

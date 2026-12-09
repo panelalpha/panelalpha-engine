@@ -101,7 +101,7 @@ curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh -s -- --repo 
 
 When it finishes, it prints the address of your new site and, unless you pass `--no-password`, the password that opens it. For private repositories, your own password, or running an app on a server that already has the engine, see: [One-line app installation command](docs/02-getting-started/install.md#one-line-app-installation-command).
 
-Prefer to do the two steps separately? Use the command below to install only the engine, and deploy your application later from your assistant (see Step 2):
+Prefer to do the two steps separately? Use the command below to install only the engine, and deploy your application later from your assistant (see Step 3):
 
 ```bash
 curl --proto '=https' -fsSL https://get.panelalpha.com/engine | sh
@@ -111,7 +111,7 @@ That is it. Your server is ready. For custom name, your own TLS certificate, or 
 
 ### Step 2: Connect your AI agent
 
-At the end of the install the engine asks which assistant you use and prints the exact command to run on your own computer. To connect another one later, run this on the server:
+At the end of the install the engine prints a ready-made command for Claude Code to run on your own computer. To connect a different assistant, run this on the server:
 
 ```bash
 pae connect
@@ -151,9 +151,9 @@ deploy github.com/anna/invoicer to my server
 
 > Done. Available at `invoicer.panelalpha.online`
 
-Every project gets a free `panelalpha.online` address the moment it exists. When you are ready, ask for your own domain and the certificate comes with it.
+If your VPS has a public IPv4 address, every project gets a free `panelalpha.online` address the moment it exists, unless you have set your own base domain for sites. When you are ready, ask for your own domain and the certificate comes with it.
 
-Prefer to do it from the server yourself? [Deploy straight from git](docs/README.md#3-put-your-project-online).
+For a private repository or a zip of files: [Put your project online](docs/README.md#3-put-your-project-online).
 
 ---
 
@@ -169,7 +169,7 @@ No commands to learn, and no magic phrases either. These are examples of the lev
 | `Push it to staging first.` | A linked copy with its own address. Push it live when you are happy, in either direction. |
 | `Install WordPress here, admin user anna.` | WordPress installed and ready, with WP-CLI available for everything after that. |
 | `Create a MySQL database for this project and a user for it.` | Database, user and privileges, without you touching SQL. |
-| `Roll back to yesterday's backup.` | The backup is restored, and the current state is saved first, just in case. |
+| `Roll back to yesterday's backup.` | After you confirm, the backup replaces the live project. Anything created since that backup is gone. |
 | `Only let our office reach this internal tool.` | A firewall rule limiting that project to the addresses you name. |
 | `Set up a Cloudflare tunnel for n8n.mydomain.com.` | DNS and the tunnel configured, which is also how you serve a site from a server behind NAT. |
 | `How much traffic did we get last week?` | Usage, logs and limits for that project, and the server as a whole. |
