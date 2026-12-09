@@ -756,7 +756,7 @@ class UfwFirewallTest extends TestCase
             ->addRule(FirewallRule::fromArray(['action' => 'deny', 'source' => TestNetwork::public2(9)]));
     }
 
-    /** engine#769: ufw refusing the rule is the request's fault (422); failing on the host is 502. */
+    /** A rule ufw refuses is the request's fault (422); failing on the host is 502. */
     public function test_a_rule_ufw_refuses_is_not_a_host_failure(): void
     {
         $published = FirewallRule::fromArray(['action' => 'allow', 'scope' => 'published', 'protocol' => 'tcp', 'port' => '8080']);
@@ -897,7 +897,7 @@ class UfwFirewallTest extends TestCase
         ($this->firewall($this->failing(['cat /etc/ufw/user.rules' => FakeProcess::failed('Permission denied')])))->rules();
     }
 
-    /** engine#767: a failed read-back of the new rule must restore the old one, not answer 404. */
+    /** A failed read-back of the new rule must restore the old one, not answer 404. */
     public function test_a_new_rule_that_cannot_be_read_back_puts_the_old_rule_back(): void
     {
         $office = FirewallRule::fromArray(['action' => 'allow', 'protocol' => 'tcp', 'port' => '22', 'source' => TestNetwork::public(7), 'comment' => 'office']);
@@ -1250,7 +1250,7 @@ class UfwFirewallTest extends TestCase
         $firewall->untrust('000000000000');
     }
 
-    /** engine#768: the trusted read-modify-write runs under its own lock. */
+    /** The trusted read-modify-write runs under its own lock. */
     public function test_the_trusted_list_is_changed_under_the_trusted_lock(): void
     {
         $trustedLock = $this->trustedLock;

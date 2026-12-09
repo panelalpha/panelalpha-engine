@@ -57,7 +57,7 @@ class ApiToolNullArgumentTest extends TestCase
     public function test_an_explicit_null_on_a_non_nullable_argument_becomes_the_default(): void
     {
         // A null the schema does not admit is an omitted argument, not a value:
-        // project_create {template: null} must still send dind (engine#802).
+        // project_create {template: null} must still send dind.
         $this->assertSame(['template' => 'dind'], $this->callToolWithDefaults(['template' => null])['values']);
         // Omitted behaves the same way.
         $this->assertSame(['template' => 'dind'], $this->callToolWithDefaults([])['values']);

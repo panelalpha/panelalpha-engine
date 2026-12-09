@@ -10,8 +10,7 @@ use Tests\TestCase;
  * Every scheduled command that overlaps-guards itself must give the mutex a
  * bounded expiry. Laravel's default is 1440 minutes and the mutex survives a
  * core restart, so a detached `schedule:run` that s6 SIGKILLs mid-command
- * (an update, a reboot, an OOM kill) would block that command for a day
- * (engine#841).
+ * (an update, a reboot, an OOM kill) would block that command for a day.
  */
 class ScheduleMutexTest extends TestCase
 {

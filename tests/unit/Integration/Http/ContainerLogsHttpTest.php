@@ -259,9 +259,9 @@ class ContainerLogsHttpTest extends TestCase
     }
 
     /**
-     * engine#856 item 4: a container that prints a very long line with no
-     * newline must not grow core's follow buffer without bound. The buffer is
-     * flushed in MAX_LINE_BYTES pieces.
+     * A container that prints a very long line with no newline must not grow
+     * core's follow buffer without bound. The buffer is flushed in
+     * MAX_LINE_BYTES pieces.
      */
     public function test_a_line_longer_than_the_cap_is_flushed_in_pieces(): void
     {

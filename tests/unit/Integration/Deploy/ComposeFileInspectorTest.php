@@ -245,7 +245,7 @@ YAML;
     }
 
     /**
-     * engine#860. A short-syntax volume whose source is a defaulted variable
+     * A short-syntax volume whose source is a defaulted variable
      * (`${APP_SRC:-.}`) holds a colon inside its own braces. Splitting the
      * entry with a plain explode() cut it into `${APP_SRC` and `-.}`, so the
      * source never matched the project root and the bind was left over the

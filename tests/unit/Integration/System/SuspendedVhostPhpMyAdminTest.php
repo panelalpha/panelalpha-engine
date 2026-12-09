@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Blade;
 use Tests\TestCase;
 
 /**
- * engine#856 item 3: suspension returns 503 for a project's site, but
+ * Suspension returns 503 for a project's site, but
  * `location /phpmyadmin` sits outside `location /` and kept proxying for
  * anyone with a login token or an open session, so suspension did not cut
  * database access. Both vhost templates must refuse phpMyAdmin while

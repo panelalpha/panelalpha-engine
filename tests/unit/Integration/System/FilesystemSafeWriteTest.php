@@ -50,9 +50,9 @@ class FilesystemSafeWriteTest extends TestCase
     }
 
     /**
-     * engine#844: a failing sudo step (`cp`, `chown`, `chmod`) left the staged
-     * temporary file in core's /tmp, holding a copy of the content -- often a
-     * secret (.env, exim credentials, a certificate).
+     * A failing sudo step (`cp`, `chown`, `chmod`) left the staged temporary
+     * file in core's /tmp, holding a copy of the content -- often a secret
+     * (.env, exim credentials, a certificate).
      */
     public function test_a_failed_file_put_contents_removes_the_staged_temp_file(): void
     {

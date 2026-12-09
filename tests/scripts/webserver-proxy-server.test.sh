@@ -311,7 +311,7 @@ check "apache resolves a handler per request: a moved project does not restart i
     "render,wait-deploys,rm-backend,down-front,up-internal,up-front,rebuild,report-php-sites:apache" "$(calls)"
 
 # Back from an (Open)LiteSpeed edge it becomes the shared PHP webserver: it listens on 8098 before the rebuild, so a PHP
-# site is down only while its own project is rebuilt, not for the whole rebuild (PA-587: 40 s of 502 with 8 projects).
+# site is down only while its own project is rebuilt, not for the whole rebuild.
 # It resolves the handlers' addresses once, so a project the rebuild moved restarts it afterwards.
 for ls in litespeed openlitespeed; do
     engine "$ls" account nginx-proxy

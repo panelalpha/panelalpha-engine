@@ -67,7 +67,7 @@ class StorageReclaimAfterDiskLimitTest extends TestCase
         $this->assertSame(['restart dockerd', 'prune everything (emergency)'], $reclaim->calls->getArrayCopy());
     }
 
-    /** Measured on 2.4.1: left up, the stack kept 1.8G of images in an account limited to 1.5G after the failure. */
+    /** Left up, the stack kept 1.8G of images in an account limited to 1.5G after the failure. */
     public function test_a_first_deploy_takes_its_half_started_stack_down_then_prunes_everything(): void
     {
         $reclaim = $this->reclaim([false, true], firstDeploy: true);

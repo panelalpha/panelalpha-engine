@@ -10,7 +10,7 @@ use Tests\TestCase;
 /**
  * The redirect URL ends up inside nginx's `return 301 "<url>"` in the shared
  * reverse proxy vhost, so a value with `$`, whitespace or a quote there is a
- * directive to nginx, not part of the URL (engine#852). `url` alone accepts
+ * directive to nginx, not part of the URL. `url` alone accepts
  * all of these; every path that writes a redirect pairs it with this rule.
  */
 class RedirectUrlRuleTest extends TestCase

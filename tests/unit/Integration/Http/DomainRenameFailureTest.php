@@ -12,8 +12,8 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * engine#764: a rename that fails after the project's proxy rules were moved to
- * the new name must put them back. The new domain's create(), on failing, runs
+ * A rename that fails after the project's proxy rules were moved to the new
+ * name must put them back. The new domain's create(), on failing, runs
  * its own cleanup, which deletes the project's rules under the new name -- so a
  * retarget back would find nothing, and the DinD project was left unrouted
  * until its next deploy.

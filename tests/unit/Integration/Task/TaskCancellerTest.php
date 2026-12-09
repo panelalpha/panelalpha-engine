@@ -56,7 +56,7 @@ class TaskCancellerTest extends SqliteTaskTestCase
         $this->assertSame(Task::STATUS_RUNNING, $running->refresh()->status);
     }
 
-    /** engine#794: a cancel racing a finishing task must not report success. */
+    /** A cancel racing a finishing task must not report success. */
     public function test_a_cancel_that_loses_to_a_finishing_worker_is_refused(): void
     {
         $task = Task::start(jobType: 'App\\Jobs\\RebuildJob', queue: 'default');
@@ -96,8 +96,8 @@ class TaskCancellerTest extends SqliteTaskTestCase
     }
 
     /**
-     * engine#793: a running backup/restore/staging job sets no pid and checks
-     * for cancellation nowhere, so it cannot be stopped. Marking it cancelled
+     * A running backup/restore/staging job sets no pid and checks for
+     * cancellation nowhere, so it cannot be stopped. Marking it cancelled
      * answered 200 while nothing was killed and the job ran to the end.
      */
     public function test_cancelling_a_running_non_deploy_job_is_refused(): void

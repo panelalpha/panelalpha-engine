@@ -37,7 +37,7 @@ class GitFormRequestTest extends TestCase
         $this->assertFalse($this->fails(['fetch' => true], GitStatusRequest::class));
     }
 
-    /** engine#848: no upper bound let `git log -n 1000000` build the whole history in core's memory. */
+    /** No upper bound let `git log -n 1000000` build the whole history in core's memory. */
     public function test_the_commits_limit_has_an_upper_bound(): void
     {
         $request = new GitCommitsRequest;

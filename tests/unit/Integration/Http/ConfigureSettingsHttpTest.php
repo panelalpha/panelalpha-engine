@@ -212,7 +212,7 @@ class ConfigureSettingsHttpTest extends TestCase
         $this->assertNull(Setting::get('cert_domain'));
     }
 
-    /** An unknown key was accepted with 200 and dropped (PA-587 O-2). */
+    /** An unknown key was accepted with 200 and dropped. */
     public function test_engine_address_refuses_a_key_it_does_not_have(): void
     {
         $this->putJson('/api/system/engine-address', ['default_tunnel' => 'none', 'bogus' => 1])

@@ -159,7 +159,7 @@ class TaskModelTest extends SqliteTaskTestCase
         $this->assertSame(['error' => 'boom'], $task->refresh()->details);
     }
 
-    /** engine#794: the first terminal write wins, not the last one to save. */
+    /** The first terminal write wins, not the last one to save. */
     public function test_a_terminal_write_on_a_stale_copy_loses_to_the_first(): void
     {
         $task = Task::start(jobType: 'App\\Jobs\\RebuildJob', queue: 'default');

@@ -8,10 +8,10 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\HostEnsureImageFixtures;
 
 /**
- * engine#784: a host build runs the base image by its plain name and never
- * pulls it. One of ours is not on docker.io, so a host that pruned it fails
- * with "never published or has been removed". The host must pull it from the
- * cache registry the host pushes to.
+ * A host build runs the base image by its plain name and never pulls it. One
+ * of ours is not on docker.io, so a host that pruned it fails with "never
+ * published or has been removed". The host must pull it from the cache
+ * registry the host pushes to.
  */
 class HostEnsureImageTest extends TestCase
 {

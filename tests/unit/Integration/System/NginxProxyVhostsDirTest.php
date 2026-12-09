@@ -22,7 +22,7 @@ class NginxProxyVhostsDirTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        // Deleting a vhost asks whether the Admin Area's port serves that name (#2906): no app-lite proxy here.
+        // Deleting a vhost asks whether the Admin Area's port serves that name: no app-lite proxy here.
         config(['env.APP_LITE_PROXY_ENABLED' => false]);
         $this->root = sys_get_temp_dir() . '/pa-nginx-proxy-dir-' . bin2hex(random_bytes(4));
         mkdir($this->root . '/webserver-config/nginx-proxy/vhosts', 0777, true);

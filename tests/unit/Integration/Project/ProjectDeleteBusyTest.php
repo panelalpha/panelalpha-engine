@@ -144,9 +144,9 @@ class ProjectDeleteBusyTest extends TestCase
     }
 
     /**
-     * engine#840: a backup or restore stops the stack and swaps ~/project
-     * under the deploy lock. A rebuild queued beside one must be refused
-     * before it runs inside that window, naming the backup task.
+     * A backup or restore stops the stack and swaps ~/project under the
+     * deploy lock. A rebuild queued beside one must be refused before it runs
+     * inside that window, naming the backup task.
      */
     public function test_a_queued_backup_makes_a_rebuild_refuse(): void
     {
@@ -169,8 +169,8 @@ class ProjectDeleteBusyTest extends TestCase
     }
 
     /**
-     * engine#840: a create/rebuild task still takes precedence in the message,
-     * so a deploy that is actually running is what a client is told to cancel.
+     * A create/rebuild task still takes precedence in the message, so a
+     * deploy that is actually running is what a client is told to cancel.
      */
     public function test_a_deploy_task_is_named_over_a_backup_task(): void
     {

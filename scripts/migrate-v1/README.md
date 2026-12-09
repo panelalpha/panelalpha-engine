@@ -122,10 +122,10 @@ fine with both.
 
 ## Known defects worked around
 
-- **engine#2843**: `project:rebuild` cannot recreate a PHP-hosting account whose
+- `project:rebuild` cannot recreate a PHP-hosting account whose
   `docker-compose.yml` is missing (the broker refuses the running-services query, exit
   77). `import-v2.sh` writes `services: {}`, which the rebuild overwrites.
-- **engine#2844**: comments claim the updater keeps an existing MySQL core with
+- Comments claim the updater keeps an existing MySQL core with
   `legacy-mysql-core`; that backfill is gone. The move does not depend on it.
 - 1.0's `scripts/get-database-core-root-password.sh` **restarts `database-core`** when
   `CORE_MYSQL_ROOT_PASSWORD` is not in its environment. It is not a read. These scripts read

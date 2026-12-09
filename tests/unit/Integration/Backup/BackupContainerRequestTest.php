@@ -51,8 +51,8 @@ class BackupContainerRequestTest extends TestCase
     }
 
     /**
-     * engine#809: a local store writes from inside the core container, so a
-     * path outside the bind-mounted host paths is lost on the next recreate.
+     * A local store writes from inside the core container, so a path outside
+     * the bind-mounted host paths is lost on the next recreate.
      */
     public function test_a_local_location_outside_a_persisted_path_is_refused(): void
     {

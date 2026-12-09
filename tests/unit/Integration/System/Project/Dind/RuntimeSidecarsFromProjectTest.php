@@ -266,7 +266,7 @@ class RuntimeSidecarsFromProjectTest extends TestCase
     }
 
     /**
-     * todo-list-app (PA-598): `app` is `node:22-alpine` on `./:/app`, no `build:`. The Dockerfile build in its
+     * todo-list-app: `app` is `node:22-alpine` on `./:/app`, no `build:`. The Dockerfile build in its
      * place needs its MYSQL_DB, or it exits with ER_NO_DB_ERROR; the credentials are the kept mysql's.
      */
     public function test_a_stock_image_app_service_gives_the_build_its_database_name(): void

@@ -87,7 +87,7 @@ class CoreNginxClientAddressTest extends TestCase
     }
 
     /**
-     * engine#850: the internal site-password endpoints are unauthenticated by
+     * The internal site-password endpoints are unauthenticated by
      * design (nginx-proxy calls them on core's internal :80). On :2011 they
      * would be reachable from the internet, where `check` is an unthrottled
      * bcrypt password oracle. The whole internal surface is refused there.

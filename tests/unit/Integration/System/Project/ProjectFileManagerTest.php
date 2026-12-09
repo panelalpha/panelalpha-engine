@@ -1044,8 +1044,8 @@ class ProjectFileManagerTest extends TestCase
         }
 
         // The fixture server binds loopback, which the outbound guard refuses
-        // in production (engine#785). Bypass it only for tests that exercise
-        // the fetch *mechanics* (destinations, names, redirects).
+        // in production. Bypass it only for tests that exercise the fetch
+        // *mechanics* (destinations, names, redirects).
         return new class (
             new Project($this->systemWithDirectFilesystem(), $this->userModel('alice')),
             $this->homeDir . '/.unzip-stage',

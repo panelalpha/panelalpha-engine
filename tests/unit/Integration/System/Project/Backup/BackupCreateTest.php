@@ -556,9 +556,9 @@ class BackupCreateTest extends TestCase
     }
 
     /**
-     * engine#840: while a backup runs, the account's deploy lock is held, so a
-     * deploy or push started beside it fails instead of tarring a half-written
-     * project. The lock is released when the backup ends.
+     * While a backup runs, the account's deploy lock is held, so a deploy or
+     * push started beside it fails instead of tarring a half-written project.
+     * The lock is released when the backup ends.
      */
     public function test_a_backup_holds_and_releases_the_deploy_lock(): void
     {
@@ -594,8 +594,8 @@ class BackupCreateTest extends TestCase
     }
 
     /**
-     * engine#840: a deploy already holding the lock makes the backup fail with
-     * the lock conflict rather than stopping the stack under the deploy.
+     * A deploy already holding the lock makes the backup fail with the lock
+     * conflict rather than stopping the stack under the deploy.
      */
     public function test_a_backup_is_refused_while_a_deploy_holds_the_lock(): void
     {

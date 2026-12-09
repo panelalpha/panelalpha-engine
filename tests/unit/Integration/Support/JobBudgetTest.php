@@ -9,7 +9,7 @@ use App\Support\QueueWorkers;
 use Tests\TestCase;
 
 /**
- * engine#776: one job budget, and every cap below it. A job's `$timeout`
+ * One job budget, and every cap below it. A job's `$timeout`
  * SIGKILLs its worker, so an inner command capped at the same value was killed
  * with no cleanup.
  */

@@ -207,7 +207,7 @@ class FirewallRuleTest extends TestCase
         $this->assertSame('host', FirewallRule::fromArray(['action' => 'allow', 'direction' => 'out', 'port' => '22'])->with(['direction' => 'in'])->scope);
     }
 
-    /** An edit that does not name the scope keeps the rule's own (engine#766). */
+    /** An edit that does not name the scope keeps the rule's own. */
     public function test_an_edit_without_a_scope_keeps_the_rules_current_scope(): void
     {
         $hostDeny = FirewallRule::fromArray(['action' => 'deny', 'source' => TestNetwork::public(7), 'scope' => 'host']);

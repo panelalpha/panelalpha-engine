@@ -566,7 +566,7 @@ class FirewallHttpTest extends TestCase
         $this->assertSame([], $this->firewall->trusted);
     }
 
-    /** engine#769: a clash is 422, a lock timeout is 409, a command failure is 502. */
+    /** A clash is 422, a lock timeout is 409, a command failure is 502. */
     public function test_a_clash_a_lock_timeout_and_a_command_failure_get_different_statuses(): void
     {
         // A genuine clash: fix the request.

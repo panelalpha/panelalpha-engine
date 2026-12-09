@@ -117,9 +117,9 @@ class CreateBackupJobTest extends TestCase
     }
 
     /**
-     * engine#843: a backup row deleted between queueing and running used to
-     * make the job `return` and the task be marked completed -- a client was
-     * told the backup was taken when nothing ran.
+     * A backup row deleted between queueing and running used to make the job
+     * `return` and the task be marked completed -- a client was told the backup
+     * was taken when nothing ran.
      */
     public function test_a_vanished_backup_row_fails_the_task(): void
     {

@@ -98,7 +98,7 @@ class CronLineBreakTest extends TestCase
             ->assertJsonValidationErrors('command');
     }
 
-    /** A key the job does not have is refused rather than dropped: a mistyped `servcie` made the job without it (PA-587 O-2). */
+    /** A key the job does not have is refused rather than dropped: a mistyped `servcie` made the job without it. */
     public function test_create_and_update_answer_422_unknown_field_for_a_key_the_job_does_not_have(): void
     {
         $this->user();

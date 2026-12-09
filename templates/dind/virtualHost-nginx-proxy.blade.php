@@ -123,7 +123,7 @@ server {
 @if(!empty($suspended))
         # A suspended project returns 503 for its site, but phpMyAdmin sits
         # outside `location /` and kept working for anyone with a token or an
-        # open session, so suspension did not cut database access (engine#856).
+        # open session, so suspension did not cut database access.
         return 503;
 @else
         proxy_set_header X-Real-IP $remote_addr;
@@ -316,7 +316,7 @@ server {
         location /phpmyadmin {
 @if(!empty($suspended))
             # As on :80: a suspended project must not keep database access
-            # through phpMyAdmin (engine#856).
+            # through phpMyAdmin.
             return 503;
 @else
             proxy_set_header X-Real-IP $remote_addr;

@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Artisan;
 use Symfony\Component\Console\Tester\CommandTester;
 use Tests\TestCase;
 
-/** system:exim:rebuild has to exit non-zero when the rebuild fails (engine#796). */
+/** system:exim:rebuild has to exit non-zero when the rebuild fails. */
 class RebuildEximConfigCommandTest extends TestCase
 {
     private function stub(?\Throwable $failure = null): void

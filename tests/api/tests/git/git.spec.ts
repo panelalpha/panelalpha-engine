@@ -73,7 +73,7 @@ test.describe('git API', () => {
       await expectStatus(connected, 200);
       const payload = (connected.body as { data?: GitStatus }).data;
       skipUnless(payload, 'git/connect returned no status payload.');
-      // A DinD project connected with git_connect is deployed from git (engine#817).
+      // A DinD project connected with git_connect is deployed from git.
       expect(payload.managed_by, 'the connected project is deploy-managed').toBe('deploy');
       expect(payload.connected, 'the connect response says connected').toBe(true);
       return payload;

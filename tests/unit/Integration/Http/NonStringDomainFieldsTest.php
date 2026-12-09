@@ -13,7 +13,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionMethod;
 use Tests\TestCase;
 
-/** A non-string where a domain field is expected is a 422, not a 500 (engine#800). */
+/** A non-string where a domain field is expected is a 422, not a 500. */
 class NonStringDomainFieldsTest extends TestCase
 {
     /** @param array<string, mixed> $payload */

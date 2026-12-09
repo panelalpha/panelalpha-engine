@@ -1615,7 +1615,7 @@ class DeployFailureExplainer
             ],
 
             // btls-sys/boring-sys with its `prefix-symbols` feature builds BoringSSL from source and regenerates its
-            // symbol list with BoringSSL's own Go program. Measured on btls 0.5.6 (rev 609f955e): no Go at all, and
+            // symbol list with BoringSSL's own Go program. With btls 0.5.6 (rev 609f955e) the image has no Go at all, and
             // bookworm's golang-go 1.19 is far below the version BoringSSL's go.mod states. A Go toolchain in the Rust
             // build image would have to be downloaded and pinned to BoringSSL's floor, so the project's own Dockerfile is
             // the answer, and this rule says so instead of "its build script failed".

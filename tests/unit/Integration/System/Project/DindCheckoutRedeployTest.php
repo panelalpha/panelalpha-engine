@@ -40,8 +40,8 @@ class DindCheckoutRedeployTest extends TestCase
 
     /**
      * A DinD project connected with git_connect is deployed from that remote
-     * too, so a mutation on it rebuilds (engine#817). A Site Git checkout that
-     * is not a DinD project's own `project` still does not.
+     * too, so a mutation on it rebuilds. A Site Git checkout that is not a
+     * DinD project's own `project` still does not.
      */
     public function test_site_git_mutation_does_not_rebuild(): void
     {
@@ -111,7 +111,7 @@ class DindCheckoutRedeployTest extends TestCase
     }
 
 
-    /** engine#817 made it deploy-managed; it must still be possible to disconnect it. */
+    /** A git-connected DinD checkout is deploy-managed; it must still be possible to disconnect it. */
     public function test_a_git_connected_dind_checkout_can_still_be_disconnected(): void
     {
         $model = new ModelsUser();

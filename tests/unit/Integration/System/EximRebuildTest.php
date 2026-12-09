@@ -83,7 +83,7 @@ class EximRebuildTest extends TestCase
     /**
      * passwd.client is plain text, not HTML: `{{ }}` used to escape the secret,
      * so Exim sent `p&amp;ss&#039;1` and the smarthost rejected the login while
-     * the settings API reported success (engine#790).
+     * the settings API reported success.
      */
     public function test_a_password_with_html_specials_is_written_byte_for_byte(): void
     {

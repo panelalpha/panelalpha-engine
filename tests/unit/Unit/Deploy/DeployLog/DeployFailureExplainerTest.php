@@ -4360,7 +4360,7 @@ OUT;
 
     /**
      * gproxy: btls-sys with `prefix-symbols` builds BoringSSL and regenerates its symbol list
-     * with "go run ./util/pregenerate". Measured on btls 0.5.6 rev 609f955e: `can't run go: No such file or directory`,
+     * with "go run ./util/pregenerate". btls 0.5.6 rev 609f955e fails with `can't run go: No such file or directory`,
      * and bookworm's golang-go 1.19 then answers `invalid go version '1.25.8': must match format 1.23`.
      */
     public function test_a_boringssl_prefix_symbol_build_names_the_go_toolchain_it_needs(): void

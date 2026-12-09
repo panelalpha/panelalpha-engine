@@ -8,9 +8,9 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\HostCommand;
 
 /**
- * engine#792: a /home on a whole, unpartitioned disk (for example /dev/vdb
- * mounted directly) has an empty `lsblk -no PKNAME`, so the old code prepended
- * `/dev/` to nothing and a compose file's blkio `path:` came out `/dev/`.
+ * A /home on a whole, unpartitioned disk (for example /dev/vdb mounted
+ * directly) has an empty `lsblk -no PKNAME`, so the old code prepended `/dev/`
+ * to nothing and a compose file's blkio `path:` came out `/dev/`.
  * A filesystem that is not a block device at all must be refused, not rendered.
  */
 class FilesystemBlockDeviceTest extends TestCase

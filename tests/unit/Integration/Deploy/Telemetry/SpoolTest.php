@@ -172,7 +172,7 @@ class SpoolTest extends TestCase
         $this->assertFileDoesNotExist($this->dir . '/01JGXR0000000000000000000B.json');
     }
 
-    /** A dropped report takes its source bundle with it (engine#799). */
+    /** A dropped report takes its source bundle with it. */
     public function test_a_corrupt_report_takes_its_bundle_with_it(): void
     {
         $spool = $this->spool();

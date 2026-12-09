@@ -858,7 +858,7 @@ public function test_push_when_clean_and_ahead_pushes_without_commit(): void
         $this->assertArrayNotHasKey('nothing_to_push', $status);
     }
 
-/** The documented refusal: a deploy-managed checkout is not pushed by hand (engine#820). */
+/** The documented refusal: a deploy-managed checkout is not pushed by hand. */
 public function test_push_on_deploy_managed_path_is_refused(): void
 {
     $model = $this->deployManagedUser();

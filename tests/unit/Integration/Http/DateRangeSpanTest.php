@@ -9,7 +9,7 @@ use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Validator;
 use Tests\TestCase;
 
-/** A bandwidth or visitors range longer than 10 years is refused (engine#849). */
+/** A bandwidth or visitors range longer than 10 years is refused. */
 class DateRangeSpanTest extends TestCase
 {
     /** @param array<string, mixed> $input */

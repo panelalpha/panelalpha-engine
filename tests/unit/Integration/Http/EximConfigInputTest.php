@@ -68,8 +68,8 @@ class EximConfigInputTest extends TestCase
             // Senders are rewritten to `<local>_at_<domain>@<sender_domain>`.
             'sender domain that is an IPv4 address' => ['sender_domain', TestNetwork::public3(10)],
             'sender domain that is an IPv6 address' => ['sender_domain', '2001:db8::1'],
-            // passwd.client is written verbatim (engine#790); a line break there
-            // would start a second `*:user:pass` entry.
+            // passwd.client is written verbatim; a line break there would
+            // start a second `*:user:pass` entry.
             'smtp_password with a newline' => ['smtp_password', "secret\n*:evil:evil"],
             'smtp_username with a newline' => ['smtp_username', "user\n*:evil:evil"],
             'sendgrid token with a newline' => ['sendgrid_api_token', "sg-token\nx"],
@@ -80,7 +80,7 @@ class EximConfigInputTest extends TestCase
 
     /**
      * `&`, `<`, `>`, `"` and `'` are ordinary characters in a secret and must
-     * be accepted (engine#790). The rule only refuses line breaks and NUL,
+     * be accepted. The rule only refuses line breaks and NUL,
      * which would inject a second passwd.client entry.
      */
     public function test_a_password_with_html_specials_passes_the_secret_rule(): void
@@ -123,7 +123,7 @@ class EximConfigInputTest extends TestCase
 
     /**
      * A misspelt field was dropped by validation: the test email went out on the stored config
-     * and the PUT answered 200 having saved nothing (panel/base#379).
+     * and the PUT answered 200 having saved nothing.
      */
     public function test_a_field_that_is_not_a_mail_setting_is_refused_before_saving_anything(): void
     {

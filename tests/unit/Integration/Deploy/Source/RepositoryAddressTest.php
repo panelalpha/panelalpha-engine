@@ -10,8 +10,8 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * engine#786: core opens git connections from its own container, whose network
- * reaches the metadata service and the registries. The guard refuses a
+ * Core opens git connections from its own container, whose network reaches
+ * the metadata service and the registries. The guard refuses a
  * repository on a private, loopback, link-local or reserved address -- IPv6
  * included, which the old IPv4-only check missed.
  */

@@ -3,7 +3,7 @@
 # installer.sh's ready screen is removed SCREEN_KEEP_SECONDS after the run, by a job that outlives the installer. That
 # job must hold nothing the installer inherited: under the TUI wrapper (`bash installer.sh > >(tee …) 2> >(tee …)`)
 # the installer inherits the pipes of those process substitutions, and a job holding one kept
-# `curl … | sh | tee log` open until it ended, ~60 s after the outro (PA-598 O-3). Nor may it hold the wrapper's lock (fd 200).
+# `curl … | sh | tee log` open until it ended, ~60 s after the outro. Nor may it hold the wrapper's lock (fd 200).
 #
 #   bash tests/scripts/installer-forget-screen.test.sh
 

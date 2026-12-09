@@ -12,9 +12,8 @@ use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
 /**
- * next/font/google fetches each font file once, so one failed request to Google Fonts fails `next build` (prompts.chat on
- * GO!, PA-357). That build gets one more try; nothing is reclaimed for it. A booted app, because the retry records a
- * Telemetry signal.
+ * next/font/google fetches each font file once, so one failed request to Google Fonts fails `next build`. That build
+ * gets one more try; nothing is reclaimed for it. A booted app, because the retry records a Telemetry signal.
  */
 class AppLauncherDownloadRetryTest extends TestCase
 {

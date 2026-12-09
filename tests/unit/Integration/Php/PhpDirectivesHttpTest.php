@@ -493,7 +493,7 @@ class PhpDirectivesHttpTest extends TestCase
         $this->assertSame(0, $this->restartCount('8.2'));
     }
 
-    /** PHP ignores a name it does not know without a word, so a typo would be stored and do nothing (PA-587 O-2). */
+    /** PHP ignores a name it does not know without a word, so a typo would be stored and do nothing. */
     public function test_a_directive_name_php_does_not_know_is_a_422_unknown_field_and_writes_nothing(): void
     {
         $this->account();

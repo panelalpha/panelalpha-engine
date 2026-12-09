@@ -12,7 +12,7 @@ use SplFileInfo;
  * the name inside its own namespace (`App\Console\Commands\Projects\Log`),
  * which only blows up on the path where the call runs. PHPUnit never executes
  * that path, so nothing local catches it -- `pae project:staging` did it on a
- * failed cleanup (engine#795).
+ * failed cleanup.
  */
 class ConsoleCommandLogImportTest extends TestCase
 {
