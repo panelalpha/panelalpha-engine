@@ -12,6 +12,12 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
+# shellcheck source=./test-network.sh
+. "$ROOT/tests/scripts/test-network.sh"
+TENANT_MOVED_FROM=$(tn_add "$TN_TENANT_ACCOUNT" -4)
+TENANT_KEPT=$(tn_add "$TN_TENANT_ACCOUNT" -3)
+TENANT_MOVED_TO=$(tn_add "$TN_TENANT_ACCOUNT" -1)
+TENANT_NEW="$TN_TENANT_ACCOUNT"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -279,11 +285,11 @@ rm -f "$TMP/stale-image" "$TMP/unpublished"
 
 # (Open)LiteSpeed resolves a PHP site's handler address once, at its start, and keeps it through a graceful restart: a
 # project the rebuild put on another address is 503 until the server restarts.
-printf 'fresh7dck 10.200.128.2/16\nfresh7wp 10.200.128.1/16\n' >"$TMP/tenants-before"
+printf 'fresh7dck %s/16\nfresh7wp %s/16\n' "$TENANT_KEPT" "$TENANT_MOVED_FROM" >"$TMP/tenants-before"
 for ls in litespeed openlitespeed; do
     engine nginx-proxy account
     cp "$TMP/tenants-before" "$TMP/addresses"
-    printf 'fresh7dck 10.200.128.2/16\nfresh7wp 10.200.128.4/16\nnewproject 10.200.128.5/16\n' >"$TMP/addresses-after"
+    printf 'fresh7dck %s/16\nfresh7wp %s/16\nnewproject %s/16\n' "$TENANT_KEPT" "$TENANT_MOVED_TO" "$TENANT_NEW" >"$TMP/addresses-after"
     out=$( (switch_proxy_server "$ls") 2>&1)
     check "$ls at the edge: a project the rebuild moved restarts it, before the sites are asked" \
         "seed:sites-http,render,wait-deploys,rm-backend,down-front,up-internal,up-front,rebuild,restart sites-http,report-php-sites:$ls" "$(calls)"
@@ -292,14 +298,14 @@ done
 
 engine nginx-proxy account
 cp "$TMP/tenants-before" "$TMP/addresses"
-printf 'fresh7dck 10.200.128.2/16\nfresh7wp 10.200.128.1/16\nnewproject 10.200.128.5/16\n' >"$TMP/addresses-after"
+printf 'fresh7dck %s/16\nfresh7wp %s/16\nnewproject %s/16\n' "$TENANT_KEPT" "$TENANT_MOVED_FROM" "$TENANT_NEW" >"$TMP/addresses-after"
 (switch_proxy_server litespeed) >/dev/null 2>&1
 check "projects on the addresses it resolved, and a new one it never did, leave it running" \
     "seed:sites-http,render,wait-deploys,rm-backend,down-front,up-internal,up-front,rebuild,report-php-sites:litespeed" "$(calls)"
 
 engine nginx-proxy account
 cp "$TMP/tenants-before" "$TMP/addresses"
-printf 'fresh7wp 10.200.128.4/16\n' >"$TMP/addresses-after"
+printf 'fresh7wp %s/16\n' "$TENANT_MOVED_TO" >"$TMP/addresses-after"
 (switch_proxy_server apache) >/dev/null 2>&1
 check "apache resolves a handler per request: a moved project does not restart it" \
     "render,wait-deploys,rm-backend,down-front,up-internal,up-front,rebuild,report-php-sites:apache" "$(calls)"

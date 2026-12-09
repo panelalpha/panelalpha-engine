@@ -14,6 +14,8 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
 # shellcheck source=./test-network.sh
 . "$ROOT/tests/scripts/test-network.sh"
+TENANT_MOVED_FROM=$(tn_add "$TN_TENANT_ACCOUNT" -4)
+TENANT_MOVED_TO=$(tn_add "$TN_TENANT_ACCOUNT" -1)
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -204,7 +206,7 @@ run apache
 check "the PHP webserver already running is not switched again" "0 " "$code $(calls)"
 check "and says so" "1" "$(grep -c "The PHP webserver is already 'apache'" <<<"$out")"
 
-# A switch whose rollback failed too left a stray nginx sites-backend on 127.0.0.1:8098 behind `account`, and
+# A switch whose rollback failed too left a stray nginx sites-backend on the loopback port behind `account`, and
 # the switch back to account answered "already active": the API and the CLI could not put it right.
 engine nginx-proxy account site
 echo nginx >"$TMP/backend"
@@ -214,7 +216,7 @@ run account
 check "a stray PHP webserver behind account is not 'already active'" "0 0" \
     "$code $(grep -c "The PHP webserver is already 'account'" <<<"$out")"
 check "  it says what runs" "1" \
-    "$(grep -c "The PHP webserver is 'account', but 'nginx' runs on 127.0.0.1:8098 (a switch that failed)" <<<"$out")"
+    "$(grep -c "The PHP webserver is 'account', but 'nginx' runs on ${TN_LOOPBACK}:8098 (a switch that failed)" <<<"$out")"
 check "  the projects are rebuilt for account and the stray one is stopped" "rebuild:account,stop-php-webserver" \
     "$(grep -E '^(rebuild:|stop-php-webserver)' "$TMP/calls" | paste -sd,)"
 check "  and nothing runs on the loopback port any more" "account no" \
@@ -228,7 +230,7 @@ rm -f "$TMP/backend" "$TMP/listening"
 run nginx
 check "a shared PHP webserver whose container is gone is started again, not 'already active'" "0 nginx nginx" \
     "$code $(php_server_link) $(cat "$TMP/backend" 2>/dev/null)"
-check "  it says nothing runs" "1" "$(grep -c "but nothing runs on 127.0.0.1:8098" <<<"$out")"
+check "  it says nothing runs" "1" "$(grep -c "but nothing runs on ${TN_LOOPBACK}:8098" <<<"$out")"
 
 engine nginx-proxy nginx site
 echo litespeed >"$TMP/backend"
@@ -259,16 +261,16 @@ for ls in litespeed openlitespeed; do
     engine nginx-proxy account
     echo '<httpServerConfig/>' >"$ENGINE_DIR/webserver-config/litespeed/httpd_config.xml"
     echo 'serverName engine' >"$ENGINE_DIR/webserver-config/openlitespeed/httpd_config.conf"
-    printf 'fresh7wp 10.200.128.1/16\n' >"$TMP/addresses"
-    printf 'fresh7wp 10.200.128.4/16\n' >"$TMP/addresses-after"
+    printf 'fresh7wp %s/16\n' "$TENANT_MOVED_FROM" >"$TMP/addresses"
+    printf 'fresh7wp %s/16\n' "$TENANT_MOVED_TO" >"$TMP/addresses-after"
     out=$(run "$ls" 2>&1)
     check "$ls behind nginx-proxy: a project the rebuild moved restarts it" \
         "render-php-webserver:$ls,wait-deploys,start:$ls,rebuild:$ls,restart sites-backend" "$(calls | sed 's/,probe//g')"
 done
 
 engine nginx-proxy account
-printf 'fresh7wp 10.200.128.1/16\n' >"$TMP/addresses"
-printf 'fresh7wp 10.200.128.4/16\n' >"$TMP/addresses-after"
+printf 'fresh7wp %s/16\n' "$TENANT_MOVED_FROM" >"$TMP/addresses"
+printf 'fresh7wp %s/16\n' "$TENANT_MOVED_TO" >"$TMP/addresses-after"
 run nginx >/dev/null 2>&1
 check "nginx resolves per request: a moved project does not restart it" "0" "$(grep -c 'restart sites-backend' "$TMP/calls")"
 

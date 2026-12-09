@@ -14,6 +14,7 @@
 set -euo pipefail
 
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/test-network.sh"
+ADDRESS=$(tn_host PUBLIC 7)
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts" && pwd)"
 W="$(mktemp -d)"
@@ -247,8 +248,8 @@ check "a --repo full-privileges panel still awaits its wizard" "0" \
 echo
 echo "Admin Area and setup-wizard addresses:"
 out=$(PANEL_ADMIN_PORT_OPEN=1 PANEL_ADMIN_PORT=8443 PANEL_DOMAIN='panel-1.panelalpha.direct' \
-    PANEL_ADMIN_HOST='admin.panel.example' PANEL_URL='https://203.0.113.7' panel_admin_url)
-check "the Admin Area is on :8443 of the panel URL's host" "https://203.0.113.7:8443/" "$out"
+    PANEL_ADMIN_HOST='admin.panel.example' PANEL_URL="https://${ADDRESS}" panel_admin_url)
+check "the Admin Area is on :8443 of the panel URL's host" "https://${ADDRESS}:8443/" "$out"
 out=$(PANEL_ADMIN_PORT_OPEN=0 PANEL_ADMIN_HOST='admin.panel.example' PANEL_URL='https://panel.example' panel_admin_url)
 check "else on its own host when there is one" "https://admin.panel.example/" "$out"
 out=$(PANEL_ADMIN_PORT_OPEN=0 PANEL_ADMIN_HOST='' PANEL_URL='https://panel-3bff.panelalpha.online/' panel_admin_url)
@@ -283,9 +284,9 @@ host_routing() { # host_routing <admin port> <current https ports> [rebuild rc];
         echo_warning() { :; }
         core_sees_env_or_restart() { :; }
         : >"$W/calls"
-        printf 'APP_URL=https://203.0.113.7:2011\nAPP_LITE_AA_PORT=9999' >"$W/env-core"
+        printf 'APP_URL=https://%s:2011\nAPP_LITE_AA_PORT=9999' "$ADDRESS" >"$W/env-core"
         ENV_CORE_FILE="$W/env-core" PANEL_PROJECT=panel PANEL_DOMAIN='panel.example'
-        PANEL_URL='https://203.0.113.7' PANEL_ADMIN_HOST='' PANEL_ADMIN_PORT="$1" PANEL_ADMIN_PORT_DEFAULT=8443
+        PANEL_URL="https://${ADDRESS}" PANEL_ADMIN_HOST='' PANEL_ADMIN_PORT="$1" PANEL_ADMIN_PORT_DEFAULT=8443
         ensure_panel_host_routing
         printf 'env:%s\ncalls:%s\nopen=%s url=%s\n' \
             "$(grep '^APP_LITE' "$W/env-core" | tr '\n' ' ')" "$(tr '\n' ' ' <"$W/calls")" \
@@ -298,16 +299,16 @@ check "a paid panel turns on the engine's 1.X front" \
     "$(sed -n 's/^\(env:.*\)$/\1/p' <<<"$out")"
 check "it clears config, restarts the workers, rebuilds the webserver" \
     "calls:optimize:clear queue:restart rebuild " "$(sed -n 's/^\(calls:.*\)$/\1/p' <<<"$out")"
-check "the Admin Area is on :8443 of the host address" "open=1 url=https://203.0.113.7:8443/" "$(tail -n1 <<<"$out")"
+check "the Admin Area is on :8443 of the host address" "open=1 url=https://${ADDRESS}:8443/" "$(tail -n1 <<<"$out")"
 out=$(host_routing '' '443')
 check "community has no Admin Area port" "APP_LITE_AA_PORT=" "$(grep -o 'APP_LITE_AA_PORT=[0-9]*' <<<"$out")"
 check "community's panel is the catch-all too" "APP_LITE_PROXY_ENABLED=1" "$(grep -o 'APP_LITE_PROXY_ENABLED=1' <<<"$out")"
-check "community points nowhere for the Admin Area" "open=0 url=https://203.0.113.7/admin/" "$(tail -n1 <<<"$out")"
+check "community points nowhere for the Admin Area" "open=0 url=https://${ADDRESS}/admin/" "$(tail -n1 <<<"$out")"
 out=$(host_routing 8443 '443, 8443')
 check "a leftover :8443 on the panel domain is taken off" \
     "calls:https-ports 443 --main=443 optimize:clear queue:restart rebuild " "$(sed -n 's/^\(calls:.*\)$/\1/p' <<<"$out")"
 out=$(host_routing 8443 '443' 1)
-check "a failed rebuild leaves the Admin Area at /admin/" "open=0 url=https://203.0.113.7/admin/" "$(tail -n1 <<<"$out")"
+check "a failed rebuild leaves the Admin Area at /admin/" "open=0 url=https://${ADDRESS}/admin/" "$(tail -n1 <<<"$out")"
 
 f="$W/inode-env"
 printf 'A=1\nB=2\n' >"$f"
@@ -328,8 +329,8 @@ aaurl() { # aaurl <admin port> <panel url> [caller env...]
         printf '%s\n' "${PANEL_ENV_ARGS[@]}" | grep '^--env-var=ADMIN_AREA_' || true
     )
 }
-check "a paid panel is told its Admin Area URL on :8443" "--env-var=ADMIN_AREA_URL=https://203.0.113.7:8443" \
-    "$(aaurl 8443 https://203.0.113.7)"
+check "a paid panel is told its Admin Area URL on :8443" "--env-var=ADMIN_AREA_URL=https://${ADDRESS}:8443" \
+    "$(aaurl 8443 "https://${ADDRESS}")"
 check "another port is passed with its URL" "--env-var=ADMIN_AREA_PORT=9443 --env-var=ADMIN_AREA_URL=https://panel.example:9443" \
     "$(aaurl 9443 https://panel.example/ | tr '\n' ' ' | sed 's/ $//')"
 check "no Admin Area port, no URL" "" "$(aaurl '' https://panel.example)"
