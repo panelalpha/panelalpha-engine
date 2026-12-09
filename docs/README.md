@@ -1,6 +1,6 @@
 # PanelAlpha Engine
 
-> **This documentation covers PanelAlpha Engine version 2.0+.** This version of Engine is not yet supported by the PanelAlpha Single Server and Multi Server control panels. They still use PanelAlpha Engine v1.x, and you can find its documentation [here](https://www.panelalpha.com/documentation/panelalpha-engine/v1/).
+> **This documentation covers PanelAlpha Engine version 2.0+.** This version of Engine is not yet supported by the PanelAlpha Single Server and Multi Server control panels. They still use PanelAlpha Engine v1.x, and its documentation is separate: [PanelAlpha Engine v1.x](https://www.panelalpha.com/documentation/panelalpha-engine/v1/).
 
 ## What is PanelAlpha Engine?
 
