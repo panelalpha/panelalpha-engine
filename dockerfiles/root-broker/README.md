@@ -160,7 +160,7 @@ cd dockerfiles/root-broker/tests && python3 -m unittest discover -p 'test_*.py'
 
 A test serves a fake daemon on a unix socket and the broker from a forked process (`support.Serving`), and calls it
 through the real client. A few tests need root, GNU mv or a compose plugin and skip without them. The whole suite
-runs as root in the broker image, privileged, with the tree mounted: `docker run --rm --privileged --entrypoint sh -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD":/src:ro -w /src/dockerfiles/root-broker/tests ghcr.io/panelalpha/engine-root-broker:v2.4.1 -c 'python3 -m unittest discover -p "test_*.py"'`.
+runs as root in the broker image, privileged, with the tree mounted: `docker run --rm --privileged --entrypoint sh -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD":/src:ro -w /src/dockerfiles/root-broker/tests ghcr.io/panelalpha/engine-root-broker:v2.5.0 -c 'python3 -m unittest discover -p "test_*.py"'`.
 
 `local/pa-root-local` answers requests without the broker or root, for the engine's PHP tests and the dind-test
 harness: it plans the request with the broker's own table and runs it as the caller, with `PA_ROOT_LOCAL_ROOTS`
