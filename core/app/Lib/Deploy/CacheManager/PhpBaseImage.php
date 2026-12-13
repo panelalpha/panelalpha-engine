@@ -19,7 +19,7 @@ class PhpBaseImage
         return RuntimeImageCatalog::repository('php');
     }
 
-    /** Whether the catalogue describes a build: the broker's `php-base` recipe is what it builds from. */
+    /** Whether the catalogue describes a build: the `php-base` recipe is what it builds from. */
     public static function stubName(): ?string
     {
         return RuntimeImageCatalog::stub('php');
@@ -170,7 +170,7 @@ class PhpBaseImage
     }
 
     /**
-     * The extras-only hash is kept as it was, so every `-x` image a host holds keeps its name.
+     * The extras-only hash stays stable, so every `-x` image a host holds keeps its name.
      *
      * @param  list<string>  $extras
      * @param  list<string>  $packages
@@ -261,7 +261,7 @@ class PhpBaseImage
     }
 
     /**
-     * The broker's recipe for it, or null when the catalogue describes no PHP build.
+     * Its recipe, or null when the catalogue describes no PHP build.
      *
      * @param  list<string>  $extras
      * @param  list<string>  $packages

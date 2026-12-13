@@ -20,7 +20,7 @@ final class ImagePipelines
     public function hostBuild(string $tag, HostImageRecipe $recipe, ?string $published, bool $rebuild, bool $pull): string
     {
         $docker = new RootDockerLines;
-        $build = $recipe->buildLine($tag, $pull);
+        $build = 'printf %s '.escapeshellarg($recipe->dockerfile()).' | '.$docker->buildEngineImage($tag, $pull);
         if ($published !== null) {
             $build = "{ {$this->hostPullPublished($tag, $published, $recipe)}; } || { {$build}; }";
         }

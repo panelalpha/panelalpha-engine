@@ -13,10 +13,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\LocalRoot;
 
 /**
- * The host composer pass runs our base image by its plain name. The host prune
- * can remove it while the cache registry no longer holds it either, and
- * docker.io does not publish our tags, so the deploy used to die on the
- * docker run. It must rebuild the base itself and carry on.
+ * The host composer pass runs our base image by its plain name. The host prune can remove it while the cache registry
+ * lacks it too, and docker.io does not publish our tags, so the pass rebuilds the base itself and carries on.
  */
 class HostCompilePrunedBaseTest extends TestCase
 {
@@ -42,7 +40,7 @@ class HostCompilePrunedBaseTest extends TestCase
         $bases->ensureOnHost(self::IMAGE, [], []);
 
         $this->assertCount(1, $commands->built);
-        $this->assertStringContainsString(LocalRoot::CLIENT.' lines.buildPhpBaseImage -- '.self::IMAGE.' ', $commands->built[0]);
+        $this->assertStringContainsString(LocalRoot::CLIENT.' lines.buildEngineImage -- '.self::IMAGE.' ', $commands->built[0]);
         $this->assertStringContainsString(LocalRoot::CLIENT.' lines.pushQuietly -- ', $commands->built[0]);
         $this->assertStringContainsString('flock -x', $commands->built[0]);
     }

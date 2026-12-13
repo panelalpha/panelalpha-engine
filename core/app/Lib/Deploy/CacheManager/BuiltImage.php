@@ -66,7 +66,7 @@ final class BuiltImage
     }
 
     /**
-     * The broker's recipe that produces this tag, or null when nothing here can; a variant needs the
+     * The recipe that produces this tag, or null when nothing here can; a variant needs the
      * $extensions set its hash came from.
      *
      * @param  list<string>  $extensions

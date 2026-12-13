@@ -27,6 +27,10 @@ services:
       - /run/service:mode=755,size=4m,exec
     volumes:
       - /home/{{ $user }}/:/home/{{ $user }}/
+      # The project's build cache, outside the home so the account's files
+      # never show it and its quota never counts it. Builds run in this
+      # container's daemon and mount it from here, at the host's path.
+      - {type: bind, source: /var/cache/panelalpha/projects/{{ $user }}, target: /var/cache/panelalpha/projects/{{ $user }}}
       - ./entrypoint.sh:/entrypoint.sh:ro
       - ./entrypoint.d/:/entrypoint.d/:ro
       - ./daemon.json:/etc/docker/daemon.json:ro
@@ -41,6 +45,16 @@ services:
       - {type: bind, source: /var/lib/lxcfs/proc, target: /var/lib/lxcfs/proc, read_only: true}
 @endif
     tty: true
+    # One project's processes stop here, not at the host's process table:
+    # each service inside has a cap of its own, this one holds them all.
+    pids_limit: 4096
+    # The account's own console log, rotated as its daemon rotates the logs
+    # of the services inside.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     {{ !empty($cpu_limit) ? ("cpus: " . $cpu_limit) : "" }}
     {{ !empty($memory_limit) ? ("mem_limit: " . $memory_limit . "M") : "" }}
     {{ !empty($memory_limit) ? ("memswap_limit: " . $memory_limit . "M") : "" }}

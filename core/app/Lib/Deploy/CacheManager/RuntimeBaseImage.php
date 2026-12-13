@@ -101,7 +101,7 @@ abstract class RuntimeBaseImage
     }
 
     /**
-     * The broker's `<runtime>-base` recipe for it, or null when the catalogue describes no build.
+     * Its `<runtime>-base` recipe, or null when the catalogue describes no build.
      *
      * @param  list<string>  $packages
      */

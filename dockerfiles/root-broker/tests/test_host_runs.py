@@ -1,6 +1,7 @@
-"""The host's own docker run: what it creates, in which order, what it relays and what it removes.
+"""A docker run on the host's daemon or an account's: what it creates, in which order, what it relays and what it removes.
 
-A fake host daemon answers by route, as in test_host_daemon.py; every request the broker makes is kept.
+A fake daemon answers by route, as in test_host_daemon.py, for the host and for account `u` alike; every request the
+broker makes is kept.
 """
 
 import fcntl
@@ -13,8 +14,8 @@ import unittest
 import urllib.parse
 
 import support
-from rootbroker import hostdaemon, protocol
-from rootbroker.actions import hostbuildscripts, hostruns, rootscripts
+from rootbroker import accountdaemon, hostdaemon, protocol
+from rootbroker.actions import hostruns, rootscripts
 from test_account_docker import Chunks, Hijack, HijackReadingStdin, Raw, frame, serve
 
 CONTAINER_ID = 'c' * 64
@@ -22,9 +23,7 @@ CA = '/etc/ssl/certs/ca-certificates.crt'
 SERIAL = '/usr/local/lsws/conf/serial.no'
 REGISTRY = '127.0.0.1:5000'
 REF = REGISTRY + '/buildcache/github.com/acme/app:main'
-NODE_STEPS = support.node_values('npm ci', 'npm run build')
-PHP_STEPS = ('composer', '8.3', '', 'restricted-plugins', '', '', '0', *support.build_steps('composer install --no-dev'),
-             '0')
+NODE_BUILD = ('sh', '-c', 'npm ci && npm run build')
 BUILDCTL = ['build', '--progress=plain', '--frontend', 'dockerfile.v0', '--local', 'context=/src',
             '--local', 'dockerfile=/src', '--opt', 'filename=Dockerfile',
             '--export-cache', 'type=local,dest=/out,mode=max,oci-mediatypes=true,image-manifest=true']
@@ -39,9 +38,11 @@ class HostRunsTest(support.Serving):
         self.routes = {}
         self.daemon = serve(os.path.join(self.scratch, 'docker.sock'), self.answer, self.asked, self.sent)
         self.daemon.handle_error = self.hung_up
-        self.originals = (hostdaemon.SOCKET, rootscripts.PUSH_LOCK)
+        self.originals = (hostdaemon.SOCKET, rootscripts.PUSH_LOCK, accountdaemon.open_daemon)
         hostdaemon.SOCKET = os.path.join(self.scratch, 'docker.sock')
         rootscripts.PUSH_LOCK = os.path.join(self.scratch, 'cache-registry.lock')
+        accountdaemon.open_daemon = lambda account, accounts_directory: accountdaemon.Daemon(
+            account.name, address=hostdaemon.SOCKET)
         super().setUp()
         self.checkout = self.directory('homes', 'u/project')
         self.cache = self.directory('project-caches', 'u')
@@ -55,7 +56,7 @@ class HostRunsTest(support.Serving):
 
     def tearDown(self):
         super().tearDown()
-        hostdaemon.SOCKET, rootscripts.PUSH_LOCK = self.originals
+        hostdaemon.SOCKET, rootscripts.PUSH_LOCK, accountdaemon.open_daemon = self.originals
         self.daemon.shutdown()
         self.daemon.server_close()
         shutil.rmtree(self.scratch, ignore_errors=True)
@@ -82,25 +83,21 @@ class HostRunsTest(support.Serving):
     def work(self, leaf, run='0a1b2c3d4e5f'):
         return os.path.join(self.roots['engine'], 'data', 'build-cache', run, leaf)
 
-    def build(self, labels=(('com.panelalpha.deploy.step', 'build'),), user='1001:1001', memory='2048m',
-              network='panelalpha-build', mounts=None, read_only=None, workdir='/app',
-              environment=(('SSL_CERT_FILE', CA), ('CI', 'true')), image='node:22-bookworm-slim',
-              steps=NODE_STEPS):
-        mounts = [('/app', self.checkout), ('/var/cache/pa-js', self.cache)] if mounts is None else mounts
-        read_only = [(CA, CA)] if read_only is None else read_only
-        given = [str(len(labels))]
+    def build(self, labels=(('com.panelalpha.deploy.step', 'build'),), memory='2048m', mounts=None, workdir='/app',
+              environment=(('SSL_CERT_FILE', CA), ('CI', 'true')), image='node:22-bookworm-slim', entrypoint=(),
+              argv=NODE_BUILD):
+        """An account build's values for account `u`, whose checkout and cache are the scratch tree's."""
+        mounts = [(self.checkout, '/app'), (self.cache, '/var/cache/pa-js')] if mounts is None else mounts
+        given = ['u', str(len(labels))]
         for name, value in labels:
             given += [name, value]
-        given += [user, memory, network, str(len(mounts))]
-        for target, source in mounts:
-            given += [target, source]
-        given.append(str(len(read_only)))
-        for target, source in read_only:
-            given += [target, source]
+        given += [memory, str(len(mounts))]
+        for source, target in mounts:
+            given += [source, target, 'rw']
         given += [workdir, str(len(environment))]
         for name, value in environment:
             given += [name, value]
-        return [*given, image, *steps]
+        return [*given, image, str(len(entrypoint)), *entrypoint, *argv]
 
     def build_dockerfile(self, source=None):
         return ['panelalpha-build', '4g', '4096', source or self.work('src'), self.work('out-0a1b2c3d'), '', 'Dockerfile',
@@ -110,31 +107,21 @@ class HostRunsTest(support.Serving):
         return ['panelalpha-build', '4g', '4096', self.work('src'), self.work('plan'), self.work('out-0a1b2c3d')]
 
 
-def php_script():
-    return hostbuildscripts.php_build(
-        '/app/web', True, '8.3', False, True, False, False, [], (('command', False, 'composer install --no-dev'),), (),
-    )
-
-
 class CreateTest(HostRunsTest):
-    def test_a_node_build_creates_the_hardened_container_the_cli_made(self):
-        result = self.ask('docker.nodeBuild', *self.build())
+    def test_a_build_creates_the_hardened_container_the_cli_made(self):
+        result = self.ask('account-docker.build', *self.build())
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'', b''), result.stderr)
         self.assertEqual(self.created(), {
             **ATTACHED,
             'Image': 'node:22-bookworm-slim',
-            'Cmd': ['sh', '-c', hostbuildscripts.node_build(
-                '/app', '', False, False, False, (('command', False, 'npm ci'),),
-                (('command', False, 'npm run build'),),
-            )],
+            'Cmd': list(NODE_BUILD),
             'Labels': {'com.panelalpha.deploy.step': 'build'},
-            'User': '1001:1001',
+            'User': f'{support.UID}:{support.GID}',
             'WorkingDir': '/app',
             'Env': [f'SSL_CERT_FILE={CA}', 'CI=true'],
             'HostConfig': {
                 'AutoRemove': False,
-                'Binds': [f'{self.checkout}:/app', f'{self.cache}:/var/cache/pa-js', f'{CA}:{CA}:ro'],
-                'NetworkMode': 'panelalpha-build',
+                'Binds': [f'{self.checkout}:/app:rw', f'{self.cache}:/var/cache/pa-js:rw', f'{CA}:{CA}:ro'],
                 'SecurityOpt': ['no-new-privileges'],
                 'CapDrop': ['ALL'],
                 'Memory': 2048 << 20,
@@ -145,60 +132,24 @@ class CreateTest(HostRunsTest):
         })
 
     def test_a_memory_limit_takes_its_unit_in_either_case_as_the_cli_does(self):
-        result = self.ask('docker.nodeBuild', *self.build(memory='2G'))
+        result = self.ask('account-docker.build', *self.build(memory='2G'))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.created()['HostConfig']['Memory'], 2 << 30)
-        refused = self.pa_root('docker.nodeBuild', *self.build(memory='2T'))
+        refused = self.pa_root('account-docker.build', *self.build(memory='2T'))
         self.assertEqual((refused.returncode, refused.stderr), (protocol.EXIT_REFUSED, b"pa-root: refused: memory '2T' is not allowed\n"))
 
-    def test_a_php_build_skips_the_entrypoint_and_runs_under_sh(self):
-        values = self.build(
-            user='1001:1002', memory='2g', network='', mounts=[('/app', self.checkout)], read_only=[],
-            workdir='/app/web', environment=(('COMPOSER_HOME', '/var/cache/pa-composer'),),
-            image='panelalpha/php:8.3-apache', steps=PHP_STEPS,
-        )
-        result = self.ask('docker.phpBuild', *values)
+    def test_a_build_skips_the_images_entrypoint_when_it_names_its_own(self):
+        values = self.build(labels=(), mounts=[(self.checkout, '/app')], workdir='/app/web', environment=(),
+                            image='panelalpha/php:8.3-apache', entrypoint=('sh',), argv=('-e', '-c', 'composer install\nid'))
+        result = self.ask('account-docker.build', *values)
         self.assertEqual(result.returncode, 0, result.stderr)
         body = self.created()
-        self.assertEqual((body['Image'], body['Entrypoint'], body['Cmd']), (
-            'panelalpha/php:8.3-apache', ['sh'], ['-e', '-c', php_script()],
+        self.assertEqual((body['Image'], body['Entrypoint'], body['Cmd'], body['Labels'], body['WorkingDir']), (
+            'panelalpha/php:8.3-apache', ['sh'], ['-e', '-c', 'composer install\nid'], {}, '/app/web',
         ))
-        self.assertEqual(body['HostConfig'], {
-            'AutoRemove': False,
-            'Binds': [f'{self.checkout}:/app'],
-            'SecurityOpt': ['no-new-privileges'],
-            'CapDrop': ['ALL'],
-            'Memory': 2 << 30,
-            'MemorySwap': 2 << 30,
-            'OomScoreAdj': 1000,
-            'PidsLimit': 4096,
-        })
-        self.assertNotIn('NetworkMode', body['HostConfig'])
-
-    def test_a_composer_install_creates_the_composer_image_under_sh(self):
-        values = self.build(
-            user='1001:1002', labels=(), mounts=[('/app', self.checkout)], read_only=[], environment=(),
-            image='composer:2', steps=('8.3',),
-        )
-        result = self.ask('docker.composerInstall', *values)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        body = self.created()
-        self.assertEqual((body['Entrypoint'], body['Cmd'], body['Labels']), (
-            ['sh'], ['-c', hostbuildscripts.composer_install('/app', '8.3')], {},
-        ))
+        self.assertEqual(body['HostConfig']['Binds'], [f'{self.checkout}:/app:rw', f'{CA}:{CA}:ro'])
         self.assertNotIn('Env', body)
-
-    def test_a_site_build_runs_under_sh_past_the_generators_own_entrypoint(self):
-        values = self.build(image='ghcr.io/gohugoio/hugo:v0.170.1',
-                            steps=support.plain_values('', 'hugo --gc --minify --baseURL /'))
-        result = self.ask('docker.siteBuild', *values)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        body = self.created()
-        self.assertEqual((body['Image'], body['Entrypoint'], body['Cmd'], body['User'], body['WorkingDir']), (
-            'ghcr.io/gohugoio/hugo:v0.170.1', ['sh'],
-            ['-c', hostbuildscripts.reporting_oom('hugo --gc --minify --baseURL /')], '1001:1001', '/app',
-        ))
-        self.assertEqual(body['HostConfig']['SecurityOpt'], ['no-new-privileges'])
+        self.assertNotIn('NetworkMode', body['HostConfig'])
 
     def test_reading_a_file_from_an_image_never_pulls_and_never_reaches_a_network(self):
         result = self.ask('docker.readFileFromImage', '0', 'panelalpha/php:8.3', '/etc/passwd')
@@ -329,7 +280,7 @@ class CreateTest(HostRunsTest):
 
 class RunTest(HostRunsTest):
     def test_the_run_attaches_before_the_start_and_waits_before_it_removes(self):
-        result = self.ask('docker.nodeBuild', *self.build(), code=3)
+        result = self.ask('account-docker.build', *self.build(), code=3)
         self.assertEqual(result.returncode, 3, result.stderr)
         self.assertEqual(self.requests(), [
             ('POST', '/containers/create'),
@@ -340,15 +291,14 @@ class RunTest(HostRunsTest):
         ])
 
     def test_the_output_is_relayed_and_the_exit_code_is_the_containers(self):
-        result = self.ask('docker.composerInstall', *self.build(steps=('',)), code=7,
-                          out=b'installed\n', err=b'a warning\n')
+        result = self.ask('account-docker.build', *self.build(), code=7, out=b'installed\n', err=b'a warning\n')
         self.assertEqual((result.returncode, result.stdout, result.stderr), (7, b'installed\n', b'a warning\n'))
 
     def test_a_missing_image_is_pulled_before_the_container_is_made_again(self):
         self.routes[('POST', '/containers/create')] = self.missing_once()
         self.routes[('POST', '/images/create')] = (200, Chunks([b'{"status":"Pulling"}\n',
                                                                b'{"status":"Downloaded"}\n']))
-        result = self.ask('docker.nodeBuild', *self.build())
+        result = self.ask('account-docker.build', *self.build())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, b"Unable to find image 'node:22-bookworm-slim' locally\n")
         self.assertEqual(self.requests()[:3], [
@@ -380,7 +330,7 @@ class RunTest(HostRunsTest):
 
     def test_a_start_the_daemon_refuses_is_the_cli_s_125_and_leaves_no_container(self):
         self.routes[('POST', f'/containers/{CONTAINER_ID}/start')] = (500, {'message': 'oci runtime error'})
-        result = self.ask('docker.nodeBuild', *self.build())
+        result = self.ask('account-docker.build', *self.build())
         self.assertEqual(result.returncode, 125)
         self.assertEqual(result.stderr, (
             b'docker: Error response from daemon: oci runtime error\n\n'
@@ -390,7 +340,7 @@ class RunTest(HostRunsTest):
 
     def test_an_attach_the_daemon_refuses_is_the_cli_s_125(self):
         self.routes[('POST', f'/containers/{CONTAINER_ID}/attach')] = (500, {'message': 'attach failed'})
-        result = self.pa_root('docker.nodeBuild', *self.build())
+        result = self.pa_root('account-docker.build', *self.build())
         self.assertEqual((result.returncode, result.stderr), (125, (
             b'docker: Error response from daemon: attach failed\n\n'
             b"Run 'docker run --help' for more information\n"
@@ -399,27 +349,28 @@ class RunTest(HostRunsTest):
 
     def test_a_container_created_without_its_id_is_unexpected_and_never_attached_to(self):
         self.routes[('POST', '/containers/create')] = (201, {'Warnings': []})
-        result = self.pa_root('docker.nodeBuild', *self.build())
-        self.assert_answered(result, 1, b"the host's Docker answered with an unexpected Id\n")
+        result = self.pa_root('account-docker.build', *self.build())
+        self.assert_answered(result, 1, b"the Docker daemon of u answered with an unexpected Id\n")
         self.assertEqual(self.requests(), [('POST', '/containers/create')])
 
     def test_a_wait_answered_without_a_status_code_is_unexpected_and_the_container_removed(self):
         self.routes[('POST', f'/containers/{CONTAINER_ID}/wait')] = (200, {'Error': None})
-        result = self.pa_root('docker.nodeBuild', *self.build())
-        self.assert_answered(result, 1, b"the host's Docker answered with an unexpected StatusCode\n")
+        result = self.pa_root('account-docker.build', *self.build())
+        self.assert_answered(result, 1, b"the Docker daemon of u answered with an unexpected StatusCode\n")
         self.assertEqual(self.requests()[-1], ('DELETE', f'/containers/{CONTAINER_ID}'))
 
     def test_an_attach_answered_with_no_status_line_is_a_daemon_that_stopped_answering(self):
         self.routes[('POST', f'/containers/{CONTAINER_ID}/attach')] = (101, Raw(b'HTTP/1.1 abc\r\n\r\n'))
-        result = self.pa_root('docker.nodeBuild', *self.build())
-        self.assert_answered(result, 1, b"the host's Docker stopped answering: BadStatusLine('HTTP/1.1 abc')\n")
+        result = self.pa_root('account-docker.build', *self.build())
+        self.assert_answered(result, protocol.EXIT_UNAVAILABLE,
+                             b"the Docker daemon of u stopped answering: BadStatusLine('HTTP/1.1 abc')\n")
         self.assertNotIn(('POST', f'/containers/{CONTAINER_ID}/start'), self.requests())
         self.assertEqual(self.requests()[-1], ('DELETE', f'/containers/{CONTAINER_ID}'))
 
     def test_a_client_that_hangs_up_mid_run_leaves_no_container_behind(self):
         self.routes[('POST', f'/containers/{CONTAINER_ID}/attach')] = (101, HijackReadingStdin(b''))
         conn = self.connect()
-        conn.sendall(protocol.request('docker.nodeBuild', self.build(), False, {}) + protocol.frame(protocol.STDIN_END))
+        conn.sendall(protocol.request('account-docker.build', self.build(), False, {}) + protocol.frame(protocol.STDIN_END))
         conn.close()
         self.wait_for(lambda: ('DELETE', f'/containers/{CONTAINER_ID}') in self.requests())
         self.assertNotIn(('POST', f'/containers/{CONTAINER_ID}/wait'), self.requests())
@@ -444,9 +395,9 @@ class TimeoutTest(HostRunsTest):
 
     def test_a_run_that_says_nothing_for_its_whole_wait_is_removed(self):
         self.routes[('POST', f'/containers/{CONTAINER_ID}/attach')] = (101, HijackReadingStdin(b''))
-        result = self.pa_root('docker.nodeBuild', *self.build())
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stderr, b"the host's Docker sent nothing for 0.2s\n")
+        result = self.pa_root('account-docker.build', *self.build())
+        self.assertEqual(result.returncode, protocol.EXIT_UNAVAILABLE)
+        self.assertEqual(result.stderr, b"the Docker daemon of u sent nothing for 0.2s\n")
         self.assertIn(('DELETE', f'/containers/{CONTAINER_ID}'), self.requests())
         self.assertNotIn(('POST', f'/containers/{CONTAINER_ID}/wait'), self.requests())
 
@@ -489,8 +440,8 @@ class PushLockTest(HostRunsTest):
 class RefusalTest(HostRunsTest):
     def test_a_mount_source_the_run_may_not_see_is_refused_before_the_daemon_is_asked(self):
         refused = [
-            ('docker.nodeBuild', self.build(mounts=[('/app', '/etc')])),
-            ('docker.nodeBuild', self.build(read_only=[('/app', CA)])),
+            ('account-docker.build', self.build(mounts=[('/etc', '/app')])),
+            ('account-docker.build', self.build(mounts=[(CA, '/app')])),
             ('docker.checkLiteSpeedSerial', ['0', '/etc/shadow']),
             ('build-cache.buildDockerfile', self.build_dockerfile(source=self.checkout)),
             ('build-cache.buildRailpack', [*self.build_railpack()[:3], self.checkout, *self.build_railpack()[4:]]),

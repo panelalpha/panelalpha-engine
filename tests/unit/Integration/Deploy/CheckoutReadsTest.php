@@ -10,8 +10,9 @@ use Tests\TestCase;
  * Detection and inspection read checkouts through AccountHomeRead, which will
  * not read a file a link carried into another account's home. Only the files
  * below still open paths themselves, and every one of them reads the engine's
- * own files: shipped resources, the root broker's recipes, config, its logs, locks and spool, /proc, and the recipe
- * store's state and lock.
+ * own files: shipped resources, config, its logs, locks and spool, /proc, and the recipe
+ * store's state and lock. ArchiveSafety reads the engine's own staged copy of an
+ * uploaded archive, and UploadedArchive the first bytes of that same copy.
  * RecipeFileOverlay reads nothing: it only creates new files (`fopen` mode `x`)
  * in a throwaway inspect clone.
  */
@@ -21,7 +22,6 @@ class CheckoutReadsTest extends TestCase
         'CacheManager/BuildCacheProducer.php',
         'CacheManager/CacheRegistryLock.php',
         'CacheManager/ImageCatalog.php',
-        'CacheManager/RecipeFiles.php',
         'DeployLog/DeployLock.php',
         'DeployLog/DeployLogReader.php',
         'DeployLog/DeployStatus.php',
@@ -35,9 +35,12 @@ class CheckoutReadsTest extends TestCase
         'Plan/DeployOutcome.php',
         'Platform/PlatformRegistry.php',
         'Platform/RecipeSource/RecipeStore.php',
+        'Platform/Runtime/Php/PhpHostBuild.php',
         'Platform/Runtime/RuntimeImageCatalog.php',
         'Platform/SourceRecipes.php',
         'Sidecar/SidecarDialects.php',
+        'Source/ArchiveSafety.php',
+        'Source/UploadedArchive.php',
         'Telemetry/HostFacts.php',
         'Telemetry/InstallFingerprint.php',
         'Telemetry/Spool.php',

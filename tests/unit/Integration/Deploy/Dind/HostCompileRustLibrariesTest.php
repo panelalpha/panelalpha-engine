@@ -50,9 +50,9 @@ class HostCompileRustLibrariesTest extends TestCase
         $this->bundle('rust:1-bookworm', 'rust:1-slim-bookworm', true, [0, 0, 1]);
     }
 
-    /** @return array{image: string, action: string, steps: list<string>} */
+    /** @return array{image: string, script: string} */
     private static function step(string $image, string $step): array
     {
-        return ['image' => $image, 'action' => 'docker.rustLibraries', 'steps' => [$step]];
+        return ['image' => $image, 'script' => RustRuntimeLibraries::script($step)];
     }
 }

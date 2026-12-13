@@ -29,7 +29,7 @@ class HostEnsureImageTest extends TestCase
     {
         $script = (new DindImageStore())->hostRebuildCommand(self::IMAGE, new PhpBaseRecipe('php:8.3-apache-bookworm', [], []));
 
-        $this->assertStringContainsString('lines.buildPhpBaseImage -- ' . self::IMAGE . ' pull php:8.3-apache-bookworm 0 0', $script);
+        $this->assertStringContainsString('lines.buildEngineImage -- ' . self::IMAGE . ' pull', $script);
         $this->assertStringContainsString('lines.pushQuietly -- '
             . DindImageStore::HOST_CACHE_REGISTRY . '/' . self::IMAGE, $script);
         // Two deploys cannot build the same image: the build holds a lock of

@@ -27,6 +27,7 @@ RAILPACK = 'build-cache.buildRailpack'
 BUILDCTL = ('build', '--progress=plain', '--frontend', 'dockerfile.v0', '--local', 'context=/src', '--local', 'dockerfile=/src',
             '--opt', 'filename=Dockerfile',
             '--export-cache', 'type=local,dest=/out,mode=max,oci-mediatypes=true,image-manifest=true')
+CACHES = ('node_modules', 'npm', 'pnpm', 'composer', 'cargo')
 
 
 class CasesTest(unittest.TestCase):
@@ -83,12 +84,6 @@ class CasesTest(unittest.TestCase):
             with self.subTest(area=area):
                 self.assertEqual(methods, {action.removeprefix(area + '.') for action in actions})
                 self.assertEqual(set(actions), {action for action in asked if action.startswith(area + '.')})
-
-    @unittest.skipUnless(os.path.isdir(PRIVILEGED), 'needs the engine checkout around the broker')
-    def test_the_caches_the_broker_hands_over_are_the_gateways(self):
-        with open(os.path.join(PRIVILEGED, '..', '..', 'Lib', 'Deploy', 'ProjectCache.php')) as f:
-            names = re.search(r'public const NAMES = \[(.*?)\];', f.read()).group(1).replace('self::COMPOSER', "'composer'")
-        self.assertEqual(tuple(re.findall(r"'([^']+)'", names)), hostscripts.CACHE_NAMES)
 
 
 class Scratch(support.Tree):
@@ -242,18 +237,21 @@ class AccountDockerTest(Scratch):
 
 class ProjectCacheTest(Scratch):
     def test_the_caches_are_prepared_for_the_account_and_never_for_root(self):
-        plan = self.plan('host.prepareProjectCache', 'alice', '1001:1002')
+        plan = self.plan('host.prepareProjectCache', 'alice', '1001:1002', *CACHES)
         self.assertEqual(plan.argv[:2], ['sh', '-c'])
         for owner in ('0:0', '0:1002', '1001:0', '1001', 'root:root', '1001:1002; id'):
             with self.subTest(owner=owner):
-                self.refused('host.prepareProjectCache', 'alice', owner)
+                self.refused('host.prepareProjectCache', 'alice', owner, *CACHES)
+        for name in ('', '..', '.ssh', 'a/b', '/etc', '-R', 'npm;id'):
+            with self.subTest(name=name):
+                self.refused('host.prepareProjectCache', 'alice', '1001:1002', name)
 
     def test_a_cache_directory_that_is_a_symlink_is_refused(self):
         os.symlink(self.roots['engine'], self.cache())
-        self.refused('host.prepareProjectCache', 'alice', '1001:1002', why='is a symlink')
+        self.refused('host.prepareProjectCache', 'alice', '1001:1002', *CACHES, why='is a symlink')
         os.unlink(self.cache())
         os.symlink('/etc', self.legacy()[0])
-        self.refused('host.prepareProjectCache', 'alice', '1001:1002', why='is a symlink')
+        self.refused('host.prepareProjectCache', 'alice', '1001:1002', *CACHES, why='is a symlink')
 
 
 FOLLOWING_CHOWN = (
@@ -288,7 +286,7 @@ class CachePreparationScriptTest(unittest.TestCase):
         subprocess.run(['rm', '-rf', '--', self.base])
 
     def run_script(self, identity='1001:1002'):
-        script = hostscripts.project_cache_preparation(self.directory, self.legacy_js, self.legacy_composer, identity)
+        script = hostscripts.project_cache_preparation(self.directory, self.legacy_js, self.legacy_composer, identity, CACHES)
         env = {**os.environ, 'PATH': self.shim + ':' + os.environ['PATH']}
         return subprocess.run(['sh', '-c', script], env=env, capture_output=True)
 
@@ -305,7 +303,7 @@ class CachePreparationScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.chowned()
         self.assertEqual(calls[0], f'-h -- 0:1002 {self.directory}')
-        self.assertEqual(calls[1:], [f'-h -- 1001:1002 {self.directory}/{name}' for name in hostscripts.CACHE_NAMES])
+        self.assertEqual(calls[1:], [f'-h -- 1001:1002 {self.directory}/{name}' for name in CACHES])
 
     def test_a_link_the_build_left_inside_a_cache_never_takes_roots_chown_outside_it(self):
         os.makedirs(os.path.join(self.directory, 'node_modules', 'pkg'))
@@ -318,7 +316,7 @@ class CachePreparationScriptTest(unittest.TestCase):
         self.assertTrue(os.path.islink(os.path.join(self.directory, 'node_modules', 'pkg', 'escape')))
         self.assertEqual(os.listdir(self.outside), ['keep'])
         self.assertEqual(stat.S_IMODE(os.stat(self.directory).st_mode), 0o750)
-        for name in hostscripts.CACHE_NAMES:
+        for name in CACHES:
             self.assertTrue(stat.S_ISDIR(os.lstat(os.path.join(self.directory, name)).st_mode), name)
 
     def test_a_cache_the_build_turned_into_a_link_or_a_file_is_a_directory_again(self):
@@ -356,7 +354,7 @@ class CachePreparationScriptTest(unittest.TestCase):
 @support.needs_root
 class CachePreparationAsRootTest(CachePreparationScriptTest):
     def run_script(self, identity='54321:54322'):
-        script = hostscripts.project_cache_preparation(self.directory, self.legacy_js, self.legacy_composer, identity)
+        script = hostscripts.project_cache_preparation(self.directory, self.legacy_js, self.legacy_composer, identity, CACHES)
         return subprocess.run(['sh', '-c', script], capture_output=True)
 
     def chowned(self):
@@ -370,7 +368,7 @@ class CachePreparationAsRootTest(CachePreparationScriptTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         status = os.stat(self.directory)
         self.assertEqual((status.st_uid, status.st_gid, stat.S_IMODE(status.st_mode)), (0, 54322, 0o750))
-        for name in hostscripts.CACHE_NAMES:
+        for name in CACHES:
             cache = os.stat(os.path.join(self.directory, name))
             self.assertEqual((cache.st_uid, cache.st_gid), (54321, 54322), name)
 

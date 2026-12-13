@@ -2,10 +2,8 @@
 
 namespace Tests\Unit\Deploy\Platform\Runtime;
 
-use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\Lib\Deploy\Platform\Runtime\JsPackageManager;
 use App\Lib\Deploy\Platform\Runtime\StaleLockfile;
-use App\System\Privileged\BuildStep;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -89,23 +87,35 @@ class StaleLockfileTest extends TestCase
     {
         $install = JsPackageManager::installCommand('npm', ['package-lock.json' => true]).' && cd web && YARN_NODE_LINKER=node-modules yarn install --immutable';
 
-        $commands = HostBuildCommands::of((string) StaleLockfile::unfrozen($install), 'npm run build', StaleLockfile::keptSteps($install));
+        $script = (string) StaleLockfile::unfrozenScript($install);
 
-        $this->assertTrue($commands->ciInstallEnv);
-        $this->assertEquals([
-            BuildStep::keepingLockfiles('npm install --no-audit --no-fund'),
-            BuildStep::command('cd web'),
-            BuildStep::keepingLockfiles('YARN_NODE_LINKER=node-modules yarn install --no-immutable'),
-        ], $commands->install);
+        $this->assertSame(
+            'HUSKY=0 LEFTHOOK=0 CI=1 '.self::keepingLockfiles('npm install --no-audit --no-fund')
+                .' && cd web && YARN_NODE_LINKER=node-modules '.self::keepingLockfiles('yarn install --no-immutable'),
+            $script
+        );
     }
 
     public function test_a_corepack_install_keeps_its_provisioning_and_the_lockfiles_of_its_install(): void
     {
         $install = JsPackageManager::installCommand('pnpm', ['pnpm-lock.yaml' => true], ['packageManager' => 'pnpm@9.15.0']);
 
-        $commands = HostBuildCommands::of((string) StaleLockfile::unfrozen($install), '', StaleLockfile::keptSteps($install));
+        $script = (string) StaleLockfile::unfrozenScript($install);
 
-        $this->assertSame('pnpm@9.15.0', $commands->corepack);
-        $this->assertEquals([BuildStep::keepingLockfiles('pnpm install --no-frozen-lockfile')], $commands->install);
+        $this->assertStringContainsString('corepack prepare pnpm@9.15.0 --activate && ', $script);
+        $this->assertStringEndsWith(' && '.self::keepingLockfiles('pnpm install --no-frozen-lockfile'), $script);
+    }
+
+    public function test_an_install_that_is_not_frozen_has_no_unfrozen_script(): void
+    {
+        $this->assertNull(StaleLockfile::unfrozenScript('npm install'));
+    }
+
+    private static function keepingLockfiles(string $install): string
+    {
+        $files = 'package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock';
+
+        return "sh -c 'for f in {$files}; do if [ -f \"\$f\" ]; then cp \"\$f\" \"/tmp/pa-lock.\$f\"; fi; done; {$install}; s=\$?; "
+            ."for f in {$files}; do if [ -f \"/tmp/pa-lock.\$f\" ]; then cp \"/tmp/pa-lock.\$f\" \"\$f\"; fi; done; exit \$s'";
     }
 }

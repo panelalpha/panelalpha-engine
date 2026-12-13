@@ -10,6 +10,7 @@ use App\System;
 use App\System\Filesystem as SystemFilesystem;
 use App\System\Project\Dind;
 use App\System\Project\Dind\HostCompile;
+use App\System\Project\Dind\Inner\ImageSeeding;
 use App\System\Project\Dind\Inner\SharedBaseImages;
 use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\ProjectFiles;
@@ -89,12 +90,8 @@ trait HostCompilePhpPlatformPinFixtures
             }
 
             /**
-             * Real writes go through `Filesystem::writeFileReplacingPath()`,
-             * which stages the content in a real temp file, copies it out with
-             * `files.copy <tmp> <staged>` and renames that onto the target
-             * ({@see StagedRename}). Reading the temp file here, before it is
-             * unlinked, is how the test observes what was actually written
-             * without a filesystem the account owns.
+             * Real writes stage the content in a temp file and copy it out ({@see StagedRename}); reading that temp file before
+             * it is unlinked shows what was written.
              */
             public function exec(string|array $cmd, array $env = [], int $timeout = 600): string
             {
@@ -191,6 +188,9 @@ trait HostCompilePhpPlatformPinFixtures
         $bases->method('ensureOnHost')->willReturn(true);
         $inner = $this->createStub(InnerDocker::class);
         $inner->method('bases')->willReturn($bases);
+        $seeding = $this->createStub(ImageSeeding::class);
+        $seeding->method('provideFromStores')->willReturn(true);
+        $inner->method('seeding')->willReturn($seeding);
 
         return $inner;
     }

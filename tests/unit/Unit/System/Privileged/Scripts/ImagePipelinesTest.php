@@ -3,6 +3,7 @@
 namespace Tests\Unit\System\Privileged\Scripts;
 
 use App\Lib\Deploy\CacheManager\BuildToolsRecipe;
+use App\Lib\Deploy\CacheManager\PhpBaseRecipe;
 use App\System\Privileged\InvalidArgument;
 use App\System\Privileged\RootScripts;
 use App\System\Privileged\Scripts\ImagePipelines;
@@ -20,11 +21,11 @@ class ImagePipelinesTest extends TestCase
 
     private const ACCOUNT_DOCKER = '/usr/local/lib/panelalpha/pa-root account-docker.';
 
-    public function test_a_host_build_sends_the_recipe_values_and_skips_an_image_the_host_has(): void
+    public function test_a_host_build_sends_the_recipes_dockerfile_and_skips_an_image_the_host_has(): void
     {
         $this->assertSame(
             self::LINES.'inspectImage -- '.self::IMAGE.' >/dev/null 2>&1 || { '
-                .self::LINES.'buildToolsImage -- '.self::IMAGE.' pull php:8.3 2 git unzip; }',
+                .self::piped().self::LINES.'buildEngineImage -- '.self::IMAGE.' pull; }',
             (new ImagePipelines)->hostBuild(self::IMAGE, self::recipe(), null, false, true)
         );
     }
@@ -36,8 +37,7 @@ class ImagePipelinesTest extends TestCase
         $this->assertStringStartsWith('{ '.self::LINES.'pullQuietly -- ghcr.io/panelalpha/php:8.3-pa1 >/dev/null 2>&1 && { if [ ', $script);
         $this->assertStringContainsString('= '.hash('sha256', self::recipe()->dockerfile()).' ];', $script);
         $this->assertStringContainsString(self::LINES.'tag -- ghcr.io/panelalpha/php:8.3-pa1 '.self::IMAGE, $script);
-        $this->assertStringEndsWith('} || { '.self::LINES.'buildToolsImage -- '.self::IMAGE." '' php:8.3 2 git unzip; }", $script);
-        $this->assertStringNotContainsString('printf', explode('} || {', $script)[1]);
+        $this->assertStringEndsWith('} || { '.self::piped().self::LINES.'buildEngineImage -- '.self::IMAGE." ''; }", $script);
     }
 
     public function test_a_publish_pushes_under_the_push_lock(): void
@@ -72,7 +72,7 @@ class ImagePipelinesTest extends TestCase
         yield 'published copy that is an option' => [fn () => (new RootScripts)->buildImageOnHost(self::IMAGE, self::recipe(), '--all-tags', true)];
         yield 'background build with a space' => [fn () => (new RootScripts)->buildImageOnHostInBackground('a b', self::recipe(), null)];
         yield 'rebuild of uppercase' => [fn () => (new RootScripts)->rebuildImageOnHost('Panelalpha/php:1', self::recipe(), null)];
-        yield 'recipe image that is an option' => [fn () => (new ImagePipelines)->hostBuild(self::IMAGE, new BuildToolsRecipe('--privileged', ['git']), null, true, true)];
+        yield 'recipe image that is an option' => [fn () => (new ImagePipelines)->hostBuild(self::IMAGE, new PhpBaseRecipe('--pull', [], []), null, true, true)];
         yield 'recipe package with a second command' => [fn () => (new ImagePipelines)->hostBuild(self::IMAGE, new BuildToolsRecipe('php:8.3', ['git;id']), null, true, true)];
         yield 'load into an account named like a path' => [fn () => (new RootScripts)->loadImageFromHost('../root', self::IMAGE)];
         yield 'load into an account that is an option' => [fn () => (new RootScripts)->loadImageFromHost('--all', self::IMAGE)];
@@ -80,6 +80,11 @@ class ImagePipelinesTest extends TestCase
         yield 'publish of a layout with a colon' => [fn () => (new RootScripts)->publishBuildCache('/w/out:/etc', TestNetwork::LOOPBACK.':5000/a:b')];
         yield 'publish of a ref with a quote' => [fn () => (new RootScripts)->publishBuildCache('/w/out', TestNetwork::LOOPBACK.":5000/a'b")];
         yield 'host publish of an option' => [fn () => (new ImagePipelines)->hostPublish('-q')];
+    }
+
+    private static function piped(): string
+    {
+        return 'printf %s '.escapeshellarg(self::recipe()->dockerfile()).' | ';
     }
 
     private static function recipe(): BuildToolsRecipe

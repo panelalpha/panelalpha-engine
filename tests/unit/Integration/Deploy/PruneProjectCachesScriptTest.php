@@ -60,7 +60,8 @@ class PruneProjectCachesScriptTest extends TestCase
         $this->assertFileExists(self::script());
     }
 
-    public function test_a_cache_past_the_window_is_deleted(): void
+    /** The directory stays: the account's container bind-mounts it, and a new one would never reach that container. */
+    public function test_a_cache_past_the_window_is_emptied_and_kept(): void
     {
         $stale = $this->cache('idle', 90000);
 
@@ -69,7 +70,20 @@ class PruneProjectCachesScriptTest extends TestCase
         $this->assertSame(0, $code);
         $this->assertStringContainsString('idle', $out);
         $this->assertStringContainsString('deleted', $out);
-        $this->assertDirectoryDoesNotExist($stale);
+        $this->assertDirectoryExists($stale);
+        $this->assertSame([], array_values(array_diff(scandir($stale), ['.', '..'])));
+    }
+
+    public function test_an_emptied_cache_is_not_reported_again(): void
+    {
+        $stale = $this->cache('idle', 90000);
+        $this->runScript('86400');
+        touch($stale, time() - 90000);
+
+        [$out, $code] = $this->runScript('86400');
+
+        $this->assertSame(0, $code);
+        $this->assertSame('', trim($out));
     }
 
     public function test_a_cache_inside_the_window_is_left_alone(): void
@@ -104,8 +118,8 @@ class PruneProjectCachesScriptTest extends TestCase
 
         [$out] = $this->runScript('86400 --skip deploying');
 
-        $this->assertDirectoryExists($skipped);
-        $this->assertDirectoryDoesNotExist($other);
+        $this->assertFileExists($skipped.'/npm/blob');
+        $this->assertFileDoesNotExist($other.'/npm/blob');
         $this->assertStringNotContainsString('deploying', $out);
     }
 
@@ -136,7 +150,7 @@ class PruneProjectCachesScriptTest extends TestCase
         [$out] = $this->runScript('86400');
 
         $this->assertDirectoryExists($this->root . '/..hidden');
-        $this->assertDirectoryDoesNotExist($ok);
+        $this->assertFileDoesNotExist($ok.'/npm/blob');
         $this->assertStringNotContainsString('hidden', $out);
     }
 

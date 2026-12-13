@@ -8,6 +8,7 @@ use App\Lib\Deploy\DetectAppPort;
 use App\Lib\Deploy\Dind\AccountImage;
 use App\Lib\Deploy\Dind\DindImageStore;
 use App\Lib\Deploy\Platform\ProjectContext;
+use App\Lib\Deploy\ProjectCache;
 use App\Models\Setting;
 use App\Models\User as ModelsUser;
 use App\System;
@@ -33,6 +34,7 @@ final class AccountTemplate
         $system = $this->project->system();
 
         $this->renderTemplate($model, $system, $this->project->projectDirPath());
+        $this->prepareProjectCache($system);
         $this->project->system()->project($model)->cron()->ensureCrontabFile($model->getChownString());
         $this->renderStateTheTemplateDropped($model);
         $this->storeWelcomeAppPort($model);
@@ -46,6 +48,13 @@ final class AccountTemplate
         $this->project->setupEntrypointInitScripts();
         $this->project->setupDaemonJson();
         $this->makeEntrypointExecutable($system, "{$projectDir}/entrypoint.sh");
+    }
+
+    /** The build cache the container binds: it has to exist before the container starts. */
+    private function prepareProjectCache(System $system): void
+    {
+        $account = $this->project->engineAccount();
+        $system->exec(Privileged::host()->prepareProjectCache($account->username, $account->identity, ProjectCache::NAMES), [], 30);
     }
 
     /** Best effort: a missing entrypoint or a failed chmod stops nothing. */

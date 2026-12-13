@@ -2,8 +2,6 @@
 
 namespace App\Lib\Deploy\Platform\Runtime;
 
-use App\System\Privileged\BuildStep;
-
 /**
  * A lockfile the frozen install refused because it no longer matches package.json, and the same install without
  * the freeze: the dependencies the project declares are the ones it builds with, as a plain `npm install` would.
@@ -36,6 +34,9 @@ final class StaleLockfile
         '/^(yarn install\b.*?)\s--immutable\b/' => '$1 --no-immutable',
     ];
 
+    /** The lockfiles an unfrozen install may rewrite, put back after it. */
+    private const LOCKFILES = 'package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock';
+
     public static function refusedBy(string $failure): bool
     {
         foreach (self::REFUSALS as $pattern) {
@@ -50,52 +51,38 @@ final class StaleLockfile
     /** $install with each frozen step installing from package.json, or null when no step is frozen. */
     public static function unfrozen(string $install): ?string
     {
-        [$prefix, $segments] = self::segments($install);
+        return self::withFrozenSteps($install, static fn (string $command): string => $command);
+    }
+
+    /** {@see unfrozen()} as a build runs it: each step that was frozen puts the checkout's lockfiles back. */
+    public static function unfrozenScript(string $install): ?string
+    {
+        return self::withFrozenSteps($install, self::keepingLockfiles(...));
+    }
+
+    /** @param  \Closure(string): string  $written  what runs for an unfrozen step */
+    private static function withFrozenSteps(string $install, \Closure $written): ?string
+    {
+        $segments = preg_split('/\s+&&\s+/', trim($install)) ?: [];
         $changed = false;
         foreach ($segments as $i => $segment) {
             $unfrozen = self::unfrozenSegment($segment);
             if ($unfrozen !== null) {
-                $segments[$i] = $unfrozen;
+                [$env, $command] = $unfrozen;
+                $segments[$i] = $env.$written($command);
                 $changed = true;
             }
         }
 
-        return $changed ? $prefix.implode(' && ', $segments) : null;
+        return $changed ? implode(' && ', $segments) : null;
     }
 
     /**
-     * The steps of {@see unfrozen()} that the host build runs keeping the checkout's lockfiles, by their text: each
-     * frozen step of $install, unfrozen.
+     * One `&&` step's leading `KEY=value` env and its install without the freeze, or null when it is not a frozen install.
      *
-     * @return array<string, BuildStep>
+     * @return array{string, string}|null
      */
-    public static function keptSteps(string $install): array
-    {
-        $steps = [];
-        foreach (self::segments($install)[1] as $segment) {
-            $unfrozen = self::unfrozenSegment($segment);
-            if ($unfrozen !== null) {
-                $steps[$unfrozen] = BuildStep::keepingLockfiles($unfrozen);
-            }
-        }
-
-        return $steps;
-    }
-
-    /**
-     * What the engine put in front of $install, and the `&&` steps after it.
-     *
-     * @return array{string, list<string>}
-     */
-    private static function segments(string $install): array
-    {
-        [$prefix, $command] = HostBuildCommands::jsCommand(trim($install));
-
-        return [$prefix, preg_split('/\s+&&\s+/', $command) ?: []];
-    }
-
-    /** One `&&` step, keeping its leading `KEY=value` env, or null when it is not a frozen install. */
-    private static function unfrozenSegment(string $segment): ?string
+    private static function unfrozenSegment(string $segment): ?array
     {
         $command = HostNodeBuild::stripLeadingEnvAssignments($segment);
         $env = substr(trim($segment), 0, strlen(trim($segment)) - strlen($command));
@@ -107,6 +94,17 @@ final class StaleLockfile
             return null;
         }
 
-        return $env.$unfrozen;
+        return [$env, $unfrozen];
+    }
+
+    /** $command in its own shell, the checkout's lockfiles copied aside first and back after, its exit code kept. */
+    private static function keepingLockfiles(string $command): string
+    {
+        $lockfiles = self::LOCKFILES;
+
+        return "sh -c 'for f in {$lockfiles}; do if [ -f \"\$f\" ]; then cp \"\$f\" \"/tmp/pa-lock.\$f\"; fi; done; "
+            .$command.'; s=$?; '
+            ."for f in {$lockfiles}; do if [ -f \"/tmp/pa-lock.\$f\" ]; then cp \"/tmp/pa-lock.\$f\" \"\$f\"; fi; done; "
+            ."exit \$s'";
     }
 }

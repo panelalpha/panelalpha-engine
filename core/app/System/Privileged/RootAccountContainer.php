@@ -53,6 +53,16 @@ final class RootAccountContainer
     }
 
     /**
+     * `1` when the container binds the account's project cache at the host's path, `0` when it was made without.
+     *
+     * @return list<string>
+     */
+    public function projectCacheMounted(): array
+    {
+        return Root::action(self::AREA, 'projectCacheMounted', [Arguments::username($this->username)]);
+    }
+
+    /**
      * SIGHUP to the container's own dockerd, so it rereads daemon.json.
      *
      * @return list<string>

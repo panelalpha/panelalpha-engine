@@ -6,8 +6,9 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\HostCompileOwnImageFixtures;
 
 /**
- * A host build runs its image by name on the host's docker, so the host gets
- * one of ours first; when it cannot, the deploy fails naming that base.
+ * A build runs its image by name on the account's daemon, so one of ours is
+ * built on the host and carried into the account first; when it cannot be,
+ * the deploy fails naming that base.
  */
 class HostCompileOwnImageTest extends TestCase
 {
@@ -22,7 +23,7 @@ class HostCompileOwnImageTest extends TestCase
             $failure = $e->getMessage();
         }
 
-        $this->assertStringStartsWith('The shared base image '.self::OURS.' could not be built or loaded on this server', $failure);
+        $this->assertStringStartsWith('The image '.self::OURS.' could not be built on this server or carried into the account', $failure);
         $this->assertStringContainsString('the stock python:3.12-slim lacks what is baked into it', $failure);
         $this->assertSame([], $this->containers);
     }

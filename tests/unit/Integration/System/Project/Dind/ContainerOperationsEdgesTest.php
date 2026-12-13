@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Project\Dind;
 
+use App\Exceptions\ProblemException;
 use App\Lib\Deploy\Checkout\EngineArtifacts;
 use App\Lib\Deploy\Dind\DindHostBuilder;
 use App\Lib\Deploy\Engine\ContainerEngine;
@@ -42,6 +43,8 @@ class ContainerOperationsEdgesTest extends TestCase
     private ?string $strategy = null;
 
     private bool $markFails = false;
+
+    private bool $accountRuns = true;
 
     private ?string $runFile = null;
 
@@ -145,6 +148,39 @@ class ContainerOperationsEdgesTest extends TestCase
         }
     }
 
+    /** A new account container lacks the images the project's daemon held: only a rebuild brings the project back. */
+    public function test_an_action_without_the_account_container_is_refused_with_a_rebuild_as_the_way_out(): void
+    {
+        $this->accountRuns = false;
+        $this->failing = ['up', 'restart'];
+        $actions = [
+            'project up' => fn (ContainerOperations $operations): array => $operations->projectAction('up'),
+            'service restart' => fn (ContainerOperations $operations): array => $operations->serviceAction('app', 'restart'),
+        ];
+
+        foreach ($actions as $what => $action) {
+            try {
+                $action($this->operations());
+                $this->fail("{$what} without the account container answered as a Docker failure");
+            } catch (ProblemException $e) {
+                $this->assertSame(409, $e->status, $what);
+                $this->assertSame('account_container_down', $e->problems[0]['code'], $what);
+                $this->assertStringContainsString('rebuild the project', $e->problems[0]['message'], $what);
+                $this->assertStringNotContainsString('daemon busy', $e->problems[0]['message'], $what);
+            }
+        }
+    }
+
+    public function test_an_action_that_fails_while_the_account_container_runs_answers_with_its_error(): void
+    {
+        $this->failing = ['up'];
+
+        $result = $this->operations()->projectAction('up');
+
+        $this->assertSame(1, $result['exit_code']);
+        $this->assertStringContainsString('daemon busy', $result['stderr']);
+    }
+
     public function test_a_followed_log_ending_mid_line_hands_over_the_rest(): void
     {
         $lines = [];
@@ -204,7 +240,7 @@ class ContainerOperationsEdgesTest extends TestCase
         $system->method('filesystem')->willReturn($fs);
 
         $engine = $this->createStub(ContainerEngine::class);
-        $engine->method('hostBuilder')->willReturn(new DindHostBuilder('8192m', ''));
+        $engine->method('hostBuilder')->willReturn(new DindHostBuilder('8192m'));
 
         $user = $this->createStub(ModelsUser::class);
         $user->method('effectiveMemoryLimit')->willReturn(1024);
@@ -229,6 +265,7 @@ class ContainerOperationsEdgesTest extends TestCase
         $project->method('userAppDirPath')->willReturn('/home/alice/project');
         $project->method('composeFilePath')->willReturn('/opt/users/alice/docker-compose.yml');
         $project->method('userModel')->willReturn($user);
+        $project->method('isRunning')->willReturnCallback(fn (): bool => $this->accountRuns);
         $project->method('strategy')->willReturn($strategy);
         $project->method('userAppCompose')->willReturnCallback(fn () => AccountStack::compose('alice'));
         $shell = new ShellOperations($project);

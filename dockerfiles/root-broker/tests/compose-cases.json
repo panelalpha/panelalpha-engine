@@ -19,7 +19,7 @@
       "device_write_bps": 2097152,
       "block_device": "/dev/sda"
     },
-    "compose": "services:\n  dind:\n    build:\n      context: .\n      dockerfile: ./Dockerfile\n    image: ghcr.io/panelalpha/engine-user-dind:v2.3.1-20261119\n    pull_policy: missing\n    restart: always\n    hostname: alice\n    extra_hosts:\n      - \"host.docker.internal:host-gateway\"\n    runtime: sysbox-runc\n    container_name: alice\n    # /run is ephemeral, the way it is on any Linux boot. Without this it is\n    # part of the container's persistent overlay, so pidfiles outlive the\n    # process that wrote them: a host reboot SIGKILLs the account before\n    # dockerd can remove /run/docker.pid, and on the next start the init\n    # script reads that pid, finds the number reused by something unrelated,\n    # and refuses to start the daemon. The account comes up with no Docker\n    # and every app in it stays down, silently. Sized because tmpfs pages\n    # count against the account's own memory limit; real usage is ~276K.\n    #\n    # s6's scan directory gets its own tmpfs: Docker mounts tmpfs noexec, and\n    # s6 has to exec each service's run script from there. /run stays noexec.\n    tmpfs:\n      - /run:mode=755,size=64m\n      - /run/service:mode=755,size=4m,exec\n    volumes:\n      - /home/alice/:/home/alice/\n      - ./entrypoint.sh:/entrypoint.sh:ro\n      - ./entrypoint.d/:/entrypoint.d/:ro\n      - ./daemon.json:/etc/docker/daemon.json:ro\n      - ./services/:/etc/s6/account/:ro\n      # lxcfs: the account's own memory, CPUs and load in /proc. Long syntax,\n      # so compose never creates a missing source as a directory.\n      - {type: bind, source: /var/lib/lxcfs/proc/meminfo, target: /proc/meminfo, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/cpuinfo, target: /proc/cpuinfo, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/stat, target: /proc/stat, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/loadavg, target: /proc/loadavg, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/diskstats, target: /proc/diskstats, read_only: true}\n      # The same files for the containers the account's own dockerd starts.\n      - {type: bind, source: /var/lib/lxcfs/proc, target: /var/lib/lxcfs/proc, read_only: true}\n    tty: true\n    cpus: 2\n    mem_limit: 2048M\n    memswap_limit: 2048M\n    blkio_config:\n      device_read_bps:\n        - path: /dev/sda\n          rate: '1048576'\n      device_write_bps:\n        - path: /dev/sda\n          rate: '2097152'\n# Accounts only, never core: no traffic between members, and the host holds\n# them to sites-db and the registries (tenant-network-firewall.sh).\nnetworks:\n  default:\n    name: pash-tenants\n    external: true\n",
+    "compose": "services:\n  dind:\n    build:\n      context: .\n      dockerfile: ./Dockerfile\n    image: ghcr.io/panelalpha/engine-user-dind:v2.3.1-20261119\n    pull_policy: missing\n    restart: always\n    hostname: alice\n    extra_hosts:\n      - \"host.docker.internal:host-gateway\"\n    runtime: sysbox-runc\n    container_name: alice\n    # /run is ephemeral, the way it is on any Linux boot. Without this it is\n    # part of the container's persistent overlay, so pidfiles outlive the\n    # process that wrote them: a host reboot SIGKILLs the account before\n    # dockerd can remove /run/docker.pid, and on the next start the init\n    # script reads that pid, finds the number reused by something unrelated,\n    # and refuses to start the daemon. The account comes up with no Docker\n    # and every app in it stays down, silently. Sized because tmpfs pages\n    # count against the account's own memory limit; real usage is ~276K.\n    #\n    # s6's scan directory gets its own tmpfs: Docker mounts tmpfs noexec, and\n    # s6 has to exec each service's run script from there. /run stays noexec.\n    tmpfs:\n      - /run:mode=755,size=64m\n      - /run/service:mode=755,size=4m,exec\n    volumes:\n      - /home/alice/:/home/alice/\n      # The project's build cache, outside the home so the account's files\n      # never show it and its quota never counts it. Builds run in this\n      # container's daemon and mount it from here, at the host's path.\n      - {type: bind, source: /var/cache/panelalpha/projects/alice, target: /var/cache/panelalpha/projects/alice}\n      - ./entrypoint.sh:/entrypoint.sh:ro\n      - ./entrypoint.d/:/entrypoint.d/:ro\n      - ./daemon.json:/etc/docker/daemon.json:ro\n      - ./services/:/etc/s6/account/:ro\n      # lxcfs: the account's own memory, CPUs and load in /proc. Long syntax,\n      # so compose never creates a missing source as a directory.\n      - {type: bind, source: /var/lib/lxcfs/proc/meminfo, target: /proc/meminfo, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/cpuinfo, target: /proc/cpuinfo, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/stat, target: /proc/stat, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/loadavg, target: /proc/loadavg, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/diskstats, target: /proc/diskstats, read_only: true}\n      # The same files for the containers the account's own dockerd starts.\n      - {type: bind, source: /var/lib/lxcfs/proc, target: /var/lib/lxcfs/proc, read_only: true}\n    tty: true\n    # One project's processes stop here, not at the host's process table:\n    # each service inside has a cap of its own, this one holds them all.\n    pids_limit: 4096\n    # The account's own console log, rotated as its daemon rotates the logs\n    # of the services inside.\n    logging:\n      driver: json-file\n      options:\n        max-size: \"10m\"\n        max-file: \"3\"\n    cpus: 2\n    mem_limit: 2048M\n    memswap_limit: 2048M\n    blkio_config:\n      device_read_bps:\n        - path: /dev/sda\n          rate: '1048576'\n      device_write_bps:\n        - path: /dev/sda\n          rate: '2097152'\n# Accounts only, never core: no traffic between members, and the host holds\n# them to sites-db and the registries (tenant-network-firewall.sh).\nnetworks:\n  default:\n    name: pash-tenants\n    external: true\n",
     "rendered": {
       "name": "alice",
       "networks": {
@@ -72,6 +72,11 @@
               "source": "/home/alice/",
               "target": "/home/alice",
               "bind": {}
+            },
+            {
+              "type": "bind",
+              "source": "/var/cache/panelalpha/projects/alice",
+              "target": "/var/cache/panelalpha/projects/alice"
             },
             {
               "type": "bind",
@@ -142,7 +147,15 @@
             "context": "/opt/panelalpha/shared-hosting/users/alice",
             "dockerfile": "./Dockerfile"
           },
-          "tty": true
+          "tty": true,
+          "pids_limit": 4096,
+          "logging": {
+            "driver": "json-file",
+            "options": {
+              "max-file": "3",
+              "max-size": "10m"
+            }
+          }
         }
       }
     }
@@ -161,7 +174,7 @@
       "device_write_bps": null,
       "block_device": ""
     },
-    "compose": "services:\n  dind:\n    build:\n      context: .\n      dockerfile: ./Dockerfile\n    image: ghcr.io/panelalpha/engine-user-dind:v2.3.1-20261119\n    pull_policy: missing\n    restart: always\n    hostname: alice\n    extra_hosts:\n      - \"host.docker.internal:host-gateway\"\n    runtime: sysbox-runc\n    container_name: alice\n    # /run is ephemeral, the way it is on any Linux boot. Without this it is\n    # part of the container's persistent overlay, so pidfiles outlive the\n    # process that wrote them: a host reboot SIGKILLs the account before\n    # dockerd can remove /run/docker.pid, and on the next start the init\n    # script reads that pid, finds the number reused by something unrelated,\n    # and refuses to start the daemon. The account comes up with no Docker\n    # and every app in it stays down, silently. Sized because tmpfs pages\n    # count against the account's own memory limit; real usage is ~276K.\n    #\n    # s6's scan directory gets its own tmpfs: Docker mounts tmpfs noexec, and\n    # s6 has to exec each service's run script from there. /run stays noexec.\n    tmpfs:\n      - /run:mode=755,size=64m\n      - /run/service:mode=755,size=4m,exec\n    volumes:\n      - /home/alice/:/home/alice/\n      - ./entrypoint.sh:/entrypoint.sh:ro\n      - ./entrypoint.d/:/entrypoint.d/:ro\n      - ./daemon.json:/etc/docker/daemon.json:ro\n      - ./services/:/etc/s6/account/:ro\n      # lxcfs: the account's own memory, CPUs and load in /proc. Long syntax,\n      # so compose never creates a missing source as a directory.\n    tty: true\n    \n    \n    \n# Accounts only, never core: no traffic between members, and the host holds\n# them to sites-db and the registries (tenant-network-firewall.sh).\nnetworks:\n  default:\n    name: pash-tenants\n    external: true\n",
+    "compose": "services:\n  dind:\n    build:\n      context: .\n      dockerfile: ./Dockerfile\n    image: ghcr.io/panelalpha/engine-user-dind:v2.3.1-20261119\n    pull_policy: missing\n    restart: always\n    hostname: alice\n    extra_hosts:\n      - \"host.docker.internal:host-gateway\"\n    runtime: sysbox-runc\n    container_name: alice\n    # /run is ephemeral, the way it is on any Linux boot. Without this it is\n    # part of the container's persistent overlay, so pidfiles outlive the\n    # process that wrote them: a host reboot SIGKILLs the account before\n    # dockerd can remove /run/docker.pid, and on the next start the init\n    # script reads that pid, finds the number reused by something unrelated,\n    # and refuses to start the daemon. The account comes up with no Docker\n    # and every app in it stays down, silently. Sized because tmpfs pages\n    # count against the account's own memory limit; real usage is ~276K.\n    #\n    # s6's scan directory gets its own tmpfs: Docker mounts tmpfs noexec, and\n    # s6 has to exec each service's run script from there. /run stays noexec.\n    tmpfs:\n      - /run:mode=755,size=64m\n      - /run/service:mode=755,size=4m,exec\n    volumes:\n      - /home/alice/:/home/alice/\n      # The project's build cache, outside the home so the account's files\n      # never show it and its quota never counts it. Builds run in this\n      # container's daemon and mount it from here, at the host's path.\n      - {type: bind, source: /var/cache/panelalpha/projects/alice, target: /var/cache/panelalpha/projects/alice}\n      - ./entrypoint.sh:/entrypoint.sh:ro\n      - ./entrypoint.d/:/entrypoint.d/:ro\n      - ./daemon.json:/etc/docker/daemon.json:ro\n      - ./services/:/etc/s6/account/:ro\n      # lxcfs: the account's own memory, CPUs and load in /proc. Long syntax,\n      # so compose never creates a missing source as a directory.\n    tty: true\n    # One project's processes stop here, not at the host's process table:\n    # each service inside has a cap of its own, this one holds them all.\n    pids_limit: 4096\n    # The account's own console log, rotated as its daemon rotates the logs\n    # of the services inside.\n    logging:\n      driver: json-file\n      options:\n        max-size: \"10m\"\n        max-file: \"3\"\n    \n    \n    \n# Accounts only, never core: no traffic between members, and the host holds\n# them to sites-db and the registries (tenant-network-firewall.sh).\nnetworks:\n  default:\n    name: pash-tenants\n    external: true\n",
     "rendered": {
       "name": "alice",
       "networks": {
@@ -200,6 +213,11 @@
             },
             {
               "type": "bind",
+              "source": "/var/cache/panelalpha/projects/alice",
+              "target": "/var/cache/panelalpha/projects/alice"
+            },
+            {
+              "type": "bind",
               "source": "/opt/panelalpha/shared-hosting/users/alice/entrypoint.sh",
               "target": "/entrypoint.sh",
               "read_only": true,
@@ -231,7 +249,15 @@
             "context": "/opt/panelalpha/shared-hosting/users/alice",
             "dockerfile": "./Dockerfile"
           },
-          "tty": true
+          "tty": true,
+          "pids_limit": 4096,
+          "logging": {
+            "driver": "json-file",
+            "options": {
+              "max-file": "3",
+              "max-size": "10m"
+            }
+          }
         }
       }
     }
@@ -258,7 +284,7 @@
       "device_write_bps": 3145728,
       "block_device": "/dev/nvme0n1"
     },
-    "compose": "services:\n  dind:\n    build:\n      context: .\n      dockerfile: ./Dockerfile\n    image: ghcr.io/panelalpha/engine-user-dind:v2.3.1-20261119\n    pull_policy: missing\n    restart: always\n    hostname: alice\n    extra_hosts:\n      - \"host.docker.internal:host-gateway\"\n    privileged: true\n    container_name: alice\n    # /run is ephemeral, the way it is on any Linux boot. Without this it is\n    # part of the container's persistent overlay, so pidfiles outlive the\n    # process that wrote them: a host reboot SIGKILLs the account before\n    # dockerd can remove /run/docker.pid, and on the next start the init\n    # script reads that pid, finds the number reused by something unrelated,\n    # and refuses to start the daemon. The account comes up with no Docker\n    # and every app in it stays down, silently. Sized because tmpfs pages\n    # count against the account's own memory limit; real usage is ~276K.\n    #\n    # s6's scan directory gets its own tmpfs: Docker mounts tmpfs noexec, and\n    # s6 has to exec each service's run script from there. /run stays noexec.\n    tmpfs:\n      - /run:mode=755,size=64m\n      - /run/service:mode=755,size=4m,exec\n    volumes:\n      - /home/alice/:/home/alice/\n      - ./entrypoint.sh:/entrypoint.sh:ro\n      - ./entrypoint.d/:/entrypoint.d/:ro\n      - ./daemon.json:/etc/docker/daemon.json:ro\n      - ./services/:/etc/s6/account/:ro\n      # lxcfs: the account's own memory, CPUs and load in /proc. Long syntax,\n      # so compose never creates a missing source as a directory.\n      - {type: bind, source: /var/lib/lxcfs/proc/meminfo, target: /proc/meminfo, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/cpuinfo, target: /proc/cpuinfo, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/stat, target: /proc/stat, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/loadavg, target: /proc/loadavg, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/diskstats, target: /proc/diskstats, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/uptime, target: /proc/uptime, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/swaps, target: /proc/swaps, read_only: true}\n      # The same files for the containers the account's own dockerd starts.\n      - {type: bind, source: /var/lib/lxcfs/proc, target: /var/lib/lxcfs/proc, read_only: true}\n    tty: true\n    cpus: 2\n    mem_limit: 2048M\n    memswap_limit: 2048M\n    blkio_config:\n      device_write_bps:\n        - path: /dev/nvme0n1\n          rate: '3145728'\n# Accounts only, never core: no traffic between members, and the host holds\n# them to sites-db and the registries (tenant-network-firewall.sh).\nnetworks:\n  default:\n    name: pash-tenants\n    external: true\n",
+    "compose": "services:\n  dind:\n    build:\n      context: .\n      dockerfile: ./Dockerfile\n    image: ghcr.io/panelalpha/engine-user-dind:v2.3.1-20261119\n    pull_policy: missing\n    restart: always\n    hostname: alice\n    extra_hosts:\n      - \"host.docker.internal:host-gateway\"\n    privileged: true\n    container_name: alice\n    # /run is ephemeral, the way it is on any Linux boot. Without this it is\n    # part of the container's persistent overlay, so pidfiles outlive the\n    # process that wrote them: a host reboot SIGKILLs the account before\n    # dockerd can remove /run/docker.pid, and on the next start the init\n    # script reads that pid, finds the number reused by something unrelated,\n    # and refuses to start the daemon. The account comes up with no Docker\n    # and every app in it stays down, silently. Sized because tmpfs pages\n    # count against the account's own memory limit; real usage is ~276K.\n    #\n    # s6's scan directory gets its own tmpfs: Docker mounts tmpfs noexec, and\n    # s6 has to exec each service's run script from there. /run stays noexec.\n    tmpfs:\n      - /run:mode=755,size=64m\n      - /run/service:mode=755,size=4m,exec\n    volumes:\n      - /home/alice/:/home/alice/\n      # The project's build cache, outside the home so the account's files\n      # never show it and its quota never counts it. Builds run in this\n      # container's daemon and mount it from here, at the host's path.\n      - {type: bind, source: /var/cache/panelalpha/projects/alice, target: /var/cache/panelalpha/projects/alice}\n      - ./entrypoint.sh:/entrypoint.sh:ro\n      - ./entrypoint.d/:/entrypoint.d/:ro\n      - ./daemon.json:/etc/docker/daemon.json:ro\n      - ./services/:/etc/s6/account/:ro\n      # lxcfs: the account's own memory, CPUs and load in /proc. Long syntax,\n      # so compose never creates a missing source as a directory.\n      - {type: bind, source: /var/lib/lxcfs/proc/meminfo, target: /proc/meminfo, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/cpuinfo, target: /proc/cpuinfo, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/stat, target: /proc/stat, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/loadavg, target: /proc/loadavg, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/diskstats, target: /proc/diskstats, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/uptime, target: /proc/uptime, read_only: true}\n      - {type: bind, source: /var/lib/lxcfs/proc/swaps, target: /proc/swaps, read_only: true}\n      # The same files for the containers the account's own dockerd starts.\n      - {type: bind, source: /var/lib/lxcfs/proc, target: /var/lib/lxcfs/proc, read_only: true}\n    tty: true\n    # One project's processes stop here, not at the host's process table:\n    # each service inside has a cap of its own, this one holds them all.\n    pids_limit: 4096\n    # The account's own console log, rotated as its daemon rotates the logs\n    # of the services inside.\n    logging:\n      driver: json-file\n      options:\n        max-size: \"10m\"\n        max-file: \"3\"\n    cpus: 2\n    mem_limit: 2048M\n    memswap_limit: 2048M\n    blkio_config:\n      device_write_bps:\n        - path: /dev/nvme0n1\n          rate: '3145728'\n# Accounts only, never core: no traffic between members, and the host holds\n# them to sites-db and the registries (tenant-network-firewall.sh).\nnetworks:\n  default:\n    name: pash-tenants\n    external: true\n",
     "rendered": {
       "name": "alice",
       "networks": {
@@ -305,6 +331,11 @@
               "source": "/home/alice/",
               "target": "/home/alice",
               "bind": {}
+            },
+            {
+              "type": "bind",
+              "source": "/var/cache/panelalpha/projects/alice",
+              "target": "/var/cache/panelalpha/projects/alice"
             },
             {
               "type": "bind",
@@ -387,7 +418,15 @@
             "context": "/opt/panelalpha/shared-hosting/users/alice",
             "dockerfile": "./Dockerfile"
           },
-          "tty": true
+          "tty": true,
+          "pids_limit": 4096,
+          "logging": {
+            "driver": "json-file",
+            "options": {
+              "max-file": "3",
+              "max-size": "10m"
+            }
+          }
         }
       }
     }

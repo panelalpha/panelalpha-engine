@@ -10,6 +10,7 @@ use App\System;
 use App\System\Filesystem as SystemFilesystem;
 use App\System\Project\Dind;
 use App\System\Project\Dind\HostCompile;
+use App\System\Project\Dind\Inner\ImageSeeding;
 use App\System\Project\Dind\Inner\SharedBaseImages;
 use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\ProjectFiles;
@@ -22,16 +23,9 @@ use Tests\Support\StagedRename;
 use Tests\Integration\System\Project\SuccessfulProcess;
 
 /**
- * `runPhpBuild()` and the Composer-image pass (`runComposer()`, private)
- * both decide their runtime manifest through the same private
- * `runtimeComposerManifest()` -- architecturally guaranteed by there being
- * only one method that writes it, but nothing proved the two public-facing
- * passes actually land on the same file for the same project until now.
- *
- * `runComposer()` has no public caller left once a manifest already exists
- * (it is a `vendor/autoload.php`-gated step of `runForPhp()`), so it is
- * driven directly through reflection -- the same fixture, the same account,
- * the same private helper underneath, read twice.
+ * `runPhpBuild()` and the Composer-image pass (`runComposer()`, private) land
+ * on the same runtime manifest for the same project. `runComposer()` has no
+ * public caller once a manifest exists, so it is driven through reflection.
  */
 class HostCompileSharedManifestTest extends TestCase
 {
@@ -222,6 +216,9 @@ class HostCompileSharedManifestTest extends TestCase
         $bases->method('ensureOnHost')->willReturn(true);
         $inner = $this->createStub(InnerDocker::class);
         $inner->method('bases')->willReturn($bases);
+        $seeding = $this->createStub(ImageSeeding::class);
+        $seeding->method('provideFromStores')->willReturn(true);
+        $inner->method('seeding')->willReturn($seeding);
 
         return $inner;
     }

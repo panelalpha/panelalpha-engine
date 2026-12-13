@@ -34,8 +34,8 @@ AREAS = {
                         "relay to that daemon."),
     'account-git': ('AccountGit', "One git operation in a Site Git checkout on the host, run as the account in the "
                     "host's namespaces; the broker builds git's environment and the whole command from its values."),
-    'docker': ('RootDocker', "The host's own daemon through its Engine API: containers, networks, images, builds, the "
-               "registry containers and the host build containers."),
+    'docker': ('RootDocker', "The host's own daemon through its Engine API: containers, networks, images, builds and "
+               "the registry containers."),
     'compose': ('RootCompose, RootEngineCompose, RootEngineComposeLines, RootEngineServices', "Compose projects on the "
                 "host's daemon: `up`, `down`, `build` and `pull` run compose; every lookup and every command in an "
                 "engine service goes through the host's Engine API."),

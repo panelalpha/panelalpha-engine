@@ -629,7 +629,13 @@ class InnerProcessTest(unittest.TestCase):
             os.close(sleeper)
 
     def test_a_pid_from_outside_the_account_names_nothing(self):
-        self.assertIsNone(innerprocesses.host_process('/proc', self.init, os.getpid()))
+        # Not os.getpid(): a runner started as a container's entrypoint is pid 1 there, the same number the
+        # account's own init has inside the account, which the account rightly names.
+        outside = subprocess.Popen(['sleep', '60'])
+        self.addCleanup(outside.wait)
+        self.addCleanup(outside.kill)
+        self.assertNotIn(outside.pid, (1, 2), 'the account runs pids 1 and 2 itself')
+        self.assertIsNone(innerprocesses.host_process('/proc', self.init, outside.pid))
 
 
 if __name__ == '__main__':

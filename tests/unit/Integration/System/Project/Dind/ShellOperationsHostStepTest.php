@@ -5,11 +5,11 @@ namespace Tests\Integration\System\Project\Dind;
 use App\Exceptions\BuildStalledException;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\StepWatchdog;
-use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\System;
 use App\System\Privileged;
 use App\System\Privileged\BuildContainer;
 use App\System\Project\Dind;
+use App\System\Project\Dind\AccountDaemon;
 use App\System\Project\Dind\ShellOperations;
 use Symfony\Component\Process\Process;
 use Tests\Integration\System\Project\SuccessfulProcess;
@@ -17,8 +17,8 @@ use Tests\Support\LocalRoot;
 use Tests\TestCase;
 
 /**
- * A step that runs as a host build container is watched and stopped by the containers carrying its tag;
- * a command that is neither a DinD exec nor a host build is never busy.
+ * A build runs on the account's daemon, so it is watched by the account's cgroup and stopped by the containers
+ * carrying its tag on that daemon; a command that runs neither there nor in the account's container is never busy.
  */
 class ShellOperationsHostStepTest extends TestCase
 {
@@ -30,9 +30,11 @@ class ShellOperationsHostStepTest extends TestCase
     /** @var list<list<string>> */
     private array $processes = [];
 
-    private string $tagged = '';
+    private string $tagged = '[]';
 
     private ?\Throwable $listFails = null;
+
+    private string $cpu = '';
 
     private string $work = '';
 
@@ -44,24 +46,20 @@ class ShellOperationsHostStepTest extends TestCase
         $this->beforeApplicationDestroyed(static fn () => DeployLogger::deleteUserLogs($username));
     }
 
-    public function test_a_host_build_is_busy_by_the_cpu_of_its_tagged_containers(): void
+    /** Two cgroup samples taken with a BuildKit RUN step spinning: about two cores. */
+    public function test_a_build_is_busy_by_the_cpu_of_the_accounts_cgroup(): void
     {
-        $this->tagged = "c1\nc2\n";
+        $this->cpu = "231.41 353554173\n233.41 357587418\n";
 
-        $this->assertTrue($this->shell()->stepIsBusy($this->hostBuild(), 'abc'));
-
-        $this->assertSame([['abc'], ['c1', 'c2']], [
-            array_slice(LocalRoot::values($this->execs[0]), 1),
-            LocalRoot::values($this->execs[1]),
-        ]);
-        $this->assertSame('docker.cpuPercents', LocalRoot::action($this->execs[1]));
+        $this->assertTrue($this->shell()->stepIsBusy($this->build(), 'abc'));
+        $this->assertSame([], array_filter($this->execs, static fn (array $argv): bool => str_starts_with((string) LocalRoot::action($argv), 'docker.')));
     }
 
-    public function test_a_host_build_with_no_container_running_is_idle(): void
+    public function test_an_idle_account_leaves_a_build_idle(): void
     {
-        $this->assertFalse($this->shell()->stepIsBusy($this->hostBuild(), 'abc'));
+        $this->cpu = "289.19 395156634\n291.20 395166770\n";
 
-        $this->assertSame(['docker.runningContainerIdsWithLabel'], array_map(LocalRoot::action(...), $this->execs));
+        $this->assertFalse($this->shell()->stepIsBusy($this->build(), 'abc'));
     }
 
     public function test_any_other_command_is_never_busy(): void
@@ -70,31 +68,19 @@ class ShellOperationsHostStepTest extends TestCase
         $this->assertSame([], $this->execs);
     }
 
-    /**
-     * A host build's work counter comes from the `docker stats` of the containers carrying its tag, so
-     * a step that prints nothing while it downloads a large package still moves it.
-     */
-    public function test_a_host_build_moves_its_work_counter_by_cpu_and_io(): void
+    /** A step that prints nothing while it downloads a large package still moves the account's counter. */
+    public function test_a_build_moves_its_work_counter_by_the_accounts_cpu_and_io(): void
     {
-        $this->tagged = "c1\nc2\n";
-        $this->work = "1500000 524288\n1500000 524288\n";
+        $this->work = "1500000 3145728\n";
 
-        $this->assertSame(4, $this->shell()->stepWork($this->hostBuild(), 'abc'));
-
-        $this->assertSame('docker.workCounters', LocalRoot::action($this->execs[1]));
-        $this->assertSame(['c1', 'c2'], LocalRoot::values($this->execs[1]));
+        $this->assertSame(4, $this->shell()->stepWork($this->build(), 'abc'));
     }
 
-    public function test_a_host_build_with_no_container_running_has_no_work_counter(): void
+    public function test_a_counter_that_cannot_be_read_leaves_the_cpu_probe_to_decide(): void
     {
-        $this->assertNull($this->shell()->stepWork($this->hostBuild(), 'abc'));
-    }
+        $this->work = "sed: can't read /sys/fs/cgroup/cpu.stat: No such file or directory\n";
 
-    public function test_a_host_build_whose_containers_cannot_be_listed_has_no_work_counter(): void
-    {
-        $this->listFails = new \RuntimeException('docker is not running');
-
-        $this->assertNull($this->shell()->stepWork($this->hostBuild(), 'abc'));
+        $this->assertNull($this->shell()->stepWork($this->build(), 'abc'));
     }
 
     public function test_a_step_that_is_not_a_build_has_no_work_counter(): void
@@ -103,38 +89,43 @@ class ShellOperationsHostStepTest extends TestCase
         $this->assertSame([], $this->execs);
     }
 
-    public function test_a_counter_that_cannot_be_read_leaves_the_cpu_probe_to_decide(): void
+    public function test_a_stalled_build_has_its_tagged_containers_removed_from_the_accounts_daemon(): void
     {
-        $this->tagged = "c1\n";
-        $this->work = "Error response from daemon: No such container: c1\n";
-
-        $this->assertNull($this->shell()->stepWork($this->hostBuild(), 'abc'));
-    }
-
-    public function test_a_stalled_host_build_has_its_tagged_containers_removed(): void
-    {
-        $this->tagged = "c9\n";
+        $this->tagged = '[{"Id":"c9"}]';
         $logger = DeployLogger::start($this->username);
 
         try {
-            $this->shell()->streamProcess($this->hostBuild(), [], 60, $logger);
+            $this->shell()->streamProcess($this->build(), [], 60, $logger);
             $this->fail('the stalled step is thrown');
         } catch (BuildStalledException $e) {
             $this->assertSame('no output for 900s', $e->getMessage());
         }
 
-        $removed = array_values(array_filter($this->processes, static fn (array $argv): bool => LocalRoot::action($argv) === 'docker.forceRemoveContainers'));
+        $listed = array_values(array_filter($this->execs, static fn (array $argv): bool => LocalRoot::action($argv) === 'account-docker.listContainers'));
+        $this->assertCount(1, $listed);
+        $this->assertContains(ShellOperations::STEP_LABEL.'='.$this->stepTag($listed[0]), LocalRoot::values($listed[0]));
+        $removed = $this->removals();
         $this->assertCount(1, $removed);
-        $this->assertSame(['c9'], LocalRoot::values($removed[0]));
+        $this->assertSame([$this->username, 'force', 'volumes', 'c9'], LocalRoot::values($removed[0]));
     }
 
-    public function test_a_stalled_host_build_whose_containers_cannot_be_listed_is_reported(): void
+    public function test_a_stalled_build_with_nothing_left_running_removes_nothing(): void
+    {
+        try {
+            $this->shell()->streamProcess($this->build(), [], 60, DeployLogger::start($this->username));
+        } catch (BuildStalledException) {
+        }
+
+        $this->assertSame([], $this->removals());
+    }
+
+    public function test_a_stalled_build_whose_containers_cannot_be_listed_is_reported(): void
     {
         $this->listFails = new \RuntimeException('docker is not running');
         $logger = DeployLogger::start($this->username);
 
         try {
-            $this->shell()->streamProcess($this->hostBuild(), [], 60, $logger);
+            $this->shell()->streamProcess($this->build(), [], 60, $logger);
             $this->fail('the stalled step is thrown');
         } catch (BuildStalledException) {
         }
@@ -143,16 +134,35 @@ class ShellOperationsHostStepTest extends TestCase
             'Could not stop what the step left running: docker is not running',
             array_column($logger->entries(), 'msg')
         );
-        $this->assertSame([], array_filter($this->processes, static fn (array $argv): bool => LocalRoot::action($argv) === 'docker.forceRemoveContainers'));
+        $this->assertSame([], $this->removals());
     }
 
     /** @return list<string> */
-    private function hostBuild(): array
+    private function build(): array
     {
-        return Privileged::docker()->nodeBuild(
-            new BuildContainer('1001:1001', '2g', null, ['/app' => '/home/'.$this->username.'/project'], [], '/app', [], 'node:22'),
-            HostBuildCommands::of('npm ci', '')
+        return Privileged::accountDocker($this->username)->build(
+            new BuildContainer('2g', ['/app' => '/home/'.$this->username.'/project'], '/app', [], 'node:22'),
+            [],
+            ['sh', '-c', 'npm ci']
         );
+    }
+
+    /** @param  list<string>  $listed */
+    private function stepTag(array $listed): string
+    {
+        foreach (LocalRoot::values($listed) as $value) {
+            if (str_starts_with($value, ShellOperations::STEP_LABEL.'=')) {
+                return substr($value, strlen(ShellOperations::STEP_LABEL) + 1);
+            }
+        }
+
+        return '';
+    }
+
+    /** @return list<list<string>> */
+    private function removals(): array
+    {
+        return array_values(array_filter($this->processes, static fn (array $argv): bool => LocalRoot::action($argv) === 'account-docker.removeContainers'));
     }
 
     private function shell(): ShellOperations
@@ -183,6 +193,7 @@ class ShellOperationsHostStepTest extends TestCase
         $dind->method('homeDirPath')->willReturn('/home/'.$this->username);
         $dind->method('composeFilePath')->willReturn('/opt/users/'.$this->username.'/docker-compose.yml');
         $dind->method('system')->willReturn($system);
+        $dind->method('accountDaemon')->willReturn(new AccountDaemon($dind));
 
         return new ShellOperations($dind);
     }
@@ -191,19 +202,19 @@ class ShellOperationsHostStepTest extends TestCase
     public function answerExec(array $argv): string
     {
         $this->execs[] = $argv;
-        if (LocalRoot::action($argv) === 'docker.runningContainerIdsWithLabel') {
+        if (LocalRoot::action($argv) === 'account-docker.listContainers') {
             if ($this->listFails !== null) {
                 throw $this->listFails;
             }
 
             return $this->tagged;
         }
-
-        if (LocalRoot::action($argv) === 'docker.cpuPercents') {
-            return "60.00%\n50.00%\n";
+        $script = implode(' ', $argv);
+        if (str_contains($script, '/proc/uptime')) {
+            return $this->cpu;
         }
 
-        return LocalRoot::action($argv) === 'docker.workCounters' ? $this->work : '';
+        return str_contains($script, 'cpu.stat') ? $this->work : '';
     }
 
     /** @param list<string> $argv */

@@ -2,9 +2,9 @@
 
 namespace Tests\Integration\Deploy\Dind;
 
-use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\Lib\Deploy\Platform\Runtime\Images;
 use App\Lib\Deploy\ProjectCache;
+use App\System\Privileged\RootAccountDocker;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\DindHostBuilderFixtures;
 use Tests\Support\LocalRoot;
@@ -24,15 +24,13 @@ class DindHostBuilderTest extends TestCase
         $request = $this->builder()->nodeBuildArgv(
             $this->account('landingpagebolt'),
             Images::NODE_IMAGE,
-            HostBuildCommands::of('npm ci --no-audit --no-fund', 'PATH=/app/node_modules/.bin:$PATH astro build'),
+            'npm ci --no-audit --no-fund', 'PATH=/app/node_modules/.bin:$PATH astro build',
             ['NITRO_PRESET' => 'node-server']
         );
         $build = LocalRoot::build($request);
 
-        $this->assertSame('docker.nodeBuild', LocalRoot::action($request));
-        $this->assertSame([], LocalRoot::plain($request));
-        $this->assertSame('', $build['network']);
-        $this->assertSame('1001:1002', $build['user']);
+        $this->assertTrue(RootAccountDocker::isBuildRequest($request));
+        $this->assertSame('landingpagebolt', $build['account']);
         $this->assertContains('/home/landingpagebolt/project:/app', $build['mounts']);
         $this->assertContains(ProjectCache::dirFor('landingpagebolt').':/var/cache/pa-js', $build['mounts']);
         $this->assertContains(ProjectCache::dirFor('landingpagebolt').'/node_modules:/app/node_modules', $build['mounts']);
@@ -50,7 +48,7 @@ class DindHostBuilderTest extends TestCase
         $build = LocalRoot::build($this->builder()->siteBuildArgv(
             $this->account('jekyll'),
             'ruby:3.3-bookworm',
-            HostBuildCommands::of('', 'gem install github-pages --no-document'),
+            '', 'gem install github-pages --no-document',
             [],
             'docs'
         ));

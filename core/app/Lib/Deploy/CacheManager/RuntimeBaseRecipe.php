@@ -2,9 +2,10 @@
 
 namespace App\Lib\Deploy\CacheManager;
 
-use App\System\Privileged;
+use App\Lib\Deploy\Template\Template;
+use App\System\Privileged\Arguments;
 
-/** {@see RuntimeBaseImage} as the broker's `ruby-base` or `python-base` recipe. */
+/** The Dockerfile of a Ruby or Python {@see RuntimeBaseImage}. */
 final class RuntimeBaseRecipe implements HostImageRecipe
 {
     /** @param  list<string>  $packages  normalised */
@@ -16,18 +17,9 @@ final class RuntimeBaseRecipe implements HostImageRecipe
 
     public function dockerfile(): string
     {
-        return RecipeFiles::template($this->runtime.'-base.stub')->render([
-            $this->runtime.'_image' => $this->image,
-            'packages' => implode(' ', $this->packages),
+        return Template::named('dockerfile/'.$this->runtime.'-base')->render([
+            $this->runtime.'_image' => Arguments::image($this->image),
+            'packages' => implode(' ', array_map(Arguments::aptPackage(...), $this->packages)),
         ]);
-    }
-
-    public function buildLine(string $tag, bool $pull): string
-    {
-        $lines = Privileged::dockerLines();
-
-        return $this->runtime === 'ruby'
-            ? $lines->buildRubyBaseImage($tag, $pull, $this->image, $this->packages)
-            : $lines->buildPythonBaseImage($tag, $pull, $this->image, $this->packages);
     }
 }

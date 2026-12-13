@@ -115,13 +115,13 @@ def without_unreadable_docker_config(spawn):
     for this run: a test deploy pulls public images, and a private one fails with an honest auth error.
     """
 
-    def spawn_without(account, relay, workdir, given, argv, files=False):
+    def spawn_without(account, relay, workdir, given, argv, files=False, network=None):
         directory = (given or {}).get('DOCKER_CONFIG')
         if directory and not os.access(directory, os.R_OK | os.X_OK):
             os.write(2, f'pa-root-local: {directory} is not readable here, running without DOCKER_CONFIG\n'.encode())
             given = {name: value for name, value in given.items() if name != 'DOCKER_CONFIG'}
 
-        return spawn(account, relay, workdir, given, argv, files)
+        return spawn(account, relay, workdir, given, argv, files, network)
 
     return spawn_without
 
@@ -184,7 +184,7 @@ def stdin_frames(conn):
 
 
 def host_run(plan):
-    """The body of the container a native run on the host's daemon would create, or None."""
+    """The body of the container a native run on the host's or an account's daemon would create, or None."""
     prepared = getattr(plan.native, 'args', ())
     given = prepared[1] if len(prepared) > 1 and isinstance(prepared[1], tuple) else ()
     runs = [value for value in given if isinstance(value, hostruns.Spec)]

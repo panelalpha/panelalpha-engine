@@ -85,8 +85,8 @@ class HostCompileNodeToolchainTest extends TestCase
 
         $this->assertSame(NodeBuildToolsImage::tag(HostNodeBuild::BUN_IMAGE, HostNodeBuild::TOOLCHAIN_PACKAGES), $tag);
         $this->assertCount(1, $commands->built);
-        $this->assertStringContainsString(LocalRoot::CLIENT.' lines.buildToolsImage -- '.$tag.' pull', $commands->built[0]);
-        $this->assertStringContainsString(' oven/bun:1 3 g++ make python3;', $commands->built[0]);
+        $this->assertStringContainsString(LocalRoot::CLIENT.' lines.buildEngineImage -- '.$tag.' pull', $commands->built[0]);
+        $this->assertStringContainsString("FROM oven/bun:1\n", $commands->built[0]);
     }
 
     public function test_toolchain_image_already_on_the_host_is_not_rebuilt(): void

@@ -2,8 +2,7 @@
 
 namespace App\Lib\Deploy\Platform\Runtime\Php;
 
-use App\Lib\Deploy\CacheManager\PhpBaseRecipe;
-use App\Lib\Deploy\CacheManager\RecipeFiles;
+use App\Lib\Deploy\Template\Template;
 
 /**
  * The two files that make Apache serve PHP as its author assumed, unlike the built-in server it replaced
@@ -26,7 +25,7 @@ final class PhpApacheConfig
 
     public static function vhost(int $port): string
     {
-        return rtrim(RecipeFiles::template(PhpBaseRecipe::FILES.'apache-vhost.stub')->render(['port' => $port]));
+        return rtrim(Template::named('apache-vhost')->render(['port' => $port]));
     }
 
     public static function ports(int $port): string

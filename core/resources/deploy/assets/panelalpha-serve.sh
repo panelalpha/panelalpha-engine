@@ -1,17 +1,9 @@
 #!/bin/sh
 # Serve the mounted application. Baked into the shared PHP base image.
 #
-# This exists so that a platform manifest does not have to spell out a shell
-# incantation to be served. Every one of the fourteen shipped PHP manifests
-# used to carry its own copy of
-#
-#   { PA_DOCROOT=/app/public; export PA_DOCROOT; exec apache2-foreground; }
-#
-# differing only in the directory. That is not a command a recipe should have
-# to know: the recipe knows *where the document root is*, and how to hand a
-# document root to Apache is the image's business. So a manifest declares
-# `docroot:` and the engine passes it as PA_DOCROOT; this script is what turns
-# that into a running server.
+# A platform manifest declares `docroot:` and the engine passes it as
+# PA_DOCROOT; this script turns that into a running Apache, so no recipe has to
+# know how to hand a document root to Apache.
 set -e
 
 # Where a checkout with no front controller is served from: an empty directory

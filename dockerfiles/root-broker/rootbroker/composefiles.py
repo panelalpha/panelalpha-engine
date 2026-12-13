@@ -18,6 +18,7 @@ ACCOUNTS = 'users'
 ENGINE = 'engine'
 ACCOUNT = 'account'
 HOMES = 'homes'
+PROJECT_CACHES = 'project-caches'
 STARTS = frozenset({'up', 'create', 'run', 'start', 'restart', 'build', 'pull'})
 ENGINE_READS = re.compile(r'(?:docker-)?compose(?:\.override)?\.ya?ml(?:-.*)?|\.env')
 NOT_A_PROJECT_NAME = re.compile(r'[^-_a-z0-9]')
@@ -152,7 +153,9 @@ def account_options(placement, user, content, policy, words):
             os.close(engine)
         options = ['-p', project_name(user), '--profile', '*', '--project-directory', directory]
         home = posixpath.normpath(policy.roots[HOMES].rstrip('/') + '/' + user)
-        account = composepolicy.Account(user, project_name(user), directory, placement.cwd, home, privileged)
+        project_cache = posixpath.join(policy.roots[PROJECT_CACHES], user)
+        account = composepolicy.Account(user, project_name(user), directory, placement.cwd, home, privileged,
+                                        project_cache)
         composepolicy.check(policy.render(content, options), account)
     pinned = ['--env-file', '/dev/null', '-p', project_name(user), '--project-directory', '.']
     return [*pinned, '-f', snapshot(placement, content)]

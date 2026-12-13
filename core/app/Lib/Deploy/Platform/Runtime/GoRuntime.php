@@ -4,8 +4,6 @@ namespace App\Lib\Deploy\Platform\Runtime;
 
 use App\Lib\Deploy\AccountHomeRead;
 use App\Lib\Deploy\Platform\ProjectContext;
-use App\System\Privileged\BuildStep;
-use App\System\Privileged\InvalidArgument;
 
 /**
  * Go, versioned by the `go` directive in go.mod.
@@ -13,8 +11,7 @@ use App\System\Privileged\InvalidArgument;
 final class GoRuntime implements Runtime
 {
     /**
-     * Minors the engine is willing to run, oldest first; compiled-in fallback
-     * for the catalogue's `versions`.
+     * Minors the engine runs, oldest first; the fallback for the catalogue's `versions`.
      */
     public const MINORS = ['1.21', '1.22', '1.23', '1.24', '1.25', '1.26'];
 
@@ -32,18 +29,14 @@ final class GoRuntime implements Runtime
     public const CGO_VARIANT = 'bookworm';
 
     /**
-     * Const expression, so it cannot read the catalogue; `defaultImage()`
-     * honours a configured tag.
+     * Const expression, so it cannot read the catalogue; `defaultImage()` honours a configured tag.
      */
     public const IMAGE = 'golang:'.self::DEFAULT_MINOR.'-'.self::IMAGE_VARIANT;
 
     /**
-     * Modules whose packages compile C, so a `CGO_ENABLED=0` build excludes every one of their files and fails
-     * with `build constraints exclude all Go files`. `go.sum` names the whole module graph before anything is
-     * downloaded, so this list is the evidence available while the run image is still being chosen. A module that
-     * needs system libraries beyond libc (libolm, libopus) is listed too: the Debian image gets as far as the
-     * missing header, which names the package instead of a build constraint. Add a module here when a deploy
-     * fails on it; the failure still names the package through the `go-cgo-required` explainer.
+     * Modules whose packages compile C, so a `CGO_ENABLED=0` build fails with `build constraints exclude all Go
+     * files`. Read from `go.sum` before anything is downloaded, while the run image is still being chosen. Modules
+     * needing system libraries beyond libc are listed too, so the Debian image fails on the missing header instead.
      *
      * @var list<string>
      */
@@ -149,6 +142,27 @@ final class GoRuntime implements Runtime
         return self::sourcesNeedCgo($context->projectDir) || self::locksCgoModule($context);
     }
 
+    /**
+     * The dependency step: `go mod download`, or nothing for a module that vendors its dependencies. `go build` then
+     * reads vendor/ only, while `go mod download` ignores vendor/ and would fetch every module, private ones included.
+     */
+    public static function downloadCommand(ProjectContext $context): string
+    {
+        return self::buildsFromVendor($context) ? '' : 'go mod download';
+    }
+
+    /** cmd/go's default since go 1.14: `-mod=vendor` when vendor/modules.txt exists and go.mod says go 1.14 or newer. */
+    private static function buildsFromVendor(ProjectContext $context): bool
+    {
+        $modules = $context->contents('vendor/modules.txt');
+        if (! is_string($modules) || trim($modules) === '') {
+            return false;
+        }
+
+        return preg_match('/^go\s+(\d+\.\d+)/m', (string) $context->contents('go.mod'), $m) === 1
+            && version_compare($m[1], '1.14', '>=');
+    }
+
     /** `import "C"`, or a file the build includes only with cgo on; vendored, hidden and test trees excluded. */
     private static function sourcesNeedCgo(string $projectDir): bool
     {
@@ -227,24 +241,6 @@ final class GoRuntime implements Runtime
     }
 
     /**
-     * {@see buildCommand()} as the step a host build takes, by the text it stands for: the root broker writes that line
-     * from the step's values. None when the package is no name the broker takes, and the text then runs as written.
-     *
-     * @return array<string, BuildStep>
-     */
-    public static function buildSteps(string $projectDir, ?string $sourceUrl = null): array
-    {
-        [$package, $ambiguous] = self::resolveMainPackage($projectDir, $sourceUrl);
-        try {
-            $step = BuildStep::go(self::OUTPUT, $package, self::needsCgo(ProjectContext::at($projectDir)), $ambiguous);
-        } catch (InvalidArgument) {
-            return [];
-        }
-
-        return [self::buildCommand($projectDir, $sourceUrl) => $step];
-    }
-
-    /**
      * `go build`, with cgo on for a module graph that compiles C, so a build image that carries a compiler uses it.
      * Otherwise cgo would only stop at a missing gcc, and a failure names what it needed cgo for instead.
      */
@@ -256,9 +252,8 @@ final class GoRuntime implements Runtime
     }
 
     /**
-     * The alpine image has no C compiler, so `go` turns cgo off, and a package that only builds with it but is not on
-     * {@see CGO_MODULES} (wasmtime-go, go-ethereum's secp256k1) fails on `undefined:` or "build constraints exclude
-     * all Go files". Lists, with cgo on, the non-standard packages in the program's graph that have cgo files; nothing
+     * The alpine image has no C compiler, so `go` turns cgo off, and a cgo-only package not on {@see CGO_MODULES}
+     * fails obscurely. Lists, with cgo on, the non-standard packages in the program's graph that have cgo files; nothing
      * when cgo was on. No `{{word}}` in the template: a deploy template would read it as a variable.
      */
     private static function cgoDiagnosis(string $package): string
@@ -282,7 +277,7 @@ final class GoRuntime implements Runtime
 
     /**
      * The Debian image of the same Go minor for an official alpine one (`golang:1.27-alpine` → `golang:1.27-bookworm`): it
-     * has gcc and glibc, which cgo packages and their prebuilt static libraries (go-duckdb, wasmtime-go) need, and
+     * has gcc and glibc, which cgo packages and their prebuilt static libraries need, and
      * the binary is then run on it. Null for any other image, an operator's own included.
      */
     public static function cgoImage(string $image): ?string
@@ -296,7 +291,7 @@ final class GoRuntime implements Runtime
 
     /**
      * Every main package sits in a helper directory, so nothing is compiled: a script directory usually does not
-     * build as one package (kubevela/catalog's `hack/addons` declares main twice), and it is not the app anyway.
+     * build as one package, and it is not the app anyway.
      *
      * @param  list<string>  $directories
      */
@@ -419,8 +414,8 @@ final class GoRuntime implements Runtime
     }
 
     /**
-     * Last resort: prefer cmd/, then a name match, then least nested,
-     * alphabetical; null when every candidate sits under a helper path segment.
+     * Last resort: prefer cmd/, then a name match, then least nested, alphabetical; null when every candidate
+     * sits under a helper path segment.
      *
      * @param  list<string>  $candidates
      * @param  list<string>  $names
@@ -482,7 +477,7 @@ final class GoRuntime implements Runtime
     }
 
     /**
-     * The pool without helpers: Dropserver's `ds-dev` is not what gets served, though shorter than `ds-host`.
+     * The pool without helpers ({@see HELPER_WORDS}), even when a helper's name is shorter.
      *
      * @param  list<string>  $pool
      * @return list<string>
@@ -509,8 +504,8 @@ final class GoRuntime implements Runtime
     }
 
     /**
-     * Directories holding a `package main` file, relative to the project root, sorted so that the listing
-     * order of the filesystem never reaches the build command.
+     * Directories holding a `package main` file, relative to the project root, sorted so the filesystem's
+     * listing order never reaches the build command.
      *
      * @return list<string>
      */
@@ -543,8 +538,7 @@ final class GoRuntime implements Runtime
     }
 
     /**
-     * Non-test .go files outside vendored, hidden and `_` directories and other modules; an unreadable
-     * directory is skipped.
+     * Non-test .go files outside vendored, hidden and `_` directories and other modules; unreadable ones are skipped.
      */
     private static function goSourceFiles(string $projectDir): \RecursiveIteratorIterator
     {
@@ -587,7 +581,7 @@ final class GoRuntime implements Runtime
         return $dir === '' ? '.' : $dir;
     }
 
-    /** An empty main is a go:generate stub (Traefik's root). */
+    /** An empty main is a go:generate stub. */
     private static function isGenerateStub(string $contents): bool
     {
         return preg_match('/^func\s+main\s*\(\s*\)\s*\{\s*\}/m', $contents) === 1;
@@ -629,7 +623,7 @@ final class GoRuntime implements Runtime
         return $any;
     }
 
-    /** Null when the expression cannot be parsed: the file is then counted, as before. */
+    /** Null when the expression cannot be parsed: the file is then counted. */
     private static function evaluateConstraint(string $expression): ?bool
     {
         if (preg_match_all('/\s*(\|\||&&|!|\(|\)|[\w.]+)/A', $expression, $m) === 0
@@ -701,8 +695,7 @@ final class GoRuntime implements Runtime
     }
 
     /**
-     * Lowercase names the program likely carries: the module's last segment
-     * (`/vN` dropped) and the repository name.
+     * Lowercase names the program likely carries: the module's last segment (`/vN` dropped) and the repository name.
      *
      * @return list<string>
      */

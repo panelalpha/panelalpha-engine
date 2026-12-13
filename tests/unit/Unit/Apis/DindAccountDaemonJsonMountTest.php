@@ -15,7 +15,7 @@ class DindAccountDaemonJsonMountTest extends TestCase
     private const TEMPLATE = __DIR__ . '/../../../../templates/user/dind/project/docker-compose.yml.blade.php';
 
     /**
-     * @return list<string>
+     * @return list<string|array<string, string>>
      */
     private function volumes(): array
     {
@@ -47,10 +47,10 @@ class DindAccountDaemonJsonMountTest extends TestCase
     public function test_the_mount_is_read_only(): void
     {
         foreach ($this->volumes() as $volume) {
-            if (str_starts_with((string) $volume, './daemon.json:')) {
+            if (is_string($volume) && str_starts_with($volume, './daemon.json:')) {
                 $this->assertStringEndsWith(
                     ':ro',
-                    (string) $volume,
+                    $volume,
                     'writable would let the account rewrite its own trusted registries'
                 );
 

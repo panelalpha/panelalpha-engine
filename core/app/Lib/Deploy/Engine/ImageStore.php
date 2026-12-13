@@ -22,7 +22,7 @@ use App\System;
 interface ImageStore
 {
     /**
-     * Build one of the broker's recipes, its Dockerfile alone, on the **host** under $tag, once; idempotent,
+     * Build one of our recipes, its Dockerfile alone, on the **host** under $tag, once; idempotent,
      * since a deploy calls it on every run. $pull false builds FROM an image only this host has.
      */
     public function hostBuildCommand(string $tag, HostImageRecipe $recipe, bool $rebuild = false, bool $pull = true): string;

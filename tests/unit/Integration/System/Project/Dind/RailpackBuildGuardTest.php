@@ -128,7 +128,7 @@ class RailpackBuildGuardTest extends TestCase
         });
 
         $engine = $this->createStub(ContainerEngine::class);
-        $engine->method('hostBuilder')->willReturn(new DindHostBuilder('8192m', ''));
+        $engine->method('hostBuilder')->willReturn(new DindHostBuilder('8192m'));
 
         $user = new User();
         $user->username = 'alice';

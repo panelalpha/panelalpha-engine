@@ -13,6 +13,7 @@ use App\System;
 use App\System\Privileged;
 use App\System\Privileged\RootAccountCompose;
 use App\System\Privileged\RootAccountContainer;
+use App\System\Privileged\RootAccountDocker;
 use App\System\Privileged\RootCompose;
 use App\System\Project\Dind as DindProject;
 use Symfony\Component\Process\Exception\ProcessSignaledException;
@@ -600,8 +601,8 @@ final class ShellOperations
         if ($this->isDindExec($cmd)) {
             return $this->container()->withEnvironment($cmd, self::STEP_ENV, $tag);
         }
-        if (self::isHostDockerRun($cmd)) {
-            return Privileged::docker()->withRunLabel($cmd, self::STEP_LABEL, $tag);
+        if ($this->isOwnBuild($cmd)) {
+            return RootAccountDocker::withBuildLabel($cmd, self::STEP_LABEL, $tag);
         }
 
         return $cmd;
@@ -616,10 +617,10 @@ final class ShellOperations
         try {
             if ($this->isDindExec($cmd)) {
                 $system->runProcess($this->wrap(['sh', '-c', self::KILL_TAGGED_SCRIPT, 'sh', self::STEP_ENV.'='.$tag]), [], 30);
-            } elseif (self::isHostDockerRun($cmd)) {
-                $ids = self::taggedHostContainerIds($system, $tag);
+            } elseif ($this->isOwnBuild($cmd)) {
+                $ids = $this->project->accountDaemon()->containerIds(false, ['label' => [self::STEP_LABEL.'='.$tag]]);
                 if ($ids !== []) {
-                    $system->runProcess(Privileged::docker()->forceRemoveContainers(...$ids), [], 60);
+                    $system->runProcess(Privileged::accountDocker($this->project->username())->removeContainers(true, true, ...$ids), [], 60);
                 }
             }
         } catch (\Throwable $e) {
@@ -628,31 +629,23 @@ final class ShellOperations
     }
 
     /**
-     * Is a silent step still working, by its container's CPU: the DinD cgroup for a build inside the
-     * account (BuildKit is not a child of the exec), `docker stats` of the tagged container for a host build.
+     * Is a silent step still working, by the DinD cgroup's CPU: BuildKit and a build container are not children of
+     * the exec, and both run inside the account.
      *
      * @param  list<string>  $cmd
      */
     public function stepIsBusy(array $cmd, string $tag): bool
     {
         $system = $this->project->system();
-        if ($this->isDindExec($cmd) || RootAccountCompose::isRequest($cmd)) {
-            $percent = $this->dindCgroupCpuPercent($system);
-            if ($percent !== null) {
-                return $percent >= self::BUSY_CPU_PERCENT;
-            }
-            $argv = $this->compose()->cpuPercent(DindEngine::SERVICE);
-        } elseif (self::isHostDockerRun($cmd)) {
-            $ids = self::taggedHostContainerIds($system, $tag);
-            if ($ids === []) {
-                return false;
-            }
-            $argv = Privileged::docker()->cpuPercents(...$ids);
-        } else {
+        if (! $this->runsInAccount($cmd)) {
             return false;
         }
+        $percent = $this->dindCgroupCpuPercent($system);
+        if ($percent !== null) {
+            return $percent >= self::BUSY_CPU_PERCENT;
+        }
 
-        return self::cpuPercent($system->exec($argv, [], 30)) >= self::BUSY_CPU_PERCENT;
+        return self::cpuPercent($system->exec($this->compose()->cpuPercent(DindEngine::SERVICE), [], 30)) >= self::BUSY_CPU_PERCENT;
     }
 
     private function dindCgroupCpuPercent(System $system): ?float
@@ -665,13 +658,10 @@ final class ShellOperations
     }
 
     /**
-     * Work the step's container has done so far, as one number that only grows: whole CPU seconds
-     * plus whole MiB of block and network I/O. Coarse on purpose — a step that has been chowning or
-     * unlinking a tree moves it every few seconds, and so does one downloading a large package,
-     * while a step that is really hung leaves it alone. Read from the account's cgroup inside dind,
-     * so a BuildKit step in a sibling cgroup counts too, or from `docker stats` of the tagged
-     * containers for a host build. Null when the step runs somewhere this cannot be read; the CPU
-     * probe then decides, as before.
+     * Work the step's container has done so far, as one number that only grows: whole CPU seconds plus whole MiB of
+     * block and network I/O. Coarse on purpose: busy or downloading steps move it every few seconds, a hung one does
+     * not. Read from the account's cgroup inside dind, so BuildKit steps count too. Null when it cannot be read;
+     * the CPU probe then decides.
      *
      * @param  list<string>  $cmd
      */
@@ -679,15 +669,8 @@ final class ShellOperations
     {
         $system = $this->project->system();
         try {
-            if ($this->isDindExec($cmd) || RootAccountCompose::isRequest($cmd)) {
+            if ($this->runsInAccount($cmd)) {
                 return self::cgroupWork($system->exec($this->wrap(['sh', '-c', self::CGROUP_WORK_SCRIPT]), [], 30));
-            }
-            if (self::isHostDockerRun($cmd)) {
-                $ids = self::taggedHostContainerIds($system, $tag);
-
-                return $ids === [] ? null : self::containerWork(
-                    $system->exec(Privileged::docker()->workCounters(...$ids), [], 30)
-                );
             }
         } catch (\Throwable) {
             return null;
@@ -704,42 +687,6 @@ final class ShellOperations
         }
 
         return intdiv((int) $m[1], 1_000_000) + intdiv((int) $m[2], 1_048_576);
-    }
-
-    /**
-     * The same number summed over containers, each a "<CPU microseconds> <bytes>" line; null when
-     * a line cannot be read, or when there is none.
-     */
-    public static function containerWork(string $reading): ?int
-    {
-        $cpu = 0;
-        $io = 0;
-        $lines = 0;
-        foreach (preg_split('/\R/', trim($reading)) ?: [] as $line) {
-            if (trim($line) === '') {
-                continue;
-            }
-            if (preg_match('/^\s*([0-9]+)\s+([0-9]+)\s*$/', $line, $m) !== 1) {
-                return null;
-            }
-            $cpu += (int) $m[1];
-            $io += (int) $m[2];
-            $lines++;
-        }
-
-        return $lines === 0 ? null : intdiv($cpu, 1_000_000) + intdiv($io, 1_048_576);
-    }
-
-    /** @return list<string> */
-    private static function taggedHostContainerIds(System $system, string $tag): array
-    {
-        $ids = preg_split('/\s+/', trim($system->exec(
-            Privileged::docker()->runningContainerIdsWithLabel(self::STEP_LABEL, $tag),
-            [],
-            30
-        ))) ?: [];
-
-        return array_values(array_filter($ids));
     }
 
     /**
@@ -775,9 +722,19 @@ final class ShellOperations
     }
 
     /** @param list<string> $cmd */
-    private static function isHostDockerRun(array $cmd): bool
+    private function isOwnBuild(array $cmd): bool
     {
-        return Privileged::docker()->isRun($cmd);
+        return Privileged::accountDocker($this->project->username())->isBuild($cmd);
+    }
+
+    /**
+     * An exec in the account's container, a compose request or a build: each runs inside the account's cgroup.
+     *
+     * @param  list<string>  $cmd
+     */
+    private function runsInAccount(array $cmd): bool
+    {
+        return $this->isDindExec($cmd) || RootAccountCompose::isRequest($cmd) || $this->isOwnBuild($cmd);
     }
 
     private function compose(): RootCompose
@@ -804,8 +761,8 @@ final class ShellOperations
         if (($cmd[0] ?? null) === 'su' && ($c = array_search('-c', $cmd, true)) !== false) {
             return (string) ($cmd[$c + 1] ?? '');
         }
-        if (self::isHostDockerRun($cmd)) {
-            return 'host build: '.(string) end($cmd);
+        if (RootAccountDocker::isBuildRequest($cmd)) {
+            return 'project build';
         }
 
         return implode(' ', $cmd);

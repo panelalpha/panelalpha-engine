@@ -2,9 +2,9 @@
 
 namespace App\Lib\Deploy\CacheManager;
 
-use App\System\Privileged;
+use App\Lib\Deploy\Template\Template;
 
-/** {@see NodeBuildImage} as the broker's `node-build` recipe. */
+/** The Dockerfile of {@see NodeBuildImage}. */
 final class NodeBuildRecipe implements HostImageRecipe
 {
     public function __construct(
@@ -14,11 +14,6 @@ final class NodeBuildRecipe implements HostImageRecipe
 
     public function dockerfile(): string
     {
-        return RecipeFiles::template('node-build.stub')->render(['image' => $this->image, 'node_image' => $this->nodeImage]);
-    }
-
-    public function buildLine(string $tag, bool $pull): string
-    {
-        return Privileged::dockerLines()->buildNodeBuildImage($tag, $pull, $this->image, $this->nodeImage);
+        return Template::named('dockerfile/node-build')->render(['image' => $this->image, 'node_image' => $this->nodeImage]);
     }
 }

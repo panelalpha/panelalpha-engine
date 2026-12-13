@@ -1,13 +1,12 @@
 #!/bin/sh
 #
-# Delete host build caches for projects that have not deployed recently.
+# Empty the build caches of projects that have not deployed recently.
 #
-# These caches exist only to make the *next* deploy fast: `git clone` wipes
-# ~/project every deploy, so vendor/ and node_modules are rebuilt every time and
-# these are what keep that off packagist and the npm registry. Nothing mounts
-# them into a running application, so a project that has stopped deploying holds
-# them for exactly as long as it never reads them -- ~306MB for a Laravel
-# skeleton with a Vite front end.
+# These caches only make the next deploy fast; no running application mounts
+# them, so a project that stopped deploying holds them for nothing.
+#
+# The directory itself stays: the account's container bind-mounts it, and a
+# directory made again in its place would never reach that container.
 #
 # Runs in the host's mount namespace, entered by the caller: /var/cache/panelalpha
 # is not a core-container volume, which is why this cannot be done from PHP.
@@ -22,8 +21,7 @@
 #
 #   <path>\t<bytes>\t<age-seconds>\t<deleted|would-delete>
 #
-# PA_CACHE_ROOTS overrides the directories scanned. It exists so the test suite
-# can run this against a temporary tree; nothing in production sets it.
+# PA_CACHE_ROOTS overrides the directories scanned (for the test suite).
 
 set -u
 
@@ -106,6 +104,9 @@ for root in $ROOTS; do
         # backup -- is not evidence that nobody is using it.
         [ "$age" -le "$MAX_AGE" ] && continue
 
+        # Emptied before: nothing to reclaim, nothing to report.
+        [ -n "$(ls -A "$dir" 2>/dev/null)" ] || continue
+
         kb=$(du -sk "$dir" 2>/dev/null | cut -f1)
         case "$kb" in
             ''|*[!0-9]*) kb=0 ;;
@@ -117,7 +118,7 @@ for root in $ROOTS; do
             continue
         fi
 
-        if rm -rf "$dir" 2>/dev/null; then
+        if find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null; then
             printf '%s\t%s\t%s\t%s\n' "$dir" "$bytes" "$age" "deleted"
         else
             printf '%s\t%s\t%s\t%s\n' "$dir" "$bytes" "$age" "failed"

@@ -6,14 +6,14 @@ use App\Lib\Deploy\Platform\Runtime\Images;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpApacheConfig;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpIniDefaults;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpProxyHeaders;
-use App\System\Privileged;
+use App\Lib\Deploy\Template\Template;
+use App\Lib\Deploy\Template\TemplateLoader;
+use App\System\Privileged\Arguments;
 
-/** {@see PhpBaseImage} as the broker's `php-base` recipe. */
+/** The Dockerfile of {@see PhpBaseImage}. */
 final class PhpBaseRecipe implements HostImageRecipe
 {
-    public const STUB = 'php-base.stub';
-
-    public const FILES = 'php-base/';
+    public const STUB = 'dockerfile/php-base';
 
     /**
      * @param  list<string>  $extras  normalised
@@ -25,19 +25,14 @@ final class PhpBaseRecipe implements HostImageRecipe
         public readonly array $packages,
     ) {}
 
-    public static function asset(string $name): string
-    {
-        return RecipeFiles::contents(self::FILES.$name);
-    }
-
     public function dockerfile(): string
     {
-        return RecipeFiles::template(self::STUB)->render([
-            'php_image' => $this->phpImage,
+        return Template::named(self::STUB)->render([
+            'php_image' => Arguments::image($this->phpImage),
             'installer_image' => Images::PHP_EXTENSION_INSTALLER_IMAGE,
             'extensions' => implode(' ', PhpBaseImage::EXTENSIONS),
-            'extras' => implode(' ', $this->extras),
-            'system_packages' => implode(' ', $this->packages),
+            'extras' => implode(' ', array_map(Arguments::name(...), $this->extras)),
+            'system_packages' => implode(' ', array_map(Arguments::aptPackage(...), $this->packages)),
             'composer_image' => Images::COMPOSER_IMAGE,
             'composer_cache_dir' => PhpBaseImage::COMPOSER_CACHE_DIR,
             'apache_modules' => PhpApacheConfig::modules(),
@@ -54,15 +49,10 @@ final class PhpBaseRecipe implements HostImageRecipe
             'proxy_ini' => PhpProxyHeaders::ini(PhpProxyHeaders::IMAGE_PATH),
             'empty_docroot' => PhpBaseImage::EMPTY_DOCROOT,
             'serve_path' => PhpBaseImage::SERVE_PATH,
-            'serve_script' => rtrim(self::asset(PhpBaseImage::SERVE_ASSET)),
+            'serve_script' => rtrim(TemplateLoader::asset(PhpBaseImage::SERVE_ASSET)),
             'entrypoint_path' => PhpBaseImage::ENTRYPOINT_PATH,
-            'entrypoint_script' => rtrim(self::asset(PhpBaseImage::ENTRYPOINT_ASSET)),
+            'entrypoint_script' => rtrim(TemplateLoader::asset(PhpBaseImage::ENTRYPOINT_ASSET)),
             'port' => PhpBaseImage::PORT,
         ]);
-    }
-
-    public function buildLine(string $tag, bool $pull): string
-    {
-        return Privileged::dockerLines()->buildPhpBaseImage($tag, $pull, $this->phpImage, $this->extras, $this->packages);
     }
 }

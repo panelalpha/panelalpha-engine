@@ -12,14 +12,12 @@ use App\Models\User;
 use App\System;
 use App\System\Filesystem as SystemFilesystem;
 use App\System\Privileged;
-use App\System\Privileged\BuildCommands;
 use App\System\Project\Dind;
 use App\System\Project\Dind\HostCompile;
 use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\ProjectFiles;
 use App\System\Project\Dind\ShellOperations;
 use Symfony\Component\Process\Process;
-use Tests\Support\BuildCommandsText;
 use Tests\Support\HostCommand;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
@@ -63,7 +61,7 @@ class HostCompileRunTest extends TestCase
         $this->assertSame([], $system->calls);
     }
 
-    public function test_a_vite_site_is_compiled_on_the_host_and_handed_to_the_account(): void
+    public function test_a_vite_site_is_compiled_in_the_accounts_daemon_and_handed_to_the_account(): void
     {
         $this->viteProject(builds: true);
 
@@ -73,7 +71,6 @@ class HostCompileRunTest extends TestCase
         $this->assertSame([
             ['exec', ['prepare-cache']],
             ['exec', Privileged::files()->handTreeToAccount($dir, 1001, 1001, false)],
-            ['exec', Privileged::host()->refreshPublicImage('node:22-bookworm-slim')],
             ['runProcess', [
                 'node-build', $dir, 'node:22-bookworm-slim', 'HUSKY=0 LEFTHOOK=0 CI=1 npm ci --no-audit --no-fund', 'npm run build',
                 '{"HOST":"'.TestNetwork::ANY.'","HOSTNAME":"'.TestNetwork::ANY.'","PORT":"8080","HUSKY":"0","CI":"1"}', 'isolated', 'node', '',
@@ -96,7 +93,7 @@ class HostCompileRunTest extends TestCase
             $this->compile([]);
         } finally {
             $this->assertSame(['exec', Privileged::files()->removeTree($dir . '/dist')], $this->lastSystem->calls[2] ?? null);
-            $this->assertSame('runProcess', $this->lastSystem->calls[4][0] ?? null);
+            $this->assertSame('runProcess', $this->lastSystem->calls[3][0] ?? null);
         }
     }
 
@@ -118,7 +115,7 @@ class HostCompileRunTest extends TestCase
         $this->assertSame(['exec', Privileged::files()->handTreeToAccount($dir, 1001, 1001, false)], $calls[1]);
         $this->assertSame('files.removeTree', $calls[2][1][1] ?? null);
         $this->assertEqualsCanonicalizing([$dir . '/.next/BUILD_ID', $dir . '/.next/server'], array_slice($calls[2][1], 3));
-        $this->assertSame('node-build', $calls[4][1][0] ?? null, json_encode($calls));
+        $this->assertSame('node-build', $calls[3][1][0] ?? null, json_encode($calls));
     }
 
     public function test_without_a_build_cache_node_modules_is_not_isolated(): void
@@ -127,8 +124,19 @@ class HostCompileRunTest extends TestCase
 
         $system = $this->compile(['cacheFails' => true]);
 
-        $this->assertSame('shared', $system->calls[3][1][6] ?? null, json_encode($system->calls));
-        $this->assertCount(5, $system->calls);
+        $this->assertSame('shared', $system->calls[2][1][6] ?? null, json_encode($system->calls));
+        $this->assertCount(4, $system->calls);
+    }
+
+    /** An account container made before the project cache existed does not mount it, so the build goes without. */
+    public function test_an_account_that_does_not_mount_the_cache_builds_without_it(): void
+    {
+        $this->viteProject(builds: true);
+
+        $system = $this->compile(['noCacheMount' => true]);
+
+        $this->assertNotContains(['exec', ['prepare-cache']], $system->calls);
+        $this->assertSame('shared', $system->calls[1][1][6] ?? null, json_encode($system->calls));
     }
 
     public function test_a_host_run_node_app_ships_its_node_modules(): void
@@ -144,7 +152,6 @@ class HostCompileRunTest extends TestCase
         $this->assertSame([
             ['exec', ['prepare-cache']],
             ['exec', Privileged::files()->handTreeToAccount($dir, 1001, 1001, false)],
-            ['exec', Privileged::host()->refreshPublicImage('node:22-bookworm-slim')],
             ['runProcess', [
                 'node-build', $dir, 'node:22-bookworm-slim', 'HUSKY=0 LEFTHOOK=0 CI=1 npm ci --no-audit --no-fund', '',
                 '{"HOST":"'.TestNetwork::ANY.'","HOSTNAME":"'.TestNetwork::ANY.'","PORT":"3000","HUSKY":"0","CI":"1"}', 'shared', 'node', '',
@@ -324,11 +331,11 @@ class HostCompileRunTest extends TestCase
         $builder->method('memoryOrigin')->willReturn(new BuildMemory('8192'));
         $flags = $build;
         $builder->method('nodeBuildArgv')->willReturnCallback(
-            static fn (EngineAccount $account, string $image, BuildCommands $commands, array $env = [], bool $isolate = true, bool $isNode = true, string $appRoot = ''): array => ($flags['streamBuild'] ?? false)
+            static fn (EngineAccount $account, string $image, string $install, string $build, array $env = [], bool $isolate = true, bool $isNode = true, string $appRoot = ''): array => ($flags['streamBuild'] ?? false)
                 // An open deploy log streams the build for real; this argv is what the test's host can run.
                 ? ['sh', '-c', 'for f; do mkdir -p "${f%/*}" && : > "$f"; done', 'sh', ...$flags['writes']]
                 : [
-                    'node-build', $account->projectDir(), $image, BuildCommandsText::install($commands), BuildCommandsText::build($commands), json_encode($env), $isolate ? 'isolated' : 'shared', $isNode ? 'node' : 'plain', $appRoot,
+                    'node-build', $account->projectDir(), $image, $install, $build, json_encode($env), $isolate ? 'isolated' : 'shared', $isNode ? 'node' : 'plain', $appRoot,
                 ]
         );
         $engine = $this->createStub(ContainerEngine::class);
@@ -345,6 +352,7 @@ class HostCompileRunTest extends TestCase
         $dind->method('engine')->willReturn($engine);
         $dind->method('engineAccount')->willReturn(new EngineAccount($this->username, $this->home, '1001:1001'));
         $dind->method('innerDocker')->willReturn($inner);
+        $dind->method('accountMountsProjectCache')->willReturn(! ($build['noCacheMount'] ?? false));
         $dind->method('shell')->willReturnCallback(fn (): ShellOperations => new ShellOperations($dind));
         $dind->method('projectTree')->willReturnCallback(fn (): ProjectFiles => new ProjectFiles($dind));
 

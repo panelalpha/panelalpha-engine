@@ -60,7 +60,7 @@ HOST_ROOT = '/proc/1/root'
 AREAS = {
     'files': ('files',),
     'account': ('account',),
-    'account-docker': ('accountdocker', 'accountrun', 'accountstorage'),
+    'account-docker': ('accountdocker', 'accountrun', 'accountstorage', 'accountbuilds'),
     'account-container': ('accountcontainer',),
     'account-compose': ('accountcompose',),
     'account-git': ('accountgit',),

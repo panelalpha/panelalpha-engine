@@ -4,11 +4,9 @@ namespace App\Lib\Deploy\Platform\Runtime;
 
 use App\Lib\Deploy\AccountHomeRead;
 use App\Lib\Deploy\Platform\ProjectContext;
-use App\System\Privileged\BuildStep;
 
 /**
- * Java, where the build tool picks the image: a Gradle project built in the
- * Maven image has no gradle on PATH.
+ * Java, where the build tool picks the image: a Gradle project built in the Maven image has no gradle on PATH.
  */
 final class JavaRuntime implements Runtime
 {
@@ -35,16 +33,15 @@ final class JavaRuntime implements Runtime
     public const DEFAULT_JDK = 21;
 
     /**
-     * Gradle releases that first run on a JDK; an older wrapper cannot start on it at all (scm-manager's 7.6.4
-     * dies on 21 before reading a build file).
+     * Gradle releases that first run on a JDK; an older wrapper cannot start on it at all.
      *
      * @var array<int, string>
      */
     private const GRADLE_RUNS_ON = [25 => '9.1', 21 => '8.5', 17 => '7.3'];
 
     /**
-     * Where a Gradle build declares its Java: the root script, one or two levels of subprojects (Tolgee's
-     * `backend/*`), shared scripts under gradle/, and convention plugins written as build scripts.
+     * Where a Gradle build declares its Java: the root script, one or two levels of subprojects, shared scripts
+     * under gradle/, and convention plugins written as build scripts.
      */
     private const GRADLE_SCRIPTS = [
         '/build.gradle', '/build.gradle.kts', '/gradle/*.gradle', '/gradle/*.gradle.kts',
@@ -53,8 +50,8 @@ final class JavaRuntime implements Runtime
     ];
 
     /**
-     * JDK releases, for callers asking about the JDK itself. Not what
-     * supportedVersions() answers: no project resolves to a bare "17".
+     * JDK releases, for callers asking about the JDK itself. Not what supportedVersions() answers: no project
+     * resolves to a bare "17".
      *
      * @var list<string>
      */
@@ -103,8 +100,8 @@ final class JavaRuntime implements Runtime
     }
 
     /**
-     * Maven when there is a pom, Gradle otherwise; the tie-break `java-gradle.yaml` states with `none: pom.xml`.
-     * Disagreeing put the jar in target/ while the start looked in build/libs.
+     * Maven when there is a pom, Gradle otherwise; the tie-break `java-gradle.yaml` states with `none: pom.xml`,
+     * so the build and the start agree on where the jar is.
      */
     public function resolve(ProjectContext $context): ?Requirement
     {
@@ -276,8 +273,7 @@ final class JavaRuntime implements Runtime
 
     /**
      * A convention plugin written in Kotlin or Groovy instead of as a build script: `build-logic/src/main/kotlin/**.kt`
-     * calling `jvmToolchain(25)` (Konsist). GRADLE_SCRIPTS only reaches `*.gradle*`, so the same declaration one
-     * directory deeper was invisible and the build ran on the default JDK.
+     * calling `jvmToolchain(25)`, which GRADLE_SCRIPTS (`*.gradle*` only) does not reach.
      */
     private static function conventionPluginSources(string $projectDir): string
     {
@@ -331,7 +327,7 @@ final class JavaRuntime implements Runtime
 
     /**
      * `val javaSource = providers.gradleProperty("java_source").get().toInt()`: a script's own variable standing
-     * in front of the gradle.properties name, which the direct lookup above cannot follow (OpenEMS).
+     * in front of the gradle.properties name, which the direct lookup above cannot follow.
      *
      * @param  array<string, string>  $properties
      */
@@ -348,7 +344,7 @@ final class JavaRuntime implements Runtime
 
     /**
      * `val masterJavaVersion = 27`: a convention plugin's own constant in front of the version, which neither
-     * a gradle.properties lookup nor a literal argument above can follow (axelix's `buildSrc` pins Java this way).
+     * a gradle.properties lookup nor a literal argument above can follow.
      */
     private static function scriptLiteral(string $scripts, string $token): ?string
     {
@@ -358,9 +354,8 @@ final class JavaRuntime implements Runtime
     }
 
     /**
-     * `jvmVersion = 27` set on the project instead of in a local: MarginaliaSearch declares it in `ext { }` in the
-     * root script and reads it as `JavaLanguageVersion.of(rootProject.ext.jvmVersion)`, so it carries no
-     * `val`/`def` for scriptLiteral() to find and the version was invisible.
+     * `jvmVersion = 27` set on the project in `ext { }` instead of in a local, read as
+     * `JavaLanguageVersion.of(rootProject.ext.jvmVersion)`; it carries no `val`/`def` for scriptLiteral() to find.
      */
     private static function extLiteral(string $scripts, string $token): ?string
     {
@@ -371,7 +366,7 @@ final class JavaRuntime implements Runtime
 
     /**
      * The property a reference names: `rootProject.ext.jvmVersion` and `project.jvmVersion` name `jvmVersion`,
-     * anything else its first segment (`javaVersion`), as before.
+     * anything else its first segment (`javaVersion`).
      */
     private static function referenceName(string $value): string
     {
@@ -418,8 +413,8 @@ final class JavaRuntime implements Runtime
     }
 
     /**
-     * The Gradle version the checked-in wrapper downloads, or null without a
-     * usable wrapper. The script alone is not one: it needs the jar beside it.
+     * The Gradle version the checked-in wrapper downloads, or null without a usable wrapper (the script needs
+     * the jar beside it).
      */
     public static function gradleWrapperVersion(string $projectDir): ?string
     {
@@ -445,27 +440,11 @@ final class JavaRuntime implements Runtime
     }
 
     /**
-     * The steps a host build takes for {@see gradleBuildCommand()} through the project's wrapper and for
-     * {@see artifactCheckCommand()}, by the text each stands for; a build without the wrapper is one plain command.
-     *
-     * @return array<string, BuildStep>
-     */
-    public static function buildSteps(string $projectDir): array
-    {
-        $steps = [self::artifactCheckCommand() => BuildStep::javaArtifact()];
-
-        return self::hasGradleWrapper($projectDir) ? [self::gradleBuildCommand($projectDir) => BuildStep::gradleWrapper(), ...$steps] : $steps;
-    }
-
-    /**
      * The project's wrapper when it ships one, made executable since the mode bit does not always survive:
      * it pins the Gradle its scripts need, where the image's Gradle 8 fails 7.x and 9.x builds.
      *
-     * `assemble`, not `build`: a deploy needs the artifacts only. `build` is `assemble` plus `check` plus
-     * whatever a project hangs on it, and `-x test` removed only a task named `test`. It failed a build
-     * without one (geogebra: "Task 'test' not found in root project"), kept other test tasks needing a
-     * toolchain the image lacks (axelix's `gradle810Test`, JDK 21) and ran tasks that need a host tool
-     * (nomulus's `build.dependsOn buildProxyImage`, which runs docker).
+     * `assemble`, not `build`: a deploy needs the artifacts only, and `build` adds `check` and whatever a project
+     * hangs on it (test tasks, tasks needing host tools such as docker).
      */
     public static function gradleBuildCommand(string $projectDir): string
     {
@@ -555,30 +534,13 @@ final class JavaRuntime implements Runtime
     }
 
     /**
-     * The build stage's own answer to "did this build produce something to
-     * run?".
-     *
-     * The start command already refuses to run nothing, but that sentence
-     * comes out of a container that is restart-looping: the deploy waits out
-     * the whole start window and reports "the application is restarting, not
-     * running" with the real reason buried in the container output. A Maven
-     * web application packaged as a WAR never produces a jar at all --
-     * hmislk/hmis, IQSS/dataverse and sakaiproject/sakai were each built for
-     * two minutes and then restart-looped for five more -- so the deploy can
-     * say what is wrong before it starts anything.
-     *
-     * Any jar anywhere counts. Where a runnable jar has to be is the start
-     * command's question, and a build this refuses must be one no start could
-     * have run; `.mvn/wrapper` and every other copied jar keeps it quiet. A
-     * repository carrying its own app config is left alone: `extends: java`
-     * there asks for the image and the build, not for this verdict, and its
-     * own `serve` may not be a jar at all.
+     * Fails the build stage when it produced no jar at all (a WAR-only web app), so the deploy reports it
+     * instead of restart-looping on the start command. Any jar anywhere counts; a repository with its own
+     * app config is left alone, as its `serve` may not be a jar.
      */
     public static function artifactCheckCommand(): string
     {
-        // One subshell, because the engine joins build commands with `&&`: a
-        // bare `if` after that `&&` would run even when the build failed, and
-        // its `exit 0` would hide the failure.
+        // One subshell: the engine joins build commands with `&&`, and a bare `if` with `exit 0` would hide a failure.
         return '( first() { find . -name "$1" -not -path "./.git/*" -print -quit 2>/dev/null; };'
             .' if [ -e .panelalpha ] || [ -e panelalpha.yaml ] || [ -e panelalpha.md ]; then'
             .' echo "PANELALPHA: this repository describes its own deploy; not checking what the build produced"; exit 0; fi;'
@@ -593,7 +555,7 @@ final class JavaRuntime implements Runtime
     }
 
     /**
-     * Builder image for a project directory, for callers only warming an image.
+     * Builder image for a project directory, for callers that only warm an image.
      */
     public static function imageFor(string $projectDir): string
     {
@@ -601,8 +563,7 @@ final class JavaRuntime implements Runtime
     }
 
     /**
-     * Maven wins a repository that ships both, as in resolve(): spring-petclinic disagreeing built into target/
-     * while the start command looked in build/libs.
+     * Maven wins a repository that ships both, as in resolve(), so build and start agree on the output directory.
      */
     public static function toolchainFor(string $projectDir): string
     {
@@ -622,8 +583,7 @@ final class JavaRuntime implements Runtime
     }
 
     /**
-     * The toolchains, not RELEASES: these feed provisioning and the prewarm
-     * matrix, and ['17', '21'] names neither image anything runs.
+     * The toolchains, not RELEASES: these feed provisioning and the prewarm matrix, which need image names.
      *
      * @return list<string>
      */

@@ -10,7 +10,6 @@ use App\Lib\Deploy\Compose\DeployCompose;
 use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\FailureOutput;
 use App\Lib\Deploy\DetectProjectStrategy;
-use App\Lib\Deploy\Dind\BuildNetwork;
 use App\Lib\Deploy\Dind\DindEngine;
 use App\Lib\Deploy\Dind\DindHostBuilder;
 use App\Lib\Deploy\Dind\HostBuildSlot;
@@ -25,7 +24,6 @@ use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\RecipeChoiceContext;
 use App\Lib\Deploy\Platform\Runtime\GoEmbeddedFrontends;
 use App\Lib\Deploy\Platform\Runtime\GoRuntime;
-use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\Lib\Deploy\Platform\Runtime\HostNodeBuild;
 use App\Lib\Deploy\Platform\Runtime\HostRunProject;
 use App\Lib\Deploy\Platform\Runtime\Images;
@@ -38,7 +36,6 @@ use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
 use App\Lib\Deploy\Platform\Runtime\PhpRuntime;
 use App\Lib\Deploy\Platform\Runtime\Python\BuildTooling;
-use App\Lib\Deploy\Platform\Runtime\PythonRuntime;
 use App\Lib\Deploy\Platform\Runtime\Requirement;
 use App\Lib\Deploy\Platform\Runtime\Ruby\RubyApp;
 use App\Lib\Deploy\Platform\Runtime\Ruby\SystemPackages;
@@ -64,8 +61,6 @@ use App\Lib\Deploy\Platform\Strategies;
 use App\Lib\Deploy\Platform\WorkspaceBuild;
 use App\Lib\Deploy\Platform\WorkspaceDocsSite;
 use App\System\Privileged;
-use App\System\Privileged\BuildStep;
-use App\System\Privileged\PhpBuildSteps;
 use App\System\Project\Dind as DindProject;
 use App\System\Project\Dind\Source\GitRepository;
 use App\System\Project\Dind\Strategy\PythonBase;
@@ -95,20 +90,14 @@ class HostCompile
     /** The deploy and figure last announced, so each is said once per deploy. */
     private ?string $memoryAnnouncedIn = null;
 
-    /**
-     * Set when the build network could not be made; see prepareBuildNetwork(). A flag, not a builder: the
-     * builder differs by the project's memory limit.
-     */
-    private bool $buildNetworkUnavailable = false;
-
-    /** @var array<string, true> public images already re-pulled on the host this deploy */
-    private array $refreshedOnHost = [];
-
-    /** @var array<string, true> our images put on the host this deploy */
-    private array $providedOnHost = [];
+    /** @var array<string, true> build images put into the account this deploy */
+    private array $inAccount = [];
 
     /** The Yarn release path already reported as not followed this deploy. */
     private ?string $reportedYarnPath = null;
+
+    /** Whether {@see prepareCache()} made the project cache ready for the builds that follow. */
+    private bool $cacheReady = false;
 
     public function __construct(DindProject $project)
     {
@@ -118,10 +107,12 @@ class HostCompile
     private function hostBuilder(): HostBuilder
     {
         $builder = $this->project->engine()->hostBuilder();
+        if (! $builder instanceof DindHostBuilder) {
+            return $builder;
+        }
+        $builder = $builder->withinAccountMemory($this->project->userModel()->effectiveMemoryLimit());
 
-        return $this->buildNetworkUnavailable && $builder instanceof DindHostBuilder
-            ? $builder->withoutNetwork()
-            : $builder;
+        return $this->cacheReady ? $builder : $builder->withoutProjectCache();
     }
 
     /**
@@ -280,10 +271,9 @@ class HostCompile
     {
         $account = $this->project->engineAccount();
         $env = is_array($decision['env'] ?? null) ? $decision['env'] : [];
-        $image = $this->hostImage($image);
-        $commands = HostBuildCommands::of($install, $build);
+        $image = $this->accountImage($image);
         $process = $this->runHostBuild(
-            static fn (HostBuilder $builder): array => $builder->siteBuildArgv($account, $image, $commands, $env, $appRoot),
+            static fn (HostBuilder $builder): array => $builder->siteBuildArgv($account, $image, $install, $build, $env, $appRoot),
             self::NODE_BUILD_TIMEOUT_SECONDS
         );
         if (! $process->isSuccessful()) {
@@ -406,7 +396,7 @@ class HostCompile
         [$installCmd, $buildCmd] = self::commandsForImage($image, $install, $build);
         $recipeEnv = is_array($decision['env'] ?? null) ? $decision['env'] : [];
         try {
-            $this->runContainer($projectDir, $image, $installCmd, $buildCmd, $recipeEnv, $isolateNodeModules, $isNode, $appRoot, $this->engineSteps($decision, $projectDir));
+            $this->runContainer($projectDir, $image, $installCmd, $buildCmd, $recipeEnv, $isolateNodeModules, $isNode, $appRoot);
         } catch (\Exception $e) {
             $jdkImage = $e instanceof DeployCancelledException ? null : self::retryJdkImage($decision, $e->getMessage());
             $cgoImage = $e instanceof DeployCancelledException ? null : self::retryCgoImage($decision, $image, $e->getMessage());
@@ -426,33 +416,6 @@ class HostCompile
                 $this->retryOnNode($logger, $e, $projectDir, $nodeImage, $install, $build, $recipeEnv, $isolateNodeModules);
             }
         }
-    }
-
-    /**
-     * The steps the engine resolved for this project that the root broker writes itself, by the text the decision holds
-     * for each, resolved in the application's directory: the Go build, the Rust packages and locked build, the Gradle
-     * wrapper and the Java artifact check, the Python virtualenv.
-     *
-     * @param  array<string, mixed>  $decision
-     * @return array<string, BuildStep>
-     */
-    private function engineSteps(array $decision, string $projectDir): array
-    {
-        $appDir = AppRoot::path($projectDir, $decision);
-
-        return match ($decision['strategy'] ?? null) {
-            Strategies::GO => GoRuntime::buildSteps($appDir, $this->project->userModel()->getGitRepo()),
-            Strategies::RUST => RustRuntime::buildSteps($appDir),
-            Strategies::JAVA => JavaRuntime::buildSteps($appDir),
-            Strategies::PYTHON, Strategies::DJANGO => self::pythonSteps(ProjectContext::at($appDir)),
-            default => [],
-        };
-    }
-
-    /** @return array<string, BuildStep> */
-    private static function pythonSteps(ProjectContext $context): array
-    {
-        return PythonRuntime::installSteps($context->files, $context->contents('pyproject.toml'));
     }
 
     /**
@@ -487,7 +450,7 @@ class HostCompile
     ): void {
         $unfrozen = (string) StaleLockfile::unfrozen($install);
         $logger?->warn('The lockfile does not match package.json, so the frozen install refused it; installing from package.json instead: '.$unfrozen);
-        $this->runContainer($projectDir, $image, $unfrozen, $build, $env, $isolateNodeModules, true, $appRoot, StaleLockfile::keptSteps($install));
+        $this->runContainer($projectDir, $image, (string) StaleLockfile::unfrozenScript($install), $build, $env, $isolateNodeModules, true, $appRoot);
     }
 
     /**
@@ -568,14 +531,10 @@ class HostCompile
     /**
      * Retry a failed bun compile in the Node image with the commands' Node forms: a bun project's own
      * `bun install` fails there with `bun: not found`. Where the package's scripts call bun themselves the
-     * retry can only fail that way, so the bun failure is the one reported, then and whenever the retry
-     * dies on a missing bun.
+     * retry can only fail that way, so the bun failure is the one reported.
      *
-     * A retry that never got the install through does not become the deploy's cause: it is a stand-in that resolved
-     * the tree afresh, without the project's bun lockfile, so its own error is a statement about npm's resolution and
-     * not about the project — a peer refusal there reported a project's missing tool (a `prepare` script calling go or
-     * npm) as "the project's dependencies conflict with each other". The bun attempt's failure is what the deploy
-     * stopped on, so it is carried on and reported; the retry's own failure goes to the log for whoever reads it.
+     * A retry that never got the install through resolved the tree without the project's bun lockfile, so its error
+     * says nothing about the project: the bun failure stays the deploy's cause and the retry's goes to the log.
      *
      * @param  array<string, mixed>  $env
      */
@@ -801,17 +760,10 @@ class HostCompile
     }
 
     /**
-     * Whether running `build` across the members can do anything at all.
-     *
-     * `npm run build --workspaces` is a hard failure — `npm error No workspaces found!` — when every declared
-     * glob matches nothing, and `--if-present` then builds nothing for a member that exists but declares no
-     * `build`. afterlogic/aurora-files is both at once: its only entry is `modules/CoreWebclient`, installed by
-     * Composer (so absent from the checkout the pass reads), and that module carries no `build` script — its
-     * assets come from the root's `js:build`. Nothing to run, so the pass is skipped instead of failing the
-     * deploy after a fifteen-minute Composer install.
-     *
-     * A glob cannot be resolved here, and members pnpm lists in its own file are not read here either: both are
-     * assumed to build, as before.
+     * Whether running `build` across the members can do anything at all: `npm run build --workspaces` fails hard
+     * when every glob matches nothing, and builds nothing when no member declares `build` (afterlogic/aurora-files,
+     * whose only member is installed by Composer). Globs and pnpm's own member list are not resolved here: those
+     * are assumed to build.
      *
      * @param  array<string, mixed>  $root  the workspace root package.json, decoded
      */
@@ -1071,15 +1023,17 @@ class HostCompile
 
     /**
      * Rust compiles in the full image (slim has no g++, make, pkg-config or OpenSSL headers), plus the tools
-     * its build scripts call; {@see bundleRustRuntimeLibraries()} covers the gap. A project's own build script
-     * that runs npm or pnpm needs a Node toolchain beside cargo, which no apt package here provides.
+     * its build scripts call and the rustup components its cargo config requires;
+     * {@see bundleRustRuntimeLibraries()} covers the gap. A project's own build script that runs npm or pnpm
+     * needs a Node toolchain beside cargo, which no apt package here provides.
      */
     private function rustCompileImage(string $declared, string $projectDir): string
     {
         $image = RustRuntime::compileImage($declared);
-        $tools = RustBuildTools::packages($projectDir);
-        if ($tools !== []) {
-            $image = $this->project->innerDocker()->bases()->ensureRustBuild($image, $tools) ?? $image;
+        $packages = RustBuildTools::packages($projectDir);
+        $components = RustBuildTools::components($projectDir);
+        if ($packages !== [] || $components !== []) {
+            $image = $this->project->innerDocker()->bases()->ensureRustBuild($image, $packages, $components) ?? $image;
         }
         $node = RustBuildTools::nodeImageFor($projectDir);
         if ($node !== null) {
@@ -1181,7 +1135,7 @@ class HostCompile
             "The build refused the JDK in {$declared}; compiling again with {$jdkImage}, the JDK it asked for"
         );
         $image = $this->commandRuntimeImage(['image' => $jdkImage] + $decision, $projectDir);
-        $this->runContainer($projectDir, $image, $install, $build, $env, false, false, $appRoot, $this->engineSteps($decision, $projectDir));
+        $this->runContainer($projectDir, $image, $install, $build, $env, false, false, $appRoot);
         $this->project->composeWriter()->replaceAppImage(
             $declared,
             $jdkImage,
@@ -1229,7 +1183,7 @@ class HostCompile
             'The Go build needs cgo for '.implode(', ', GoRuntime::cgoPackages($failure->getMessage()))
             ." and {$image} has no C compiler; compiling again in {$cgoImage}, which the app then runs on"
         );
-        $this->runContainer($projectDir, $cgoImage, $install, $build, $env, false, false, $appRoot, $this->engineSteps($decision, $projectDir));
+        $this->runContainer($projectDir, $cgoImage, $install, $build, $env, false, false, $appRoot);
         if (! $this->project->composeWriter()->replaceAppImage($image, $cgoImage, $this->project->userModel()->getChownString())) {
             $logger?->warn("Could not point the app at {$cgoImage}; it may not start on {$image}");
         }
@@ -1368,22 +1322,22 @@ class HostCompile
     ): void {
         $install = is_string($decision['install_command'] ?? null) ? $decision['install_command'] : '';
         $build = is_string($decision['build_command'] ?? null) ? $decision['build_command'] : '';
-        if (! PhpHostBuild::runsAnything(PhpHostBuild::steps($install, $build, $hasComposer))) {
+        if (PhpHostBuild::script($install, $build, $hasComposer) === '') {
             return;
         }
 
         $account = $this->project->engineAccount();
         $manifest = $this->runtimeComposerManifest($account->projectDir(), $appRoot);
-        $steps = $this->phpBuildSteps($install, $build, $hasComposer, $appRoot, $manifest);
+        $script = $this->phpBuildScript($install, $build, $hasComposer, $appRoot, $manifest);
 
         $logger = $this->project->shell()->logger();
         $withCache = $this->prepareCache();
         $logger?->info('Resolving PHP dependencies on host');
 
-        $image = $this->hostImage($image, $extensions, $packages);
+        $image = $this->accountImage($image, $extensions, $packages);
 
         $process = $this->runHostBuild(
-            static fn (HostBuilder $builder): array => $builder->phpBuildArgv($account, $image, $steps, $appRoot, $withCache, $manifest),
+            static fn (HostBuilder $builder): array => $builder->phpBuildArgv($account, $image, $script, $appRoot, $withCache, $manifest),
             self::PHP_BUILD_TIMEOUT_SECONDS
         );
 
@@ -1395,17 +1349,17 @@ class HostCompile
     }
 
     /**
-     * The host build's steps: pinned to the engine's PHP minor, without the platform check for a lock that
+     * The host build's script: pinned to the engine's PHP minor, without the platform check for a lock that
      * contradicts itself (egroupware), plugins only under the engine's $manifest.
      */
-    private function phpBuildSteps(
+    private function phpBuildScript(
         string $install,
         string $build,
         bool $hasComposer,
         string $appRoot,
         ?string $manifest
-    ): PhpBuildSteps {
-        return PhpHostBuild::steps(
+    ): string {
+        return PhpHostBuild::script(
             $install,
             $build,
             $hasComposer,
@@ -1418,78 +1372,25 @@ class HostCompile
     }
 
     /**
-     * Make sure the build network exists with its firewall; both fail open with a warning, to the default
-     * bridge (after a firewall flush removed Docker's chains) or to an unfiltered network.
-     */
-    private function prepareBuildNetwork(): void
-    {
-        $builder = $this->hostBuilder();
-        $network = $builder instanceof DindHostBuilder ? $builder->network() : null;
-        if ($network === null) {
-            return;
-        }
-
-        $logger = $this->project->shell()->logger();
-        if ($this->ensureBuildNetwork($network, $logger)) {
-            $this->applyBuildNetworkFirewall($network, $logger);
-        }
-    }
-
-    /** Create the network unless it exists; false when neither this build nor a concurrent one made it. */
-    private function ensureBuildNetwork(string $network, ?DeployLogger $logger): bool
-    {
-        if ($this->buildNetworkExists($network)) {
-            return true;
-        }
-        try {
-            $this->project->system()->exec(BuildNetwork::createArgv($network), [], 60);
-        } catch (\Exception $e) {
-            if ($this->buildNetworkExists($network)) {
-                return true;
-            }
-            $this->buildNetworkUnavailable = true;
-            $logger?->warn(
-                "Host build network {$network} could not be created, so this build runs on Docker's "
-                    .'default bridge and can reach the host and its private network: '.trim($e->getMessage())
-            );
-
-            return false;
-        }
-
-        return true;
-    }
-
-    private function applyBuildNetworkFirewall(string $network, ?DeployLogger $logger): void
-    {
-        try {
-            $this->project->system()->exec(BuildNetwork::firewallArgv($network), [], 60);
-            $logger?->info("Host build network: {$network} (internet only)");
-        } catch (\Exception $e) {
-            $logger?->warn(
-                "Host build network {$network} has no firewall, so this build can reach private addresses: "
-                    .trim($e->getMessage())
-            );
-        }
-    }
-
-    private function buildNetworkExists(string $network): bool
-    {
-        try {
-            $this->project->system()->exec(BuildNetwork::inspectArgv($network), [], 30);
-
-            return true;
-        } catch (\Exception) {
-            return false;
-        }
-    }
-
-    /**
-     * Prepare the build network and the account's host-side caches, and say whether they exist: without one
-     * the node_modules mount must go too, or docker creates it as root and the build cannot write.
+     * Prepare the account's project caches, and say whether a build can use them: the account's container must mount
+     * them, which one made before they existed does not until it is recreated. Without them the node_modules mount
+     * must go too, or the account's daemon creates it as root and the build cannot write.
      */
     private function prepareCache(): bool
     {
-        $this->prepareBuildNetwork();
+        return $this->cacheReady = $this->projectCacheMounted();
+    }
+
+    private function projectCacheMounted(): bool
+    {
+        if (! $this->project->accountMountsProjectCache()) {
+            $this->project->shell()->logger()?->info(
+                'This account\'s container predates the build cache, so this build runs without it; '
+                    .'it is mounted once the account\'s container is recreated'
+            );
+
+            return false;
+        }
 
         try {
             $this->project->system()->exec(
@@ -1501,7 +1402,7 @@ class HostCompile
             return true;
         } catch (\Exception $e) {
             $this->project->shell()->logger()?->info(
-                'Host build cache unavailable, compiling without it: '.$e->getMessage()
+                'Build cache unavailable, compiling without it: '.$e->getMessage()
             );
 
             return false;
@@ -1622,10 +1523,7 @@ class HostCompile
         return true;
     }
 
-    /**
-     * @param  array<string, mixed>  $env
-     * @param  array<string, BuildStep>  $engineSteps  the steps the engine resolved for the project, by their text
-     */
+    /** @param  array<string, mixed>  $env */
     private function runContainer(
         string $projectDir,
         string $image,
@@ -1634,22 +1532,21 @@ class HostCompile
         array $env = [],
         bool $isolateNodeModules = true,
         bool $isNode = true,
-        string $appRoot = '',
-        array $engineSteps = []
+        string $appRoot = ''
     ): void {
         $account = $this->compilingAccount($projectDir);
-        $commands = HostBuildCommands::of($install, $build, $engineSteps);
         if ($isNode) {
             $env = $this->withNodeModulesLinker($env, $projectDir, $appRoot);
             $env = $this->withoutUnusableYarnPath($env, $projectDir, $appRoot);
-            $commands = $this->usesLegacyOpenssl($build, $projectDir, $appRoot) ? $commands->withLegacyOpenssl() : $commands;
+            $build = $this->withLegacyOpenssl($build, $projectDir, $appRoot);
         }
-        $image = $this->hostImage($image);
+        $image = $this->accountImage($image);
         $this->runCompile(
             static fn (HostBuilder $builder): array => $builder->nodeBuildArgv(
                 $account,
                 $image,
-                $commands,
+                $install,
+                $build,
                 $env,
                 $isolateNodeModules,
                 $isNode,
@@ -1662,7 +1559,7 @@ class HostCompile
     private function runRustLibraries(string $projectDir, string $image, string $step): void
     {
         $account = $this->compilingAccount($projectDir);
-        $image = $this->hostImage($image);
+        $image = $this->accountImage($image);
         $this->runCompile(static fn (HostBuilder $builder): array => $builder->rustLibrariesArgv($account, $image, $step));
     }
 
@@ -1746,11 +1643,11 @@ class HostCompile
     }
 
     /** Webpack 4 hashes with MD4, which Node 17+ refuses without the legacy OpenSSL provider. */
-    private function usesLegacyOpenssl(string $build, string $projectDir, string $appRoot): bool
+    private function withLegacyOpenssl(string $build, string $projectDir, string $appRoot): string
     {
         $buildDir = rtrim($projectDir, '/').(trim($appRoot, '/') === '' ? '' : '/'.trim($appRoot, '/'));
-        $legacy = NodeRuntime::withLegacyOpenssl($build, $buildDir) !== $build;
-        if ($legacy) {
+        $legacy = NodeRuntime::withLegacyOpenssl($build, $buildDir);
+        if ($legacy !== $build) {
             $this->project->shell()->logger()?->info('Webpack 4 build: enabling the OpenSSL legacy provider');
         }
 
@@ -1793,29 +1690,33 @@ class HostCompile
     }
 
     /**
-     * The image a host build runs by name, named first so the host prune keeps it: a public one refreshed,
-     * ours pulled or rebuilt onto the host, failing the deploy when it cannot be.
+     * The image a build runs, put into the account's daemon: ours built on the host and carried over through the
+     * cache registry, a public one pulled (and re-pulled once per deploy); failing the deploy when ours cannot be.
      *
      * @param  list<string>  $extensions  the extras a PHP base was named with
      * @param  list<string>  $packages  the system packages it was named with
      */
-    private function hostImage(string $image, array $extensions = [], array $packages = []): string
+    private function accountImage(string $image, array $extensions = [], array $packages = []): string
     {
-        if (! isset($this->providedOnHost[$image]) && ! isset($this->refreshedOnHost[$image])) {
-            $this->project->shell()->logger()?->dim("Host build image: {$image}");
-        }
-        if (! BuiltImage::isOurs($image)) {
-            $this->refreshHostImage($image);
-
+        if (isset($this->inAccount[$image])) {
             return $image;
         }
-        if (! isset($this->providedOnHost[$image])
-            && ! $this->project->innerDocker()->bases()->ensureOnHost($image, $extensions, $packages)) {
+        $this->project->shell()->logger()?->dim("Build image: {$image}");
+        $inner = $this->project->innerDocker();
+        if (! self::isBuiltHere($image)) {
+            $inner->ensureCurrentImage($image);
+        } elseif (! $inner->bases()->ensureOnHost($image, $extensions, $packages) || ! $inner->seeding()->provideFromStores($image)) {
             throw new \RuntimeException(self::sharedBaseNotProvided($image));
         }
-        $this->providedOnHost[$image] = true;
+        $this->inAccount[$image] = true;
 
         return $image;
+    }
+
+    /** One of our images: a shared base, or a build image made from a stock one on this host. */
+    private static function isBuiltHere(string $image): bool
+    {
+        return BuiltImage::isOurs($image) || str_starts_with($image, 'panelalpha/');
     }
 
     /** The stock image a shared base was made from lacks what is baked into it, so the build cannot run on that. */
@@ -1823,37 +1724,14 @@ class HostCompile
     {
         $stock = BuiltImage::sourceImage($image);
 
-        return "The shared base image {$image} could not be built or loaded on this server; see the lines above. "
-            .'The host build runs on that image, and the stock '.($stock ?? 'image it was made from')
+        return "The image {$image} could not be built on this server or carried into the account; see the lines above. "
+            .'The build runs on that image, and the stock '.($stock ?? 'image it was made from')
             .' lacks what is baked into it (Composer, for a PHP base). Deploy again once the cause above is fixed; '
-            .'`php artisan system:image:prewarm` builds the base ahead of a deploy.';
+            .'`php artisan system:image:prewarm` builds a shared base ahead of a deploy.';
     }
 
     /**
-     * A public build image (`node:22-bookworm-slim`) is re-pulled once per deploy rather than built on the
-     * copy the host pulled first; a failed pull builds with that copy.
-     */
-    private function refreshHostImage(string $image): void
-    {
-        if (isset($this->refreshedOnHost[$image])) {
-            return;
-        }
-        $this->refreshedOnHost[$image] = true;
-        $argv = $this->project->innerDocker()->imageStore()->hostRefreshImageArgv($image);
-        if ($argv === ['true']) {
-            return;
-        }
-        try {
-            $this->project->system()->exec($argv, [], 900);
-        } catch (\Throwable $e) {
-            $this->project->shell()->logger()?->info(
-                "Could not refresh base image {$image} on the host; building with the copy it has: ".$e->getMessage()
-            );
-        }
-    }
-
-    /**
-     * Run one host build container holding the engine's build slot: each may take half the server's RAM,
+     * Run one build container holding the engine's build slot: each may take half the server's RAM,
      * so two at once can exhaust it; {@see HostBuildSlot}.
      *
      * @param  callable(HostBuilder): list<string>  $argvFor
@@ -1898,7 +1776,7 @@ class HostCompile
 
     public static function buildMemoryLine(int $memoryMb, ?BuildMemory $origin = null): string
     {
-        $line = 'Host build container memory: '.$memoryMb.' MB, ';
+        $line = 'Build container memory: '.$memoryMb.' MB, ';
 
         $host = $origin?->host !== null && $origin->host->totalMb > 0 ? $origin->host : null;
         $ceiling = $host === null ? '' : 'at most half the server\'s '.$host->totalMb.' MB and never more than its RAM less '
@@ -1912,7 +1790,10 @@ class HostCompile
         if ($origin?->source === BuildMemory::SETTING_CAPPED) {
             return $line.'DEPLOY_BUILD_MEMORY held to '.$ceiling;
         }
+        if ($origin?->source === BuildMemory::ACCOUNT) {
+            return $line.'held to the project\'s memory limit, which the build shares with the project\'s running apps';
+        }
 
-        return $line.'set for the server by DEPLOY_BUILD_MEMORY; the project\'s memory limit does not apply to it';
+        return $line.'set for the server by DEPLOY_BUILD_MEMORY, within the project\'s memory limit';
     }
 }

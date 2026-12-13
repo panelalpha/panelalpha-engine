@@ -33,8 +33,8 @@ class HostCompileFrontendBuildTest extends TestCase
     /**
      * Firefly III: the root package.json only declares `workspaces` (and a
      * patch-package postinstall); `vite build` is resources/assets/v3's own
-     * script. No frontend build ran, and every page 500'd on
-     * ViteManifestNotFoundException.
+     * script, so the workspaces are what builds (or every page fails on
+     * ViteManifestNotFoundException).
      */
     public function test_a_workspace_root_without_a_build_script_builds_its_workspaces(): void
     {
@@ -162,6 +162,7 @@ class HostCompileFrontendBuildTest extends TestCase
         $bases->expects($this->once())->method('ensureNodeBuild')
             ->with('panelalpha/php:8.3-apache-bookworm-paXXXX', $this->stringStartsWith('node:'))
             ->willReturn('panelalpha/build-node:php-pa12345678');
+        $bases->method('ensureOnHost')->willReturn(true);
 
         [, $commands] = $this->runForPhp(
             ['/home/acme/project/package.json' => (string) $package],
@@ -179,6 +180,7 @@ class HostCompileFrontendBuildTest extends TestCase
         $bases = $this->createMock(SharedBaseImages::class);
         $bases->expects($this->once())->method('ensureNodeBuild')
             ->willReturn('panelalpha/build-node:php-pa12345678');
+        $bases->method('ensureOnHost')->willReturn(true);
 
         [, $commands] = $this->runForPhp(
             [
@@ -222,6 +224,17 @@ class HostCompileFrontendBuildTest extends TestCase
 
         $this->assertSame('node-modules', LocalRoot::build($commands[0])['environment']['YARN_NODE_LINKER'] ?? null);
         $this->assertContains('/var/cache/panelalpha/projects/acme/node_modules:/app/node_modules', LocalRoot::build($commands[0])['mounts']);
+    }
+
+    /** An account container made before the project cache existed: its daemon would create the source as root. */
+    public function test_an_account_without_the_project_cache_builds_with_only_its_checkout_mounted(): void
+    {
+        $this->cacheMounted = false;
+
+        [, $commands] = $this->runForPhp(['/home/acme/project/package.json' => '{"scripts":{"build":"vite build"}}'], null);
+
+        $this->assertSame(['/home/acme/project:/app'], LocalRoot::build($commands[0])['mounts']);
+        $this->assertSame('/tmp/pa-js/npm', LocalRoot::build($commands[0])['environment']['npm_config_cache']);
     }
 
     /**

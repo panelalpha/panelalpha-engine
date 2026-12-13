@@ -172,7 +172,7 @@ class InnerBuildGuardTest extends TestCase
         });
 
         $engine = $this->createStub(ContainerEngine::class);
-        $engine->method('hostBuilder')->willReturn(new DindHostBuilder($buildCeiling, ''));
+        $engine->method('hostBuilder')->willReturn(new DindHostBuilder($buildCeiling));
 
         $user = $this->createStub(User::class);
         $user->method('effectiveMemoryLimit')->willReturn($projectMb);

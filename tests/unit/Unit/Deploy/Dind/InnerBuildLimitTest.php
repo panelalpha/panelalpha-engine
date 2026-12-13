@@ -11,9 +11,8 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\InnerBuildLimitFixtures;
 
 /**
- * A build in the account's own Docker took the whole account -- 87% of a
- * 3.8 GB host -- with its RUN steps at dockerd's -500, below the app. It now
- * gets the host build ceiling, never above the project's limit, and 1000.
+ * A build in the account's own Docker gets the host build ceiling, never above the project's limit, and 1000 rather
+ * than dockerd's -500, so its RUN steps do not rank below the app.
  */
 class InnerBuildLimitTest extends TestCase
 {
@@ -40,7 +39,7 @@ class InnerBuildLimitTest extends TestCase
     public function test_a_small_host_holds_the_build_to_half_its_ram(): void
     {
         $host = new HostMemory(3790);
-        $ceiling = (new DindHostBuilder(DindEngine::buildMemory('', $host)->limit, ''))->memoryLimitMb();
+        $ceiling = (new DindHostBuilder(DindEngine::buildMemory('', $host)->limit))->memoryLimitMb();
 
         $this->assertSame(1895, InnerBuildLimit::megabytes($ceiling, $host->maxProjectMb()));
         $this->assertSame(3278, $host->maxProjectMb(), 'the account alone would have let it take this');

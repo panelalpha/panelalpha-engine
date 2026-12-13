@@ -873,7 +873,7 @@ SH);
         $store = new DindImageStore();
 
         $this->assertStringStartsWith(LocalRoot::CLIENT . ' lines.inspectImage -- panelalpha/php:x ', $store->hostBuildCommand('panelalpha/php:x', self::recipe('php')));
-        $this->assertStringStartsWith(LocalRoot::CLIENT . ' lines.buildToolsImage -- panelalpha/php:x pull php ', $store->hostBuildCommand('panelalpha/php:x', self::recipe('php'), true));
+        $this->assertStringEndsWith(' | ' . LocalRoot::CLIENT . ' lines.buildEngineImage -- panelalpha/php:x pull', $store->hostBuildCommand('panelalpha/php:x', self::recipe('php'), true));
         $this->assertSame(0, $this->sh($store->hostBuildCommand('panelalpha/php:x', self::recipe('php'), true))[0]);
         $this->assertStringContainsString('--pull', $this->calls());
         // FROM a base only this host has: --pull would ask Docker Hub for it.

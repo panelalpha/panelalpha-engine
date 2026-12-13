@@ -71,7 +71,7 @@ class ContainerOperationsBuildGuardTest extends TestCase
         });
 
         $engine = $this->createStub(ContainerEngine::class);
-        $engine->method('hostBuilder')->willReturn(new DindHostBuilder('8192m', ''));
+        $engine->method('hostBuilder')->willReturn(new DindHostBuilder('8192m'));
 
         $user = $this->createStub(ModelsUser::class);
         $user->method('effectiveMemoryLimit')->willReturn(1024);

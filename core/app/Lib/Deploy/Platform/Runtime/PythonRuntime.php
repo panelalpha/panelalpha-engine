@@ -9,7 +9,6 @@ use App\Lib\Deploy\Platform\Runtime\Python\ApplicationObject;
 use App\Lib\Deploy\Platform\Runtime\Python\StreamlitScript;
 use App\Lib\Deploy\Platform\SampleDirectory;
 use App\Lib\Deploy\Platform\TomlTable;
-use App\System\Privileged\BuildStep;
 
 /**
  * Python, versioned by `.python-version` when it pins one, else by `requires-python` in pyproject.toml; requirements.txt pins
@@ -18,8 +17,8 @@ use App\System\Privileged\BuildStep;
 final class PythonRuntime implements Runtime
 {
     /**
-     * Bare minors, oldest first, the compiled-in fallback for the catalogue's `versions`; nothing reads this directly, as
-     * {@see versions()} answers in the `3.12` form the rest of the engine speaks.
+     * Bare minors, oldest first, the fallback for the catalogue's `versions`; read through {@see versions()}, which
+     * answers in the `3.12` form.
      *
      * @var list<int>
      */
@@ -108,7 +107,7 @@ final class PythonRuntime implements Runtime
 
     /**
      * Whether a Python manifest is present; a pyproject.toml only when it declares a project, as the name is TOML's generic
-     * config file and tools such as ruff or codespell borrow it (Dolibarr, a PHP application, was detected as Python).
+     * config file and tools such as ruff or codespell borrow it.
      *
      * @see declaresProject()
      */
@@ -131,8 +130,7 @@ final class PythonRuntime implements Runtime
 
     /**
      * The default when the whole `requires-python` range allows it, else the allowed known version nearest the default: pip installs
-     * the newest releases, and those routinely need a newer Python than the project's floor (ADSDK-Agent's `>=3.11` beside a
-     * `mitmproxy==12.2.1` frozen on 3.12), as Node and PHP projects do too. A range no known version satisfies, or one
+     * the newest releases, which often need a newer Python than the project's floor. A range no known version satisfies, or one
      * not read, gets the oldest known version at its floor, or the floor itself when it is newer than all of them.
      */
     private static function requiredByPyproject(string $constraint): Requirement
@@ -320,39 +318,6 @@ final class PythonRuntime implements Runtime
     }
 
     /**
-     * {@see installCommand()} as the step a host build takes, by the text it stands for: the root broker writes that
-     * line from what is installed.
-     *
-     * @param  array<string, true>  $files
-     * @return array<string, BuildStep>
-     */
-    public static function installSteps(array $files, ?string $pyproject = null): array
-    {
-        return [self::installCommand($files, $pyproject) => self::installStep($files, $pyproject)];
-    }
-
-    /** @param  array<string, true>  $files */
-    private static function installStep(array $files, ?string $pyproject): BuildStep
-    {
-        if (isset($files['requirements.txt'])) {
-            return BuildStep::python('requirements');
-        }
-        if (isset($files['pipfile'])) {
-            return BuildStep::python(isset($files['pipfile.lock']) ? 'pipenv-sync' : 'pipenv-deploy');
-        }
-        if (self::isNonPackagePoetry($pyproject)) {
-            return BuildStep::python('poetry');
-        }
-        if (isset($files['uv.lock'])) {
-            [$group, $allGroups] = self::uvGroups($pyproject);
-
-            return BuildStep::python('uv', $group, $allGroups, self::isUvPackage($pyproject));
-        }
-
-        return BuildStep::python(self::declaresNothingToInstall($files, $pyproject) ? 'venv' : 'project');
-    }
-
-    /**
      * A committed Pipfile.lock is installed as-is, like `uv sync --frozen`: `install --deploy` aborts when the lock's hash lags
      * the Pipfile, though the project's own image installs it with `pipenv sync`.
      *
@@ -392,41 +357,26 @@ final class PythonRuntime implements Runtime
     private const UV_SERVER_GROUPS = ['server', 'web', 'app', 'api', 'backend', 'prod', 'production', 'runtime'];
 
     /**
-     * A project depending on nothing but keeping its runtime set in a named group (Anthias' `server`) got only `dev` from a
-     * plain sync: that group, or every group when none names the server. A project choosing its own `default-groups` is left alone.
+     * A project depending on nothing but keeping its runtime set in a named group gets only `dev` from a plain sync, so
+     * that group is added, or every group when none names the server. A project choosing its own `default-groups` is left alone.
      */
     private static function uvGroupOption(?string $pyproject): string
     {
-        [$group, $allGroups] = self::uvGroups($pyproject);
-        if ($group !== '') {
-            return ' --group '.$group;
-        }
-
-        return $allGroups ? ' --all-groups' : '';
-    }
-
-    /**
-     * The server group a plain sync should take, or every group.
-     *
-     * @return array{string, bool}
-     */
-    private static function uvGroups(?string $pyproject): array
-    {
         if ($pyproject === null || ! self::declaresNoDependencies($pyproject)
             || preg_match('/^[ \t]*default-groups[ \t]*=/m', (string) TomlTable::body($pyproject, 'tool.uv')) === 1) {
-            return ['', false];
+            return '';
         }
         $groups = array_values(array_diff(self::dependencyGroups($pyproject), ['dev']));
         if ($groups === []) {
-            return ['', false];
+            return '';
         }
         foreach (self::UV_SERVER_GROUPS as $server) {
             if (in_array($server, $groups, true)) {
-                return [$server, false];
+                return ' --group '.$server;
             }
         }
 
-        return ['', true];
+        return ' --all-groups';
     }
 
     private static function declaresNoDependencies(string $pyproject): bool
@@ -473,8 +423,7 @@ final class PythonRuntime implements Runtime
     }
 
     /**
-     * Whether {@see installCommand()} installs the project itself, which is
-     * where its console scripts come from.
+     * Whether {@see installCommand()} installs the project itself, which provides its console scripts.
      *
      * @param  array<string, true>  $files
      */
@@ -511,7 +460,7 @@ final class PythonRuntime implements Runtime
 
     /**
      * Whether a pyproject.toml is a Python project manifest (`[project]` or `[tool.poetry]`), not a tool's settings. Not
-     * `[build-system]`: Dolibarr, a PHP application, has one with `setuptools.build_meta`.
+     * `[build-system]`: non-Python applications carry one too.
      */
     public static function declaresProject(?string $pyproject): bool
     {
@@ -543,8 +492,7 @@ final class PythonRuntime implements Runtime
     public const PORT = 8000;
 
     /**
-     * Where the last-resort server serves from: a directory of our own, so it
-     * cannot publish the project.
+     * Where the last-resort server serves from: a directory of our own, so it cannot publish the project.
      */
     public const PLACEHOLDER_DIR = '.panelalpha-not-started';
 
@@ -811,7 +759,7 @@ final class PythonRuntime implements Runtime
 
     /**
      * Nothing is runnable, yet an account that answers is easier to diagnose than one crash-looping: one generated page from an
-     * empty directory, never the checkout (`/.git/config` once answered 200), titled so `not-placeholder` does not report it healthy.
+     * empty directory, never the checkout (it would publish `/.git/config`), titled so `not-placeholder` does not report it healthy.
      */
     private static function lastResortServer(): string
     {
@@ -859,7 +807,7 @@ final class PythonRuntime implements Runtime
     }
 
     /**
-     * A Django project below the root as [module, callable, search path], such as NetBox's `netbox.wsgi` with `netbox/` on the path.
+     * A Django project below the root as [module, callable, search path], such as `netbox.wsgi` with `netbox/` on the path.
      * Only with a declared server: a WSGI module run as a script would crash-loop the account.
      *
      * @return array{0: string, 1: string, 2: string}|null
@@ -976,7 +924,7 @@ final class PythonRuntime implements Runtime
     }
 
     /**
-     * Whether a `manage.py` is Django's, as the name alone is not (bitcart's is a FastAPI router): it says so itself, or, trimmed
+     * Whether a `manage.py` is Django's, as the name alone is not: it says so itself, or, trimmed
      * to a shebang, sits beside a package holding `wsgi.py`/`asgi.py`, the shape `django-admin startproject` writes.
      */
     private static function isDjangoManagePy(string $dir): bool

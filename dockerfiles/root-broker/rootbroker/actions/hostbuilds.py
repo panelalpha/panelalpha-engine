@@ -24,8 +24,8 @@ from ..refused import Refused
 from .failures import Failures
 from .sequence import Command
 
-OPERATOR_DOCKERFILE_LIMIT = 1 << 16
-OPERATOR_FROM = re.compile(rb'^\s*FROM\s', re.MULTILINE | re.IGNORECASE)
+DOCKERFILE_LIMIT = 1 << 16
+FROM_LINE = re.compile(rb'^\s*FROM\s', re.MULTILINE | re.IGNORECASE)
 CONTEXT_LIMIT = 64 << 20
 DOCKERFILE = 'Dockerfile'
 DOCKERIGNORE = '.dockerignore'
@@ -66,33 +66,35 @@ def inspect_manifest(read):
     return Command(read, build, native=True)
 
 
-def recipe_build(daemon, output, tag, pull, dockerfile):
-    """`docker build -` of a Dockerfile the broker rendered from one of its recipes, alone as the context, BuildKit's
-    progress printed."""
+def engine_build(daemon, output, tag, pull):
+    """`docker build -` of core's Dockerfile from the client's stdin, alone as the context, BuildKit's progress
+    printed. The tag is refused when a container on the host runs an image of that name."""
+    dockerfile = checked_dockerfile(output.channel.read_stdin(DOCKERFILE_LIMIT))
+    refuse_running_image(daemon, tag)
     return Build(tag, pull).run(daemon, output, dockerfile_tar(dockerfile))
 
 
 def operator_build(daemon, output, tag, no_cache, build_args):
     """`docker build --pull -` of the operator's Dockerfile from the client's stdin, alone as the context, BuildKit's
     progress printed. The tag is refused when a container on the host runs an image of that name."""
-    dockerfile = operator_dockerfile(output.channel.read_stdin(OPERATOR_DOCKERFILE_LIMIT))
+    dockerfile = checked_dockerfile(output.channel.read_stdin(DOCKERFILE_LIMIT))
     refuse_running_image(daemon, tag)
     return Build(tag, True, no_cache, build_args).run(daemon, output, dockerfile_tar(dockerfile))
 
 
-def operator_dockerfile(content):
-    """UTF-8 text with a FROM line and no NUL, as core accepts an operator's Dockerfile."""
+def checked_dockerfile(content):
+    """UTF-8 text with a FROM line and no NUL, as core accepts a Dockerfile."""
     try:
         content.decode('utf-8')
     except UnicodeDecodeError as e:
         raise Refused('the Dockerfile is not UTF-8 text') from e
-    if b'\0' in content or not OPERATOR_FROM.search(content):
+    if b'\0' in content or not FROM_LINE.search(content):
         raise Refused('the Dockerfile has no FROM line, or a NUL byte')
     return content
 
 
 def refuse_running_image(daemon, tag):
-    """A host container's image is the engine's or an account's, never one an operator builds over."""
+    """A host container's image is the engine's or an account's, never one to build over."""
     found = daemon.json('GET', '/containers/json?' + urllib.parse.urlencode({'all': '1'}), missing=())
     running = {plain_name(item.get('Image')) for item in (found if isinstance(found, list) else ())
                if isinstance(item, dict) and isinstance(item.get('Image'), str)}

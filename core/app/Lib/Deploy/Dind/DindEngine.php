@@ -43,19 +43,14 @@ final class DindEngine implements ContainerEngine
     {
         $memory = self::buildMemory((string) config('deploy.build_memory', ''), HostMemoryProbe::current());
 
-        return $this->hostBuilders[$memory->limit] ??= new DindHostBuilder(
-            $memory->limit,
-            null,
-            (string) config('deploy.build_network', BuildNetwork::DEFAULT_NAME),
-            $memory
-        );
+        return $this->hostBuilders[$memory->limit] ??= new DindHostBuilder($memory->limit, $memory);
     }
 
     public static function builderFor(string $configured, HostMemory $host): DindHostBuilder
     {
         $memory = self::buildMemory($configured, $host);
 
-        return new DindHostBuilder($memory->limit, null, null, $memory);
+        return new DindHostBuilder($memory->limit, $memory);
     }
 
     /** The most a build gets unless DEPLOY_BUILD_MEMORY asks for more. */

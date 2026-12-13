@@ -11,7 +11,7 @@ use Tests\Support\LocalRoot;
 
 /**
  * A Rust binary compiled in rust:1-bookworm links libraries rust:1-slim-bookworm
- * does not have (focus_flow_cloud's diesel links libpq.so.5). The broker's scripts
+ * does not have (focus_flow_cloud's diesel links libpq.so.5). The scripts
  * run here against a fake `ldd` and `ldconfig` that answer from two directories
  * standing in for the two images.
  */
@@ -89,10 +89,10 @@ class RustRuntimeLibrariesTest extends TestCase
         return [$code, implode("\n", $out)];
     }
 
-    /** The script the broker runs for one of the steps. */
+    /** The script a build runs for one of the steps. */
     private static function step(string $step): string
     {
-        return LocalRoot::buildScript((new DindHostBuilder(null, '', null))->rustLibrariesArgv(
+        return LocalRoot::buildScript((new DindHostBuilder)->rustLibrariesArgv(
             new EngineAccount('acme', '/home/acme', '1001:1001'),
             'rust:1-slim-bookworm',
             $step

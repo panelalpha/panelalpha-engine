@@ -19,8 +19,7 @@ final class RuntimeImageCatalog
     private static ?array $runtimes = null;
 
     /**
-     * Tests only. The branches that keep a host deploying are the ones the
-     * shipped config — the good case by definition — never reaches.
+     * Tests only: the fallback branches are the ones the shipped config never reaches.
      */
     private static ?string $configPath = null;
 
@@ -183,7 +182,7 @@ final class RuntimeImageCatalog
         return self::buildString($runtime, 'repository', self::isSafeRef(...));
     }
 
-    /** The stub that says the engine builds that image; the root broker's recipe for the runtime is its Dockerfile. */
+    /** The stub that says the engine builds that image; the runtime's recipe is its Dockerfile. */
     public static function stub(string $runtime): ?string
     {
         return self::buildString($runtime, 'stub', self::isSafeStub(...));
@@ -212,8 +211,7 @@ final class RuntimeImageCatalog
     }
 
     /**
-     * The official repository a runtime's images are built from — `php` out of
-     * `php:{version}-apache-bookworm`.
+     * The official repository a runtime's images are built from: `php` out of `php:{version}-apache-bookworm`.
      */
     public static function upstreamRepository(string $runtime): ?string
     {

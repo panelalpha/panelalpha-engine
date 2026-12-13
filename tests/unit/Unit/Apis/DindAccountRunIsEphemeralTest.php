@@ -6,20 +6,8 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * `/run` inside an account container has to be ephemeral.
- *
- * Everywhere else on Linux it is a tmpfs that starts empty at boot, and
- * pidfiles are built on exactly that. In this image it was part of the
- * container's persistent app config, so `/run/docker.pid` outlived the process
- * that wrote it: a host reboot SIGKILLs the account before dockerd can
- * remove it, and on the next start the init script read that pid, found the
- * number reused by an unrelated process, and refused to start the daemon.
- *
- * The account then came up with no Docker and every application inside it
- * stayed down — silently, because nothing checks the inner daemon. It is a
- * race on pid reuse, so it hit one account out of six on the reboot that
- * exposed it, which is exactly what makes it worth a test rather than
- * institutional memory.
+ * `/run` inside an account container is ephemeral, so a `/run/docker.pid` left by a host reboot cannot match a reused
+ * pid and stop the init script from starting the inner daemon.
  */
 class DindAccountRunIsEphemeralTest extends TestCase
 {
@@ -85,8 +73,13 @@ class DindAccountRunIsEphemeralTest extends TestCase
     {
         // A guard on the isolation boundary generally, not just /run.
         foreach ((array) ($this->service()['volumes'] ?? []) as $volume) {
-            // lxcfs's virtualised /proc files, read-only, are the one exception:
+            // lxcfs's virtualised /proc files, read-only, are one exception:
             // each file over /proc, and the directory for the account's own containers.
+            // The account's own project cache, at the host's path, is the other.
+            if (is_array($volume) && ($volume['source'] ?? '') === '/var/cache/panelalpha/projects/x') {
+                $this->assertSame($volume['source'], $volume['target'] ?? null);
+                continue;
+            }
             if (is_array($volume)) {
                 $this->assertStringStartsWith('/var/lib/lxcfs/proc', (string) ($volume['source'] ?? ''));
                 $this->assertTrue($volume['read_only'] ?? false, 'an lxcfs file must be mounted read-only');

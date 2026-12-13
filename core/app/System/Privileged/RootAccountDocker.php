@@ -4,7 +4,8 @@ namespace App\System\Privileged;
 
 /**
  * An account's own dockerd through the Engine API. The broker finds the daemon from the account's name and answers
- * with JSON it wrote from checked fields of the daemon's reply.
+ * with JSON it wrote from checked fields of the daemon's reply. A build runs there as the account, on the account's
+ * home and project cache.
  */
 final class RootAccountDocker
 {
@@ -12,7 +13,36 @@ final class RootAccountDocker
 
     private const FILTERS = ['label', 'status', 'publish'];
 
+    private const BUILD = 'build';
+
     public function __construct(private readonly string $username) {}
+
+    /** @param  list<string>  $argv */
+    public static function isBuildRequest(array $argv): bool
+    {
+        return Root::askedAction($argv) === self::AREA.'.'.self::BUILD;
+    }
+
+    /** @param  list<string>  $argv */
+    public function isBuild(array $argv): bool
+    {
+        return self::isBuildRequest($argv) && (Root::askedValues($argv)[0] ?? null) === $this->username;
+    }
+
+    /**
+     * The build with $label=$value among its container's labels.
+     *
+     * @param  list<string>  $argv
+     * @return list<string>
+     */
+    public static function withBuildLabel(array $argv, string $label, string $value): array
+    {
+        if (! self::isBuildRequest($argv)) {
+            throw InvalidArgument::of('account build', implode(' ', $argv));
+        }
+
+        return Root::reasked($argv, ActionValues::withPairInFront(Root::askedValues($argv), 1, [Arguments::name($label), Arguments::operand($value)]));
+    }
 
     /** @return list<string> */
     public function ping(): array
@@ -272,6 +302,35 @@ final class RootAccountDocker
     public function buildCacheBytes(): array
     {
         return $this->ask(__FUNCTION__, []);
+    }
+
+    /**
+     * $argv in a hardened container that is removed once it exits, past the image's own entrypoint when $entrypoint is
+     * given; the broker runs it as the account with the account image's CA bundle mounted. The exit code is the command's.
+     *
+     * @param  list<string>  $entrypoint
+     * @param  list<string>  $argv
+     * @return list<string>
+     */
+    public function build(BuildContainer $container, array $entrypoint, array $argv): array
+    {
+        $mounts = [];
+        foreach ($container->mounts as $target => $source) {
+            array_push($mounts, Arguments::mountPath($source), Arguments::mountPath((string) $target), self::mountMode('rw'));
+        }
+
+        return $this->ask(self::BUILD, [
+            '0',
+            Arguments::operand($container->memory),
+            (string) count($container->mounts),
+            ...$mounts,
+            Arguments::path($container->workdir),
+            ...self::pairs($container->environment),
+            Arguments::image($container->image),
+            (string) count($entrypoint),
+            ...array_map(self::withoutNul(...), $entrypoint),
+            ...self::command($argv),
+        ]);
     }
 
     /**

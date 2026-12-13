@@ -91,12 +91,12 @@
 #
 # Two things about editing `build`:
 #
-#   `stub` does not choose the Dockerfile. The root broker builds each runtime
-#   from its own recipe (dockerfiles/root-broker/recipes/, the runtime's
-#   `-base.stub`), and core renders the same file to name and check the image;
-#   a `stub` here only says the runtime has a build. Changing that recipe does
-#   NOT change the tag by itself either: the tag carries the `recipe` date
-#   declared beside it, so bump `recipe` in the same change.
+#   `stub` does not choose the Dockerfile. Each runtime is built from its own
+#   recipe (core/resources/deploy/templates/dockerfile/, the runtime's
+#   `-base.stub`), and a `stub` here only says the runtime has a build.
+#   Changing that recipe does NOT change the tag by itself either: the tag
+#   carries the `recipe` date declared beside it, so bump `recipe` in the same
+#   change.
 #
 #   Changing `repository` retires what you have already built. New builds go to
 #   the new name, nothing asks for the old one again, and images under it stop

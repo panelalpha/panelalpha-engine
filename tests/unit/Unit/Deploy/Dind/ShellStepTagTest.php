@@ -2,7 +2,6 @@
 
 namespace Tests\Unit\Deploy\Dind;
 
-use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\System;
 use App\System\Privileged;
 use App\System\Privileged\BuildContainer;
@@ -26,15 +25,23 @@ class ShellStepTagTest extends TestCase
         $this->assertSame($cmd, $this->shell()->tagStep($cmd, 'abc'));
     }
 
-    public function test_a_host_build_container_carries_the_tag_as_a_label(): void
+    public function test_another_accounts_build_is_left_alone(): void
     {
-        $tagged = $this->shell()->tagStep($this->hostBuild('npm ci'), 'abc');
+        $cmd = $this->build('npm ci', 'bob');
+
+        $this->assertSame($cmd, $this->shell()->tagStep($cmd, 'abc'));
+    }
+
+    public function test_a_build_container_carries_the_tag_as_a_label(): void
+    {
+        $tagged = $this->shell()->tagStep($this->build('npm ci'), 'abc');
         $build = LocalRoot::build($tagged);
 
-        $this->assertSame('docker.nodeBuild', LocalRoot::action($tagged));
+        $this->assertSame('account-docker.build', LocalRoot::action($tagged));
+        $this->assertSame('acme', $build['account']);
         $this->assertSame('abc', $build['labels']['panelalpha.step'] ?? null);
         $this->assertSame('node:22', $build['image']);
-        $this->assertSame(['', '', '', '', '0', '1', 'command', '', 'npm ci'], $build['steps']);
+        $this->assertSame(['sh', '-c', 'npm ci'], $build['argv']);
     }
 
     public function test_any_other_command_is_left_alone(): void
@@ -54,7 +61,7 @@ class ShellStepTagTest extends TestCase
             'docker compose up -d --build',
             ShellOperations::stepLabel($this->container()->exec(['docker', 'compose', 'up', '-d', '--build'], environment: ['DOCKER_CONFIG' => '/home/acme/.panelalpha-docker']))
         );
-        $this->assertSame('host build: npm ci', ShellOperations::stepLabel($this->hostBuild('npm ci')));
+        $this->assertSame('project build', ShellOperations::stepLabel($this->build('npm ci')));
         $this->assertSame('docker compose up', ShellOperations::stepLabel(
             Privileged::accountCompose('acme', new ComposeStack('/home/acme/project', [], ['/home/acme/project/docker-compose.yml']))->up(build: true)
         ));
@@ -94,11 +101,12 @@ class ShellStepTagTest extends TestCase
     }
 
     /** @return list<string> */
-    private function hostBuild(string $build): array
+    private function build(string $build, string $account = 'acme'): array
     {
-        return Privileged::docker()->nodeBuild(
-            new BuildContainer('1001:1001', '2g', null, ['/app' => '/home/acme/project'], [], '/app', [], 'node:22'),
-            HostBuildCommands::of('', $build)
+        return Privileged::accountDocker($account)->build(
+            new BuildContainer('2g', ['/app' => '/home/'.$account.'/project'], '/app', [], 'node:22'),
+            [],
+            ['sh', '-c', $build]
         );
     }
 }

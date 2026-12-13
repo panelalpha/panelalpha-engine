@@ -11,7 +11,7 @@ class ProjectCacheTest extends TestCase
 {
     public function test_prepare_never_names_another_projects_directory(): void
     {
-        $script = LocalRoot::script(Privileged::host()->prepareProjectCache('alice', '1004:1004'));
+        $script = LocalRoot::script(Privileged::host()->prepareProjectCache('alice', '1004:1004', ProjectCache::NAMES));
 
         $this->assertStringNotContainsString(ProjectCache::dirFor('bob'), $script);
         // The shared root as an argument of its own would chown every project.

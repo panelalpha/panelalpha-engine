@@ -10,6 +10,7 @@ use App\System;
 use App\System\Filesystem as SystemFilesystem;
 use App\System\Project\Dind;
 use App\System\Project\Dind\HostCompile;
+use App\System\Project\Dind\Inner\ImageSeeding;
 use App\System\Project\Dind\Inner\SharedBaseImages;
 use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\ProjectFiles;
@@ -18,6 +19,9 @@ use Symfony\Component\Process\Process;
 
 trait HostCompileFrontendBuildFixtures
 {
+    /** Whether the account's container mounts the project cache; one made before it existed does not. */
+    private bool $cacheMounted = true;
+
     /** @param array<string, string> $files absolute account path => contents */
     private function system(array $files, int $exit = 0, string $stderr = ''): System
     {
@@ -88,9 +92,13 @@ trait HostCompileFrontendBuildFixtures
         $dind->method('engineAccount')->willReturn(new EngineAccount('acme', '/home/acme', '1001:1001'));
         $dind->method('shell')->willReturnCallback(fn (): ShellOperations => new ShellOperations($dind));
         $dind->method('projectTree')->willReturnCallback(fn (): ProjectFiles => new ProjectFiles($dind));
+        $dind->method('accountMountsProjectCache')->willReturnCallback(fn (): bool => $this->cacheMounted);
         if ($bases !== null) {
             $inner = $this->createStub(InnerDocker::class);
             $inner->method('bases')->willReturn($bases);
+            $seeding = $this->createStub(ImageSeeding::class);
+            $seeding->method('provideFromStores')->willReturn(true);
+            $inner->method('seeding')->willReturn($seeding);
             $dind->method('innerDocker')->willReturn($inner);
         }
 

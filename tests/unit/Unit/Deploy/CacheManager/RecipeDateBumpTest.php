@@ -4,30 +4,18 @@ namespace Tests\Unit\Deploy\CacheManager;
 
 use App\Lib\Deploy\CacheManager\PhpBaseImage;
 use App\Lib\Deploy\CacheManager\PhpBaseRecipe;
-use App\Lib\Deploy\CacheManager\RecipeFiles;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpApacheConfig;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpIniDefaults;
+use App\Lib\Deploy\Template\TemplateLoader;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The baked extension list and the recipe date have to move together.
+ * The image tag is the catalogue's `recipe` date, not a hash of the image, so a host holding the old image keeps
+ * serving it under the same name unless the date moves with the baked extension list.
  *
- * The image tag is the catalogue's `recipe` date, not a hash of what the
- * image contains — `PhpBaseImage::fingerprint()` returns
- * `RuntimeImageCatalog::recipeDate('php')`. The comment beside it says the
- * consequence out loud: change the extension list without bumping the date
- * and every host already holding the old image keeps serving it under a name
- * that now promises something else. Nothing detected that.
- *
- * This does. It fails whenever EXTENSIONS changes until the date is bumped
- * too, which turns a silent stale image into a failing test.
- *
- * **When this test fails:** bump `recipe` in `config/core/images.yaml`,
- * then update the fingerprint below to the value the failure prints. Both, in
- * the same edit. If the date is already today's, either move to the next day
- * or drop the built images from every host that holds them, so this date
- * rebuilds them — the format is day-granular and cannot express two changes
- * in one day on its own.
+ * **When this test fails:** bump `recipe` in `config/core/images.yaml`, then update the fingerprint below to the value
+ * the failure prints, in the same edit. The date is day-granular: if it is already today's, move to the next day or
+ * drop the built images from every host that holds them.
  */
 class RecipeDateBumpTest extends TestCase
 {
@@ -70,17 +58,8 @@ class RecipeDateBumpTest extends TestCase
     private const APACHE_FINGERPRINT = 'f81501c08d7d61ecac74ba86b854006efd329212';
 
     /**
-     * The extension list is not the only thing baked into that image.
-     *
-     * {@see PhpBaseImage::dockerfile()} writes the vhost, the ports file and
-     * the module list into it as well, and they are every bit as invisible: a
-     * host holding the old image keeps serving the old Apache configuration
-     * under a tag that now promises the new one. Koel is what made the gap
-     * concrete -- the fix it suggests, teaching the vhost to route a Laravel
-     * app that ships no `public/.htaccess` of its own, is a change to a file
-     * that lives inside the image and is guarded by nothing.
-     *
-     * Same rule and same remedy as the extension list above.
+     * {@see PhpBaseImage::dockerfile()} also bakes the vhost, the ports file and the module list into the image; same rule
+     * and remedy as the extension list.
      */
     public function test_the_recipe_date_was_bumped_with_the_apache_config(): void
     {
@@ -118,16 +97,8 @@ class RecipeDateBumpTest extends TestCase
     private const PHP_INI_FINGERPRINT = '2502c2b32a40c7cc845f54dbf1389c039d0dca9b';
 
     /**
-     * The third invisible file in that image.
-     *
-     * The official php image loads no php.ini, so
-     * {@see PhpIniDefaults} is the only thing standing between a deployed app
-     * and `display_errors=1` -- notices written into the response body, which
-     * sends the headers and takes session_start() with them. A host holding
-     * the old image keeps serving without it under a tag that promises
-     * otherwise.
-     *
-     * Same rule and same remedy as the two above.
+     * The official php image loads no php.ini, so {@see PhpIniDefaults} is what keeps `display_errors` off in a deployed
+     * app; same rule and remedy as above.
      */
     public function test_the_recipe_date_was_bumped_with_the_php_ini_defaults(): void
     {
@@ -161,21 +132,14 @@ class RecipeDateBumpTest extends TestCase
     private const SERVE_FINGERPRINT = '0caf58f76b449562b2a79030253eec5a57a605d3';
 
     /**
-     * The fourth, and the one with the widest blast radius.
-     *
-     * {@see PhpBaseImage::SERVE_ASSET} decides what a container publishes when
-     * nothing declared a document root. It used to answer `/app` for a
-     * checkout with no front controller at all, which served the whole source
-     * tree with the PHP handler active over it. A host holding the old image
-     * keeps doing that under a tag that promises otherwise.
-     *
-     * Same rule and same remedy as the three above.
+     * {@see PhpBaseImage::SERVE_ASSET} decides what a container publishes when nothing declared a document root; same rule
+     * and remedy as above.
      */
     public function test_the_recipe_date_was_bumped_with_the_serve_script(): void
     {
         $actual = sha1(
             PhpBaseImage::EMPTY_DOCROOT . "\n"
-            . rtrim(PhpBaseRecipe::asset(PhpBaseImage::SERVE_ASSET))
+            . rtrim(TemplateLoader::asset(PhpBaseImage::SERVE_ASSET))
         );
 
         if ($actual !== self::SERVE_FINGERPRINT) {
@@ -208,7 +172,7 @@ class RecipeDateBumpTest extends TestCase
      */
     public function test_the_recipe_date_was_bumped_with_the_stub(): void
     {
-        $actual = sha1(RecipeFiles::contents(PhpBaseRecipe::STUB));
+        $actual = sha1(TemplateLoader::stub(PhpBaseRecipe::STUB));
 
         if ($actual !== self::STUB_FINGERPRINT) {
             $this->assertNotSame(

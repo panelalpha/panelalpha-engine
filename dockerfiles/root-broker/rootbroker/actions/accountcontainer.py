@@ -16,6 +16,7 @@ from .accountrun import read_exec_values
 from .sequence import nothing
 
 DAEMON_CONFIG = '/etc/docker/daemon.json'
+PROJECT_CACHES = '/var/cache/panelalpha/projects'
 BIND = 'bind'
 DOCKERD = 'dockerd'
 PS_ARGS = '-eo pid,comm'
@@ -61,6 +62,15 @@ def dind(account, accounts_directory):
 def daemon_config_mounted(daemon, output):
     """`1` when the account's container binds the daemon.json its engine renders, `0` when it carries its own."""
     mounted = any(mount.get('Type') == BIND and mount.get('Destination') == DAEMON_CONFIG
+                  for mount in inspected(daemon).get('Mounts') or ())
+    output.stdout(b'1\n' if mounted else b'0\n')
+    return 0
+
+
+def project_cache_mounted(daemon, output):
+    """`1` when the account's container binds its project cache at the host's path, `0` when it was made without."""
+    target = f'{PROJECT_CACHES}/{daemon.name}'
+    mounted = any(mount.get('Type') == BIND and mount.get('Destination') == target and mount.get('Source') == target
                   for mount in inspected(daemon).get('Mounts') or ())
     output.stdout(b'1\n' if mounted else b'0\n')
     return 0
@@ -122,5 +132,6 @@ def open_pidfd(pid):
 ACTIONS = {
     'exec': asking(read_exec_values, in_container, opener=host),
     'daemonConfigMounted': asking(nothing, daemon_config_mounted, opener=dind),
+    'projectCacheMounted': asking(nothing, project_cache_mounted, opener=dind),
     'reloadDaemon': asking(nothing, reload_daemon, opener=dind),
 }

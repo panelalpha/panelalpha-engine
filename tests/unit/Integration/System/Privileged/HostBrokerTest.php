@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\System\Privileged;
 
+use App\Lib\Deploy\ProjectCache;
 use App\System\Privileged;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\LocalRoot;
@@ -11,7 +12,7 @@ final class HostBrokerTest extends TestCase
 {
     public function test_the_project_cache_directory_is_made_roots_before_anything_is_handed_to_the_account(): void
     {
-        $script = LocalRoot::script(Privileged::host()->prepareProjectCache('alice', '1001:1002'));
+        $script = LocalRoot::script(Privileged::host()->prepareProjectCache('alice', '1001:1002', ProjectCache::NAMES));
         $dir = "'/var/cache/panelalpha/projects/alice'";
 
         $this->assertStringStartsWith(

@@ -7,14 +7,6 @@ final class RootDocker
 {
     private const AREA = 'docker';
 
-    private const RUNS = ['nodeBuild', 'commandBuild', 'rustLibraries', 'phpBuild', 'composerInstall', 'readFileFromImage', 'checkLiteSpeedSerial'];
-
-    private const RUST_LIBRARY_STEPS = ['check', 'bundle', 'verify'];
-
-    private const PHP_MINOR = '/\A[0-9]+\.[0-9]+\z/';
-
-    private const CLASSMAP_DIRECTORY = '~\A[A-Za-z0-9_][A-Za-z0-9_./-]*\z~';
-
     /** @return list<string> */
     public function info(): array
     {
@@ -57,12 +49,6 @@ final class RootDocker
     public function runningContainerIdsLabelled(string $label): array
     {
         return $this->docker(__FUNCTION__, [Arguments::name($label)]);
-    }
-
-    /** @return list<string> */
-    public function runningContainerIdsWithLabel(string $label, string $value): array
-    {
-        return $this->docker(__FUNCTION__, [Arguments::name($label), Arguments::operand($value)]);
     }
 
     /** @return list<string> */
@@ -120,28 +106,6 @@ final class RootDocker
     }
 
     /**
-     * One `{{.CPUPerc}}` line per container.
-     *
-     * @return list<string>
-     */
-    public function cpuPercents(string ...$containers): array
-    {
-        return $this->docker(__FUNCTION__, $this->names(array_values($containers)));
-    }
-
-    /**
-     * Cumulative CPU microseconds and bytes of block plus network I/O of each container,
-     * one `<CPU microseconds> <bytes>` line apiece; every number only grows while the
-     * container works.
-     *
-     * @return list<string>
-     */
-    public function workCounters(string ...$containers): array
-    {
-        return $this->docker(__FUNCTION__, $this->names(array_values($containers)));
-    }
-
-    /**
      * One variable per line, nothing when the container is not running.
      *
      * @return list<string>
@@ -179,27 +143,6 @@ final class RootDocker
     public function forceRemoveContainers(string ...$containers): array
     {
         return $this->docker(__FUNCTION__, $this->names(array_values($containers)));
-    }
-
-    /** @param  list<string>  $argv */
-    public function isRun(array $argv): bool
-    {
-        return in_array(Root::askedAction($argv), $this->runActions(), true);
-    }
-
-    /**
-     * Adds `--label $label=$value` before the run's other options.
-     *
-     * @param  list<string>  $argv
-     * @return list<string>
-     */
-    public function withRunLabel(array $argv, string $label, string $value): array
-    {
-        if (! $this->isRun($argv)) {
-            throw InvalidArgument::of('docker run', implode(' ', $argv));
-        }
-
-        return Root::reasked($argv, ActionValues::withPairInFront(Root::askedValues($argv), 0, [Arguments::name($label), Arguments::operand($value)]));
     }
 
     /**
@@ -332,90 +275,6 @@ final class RootDocker
     }
 
     /**
-     * A Node project's install, reusing node_modules, then its build, under `sh -c` behind the image's own entrypoint;
-     * the broker owns the script around both.
-     *
-     * @return list<string>
-     */
-    public function nodeBuild(BuildContainer $container, BuildCommands $commands): array
-    {
-        return $this->hostBuild(__FUNCTION__, $container, [
-            ...$commands->jsValues(),
-            $commands->legacyOpenssl ? 'legacy-openssl' : '',
-            ...BuildStep::listed(self::stepsOf($commands->install, [BuildStep::KEEP_LOCKFILES])),
-            ...BuildStep::listed(self::stepsOf($commands->build, [])),
-        ]);
-    }
-
-    /**
-     * A command runtime's install and build in the image it runs in, under `sh -c` behind the image's own entrypoint.
-     *
-     * @return list<string>
-     */
-    public function commandBuild(BuildContainer $container, BuildCommands $commands): array
-    {
-        return $this->hostBuild(__FUNCTION__, $container, $this->plainSteps($commands, [BuildStep::PYTHON, BuildStep::RUST_PACKAGES], [
-            BuildStep::GO, BuildStep::CARGO_LOCKED, BuildStep::GRADLE_WRAPPER, BuildStep::JAVA_ARTIFACT,
-        ]));
-    }
-
-    /**
-     * One $step of bundling the libraries a Rust binary links and its runtime image lacks: `check`, `bundle` or `verify`.
-     *
-     * @return list<string>
-     */
-    public function rustLibraries(BuildContainer $container, string $step): array
-    {
-        if (! in_array($step, self::RUST_LIBRARY_STEPS, true)) {
-            throw InvalidArgument::of('Rust library step', $step);
-        }
-
-        return $this->hostBuild(__FUNCTION__, $container, [$step]);
-    }
-
-    /**
-     * The install and build under `--entrypoint sh`, for a site generator's image whose entrypoint runs the generator
-     * itself (Hugo's).
-     *
-     * @return list<string>
-     */
-    public function siteBuild(BuildContainer $container, BuildCommands $commands): array
-    {
-        return $this->hostBuild(__FUNCTION__, $container, $this->plainSteps($commands, [], []));
-    }
-
-    /**
-     * Runs in the image the app is served from, with `--entrypoint sh` to skip the image's shim.
-     *
-     * @return list<string>
-     */
-    public function phpBuild(BuildContainer $container, PhpBuildSteps $steps): array
-    {
-        return $this->hostBuild(__FUNCTION__, $container, [
-            $steps->hasComposer ? 'composer' : '',
-            self::phpMinor($steps->phpMinor),
-            $steps->lockPhpContradicted ? 'lock-contradicted' : '',
-            $steps->pluginsRestricted ? 'restricted-plugins' : '',
-            $steps->mirrorLock ? 'mirrored-lock' : '',
-            $steps->mergesManifests ? 'merged-manifests' : '',
-            (string) count($steps->classmapDirs),
-            ...array_map(self::classmapDirectory(...), $steps->classmapDirs),
-            ...BuildStep::listed(self::stepsOf($steps->install, [])),
-            ...BuildStep::listed(self::stepsOf($steps->build, [BuildStep::PUBLISH])),
-        ]);
-    }
-
-    /**
-     * `composer install` with scripts and plugins off, pinned to $phpMinor ('' for none).
-     *
-     * @return list<string>
-     */
-    public function composerInstall(BuildContainer $container, string $phpMinor): array
-    {
-        return $this->hostBuild(__FUNCTION__, $container, [self::phpMinor($phpMinor)]);
-    }
-
-    /**
      * Reads only the host's copy of $image.
      *
      * @return list<string>
@@ -466,104 +325,6 @@ final class RootDocker
     }
 
     /**
-     * @param  list<string>  $steps
-     * @return list<string>
-     */
-    private function hostBuild(string $action, BuildContainer $container, array $steps): array
-    {
-        return $this->docker($action, ['0', ...$this->buildValues($container), ...$steps]);
-    }
-
-    /**
-     * A build in an image of its own, which neither keeps lockfiles nor turns on legacy OpenSSL: those are a Node build's.
-     *
-     * @param  list<string>  $installKinds  the steps its install may hold besides commands
-     * @param  list<string>  $buildKinds  the steps its build may hold besides commands
-     * @return list<string>
-     */
-    private function plainSteps(BuildCommands $commands, array $installKinds, array $buildKinds): array
-    {
-        if ($commands->legacyOpenssl) {
-            throw InvalidArgument::of('build option', 'legacy-openssl');
-        }
-
-        return [
-            ...$commands->jsValues(),
-            ...BuildStep::listed(self::stepsOf($commands->install, $installKinds)),
-            ...BuildStep::listed(self::stepsOf($commands->build, $buildKinds)),
-        ];
-    }
-
-    /**
-     * @param  list<BuildStep>  $steps
-     * @param  list<string>  $kinds  the kinds allowed besides commands
-     * @return list<BuildStep>
-     */
-    private static function stepsOf(array $steps, array $kinds): array
-    {
-        foreach ($steps as $step) {
-            if ($step->kind !== BuildStep::COMMAND && ! in_array($step->kind, $kinds, true)) {
-                throw InvalidArgument::of('build step', $step->kind);
-            }
-        }
-
-        return $steps;
-    }
-
-    private static function phpMinor(string $minor): string
-    {
-        if ($minor !== '' && preg_match(self::PHP_MINOR, $minor) !== 1) {
-            throw InvalidArgument::of('PHP minor', $minor);
-        }
-
-        return $minor;
-    }
-
-    private static function classmapDirectory(string $directory): string
-    {
-        $parts = explode('/', $directory);
-        if (preg_match(self::CLASSMAP_DIRECTORY, $directory) !== 1 || str_contains(end($parts), '.')
-            || array_intersect(['', '.', '..'], $parts) !== []) {
-            throw InvalidArgument::of('classmap directory', $directory);
-        }
-
-        return $directory;
-    }
-
-    /**
-     * In the order the broker reads them. A null network is sent as ''.
-     *
-     * @return list<string>
-     */
-    private function buildValues(BuildContainer $container): array
-    {
-        return [
-            Arguments::owner($container->user),
-            Arguments::operand($container->memory),
-            $container->network === null ? '' : Arguments::name($container->network),
-            ...$this->mounts($container->mounts),
-            ...$this->mounts($container->readOnlyMounts),
-            Arguments::path($container->workdir),
-            ...$this->environment($container->environment),
-            Arguments::image($container->image),
-        ];
-    }
-
-    /**
-     * @param  array<string, string>  $mounts  container path => host path
-     * @return list<string>
-     */
-    private function mounts(array $mounts): array
-    {
-        foreach ($mounts as $target => $source) {
-            Arguments::mountPath($source);
-            Arguments::mountPath((string) $target);
-        }
-
-        return ActionValues::pairs($mounts);
-    }
-
-    /**
      * @param  array<string, string>  $environment
      * @return list<string>
      */
@@ -583,12 +344,6 @@ final class RootDocker
     private function names(array $containers): array
     {
         return array_map(Arguments::name(...), array_values($containers));
-    }
-
-    /** @return list<string> */
-    private function runActions(): array
-    {
-        return array_map(static fn (string $action): string => self::AREA.'.'.$action, self::RUNS);
     }
 
     /**

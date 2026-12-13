@@ -288,14 +288,14 @@ def classic_app_types(context, docroots):
     return ['bash', '-c', hostscripts.classic_app_types(docroots)]
 
 
-def prepare_project_cache(context, username, identity):
+def prepare_project_cache(context, username, identity, names):
     policy = context.policy
     directory = account_directory(policy, 'project-caches', username, posixpath.join(policy.roots['project-caches'], username))
     legacy_js = account_directory(policy, 'legacy-js-caches', username, posixpath.join(policy.roots['legacy-js-caches'], username))
     legacy_composer = account_directory(
         policy, 'legacy-composer-caches', username, posixpath.join(policy.roots['legacy-composer-caches'], username),
     )
-    return ['sh', '-c', hostscripts.project_cache_preparation(directory, legacy_js, legacy_composer, identity)]
+    return ['sh', '-c', hostscripts.project_cache_preparation(directory, legacy_js, legacy_composer, identity, names)]
 
 
 def prune_project_caches(context, age, dry_run, skip):
@@ -388,7 +388,7 @@ ACTIONS = {
         ],
     ),
     'lxcfsFiles': fixed('sh', '-c', hostscripts.lxcfs_files()),
-    'prepareProjectCache': host(reads(values.username, cache_owner), prepare_project_cache),
+    'prepareProjectCache': host(reads(values.username, cache_owner, rest(values.name)), prepare_project_cache),
     'pruneProjectCaches': host(reads(values.count, flag('dry-run'), rest(values.username)), prune_project_caches),
     'httpRequest': host(
         reads(http_method, registry_url, group(header_name, header_value)), http_request, namespaces=('net',),

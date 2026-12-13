@@ -3,65 +3,19 @@
 namespace Tests\Integration\Deploy\Dind;
 
 use App\Lib\Deploy\Dind\BuildNetwork;
-use App\Lib\Deploy\Dind\DindEngine;
-use App\Lib\Deploy\Dind\DindHostBuilder;
-use App\Lib\Deploy\Engine\EngineAccount;
-use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
-use App\Lib\Deploy\Platform\Runtime\Images;
-use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
 use Tests\Support\LocalRoot;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * A host build ran the customer's scripts on Docker's default
+ * A build on the host's daemon ran the customer's scripts on Docker's default
  * bridge, from where it reached the engine API (bridge gateway and public
- * address), the host's private network and the metadata service. Builds now
- * run on a network the firewall script limits to the internet.
+ * address), the host's private network and the metadata service. The builds
+ * that still run there, cache warming's, run on a network the firewall script
+ * limits to the internet.
  */
 class BuildNetworkTest extends TestCase
 {
-    private function account(): EngineAccount
-    {
-        return new EngineAccount('acme', '/home/acme', '1001:1002');
-    }
-
-    /** @return array<string, array<string, mixed>> */
-    private function allBuilds(DindHostBuilder $builder): array
-    {
-        return array_map(LocalRoot::build(...), [
-            'node' => $builder->nodeBuildArgv($this->account(), Images::NODE_IMAGE, HostBuildCommands::of('npm ci', 'npm run build')),
-            'php' => $builder->phpBuildArgv($this->account(), 'panelalpha/php:8.3-cli-bookworm-pa1', PhpHostBuild::steps('composer install', '', true)),
-            'composer' => $builder->composerInstallArgv($this->account()),
-        ]);
-    }
-
-    public function test_every_host_build_runs_on_the_build_network(): void
-    {
-        $builder = new DindHostBuilder(null, '', 'panelalpha-build');
-
-        foreach ($this->allBuilds($builder) as $kind => $build) {
-            $this->assertSame('panelalpha-build', $build['network'], "$kind build is off the build network");
-        }
-    }
-
-    public function test_the_engine_puts_builds_on_it_by_default(): void
-    {
-        config(['deploy.build_network' => 'panelalpha-build']);
-        $this->assertSame('panelalpha-build', (new DindEngine)->hostBuilder()->network());
-    }
-
-    public function test_an_empty_setting_opts_out_to_the_default_bridge(): void
-    {
-        config(['deploy.build_network' => '']);
-        $builder = (new DindEngine)->hostBuilder();
-
-        $this->assertNull($builder->network());
-        foreach ($this->allBuilds($builder) as $kind => $build) {
-            $this->assertSame('', $build['network'], $kind);
-        }
-    }
-
     public function test_a_name_docker_would_refuse_falls_back_to_the_default(): void
     {
         $this->assertSame(BuildNetwork::DEFAULT_NAME, BuildNetwork::resolve('bad name; rm -rf /'));
@@ -108,8 +62,7 @@ class BuildNetworkTest extends TestCase
         $this->assertStringContainsString('for parent in DOCKER-USER FORWARD', $script);
         // Egress still works after a flush has removed Docker's own NAT.
         $this->assertStringContainsString('-j MASQUERADE', $script);
-        // The installer makes the network while Docker's chains are fresh. int-updater.sh is now only a
-        // redirect to updater.sh; HostCompile creates the network on demand before a host build.
+        // The installer makes the network while Docker's chains are fresh.
         $this->assertStringContainsString('--create', $script);
         $this->assertStringContainsString(
             'build-network-firewall.sh --create panelalpha-build',

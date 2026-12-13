@@ -41,6 +41,7 @@ LIMIT = re.compile(r'[0-9]+(?:\.[0-9]+)?[a-zA-Z]{0,2}')
 RESTART = ('always', 'unless-stopped', 'no', 'on-failure')
 PULL = ('missing', 'always', 'never', 'build', 'if_not_present')
 BLKIO = ('device_read_bps', 'device_write_bps')
+LOGGING = {'driver': 'json-file', 'options': {'max-size': '10m', 'max-file': '3'}}
 TOP = ('name', 'services', 'networks')
 RUNTIME_FILE = '.env-core'
 RUNTIME_SETTING = 'DIND_RUNTIME'
@@ -84,13 +85,14 @@ def refuse(where, why):
 class Account:
     """The account a compose file belongs to, with the paths its templates may bind."""
 
-    def __init__(self, user, project, directory, directory_fd, home, privileged):
+    def __init__(self, user, project, directory, directory_fd, home, privileged, project_cache):
         self.user = user
         self.project = project
         self.directory = directory
         self.directory_fd = directory_fd
         self.home = home
         self.privileged = privileged
+        self.project_cache = project_cache
 
 
 def check(model, account):
@@ -187,6 +189,18 @@ def limit(where, value, *_):
         refuse(where, f'is {value!r}')
 
 
+def pids_limit(where, value, *_):
+    """A cap on the account's processes: any positive count, never unlimited."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        refuse(where, f'is {value!r}')
+
+
+def account_logging(where, value, *_):
+    """The account's own console log, rotated as the template rotates it, and nothing else."""
+    if value != LOGGING:
+        refuse(where, f'is {value!r}')
+
+
 def flag(where, value, *_):
     if value is not True:
         refuse(where, f'is {value!r}')
@@ -234,16 +248,22 @@ def check_volume(where, volume, account):
         refuse(f'{where}.source', f'is {source!r}')
     if not isinstance(volume.get('target'), str):
         refuse(f'{where}.target', 'is not a path')
-    check_source(where, posixpath.normpath(source), volume.get('read_only') is True, account)
+    check_source(where, posixpath.normpath(source), volume, account)
 
 
-def check_source(where, source, read_only, account):
+def check_source(where, source, volume, account):
     if source == account.home:
         if os.path.islink(source):
             refuse(f'{where}.source', f'{source!r} is a symlink')
         return
+    if source == account.project_cache:
+        if posixpath.normpath(volume['target']) != source:
+            refuse(f'{where}.target', f"binds the project cache at {volume['target']!r}, not at its own path")
+        if os.path.islink(source):
+            refuse(f'{where}.source', f'{source!r} is a symlink')
+        return
     if source == LXCFS or posixpath.dirname(source) == LXCFS and posixpath.basename(source) in LXCFS_FILES:
-        if not read_only:
+        if volume.get('read_only') is not True:
             refuse(f'{where}.source', f'binds {source!r} writable')
         return
     relative = paths.below(account.directory, source)
@@ -289,6 +309,8 @@ SERVICE_KEYS = {
     'mem_limit': limit,
     'memswap_limit': limit,
     'blkio_config': blkio,
+    'pids_limit': pids_limit,
+    'logging': account_logging,
     'networks': service_networks,
 }
 

@@ -4,7 +4,6 @@ namespace App\Lib\Deploy\Platform\Runtime;
 
 use App\Lib\Deploy\AccountHomeRead;
 use App\Lib\Deploy\Platform\ProjectContext;
-use App\System\Privileged\BuildStep;
 
 /**
  * Rust, whose Cargo.toml `rust-version` is a minimum, not a toolchain request: the deploy stays on the rolling
@@ -13,8 +12,7 @@ use App\System\Privileged\BuildStep;
 final class RustRuntime implements Runtime
 {
     /**
-     * The rolling 1.x image, fallback for the catalogue's `image.from`, which `image()` and `defaultImage()`
-     * honour.
+     * The rolling 1.x image, fallback for the catalogue's `image.from`, which `image()` and `defaultImage()` honour.
      */
     public const IMAGE = 'rust:1-slim-bookworm';
 
@@ -53,8 +51,7 @@ final class RustRuntime implements Runtime
     }
 
     /**
-     * Always the rolling image, whatever the requirement's constraint was: the
-     * declared minimum is carried for the deploy log, not acted on.
+     * Always the rolling image: the declared minimum is carried for the deploy log, not acted on.
      */
     public function image(Requirement $requirement): string
     {
@@ -79,8 +76,8 @@ final class RustRuntime implements Runtime
     }
 
     /**
-     * What a host compile runs in, given the image the recipe resolved: the
-     * runtime tag swaps to the build tag, an image pinned elsewhere is kept.
+     * What a host compile runs in, given the image the recipe resolved: the runtime tag swaps to the build tag,
+     * an image pinned elsewhere is kept.
      */
     public static function compileImage(string $declared): string
     {
@@ -102,20 +99,6 @@ final class RustRuntime implements Runtime
             .' || { apt-get update'
             .' && apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev ca-certificates'
             .' && rm -rf /var/lib/apt/lists/*; } || true';
-    }
-
-    /**
-     * {@see systemPackages()} and {@see buildCommand()} as the steps a host build takes, by the text each stands for; a
-     * build without a Cargo.lock is one plain command.
-     *
-     * @return array<string, BuildStep>
-     */
-    public static function buildSteps(string $projectDir): array
-    {
-        $command = self::buildCommand($projectDir);
-        $steps = [self::systemPackages() => BuildStep::rustPackages()];
-
-        return str_contains($command, ' || ') ? [...$steps, $command => BuildStep::cargoLocked()] : $steps;
     }
 
     /**

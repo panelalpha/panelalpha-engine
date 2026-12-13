@@ -7,7 +7,6 @@ use App\Lib\Deploy\Dind\DindEngine;
 use App\Lib\Deploy\Dind\DindHostBuilder;
 use App\Lib\Deploy\Engine\BuildMemory;
 use App\Lib\Deploy\Engine\EngineAccount;
-use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\Lib\Host\HostMemory;
 use App\Lib\Host\HostMemoryProbe;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -16,16 +15,9 @@ use Tests\Support\BuildMemoryLimitFixtures;
 use Tests\Support\LocalRoot;
 
 /**
- * The host build container's memory ceiling, and Node being told about it.
- *
- * A build is a host resource -- a throwaway container on the engine, before
- * the project's own container exists -- so the operator sets it, not a
- * hosting plan. It was a constant, and a flat 2g is not enough for every
- * project: Chamilo 2.x's Encore build OOMs inside it on a 15 GB host and
- * succeeds at a 3584 MB heap, which our own 70% rule reaches in a ~5 GB
- * container. nextcloud/server's webpack pass is the same shape, because
- * TerserPlugin forks one minifier per CPU and their heaps sum past a flat
- * limit before any single one reaches its own cap.
+ * The host build container's memory ceiling, and Node being told about it. A build is a host resource, so the operator
+ * sets it, not a hosting plan. Chamilo 2.x's Encore build needs a ~3.5 GB heap, and nextcloud/server's TerserPlugin
+ * forks one minifier per CPU whose heaps add up past a flat 2g.
  */
 class BuildMemoryLimitTest extends TestCase
 {
@@ -39,7 +31,7 @@ class BuildMemoryLimitTest extends TestCase
         return LocalRoot::build((new DindHostBuilder($configured))->nodeBuildArgv(
             $account,
             'node:24-bookworm-slim',
-            HostBuildCommands::of('npm ci', 'npm run build')
+            'npm ci', 'npm run build'
         ));
     }
 
@@ -61,12 +53,8 @@ class BuildMemoryLimitTest extends TestCase
     }
 
     /**
-     * A unit-less number means megabytes, because that is what the docs' own
-     * `512m, 2g, 4096m` examples lead an operator to write and what the
-     * validator reads it as -- while `docker run --memory 4096` reads it as
-     * 4096 *bytes* and refuses the container ("Minimum memory limit allowed is
-     * 6MB"), failing every host build on the engine. So the value is re-emitted
-     * in the unit it was understood in rather than passed through.
+     * A unit-less number means megabytes, as the docs' `512m, 2g, 4096m` examples and the validator read it, while
+     * `docker run --memory 4096` reads bytes and refuses the container; so the value is re-emitted with its unit.
      */
     public function test_a_unit_less_number_reaches_docker_as_megabytes(): void
     {
@@ -102,7 +90,7 @@ class BuildMemoryLimitTest extends TestCase
             '15 GB host gets half' => [HostMemoryProbe::fromReadings("MemTotal:       15728640 kB\n"), '7680m'],
             '16 GB host reaches 8 GB' => [new HostMemory(16384), '8192m'],
             '128 GB host gets the 8 GB cap' => [new HostMemory(131072), '8192m'],
-            // A 3.8 GB host: half its RAM, not the old 2048 MB floor.
+            // A 3.8 GB host: half its RAM, not a 2048 MB floor.
             '3.7 GB host' => [new HostMemory(3790), '1895m'],
             'a large engine share binds first' => [new HostMemory(2048, 1536), '512m'],
         ];
@@ -113,7 +101,7 @@ class BuildMemoryLimitTest extends TestCase
         $memory = DindEngine::buildMemory('', HostMemoryProbe::fromReadings(''));
 
         $this->assertSame('', $memory->limit);
-        $this->assertSame(2048, (new DindHostBuilder($memory->limit, null, null, $memory))->memoryLimitMb());
+        $this->assertSame(2048, (new DindHostBuilder($memory->limit, $memory))->memoryLimitMb());
     }
 
     /**
@@ -219,7 +207,7 @@ class BuildMemoryLimitTest extends TestCase
     /**
      * The heap and the container must not disagree, or the operator raising
      * `deploy.build_memory` buys a bigger container the JVM still refuses to
-     * use -- the exact shape of the bug, one order of magnitude down.
+     * use.
      */
     public function test_every_toolchain_heap_is_inside_the_container(): void
     {
@@ -275,14 +263,9 @@ class BuildMemoryLimitTest extends TestCase
     }
 
     /**
-     * A JS build inside a *generated Dockerfile* runs in the account's daemon,
-     * not in the engine's 2g build container, so `deploy.build_memory` is the
-     * wrong ceiling for it -- the account's own limit is what can kill it.
-     *
-     * A heap bigger than the cgroup is worse than none: V8 reaches for memory
-     * the kernel will not give, and the process dies with none of Node's own
-     * diagnostics. Measured: the cap that prints `Reached heap limit` inside
-     * `--memory 2g` prints nothing at all inside `--memory 512m`.
+     * A JS build inside a generated Dockerfile runs in the account's daemon, so the account's limit, not
+     * `deploy.build_memory`, sizes its heap. A heap bigger than the cgroup makes the process die without Node's own
+     * `Reached heap limit` diagnostics.
      */
     public function test_the_in_image_heap_is_sized_from_the_account_not_the_build_container(): void
     {

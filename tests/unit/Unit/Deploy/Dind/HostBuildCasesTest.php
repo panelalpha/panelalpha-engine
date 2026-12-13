@@ -6,8 +6,8 @@ use App\Lib\Deploy\Dind\DindHostBuilder;
 use App\Lib\Deploy\Engine\EngineAccount;
 use App\Lib\Deploy\Platform\ProjectContext;
 use App\Lib\Deploy\Platform\Runtime\GoRuntime;
-use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\Lib\Deploy\Platform\Runtime\JavaRuntime;
+use App\Lib\Deploy\Platform\Runtime\NodeRuntime;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
 use App\Lib\Deploy\Platform\Runtime\PythonRuntime;
 use App\Lib\Deploy\Platform\Runtime\RustRuntime;
@@ -16,13 +16,10 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\LocalRoot;
 
-/**
- * The host builds of host-build-cases.json, whose scripts the broker's tests pin word for word: from the install and
- * build the engine wrote, the builder asks for each with the action, working directory, image and values recorded there.
- */
+/** The builds of host-build-cases.json: the builder asks for each with the working directory, image and command there. */
 class HostBuildCasesTest extends TestCase
 {
-    private const FILE = '/dockerfiles/root-broker/tests/host-build-cases.json';
+    private const FILE = '/fixtures/host-build-cases.json';
 
     private const PHP_IMAGE = 'panelalpha/php:8.3-cli-bookworm-pa1234abcd';
 
@@ -31,7 +28,7 @@ class HostBuildCasesTest extends TestCase
     /** @return iterable<string, array{array<string, mixed>}> */
     public static function cases(): iterable
     {
-        $cases = json_decode((string) file_get_contents(dirname(__DIR__, 5).self::FILE), true, flags: JSON_THROW_ON_ERROR);
+        $cases = json_decode((string) file_get_contents(dirname(__DIR__, 3).self::FILE), true, flags: JSON_THROW_ON_ERROR);
         foreach ($cases as $case) {
             yield $case['name'] => [$case];
         }
@@ -46,16 +43,15 @@ class HostBuildCasesTest extends TestCase
         }
     }
 
-    /** @param  array{caller: array<string, mixed>, action: string, workdir: string, image: string, values: list<string>}  $case */
+    /** @param  array{caller: array<string, mixed>, workdir: string, image: string, entrypoint: list<string>, cmd: list<string>}  $case */
     #[DataProvider('cases')]
     public function test_the_builder_asks_for_the_recorded_build(array $case): void
     {
-        $request = $this->request($case['caller']);
-        $build = LocalRoot::build($request);
+        $build = LocalRoot::build($this->request($case['caller']));
 
         $this->assertSame(
-            [$case['action'], $case['workdir'], $case['image'], $case['values']],
-            [LocalRoot::action($request), $build['workdir'], $build['image'], $build['steps']]
+            [$case['workdir'], $case['image'], $case['entrypoint'], $case['cmd']],
+            [$build['workdir'], $build['image'], $build['entrypoint'], $build['argv']]
         );
     }
 
@@ -65,7 +61,7 @@ class HostBuildCasesTest extends TestCase
      */
     private function request(array $caller): array
     {
-        $builder = new DindHostBuilder('3072m', '/etc/ssl/certs/ca-certificates.crt', 'panelalpha-build');
+        $builder = new DindHostBuilder('3072m');
         $account = new EngineAccount('alice', '/home/alice', '1001:1002');
         $kind = (string) array_key_first($caller);
         $given = $caller[$kind];
@@ -74,7 +70,7 @@ class HostBuildCasesTest extends TestCase
             'node' => $this->nodeBuild($builder, $account, $caller, ...$given),
             'go' => $this->goBuild($builder, $account, ...$given),
             'runtime' => $this->runtimeBuild($builder, $account, ...$given),
-            'site' => $builder->siteBuildArgv($account, $given[0], HostBuildCommands::of($given[1], $given[2]), ...array_slice($given, 3)),
+            'site' => $builder->siteBuildArgv($account, ...$given),
             'php' => $this->phpBuild($builder, $account, ...$given),
             'composer' => $builder->composerInstallArgv($account, ...$given),
             'rust' => $builder->rustLibrariesArgv($account, ...$given),
@@ -102,12 +98,10 @@ class HostBuildCasesTest extends TestCase
         string $appRoot
     ): array {
         $unfrozen = ($caller['retry'] ?? null) === 'unfrozen';
-        $commands = $unfrozen
-            ? HostBuildCommands::of((string) StaleLockfile::unfrozen($install), $build, StaleLockfile::keptSteps($install))
-            : HostBuildCommands::of($install, $build);
-        $commands = ($caller['legacy'] ?? false) === true ? $commands->withLegacyOpenssl() : $commands;
+        $install = $unfrozen ? (string) StaleLockfile::unfrozenScript($install) : $install;
+        $build = ($caller['legacy'] ?? false) === true ? NodeRuntime::LEGACY_OPENSSL_ENV.' && '.$build : $build;
 
-        return $builder->nodeBuildArgv($account, $image, $commands, $env, $isolateNodeModules, $isNode, $appRoot);
+        return $builder->nodeBuildArgv($account, $image, $install, $build, $env, $isolateNodeModules, $isNode, $appRoot);
     }
 
     /**
@@ -128,12 +122,10 @@ class HostBuildCasesTest extends TestCase
         bool $optional,
         string $appRoot
     ): array {
-        $dir = $this->project($files);
-        $url = $source === '' ? null : $source;
-        $go = GoRuntime::buildCommand($dir, $url);
+        $go = GoRuntime::buildCommand($this->project($files), $source === '' ? null : $source);
         $build = ($optional ? '{ { '.$go.'; } || true; }' : $go).$after;
 
-        return $builder->nodeBuildArgv($account, $image, HostBuildCommands::of($install, $build, GoRuntime::buildSteps($dir, $url)), [], true, false, $appRoot);
+        return $builder->nodeBuildArgv($account, $image, $install, $build, [], true, false, $appRoot);
     }
 
     /**
@@ -146,15 +138,15 @@ class HostBuildCasesTest extends TestCase
     {
         $dir = $this->project($files);
         $context = ProjectContext::at($dir);
-        [$install, $build, $steps] = match ($runtime) {
-            'python' => [PythonRuntime::installCommand($context->files, $context->contents('pyproject.toml')), '', PythonRuntime::installSteps($context->files, $context->contents('pyproject.toml'))],
-            'rust' => [RustRuntime::systemPackages(), RustRuntime::buildCommand($dir), RustRuntime::buildSteps($dir)],
-            'maven' => ['', self::MAVEN_PACKAGE.' && '.JavaRuntime::artifactCheckCommand(), JavaRuntime::buildSteps($dir)],
-            'gradle' => ['', JavaRuntime::gradleBuildCommand($dir).' && '.JavaRuntime::artifactCheckCommand(), JavaRuntime::buildSteps($dir)],
+        [$install, $build] = match ($runtime) {
+            'python' => [PythonRuntime::installCommand($context->files, $context->contents('pyproject.toml')), ''],
+            'rust' => [RustRuntime::systemPackages(), RustRuntime::buildCommand($dir)],
+            'maven' => ['', self::MAVEN_PACKAGE.' && '.JavaRuntime::artifactCheckCommand()],
+            'gradle' => ['', JavaRuntime::gradleBuildCommand($dir).' && '.JavaRuntime::artifactCheckCommand()],
             default => throw new \UnexpectedValueException("no runtime {$runtime}"),
         };
 
-        return $builder->nodeBuildArgv($account, $image, HostBuildCommands::of($install, $build, $steps), [], false, false, $appRoot);
+        return $builder->nodeBuildArgv($account, $image, $install, $build, [], false, false, $appRoot);
     }
 
     /** @param  array<string, string>  $files */
@@ -184,8 +176,8 @@ class HostBuildCasesTest extends TestCase
         string $appRoot,
         bool $withCache
     ): array {
-        $steps = PhpHostBuild::steps($install, $build, $hasComposer, $minor, $contradicted, $manifest !== null, $manifest !== null && $mirror, $composerJson);
+        $script = PhpHostBuild::script($install, $build, $hasComposer, $minor, $contradicted, $manifest !== null, $manifest !== null && $mirror, $composerJson);
 
-        return $builder->phpBuildArgv($account, self::PHP_IMAGE, $steps, $appRoot, $withCache, $manifest);
+        return $builder->phpBuildArgv($account, self::PHP_IMAGE, $script, $appRoot, $withCache, $manifest);
     }
 }

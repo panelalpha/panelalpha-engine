@@ -10,15 +10,9 @@ use Tests\Support\LocalRoot;
 
 /**
  * The host PHP build resolves for the engine's chosen PHP minor, not for the
- * project's own `config.platform`.
- *
- * Two Composer passes run on the host and only one pinned the platform.
- * `composerInstallArgv()` pinned; `runPhpBuild()` -- the pass that actually
- * produces the `vendor/` the application runs on -- did not, so the project's
- * pin won. YOURLS is how that was found: `config.platform` 8.1.0 beside
- * `require.php ^8.4`, so the engine built the 8.4 base image and then failed
- * the resolve against 8.1 with "overridden via config.platform, actual:
- * 8.4.25". htmly ships the same shape pinned at 7.2.
+ * project's own `config.platform` (YOURLS pins 8.1.0 beside `require.php ^8.4`,
+ * htmly pins 7.2). Both host Composer passes, `composerInstallArgv()` and
+ * `runPhpBuild()`, which produces the `vendor/` the application runs on, pin it.
  *
  * The real `runPhpBuild()` runs end to end, so the guard that keeps a build
  * inside ~/project is exercised too.
@@ -136,16 +130,12 @@ class HostCompilePhpPlatformPinTest extends TestCase
     }
 
     /**
-     * A committed lock does not, by itself, need a runtime manifest --
-     * `install` reads the lock and resolves nothing, so a require-dev pin
-     * cannot block it. But *this* project's minor still gets pinned (every
-     * project with a composer.json does, {@see PhpHostBuild::pinnedMinor()}),
-     * and `composer config` writes wherever COMPOSER points. Left unset, that
-     * is composer.json -- exactly the file ADR-0001 says the engine may never
-     * write. So the pin redirects Composer to a runtime manifest here too,
-     * carrying composer.json plus the engine's allow-plugins, with composer.lock copied beside
-     * it under the matching engine name so `install` still reads what the
-     * project committed rather than resolving the whole graph remotely.
+     * A committed lock needs no runtime manifest by itself, but the project's
+     * minor is still pinned ({@see PhpHostBuild::platformPin()}) and
+     * `composer config` writes wherever COMPOSER points: left unset, that is
+     * composer.json, which the engine may never write. So the pin
+     * goes to a runtime manifest here too, with composer.lock copied beside it
+     * under the matching engine name so `install` reads what was committed.
      */
     public function test_a_committed_lock_still_keeps_the_pin_out_of_composer_json(): void
     {
@@ -287,13 +277,9 @@ class HostCompilePhpPlatformPinTest extends TestCase
     }
 
     /**
-     * A lock decides the PHP, so the build and the resolve finally agree.
-     *
-     * This is the egroupware case end to end: `require.php` admits 8.2 and a
-     * 8.4 image is built, but the lock's `platform-overrides` is what
-     * `composer install` obeys, so the pin has to say 8.2 -- pinning 8.4 was
-     * the engine contradicting itself and the install answering with 22
-     * unsolvable problems.
+     * A lock decides the PHP, so the build and the resolve agree: egroupware's
+     * `require.php` admits 8.2 and an 8.4 image is built, but `composer install`
+     * obeys the lock's `platform-overrides`, so the pin says 8.2.
      */
     public function test_a_lock_decides_the_minor_the_install_is_pinned_to(): void
     {
@@ -311,11 +297,8 @@ class HostCompilePhpPlatformPinTest extends TestCase
 
     /**
      * ...and when the lock's own packages reject the PHP it pins, the install
-     * is relaxed for php alone rather than failing a deploy that would work.
-     *
-     * The requirement to enforce is the one the lock itself states, so this is
-     * not an escape from a real mismatch -- it is the engine declining to be
-     * the one that fails on a lock that is merely out of date.
+     * is relaxed for php alone: the engine declines to fail a deploy that would
+     * work over a lock that is merely out of date.
      */
     public function test_a_self_contradicting_lock_relaxes_php_only(): void
     {
@@ -372,16 +355,9 @@ class HostCompilePhpPlatformPinTest extends TestCase
 
     /**
      * A locked platform the engine publishes no image for is not a minor to
-     * pin -- but the install still applies it, so it is the contradiction to
-     * relax.
-     *
-     * htmly's lock states 7.2, which no image here has ever been built from,
-     * while composer.json admits `^8.1`. Pinning 7.2 would name a base image
-     * that does not exist, so the constraint path still answers the image
-     * (8.1); the install, though, verifies against the lock's 7.2 and dies on
-     * `bacon/bacon-qr-code requires php ^8.1 ... your php version (7.2;
-     * overridden via config.platform, actual: 8.1.34)`. Both facts come from
-     * the same field and one of them is not a pin.
+     * pin, but the install still applies it, so it is the contradiction to
+     * relax: htmly's lock states 7.2 while composer.json admits `^8.1`, so the
+     * image is 8.1 and the install is relaxed against the lock's 7.2.
      */
     public function test_a_locked_platform_the_engine_does_not_publish_is_not_pinned_but_is_relaxed(): void
     {
@@ -402,10 +378,10 @@ class HostCompilePhpPlatformPinTest extends TestCase
 
     /**
      * bolt/project, pimcore/skeleton and thelia/thelia commit no
-     * composer.lock, so the lock-keyed gate always built them --no-plugins
-     * and symfony/runtime never wrote vendor/autoload_runtime.php. Now the
-     * install runs with plugins, under the runtime manifest's allow-plugins,
-     * which replaces the project's own -- here one that trusts everything.
+     * composer.lock and need symfony/runtime to write
+     * vendor/autoload_runtime.php. The install runs with plugins, under the
+     * runtime manifest's allow-plugins, which replaces the project's own (here
+     * one that trusts everything).
      */
     public function test_a_lockless_symfony_project_installs_with_only_the_installer_plugins(): void
     {

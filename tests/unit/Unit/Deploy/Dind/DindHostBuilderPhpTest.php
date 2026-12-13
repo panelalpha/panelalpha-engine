@@ -6,14 +6,12 @@ use App\Lib\Deploy\CacheManager\PhpBaseImage;
 use App\Lib\Deploy\Dind\DindHostBuilder;
 use App\Lib\Deploy\Engine\EngineAccount;
 use App\Lib\Deploy\Platform\Runtime\Php\PhpHostBuild;
-use App\System\Privileged\BuildStep;
-use App\System\Privileged\PhpBuildSteps;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\DindHostBuilderPhpFixtures;
 use Tests\Support\LocalRoot;
 
 /**
- * The host PHP build is a container on the *host* daemon with a customer's
+ * The PHP build is a container on the account's daemon with a customer's
  * repository mounted into it, so what this request mounts and the user it runs
  * as are the boundary, and the broker adds the rest of the sandbox.
  */
@@ -27,7 +25,7 @@ class DindHostBuilderPhpTest extends TestCase
         return LocalRoot::build((new DindHostBuilder)->phpBuildArgv(
             $this->account(),
             self::IMAGE,
-            self::steps('composer install --no-dev'),
+            self::script('composer install --no-dev'),
             $appRoot,
             $withCache,
             $manifest
@@ -67,7 +65,7 @@ class DindHostBuilderPhpTest extends TestCase
         (new DindHostBuilder)->phpBuildArgv(
             new EngineAccount('acme', '/srv/elsewhere', '1001:1001'),
             self::IMAGE,
-            self::steps('composer install')
+            self::script('composer install')
         );
     }
 
@@ -75,29 +73,28 @@ class DindHostBuilderPhpTest extends TestCase
     {
         $this->expectException(\InvalidArgumentException::class);
 
-        (new DindHostBuilder)->phpBuildArgv($this->account(), 'php; rm -rf /', self::steps('composer install'));
+        (new DindHostBuilder)->phpBuildArgv($this->account(), 'php; rm -rf /', self::script('composer install'));
     }
 
     public function test_a_build_with_nothing_to_run_is_refused_rather_than_run_empty(): void
     {
         $this->expectException(\InvalidArgumentException::class);
 
-        (new DindHostBuilder)->phpBuildArgv($this->account(), self::IMAGE, PhpHostBuild::steps('   ', ' '));
+        (new DindHostBuilder)->phpBuildArgv($this->account(), self::IMAGE, PhpHostBuild::script('   ', ' '));
     }
 
-    /** The broker builds the script; the request carries the manifest's commands and the flags it reads. */
-    public function test_the_build_sends_its_steps_as_values(): void
+    public function test_the_build_stops_at_the_first_failing_step(): void
     {
-        $this->assertSame(['composer', '8.3', '', 'restricted-plugins', '', 'merged-manifests', '1', 'legacy', '1', 'command', '', 'composer install --no-dev', '0'], LocalRoot::build((new DindHostBuilder)->phpBuildArgv(
-            $this->account(),
-            self::IMAGE,
-            new PhpBuildSteps([BuildStep::command('composer install --no-dev')], [], true, '8.3', false, true, false, true, ['legacy'])
-        ))['steps']);
+        $build = $this->build();
+
+        $this->assertSame(['sh'], $build['entrypoint']);
+        $this->assertSame(['-e', '-c'], array_slice($build['argv'], 0, 2));
+        $this->assertStringEndsWith("\ncomposer install --no-dev", $build['argv'][2]);
     }
 
-    private static function steps(string $install): PhpBuildSteps
+    private static function script(string $install): string
     {
-        return PhpHostBuild::steps($install, '', true);
+        return PhpHostBuild::script($install, '', true);
     }
 
     /**
@@ -135,5 +132,16 @@ class DindHostBuilderPhpTest extends TestCase
             $build['environment']['COMPOSER_CACHE_DIR'] ?? null,
             'composer must not be pointed at a cache directory that is not mounted'
         );
+    }
+
+    public function test_a_builder_without_the_project_cache_drops_the_composer_cache_too(): void
+    {
+        $build = LocalRoot::build((new DindHostBuilder)->withoutProjectCache()->phpBuildArgv(
+            $this->account(),
+            self::IMAGE,
+            self::script('composer install --no-dev')
+        ));
+
+        $this->assertSame(['/home/acme/project:/app'], $build['mounts']);
     }
 }

@@ -5,7 +5,7 @@ namespace App\Lib\Deploy\Engine;
 use App\Lib\Host\HostMemory;
 
 /**
- * A host build container's memory and where the figure came from, so the
+ * A build container's memory and where the figure came from, so the
  * deploy log can say which lever sets it.
  */
 final class BuildMemory
@@ -18,6 +18,9 @@ final class BuildMemory
 
     /** Nothing set: 8 GB, held to half the server's RAM and its RAM less DEPLOY_ENGINE_MEMORY. */
     public const HOST = 'host';
+
+    /** Held to the project's own memory limit, since the build runs inside the account. */
+    public const ACCOUNT = 'account';
 
     /**
      * @param  string  $limit  as handed to the builder, which re-spells it

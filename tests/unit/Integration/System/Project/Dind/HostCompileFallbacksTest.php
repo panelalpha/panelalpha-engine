@@ -26,7 +26,6 @@ use App\Models\User;
 use App\System;
 use App\System\Filesystem as SystemFilesystem;
 use App\System\Privileged;
-use App\System\Privileged\BuildCommands;
 use App\System\Project\Dind;
 use App\System\Project\Dind\ComposeWriter;
 use App\System\Project\Dind\HostCompile;
@@ -34,7 +33,6 @@ use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\ProjectFiles;
 use App\System\Project\Dind\ShellOperations;
 use Symfony\Component\Process\Process;
-use Tests\Support\BuildCommandsText;
 use Tests\Support\FakeProcess;
 use Tests\Support\LocalRoot;
 use Tests\TestCase;
@@ -232,18 +230,6 @@ class HostCompileFallbacksTest extends TestCase
         } catch (\Exception $e) {
             $this->assertSame($refusal, $e->getMessage());
         }
-    }
-
-    public function test_a_base_image_the_host_cannot_refresh_is_built_with_the_copy_it_has(): void
-    {
-        $this->deploy = DeployLogger::start($this->username);
-        $this->siteProject(['package-lock.json' => '{}']);
-
-        $system = $this->compile(['failingExec' => [Privileged::host()->refreshPublicImage(self::NODE)], 'onBuild' => $this->writesThePage(...)]);
-
-        $this->assertSame([self::NODE], array_column($system->builds, 2));
-        $this->assertContains('Could not refresh base image '.self::NODE.' on the host; building with the copy it has: pull refused', $this->lines());
-        $this->assertContains('Static assets compiled', $this->lines());
     }
 
     public function test_a_webpack_4_build_runs_with_the_openssl_legacy_provider(): void
@@ -813,16 +799,16 @@ class HostCompileFallbacksTest extends TestCase
         $builder->method('memoryLimitMb')->willReturn(2048);
         $builder->method('memoryOrigin')->willReturn(new BuildMemory('2048m'));
         $builder->method('siteBuildArgv')->willReturnCallback(
-            static fn (EngineAccount $account, string $image, BuildCommands $commands, array $env = [], string $appRoot = ''): array => [
-                'site-build', $account->projectDir(), $image, BuildCommandsText::install($commands), BuildCommandsText::build($commands), (string) json_encode($env), $appRoot,
+            static fn (EngineAccount $account, string $image, string $install, string $build, array $env = [], string $appRoot = ''): array => [
+                'site-build', $account->projectDir(), $image, $install, $build, (string) json_encode($env), $appRoot,
             ]
         );
         $builder->method('rustLibrariesArgv')->willReturnCallback(
             static fn (EngineAccount $account, string $image, string $step): array => ['rust-libraries', $account->projectDir(), $image, $step]
         );
         $builder->method('nodeBuildArgv')->willReturnCallback(
-            static fn (EngineAccount $account, string $image, BuildCommands $commands, array $env = [], bool $isolate = true, bool $isNode = true, string $appRoot = ''): array => [
-                'node-build', $account->projectDir(), $image, BuildCommandsText::install($commands), BuildCommandsText::build($commands), (string) json_encode($env), $isolate ? 'isolated' : 'shared', $isNode ? 'node' : 'plain', $appRoot,
+            static fn (EngineAccount $account, string $image, string $install, string $build, array $env = [], bool $isolate = true, bool $isNode = true, string $appRoot = ''): array => [
+                'node-build', $account->projectDir(), $image, $install, $build, (string) json_encode($env), $isolate ? 'isolated' : 'shared', $isNode ? 'node' : 'plain', $appRoot,
             ]
         );
         $engine = $this->createStub(ContainerEngine::class);

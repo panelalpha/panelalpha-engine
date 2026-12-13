@@ -8,12 +8,12 @@ use App\Lib\Deploy\ProjectCache;
 use App\Lib\Deploy\SafeName;
 
 /**
- * Compiling an account's JS project on the host: interpreter, install and build lines.
- * Engine-neutral; the container belongs to HostBuilder::nodeBuildArgv(), its script to the root broker.
+ * Compiling an account's JS project on the host: interpreter, install and build lines, node_modules reuse.
+ * Engine-neutral; the container belongs to HostBuilder::nodeBuildArgv().
  */
 class HostNodeBuild
 {
-    /** Printed by the broker's script between the install and the build, so a failure after it is the build's. */
+    /** Printed between the install and the build, so a failure after it is the build's. */
     public const INSTALLED_MARKER = 'node_modules installed, building';
 
     public const BUN_IMAGE = 'oven/bun:1';
@@ -32,6 +32,9 @@ class HostNodeBuild
      */
     public const TOOLCHAIN_PACKAGES = ['python3', 'make', 'g++'];
 
+    /** Where the checkout's manifest waits while the stripped copy is installed: no file of the client's own. */
+    private const MANIFEST_BACKUP = '/tmp/pa-package.json';
+
     public static function usesJsPackageManager(string $install): bool
     {
         $install = self::stripLeadingEnvAssignments(trim($install));
@@ -40,8 +43,7 @@ class HostNodeBuild
     }
 
     /**
-     * Drop leading `KEY=value` tokens so `HUSKY=0 CI=1 bun install` still
-     * counts as an install.
+     * Drop leading `KEY=value` tokens so `HUSKY=0 CI=1 bun install` still counts as an install.
      */
     public static function stripLeadingEnvAssignments(string $command): string
     {
@@ -131,8 +133,7 @@ class HostNodeBuild
     }
 
     /**
-     * Mirror of bunBuildCommand for the Node retry: `bun run x` back to
-     * `npm run x`, `bunx` back to `npx`.
+     * Mirror of bunBuildCommand for the Node retry: `bun run x` back to `npm run x`, `bunx` back to `npx`.
      */
     public static function nodeBuildCommand(string $build): string
     {
@@ -241,6 +242,111 @@ class HostNodeBuild
         );
     }
 
+    /**
+     * A host compile in the recipe's own image: its install and build, without innerScript()'s lockfile copying.
+     * A site generator's install may still be a JS one, so it is provisioned as innerScript() does: the account
+     * cannot write /usr/local/bin for `corepack enable`.
+     */
+    public static function plainScript(string $install, string $build): string
+    {
+        $prepare = self::provisioning($install);
+        [, $install] = self::splitToolingPrefix($install);
+        $parts = [];
+        if ($prepare !== '') {
+            $parts[] = 'export PATH='.self::PROVISIONED_PATH.':$PATH';
+            $parts[] = $prepare;
+        }
+        $parts = [...$parts, ...array_values(array_filter([trim($install), trim($build)], static fn (string $p): bool => $p !== ''))];
+
+        return implode(' && ', $parts);
+    }
+
+    /**
+     * @param  string  $dir  the application in the build container: /app, or /app/<app_root>
+     */
+    public static function innerScript(string $install, string $build, string $dir = '/app'): string
+    {
+        if (trim($install) === '' && trim($build) === '') {
+            return '';
+        }
+        $parts = [];
+        $build = trim($build);
+        $prepare = self::provisioning($install);
+        [, $install] = self::splitToolingPrefix($install);
+        $parts[] = 'export PATH='.self::PROVISIONED_PATH.':$PATH';
+        if ($prepare !== '') {
+            $parts[] = $prepare;
+        }
+        if ($install !== '') {
+            $parts[] = self::installStep($install, $dir);
+        }
+        if ($install !== '' && $build !== '') {
+            $parts[] = 'echo "'.self::INSTALLED_MARKER.'"';
+        }
+        if ($build !== '') {
+            $parts[] = $build;
+        }
+
+        return implode(' && ', $parts);
+    }
+
+    /**
+     * The install against a manifest stripped of the git-hook scripts it cannot run, with the checkout's own
+     * manifest back afterwards: /app is a bind mount of the repo, so the build leaves no change behind.
+     * Each half is one command of the && chain, so a copy that fails stops it before the install.
+     */
+    private static function installStep(string $install, string $dir): string
+    {
+        $manifest = $dir.'/package.json';
+
+        return self::stripGitHooksStep($install, $manifest).' && '.self::installRestoringManifestStep($install, $dir, $manifest);
+    }
+
+    private static function stripGitHooksStep(string $install, string $manifest): string
+    {
+        $strip = str_contains($install, 'bun ')
+            ? JsPackageManager::dockerfileStripGitHookScriptsCommand('bun', sourcePresent: true)
+            : JsPackageManager::dockerfileStripGitHookScriptsCommand('npm', sourcePresent: true);
+
+        return 'if [ -f '.$manifest.' ]; then cp '.$manifest.' '.self::MANIFEST_BACKUP.' && { '.$strip.'; }; fi';
+    }
+
+    /** The manifest comes back whatever the install did, and the install's own code is the step's. */
+    private static function installRestoringManifestStep(string $install, string $dir, string $manifest): string
+    {
+        return '{ pa_install_status=0; '
+            .self::cachedInstallStep($install, $dir).' || pa_install_status=$?; '
+            .'if [ -f '.self::MANIFEST_BACKUP.' ]; then mv '.self::MANIFEST_BACKUP.' '.$manifest.'; fi; '
+            .'if [ "$pa_install_status" -ne 0 ]; then exit $pa_install_status; fi; }';
+    }
+
+    /**
+     * The install, skipped while node_modules/.pa-lock matches a lockfile and .pa-install the install that wrote it:
+     * a tree npm installed is no Bun install of the same package.json. Only an existing lockfile is copied, and only
+     * into a node_modules the install created: a failing `cp` reads as the cause of a failure.
+     */
+    private static function cachedInstallStep(string $install, string $dir): string
+    {
+        $key = self::installKey($install);
+
+        return 'if [ -f '.$dir.'/node_modules/.pa-lock ] && grep -qsx '.$key.' '.$dir.'/node_modules/.pa-install && { '
+            .'cmp -s '.$dir.'/package-lock.json '.$dir.'/node_modules/.pa-lock '
+            .'|| cmp -s '.$dir.'/pnpm-lock.yaml '.$dir.'/node_modules/.pa-lock '
+            .'|| cmp -s '.$dir.'/yarn.lock '.$dir.'/node_modules/.pa-lock '
+            .'|| cmp -s '.$dir.'/bun.lock '.$dir.'/node_modules/.pa-lock; '
+            .'}; then echo "node_modules cache hit"; '
+            .'else '.$install.' && { '
+            .'for f in package-lock.json pnpm-lock.yaml yarn.lock bun.lock; do '
+            .'if [ -f "'.$dir.'/$f" ] && [ -d '.$dir.'/node_modules ]; then cp "'.$dir.'/$f" '.$dir.'/node_modules/.pa-lock; break; fi; '
+            .'done; if [ -d '.$dir.'/node_modules ]; then echo '.$key.' > '.$dir.'/node_modules/.pa-install; fi; true; }; fi';
+    }
+
+    /** Hex, so the script needs no quoting for it. */
+    public static function installKey(string $install): string
+    {
+        return substr(hash('sha256', $install), 0, 16);
+    }
+
     public static function isSafeProjectDir(string $dir): bool
     {
         return preg_match('#^/home/[a-zA-Z0-9_.-]+/project$#', $dir) === 1;
@@ -254,8 +360,7 @@ class HostNodeBuild
     }
 
     /**
-     * The project's cache directory (npm/, pnpm/, yarn/, bun/, node_modules/);
-     * the build container mounts the whole directory.
+     * The project's cache directory (npm/, pnpm/, yarn/, bun/, node_modules/), mounted whole into the build container.
      */
     public static function cacheDirFor(string $username): string
     {

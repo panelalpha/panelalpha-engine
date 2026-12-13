@@ -6,15 +6,15 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\HostCompileOwnImageFixtures;
 
 /**
- * A host build runs its image by name on the host's docker, so the host gets
- * one of ours first; when it cannot, the deploy fails naming that base.
+ * A build runs its image by name on the account's daemon, so one of ours is built on the host and carried into the
+ * account first, and a public one is pulled there; when ours cannot be, the deploy fails naming that base.
  */
 class HostCompileOwnImageTest extends TestCase
 {
     use HostCompileOwnImageFixtures;
 
     /** Ours is never pulled from docker.io: nothing publishes it there. */
-    public function test_one_of_ours_is_put_on_the_host_before_the_build_runs_it(): void
+    public function test_one_of_ours_is_put_into_the_account_before_the_build_runs_it(): void
     {
         $run = $this->build([self::OURS], true);
 
@@ -31,7 +31,7 @@ class HostCompileOwnImageTest extends TestCase
         $this->assertSame([self::OURS, self::OURS], $run['containers']);
     }
 
-    public function test_a_public_image_is_refreshed_and_never_asked_of_the_cache_registry(): void
+    public function test_a_public_image_is_refreshed_in_the_account_and_never_built_on_the_host(): void
     {
         $run = $this->build(['node:22-bookworm-slim'], true);
 

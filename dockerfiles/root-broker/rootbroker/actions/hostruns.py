@@ -1,4 +1,5 @@
-"""The `docker` area's containers run to completion on the host's daemon, through its Engine API.
+"""Containers run to completion through a daemon's Engine API: the host's for the `docker` area, an account's own for
+its builds.
 
 A run is created, attached to before it starts, relayed and waited for, and its container removed whatever happens. A
 refusal is printed in the docker CLI's words with its exit code, 125.
@@ -10,7 +11,7 @@ import http.client
 import os
 from dataclasses import dataclass
 
-from .. import relay
+from .. import hostdaemon, relay
 from ..dockerapi import NO_SUCH_IMAGE, SHORT_REPLY_LIMIT, Failed, Unavailable, daemon_error
 
 PULL_NEVER = 'never'
@@ -58,7 +59,8 @@ class Spec:
 
     @classmethod
     def hardened(cls, memory, **fields):
-        """A host build container: RootDocker's hardening and nothing a request could add."""
+        """A build container: no new privileges or capabilities, its memory and process count bounded, the first the
+        kernel kills when memory runs out, and nothing a request could add."""
         limit = memory_bytes(memory)
         return cls(**fields, memory=limit, memory_swap=limit, oom_score_adj=OOM_SCORE_ADJ, pids_limit=PIDS_LIMIT,
                    security_opt=SECURITY_OPT, cap_drop=CAP_DROP)
@@ -89,7 +91,7 @@ def run_container(daemon, output, spec):
 
 @dataclass(frozen=True)
 class HostRun:
-    """One `spec` run on the host's daemon, its output relayed to `output` as it comes."""
+    """One `spec` run on `daemon`, its output relayed to `output` as it comes."""
 
     daemon: object
     output: object
@@ -138,7 +140,7 @@ class HostRun:
             if not relay.relay(stream, self.output, seconds=RUN_SECONDS):
                 return 1
         except TimeoutError as e:
-            raise Unavailable(f"the host's Docker sent nothing for {RUN_SECONDS}s") from e
+            raise Unavailable(f'{whose(self.daemon)} sent nothing for {RUN_SECONDS}s') from e
         finally:
             stream.close()
         return self.daemon.containers.wait(container, RUN_SECONDS, SHORT_REPLY_LIMIT)['StatusCode']
@@ -158,6 +160,10 @@ class HostRun:
             self.daemon.containers.delete(container, 'force=1&v=1')
         except (Failed, Unavailable, OSError, http.client.HTTPException):
             pass
+
+
+def whose(daemon):
+    return "the host's Docker" if daemon.name == hostdaemon.NAME else daemon.who
 
 
 @contextlib.contextmanager

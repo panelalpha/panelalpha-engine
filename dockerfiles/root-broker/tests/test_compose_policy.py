@@ -15,6 +15,7 @@ from rootbroker.refused import Refused
 CASES = os.path.join(support.HERE, 'compose-cases.json')
 ENGINE = ROOTS['engine']
 HOMES = ROOTS['homes']
+PROJECT_CACHES = ROOTS['project-caches']
 SANDBOX = support.sandbox_render()
 STARTS = (('compose.up', ''), ('compose.build',), ('compose.restart', 'php'), ('lines.composePull',),
           ('lines.composeBuild',))
@@ -64,12 +65,13 @@ class Scratch(unittest.TestCase):
             return {key: self.moved(item) for key, item in value.items()}
         if isinstance(value, list):
             return [self.moved(item) for item in value]
-        if isinstance(value, str) and value.startswith((ENGINE + '/', HOMES + '/')):
+        if isinstance(value, str) and value.startswith((ENGINE + '/', HOMES + '/', PROJECT_CACHES + '/')):
             return self.base + value
         return value
 
     def in_scratch(self, compose):
-        return compose.replace(HOMES + '/', self.roots['homes'] + '/')
+        return compose.replace(HOMES + '/', self.roots['homes'] + '/').replace(
+            PROJECT_CACHES + '/', self.roots['project-caches'] + '/')
 
     def write(self, relative, content, mode=0o644):
         path = os.path.join(self.roots['engine'], relative)
@@ -148,6 +150,15 @@ class RefusalsTest(Scratch):
             with self.subTest(key=key):
                 self.refuses(f'services.dind.{key}', lambda model: model['services']['dind'].update({key: value}))
 
+    def test_a_pids_limit_but_a_positive_count_and_any_other_logging_are_refused(self):
+        for value in (0, -1, True, '4096', 4096.5):
+            with self.subTest(pids_limit=value):
+                self.refuses('services.dind.pids_limit', lambda model: model['services']['dind'].update({'pids_limit': value}))
+        for value in ({'driver': 'none'}, {'driver': 'json-file', 'options': {'max-size': '10g', 'max-file': '3'}},
+                      {'driver': 'syslog', 'options': {'syslog-address': 'tcp://192.0.2.1:514'}}):
+            with self.subTest(logging=value):
+                self.refuses('services.dind.logging', lambda model: model['services']['dind'].update({'logging': value}))
+
     def test_privileged_is_refused_without_the_runtime_asking_for_it(self):
         self.refuses('services.dind.privileged', lambda model: model['services']['dind'].update(privileged=True))
 
@@ -190,6 +201,20 @@ class RefusalsTest(Scratch):
             lxcfs = [volume for volume in model['services']['dind']['volumes'] if volume['source'].startswith('/var/lib')]
             lxcfs[0]['read_only'] = False
         self.refuses('writable', writable)
+
+    def test_the_project_cache_is_bound_only_as_the_accounts_own_at_its_own_path(self):
+        def cache(model):
+            return next(volume for volume in model['services']['dind']['volumes']
+                        if volume['source'].startswith(self.roots['project-caches']))
+        self.refuses('outside', lambda model: cache(model).update(
+            source=self.roots['project-caches'] + '/bob', target=self.roots['project-caches'] + '/bob'))
+        self.refuses('outside', lambda model: cache(model).update(source=self.roots['project-caches']))
+        self.refuses('own path', lambda model: cache(model).update(target='/root'))
+
+    def test_a_project_cache_that_is_a_symlink_is_not_bound(self):
+        os.makedirs(self.roots['project-caches'], exist_ok=True)
+        os.symlink('/etc', self.roots['project-caches'] + '/alice')
+        self.refuses('symlink', lambda model: None)
 
     def test_a_mount_but_a_plain_bind_is_refused(self):
         for change in ({'type': 'volume', 'source': 'data'}, {'type': 'tmpfs'}, {'type': 'npipe'},

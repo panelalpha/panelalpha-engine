@@ -9,8 +9,9 @@ from .shell import escapeshellarg
 ENGINE_UPDATE_LOGS = '/opt/panelalpha/log/engine-updates'
 ENGINE_UPDATE_PENDING = 'pending'
 WORDPRESS_VERSION_FILE = 'wp-includes/version.php'
-CACHE_NAMES = ('node_modules', 'npm', 'pnpm', 'yarn', 'bun', 'composer', 'pip', 'go', 'cargo', 'm2', 'maven', 'gradle', 'hugo', 'gems', 'bundle')
 COMPOSER_CACHE = 'composer'
+# One walk of a project's disk; ProjectDisk::HOST_SECONDS leaves the whole project room for several of them.
+PROJECT_DISK_WALK_SECONDS = 120
 
 
 # EngineUpdaterScripts
@@ -42,21 +43,66 @@ def record_refusal():
 
 # HostReadings
 
+# A project's disk use, as root so files of any owner count: its home without ~/docker, then ~/docker together with
+# what its account container keeps outside the home (its writable layer, its writable mounts, sysbox's directories for
+# it), which the walk of the home cannot see. A walk that does not finish in time prints `?`, so the engine keeps the
+# last measurement instead of storing a part. Links are never followed and no walk leaves its file system. Best-effort
+# I/O at the lowest priority, not the idle class: on a disk that is never idle an idle-class walk never gets its turn.
 PROJECT_DISK = r'''set -u
 low=
 command -v nice >/dev/null 2>&1 && low="nice -n 19"
-command -v ionice >/dev/null 2>&1 && low="$low ionice -c3"
+command -v ionice >/dev/null 2>&1 && low="$low ionice -c2 -n7"
+walk() {
+    total=$($low timeout -k 10 __WALK_SECONDS__ du -sxP -B1 "$@" 2>/dev/null)
+    [ $? -lt 124 ] || { echo '?'; return; }
+    total=${total%%[!0-9]*}
+    echo "${total:-?}"
+}
+plus() {
+    case "$1$2" in
+        *'?'*) echo '?' ;;
+        '') echo ;;
+        *) echo $(( ${1:-0} + ${2:-0} )) ;;
+    esac
+}
+beside() {
+    command -v docker >/dev/null 2>&1 || return 0
+    seen=$(timeout -k 10 __WALK_SECONDS__ docker inspect --size --type container --format '{{.Id}} {{.SizeRw}}{{range .Mounts}}{{if .RW}}{{"\n"}}{{.Source}}{{end}}{{end}}' -- "$1" 2>/dev/null)
+    case $? in 0) ;; 124|137) echo '?'; return ;; *) return 0 ;; esac
+    sum=
+    {
+        read -r id rw
+        case $rw in ''|*[!0-9]*) rw= ;; esac
+        sum=$rw
+        case $id in ''|*[!0-9a-f]*) ;; *)
+            for dir in /var/lib/sysbox/*/"$id" /var/lib/sysbox/*/*/"$id"; do
+                [ -d "$dir" ] && sum=$(plus "$sum" "$(walk "$dir")")
+            done ;;
+        esac
+        while IFS= read -r source; do
+            source=${source%/}
+            case "$2/" in "$source"/*) continue ;; esac
+            case "$source/" in "$2"/*) continue ;; esac
+            [ -e "$source" ] && sum=$(plus "$sum" "$(walk "$source")")
+        done
+    } <<EOF
+$seen
+EOF
+    echo "$sum"
+}
 set -- __PAIRS__
 while [ $# -ge 2 ]; do
     name=$1 home=$2
     shift 2
     [ -d "$home" ] || continue
-    files=$($low du -sx -B1 --exclude="$home/docker" "$home" 2>/dev/null | cut -f1)
+    files=$(walk --exclude="$home/docker" "$home")
     docker=
-    [ -d "$home/docker" ] && docker=$($low du -sx -B1 "$home/docker" 2>/dev/null | cut -f1)
+    [ -d "$home/docker" ] && docker=$(walk "$home/docker")
+    docker=$(plus "$docker" "$(beside "$name" "$home")")
     printf 'D\t%s\t%s\t%s\n' "$name" "$files" "$docker"
 done
 exit 0'''
+
 
 CLASSIC_APP_TYPES = r'''set -u
 core=__CORE_FILE__
@@ -80,7 +126,7 @@ exit 0'''
 
 def project_disk(homes):
     pairs = ''.join(escapeshellarg(name) + ' ' + escapeshellarg(home.rstrip('/')) + ' ' for name, home in homes)
-    return PROJECT_DISK.replace('__PAIRS__', pairs)
+    return PROJECT_DISK.replace('__PAIRS__', pairs).replace('__WALK_SECONDS__', str(PROJECT_DISK_WALK_SECONDS))
 
 
 def classic_app_types(docroots):
@@ -121,8 +167,8 @@ def lxcfs_files():
 
 # ProjectCachePreparation
 
-def project_cache_preparation(directory, legacy_js, legacy_composer, identity):
-    caches = ' '.join(escapeshellarg(directory + '/' + name) for name in CACHE_NAMES)
+def project_cache_preparation(directory, legacy_js, legacy_composer, identity, names):
+    caches = ' '.join(escapeshellarg(directory + '/' + name) for name in names)
     group = identity.split(':')[1]
     d, js, composer = escapeshellarg(directory), escapeshellarg(legacy_js), escapeshellarg(legacy_composer)
     return (

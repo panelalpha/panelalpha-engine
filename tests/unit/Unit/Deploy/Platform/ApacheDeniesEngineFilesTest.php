@@ -5,32 +5,16 @@ namespace Tests\Unit\Deploy\Platform;
 use PHPUnit\Framework\TestCase;
 
 /**
- * ProjeQtOr is flat PHP served from the repository root, so the engine's own
- * generated files sit in the document root beside index.php. Fetched over the
- * public URL, `/docker-compose.yml` returned 200 with its real contents --
- * the base image, the account uid, the published ports and the name of every
- * environment variable the project was given -- and `/panelalpha-entrypoint.sh`
- * likewise. The dotfile rules beside them were doing their job on `.git` and
- * `.env`; nothing covered these two.
- *
- * nginx-site.stub has denied them since it was written. This is the same rule
- * for the Apache path.
- *
- * The rule has since been wrong in both directions at once, which is why it is
- * now a prefix evaluated against files that exist rather than a flat denial of
- * a request path:
- *
- *   too narrow  `docker-compose\.ya?ml` never matched the engine's own
- *               `docker-compose.override.yml`, which was served 200.
- *   too broad   <FilesMatch> matches the last segment of the *request*, so
- *               under a front controller a customer page whose slug began
- *               "panelalpha-" was 403 to everyone including its author.
+ * Flat PHP served from the repository root (ProjeQtOr) has the engine's generated files beside index.php, so Apache
+ * denies them as nginx-site.stub does. The rule is a prefix checked against files that exist, not a request path:
+ * `docker-compose\.ya?ml` alone misses `docker-compose.override.yml`, and <FilesMatch> on the request's last segment
+ * would 403 a front-controller page whose slug begins "panelalpha-".
  */
 class ApacheDeniesEngineFilesTest extends TestCase
 {
     private function stub(): string
     {
-        $path = __DIR__ . '/../../../../../dockerfiles/root-broker/recipes/php-base/apache-vhost.stub';
+        $path = __DIR__ . '/../../../../../core/resources/deploy/templates/apache-vhost.stub';
         $contents = file_get_contents($path);
         $this->assertIsString($contents, 'apache-vhost.stub is unreadable');
 
@@ -81,9 +65,8 @@ class ApacheDeniesEngineFilesTest extends TestCase
     }
 
     /**
-     * The bug the -f guard exists for. These are request paths under a front
-     * controller, not files -- Concrete CMS published a page at
-     * /panelalpha-verification and it was 403 to its own author.
+     * Request paths under a front controller, not files: the -f guard keeps a
+     * customer page such as Concrete CMS's /panelalpha-verification reachable.
      */
     public function test_a_customer_page_is_only_spared_by_the_file_test(): void
     {

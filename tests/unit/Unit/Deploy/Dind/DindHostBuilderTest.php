@@ -3,15 +3,15 @@
 namespace Tests\Unit\Deploy\Dind;
 
 use App\Lib\Deploy\Engine\EngineAccount;
-use App\Lib\Deploy\Platform\Runtime\HostBuildCommands;
 use App\Lib\Deploy\Platform\Runtime\Images;
+use App\Lib\Deploy\Platform\Runtime\RustRuntimeLibraries;
 use App\Lib\Deploy\ProjectCache;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\DindHostBuilderFixtures;
 use Tests\Support\LocalRoot;
 
 /**
- * Host build containers run on the host daemon with a customer's repository
+ * Build containers run on the account's daemon with a customer's repository
  * mounted in, so the sandboxing asserted here is the security boundary, not a
  * detail — every one of these assertions is something a rootless or Podman
  * implementation would owe as well.
@@ -25,7 +25,7 @@ class DindHostBuilderTest extends TestCase
         $build = LocalRoot::build($this->builder()->nodeBuildArgv(
             $this->account('saasstarterts', '1003:1003'),
             Images::NODE_IMAGE,
-            HostBuildCommands::of('npm ci', 'npx vite build'),
+            'npm ci', 'npx vite build',
             [],
             false
         ));
@@ -44,7 +44,7 @@ class DindHostBuilderTest extends TestCase
         $build = LocalRoot::build($this->builder()->nodeBuildArgv(
             $this->account('groupoffice'),
             Images::NODE_IMAGE,
-            HostBuildCommands::of('npm ci', 'npm run build'),
+            'npm ci', 'npm run build',
             [],
             true,
             true,
@@ -54,7 +54,6 @@ class DindHostBuilderTest extends TestCase
         $this->assertContains('/home/groupoffice/project:/app', $build['mounts']);
         $this->assertSame('/app/www', $build['workdir']);
         $this->assertContains(ProjectCache::dirFor('groupoffice').'/node_modules:/app/www/node_modules', $build['mounts']);
-        $this->assertSame(['', '', '', '', '1', 'command', '', 'npm ci', '1', 'command', '', 'npm run build'], $build['steps']);
     }
 
     public function test_the_composer_pass_runs_in_the_app_root(): void
@@ -71,7 +70,7 @@ class DindHostBuilderTest extends TestCase
         $this->builder()->nodeBuildArgv(
             new EngineAccount('evil', '/srv/evil'),
             Images::NODE_IMAGE,
-            HostBuildCommands::of('npm ci', 'npm run build')
+            'npm ci', 'npm run build'
         );
     }
 
@@ -81,25 +80,56 @@ class DindHostBuilderTest extends TestCase
         $this->builder()->nodeBuildArgv(
             $this->account('landingpagebolt'),
             'node:20; rm -rf /',
-            HostBuildCommands::of('npm ci', 'npm run build')
+            'npm ci', 'npm run build'
         );
     }
 
-    public function test_a_command_runtime_asks_for_its_own_build_not_a_node_one(): void
+    public function test_a_command_runtime_runs_its_commands_without_node_modules_reuse(): void
     {
-        $request = $this->builder()->nodeBuildArgv($this->account('pyapp'), 'python:3.12-slim', HostBuildCommands::of('pip install -r requirements.txt', ''), [], false, false);
+        $build = LocalRoot::build($this->builder()->nodeBuildArgv($this->account('pyapp'), 'python:3.12-slim', 'pip install -r requirements.txt', '', [], false, false));
 
-        $this->assertSame('docker.commandBuild', LocalRoot::action($request));
-        $this->assertSame(['', '', '', '1', 'command', '', 'pip install -r requirements.txt', '0'], LocalRoot::build($request)['steps']);
+        $this->assertSame([], $build['entrypoint']);
+        $this->assertSame(['sh', '-c'], array_slice($build['argv'], 0, 2));
+        $this->assertStringEndsWith("' EXIT; pip install -r requirements.txt", $build['argv'][2]);
     }
 
-    public function test_the_rust_library_steps_are_named_not_scripted(): void
+    public function test_a_rust_library_step_runs_its_script_on_the_checkout(): void
     {
-        $request = $this->builder()->rustLibrariesArgv($this->account('rustapp'), 'rust:1-bookworm', 'bundle');
+        $build = LocalRoot::build($this->builder()->rustLibrariesArgv($this->account('rustapp'), 'rust:1-bookworm', RustRuntimeLibraries::BUNDLE));
 
-        $this->assertSame('docker.rustLibraries', LocalRoot::action($request));
-        $this->assertSame(['bundle'], LocalRoot::build($request)['steps']);
-        $this->assertContains('/home/rustapp/project:/app', LocalRoot::build($request)['mounts']);
+        $this->assertStringEndsWith("' EXIT; ".RustRuntimeLibraries::script(RustRuntimeLibraries::BUNDLE), $build['argv'][2]);
+        $this->assertContains('/home/rustapp/project:/app', $build['mounts']);
+    }
+
+    public function test_a_rust_library_step_it_does_not_know_is_refused(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        $this->builder()->rustLibrariesArgv($this->account('rustapp'), 'rust:1-bookworm', 'rm -rf /');
+    }
+
+    /** The account's daemon would create a cache its container does not mount as root, which the build cannot write. */
+    public function test_without_the_project_cache_a_build_mounts_only_the_checkout_and_caches_in_tmp(): void
+    {
+        $build = LocalRoot::build($this->builder()->withoutProjectCache()->nodeBuildArgv(
+            $this->account('oldacct'),
+            Images::NODE_IMAGE,
+            'npm ci', 'npm run build'
+        ));
+
+        $this->assertSame(['/home/oldacct/project:/app'], $build['mounts']);
+        $this->assertSame('/tmp/pa-js/npm', $build['environment']['npm_config_cache']);
+    }
+
+    public function test_without_the_project_cache_a_site_build_and_a_rust_step_mount_only_the_checkout(): void
+    {
+        $builder = $this->builder()->withoutProjectCache();
+        $site = LocalRoot::build($builder->siteBuildArgv($this->account('oldacct'), 'hugomods/hugo:exts', '', 'hugo'));
+        $rust = LocalRoot::build($builder->rustLibrariesArgv($this->account('oldacct'), 'rust:1-bookworm', 'check'));
+
+        $this->assertSame(['/home/oldacct/project:/app'], $site['mounts']);
+        $this->assertSame(['/home/oldacct/project:/app'], $rust['mounts']);
+        $this->assertSame('/tmp/pa-js/cargo', $rust['environment']['CARGO_HOME']);
     }
 
     public function test_refuses_a_build_with_nothing_to_run(): void
@@ -108,7 +138,7 @@ class DindHostBuilderTest extends TestCase
         $this->builder()->nodeBuildArgv(
             $this->account('landingpagebolt'),
             Images::NODE_IMAGE,
-            HostBuildCommands::of('', '')
+            '', ''
         );
     }
 
@@ -117,11 +147,10 @@ class DindHostBuilderTest extends TestCase
         $build = LocalRoot::build($this->builder()->composerInstallArgv($this->account('acme-shop')));
 
         $this->assertSame(Images::COMPOSER_IMAGE, $build['image']);
-        $this->assertSame('docker.composerInstall', LocalRoot::action($this->builder()->composerInstallArgv($this->account('acme-shop'))));
-        $this->assertSame([''], $build['steps']);
+        $this->assertSame(['sh'], $build['entrypoint']);
+        $this->assertStringEndsWith("' EXIT; composer install --no-dev --no-interaction --no-scripts --no-plugins --ignore-platform-reqs", $build['argv'][1]);
         $this->assertContains('/home/acme-shop/project:/app', $build['mounts']);
-        $this->assertSame('', $build['network']);
-        $this->assertSame('1001:1002', $build['user']);
+        $this->assertSame('acme-shop', $build['account']);
     }
 
     public function test_composer_rejects_paths_outside_home_project(): void

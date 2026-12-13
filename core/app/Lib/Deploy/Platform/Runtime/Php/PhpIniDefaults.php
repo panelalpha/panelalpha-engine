@@ -2,7 +2,7 @@
 
 namespace App\Lib\Deploy\Platform\Runtime\Php;
 
-use App\Lib\Deploy\CacheManager\PhpBaseRecipe;
+use App\Lib\Deploy\Template\TemplateLoader;
 
 /**
  * The php.ini the official image does not ship, so no site runs on compiled-in defaults
@@ -20,6 +20,6 @@ final class PhpIniDefaults
 
     public static function ini(): string
     {
-        return rtrim(PhpBaseRecipe::asset(self::ASSET));
+        return rtrim(TemplateLoader::asset(self::ASSET));
     }
 }

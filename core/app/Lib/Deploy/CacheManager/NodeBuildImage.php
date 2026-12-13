@@ -37,7 +37,7 @@ final class NodeBuildImage
         return self::recipe($image, $nodeImage)?->dockerfile();
     }
 
-    /** The broker's `node-build` recipe for it, or null for a reference we would not put in a Dockerfile. */
+    /** Its `node-build` recipe, or null for a reference we would not put in a Dockerfile. */
     public static function recipe(string $image, string $nodeImage): ?NodeBuildRecipe
     {
         $image = trim($image);

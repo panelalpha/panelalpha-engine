@@ -12,6 +12,10 @@ class PhpHostBuildClassmapEntriesTest extends TestCase
 {
     public function test_entries_that_are_not_strings_are_ignored(): void
     {
-        $this->assertSame(['legacy'], PhpHostBuild::classmapDirs('{"autoload":{"classmap":[5, null, {"a":"b"}, "legacy"]}}'));
+        $this->assertSame(
+            PhpHostBuild::classmapDirsStep('{"autoload":{"classmap":["legacy"]}}'),
+            PhpHostBuild::classmapDirsStep('{"autoload":{"classmap":[5, null, {"a":"b"}, "legacy"]}}')
+        );
+        $this->assertStringContainsString("'legacy'", PhpHostBuild::classmapDirsStep('{"autoload":{"classmap":["legacy"]}}'));
     }
 }

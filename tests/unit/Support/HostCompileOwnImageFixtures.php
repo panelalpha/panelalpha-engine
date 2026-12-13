@@ -10,6 +10,7 @@ use App\Models\User;
 use App\System;
 use App\System\Project\Dind;
 use App\System\Project\Dind\HostCompile;
+use App\System\Project\Dind\Inner\ImageSeeding;
 use App\System\Project\Dind\Inner\SharedBaseImages;
 use App\System\Project\Dind\InnerDocker;
 use App\System\Project\Dind\ShellOperations;
@@ -38,7 +39,7 @@ trait HostCompileOwnImageFixtures
     }
 
     /**
-     * Run host build containers in $images, in order, with ensureOnHost() answering $hostGetsIt.
+     * Run build containers in $images, in order, with ensureOnHost() answering $hostGetsIt.
      *
      * @param  list<string>  $images
      * @return array{containers: list<string>, pulls: list<string>}
@@ -50,18 +51,10 @@ trait HostCompileOwnImageFixtures
             /** @var list<string> */
             public array $containers = [];
 
-            /** @var list<string> */
-            public array $pulls = [];
-
             public function __construct() {}
 
             public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
             {
-                if (is_array($cmd) && LocalRoot::action($cmd) === 'host.refreshPublicImage') {
-                    $this->pulls[] = (string) (LocalRoot::values($cmd)[0] ?? '');
-
-                    return $this->exit(0);
-                }
                 $this->containers[] = LocalRoot::build(is_array($cmd) ? $cmd : [$cmd])['image'];
 
                 return $this->exit(0);
@@ -96,6 +89,13 @@ trait HostCompileOwnImageFixtures
         $inner = $this->createStub(InnerDocker::class);
         $inner->method('imageStore')->willReturn(new DindImageStore);
         $inner->method('bases')->willReturn($bases);
+        $seeding = $this->createStub(ImageSeeding::class);
+        $seeding->method('provideFromStores')->willReturn(true);
+        $inner->method('seeding')->willReturn($seeding);
+        $pulls = [];
+        $inner->method('ensureCurrentImage')->willReturnCallback(function (string $image) use (&$pulls): void {
+            $pulls[] = $image;
+        });
         $dind->method('innerDocker')->willReturn($inner);
 
         $compile = new HostCompile($dind);
@@ -108,6 +108,6 @@ trait HostCompileOwnImageFixtures
             $this->containers = $system->containers;
         }
 
-        return ['containers' => $system->containers, 'pulls' => $system->pulls];
+        return ['containers' => $system->containers, 'pulls' => $pulls];
     }
 }

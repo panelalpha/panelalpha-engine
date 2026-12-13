@@ -75,11 +75,6 @@ def running_container_ids_labelled(daemon, output, key):
     return cli.printed(output, map(cli.short_id, listed(daemon, False, {'label': [key]})))
 
 
-def running_container_ids_with_label(daemon, output, key, value):
-    """The short IDs of the running containers whose label has that value."""
-    return cli.printed(output, map(cli.short_id, listed(daemon, False, {'label': [f'{key}={value}']})))
-
-
 def stopped_container_ids_labelled(daemon, output, key):
     """The short IDs of the exited or created containers that carry the label."""
     filters = {'label': [key], 'status': ['exited', 'created']}
@@ -143,43 +138,6 @@ def running_environment(daemon, output, name):
     container = inspected(daemon, name)
     running = (container.get('State') or {}).get('Running') is True
     return cli.printed(output, ((container.get('Config') or {}).get('Env') or ()) if running else ())
-
-
-def cpu_percent(daemon, name):
-    """The CLI's formula over the container's stats sample."""
-    return cli.cpu_percent(replies.unchecked_object(
-        daemon.json('GET', f'/containers/{quoted(name)}/stats?stream=false', missing=())))
-
-
-def cpu_percents(daemon, output, names):
-    """`docker stats --no-stream` CPU percent of each container, in the order given."""
-    return cli.printed(output, [f'{cpu_percent(daemon, name):.2f}%' for name in names])
-
-
-def work_counters(daemon, output, names):
-    """Cumulative CPU microseconds and bytes of block plus network I/O of each container, in the order given: a line
-    apiece, one number that only grows while the container works."""
-    return cli.printed(output, [work_counter(daemon, name) for name in names])
-
-
-def work_counter(daemon, name):
-    """What the container has used so far, from its stats sample: a step that is slow but working moves it, a hung one
-    leaves it alone, so the watchdog tells a large download from a stall."""
-    stats = replies.unchecked_object(
-        daemon.json('GET', f'/containers/{quoted(name)}/stats?stream=false', missing=()))
-    return f'{int(cli.figure(stats, "cpu_stats", "cpu_usage", "total_usage")) // 1000} {io_bytes(stats)}'
-
-
-def io_bytes(stats):
-    """Bytes of block and network I/O in a stats sample: its read and write entries only, so a daemon that also lists
-    their total is not counted twice, over every interface the container has."""
-    entries = (stats.get('blkio_stats') or {}).get('io_service_bytes_recursive') or ()
-    block = sum(cli.figure(entry, 'value') for entry in entries
-                if str(entry.get('op', '')).lower() in ('read', 'write'))
-    interfaces = stats.get('networks') if isinstance(stats.get('networks'), dict) else {}
-    network = sum(cli.figure(interface, 'rx_bytes') + cli.figure(interface, 'tx_bytes')
-                  for interface in interfaces.values())
-    return block + network
 
 
 def limit_memory(daemon, output, name, megabytes):
@@ -287,7 +245,6 @@ ACTIONS = {
     'containerNamed': asking(reads(values.name), container_named),
     'containerNamedWithLabel': asking(reads(values.name, values.name, values.operand), container_named_with_label),
     'runningContainerIdsLabelled': asking(reads(values.name), running_container_ids_labelled),
-    'runningContainerIdsWithLabel': asking(reads(values.name, values.operand), running_container_ids_with_label),
     'stoppedContainerIdsLabelled': asking(reads(values.name), stopped_container_ids_labelled),
     'containersLabelled': asking(reads(values.name), containers_labelled),
     'inspect': asking(reads(rest(values.name)), inspect),
@@ -295,8 +252,6 @@ ACTIONS = {
     'startedAt': asking(reads(values.name), started_at),
     'nanoCpus': asking(reads(values.name), nano_cpus),
     'containerNetworks': asking(reads(values.name), container_networks),
-    'cpuPercents': asking(reads(rest(values.name)), cpu_percents),
-    'workCounters': asking(reads(rest(values.name)), work_counters),
     'runningEnvironment': asking(reads(values.name), running_environment),
     'limitMemory': asking(reads(values.name, values.positive), limit_memory),
     'limitCpu': asking(reads(values.name, values.cpus), limit_cpu),

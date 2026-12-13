@@ -154,12 +154,6 @@ class ListingTest(ContainerTest):
         self.assert_asked('GET', '/containers/json', {'filters': ['{"label":["panelalpha.step"]}']})
         self.assertEqual((result.returncode, result.stdout), (0, b'aaaaaaaaaaaa\nbbbbbbbbbbbb\n'), result.stderr)
 
-    def test_running_ids_with_a_label_value_are_cut_to_twelve_characters(self):
-        self.routes[('GET', '/containers/json')] = (200, LISTED[:1])
-        result = self.pa_root('docker.runningContainerIdsWithLabel', 'panelalpha.step', 'x')
-        self.assert_asked('GET', '/containers/json', {'filters': ['{"label":["panelalpha.step=x"]}']})
-        self.assertEqual((result.returncode, result.stdout), (0, b'aaaaaaaaaaaa\n'), result.stderr)
-
     def test_stopped_ids_are_of_exited_and_created_containers_only(self):
         self.routes[('GET', '/containers/json')] = (200, LISTED[1:])
         result = self.pa_root('docker.stoppedContainerIdsLabelled', WORKING_DIR)
@@ -288,109 +282,6 @@ class ContainerStateTest(ContainerTest):
         result = self.pa_root('docker.isRunning', 'alice')
         self.assertEqual((result.returncode, result.stdout), (1, b''))
         self.assertEqual(result.stderr, b'Error response from daemon: too busy\n')
-
-
-class StatsTest(ContainerTest):
-    def stats(self, total, system, online=4, per_cpu=()):
-        """Usage `total` and host time `system` since the previous sample, which the daemon reports beside them."""
-        return {'cpu_stats': {'cpu_usage': {'total_usage': 5000 + total, 'percpu_usage': list(per_cpu)},
-                              'system_cpu_usage': 90000 + system, 'online_cpus': online},
-                'precpu_stats': {'cpu_usage': {'total_usage': 5000}, 'system_cpu_usage': 90000}}
-
-    def test_the_percentage_is_the_cli_s_own_formula(self):
-        self.routes[('GET', '/containers/alice/stats')] = (200, self.stats(200, 1000, online=4))
-        result = self.pa_root('docker.cpuPercents', 'alice')
-        self.assert_asked('GET', '/containers/alice/stats', {'stream': ['false']})
-        self.assertEqual((result.returncode, result.stdout), (0, b'80.00%\n'), result.stderr)
-
-    def test_the_online_cpus_fall_back_to_the_per_cpu_figures(self):
-        self.routes[('GET', '/containers/alice/stats')] = (200, self.stats(100, 1000, online=0, per_cpu=(1, 2)))
-        result = self.pa_root('docker.cpuPercents', 'alice')
-        self.assertEqual((result.returncode, result.stdout), (0, b'20.00%\n'), result.stderr)
-
-    def test_a_container_with_no_time_yet_is_zero(self):
-        self.routes[('GET', '/containers/alice/stats')] = (200, self.stats(0, 0))
-        result = self.pa_root('docker.cpuPercents', 'alice')
-        self.assertEqual((result.returncode, result.stdout), (0, b'0.00%\n'), result.stderr)
-
-    def test_one_line_per_name_in_the_order_given(self):
-        self.routes[('GET', '/containers/alice/stats')] = (200, self.stats(200, 1000))
-        self.routes[('GET', '/containers/bob/stats')] = (200, self.stats(100, 1000))
-        result = self.pa_root('docker.cpuPercents', 'alice', 'bob')
-        self.assertEqual((result.returncode, result.stdout), (0, b'80.00%\n40.00%\n'), result.stderr)
-        self.assertEqual([path for _, path in self.asked], ['/containers/alice/stats?stream=false',
-                                                            '/containers/bob/stats?stream=false'])
-
-    def test_a_figure_that_is_no_number_reads_as_zero_as_the_service_stats_do(self):
-        sample = self.stats(200, 1000)
-        sample['cpu_stats']['system_cpu_usage'] = 'busy'
-        self.routes[('GET', '/containers/alice/stats')] = (200, sample)
-        result = self.pa_root('docker.cpuPercents', 'alice')
-        self.assertEqual((result.returncode, result.stdout), (0, b'0.00%\n'), result.stderr)
-
-    def test_a_sample_read_from_an_empty_reply_is_unexpected(self):
-        self.routes[('GET', '/containers/alice/stats')] = (200, b'')
-        result = self.pa_root('docker.cpuPercents', 'alice')
-        self.assert_answered(result, 1, b"the host's Docker answered with an unexpected reply\n")
-        self.assertEqual(result.stdout, b'')
-
-    def test_a_missing_container_fails_the_whole_without_a_line(self):
-        self.routes[('GET', '/containers/alice/stats')] = (200, self.stats(200, 1000))
-        self.routes[('GET', '/containers/gone/stats')] = (404, {'message': 'No such container: gone'})
-        result = self.pa_root('docker.cpuPercents', 'alice', 'gone')
-        self.assertEqual((result.returncode, result.stdout), (1, b''))
-        self.assertEqual(result.stderr, b'Error response from daemon: No such container: gone\n')
-
-
-class WorkCountersTest(ContainerTest):
-    """`docker stats`' cumulative usage, which the watchdog samples to tell a slow step from a hung one."""
-
-    def usage(self, cpu=0, reads=0, writes=0, rx=0, tx=0, totals=()):
-        """A stats sample with the container's CPU time in nanoseconds and the bytes it has moved so far."""
-        entries = [{'major': 8, 'minor': 0, 'op': 'read', 'value': reads},
-                   {'major': 8, 'minor': 0, 'op': 'write', 'value': writes}]
-        entries += [{'major': 8, 'minor': 0, 'op': op, 'value': value} for op, value in totals]
-        return {'cpu_stats': {'cpu_usage': {'total_usage': cpu}},
-                'blkio_stats': {'io_service_bytes_recursive': entries},
-                'networks': {'eth0': {'rx_bytes': rx, 'tx_bytes': tx}}}
-
-    def test_cpu_time_and_the_bytes_moved_are_one_counter(self):
-        self.routes[('GET', '/containers/alice/stats')] = (200, self.usage(cpu=2_500_000, reads=1024, writes=2048,
-                                                                          rx=4096, tx=8192))
-        result = self.pa_root('docker.workCounters', 'alice')
-        self.assert_asked('GET', '/containers/alice/stats', {'stream': ['false']})
-        self.assertEqual((result.returncode, result.stdout), (0, b'2500 15360\n'), result.stderr)
-
-    def test_the_totals_a_daemon_also_lists_are_not_counted_twice(self):
-        self.routes[('GET', '/containers/alice/stats')] = (200, self.usage(reads=1024, writes=2048,
-                                                                          totals=(('Total', 3072), ('sync', 500))))
-        result = self.pa_root('docker.workCounters', 'alice')
-        self.assertEqual((result.returncode, result.stdout), (0, b'0 3072\n'), result.stderr)
-
-    def test_a_container_that_moved_nothing_reads_as_zero(self):
-        self.routes[('GET', '/containers/alice/stats')] = (200, self.usage())
-        result = self.pa_root('docker.workCounters', 'alice')
-        self.assertEqual((result.returncode, result.stdout), (0, b'0 0\n'), result.stderr)
-
-    def test_a_sample_without_io_controllers_or_networks_is_still_a_counter(self):
-        self.routes[('GET', '/containers/alice/stats')] = (200, {'cpu_stats': {'cpu_usage': {'total_usage': 1500}}})
-        result = self.pa_root('docker.workCounters', 'alice')
-        self.assertEqual((result.returncode, result.stdout), (0, b'1 0\n'), result.stderr)
-
-    def test_one_line_per_name_in_the_order_given(self):
-        self.routes[('GET', '/containers/alice/stats')] = (200, self.usage(cpu=1_000_000, writes=1 << 20))
-        self.routes[('GET', '/containers/bob/stats')] = (200, self.usage(cpu=2_000_000))
-        result = self.pa_root('docker.workCounters', 'alice', 'bob')
-        self.assertEqual((result.returncode, result.stdout), (0, b'1000 1048576\n2000 0\n'), result.stderr)
-        self.assertEqual([path for _, path in self.asked], ['/containers/alice/stats?stream=false',
-                                                            '/containers/bob/stats?stream=false'])
-
-    def test_a_missing_container_fails_the_whole(self):
-        self.routes[('GET', '/containers/alice/stats')] = (200, self.usage(cpu=1000))
-        self.routes[('GET', '/containers/gone/stats')] = (404, {'message': 'No such container: gone'})
-        result = self.pa_root('docker.workCounters', 'alice', 'gone')
-        self.assertEqual((result.returncode, result.stdout), (1, b''))
-        self.assertEqual(result.stderr, b'Error response from daemon: No such container: gone\n')
 
 
 class UpdateTest(ContainerTest):

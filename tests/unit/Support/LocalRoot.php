@@ -13,7 +13,7 @@ final class LocalRoot
 
     private const ENGINE_API_AREAS = ['account-docker.', 'account-container.', 'account-compose.'];
 
-    private const HOST_BUILDS = ['docker.nodeBuild', 'docker.commandBuild', 'docker.rustLibraries', 'docker.siteBuild', 'docker.phpBuild', 'docker.composerInstall'];
+    private const ACCOUNT_BUILD = 'account-docker.build';
 
     /** @var array<string, array{argv: ?list<string>, native: bool, run: ?array<string, mixed>}> */
     private static array $plans = [];
@@ -125,63 +125,60 @@ final class LocalRoot
     }
 
     /**
-     * A host build request (`docker.nodeBuild`, `docker.commandBuild`, `docker.rustLibraries`, `docker.siteBuild`,
-     * `docker.phpBuild`, `docker.composerInstall`) as the broker reads it; [] for any other request. `mounts` are
-     * `source:target`, read-only ones `source:target:ro`; `steps` the values the broker builds the script from.
+     * An `account-docker.build` request as the broker reads it; [] for any other request. `mounts` are `source:target`.
      *
      * @param  list<string>  $argv
-     * @return array{labels: array<string, string>, user: string, memory: string, network: string, mounts: list<string>, workdir: string, environment: array<string, string>, image: string, steps: list<string>}
+     * @return array{account: string, labels: array<string, string>, memory: string, mounts: list<string>, workdir: string, environment: array<string, string>, image: string, entrypoint: list<string>, argv: list<string>}
      */
     public static function build(array $argv): array
     {
-        if (! in_array(self::action($argv), self::HOST_BUILDS, true)) {
+        if (self::action($argv) !== self::ACCOUNT_BUILD) {
             return [];
         }
         $values = self::values($argv);
         $at = 0;
+        $account = (string) ($values[$at++] ?? '');
         $labels = [];
         foreach (self::pairs($values, $at) as [$name, $value]) {
             $labels[$name] = $value;
         }
-        $user = (string) ($values[$at++] ?? '');
         $memory = (string) ($values[$at++] ?? '');
-        $network = (string) ($values[$at++] ?? '');
         $mounts = [];
-        foreach (self::pairs($values, $at) as [$target, $source]) {
-            $mounts[] = $source.':'.$target;
-        }
-        foreach (self::pairs($values, $at) as [$target, $source]) {
-            $mounts[] = $source.':'.$target.':ro';
+        for ($count = (int) ($values[$at++] ?? 0); $count > 0; $count--) {
+            $mounts[] = ($values[$at] ?? '').':'.($values[$at + 1] ?? '');
+            $at += 3;
         }
         $workdir = (string) ($values[$at++] ?? '');
         $environment = [];
         foreach (self::pairs($values, $at) as [$name, $value]) {
             $environment[$name] = $value;
         }
+        $image = (string) ($values[$at++] ?? '');
+        $entrypoints = (int) ($values[$at++] ?? 0);
 
         return [
+            'account' => $account,
             'labels' => $labels,
-            'user' => $user,
             'memory' => $memory,
-            'network' => $network,
             'mounts' => $mounts,
             'workdir' => $workdir,
             'environment' => $environment,
-            'image' => (string) ($values[$at++] ?? ''),
-            'steps' => array_map(strval(...), array_slice($values, $at)),
+            'image' => $image,
+            'entrypoint' => array_slice($values, $at, $entrypoints),
+            'argv' => array_slice($values, $at + $entrypoints),
         ];
     }
 
     /**
-     * The script the broker's container runs for a host build request, which it builds from the request's steps.
+     * The script a build request's container runs.
      *
      * @param  list<string>  $argv
      */
     public static function buildScript(array $argv): string
     {
-        $cmd = self::plan(self::asked($argv))['run']['Cmd'] ?? null;
-        if (! is_array($cmd) || $cmd === []) {
-            throw new \RuntimeException('the broker runs no host build for '.implode(' ', $argv));
+        $cmd = self::build(self::asked($argv))['argv'] ?? [];
+        if ($cmd === []) {
+            throw new \RuntimeException('no build for '.implode(' ', $argv));
         }
 
         return (string) end($cmd);
