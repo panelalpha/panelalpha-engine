@@ -2,20 +2,23 @@
 
 namespace Tests\Integration\System;
 
+use App\Models\Domain;
 use App\Models\Setting;
 use App\Models\Tunnel;
 use App\Models\User;
 use App\System;
 use App\System\Filesystem;
+use App\System\Project\Settings;
 use App\System\Services\Exim;
 use Symfony\Component\Process\Process;
+use Tests\Support\EximSenderAcl;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * The rewrite rule decides from this map which sender a project may use: its own domains and aliases at the address
- * its account container sends from, and one name for every other sender.
+ * The relay decides from this map which sender a project may use: its own domains, aliases and the extra domains it is
+ * allowed, at the address its account container sends from, and never the names reserved for the server and the panel.
  */
 class EximSenderMapTest extends TestCase
 {
@@ -48,7 +51,7 @@ class EximSenderMapTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_the_map_names_the_server_and_every_domain_and_alias_of_a_running_project(): void
+    public function test_the_map_names_the_server_the_reserved_names_and_every_domain_and_alias_of_a_running_project(): void
     {
         $alice = $this->makeUser('alice');
         $this->makeMainDomain($alice, 'shop.example');
@@ -60,15 +63,126 @@ class EximSenderMapTest extends TestCase
         $this->container('alice', TestNetwork::container(17));
         $this->container('bob', TestNetwork::container(18));
         Setting::set('default_ipv4', TestNetwork::public(10));
-        $this->pointHere('shop.example', 'alice.example', 'www.shop.example', 'bob.example');
+        $name = $this->serverName();
 
         $map = $this->exim()->senderMap();
 
-        $this->assertSame('server ' . str_replace('.', '-', TestNetwork::public(10)) . ".panelalpha.direct\n"
-            . TestNetwork::container(17) . "/alice.example allowed\n"
-            . TestNetwork::container(17) . "/shop.example allowed\n"
-            . TestNetwork::container(17) . "/www.shop.example allowed\n"
-            . TestNetwork::container(18) . "/bob.example allowed\n", $map);
+        $this->assertSame("server {$name}\n"
+            . "reserved {$name}\n"
+            . TestNetwork::container(17) . " project\n"
+            . TestNetwork::container(17) . "/domains alice.example : shop.example : www.shop.example\n"
+            . TestNetwork::container(18) . " project\n"
+            . TestNetwork::container(18) . "/domains bob.example\n", $map);
+        $this->assertSame([], $this->asked, 'a project\'s own domain is its sender wherever its DNS points');
+    }
+
+    /**
+     * A project sends only from its own domains: the server's name, the panel's domain, a foreign domain and a shared
+     * PanelAlpha name are refused, whatever domains the project attached, while the panel keeps its address.
+     */
+    public function test_a_project_can_never_send_as_the_panels_own_address(): void
+    {
+        Setting::set('default_ipv4', TestNetwork::public(10));
+        $name = $this->serverName();
+        $alice = $this->makeUser('alice');
+        $this->makeMainDomain($alice, 'shop.example');
+        $this->addAlias($alice, 'shop.example', 'www.shop.example');
+        $this->makeMainDomain($alice, $name);
+        $this->tunnelled($alice, $this->makeMainDomain($alice, 'shop-ab12.panelalpha.online'));
+        $panel = $this->makeUser('panel', [User::DETAIL_SYSTEM => User::SYSTEM_ON]);
+        $this->makeMainDomain($panel, 'panel.host.example');
+        $this->container('alice', TestNetwork::container(17));
+        $this->container('panel', TestNetwork::container(20));
+        $this->pointHere('panel.host.example');
+        $exim = $this->exim();
+        $map = $exim->senderMap();
+        $site = TestNetwork::container(17);
+
+        $this->assertSame(EximSenderAcl::DENY, EximSenderAcl::verdict($map, $site, "noreply@{$name}", "noreply@{$name}"), 'the panel\'s noreply');
+        $this->assertSame(EximSenderAcl::DENY, EximSenderAcl::verdict($map, $site, 'wordpress@shop.example', "noreply@{$name}"), 'a From at the server\'s name');
+        $this->assertSame(EximSenderAcl::DENY, EximSenderAcl::verdict($map, $site, "bounce@{$name}", 'wordpress@shop.example'), 'an envelope at the server\'s name');
+        $this->assertSame(EximSenderAcl::DENY, EximSenderAcl::verdict($map, $site, 'x@panel.host.example', 'x@panel.host.example'), 'the panel\'s domain');
+        $this->assertSame(EximSenderAcl::DENY, EximSenderAcl::verdict($map, $site, 'boss@victim.example', 'boss@victim.example'), 'a foreign domain');
+        $this->assertSame(EximSenderAcl::DENY, EximSenderAcl::verdict($map, $site, 'a@shop-ab12.panelalpha.online', 'a@shop-ab12.panelalpha.online'), 'a shared zone');
+        $this->assertSame(EximSenderAcl::ACCEPT, EximSenderAcl::verdict($map, $site, 'wordpress@shop.example', 'wordpress@shop.example'), 'its own domain');
+        $this->assertSame(EximSenderAcl::ACCEPT, EximSenderAcl::verdict($map, $site, 'a@www.shop.example', 'a@www.shop.example'), 'its own alias');
+        $this->assertSame(EximSenderAcl::ACCEPT, EximSenderAcl::verdict($map, $site, 'news@mail.shop.example', 'news@mail.shop.example'), 'a subdomain of its own');
+        $this->assertSame(EximSenderAcl::ACCEPT, EximSenderAcl::verdict($map, TestNetwork::container(20), "noreply@{$name}", "noreply@{$name}"), 'the panel keeps its own address');
+
+        $this->assertSame(
+            (string) file_get_contents(dirname(__DIR__, 4) . '/templates/config/exim/panelalpha/acl-data'),
+            $exim->senderAcl(),
+            'the shipped ACL is the one the engine writes'
+        );
+        $this->assertStringContainsString("  deny\n", $exim->senderAcl());
+        $this->assertStringContainsString('    message = ' . Exim::SENDER_REFUSAL . "\n", $exim->senderAcl());
+        $this->assertStringContainsString(
+            'CHECK_DATA_LOCAL_ACL_FILE = /etc/exim4/panelalpha/' . Exim::SENDER_ACL_FILE . "\n",
+            (string) file_get_contents(dirname(__DIR__, 4) . '/templates/config/exim/main.conf')
+        );
+    }
+
+    /** `mail.sender_domains_extra` lets one project send from a domain it does not host, and from nothing else. */
+    public function test_an_extra_sender_domain_is_accepted_and_any_other_still_refused(): void
+    {
+        Setting::set('default_ipv4', TestNetwork::public(10));
+        $alice = $this->makeUser('alice', [Settings::DETAIL_MAIL_SENDER_DOMAINS_EXTRA => ['brand.example']]);
+        $this->makeMainDomain($alice, 'shop.example');
+        $bob = $this->makeUser('bob');
+        $this->makeMainDomain($bob, 'bob.example');
+        $this->container('alice', TestNetwork::container(17));
+        $this->container('bob', TestNetwork::container(18));
+
+        $map = $this->exim()->senderMap();
+
+        $this->assertStringContainsString(TestNetwork::container(17) . "/domains shop.example : brand.example\n", $map);
+        $this->assertSame(EximSenderAcl::ACCEPT, EximSenderAcl::verdict($map, TestNetwork::container(17), 'news@brand.example', 'news@brand.example'));
+        $this->assertSame(EximSenderAcl::ACCEPT, EximSenderAcl::verdict($map, TestNetwork::container(17), 'a@mail.brand.example', 'a@mail.brand.example'));
+        $this->assertSame(EximSenderAcl::ACCEPT, EximSenderAcl::verdict($map, TestNetwork::container(17), 'a@shop.example', 'a@shop.example'));
+        $this->assertSame(EximSenderAcl::DENY, EximSenderAcl::verdict($map, TestNetwork::container(17), 'a@victim.example', 'a@victim.example'));
+        $this->assertSame(EximSenderAcl::DENY, EximSenderAcl::verdict($map, TestNetwork::container(17), 'a@brand.example', 'boss@victim.example'));
+        $this->assertSame(EximSenderAcl::DENY, EximSenderAcl::verdict($map, TestNetwork::container(18), 'a@brand.example', 'a@brand.example'), 'only the project it was given to');
+    }
+
+    /** `mail.any_sender` lifts the own-domain rule, never the names reserved for the server and the panel. */
+    public function test_any_sender_accepts_a_foreign_domain_but_never_the_panels_noreply(): void
+    {
+        Setting::set('default_ipv4', TestNetwork::public(10));
+        $name = $this->serverName();
+        $alice = $this->makeUser('alice', [
+            Settings::DETAIL_MAIL_ANY_SENDER => true,
+            Settings::DETAIL_MAIL_SENDER_DOMAINS_EXTRA => ['panel.host.example', $name],
+        ]);
+        $this->makeMainDomain($alice, 'shop.example');
+        $panel = $this->makeUser('panel', [User::DETAIL_SYSTEM => User::SYSTEM_ON]);
+        $this->makeMainDomain($panel, 'panel.host.example');
+        $this->container('alice', TestNetwork::container(17));
+        $this->container('panel', TestNetwork::container(20));
+        $this->pointHere('panel.host.example');
+        $site = TestNetwork::container(17);
+
+        $map = $this->exim()->senderMap();
+
+        $this->assertStringContainsString("{$site}/any yes\n", $map);
+        $this->assertSame(EximSenderAcl::ACCEPT, EximSenderAcl::verdict($map, $site, 'boss@victim.example', 'boss@victim.example'), 'a foreign domain');
+        $this->assertSame(EximSenderAcl::DENY, EximSenderAcl::verdict($map, $site, "noreply@{$name}", "noreply@{$name}"), 'the panel\'s noreply');
+        $this->assertSame(EximSenderAcl::DENY, EximSenderAcl::verdict($map, $site, 'boss@victim.example', "noreply@{$name}"), 'a From at the server\'s name');
+        $this->assertSame(EximSenderAcl::DENY, EximSenderAcl::verdict($map, $site, 'x@panel.host.example', 'x@panel.host.example'), 'the panel\'s domain, though listed as extra');
+        $this->assertSame(EximSenderAcl::DENY, EximSenderAcl::verdict($map, $site, 'a@x-1.panelalpha.online', 'a@x-1.panelalpha.online'), 'a shared zone');
+    }
+
+    /** The map lags a project's start by up to a minute: its mail waits for the next refresh instead of bouncing. */
+    public function test_a_sender_the_map_does_not_know_yet_is_deferred_not_refused(): void
+    {
+        Setting::set('default_ipv4', TestNetwork::public(10));
+        $this->makeMainDomain($this->makeUser('alice'), 'shop.example');
+        $exim = $this->exim();
+        $acl = $exim->senderAcl();
+
+        $this->assertSame(EximSenderAcl::DEFER, EximSenderAcl::verdict($exim->senderMap(), TestNetwork::container(17), 'a@shop.example', 'a@shop.example'));
+        $this->assertSame(EximSenderAcl::ACCEPT, EximSenderAcl::verdict($exim->senderMap(), TestNetwork::LOOPBACK, 'a@victim.example', 'a@victim.example'), 'the engine\'s own');
+        $this->assertStringStartsWith("# Written by the engine: a project's mail leaves only from its own domains.\n  defer\n", $acl);
+        $this->assertStringContainsString('    message = ' . Exim::SENDER_UNKNOWN . "\n  deny\n", $acl);
     }
 
     /** An account that is down lends its address to no one: the next container Docker starts there must not inherit it. */
@@ -77,21 +191,20 @@ class EximSenderMapTest extends TestCase
         $alice = $this->makeUser('alice');
         $this->makeMainDomain($alice, 'shop.example');
         Setting::set('default_ipv4', TestNetwork::public(10));
+        $name = $this->serverName();
 
-        $this->assertStringNotContainsString('shop.example', $this->exim()->senderMap());
-        $this->assertSame('server ' . str_replace('.', '-', TestNetwork::public(10)) . ".panelalpha.direct\n", $this->exim()->senderMap());
+        $this->assertSame("server {$name}\nreserved {$name}\n", $this->exim()->senderMap());
     }
 
-    /** A sender domain is not case sensitive, and the rewrite rule lowercases what it looks up. */
+    /** A sender domain is not case sensitive, and the ACL lowercases what it compares. */
     public function test_a_domain_is_written_lowercase(): void
     {
         $alice = $this->makeUser('alice');
         $this->makeMainDomain($alice, 'Shop.Example');
         $this->container('alice', TestNetwork::container(17));
         Setting::set('default_ipv4', TestNetwork::public(10));
-        $this->pointHere('shop.example');
 
-        $this->assertStringContainsString(TestNetwork::container(17) . "/shop.example allowed\n", $this->exim()->senderMap());
+        $this->assertStringContainsString(TestNetwork::container(17) . "/domains shop.example\n", $this->exim()->senderMap());
     }
 
     public function test_the_server_name_is_the_configured_sending_domain_the_certificate_name_then_the_address_zone(): void
@@ -105,7 +218,7 @@ class EximSenderMapTest extends TestCase
         $this->assertSame('panel.host.example', $this->exim()->senderName());
 
         Setting::set('cert_domain', '');
-        $this->assertSame(str_replace('.', '-', TestNetwork::public(10)) . '.panelalpha.direct', $this->exim()->senderName());
+        $this->assertSame($this->serverName(), $this->exim()->senderName());
     }
 
     /** Nothing to name the server with is no name at all: the rule then falls back to the reserved name. */
@@ -125,35 +238,58 @@ class EximSenderMapTest extends TestCase
         $this->makeMainDomain($alice, 'shop.example');
         $this->container('alice', TestNetwork::container(17));
         Setting::set('default_ipv4', TestNetwork::public(10));
-        $this->pointHere('shop.example');
         $exim = $this->exim(['sender_domain' => 'mail.host.example']);
 
         $exim->refreshSenderMap();
 
         $path = $this->tmpRoot . '/' . Exim::SENDER_MAP_DIR . '/' . Exim::SENDER_MAP_FILE;
         $this->assertSame("server mail.host.example\n"
-            . TestNetwork::container(17) . "/shop.example allowed\n", file_get_contents($path));
+            . "reserved mail.host.example\n"
+            . TestNetwork::container(17) . " project\n"
+            . TestNetwork::container(17) . "/domains shop.example\n", file_get_contents($path));
     }
 
-    /** Attaching a domain checks its format only: one that is not this server's must not keep its sender. */
-    public function test_an_attached_domain_that_does_not_resolve_here_gets_no_line(): void
+    /** Exim's ACL and rewrite open the map as Debian-exim: one only root can read refuses every message. */
+    public function test_the_map_is_written_readable_by_exim_over_an_owner_only_one(): void
     {
         $alice = $this->makeUser('alice');
         $this->makeMainDomain($alice, 'shop.example');
-        $this->makeMainDomain($alice, 'bank-example.com');
-        $this->addAlias($alice, 'shop.example', 'www.bank-example.com');
         $this->container('alice', TestNetwork::container(17));
         Setting::set('default_ipv4', TestNetwork::public(10));
-        $this->pointHere('shop.example');
+        $path = $this->tmpRoot . '/' . Exim::SENDER_MAP_DIR . '/' . Exim::SENDER_MAP_FILE;
+        mkdir(dirname($path), 0777, true);
+        file_put_contents($path, "server old.example\n");
+        chmod($path, 0600);
+
+        $this->exim(['sender_domain' => 'mail.host.example'])->refreshSenderMap();
+
+        clearstatcache();
+        $this->assertStringStartsWith("server mail.host.example\n", (string) file_get_contents($path));
+        $this->assertSame(0644, fileperms($path) & 0777);
+    }
+
+    /**
+     * A system project is held by the rewrite rule instead: it keeps its sender only on a domain shown to be this
+     * server's.
+     */
+    public function test_a_system_projects_domain_that_does_not_resolve_here_gets_no_line(): void
+    {
+        $panel = $this->makeUser('panel', [User::DETAIL_SYSTEM => User::SYSTEM_ON]);
+        $this->makeMainDomain($panel, 'panel.host.example');
+        $this->makeMainDomain($panel, 'bank-example.com');
+        $this->container('panel', TestNetwork::container(20));
+        Setting::set('default_ipv4', TestNetwork::public(10));
+        $this->pointHere('panel.host.example');
         $this->dns['bank-example.com'] = [TestNetwork::public2(80)];
 
         $map = $this->exim()->senderMap();
 
-        $this->assertStringContainsString(TestNetwork::container(17) . "/shop.example allowed\n", $map);
-        $this->assertStringNotContainsString('bank-example.com', $map);
+        $this->assertStringContainsString(TestNetwork::container(20) . " system\n", $map);
+        $this->assertStringContainsString(TestNetwork::container(20) . "/domains panel.host.example\n", $map);
+        $this->assertStringContainsString('reserved ' . $this->serverName() . " : bank-example.com : panel.host.example\n", $map);
     }
 
-    /** A name under the operator's own base domain is the operator's, wherever its DNS points. */
+    /** A name under the operator's own base domain is the operator's, and a project there sends from it. */
     public function test_a_domain_below_the_sites_base_domain_is_listed_without_asking_dns(): void
     {
         $alice = $this->makeUser('alice');
@@ -164,49 +300,42 @@ class EximSenderMapTest extends TestCase
 
         $map = $this->exim()->senderMap();
 
-        $this->assertStringContainsString(TestNetwork::container(17) . "/alice.sites.host.example allowed\n", $map);
+        $this->assertStringContainsString(TestNetwork::container(17) . "/domains alice.sites.host.example\n", $map);
         $this->assertSame([], $this->asked);
     }
 
-    public function test_a_panelalpha_online_domain_is_listed_only_while_a_tunnel_of_the_project_holds_it(): void
+    /** Many unrelated servers send under panelalpha.online and panelalpha.direct: no project sends from there. */
+    public function test_a_shared_zone_name_is_never_a_projects_sender_even_while_its_tunnel_holds_it(): void
     {
         $alice = $this->makeUser('alice');
-        $domain = $this->makeMainDomain($alice, 'shop-ab12.panelalpha.online');
+        $this->tunnelled($alice, $this->makeMainDomain($alice, 'shop-ab12.panelalpha.online'));
+        $this->makeMainDomain($alice, '10-0-0-1.panelalpha.direct');
         $this->container('alice', TestNetwork::container(17));
         Setting::set('default_ipv4', TestNetwork::public(10));
 
-        $this->assertStringNotContainsString('panelalpha.online', $this->exim()->senderMap());
+        $map = $this->exim()->senderMap();
 
-        Tunnel::create([
-            'domain_id' => $domain->id,
-            'user_id' => $alice->id,
-            'provider' => Tunnel::PROVIDER_PANELALPHA,
-            'hostname' => 'shop-ab12.panelalpha.online',
-            'details' => [],
-        ]);
-
-        $this->assertStringContainsString(
-            TestNetwork::container(17) . "/shop-ab12.panelalpha.online allowed\n",
-            $this->exim()->senderMap()
-        );
+        $this->assertStringNotContainsString('shop-ab12', $map);
+        $this->assertStringNotContainsString('10-0-0-1', $map);
+        $this->assertStringContainsString(TestNetwork::container(17) . " project\n", $map);
     }
 
-    /** The map is rewritten every minute; a domain's DNS is asked once in {@see Exim::SENDER_DNS_TTL_SECONDS}. */
+    /** The map is rewritten every minute; a system project's domain is asked of DNS once in {@see Exim::SENDER_DNS_TTL_SECONDS}. */
     public function test_a_domains_dns_answer_is_reused_between_refreshes(): void
     {
-        $alice = $this->makeUser('alice');
-        $this->makeMainDomain($alice, 'shop.example');
-        $this->container('alice', TestNetwork::container(17));
+        $panel = $this->makeUser('panel', [User::DETAIL_SYSTEM => User::SYSTEM_ON]);
+        $this->makeMainDomain($panel, 'panel.host.example');
+        $this->container('panel', TestNetwork::container(20));
         Setting::set('default_ipv4', TestNetwork::public(10));
-        $this->pointHere('shop.example');
+        $this->pointHere('panel.host.example');
 
         $this->exim()->senderMap();
         $this->exim()->senderMap();
 
-        $this->assertSame(['shop.example'], $this->asked);
+        $this->assertSame(['panel.host.example'], $this->asked);
     }
 
-    /** The rewrite rule reads `<address>/<domain>`: the address is the one the account container sends from. */
+    /** The map is keyed by the address the account container sends from. */
     public function test_the_address_is_the_accounts_own_ip_on_the_tenant_network(): void
     {
         $address = TestNetwork::container(17);
@@ -230,6 +359,22 @@ class EximSenderMapTest extends TestCase
             'none' => ['IPAddress' => '2001:db8::5'],
         ])));
         $this->assertNull(Exim::senderAddress('not json'));
+    }
+
+    private function serverName(): string
+    {
+        return str_replace('.', '-', TestNetwork::public(10)) . '.panelalpha.direct';
+    }
+
+    private function tunnelled(User $user, Domain $domain): void
+    {
+        Tunnel::create([
+            'domain_id' => $domain->id,
+            'user_id' => $user->id,
+            'provider' => Tunnel::PROVIDER_PANELALPHA,
+            'hostname' => $domain->domain,
+            'details' => [],
+        ]);
     }
 
     private function pointHere(string ...$domains): void
@@ -371,6 +516,15 @@ class EximSenderMapTest extends TestCase
                         if (! is_dir($target)) {
                             mkdir($target, 0777, true);
                         }
+                    }
+
+                    /** As the real one does: an owner-only staged copy, given $chmod, renamed over $path. */
+                    public function writeFileReplacingPath(string $path, string $contents, ?string $chown = null, ?string $chmod = null): void
+                    {
+                        $staged = $path . '.tmp-staged';
+                        $this->filePutContents($staged, $contents);
+                        chmod($staged, $chmod !== null ? (int) octdec($chmod) : 0600);
+                        rename($staged, $path);
                     }
 
                     public function filePutContents(

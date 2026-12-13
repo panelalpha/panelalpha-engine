@@ -176,6 +176,34 @@ Unsuspend this project.
 
 A suspended project is also skipped by the engine's automatic health checks, because an application stopped deliberately is not a fault to report.
 
+Its FTP and SFTP accounts stop logging in as well, and the sessions already open end. The accounts, their passwords and their keys are kept: after the unsuspend the same logins work again.
+
+To end the file logins of a project without taking its sites offline, for example when its owner leaves, turn them off on their own:
+
+```text
+Turn off the FTP and SFTP logins of this project.
+Turn them back on.
+```
+
+While the project is suspended its file logins stay off, even when they are turned on; the unsuspend brings them back.
+
+While it is suspended, an API or MCP token cannot change it: its files, databases, cron jobs, FTP and SFTP accounts, domains, deploys and WordPress are refused with `project_suspended` until it is unsuspended. Reading it still works, and so do unsuspending, deleting, changing its limits or settings, backing it up, copying it (a clone, a staging copy or a template), cancelling a deploy and stopping its containers. A push from a staging copy into it is refused. Your own `pae` commands on the server are not affected.
+
+## Maintenance mode
+
+Maintenance mode is the planned-work switch. nginx-proxy answers `503` with a maintenance page for the project's domains, sets `Retry-After`, and leaves the application's containers running. Unlike suspension it does not touch phpMyAdmin or the database. A suspended project shows the suspension page, whether it is in maintenance or not.
+
+A custom HTML page is optional; without one the engine serves its own. Visitors from listed IP addresses or CIDR ranges, and browsers holding the bypass cookie, reach the application instead. The cookie is returned when maintenance is turned on and can be rotated.
+
+```text
+Put this project into maintenance mode until tomorrow at 06:00.
+Turn off maintenance mode for this project.
+```
+
+`ends_at` is honoured to the minute by a scheduled command, so a window ends without another call. Projects in maintenance are skipped by the automatic health report, because the proxy's `503` is deliberate and not a fault. A Cloudflare tunnel of the project is sent through nginx-proxy while maintenance is on, so its visitors get the page too.
+
+Maintenance mode needs nginx-proxy in front of the site. With your own webserver at the edge (see [Request flow](request-flow.md#keep-your-webserver-at-the-edge)), a Docker or git project can still go into maintenance, because the internal nginx-proxy routes it; a PHP site is served by your webserver itself and answers `409`. This is not WordPress's own maintenance mode (`wp_maintenance_set`), which WordPress shows from inside the site.
+
 ## Protecting
 
 A project can be marked protected. While it is, an assistant or any other tool using a token cannot delete the project, suspend it, stop or restart it, rebuild or redeploy it, change its environment variables or push into it. The engine refuses with `project_protected` and nothing runs. Starting it (`up`) is refused too when that would write its run file again from the compose file, so environment variables saved without applying them cannot be applied that way.
@@ -276,9 +304,24 @@ In PHP, read them with `getenv('PA_SMTP_HOST')` and `getenv('PA_SMTP_PORT')`. Th
 
 A project deployed from your own Docker Compose file receives both in `.env.panelalpha`, which the engine's app service loads after `.env`, so a value of either name in your own `.env` or in the project's environment variables does not replace it. Names starting with `PA_` belong to the engine here too.
 
+The relay takes up to 100 connections at once, at most 10 from one project's address, and keeps the last 10 for the engine and the panel it hosts, so a site that holds connections open slows only itself. A bounce the relay cannot deliver is dropped at the first queue run after an hour, and any other message frozen in its queue after a day.
+
 The address is only the relay. Whether the message arrives is decided by the outgoing-mail settings: the smarthost or relay configured for the server, and the sender domain's SPF, DKIM and DMARC records. Mail a domain has no records for is refused, bounced or filed as spam by the receiver.
 
-**The relay decides which sender address leaves.** A message whose sender address is at a domain this project owns, one of its domains or aliases, leaves unchanged: the envelope sender and the `From:`, `Reply-To:` and `Sender:` headers all keep that address, and the display name in front of it. Adding a domain to a project checks only how the name is written, so the relay keeps a domain only when the engine can show it is this server's: it is below the server's sites base domain or its own name (`cert_domain`, else its `.panelalpha.direct` name), a tunnel of the project holds it (the only way a `panelalpha.online` name counts), or its A or AAAA record names one of this server's addresses. The engine checks every minute and asks DNS about a domain at most every 10 minutes, so a domain whose DNS was pointed here a moment ago keeps its sender within about 10 minutes, and one pointed away loses it as quickly. Any other sender address is replaced by the same mailbox name at the server's own sending name: the sender domain set in the server's mail settings, else the name the server's own certificate is issued for, else the address-derived `.panelalpha.direct` name of the server; a server with none of the three sends as `panelalpha-sender.invalid`, a reserved name no receiver accepts, and never as the mail service's internal host name. A project cannot send as another project's domain, as a domain nobody here serves or as someone else's domain it added without pointing it here, so a receiver is never asked to verify a domain that is not this server's.
+**A project sends mail only from its own domains.** The relay passes a project's message only when both its envelope sender and its `From:` address are at one of the project's own domains: its main domain, an alias or an additional domain, or a subdomain of one of them (`news.shop.example` for `shop.example`). A domain under the server's own sites base domain counts as the project's own. Anything else is refused with `550 Sender domain is not a domain of this project`, and the application sees the refusal at once. The relay changes no address: a message that passes keeps its envelope sender and its `From:`, `Reply-To:` and `Sender:` headers as the application wrote them. A message with more than one `From:` address is refused, and a bounce (an empty envelope sender) passes when its `From:` is the project's own. Three kinds of sender are never a project's, whatever the settings below say: a name under `panelalpha.online` or `panelalpha.direct`, zones many unrelated servers share, even when it is the project's own domain; the server's own sending name; and any domain of a system project, such as the panel the engine hosts, so no site can send as the panel's own notification address.
+
+The engine itself and a system project keep their senders as before. A sender at a system project's own domain leaves unchanged when the engine can show the domain is this server's: it is below the server's sites base domain or its own name, a tunnel of the project holds it, or its A or AAAA record names one of this server's addresses (asked at most every 10 minutes). Any other sender of theirs leaves at the server's own sending name: the sender domain set in the server's mail settings, else the name the server's own certificate is issued for, else the address-derived `.panelalpha.direct` name of the server. A server with none of the three sends as `panelalpha-sender.invalid`, a reserved name no receiver accepts.
+
+The relay learns the projects' domains and addresses every minute. A message from a project started since then is deferred with `451` and passes when the application retries; a domain added a moment ago is refused until the next minute.
+
+**A contact form sends from the project's own address.** Put the visitor's address in `Reply-To:`, not in `From:`: send as `noreply@shop.example` (or any address at the project's domain) with `Reply-To: visitor@example.org`, and a reply still reaches the visitor. A form that sends as the visitor is refused.
+
+**Sending from other domains.** Two project settings widen the rule for one project. They are set over the Engine API (`PUT /projects/{name}/settings/{key}` with `{"value": "..."}`, MCP `project_setting_set`) or with `pae project:settings:set` on the server, and cleared with `DELETE /projects/{name}/settings/{key}` (MCP `project_setting_delete`) or `pae project:settings:unset`. A token limited to projects can read them, and is refused a change with `403 setting_operator_only`. Both are empty by default, which is the rule above.
+
+- `mail.sender_domains_extra`: domain names, separated by commas, the project may also send from, each with its subdomains: `brand.example,shop.example.org`. Each must be a domain name: an IP address, a wildcard (`*.example.com`; subdomains are always included) or a name under `panelalpha.online` or `panelalpha.direct` is refused with `422`, and the list is stored only when every name passes. Setting it again replaces the list.
+- `mail.any_sender`: `on` lets the project send from any domain except the three above; `off` returns it to the rule.
+
+A change applies from the next message. The relay reads the list for every message from a file the engine replaces in one step, so nothing restarts and no message in flight is affected.
 
 What the receiver still checks, and the engine does not give it: an SPF record for that sending domain that names this server's address or the relay's, a DKIM signature from this server or its relay, and a reverse DNS name (PTR) on the address the message leaves from. Publish SPF, DKIM and DMARC for every domain a project sends as, as [the mail DNS records](domains-and-ssl.md#mail-from-a-domain) describes, and give the server's own address a PTR that names it; without them the message leaves with a sender that exists and resolves, and a receiver may still refuse it or file it as spam.
 
@@ -314,7 +357,7 @@ Memory limits are the ones that bite. A build that runs out of memory fails with
 
 **A build gets the server's build memory, not the whole server.** When `DEPLOY_BUILD_MEMORY` in `.env-core` is left empty, the default, a build gets 8192 MB. Set or not, it never gets more than half the server's RAM, nor the server's RAM less `DEPLOY_ENGINE_MEMORY` (512 MB by default). Setting `DEPLOY_BUILD_MEMORY` fixes the figure for every build on the server, up to that ceiling. Whatever the figure, if memory runs out while a build runs, the build is what the kernel stops first, before the application.
 
-Frontend assets, Java, Rust and PHP dependencies are often built on the server, in a separate build container, before the application starts. That build does not use the project's memory limit: it gets the build memory above, and only one such build runs at a time. The deploy log states the figure, and where it came from, in a line starting `Host build container memory`.
+Frontend assets, Java, Rust and PHP dependencies are often built before the application starts, in a separate build container inside the project. That build gets the build memory above, but never more than the project's own memory limit, and only one such build runs on the server at a time. The deploy log states the figure, and where it came from, in a line starting `Build container memory`.
 
 The image a project builds itself, from its `Dockerfile`, its compose file or an automatic build, is built inside the project. It gets the same build memory, but never more than the project's own memory limit. The deploy log states the figure in a line starting `Image build memory`.
 
@@ -386,7 +429,7 @@ The project is protected. Turn it off on the server, then ask again: [Protecting
 The application reads that value while it is being built, so it needs a rebuild. See [Environment variables](#environment-variables).
 
 **I raised the memory limit and the application still runs out.**
-You did not rebuild, or the application needs more than the limit you set. See [Limits](#limits). The application gets a little less than the number you chose. If it is the *build* that runs out, check the deploy log for `Host build container memory` or `Image build memory`: they say how much the build was given and why. See [Limits](#limits).
+You did not rebuild, or the application needs more than the limit you set. See [Limits](#limits). The application gets a little less than the number you chose. If it is the *build* that runs out, check the deploy log for `Build container memory` or `Image build memory`: they say how much the build was given and why. See [Limits](#limits).
 
 **The assistant says stored secrets cannot be decoded.**
 Ask the assistant to list the affected secrets and check the engine's system information. The engine's encryption key, `APP_KEY` in `/opt/panelalpha/shared-hosting/.env-core`, may be invalid or may have changed since the secrets were stored. The project's environment variables, Git token, Cloudflare token, registry login or site password then read as empty, and the next save of the project, a redeploy included, stores them empty. Put the previous `APP_KEY` back before you change or redeploy the project. If you no longer have it, ask the assistant to set each named secret again. The application's database password is the exception: it is kept, and deploys are refused until it can be read, because a new one would lock the application out of its own database.

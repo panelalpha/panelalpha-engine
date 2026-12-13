@@ -16,7 +16,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Description(<<<'MARKDOWN'
     Send a test email via Exim
 
-    exit_code 0 only means Exim accepted the message. status says what happened to it: delivered, deferred (still queued; Exim retries it), failed (bounced), not_sent (Exim did not take it) or unknown; reason is the Exim log line for a deferral or a bounce. A `config` sent here is merged into the stored mail config and the Exim config rebuilt before the send, so it is not a throwaway: omit `config` to test the settings already stored, or expect the host's mail to run on what you send.
+    exit_code 0 only means Exim accepted the message. status says what happened to it: delivered, deferred (still queued; Exim retries it), failed (bounced), not_sent (Exim did not take it) or unknown; reason is the Exim log line for a deferral or a bounce. A `config` is used for this send only: it is merged over the stored mail config and applied for the send, and the stored config is applied again afterwards; nothing is saved. Omit it to test the settings already stored. A relay on loopback, link-local or the unspecified address, or on one of the engine's own ports, is refused, and a peer that does not answer as an SMTP server is not quoted.
     MARKDOWN)]
 #[IsDestructive]
 class SystemTestEmailSendTool extends ApiTool
@@ -48,8 +48,8 @@ class SystemTestEmailSendTool extends ApiTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'email' => $schema->string()->required(),
-            'config' => $schema->object()->description('Merged into the stored mail config and applied (Exim rebuilt) before the send; a field left out keeps its stored value, and so does a password or API token sent as null.'),
+            'email' => $schema->string()->max(254)->required(),
+            'config' => $schema->object()->description('Used for this send only, merged over the stored mail config, which is applied again afterwards; a field left out takes its stored value, and so does a password or API token sent as null. Nothing is saved.'),
         ];
     }
 }

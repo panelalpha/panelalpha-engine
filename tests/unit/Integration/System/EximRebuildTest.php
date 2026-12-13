@@ -2,13 +2,17 @@
 
 namespace Tests\Integration\System;
 
+use App\Exceptions\ProblemException;
 use App\Lib\Deploy\Compose\ComposeEnvironment;
 use App\Models\Setting;
-use App\Models\Tunnel;
+use App\Models\User;
 use App\System;
 use App\System\Filesystem;
 use App\System\Project\Dind\TenantEgressGuard;
 use App\System\Services\Exim;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Sleep;
 use Symfony\Component\Process\Process;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\LocalRoot;
@@ -45,6 +49,48 @@ class EximRebuildTest extends TestCase
         $this->assertInstanceOf(Exim::class, $system->exim());
     }
 
+    /** Two update-exim4.conf runs share one temp file in the mail container: the files and the run are one at a time. */
+    public function test_a_rebuild_holds_the_config_lock_while_it_writes_and_applies(): void
+    {
+        $system = $this->recordingSystem();
+        $lockFree = [];
+        $system->onExec = static function () use (&$lockFree): void {
+            $lock = Cache::lock(Exim::CONFIG_LOCK, 1);
+            $lockFree[] = $lock->get();
+            $lock->release();
+        };
+        $exim = $this->eximWithConfig($system, ['smarthost_provider' => 'smtp', 'smtp_host' => 'relay.example.com', 'smtp_port' => '25']);
+
+        $exim->rebuildEximConfig();
+
+        $this->assertSame(['update-exim4.conf', 'exim4-restart'], $system->journal);
+        $this->assertSame([false, false], $lockFree);
+        $this->assertTrue(Cache::lock(Exim::CONFIG_LOCK, 1)->get(), 'the lock outlived the rebuild');
+    }
+
+    public function test_a_rebuild_that_waited_out_another_one_is_refused_without_writing(): void
+    {
+        Carbon::setTestNow(Carbon::now());
+        Sleep::fake(syncWithCarbon: true);
+        $this->assertTrue(Cache::lock(Exim::CONFIG_LOCK, 600)->get());
+        $system = $this->recordingSystem();
+        $exim = $this->eximWithConfig($system, ['smarthost_provider' => 'smtp', 'smtp_host' => 'relay.example.com', 'smtp_port' => '25']);
+
+        foreach (['rebuildEximConfig', 'rebuildNetworks'] as $method) {
+            try {
+                $exim->{$method}();
+                $this->fail("{$method} ran while another change held the lock");
+            } catch (ProblemException $e) {
+                $this->assertSame(409, $e->status);
+                $this->assertSame(Exim::CONFIG_BUSY, $e->problems[0]['code']);
+            }
+        }
+
+        Carbon::setTestNow();
+        $this->assertSame([], $system->requests);
+        $this->assertFileDoesNotExist($this->tmpRoot . '/config/exim/update-exim4.conf.conf');
+    }
+
     public function test_rebuild_sendgrid_writes_files_and_reloads_mail(): void
     {
         $system = $this->recordingSystem();
@@ -68,7 +114,7 @@ class EximRebuildTest extends TestCase
         $rewrite = file_get_contents($this->tmpRoot . '/config/exim/rewrite.conf');
         $this->assertStringContainsString('panelalpha/senders', $rewrite);
         $this->assertStringNotContainsString('${address:$header_from:}', $rewrite);
-        $this->assertSame("server example.com\n", file_get_contents($this->tmpRoot . '/config/exim/panelalpha/senders'));
+        $this->assertSame("server example.com\nreserved example.com\n", file_get_contents($this->tmpRoot . '/config/exim/panelalpha/senders'));
 
         $transport = file_get_contents($this->tmpRoot . '/config/exim/transport.conf');
         $this->assertStringNotContainsString('REMOTE_SMTP_SMARTHOST_PROTOCOL', $transport);
@@ -81,9 +127,8 @@ class EximRebuildTest extends TestCase
     }
 
     /**
-     * passwd.client is plain text, not HTML: `{{ }}` used to escape the secret,
-     * so Exim sent `p&amp;ss&#039;1` and the smarthost rejected the login while
-     * the settings API reported success.
+     * passwd.client is plain text, not HTML: `{{ }}` would escape the secret,
+     * so Exim would send `p&amp;ss&#039;1` and the smarthost reject the login.
      */
     public function test_a_password_with_html_specials_is_written_byte_for_byte(): void
     {
@@ -179,7 +224,7 @@ class EximRebuildTest extends TestCase
         $this->assertStringContainsString('REMOTE_SMTP_SMARTHOST_PROTOCOL = smtps', $transport);
     }
 
-    /** Exim splits dc_smarthost on single colons: measured, a plain IPv6 address was routed to host `2001`. */
+    /** Exim splits dc_smarthost on single colons, so a plain IPv6 address routes to host `2001`. */
     public function test_an_ipv6_smarthost_is_bracketed_with_its_colons_doubled(): void
     {
         $this->assertSame('[2001::db8::::25]::587', Exim::smarthost('2001:db8::25', '587'));
@@ -362,40 +407,145 @@ class EximRebuildTest extends TestCase
 
         $this->assertSame([], $system->journal);
         $this->assertSame([], $system->requests);
-        $this->assertSame("server mail.example.net\n", file_get_contents($this->tmpRoot . '/config/exim/panelalpha/senders'));
+        $this->assertSame("server mail.example.net\nreserved mail.example.net\n", file_get_contents($this->tmpRoot . '/config/exim/panelalpha/senders'));
+    }
+
+    /** An update's full rebuild puts right a map whose contents are current but that only root can read. */
+    public function test_a_rebuild_makes_an_unchanged_owner_only_map_readable_by_exim(): void
+    {
+        $exim = $this->eximWithConfig($this->recordingSystem(), ['sender_domain' => 'mail.example.net']);
+        $exim->refreshSenderMap();
+        $path = $this->tmpRoot . '/config/exim/panelalpha/senders';
+        chmod($path, 0600);
+
+        $exim->rebuildEximConfig();
+
+        clearstatcache();
+        $this->assertSame("server mail.example.net\nreserved mail.example.net\n", file_get_contents($path));
+        $this->assertSame(0644, fileperms($path) & 0777);
     }
 
     /**
-     * The whole rule, as Exim reads it beside the map written with it: a sender at `<address>/<domain>` in the map keeps
-     * its address, any other leaves at the map's `server` name, and at the server's name where the map has none.
+     * The whole rule, as Exim reads it beside the map written with it: a project's sender is kept (the DATA ACL refuses
+     * one that is not its own); the engine's and a system project's sender is kept on a domain the map lists for its
+     * address, and any other leaves at the map's `server` name, or at the server's name where the map has none.
      */
-    public function test_the_written_rule_reads_the_map_written_with_it_and_falls_back_to_the_servers_name(): void
+    public function test_the_written_rule_keeps_a_projects_sender_and_names_the_server_for_the_engine_and_the_panel(): void
     {
         $alice = $this->makeUser('alice');
-        $domain = $this->makeMainDomain($alice, 'shop-ab12.panelalpha.online');
-        Tunnel::create([
-            'domain_id' => $domain->id,
-            'user_id' => $alice->id,
-            'provider' => Tunnel::PROVIDER_PANELALPHA,
-            'hostname' => 'shop-ab12.panelalpha.online',
-            'details' => [],
-        ]);
+        $this->makeMainDomain($alice, 'shop.example');
         $system = $this->recordingSystem(['alice' => TestNetwork::container(17)]);
 
         $this->eximWithConfig($system, ['sender_domain' => 'mail.host.example'])->rebuildEximConfig();
 
         $map = '/etc/exim4/panelalpha/senders';
         $this->assertSame(
-            '* "${if and{{exists{' . $map . '}}{eq{${lookup{$sender_host_address/${lc:$domain}}lsearch{' . $map . '}{allowed}{}}}{allowed}}}'
+            '* "${if and{{exists{' . $map . '}}{def:sender_host_address}{!match_ip{$sender_host_address}{<; ' . TestNetwork::LOOPBACK_CIDR . ' ; ::1}}'
+            . '{!eq{${lookup{$sender_host_address}lsearch{' . $map . '}{$value}{}}}{system}}}'
             . '{$local_part@$domain}'
-            . '{$local_part@${if exists{' . $map . '}{${lookup{server}lsearch{' . $map . '}{$value}{mail.host.example}}}{mail.host.example}}}}" Ffrs',
+            . '{${if inlisti{$domain}{${if exists{' . $map . '}{${lookup{$sender_host_address/domains}lsearch{' . $map . '}{$value}{}}}{}}}'
+            . '{$local_part@$domain}'
+            . '{$local_part@${if exists{' . $map . '}{${lookup{server}lsearch{' . $map . '}{$value}{mail.host.example}}}{mail.host.example}}}}}}" Ffrs',
             $this->ruleLine((string) file_get_contents($this->tmpRoot . '/config/exim/rewrite.conf'))
         );
         $this->assertSame(
-            "server mail.host.example\n" . TestNetwork::container(17) . "/shop-ab12.panelalpha.online allowed\n",
+            "server mail.host.example\nreserved mail.host.example\n"
+            . TestNetwork::container(17) . " project\n"
+            . TestNetwork::container(17) . "/domains shop.example\n",
             file_get_contents($this->tmpRoot . '/config/exim/panelalpha/senders'),
-            'the keys the rule looks up: `server`, and the sending host\'s address with the lowercased domain'
+            'the keys the rule and the ACL look up: `server`, `reserved` and the sending host\'s address'
         );
+    }
+
+    /** The ACL that refuses a project's foreign sender is written beside the map, and Exim reads it through main.conf. */
+    public function test_the_sender_acl_is_written_beside_the_map_and_included_by_the_main_options(): void
+    {
+        $system = $this->recordingSystem();
+
+        $this->eximWithConfig($system, ['sender_domain' => 'mail.host.example'])->rebuildEximConfig();
+
+        $this->assertSame(
+            file_get_contents(dirname(__DIR__, 4) . '/templates/config/exim/panelalpha/acl-data'),
+            file_get_contents($this->tmpRoot . '/config/exim/panelalpha/acl-data')
+        );
+        $this->assertSame(
+            '/etc/exim4/panelalpha/' . Exim::SENDER_ACL_FILE,
+            $this->mainOption((string) file_get_contents($this->tmpRoot . '/config/exim/main.conf'), 'CHECK_DATA_LOCAL_ACL_FILE')
+        );
+    }
+
+    /**
+     * One address holds only part of the relay's connections, and some are always kept for the panel, so idle
+     * connections from one site cannot refuse every other sender.
+     */
+    public function test_one_address_holds_only_part_of_the_relays_connections_and_the_panel_always_has_some_left(): void
+    {
+        $this->makeUser('alice');
+        $this->makeUser('panel', [User::DETAIL_SYSTEM => User::SYSTEM_ON]);
+        $system = $this->recordingSystem(['alice' => TestNetwork::container(17), 'panel' => TestNetwork::container(20)]);
+
+        $this->eximWithConfig($system, ['sender_domain' => 'mail.host.example'])->rebuildEximConfig();
+
+        $this->assertFileExists($this->tmpRoot . '/config/exim/main.conf');
+        $main = (string) file_get_contents($this->tmpRoot . '/config/exim/main.conf');
+        $max = $this->mainOption($main, 'smtp_accept_max');
+        $perHost = $this->mainOption($main, 'smtp_accept_max_per_host');
+        $reserve = $this->mainOption($main, 'smtp_accept_reserve');
+        $this->assertGreaterThan(0, (int) $perHost);
+        $this->assertLessThan((int) $max, (int) $perHost);
+        $this->assertGreaterThan(0, (int) $reserve);
+        $this->assertLessThanOrEqual((int) $max - (int) $perHost, (int) $reserve);
+        $reserved = array_map('trim', explode(';', (string) preg_replace('/^<;/', '', $this->mainOption($main, 'smtp_reserve_hosts'))));
+        $this->assertContains(TestNetwork::container(20), $reserved, 'the panel\'s address');
+        $this->assertContains(TestNetwork::LOOPBACK, $reserved);
+        $this->assertNotContains(TestNetwork::container(17), $reserved, 'a site is not kept connections');
+        $this->assertSame(['update-exim4.conf', 'exim4-restart'], $system->journal);
+    }
+
+    /**
+     * The macros Debian's options read drop a frozen bounce within the hour and any frozen message within a day, so
+     * failed site mail does not pile up. They take effect only in a file read before Debian's options.
+     */
+    public function test_failed_bounces_and_frozen_mail_leave_the_queue_within_a_day(): void
+    {
+        $system = $this->recordingSystem();
+
+        $this->eximWithConfig($system, ['sender_domain' => 'mail.host.example'])->rebuildEximConfig();
+
+        $this->assertFileExists($this->tmpRoot . '/config/exim/main.conf');
+        $main = (string) file_get_contents($this->tmpRoot . '/config/exim/main.conf');
+        $this->assertSame('1d', $this->mainOption($main, 'MAIN_TIMEOUT_FROZEN_AFTER'));
+        $this->assertSame('1h', $this->mainOption($main, 'MAIN_IGNORE_BOUNCE_ERRORS_AFTER'));
+        $compose = (string) file_get_contents(dirname(__DIR__, 4) . '/docker-compose.yml');
+        $this->assertMatchesRegularExpression(
+            '#\./config/exim/main\.conf:/etc/exim4/conf\.d/main/000_[a-z_]+\n#',
+            $compose,
+            'mounted before Debian\'s 02_exim4-config_options, which sets timeout_frozen_after itself otherwise'
+        );
+    }
+
+    /** The every-minute refresh restarts Exim only when the address a system project sends from moved. */
+    public function test_the_minute_refresh_restarts_exim_only_when_the_panels_address_moved(): void
+    {
+        $this->makeUser('panel', [User::DETAIL_SYSTEM => User::SYSTEM_ON]);
+        $this->eximWithConfig($this->recordingSystem(['panel' => TestNetwork::container(20)]), [])->rebuildEximConfig();
+
+        $unchanged = $this->recordingSystem(['panel' => TestNetwork::container(20)]);
+        $this->eximWithConfig($unchanged, [])->refreshSenders();
+        $this->assertSame([], $unchanged->journal);
+
+        $moved = $this->recordingSystem(['panel' => TestNetwork::container(21)]);
+        $this->eximWithConfig($moved, [])->refreshSenders();
+        $this->assertSame(['update-exim4.conf', 'exim4-restart'], $moved->journal);
+        $this->assertStringContainsString(TestNetwork::container(21) . "\n", (string) file_get_contents($this->tmpRoot . '/config/exim/main.conf'));
+        $this->assertStringContainsString(TestNetwork::container(21) . ' ' . Exim::SENDER_SYSTEM . "\n", (string) file_get_contents($this->tmpRoot . '/config/exim/panelalpha/senders'));
+    }
+
+    private function mainOption(string $main, string $name): string
+    {
+        $this->assertSame(1, preg_match('/^' . preg_quote($name, '/') . ' = (.*)$/m', $main, $m), "{$name} is set");
+
+        return trim($m[1]);
     }
 
     /**
@@ -448,7 +598,7 @@ class EximRebuildTest extends TestCase
         $this->eximWithConfig($system, [])->rebuildEximConfig();
 
         $rule = $this->ruleLine((string) file_get_contents($this->tmpRoot . '/config/exim/rewrite.conf'));
-        $this->assertStringContainsString('{$value}{' . Exim::UNNAMED_SENDER . '}}}{' . Exim::UNNAMED_SENDER . '}}}}" Ffrs', $rule);
+        $this->assertStringContainsString('{$value}{' . Exim::UNNAMED_SENDER . '}}}{' . Exim::UNNAMED_SENDER . '}}}}}}" Ffrs', $rule);
         $this->assertStringNotContainsString('primary_hostname', $rule);
         $this->assertStringNotContainsString('palocal', $rule);
     }
@@ -468,7 +618,7 @@ class EximRebuildTest extends TestCase
      * The files the installer copies are what Exim reads until a rebuild: they may not name a domain that does not
      * exist or trust the message's own From header, which any submitter sets.
      */
-    public function test_the_shipped_exim_samples_keep_a_project_its_own_domain_and_rewrite_the_rest(): void
+    public function test_the_shipped_exim_samples_keep_a_projects_sender_and_refuse_a_foreign_one(): void
     {
         $dir = dirname(__DIR__, 4) . '/templates/config/exim';
 
@@ -486,6 +636,13 @@ class EximRebuildTest extends TestCase
         $this->assertStringNotContainsString('$primary_hostname', $rewrite, 'the mail container\'s own name is no one\'s domain');
         $this->assertStringNotContainsString('$header_from', $rewrite);
         $this->assertStringNotContainsString('panelalpha.engine', $rewrite);
+
+        $acl = file_get_contents($dir . '/panelalpha/acl-data');
+        $this->assertNotFalse($acl);
+        $this->assertStringContainsString('/etc/exim4/panelalpha/senders', $acl);
+        $this->assertStringContainsString("  deny\n", $acl);
+        $this->assertStringContainsString('message = ' . Exim::SENDER_REFUSAL, $acl);
+        $this->assertStringContainsString('CHECK_DATA_LOCAL_ACL_FILE = /etc/exim4/panelalpha/acl-data', (string) file_get_contents($dir . '/main.conf'));
     }
 
     /**
@@ -650,6 +807,8 @@ class EximRebuildTest extends TestCase
             /** @var list<list<string>> */
             public array $requests = [];
 
+            public ?\Closure $onExec = null;
+
             /** @param array<string, string> $accounts */
             public function __construct(
                 private string $engineRoot,
@@ -669,6 +828,9 @@ class EximRebuildTest extends TestCase
 
             public function exec(string|array $cmd, array $env = [], int $timeout = 600): string
             {
+                if ($this->onExec !== null) {
+                    ($this->onExec)();
+                }
                 $argv = (array) $cmd;
                 $this->requests[] = $argv;
                 $this->execJournal[] = implode(' ', $argv);
@@ -737,6 +899,15 @@ class EximRebuildTest extends TestCase
                         if (!is_dir($target)) {
                             mkdir($target, 0777, true);
                         }
+                    }
+
+                    /** As the real one does: an owner-only staged copy, given $chmod, renamed over $path. */
+                    public function writeFileReplacingPath(string $path, string $contents, ?string $chown = null, ?string $chmod = null): void
+                    {
+                        $staged = $path . '.tmp-staged';
+                        $this->filePutContents($staged, $contents);
+                        chmod($staged, $chmod !== null ? (int) octdec($chmod) : 0600);
+                        rename($staged, $path);
                     }
 
                     /** Writes as `cp` does: into a directory found at the path. */

@@ -6,9 +6,10 @@ use App\Lib\Domains\DomainPlan;
 use Closure;
 
 /**
- * Whether the engine can show that a domain is this server's, so a project may send mail as it. Attaching a domain
- * checks only its format, so attaching proves nothing: a name counts when it is below one of the engine's own project
- * domain bases, when a tunnel of the project holds it, or when its A or AAAA records name one of this server's addresses.
+ * Whether the engine can show that a domain is this server's, so a system project's mail keeps it as its sender.
+ * Attaching a domain checks only its format, so attaching proves nothing: a name counts when it is below one of the
+ * engine's own project domain bases, when a tunnel of the project holds it, or when its A or AAAA records name one of
+ * this server's addresses.
  */
 final class SenderDomainGate
 {

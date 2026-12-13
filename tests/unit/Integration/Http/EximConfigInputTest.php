@@ -9,8 +9,12 @@ use App\Mcp\Tools\Api\System\SystemEximConfigSetTool;
 use App\Mcp\Tools\Api\System\SystemTestEmailSendTool;
 use App\Models\Setting;
 use App\Rules\EximSecret;
+use App\System\Services\Exim;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Sleep;
 use Laravel\Mcp\Request as McpRequest;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\InMemoryDatabase;
@@ -48,7 +52,7 @@ class EximConfigInputTest extends TestCase
     public static function badValues(): array
     {
         return [
-            // Ended update-exim4.conf's `s|...|...|`: a raw sed error, answered 500.
+            // Ends update-exim4.conf's `s|...|...|`.
             'host with a pipe' => ['smtp_host', 'smtp.example.com| cat /etc/passwd'],
             // update-exim4.conf's list separator: a second smarthost.
             'host with a semicolon' => ['smtp_host', 'smtp.example.com; rm -rf /'],
@@ -75,6 +79,17 @@ class EximConfigInputTest extends TestCase
             'sendgrid token with a newline' => ['sendgrid_api_token', "sg-token\nx"],
             'smtp_password with a null byte' => ['smtp_password', "secret\0x"],
             'a misspelt smarthost provider' => ['smarthost_provider', 'sendgird'],
+            // Exim connects from the host's network, and a test answered with what the peer said: a port scanner.
+            'relay on loopback' => ['smtp_host', TestNetwork::LOOPBACK],
+            'relay named localhost' => ['smtp_host', 'localhost'],
+            'relay on the metadata address' => ['smtp_host', TestNetwork::METADATA],
+            'relay on the unspecified address' => ['smtp_host', TestNetwork::ANY],
+            'relay on IPv6 loopback' => ['smtp_host', '::1'],
+            'relay on an IPv4-mapped loopback' => ['smtp_host', '::ffff:'.TestNetwork::LOOPBACK],
+            'SES endpoint on link-local' => ['amazon_ses_smtp_endpoint', TestNetwork::METADATA],
+            'port of the engine API' => ['smtp_port', '2011'],
+            'port of SSH' => ['smtp_port', '22'],
+            'SES port of the engine API' => ['amazon_ses_starttls_port', '2011'],
         ];
     }
 
@@ -121,10 +136,6 @@ class EximConfigInputTest extends TestCase
         $this->assertSame(self::SAVED, $this->saved());
     }
 
-    /**
-     * A misspelt field was dropped by validation: the test email went out on the stored config
-     * and the PUT answered 200 having saved nothing.
-     */
     public function test_a_field_that_is_not_a_mail_setting_is_refused_before_saving_anything(): void
     {
         $errors = $this->postJson('/api/system/exim-send-test-email', [
@@ -158,8 +169,14 @@ class EximConfigInputTest extends TestCase
 
     public function test_every_relay_and_direct_sending_is_accepted_as_the_provider(): void
     {
+        // What each relay needs to send at all; the stored config already has the smtp host.
+        $needs = [
+            'sendgrid' => ['sendgrid_api_token' => 'sg-token'],
+            'mailchannels' => ['mailchannels_username' => 'acct', 'mailchannels_password' => 'secret'],
+            'amazon_ses' => ['amazon_ses_smtp_endpoint' => 'email-smtp.eu-west-1.amazonaws.com', 'amazon_ses_smtp_username' => 'AKIA', 'amazon_ses_smtp_password' => 'secret'],
+        ];
         foreach ([...MailDnsRecords::RELAYS, '', null] as $provider) {
-            $errors = $this->putJson('/api/system/exim-config', ['smarthost_provider' => $provider, 'smtp_implicit_tls' => 'not a boolean'])
+            $errors = $this->putJson('/api/system/exim-config', ['smarthost_provider' => $provider, ...($needs[(string) $provider] ?? []), 'smtp_implicit_tls' => 'not a boolean'])
                 ->assertStatus(422)
                 ->json('errors');
 
@@ -170,6 +187,7 @@ class EximConfigInputTest extends TestCase
     public function test_what_an_operator_types_passes(): void
     {
         $valid = [
+            'smarthost_provider' => 'smtp',
             'smtp_host' => 'email-smtp.eu-west-1.amazonaws.com',
             'smtp_port' => '587',
             'amazon_ses_smtp_endpoint' => '2001:db8::25',
@@ -178,6 +196,8 @@ class EximConfigInputTest extends TestCase
         ];
         $overrides = [
             ['smtp_host' => TestNetwork::public3(10), 'smtp_port' => '25'],
+            // A relay on the private network is a usual setup.
+            ['smtp_host' => TestNetwork::PRIVATE_10, 'smtp_port' => '587'],
             ['smtp_host' => 'mail_relay', 'smtp_port' => '2525'],
             // An absolute name, accepted before: stored without its dot.
             ['smtp_host' => 'smtp.example.com.', 'amazon_ses_smtp_endpoint' => 'email-smtp.eu-west-1.amazonaws.com.', 'sender_domain' => 'mail.example.com.'],
@@ -193,10 +213,109 @@ class EximConfigInputTest extends TestCase
     }
 
     /**
+     * A relay's fields are used only while it is the provider: sent alone for another one, they
+     * were saved with a 200 and mail went out as before.
+     */
+    public function test_a_relay_field_without_its_provider_is_refused_before_saving_anything(): void
+    {
+        Setting::set('exim', '{"smarthost_provider":"sendgrid","sendgrid_api_token":"stored-token"}');
+        $saved = $this->saved();
+
+        $this->putJson('/api/system/exim-config', ['smtp_host' => 'relay.example.com'])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.smarthost_provider.0', 'smtp_host is used only with smarthost_provider "smtp", and the provider is "sendgrid": send smarthost_provider "smtp" with it.');
+        $this->postJson('/api/system/exim-send-test-email', ['email' => 'ops@example.test', 'config' => ['smtp_host' => 'relay.example.com', 'smtp_port' => '587']])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['config.smarthost_provider']);
+        $this->assertSame($saved, $this->saved());
+
+        Setting::set('exim', '{"smarthost_provider":""}');
+        $this->putJson('/api/system/exim-config', ['smtp_host' => 'relay.example.com'])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.smarthost_provider.0', 'smtp_host is used only with smarthost_provider "smtp", and no relay is set (direct sending): send smarthost_provider "smtp" with it.');
+    }
+
+    /**
+     * `{"smarthost_provider":"smtp"}` with no host anywhere, or SendGrid with no token,
+     * was saved and applied with a 200, and every message then waited in the queue ("lookup failed for all hosts in
+     * smarthost router", "451 Authentication failed"). The relay's host and credentials are checked against what the
+     * save leaves stored.
+     */
+    public function test_a_relay_without_its_host_or_credentials_is_refused_before_saving_anything(): void
+    {
+        Setting::set('exim', '{"smarthost_provider":""}');
+        $saved = $this->saved();
+
+        $this->putJson('/api/system/exim-config', ['smarthost_provider' => 'smtp'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['smtp_host']);
+        $this->putJson('/api/system/exim-config', ['smarthost_provider' => 'sendgrid'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['sendgrid_api_token']);
+        $this->putJson('/api/system/exim-config', ['smarthost_provider' => 'mailchannels', 'mailchannels_username' => 'acct'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['mailchannels_password']);
+        $this->postJson('/api/system/exim-send-test-email', ['email' => 'ops@example.test', 'config' => ['smarthost_provider' => 'smtp']])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['config.smtp_host']);
+        $this->assertSame($saved, $this->saved());
+
+        // Clearing the stored host of the relay in use is refused the same way.
+        Setting::set('exim', self::SAVED);
+        $this->putJson('/api/system/exim-config', ['smtp_host' => null])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['smtp_host']);
+        $this->assertSame(self::SAVED, $this->saved());
+    }
+
+    public function test_a_relay_whose_host_or_credentials_are_sent_or_stored_passes(): void
+    {
+        Setting::set('exim', '{"smarthost_provider":"sendgrid","sendgrid_api_token":"stored-token"}');
+        foreach ([
+            ['smarthost_provider' => 'smtp', 'smtp_host' => 'relay.example.com'],
+            ['smarthost_provider' => 'sendgrid'],
+            ['smarthost_provider' => ''],
+        ] as $body) {
+            $this->assertOnlyTheUnknownFieldIsRefused($body);
+        }
+    }
+
+    public function test_a_save_without_relay_settings_is_not_held_to_the_stored_relay(): void
+    {
+        Setting::set('exim', '{"smarthost_provider":"smtp"}');
+
+        $this->assertOnlyTheUnknownFieldIsRefused(['sender_domain' => 'mail.example.com']);
+    }
+
+    /** @param  array<string, string>  $body */
+    private function assertOnlyTheUnknownFieldIsRefused(array $body): void
+    {
+        $errors = $this->putJson('/api/system/exim-config', [...$body, 'nope' => 1])
+            ->assertStatus(422)
+            ->json('errors');
+
+        $this->assertSame(['nope'], array_keys($errors), json_encode($body));
+    }
+
+    public function test_a_relay_field_passes_with_its_provider_sent_or_stored_and_a_cleared_one_passes_alone(): void
+    {
+        foreach ([
+            ['smarthost_provider' => 'smtp', 'smtp_host' => 'relay.example.com'],
+            ['smtp_host' => 'relay.example.com', 'smtp_port' => '2525'],
+            ['amazon_ses_smtp_password' => null, 'sender_domain' => 'mail.example.com', 'sendgrid_api_token_set' => true],
+        ] as $body) {
+            $errors = $this->putJson('/api/system/exim-config', [...$body, 'smtp_implicit_tls' => 'not a boolean'])
+                ->assertStatus(422)
+                ->json('errors');
+
+            $this->assertSame(['smtp_implicit_tls'], array_keys($errors), json_encode($body));
+        }
+    }
+
+    /**
      * A save merges into the stored config: a field that is not sent keeps its
-     * value (a partial PUT, or the MCP tool before it exposed the passwords,
-     * used to erase every stored mail password), while one sent as null clears
-     * it.
+     * value (a partial PUT keeps the stored mail passwords), while one sent as
+     * null clears it.
      */
     public function test_a_save_merges_into_the_stored_config(): void
     {
@@ -270,7 +389,7 @@ class EximConfigInputTest extends TestCase
         $this->assertSame(json_decode(self::SAVED, true), array_filter(Setting::getEximConfig()));
     }
 
-    /** Exim::sendTestEmail() refuses what FILTER_VALIDATE_EMAIL refuses; that used to be its exception, a 500. */
+    /** Exim::sendTestEmail() refuses what FILTER_VALIDATE_EMAIL refuses, so the request does too. */
     public function test_a_recipient_the_mail_code_would_refuse_is_a_422(): void
     {
         $this->postJson('/api/system/exim-send-test-email', ['email' => str_repeat('x', 200).'@example.test'])
@@ -314,6 +433,34 @@ class EximConfigInputTest extends TestCase
 
         $this->assertSame(422, $result['status'] ?? null, json_encode($result));
         $this->assertArrayHasKey($field, $result['data']['errors'] ?? []);
+        $this->assertSame(self::SAVED, $this->saved());
+    }
+
+    /**
+     * Parallel saves share update-exim4.conf's one temp file in the mail container, so a save that waited out another
+     * one is refused before anything is stored.
+     */
+    public function test_a_save_while_another_is_applied_answers_busy_and_stores_nothing(): void
+    {
+        Carbon::setTestNow(Carbon::now());
+        Sleep::fake(syncWithCarbon: true);
+        $this->assertTrue(Cache::lock(Exim::CONFIG_LOCK, 600)->get());
+
+        try {
+            $this->putJson('/api/system/exim-config', ['smarthost_provider' => 'smtp', 'smtp_host' => 'relay.example.com', 'smtp_port' => '25'])
+                ->assertStatus(409)
+                ->assertJsonPath('problems.0.code', Exim::CONFIG_BUSY);
+            $this->postJson('/api/system/exim-send-test-email', [
+                'email' => 'ops@example.test',
+                'config' => ['smtp_host' => 'relay.example.com'],
+            ])
+                ->assertStatus(409)
+                ->assertJsonPath('problems.0.code', Exim::CONFIG_BUSY);
+        } finally {
+            Cache::lock(Exim::CONFIG_LOCK)->forceRelease();
+            Carbon::setTestNow();
+        }
+
         $this->assertSame(self::SAVED, $this->saved());
     }
 

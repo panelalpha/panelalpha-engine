@@ -134,6 +134,10 @@ class EximRebuildOutputTest extends TestCase
             "write {$exim}/transport.conf",
             "read {$exim}/router.conf",
             "write {$exim}/router.conf",
+            "read {$exim}/panelalpha/acl-data",
+            "write {$exim}/panelalpha/acl-data",
+            "read {$exim}/main.conf",
+            "write {$exim}/main.conf",
             "write {$exim}/panelalpha/senders",
             'exec compose.eximUpdateConfig',
             'exec compose.eximRestart',
@@ -164,14 +168,23 @@ class EximRebuildOutputTest extends TestCase
             file_get_contents("{$exim}/rewrite.conf")
         );
         $this->assertSame(
-            $config['sender_domain'] !== '' ? "server {$config['sender_domain']}\n" : '',
+            $config['sender_domain'] !== '' ? "server {$config['sender_domain']}\nreserved {$config['sender_domain']}\n" : '',
             file_get_contents("{$exim}/panelalpha/senders")
+        );
+        $this->assertSame(
+            file_get_contents(dirname(base_path()) . '/templates/config/exim/panelalpha/acl-data'),
+            file_get_contents("{$exim}/panelalpha/acl-data")
         );
         $this->assertSame(
             $implicitTls !== '' ? "REMOTE_SMTP_SMARTHOST_PROTOCOL = smtps\n" : '',
             file_get_contents("{$exim}/transport.conf")
         );
         $this->assertSame('', file_get_contents("{$exim}/router.conf"), 'no name under panelalpha.direct: no router');
+        $this->assertSame(
+            file_get_contents(dirname(base_path()) . '/templates/config/exim/main.conf'),
+            file_get_contents("{$exim}/main.conf"),
+            'without a system project the written options are the shipped ones'
+        );
     }
 
     public function test_a_missing_template_stops_before_anything_is_written(): void
@@ -303,6 +316,11 @@ class EximRebuildOutputTest extends TestCase
                         if (! is_dir($target)) {
                             mkdir($target, 0777, true);
                         }
+                    }
+
+                    public function writeFileReplacingPath(string $path, string $contents, ?string $chown = null, ?string $chmod = null): void
+                    {
+                        $this->filePutContents($path, $contents);
                     }
 
                     public function filePutContents(string $path, string $contents, ?string $chown = null, ?string $chmod = null): void

@@ -45,6 +45,13 @@ class RebuildEximConfigCommandTest extends TestCase
                             throw $this->failure;
                         }
                     }
+
+                    public function refreshSenders(): void
+                    {
+                        if ($this->failure !== null) {
+                            throw $this->failure;
+                        }
+                    }
                 };
             }
         });
@@ -101,7 +108,7 @@ class RebuildEximConfigCommandTest extends TestCase
 
     public function test_an_error_that_is_not_an_exception_still_exits_non_zero(): void
     {
-        // A TypeError used to slip past catch (\Exception) and exit 0.
+        // A TypeError is not an \Exception and must not exit 0.
         $this->stub(new \TypeError('bad call'));
         $exit = Artisan::call('system:exim:rebuild');
 

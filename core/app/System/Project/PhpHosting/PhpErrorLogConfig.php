@@ -9,7 +9,7 @@ use App\System\Project\PhpHosting;
 /**
  * Makes every installed PHP version of an existing project log into its own `log/php`, as new projects' templates do,
  * in a directory the account's worker can write to, keeps a start-up warning out of it, and has PHP re-read a
- * document root's user INI within seconds. Its mail leaves with the site's own sender, and msmtp no longer tries a log
+ * document root's user INI within seconds. Its mail leaves with the site's own sender, and msmtp does not try a log
  * file the account cannot write.
  */
 final class PhpErrorLogConfig
@@ -41,10 +41,30 @@ final class PhpErrorLogConfig
 
     /**
      * msmtp takes the envelope sender from the message's From header (wp_mail()'s wordpress@<site>), not msmtprc's
-     * fallback no-reply@localhost: bounces then go to the site, and the relay keeps a sender domain the engine serves
-     * for the project (templates/config/exim/rewrite.conf) and rewrites any other to the server's name.
+     * fallback: bounces then go to the site, and the relay passes a sender on the project's own domains and refuses any
+     * other (templates/config/exim/panelalpha/acl-data).
+     *
+     * msmtp's --read-envelope-from sends nothing when the headers carry no From ("envelope-from address is missing"),
+     * and refuses the -f that mail()'s fifth argument and PHPMailer's Sender pass. So it is asked for only when the
+     * headers have a From and no -f is given; otherwise msmtp sends as the -f address or as msmtprc's `from`, as it did
+     * before. The message is kept in a file because msmtp has to read it again from the start. No `${`, which PHP's
+     * ini reader would expand, and no double quote, which would end the value.
      */
-    public const SENDMAIL_PATH_LINE = 'sendmail_path = "/usr/sbin/sendmail -t -i --read-envelope-from"';
+    public const SENDMAIL_PATH_LINE = <<<'INI'
+        sendmail_path = "/bin/sh -c 't=$(mktemp) || exit 75; cat >$t; e=; sed /^[[:space:]]*$/q $t | grep -qi ^from: && e=--read-envelope-from; for a; do case $a in -f*|--from*) e=;; esac; done; /usr/sbin/sendmail -t -i $e $@ <$t; r=$?; rm -f $t; exit $r' sendmail"
+        INI;
+
+    /**
+     * Values the engine itself wrote before, replaced by its current line; any other value is the project's own.
+     *
+     * @var array<string, list<string>> directive => earlier engine values
+     */
+    private const SUPERSEDED_VALUES = [
+        'sendmail_path' => ['"/usr/sbin/sendmail -t -i --read-envelope-from"'],
+    ];
+
+    /** The sender of mail that names none, at the project's main domain; the relay rewrites one it does not serve. */
+    public const DEFAULT_SENDER_LOCAL_PART = 'no-reply';
 
     /** The account's msmtp config, mounted read-only at /etc/msmtprc. */
     private const MSMTPRC = 'msmtp/msmtprc';
@@ -74,27 +94,41 @@ final class PhpErrorLogConfig
     /** @var list<string> */
     private const ENFORCED_POOL_LINES = [self::POOL_USER_INI_CACHE_TTL_DIRECTIVE];
 
-    public function apply(PhpHosting $project): void
+    /**
+     * A handler reads its ini, and php-fpm its pool, only when it starts: the versions whose files this changed are
+     * returned, for a caller whose handlers are already running to restart them.
+     *
+     * @return array{ini: list<string>, pool: list<string>} PHP versions whose default.ini / FPM pool was rewritten
+     */
+    public function apply(PhpHosting $project): array
     {
         $system = $project->system();
         $projectDir = $system->projectDirPath($project->username());
 
+        $changed = ['ini' => [], 'pool' => []];
         foreach ($system->php()->listAvailablePhpVersions() as $version) {
-            $this->appendMissingLines(
+            if ($this->appendMissingLines(
                 "{$projectDir}/php/{$version}/".self::INI_FILE,
                 $this->iniLines($version),
                 self::ENFORCED_LINES
-            );
-            $this->appendMissingLines(
+            )) {
+                $changed['ini'][] = $version;
+            }
+            if ($this->appendMissingLines(
                 "{$projectDir}/php/{$version}/".self::POOL_FILE,
                 self::POOL_LINES,
                 self::ENFORCED_POOL_LINES
-            );
+            )) {
+                $changed['pool'][] = $version;
+            }
         }
 
         $this->ensureLogDir($project, "{$projectDir}/log/php");
         $this->ensureLogFile($project, "{$projectDir}/log/php");
+        $this->setMsmtpDefaultSender($project, "{$projectDir}/".self::MSMTPRC);
         $this->dropMsmtpLogFile("{$projectDir}/".self::MSMTPRC);
+
+        return $changed;
     }
 
     /**
@@ -116,6 +150,39 @@ final class PhpErrorLogConfig
     }
 
     /**
+     * Mail that names no sender leaves as msmtprc's `from`, which the templates ship as no-reply@localhost, a sender the
+     * relay refuses. The project's main domain says whose mail it is. Only an address the engine wrote is replaced.
+     * Rewritten in place, as above.
+     */
+    private function setMsmtpDefaultSender(PhpHosting $project, string $path): void
+    {
+        $domain = self::mainDomain($project);
+        if ($domain === null || ! is_file($path)) {
+            return;
+        }
+
+        $contents = (string) file_get_contents($path);
+        $pattern = '/^([ \t]*from[ \t]+)'.preg_quote(self::DEFAULT_SENDER_LOCAL_PART, '/').'@[^\s]*$/m';
+        $sender = self::DEFAULT_SENDER_LOCAL_PART.'@'.$domain;
+        $updated = (string) preg_replace_callback($pattern, static fn (array $m): string => $m[1].$sender, $contents, 1);
+        if ($updated !== $contents) {
+            file_put_contents($path, $updated);
+        }
+    }
+
+    /** An account not saved yet has no domains to read. */
+    private static function mainDomain(PhpHosting $project): ?string
+    {
+        $user = $project->userModel();
+        if (! $user->exists) {
+            return null;
+        }
+        $domain = strtolower(trim((string) $user->getMainDomain()?->domain));
+
+        return preg_match('/\A[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\z/', $domain) === 1 ? $domain : null;
+    }
+
+    /**
      * @return array<string, string>
      */
     private function iniLines(string $version): array
@@ -129,15 +196,16 @@ final class PhpErrorLogConfig
 
     /**
      * A directive already in the file is left alone, so a project that carries its own value keeps it,
-     * except the ones the engine holds: those are rewritten, never duplicated.
+     * except the ones the engine holds and a value it wrote earlier itself: those are rewritten, never duplicated.
      *
      * @param  array<string, string>  $lines
      * @param  list<string>  $enforced
+     * @return bool whether the file was rewritten
      */
-    private function appendMissingLines(string $path, array $lines, array $enforced = []): void
+    private function appendMissingLines(string $path, array $lines, array $enforced = []): bool
     {
         if (! is_file($path)) {
-            return;
+            return false;
         }
 
         $contents = (string) file_get_contents($path);
@@ -145,7 +213,9 @@ final class PhpErrorLogConfig
         foreach ($lines as $directive => $line) {
             $pattern = '/^\s*'.preg_quote($directive, '/').'\s*=(.*)$/mi';
             if (preg_match($pattern, $contents, $found) === 1) {
-                if (! in_array($directive, $enforced, true) || trim($found[1]) === self::lineValue($line)) {
+                $current = trim($found[1]);
+                $engines = in_array($directive, $enforced, true) || in_array($current, self::SUPERSEDED_VALUES[$directive] ?? [], true);
+                if (! $engines || $current === self::lineValue($line)) {
                     continue;
                 }
                 $contents = (string) preg_replace_callback($pattern, static fn (): string => $line, $contents, 1);
@@ -160,6 +230,8 @@ final class PhpErrorLogConfig
         if ($changed) {
             file_put_contents($path, $contents);
         }
+
+        return $changed;
     }
 
     private static function lineValue(string $line): string

@@ -148,6 +148,28 @@ class Setting extends Model
             return self::EXIM_DEFAULTS;
         }
 
+        return self::eximConfigFrom($saved);
+    }
+
+    /**
+     * $changes merged over $config as {@see updateEximConfig()} would store them and {@see getEximConfig()} read them
+     * back, without storing anything.
+     *
+     * @param  array<array-key, mixed>  $config
+     * @param  array<array-key, mixed>  $changes
+     * @return array<string, string>
+     */
+    public static function eximConfigOver(array $config, array $changes): array
+    {
+        return self::eximConfigFrom(array_merge($config, $changes));
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $saved
+     * @return array<string, string>
+     */
+    private static function eximConfigFrom(array $saved): array
+    {
         $config = [];
         foreach (self::EXIM_DEFAULTS as $name => $value) {
             $config[$name] = empty($saved[$name]) || ! is_scalar($saved[$name]) ? $value : (string) $saved[$name];

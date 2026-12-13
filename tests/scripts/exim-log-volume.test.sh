@@ -40,8 +40,8 @@ for stub in chown chmod find service tail; do
     chmod +x "$W/bin/$stub"
 done
 PATH="$W/bin:$PATH" bash "$W/entrypoint.sh"
-check "the entry point gives the log directory to exim with core's group, then starts exim" \
-    "chown Debian-exim:www-data /var/log/exim4|chmod 2750 /var/log/exim4|find /var/log/exim4 -maxdepth 1 -type f -exec chown Debian-exim:www-data {} + -exec chmod 0640 {} +|service exim4 start|tail -f /dev/null" \
+check "the entry point gives the log directory to exim with core's group, the smarthost login to exim alone, then starts exim" \
+    "chown Debian-exim:www-data /var/log/exim4|chmod 2750 /var/log/exim4|find /var/log/exim4 -maxdepth 1 -type f -exec chown Debian-exim:www-data {} + -exec chmod 0640 {} +|chown root:Debian-exim /etc/exim4/passwd.client|chmod 0640 /etc/exim4/passwd.client|service exim4 start|tail -f /dev/null" \
     "$(paste -sd'|' "$W/calls")"
 
 # --- install and update ----------------------------------------------------------------------------------------------

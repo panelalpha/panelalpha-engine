@@ -127,7 +127,7 @@ services:
     volumes:
       - ./config/exim/update-exim4.conf.conf:/etc/exim4/update-exim4.conf.conf
       - ./config/exim/passwd.client:/etc/exim4/passwd.client
-      - ./config/exim/main.conf:/etc/exim4/conf.d/main/90_panelalpha_main
+      - ./config/exim/main.conf:/etc/exim4/conf.d/main/000_panelalpha_main
       - ./config/exim/acl.conf:/etc/exim4/conf.d/acl/90_panelalpha_acl
       - ./config/exim/router.conf:/etc/exim4/conf.d/router/90_panelalpha_router
       - ./config/exim/transport.conf:/etc/exim4/conf.d/transport/20_panelalpha_transport

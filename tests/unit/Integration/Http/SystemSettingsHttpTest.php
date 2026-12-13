@@ -165,6 +165,34 @@ class SystemSettingsHttpTest extends TestCase
         $this->assertStringNotContainsString('force-renewal', $values);
     }
 
+    public function test_an_engine_certificate_request_that_names_no_domain_on_an_engine_without_cert_domain_runs_nothing(): void
+    {
+        $this->broker->answer('host.requestEngineCertificate', "issued\n");
+
+        foreach ([[], ['domain' => ''], ['domain' => '   ', 'dry_run' => true]] as $body) {
+            $this->putJson('/api/system/engine-certificate', $body)
+                ->assertUnprocessable()
+                ->assertJsonPath(
+                    'errors.domain.0',
+                    'Name the domain to certify: this engine has no cert_domain setting to renew. '
+                        . 'Nothing was requested and the served certificate is unchanged.',
+                );
+        }
+
+        $this->assertNotContains('host.requestEngineCertificate', $this->broker->actions());
+    }
+
+    public function test_an_engine_certificate_request_without_a_domain_renews_the_cert_domain_setting(): void
+    {
+        Setting::set('cert_domain', 'engine.example.test');
+        $this->broker->answer('host.requestEngineCertificate', "issued\n");
+        $this->broker->hostFile(self::CERTIFICATE, TestCertificates::selfSigned(['engine.example.test'])['cert']);
+
+        $this->putJson('/api/system/engine-certificate', [])->assertOk();
+
+        $this->assertCount(1, $this->broker->valuesOf('host.requestEngineCertificate'));
+    }
+
     public function test_a_failed_engine_certificate_request_is_refused_with_the_script_output(): void
     {
         $this->broker->answer('host.requestEngineCertificate', '', 1, 'DNS does not point here');
@@ -250,7 +278,11 @@ class SystemSettingsHttpTest extends TestCase
     {
         $this->putJson('/api/system/webserver-config', ['serial_number' => 'ABC'])
             ->assertUnprocessable()
-            ->assertJsonPath('message', 'Unsupported config entry for current webserver');
+            ->assertJsonPath('message', 'Unsupported config entry for current webserver')
+            // The same envelope as every other 422, not a bare message.
+            ->assertJsonPath('errors.serial_number.0', 'Unsupported config entry for current webserver')
+            ->assertJsonPath('problems.0.field', 'serial_number')
+            ->assertJsonPath('problems.0.code', 'webserver_config_unsupported');
     }
 
     public function test_a_docker_error_while_updating_webserver_config_is_a_502(): void
@@ -281,7 +313,11 @@ class SystemSettingsHttpTest extends TestCase
         $this->assertContains('docker.checkLiteSpeedSerial', $this->broker->actions());
     }
 
-    public function test_a_test_email_applies_the_config_it_carries_first(): void
+    /**
+     * The config a test carries is applied for the send and the stored one again after it, and none of it is saved:
+     * a relay mistyped in the form and tested before it was saved took all the host's mail down.
+     */
+    public function test_a_test_email_runs_on_the_config_it_carries_and_saves_none_of_it(): void
     {
         $this->broker->answer('compose.eximSendTestEmail', "accepted\n");
         $this->broker->answer('files.isDirectory', exit: 1, match: '/config/exim/');
@@ -293,9 +329,10 @@ class SystemSettingsHttpTest extends TestCase
         ]);
 
         $response->assertOk();
-        $this->assertSame('smtp.example.com', Setting::getEximConfig()['smtp_host']);
+        $this->assertNull(Setting::get('exim'));
         $this->assertContains('ops@example.com', $this->broker->valuesOf('compose.eximSendTestEmail')[0]);
-        $this->assertContains('compose.eximUpdateConfig', $this->broker->actions());
+        $mail = array_values(array_filter($this->broker->actions(), static fn (string $action): bool => in_array($action, ['compose.eximUpdateConfig', 'compose.eximSendTestEmail'], true)));
+        $this->assertSame(['compose.eximUpdateConfig', 'compose.eximSendTestEmail', 'compose.eximUpdateConfig'], $mail);
     }
 
     public function test_a_test_email_without_config_leaves_the_stored_one(): void

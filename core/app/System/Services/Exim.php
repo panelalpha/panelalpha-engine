@@ -2,6 +2,7 @@
 
 namespace App\System\Services;
 
+use App\Exceptions\ProblemException;
 use App\Lib\Deploy\Compose\ComposeEnvironment;
 use App\Lib\Deploy\Dind\TenantNetwork;
 use App\Lib\Domains\DomainAllocator;
@@ -14,6 +15,8 @@ use App\Models\User;
 use App\System as EngineSystem;
 use App\System\Privileged;
 use App\System\Project\Dind\TenantEgressGuard;
+use App\System\Project\Settings;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
@@ -33,11 +36,25 @@ class Exim
 
     public const SENDER_MAP_FILE = 'senders';
 
+    /** Exim's ACL and rewrite open the map as Debian-exim, not root. */
+    public const SENDER_MAP_MODE = '644';
+
     /** The map's key for the name a sender that owns no domain here leaves as. */
     public const SENDER_NAME_KEY = 'server';
 
-    /** What the map says about one project's address and one domain of it. */
-    public const SENDER_ALLOWED = 'allowed';
+    /** The map's key for the domains no project may send from: the server's own name and the system projects' domains. */
+    public const SENDER_RESERVED_KEY = 'reserved';
+
+    /** Appended to an address to key the domains it may send from: `<address>/domains d : e : …`. */
+    public const SENDER_DOMAINS_SUFFIX = '/domains';
+
+    /** Appended to an address to key `yes` when its project may send from any domain that is not reserved. */
+    public const SENDER_ANY_SUFFIX = '/any';
+
+    /** Where the relay's DATA ACL refuses a project's sender, inside the mail container and on the host. */
+    public const SENDER_ACL_FILE = 'acl-data';
+
+    public const SENDER_REFUSAL = 'Sender domain is not a domain of this project';
 
     /**
      * The name the shipped rule falls back to, which the written rule replaces with the server's, and the one a server
@@ -45,13 +62,64 @@ class Exim
      */
     public const UNNAMED_SENDER = 'panelalpha-sender.invalid';
 
+    /**
+     * What the map says about the address a system project (the panel the engine hosts) sends from: like the engine's
+     * own mail, a sender that is not its own domain leaves at the server's name, while any other project may send only
+     * from its own domains, so none can send as the panel's own notification address.
+     */
+    public const SENDER_SYSTEM = 'system';
+
+    /** What the map says about the address any other running project sends from. */
+    public const SENDER_PROJECT = 'project';
+
+    /** An address the map does not know yet is most likely a project started since the last refresh: a retry passes. */
+    public const SENDER_UNKNOWN = 'Sender address is not known to this server yet, try again later';
+
     /** The router the engine writes: mail to the name it sends as, which has no mailbox anywhere, is taken and dropped. */
     public const OWN_SENDER_ROUTER = 'panelalpha_own_sender_discard';
+
+    /** Exim's main options file, read before Debian's own so the macros in it replace Debian's defaults. */
+    public const MAIN_CONF = 'config/exim/main.conf';
+
+    /** SMTP connections the relay holds at once; at Exim's default of 20, one project could hold them all. */
+    public const SMTP_ACCEPT_MAX = 100;
+
+    /** SMTP connections one address may hold at once. */
+    public const SMTP_ACCEPT_MAX_PER_HOST = 10;
+
+    /** Of {@see SMTP_ACCEPT_MAX}, the connections kept for the engine itself and the panel it hosts. */
+    public const SMTP_ACCEPT_RESERVE = 10;
+
+    /** A bounce that cannot be delivered is dropped at the first queue run after this, not kept frozen for Debian's 2 days. */
+    public const IGNORE_BOUNCE_ERRORS_AFTER = '1h';
+
+    /** Any frozen message is removed at the first queue run after this, not after Debian's 7 days. */
+    public const TIMEOUT_FROZEN_AFTER = '1d';
 
     /** How long a domain's A and AAAA answer is reused: the map is rewritten every minute, DNS is asked far less. */
     public const SENDER_DNS_TTL_SECONDS = 600;
 
     private const SENDER_DNS_CACHE_PREFIX = 'exim-sender-dns:';
+
+    /**
+     * Held while the stored mail settings change and while the files Exim reads are written and applied: two
+     * update-exim4.conf runs share one temp file in the mail container, and two writers interleave the config.
+     */
+    public const CONFIG_LOCK = 'exim-config';
+
+    /** How long the lock lives if its holder dies; far longer than a rebuild and an Exim restart. */
+    private const CONFIG_LOCK_SECONDS = 600;
+
+    /** How long a change waits for the one before it, kept under the webserver's request timeout. */
+    public const CONFIG_LOCK_WAIT_SECONDS = 30;
+
+    public const CONFIG_BUSY = 'exim_config_busy';
+
+    /**
+     * What a peer that does not speak SMTP sent is left out, so the test never shows the first line of whatever
+     * answers on the relay's port, an SSH or database banner among them.
+     */
+    private const FOREIGN_REPLY = '[not shown: the peer did not answer as an SMTP server]';
 
     /** The bases whose names are the operator's: PanelAlpha Online's zone is shared by every engine. */
     private const OWN_DOMAIN_SOURCES = [DomainPlan::SOURCE_SITES_BASE_DOMAIN, DomainPlan::SOURCE_PANELALPHA_DIRECT];
@@ -60,17 +128,60 @@ class Exim
         private EngineSystem $system,
     ) {}
 
-    /** Writes the files Exim reads from the stored settings and restarts it only when one of them changed. */
+    /**
+     * Stores the changed mail settings and applies them as one step, so what is stored is what Exim runs: a change
+     * stored while another was being applied could otherwise be left unapplied, or merged over a value just replaced.
+     *
+     * @param  array<string, mixed>  $config
+     *
+     * @throws ProblemException 409 when another change holds the lock for longer than {@see CONFIG_LOCK_WAIT_SECONDS}
+     */
+    public function updateEximConfig(array $config): void
+    {
+        $this->whileConfigLocked(function () use ($config): void {
+            Setting::updateEximConfig($config);
+            $this->writeEximConfig();
+        });
+    }
+
+    /**
+     * Writes the files Exim reads from the stored settings and restarts it only when one of them changed.
+     *
+     * @throws ProblemException 409 when another change holds the lock for longer than {@see CONFIG_LOCK_WAIT_SECONDS}
+     */
     public function rebuildEximConfig(): void
     {
-        $config = $this->eximConfig();
+        $this->whileConfigLocked(fn () => $this->writeEximConfig());
+    }
 
+    /** @param  callable(): void  $work */
+    private function whileConfigLocked(callable $work): void
+    {
+        try {
+            Cache::lock(self::CONFIG_LOCK, self::CONFIG_LOCK_SECONDS)->block(self::CONFIG_LOCK_WAIT_SECONDS, $work);
+        } catch (LockTimeoutException) {
+            throw ProblemException::conflict('config', self::CONFIG_BUSY,
+                'Another change to the mail configuration is still being applied. Try again when it has finished.');
+        }
+    }
+
+    protected function writeEximConfig(): void
+    {
+        $this->writeEximConfigFrom($this->eximConfig());
+    }
+
+    /** @param  array<string, string>  $config */
+    private function writeEximConfigFrom(array $config): void
+    {
         $changed = $this->writeUpdateConf($config);
         $changed = $this->writePasswdClient($config) || $changed;
         $changed = $this->writeRewriteConfIfChanged() || $changed;
         $changed = $this->writeTransportConf($config) || $changed;
         $changed = $this->writeRouterConfIfChanged() || $changed;
-        $this->refreshSenderMap();
+        $changed = $this->writeSenderAclIfChanged() || $changed;
+        $changed = $this->writeMainConfIfChanged() || $changed;
+        // A full rebuild also rewrites an unchanged map, which puts a wrong mode right.
+        $this->writeSenderMap($this->senderMap());
 
         if ($changed) {
             $this->applyConfig();
@@ -222,17 +333,57 @@ class Exim
         return $this->installIfChanged($transportPath, $transport);
     }
 
-    /** Writes the sender map, which the rewrite rule reads per message: no restart follows. */
+    /**
+     * Writes the sender map, which the relay reads per message, so no restart follows. It is renamed over the old one:
+     * a message checked against a half-written map would be refused for good.
+     */
     public function refreshSenderMap(): void
     {
+        $map = $this->senderMap();
+        if ($this->currentContents($this->senderMapPath()) !== $map) {
+            $this->writeSenderMap($map);
+        }
+    }
+
+    /** The staged copy is owner-only, so the mode is set on every write. */
+    private function writeSenderMap(string $map): void
+    {
         $this->system->filesystem()->makeDirWithParents($this->system->engineDirPath().'/'.self::SENDER_MAP_DIR);
-        $this->writeConfigFile($this->senderMapPath(), $this->senderMap());
+        $this->system->filesystem()->writeFileReplacingPath($this->senderMapPath(), $map, null, self::SENDER_MAP_MODE);
     }
 
     /**
-     * `<address>/<domain> allowed` for every domain a project may send as, from the address its account container
-     * reaches the relay with, and `server <name>` for every sender that owns none. A domain or alias is listed only
-     * when {@see SenderDomainGate} finds it is this server's; attaching one checks nothing but its format.
+     * The every-minute refresh: the sender map, and the main options when the address a system project sends from
+     * moved, which only a restart makes Exim read.
+     *
+     * @throws ProblemException 409 when another change holds the lock for longer than {@see CONFIG_LOCK_WAIT_SECONDS}
+     */
+    public function refreshSenders(): void
+    {
+        $this->refreshSenderMap();
+        $main = $this->mainConf();
+        if ($this->currentContents($this->mainConfPath()) === $main) {
+            return;
+        }
+        $this->whileConfigLocked(function (): void {
+            if ($this->writeMainConfIfChanged()) {
+                $this->applyConfig();
+            }
+        });
+    }
+
+    /**
+     * What the relay's rule and ACL read per message, keyed by the address each running account container reaches the
+     * relay from:
+     * - `server <name>`: the name the engine's and a system project's mail leaves at when its sender is not its own;
+     * - `reserved <name> : <domain> …`: the server's own name and every system project's domain, which no other project
+     *   may send from, whatever it is allowed;
+     * - `<address> system` and `<address>/domains <domain> : …` for a system project: its domains that
+     *   {@see SenderDomainGate} finds are this server's;
+     * - `<address> project` and `<address>/domains <domain> : …` for any other project: its domains, aliases and
+     *   {@see Settings::KEY_MAIL_SENDER_DOMAINS_EXTRA}, whose subdomains the ACL allows too, never under PanelAlpha's
+     *   shared zones;
+     * - `<address>/any yes` for a project with {@see Settings::KEY_MAIL_ANY_SENDER} on.
      */
     public function senderMap(): string
     {
@@ -242,23 +393,85 @@ class Exim
             $lines[] = self::SENDER_NAME_KEY.' '.$name;
         }
         $users = User::query()->with('domains.tunnels')->orderBy('username')->get();
+
+        $reserved = $name !== '' ? [$name => $name] : [];
+        foreach ($users as $user) {
+            if ($user->isSystem()) {
+                foreach (self::namesOf($user) as $domain) {
+                    $reserved[$domain] = $domain;
+                }
+            }
+        }
+        if ($reserved !== []) {
+            $lines[] = self::SENDER_RESERVED_KEY.' '.implode(' : ', $reserved);
+        }
+
         $gate = $this->senderDomainGate($users);
         foreach ($users as $user) {
             $address = $this->accountAddress($user->username);
             if ($address === null) {
                 continue;
             }
-            foreach ($user->domains->sortBy('domain') as $domain) {
-                $held = $domain->tunnels->pluck('hostname')->map(fn ($hostname): string => (string) $hostname)->all();
-                foreach ([$domain->domain, ...$domain->getAliases()] as $sender) {
-                    if ($gate->allows($sender, $held)) {
-                        $lines[] = $address.'/'.strtolower($sender).' '.self::SENDER_ALLOWED;
+            if ($user->isSystem()) {
+                $lines[] = $address.' '.self::SENDER_SYSTEM;
+                $own = [];
+                foreach ($user->domains->sortBy('domain') as $domain) {
+                    $held = $domain->tunnels->pluck('hostname')->map(fn ($hostname): string => (string) $hostname)->all();
+                    foreach ([$domain->domain, ...$domain->getAliases()] as $sender) {
+                        $sender = strtolower(trim((string) $sender, " \t\n\r\0\x0B."));
+                        if (self::isSenderDomain($sender) && $gate->allows($sender, $held)) {
+                            $own[$sender] = $sender;
+                        }
                     }
                 }
+                if ($own !== []) {
+                    $lines[] = $address.self::SENDER_DOMAINS_SUFFIX.' '.implode(' : ', $own);
+                }
+
+                continue;
+            }
+
+            $lines[] = $address.' '.self::SENDER_PROJECT;
+            $own = [];
+            foreach ([...self::namesOf($user), ...Settings::mailSenderDomainsExtraOf($user)] as $domain) {
+                if (! isset($reserved[$domain]) && ! DomainPlan::isSharedZone($domain)) {
+                    $own[$domain] = $domain;
+                }
+            }
+            if ($own !== []) {
+                $lines[] = $address.self::SENDER_DOMAINS_SUFFIX.' '.implode(' : ', $own);
+            }
+            if (Settings::mailAnySenderOf($user)) {
+                $lines[] = $address.self::SENDER_ANY_SUFFIX.' yes';
             }
         }
 
         return $lines === [] ? '' : implode("\n", $lines)."\n";
+    }
+
+    /**
+     * A project's domains and aliases, lowercased, each a plain host name an Exim domain list can carry.
+     *
+     * @return list<string>
+     */
+    private static function namesOf(User $user): array
+    {
+        $names = [];
+        foreach ($user->domains->sortBy('domain') as $domain) {
+            foreach ([$domain->domain, ...$domain->getAliases()] as $sender) {
+                $sender = strtolower(trim((string) $sender, " \t\n\r\0\x0B."));
+                if (self::isSenderDomain($sender)) {
+                    $names[$sender] = $sender;
+                }
+            }
+        }
+
+        return array_values($names);
+    }
+
+    private static function isSenderDomain(string $name): bool
+    {
+        return preg_match('/\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+\z/', $name) === 1;
     }
 
     /** @param Collection<int, User> $users */
@@ -419,6 +632,11 @@ class Exim
      */
     public function rebuildNetworks(): void
     {
+        $this->whileConfigLocked(fn () => $this->writeNetworks());
+    }
+
+    private function writeNetworks(): void
+    {
         $path = $this->system->engineDirPath().'/config/exim/update-exim4.conf.conf';
         $current = $this->system->filesystem()->fileGetContents($path);
 
@@ -438,6 +656,8 @@ class Exim
         $changed = $this->writeConfigFileIfChanged($path, $current, $updateConf);
         $changed = $this->writeRewriteConfIfChanged() || $changed;
         $changed = $this->writeRouterConfIfChanged() || $changed;
+        $changed = $this->writeSenderAclIfChanged() || $changed;
+        $changed = $this->writeMainConfIfChanged() || $changed;
         $this->refreshSenderMap();
 
         if ($changed) {
@@ -459,6 +679,95 @@ class Exim
     private function writeRewriteConfIfChanged(): bool
     {
         return $this->installIfChanged($this->system->engineDirPath().'/config/exim/rewrite.conf', $this->rewriteConf());
+    }
+
+    private function writeMainConfIfChanged(): bool
+    {
+        return $this->installIfChanged($this->mainConfPath(), $this->mainConf());
+    }
+
+    private function mainConfPath(): string
+    {
+        return $this->system->engineDirPath().'/'.self::MAIN_CONF;
+    }
+
+    /**
+     * Exim's main options, read before Debian's (conf.d/main/000_panelalpha_main). One address may hold only part of the
+     * relay's connections, and the rest of them always leave room for the engine and the panel it hosts, so idle
+     * connections from one project stop no one else's mail. A bounce nobody can take and a frozen message are dropped
+     * within hours, so failed site mail does not pile up in the spool.
+     */
+    public function mainConf(): string
+    {
+        $reserved = ['127.0.0.1', '::1', ...$this->systemAddresses()];
+
+        return "# Written by the engine; read before Debian's options, whose defaults the macros here replace.\n"
+            .'MAIN_IGNORE_BOUNCE_ERRORS_AFTER = '.self::IGNORE_BOUNCE_ERRORS_AFTER."\n"
+            .'MAIN_TIMEOUT_FROZEN_AFTER = '.self::TIMEOUT_FROZEN_AFTER."\n"
+            .'CHECK_DATA_LOCAL_ACL_FILE = /etc/exim4/panelalpha/'.self::SENDER_ACL_FILE."\n"
+            .'smtp_accept_max = '.self::SMTP_ACCEPT_MAX."\n"
+            .'smtp_accept_max_per_host = '.self::SMTP_ACCEPT_MAX_PER_HOST."\n"
+            .'smtp_accept_reserve = '.self::SMTP_ACCEPT_RESERVE."\n"
+            .'smtp_reserve_hosts = <; '.implode(' ; ', $reserved)."\n";
+    }
+
+    private function writeSenderAclIfChanged(): bool
+    {
+        $this->system->filesystem()->makeDirWithParents($this->system->engineDirPath().'/'.self::SENDER_MAP_DIR);
+
+        return $this->installIfChanged($this->system->engineDirPath().'/'.self::SENDER_MAP_DIR.'/'.self::SENDER_ACL_FILE, $this->senderAcl());
+    }
+
+    /**
+     * Statements Debian's DATA ACL includes (CHECK_DATA_LOCAL_ACL_FILE): mail from a project's address leaves only when
+     * its envelope sender, unless empty, and its one From address are on a domain the map lists for that address or a
+     * subdomain of one, or on any domain with `/any yes`, and never on a reserved one or under PanelAlpha's shared zones.
+     * The engine (no address, loopback) and system projects are not checked here: the rewrite rule names their senders.
+     * An address the map has no line for is deferred, not refused: the map lags a project's start by up to a minute.
+     */
+    public function senderAcl(): string
+    {
+        $map = '/etc/exim4/panelalpha/'.self::SENDER_MAP_FILE;
+        $lookup = static fn (string $key): string => '${lookup{'.$key.'}lsearch{'.$map.'}{$value}{}}';
+        $shared = '\\N(^|\\.)('.implode('|', array_map(preg_quote(...), [DomainPlan::PANELALPHA_ONLINE, DomainPlan::PANELALPHA_DIRECT])).')$\\N';
+        $ok = static fn (string $domain): string => '{and{{!inlisti{'.$domain.'}{'.$lookup(self::SENDER_RESERVED_KEY).'}}'
+            .'{!match{${lc:'.$domain.'}}{'.$shared.'}}'
+            .'{or{{eq{'.$lookup('$sender_host_address'.self::SENDER_ANY_SUFFIX).'}{yes}}'
+            .'{forany{'.$lookup('$sender_host_address'.self::SENDER_DOMAINS_SUFFIX).'}'
+            .'{match{${lc:'.$domain.'}}{\N(^|\.)\N${rxquote:${lc:$item}}\N$\N}}}}}}}';
+
+        $remote = '{exists{'.$map.'}}{def:sender_host_address}{!match_ip{$sender_host_address}{<; 127.0.0.0/8 ; ::1}}';
+
+        return "# Written by the engine: a project's mail leaves only from its own domains.\n"
+            ."  defer\n"
+            .'    condition = ${if and{'.$remote.'{eq{'.$lookup('$sender_host_address').'}{}}}}'."\n"
+            .'    message = '.self::SENDER_UNKNOWN."\n"
+            ."  deny\n"
+            .'    condition = ${if and{'.$remote
+            .'{eq{'.$lookup('$sender_host_address').'}{'.self::SENDER_PROJECT.'}}'
+            .'{!and{{or{{eq{$sender_address}{}}'.$ok('$sender_address_domain').'}}'
+            .'{or{{and{{def:h_from:}{eq{${listcount:${addresses:$h_from:}}}{1}}'.$ok('${domain:${address:$h_from:}}').'}}'
+            .'{and{{!def:h_from:}{!eq{$sender_address}{}}}}}}}}}}'."\n"
+            .'    message = '.self::SENDER_REFUSAL."\n";
+    }
+
+    /**
+     * The addresses the system projects' account containers send from, the panel's among them.
+     *
+     * @return list<string>
+     */
+    private function systemAddresses(): array
+    {
+        $addresses = [];
+        foreach (User::systemUsernames() as $username) {
+            $address = $this->accountAddress($username);
+            if ($address !== null) {
+                $addresses[] = $address;
+            }
+        }
+        sort($addresses);
+
+        return array_values(array_unique($addresses));
     }
 
     private function writeRouterConfIfChanged(): bool
@@ -641,10 +950,42 @@ class Exim
         return $this->testEmailResult($process);
     }
 
+    /**
+     * Sends the test through $config merged over the stored settings for this send only, then puts back what is stored,
+     * so an unsaved, mistyped relay cannot take the host's mail down. Both applies and the send hold the config lock,
+     * so no save lands in between.
+     *
+     * @param  array<string, mixed>  $config
+     * @return array<string, mixed>
+     *
+     * @throws ProblemException 409 when another change holds the lock for longer than {@see CONFIG_LOCK_WAIT_SECONDS}
+     */
+    public function sendTestEmailThrough(string $email, array $config): array
+    {
+        $result = [];
+        $this->whileConfigLocked(function () use ($email, $config, &$result): void {
+            try {
+                $this->writeEximConfigFrom(Setting::eximConfigOver($this->eximConfig(), $config));
+                $result = $this->sendTestEmail($email);
+            } finally {
+                $this->writeEximConfig();
+            }
+        });
+
+        return $result;
+    }
+
+    private static function withoutForeignReplies(string $output): string
+    {
+        $output = (string) preg_replace('/^(\h*SMTP<<\h*+)(?!\d{3}(?:[ -]|$)).+$/m', '$1'.self::FOREIGN_REPLY, $output);
+
+        return (string) preg_replace('/(Malformed SMTP reply[^:\n]*):[^\n]*/', '$1: '.self::FOREIGN_REPLY, $output);
+    }
+
     private function testEmailResult(Process $process): array
     {
-        $stdout = $process->getOutput();
-        $stderr = $process->getErrorOutput();
+        $stdout = self::withoutForeignReplies($process->getOutput());
+        $stderr = self::withoutForeignReplies($process->getErrorOutput());
         $exitCode = $process->getExitCode();
 
         return [

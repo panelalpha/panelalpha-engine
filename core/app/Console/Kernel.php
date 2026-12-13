@@ -83,6 +83,7 @@ class Kernel extends ConsoleKernel
         $this->scheduleExpiredSecretPurges($schedule);
         $this->scheduleGitCredentialSweep($schedule);
         $this->scheduleTunnelExpiry($schedule);
+        $this->scheduleMaintenanceExpiry($schedule);
         $this->scheduleCertificateRenewal($schedule);
         $this->scheduleImportedDomainSwitch($schedule);
         $this->scheduleHostDiskUpkeep($schedule);
@@ -162,8 +163,9 @@ class Kernel extends ConsoleKernel
     /**
      * The sender domains each project may use follow its domains, where their DNS points and the address its account
      * container starts with, and all three change outside any deploy. A minute of staleness costs a project its own
-     * sender domain, never the rewrite itself, and Exim reads the map per message, so nothing is restarted here. Each
-     * domain's DNS answer is reused for {@see Exim::SENDER_DNS_TTL_SECONDS}, so a run asks DNS about few names.
+     * sender domain, never the rewrite itself, and Exim reads the map per message; it is restarted only when a system
+     * project's address moved, which its reserved connections name. Each domain's DNS answer is reused
+     * for {@see Exim::SENDER_DNS_TTL_SECONDS}, so a run asks DNS about few names.
      */
     private function scheduleMailSenders(Schedule $schedule): void
     {
@@ -180,6 +182,7 @@ class Kernel extends ConsoleKernel
     {
         $schedule->command('acme:challenge:prune')->hourly()->withoutOverlapping(self::MUTEX_HOURLY);
         $schedule->command('vault:purge')->hourly()->withoutOverlapping(self::MUTEX_HOURLY);
+        $schedule->command('ssl:kept:prune')->hourly()->withoutOverlapping(self::MUTEX_HOURLY);
         $schedule->command('wordpress:migrate:expire-secrets')->hourly()->withoutOverlapping(self::MUTEX_HOURLY);
         $schedule->command('uploads:prune')->hourly()->withoutOverlapping(self::MUTEX_HOURLY);
         $schedule->command('model:prune', [
@@ -203,6 +206,12 @@ class Kernel extends ConsoleKernel
     private function scheduleTunnelExpiry(Schedule $schedule): void
     {
         $schedule->command('tunnels:expire')->everyFiveMinutes()->withoutOverlapping(self::MUTEX_FIVE_MINUTES);
+    }
+
+    /** A minute is the resolution of an ends_at window. */
+    private function scheduleMaintenanceExpiry(Schedule $schedule): void
+    {
+        $schedule->command('maintenance:expire')->everyMinute()->withoutOverlapping(self::MUTEX_MINUTE);
     }
 
     /**
@@ -230,12 +239,14 @@ class Kernel extends ConsoleKernel
 
     /**
      * Automatic project backups: the command runs the schedules that are due, so a minute is the resolution. The backups
-     * kept from deleted projects go once they are past the retention; days are its unit, so once a day.
+     * kept from deleted projects go once they are past the retention; days are its unit, so once a day. What a failed
+     * backup left in a store that was down is tried again hourly, as the store may be back by then.
      */
     private function scheduleAutomaticBackups(Schedule $schedule): void
     {
         $schedule->command('backups:run-scheduled')->everyMinute()->withoutOverlapping(self::MUTEX_MINUTE);
         $schedule->command('backup:kept:prune')->dailyAt('04:45')->withoutOverlapping(self::MUTEX_DAILY);
+        $schedule->command('backup:failed:clean')->hourly()->withoutOverlapping(self::MUTEX_HOURLY);
     }
 
     /**
@@ -258,8 +269,9 @@ class Kernel extends ConsoleKernel
      * averages the month), measure project disk use (`du` walks every file, so
      * a quarter-hour; the API reads the stored figure), this month's transfer
      * and visitors, record whether each PHP hosting project holds WordPress, name
-     * the projects and builds the outbound limits stopped, sweep application
-     * health, and update the AWStats databases.
+     * the projects and builds the outbound limits stopped, reload (Open)LiteSpeed
+     * after a PHP hosting container started, sweep application health, and update
+     * the AWStats databases.
      */
     private function scheduleMonitoring(Schedule $schedule): void
     {
@@ -267,6 +279,7 @@ class Kernel extends ConsoleKernel
         $schedule->command('project:mapping:check')->everyFiveMinutes()->withoutOverlapping(self::MUTEX_LONG_RUNNING);
         $schedule->command('metrics:projects:sample')->everyMinute()->withoutOverlapping(self::MUTEX_MINUTE);
         $schedule->command('system:egress:sync')->everyMinute()->withoutOverlapping(self::MUTEX_MINUTE);
+        $schedule->command('webserver:reload-after-php-start')->everyMinute()->withoutOverlapping(self::MUTEX_MINUTE);
         $schedule->command('metrics:projects:rollup')->hourlyAt(2)->withoutOverlapping(self::MUTEX_HOURLY);
         $schedule->command('metrics:projects:disk')->everyFifteenMinutes()->withoutOverlapping(self::MUTEX_LONG_RUNNING);
         $schedule->command('metrics:projects:traffic')->hourly()->withoutOverlapping(self::MUTEX_HOURLY);

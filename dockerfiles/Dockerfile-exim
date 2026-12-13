@@ -11,12 +11,15 @@ RUN apt-get update && \
 # into a setgid directory, so they take its group: www-data (33 in this image and in core's), which lets core read
 # them for GET /system/mail/failures without making them world-readable. A host directory Docker or an older
 # release created as root:root is fixed here, before exim writes to it.
+# passwd.client holds the smarthost login; the engine wrote it world-readable on the host. Exim reads it as
+# Debian-exim, and core rewrites it in place through the root broker (cp keeps owner and mode).
 COPY <<EOF /docker-entrypoint.sh
 #!/bin/bash
 set -e
 chown Debian-exim:www-data /var/log/exim4
 chmod 2750 /var/log/exim4
 find /var/log/exim4 -maxdepth 1 -type f -exec chown Debian-exim:www-data {} + -exec chmod 0640 {} +
+chown root:Debian-exim /etc/exim4/passwd.client && chmod 0640 /etc/exim4/passwd.client || true
 service exim4 start
 tail -f /dev/null
 EOF

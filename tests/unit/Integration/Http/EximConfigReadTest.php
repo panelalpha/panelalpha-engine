@@ -132,7 +132,9 @@ class EximConfigReadTest extends TestCase
     private function withoutRebuildingExim(): void
     {
         $system = $this->createStub(System::class);
-        $system->method('exim')->willReturn($this->createStub(Exim::class));
+        $system->method('exim')->willReturn(new class ($system) extends Exim {
+            protected function writeEximConfig(): void {}
+        });
         $this->app->instance(System::class, $system);
     }
 

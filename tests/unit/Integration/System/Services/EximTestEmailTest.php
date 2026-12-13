@@ -107,11 +107,7 @@ class EximTestEmailTest extends TestCase
         $this->assertStringContainsString('Connection refused', $result['stderr']);
     }
 
-    /**
-     * The test used to be sent from wordpress@userdomain.com, a registered
-     * domain nobody here controls, and every failure bounced there. The message
-     * itself is the broker's, so only the address travels in the request.
-     */
+    /** The message and its sender are the broker's, so only the address travels in the request. */
     public function test_the_test_email_asks_only_for_the_address(): void
     {
         $system = new class extends System {
@@ -136,5 +132,42 @@ class EximTestEmailTest extends TestCase
 
         $this->assertSame(['a@example.org'], array_slice($system->cmd, -1));
         $this->assertStringNotContainsString('userdomain.com', implode(' ', $system->cmd));
+    }
+
+    /**
+     * The test answered with the first line of whatever listened on the relay's port: an SSH or database banner of a host
+     * the engine reaches. Only an SMTP reply is quoted.
+     */
+    public function test_a_peer_that_is_not_an_smtp_server_is_not_quoted(): void
+    {
+        $peer = TestNetwork::PRIVATE_10;
+        $banner = 'SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20';
+        $stderr = "  SMTP<< {$banner}\n  SMTP(close)>>\n"
+            ."LOG: MAIN\n  == a@example.org R=smarthost T=remote_smtp_smarthost defer (-19) H={$peer} [{$peer}]: Malformed SMTP reply in response to initial connection: {$banner}\n";
+        $system = new class ($stderr) extends System {
+            public function __construct(private string $stderr)
+            {
+            }
+
+            public function composeFilePath(): string
+            {
+                return '/dev/null';
+            }
+
+            public function runProcess(string|array $cmd, array $env = [], int $timeout = 600): Process
+            {
+                $process = new Process(['sh', '-c', 'printf "%s" "$0" >&2; echo "  SMTP<< 220 relay.example.org ESMTP"', $this->stderr]);
+                $process->run();
+
+                return $process;
+            }
+        };
+
+        $result = (new Exim($system))->sendTestEmail('a@example.org');
+
+        $this->assertSame('deferred', $result['status']);
+        $this->assertStringNotContainsString('OpenSSH', json_encode($result, JSON_THROW_ON_ERROR));
+        $this->assertStringContainsString('Malformed SMTP reply in response to initial connection', (string) $result['reason']);
+        $this->assertStringContainsString('SMTP<< 220 relay.example.org ESMTP', $result['stdout']);
     }
 }

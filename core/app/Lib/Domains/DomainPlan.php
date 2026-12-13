@@ -224,6 +224,19 @@ final class DomainPlan
         return str_ends_with(self::bareName($domain), '.'.self::PANELALPHA_ONLINE);
     }
 
+    /** panelalpha.online or panelalpha.direct, or a name under one: zones many unrelated servers share. */
+    public static function isSharedZone(string $domain): bool
+    {
+        $name = self::bareName($domain);
+        foreach ([self::PANELALPHA_ONLINE, self::PANELALPHA_DIRECT] as $zone) {
+            if ($name === $zone || str_ends_with($name, '.'.$zone)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static function bareName(string $domain): string
     {
         return strtolower(trim($domain, " \t\n\r\0\x0B."));

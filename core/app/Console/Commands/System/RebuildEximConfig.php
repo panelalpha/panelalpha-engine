@@ -14,7 +14,7 @@ class RebuildEximConfig extends Command
 
     protected $signature = 'system:exim:rebuild
         {--networks : Only re-read what the engine decides for Exim: where it listens and relays, the sending domain, and the senders each project may use}
-        {--senders : Only re-read the addresses and domains each project may send mail as}';
+        {--senders : Only re-read the addresses and domains each project may send mail as, and the addresses kept connections for}';
 
     protected $description = 'Recreate configuration files for exim4 from database.';
 
@@ -27,7 +27,7 @@ class RebuildEximConfig extends Command
         try {
             $system = app(System::class);
             if ($this->option('senders')) {
-                $system->exim()->refreshSenderMap();
+                $system->exim()->refreshSenders();
             } elseif ($this->option('networks')) {
                 $system->exim()->rebuildNetworks();
             } else {
