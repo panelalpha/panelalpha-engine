@@ -177,6 +177,12 @@ class Dind implements DeployableDindProject, Runtime
         return $this->project->projectDirPath();
     }
 
+    /** False until the create first renders the account into its project directory. */
+    public function hasProjectDirectory(): bool
+    {
+        return $this->system()->filesystem()->isDir($this->projectDirPath());
+    }
+
     public function app(): ?DindApplication
     {
         if (! $this->hasApplication()) {
@@ -563,7 +569,7 @@ class Dind implements DeployableDindProject, Runtime
     }
 
     /**
-     * Logs each tracked file an app config overwrites (the ADR-0001 exception, D4),
+     * Logs each tracked file an app config overwrites,
      * so a client can tell why `git status` shows a change.
      *
      * @param  list<string>  $relativePaths  checkout-relative
@@ -645,10 +651,18 @@ class Dind implements DeployableDindProject, Runtime
         $this->outerLifecycle()->down();
     }
 
+    /**
+     * The account container goes first, and with it the app, the inner dockerd and its mounts, so what is left of
+     * the account on the host is plain files ({@see AccountTeardown::delete()}), removed even when the container
+     * could not be.
+     */
     public function remove(): void
     {
-        $this->accountTeardown()->delete();
-        $this->outerLifecycle()->deleteOuterStack();
+        try {
+            $this->outerLifecycle()->deleteOuterStack();
+        } finally {
+            $this->accountTeardown()->delete();
+        }
     }
 
     /**
@@ -672,6 +686,18 @@ class Dind implements DeployableDindProject, Runtime
      * Whether the inner daemon serves a request: its socket file exists before it can.
      * Never throws, even when the socket is absent.
      */
+    /** Whether the account's container mounts its project cache, which one made before builds ran in it does not. */
+    public function accountMountsProjectCache(): bool
+    {
+        try {
+            $mounted = $this->system()->exec(Privileged::accountContainer($this->username())->projectCacheMounted(), [], 15);
+        } catch (\Exception) {
+            return false;
+        }
+
+        return trim((string) $mounted) === '1';
+    }
+
     public function innerDockerIsUp(): bool
     {
         return $this->accountDaemon()->answers(self::DAEMON_PROBE_TIMEOUT_SECONDS);

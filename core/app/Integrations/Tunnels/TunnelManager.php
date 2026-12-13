@@ -12,6 +12,7 @@ use App\Models\Tunnel;
 use App\Models\User;
 use App\System;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -33,14 +34,16 @@ class TunnelManager
     private const PREVIEW_ATTEMPTS = 5;
 
     /**
-     * Everything that must hold before a tunnel is worth attempting, in one
-     * place because two callers ask: the API, and the console command that
-     * wants to fail before it prints a confirmation prompt. Whatever is
-     * enforced here is enforced for both by construction, rather than by two
-     * lists of checks agreeing with each other.
-     *
-     * Returns the normalised pair, so a caller never has to re-trim what it
-     * just handed over.
+     * Held per hostname from the "is it free" check until the row is stored, so parallel creates for one name reach
+     * the provider one at a time and the later ones find it taken.
+     */
+    private const CREATE_LOCK = 'tunnel-create:';
+
+    private const CREATE_LOCK_SECONDS = 60;
+
+    /**
+     * Everything that must hold before a tunnel is worth attempting, shared by the API and the console command,
+     * which fails before its confirmation prompt. Returns the normalised pair.
      *
      * @return array{0: string, 1: string} hostname, provider
      */
@@ -64,14 +67,9 @@ class TunnelManager
         if ($domain->user_id !== $user->id) {
             throw new CloudflareException('Domain does not belong to this project.');
         }
-        // A hostname that is already something else on this engine is a
-        // conflict -- except the one arrangement where it is the point: a
-        // PanelAlpha Online name attached to the project domain of the same
-        // name. WithoutDNS forwards with `Host: <target_domain>`, so making
-        // the target the public name is what lets the application see the
-        // name its visitors typed, instead of an internal one it will
-        // redirect away from. Anything else claiming the name is still a
-        // conflict.
+        // A hostname that is already something else on this engine is a conflict, except a PanelAlpha Online
+        // name attached to the project domain of the same name: WithoutDNS forwards with `Host:
+        // <target_domain>`, so that is how the application sees the name its visitors typed.
         $attachedToItsOwnName = PanelAlphaConnect::servesItsOwnPublicName(
             (string) $domain->domain,
             $hostname,
@@ -107,9 +105,13 @@ class TunnelManager
         string $purpose = Tunnel::PURPOSE_DEFAULT,
         ?CarbonInterface $expiresAt = null
     ): Tunnel {
-        [$hostname, $provider] = self::assertCreatable($user, $domain, $hostname, $provider);
+        $lock = Cache::lock(self::CREATE_LOCK.strtolower(trim($hostname)), self::CREATE_LOCK_SECONDS);
 
-        $tunnel = self::createWithProvider($user, $domain, $hostname, $provider, $purpose === Tunnel::PURPOSE_PREVIEW);
+        $tunnel = $lock->block(self::CREATE_LOCK_SECONDS, function () use ($user, $domain, $hostname, $provider, $purpose): Tunnel {
+            [$hostname, $provider] = self::assertCreatable($user, $domain, $hostname, $provider);
+
+            return self::createWithProvider($user, $domain, $hostname, $provider, $purpose === Tunnel::PURPOSE_PREVIEW);
+        });
         self::recordLifetime($tunnel, $purpose, $expiresAt);
         self::scheduleExpiry($tunnel, $expiresAt);
 
@@ -117,12 +119,8 @@ class TunnelManager
     }
 
     /**
-     * Allocate a free `preview-<8>` label under panelalpha.online and create
-     * the tunnel.
-     *
-     * A label is first come, first served across the fleet, so a collision --
-     * local or at the proxy -- is retried with a new draw rather than put to
-     * the caller. Only when every attempt is taken does the caller hear
+     * Allocate a free `preview-<8>` label under panelalpha.online and create the tunnel. A collision, local or
+     * at the proxy, is retried with a new draw; only when every attempt is taken does the caller get
      * `tunnel_hostname_unavailable`.
      */
     public static function createAllocatedTunnel(

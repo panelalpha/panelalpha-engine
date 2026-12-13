@@ -226,6 +226,22 @@ class CloudflareTunnelLifecycleTest extends TestCase
         $this->assertSame("https://{$listen}:443", $this->pushedIngress()[1]['service']);
     }
 
+    /** The containers keep running in maintenance, so a tunnel straight to them would skip the page. */
+    public function test_a_site_in_maintenance_is_hairpinned_through_its_vhost_too(): void
+    {
+        $this->answers = $this->attachAnswers();
+        $this->services->shouldReceive('configure', 'apply');
+        $user = $this->user(self::CREDENTIALS + self::EXISTING_TUNNEL + ['maintenance_enabled' => true]);
+        $domain = $this->makeMainDomain($user, 'shop.example.test');
+        $listen = TestNetwork::public(7);
+        $this->rule('shop.example.test', 443, 8080, $listen);
+        $this->tunnel($user, $domain, self::HOSTNAME, ['cloudflare_zone_id' => 'zone-id']);
+
+        Cloudflare::syncFromProxyRules($user, $domain);
+
+        $this->assertSame("https://{$listen}:443", $this->pushedIngress()[1]['service']);
+    }
+
     public function test_a_password_protected_site_without_tls_is_hairpinned_through_an_account_address(): void
     {
         $this->answers = $this->attachAnswers();
@@ -458,6 +474,22 @@ class CloudflareTunnelLifecycleTest extends TestCase
         Cloudflare::stopConnector($this->user(self::EXISTING_TUNNEL));
     }
 
+    /**
+     * Rendering the conf of an account never rendered made its project directory, which then held the name on the host
+     * after the project was forgotten.
+     */
+    public function test_disabling_the_connector_of_an_account_never_rendered_writes_and_applies_nothing(): void
+    {
+        $this->services->shouldNotReceive('configure', 'apply');
+        $dind = Mockery::mock(Dind::class);
+        $dind->shouldReceive('services')->andReturn($this->services);
+        $dind->shouldReceive('hasProjectDirectory')->andReturnFalse();
+        $project = Mockery::mock(Project::class);
+        $project->shouldReceive('runtime')->andReturn($dind);
+
+        Cloudflare::disableConnector($this->userOn($project, self::EXISTING_TUNNEL));
+    }
+
     public function test_a_connector_that_cannot_be_applied_is_only_logged(): void
     {
         Log::spy();
@@ -592,6 +624,7 @@ class CloudflareTunnelLifecycleTest extends TestCase
     {
         $dind = Mockery::mock(Dind::class);
         $dind->shouldReceive('services')->andReturn($this->services);
+        $dind->shouldReceive('hasProjectDirectory')->andReturnTrue();
         $project = Mockery::mock(Project::class);
         $project->shouldReceive('runtime')->andReturn($dind);
 

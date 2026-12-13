@@ -170,11 +170,15 @@ class TunnelManagerTeardownTest extends TestCase
         ]);
     }
 
-    /** A saved DinD project whose connector is the recording service manager. */
+    /**
+     * A saved DinD project whose connector is the recording service manager. It has run, so its project directory is
+     * there and disabling the connector renders and applies it.
+     */
     private function user(string $username): User
     {
         $dind = Mockery::mock(Dind::class);
         $dind->shouldReceive('services')->andReturn($this->services);
+        $dind->shouldReceive('hasProjectDirectory')->andReturn(true);
         $project = Mockery::mock(Project::class);
         $project->shouldReceive('runtime')->andReturn($dind);
 

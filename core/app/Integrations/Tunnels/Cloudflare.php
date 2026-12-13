@@ -12,6 +12,7 @@ use App\Models\User;
 use App\System;
 use App\System\Privileged;
 use App\System\Project\Dind;
+use App\System\Project\MaintenanceMode;
 use App\System\Project\SiteIpAccess;
 use App\System\Project\SitePasswordProtection;
 use Illuminate\Http\Client\ConnectionException;
@@ -321,9 +322,9 @@ class Cloudflare
             throw new CloudflareException('Upstream port must be 1-65535.');
         }
 
-        $gated = SitePasswordProtection::isEnabled($user) || SiteIpAccess::hasRules($user);
+        $gated = SitePasswordProtection::isEnabled($user) || SiteIpAccess::hasRules($user) || MaintenanceMode::isEnabled($user);
         if ($gated) {
-            // Hairpin through host nginx-proxy so the site password and IP rules apply.
+            // Hairpin through host nginx-proxy so the site password, IP rules and maintenance page apply.
             [$origin, $originRequest] = self::hostProxyIngress($user, $domain, $rules);
         } else {
             $origin = CloudflareApi::originServiceUrl($upstreamPort);
@@ -540,15 +541,21 @@ class Cloudflare
     }
 
     /**
-     * Stop cloudflared and clear its token from the account (keep User.details tunnel ids).
-     * The legacy token file goes first, so a connector that cannot be rendered still loses it.
+     * Stop cloudflared and clear its token from the account (keep User.details tunnel ids). The legacy token
+     * file goes first, so a connector that cannot be rendered still loses it. An account without a project
+     * directory has no connector, and writing its conf would create the directory and keep the name held on the
+     * host after the project is gone; the create renders the connector itself once it has made the directory.
      */
     public static function disableConnector(User $user): void
     {
-        if (! ($user->project()->runtime() instanceof Dind)) {
+        $runtime = $user->project()->runtime();
+        if (! ($runtime instanceof Dind)) {
             return;
         }
         self::removeConnectorToken($user);
+        if (! $runtime->hasProjectDirectory()) {
+            return;
+        }
         self::renderConnector($user, false);
         self::reloadConnector($user);
     }

@@ -49,12 +49,8 @@ class PanelAlphaConnect
     }
 
     /**
-     * Connect this engine registers names with.
-     *
-     * Unlike telemetry, an empty Connect URL cannot mean "do nothing quietly" here: a
-     * caller is asking for a name it intends to serve, and posting that at a
-     * relative URL would be worse than saying so. The exception the allocator
-     * already handles is the honest answer.
+     * Connect this engine registers names with. Unlike telemetry, an empty URL throws rather than doing
+     * nothing: the caller wants a name it intends to serve.
      */
     public static function endpoint(): string
     {
@@ -217,16 +213,9 @@ class PanelAlphaConnect
     }
 
     /**
-     * Is this a PanelAlpha Online name attached to the project domain that
-     * already carries it?
-     *
-     * The arrangement that lets an application know its own address. Attach
-     * the tunnel to a different local domain and WithoutDNS forwards with
-     * `Host: <that local domain>`, so the application is installed under a
-     * name nobody types and canonicalises visitors straight into a redirect
-     * loop -- measured, not feared. Make the project's domain the public name
-     * and the forwarded Host is the public name, which is what a visitor
-     * asked for and what an installer should bake in.
+     * Is this a PanelAlpha Online name attached to the project domain that already carries it? WithoutDNS
+     * forwards with `Host: <target domain>`, so only then does the application see its public name; attached to
+     * another local domain it installs under a name nobody types and redirects visitors into a loop.
      */
     public static function servesItsOwnPublicName(
         string $domainName,
@@ -309,22 +298,39 @@ class PanelAlphaConnect
         }
 
         $targetDomain = $forwardDomain ? strtolower(trim((string) $domain->domain)) : self::pathFqdnFromHostname($hostname);
-        $created = (new self)->createSite($targetDomain, $targetIp, $path);
+        $connect = new self;
+        $created = $connect->createSite($targetDomain, $targetIp, $path);
+        $requested = $path.'.'.self::PARENT_DOMAIN;
+        if ($created['path_fqdn'] !== $requested) {
+            self::forgetUnrequestedSite($connect, $created['path_fqdn'], $requested);
+
+            throw new PanelAlphaException("Hostname '{$requested}' is already in use.");
+        }
 
         return self::recordPanelAlphaTunnel($user, $domain, $created + ['target_ip' => $targetIp, 'target_domain' => $targetDomain]);
     }
 
     /**
-     * Write the row for a panelalpha.online name the proxy has already
-     * registered.
-     *
-     * Split out because creating a project allocates the name *before* there
-     * is a domain to attach it to -- a label that turns out to be taken has
-     * to be discovered while another one can still be chosen, not after the
-     * project has been built around the first guess.
-     * {@see DomainAllocator} does the buying; this does
-     * the recording, so there is still one place that decides what a
-     * PanelAlpha Online tunnel row looks like.
+     * The proxy registered another name than the one asked for (it invents a suffix when the name is being taken at
+     * the same moment). Nobody asked for that name, so it is not kept.
+     */
+    private static function forgetUnrequestedSite(self $connect, string $registered, string $requested): void
+    {
+        try {
+            $connect->deleteSite($registered);
+        } catch (PanelAlphaException $e) {
+            Log::warning('PanelAlpha Online registered another name than requested and could not delete it', [
+                'requested' => $requested,
+                'registered' => $registered,
+                'message' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Write the row for a panelalpha.online name the proxy has already registered. Separate because a project
+     * create allocates the name before there is a domain, so a taken label can still be replaced; {@see
+     * DomainAllocator} does the buying, this the recording.
      *
      * @param  array{path: string, path_fqdn: string, wdns_site_id?: ?int, valid_until?: ?string, target_ip: string, target_domain?: string}  $created
      */
