@@ -3,6 +3,7 @@
 namespace Tests\Integration\Http;
 
 use App\Http\Middleware\Authenticate;
+use App\Lib\Task\LogStreamLimiter;
 use App\Mcp\Tools\Api\Containers\ContainerServiceActionTool;
 use App\Mcp\Tools\Api\Containers\ContainerServiceLogsTool;
 use App\Models\User;
@@ -39,6 +40,12 @@ class ContainerLogsHttpTest extends TestCase
 
     public ?Process $followProcess = null;
 
+    /** Runs as the faked follow starts, before it hands out followChunks. */
+    public ?\Closure $duringFollow = null;
+
+    /** @var list<resource> limiter slots a test holds, as other open streams would */
+    private array $heldSlots = [];
+
     /** When set, answers each exec in place of "a log line\n", and may throw as a failed command does. */
     public ?\Closure $execAnswer = null;
 
@@ -61,6 +68,18 @@ class ContainerLogsHttpTest extends TestCase
             $table->string('name')->nullable();
             $table->string('status')->nullable();
             $table->json('details')->nullable();
+            $table->unsignedBigInteger('staging')->nullable();
+            $table->timestamps();
+        });
+        Schema::create('tasks', function (Blueprint $table) {
+            $table->id();
+            $table->string('username')->nullable();
+            $table->string('job_id')->nullable();
+            $table->string('queue');
+            $table->string('job_type');
+            $table->string('status', 32);
+            $table->json('details')->nullable();
+            $table->timestamp('queued_at');
             $table->timestamps();
         });
 
@@ -123,6 +142,9 @@ class ContainerLogsHttpTest extends TestCase
 
                     return $process;
                 }
+                if ($this->test->duringFollow !== null) {
+                    ($this->test->duringFollow)();
+                }
                 foreach ($this->test->followChunks as $chunk) {
                     $onOutput(Process::OUT, $chunk);
                 }
@@ -141,6 +163,12 @@ class ContainerLogsHttpTest extends TestCase
 
     protected function tearDown(): void
     {
+        foreach ($this->heldSlots as $slot) {
+            LogStreamLimiter::release($slot);
+        }
+        foreach (glob(LogStreamLimiter::directory() . '/slot-*') ?: [] as $file) {
+            @unlink($file);
+        }
         $this->followProcess?->stop(0);
         exec('rm -rf ' . escapeshellarg($this->tmpRoot));
         parent::tearDown();
@@ -207,6 +235,28 @@ class ContainerLogsHttpTest extends TestCase
         $this->assertSame([], $this->commands);
     }
 
+    /**
+     * Written as the pattern asks but not a time Docker reads: Docker refused it and its refusal came back as a 200
+     * with the error text where the log should be.
+     */
+    public function test_a_time_docker_cannot_read_is_refused_before_anything_runs(): void
+    {
+        foreach (['10000000000h', '2026-13-45', '2026-02-30T12:00:00Z', '2026-10-03T25:00:00Z'] as $since) {
+            $this->getJson('/api/projects/alice/containers/app/logs?since=' . urlencode($since))
+                ->assertStatus(422)
+                ->assertJsonPath('problems.0.code', 'since_invalid');
+        }
+        $this->getJson('/api/projects/alice/containers/app/logs?until=' . urlencode('99999999999999h'))
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.code', 'until_invalid');
+
+        $this->assertSame([], $this->commands);
+
+        foreach (['2562047h', '1h30m', '2026-10-03', '2026-10-03T12:00:00.5+02:00'] as $since) {
+            $this->getJson('/api/projects/alice/containers/app/logs?since=' . urlencode($since))->assertOk();
+        }
+    }
+
     public function test_the_stream_follows_the_log_as_ndjson_and_ends_with_finish(): void
     {
         $this->followChunks = [
@@ -235,6 +285,63 @@ class ContainerLogsHttpTest extends TestCase
             $this->innerCommand(),
         );
         $this->assertSame($this->tmpRoot . '/home/alice/project', LocalRoot::accountEnvironment(end($this->commands))['PWD'] ?? null);
+    }
+
+    /**
+     * A follow holds a php-fpm worker for up to ten minutes and core's pool has no request timeout: sixteen streams
+     * opened with one project's token took every worker, while task log streams were already capped.
+     */
+    public function test_a_stream_is_refused_with_503_once_every_log_stream_slot_is_taken(): void
+    {
+        $this->holdEveryLogStreamSlot();
+
+        $response = $this->getJson('/api/projects/alice/containers/app/logs/stream');
+
+        $response->assertStatus(503);
+        $response->assertJsonPath('code', LogStreamLimiter::CONTAINER_CODE);
+        $response->assertJsonPath('message', LogStreamLimiter::CONTAINER_MESSAGE);
+        $response->assertJsonPath('problems.0.service', 'app');
+        $this->assertSame('5', $response->headers->get('Retry-After'));
+        $this->assertContains('read_container_logs', array_column($response->json('problems.0.hints') ?? [], 'action'));
+        $this->assertSame([], array_values(array_filter($this->commands, static fn (array $c): bool => str_contains(implode(' ', $c), "'--follow'"))));
+    }
+
+    /** One bound for both kinds of stream: a container follow takes the slot a task stream would, and gives it back. */
+    public function test_a_stream_holds_a_log_stream_slot_while_it_follows_and_frees_it_after(): void
+    {
+        $this->followChunks = ["2026-10-03T12:00:00Z up\n"];
+        $during = null;
+        $this->duringFollow = static function () use (&$during): void {
+            $during = LogStreamLimiter::active();
+        };
+
+        $response = $this->get('/api/projects/alice/containers/app/logs/stream');
+
+        $response->assertOk();
+        $this->assertStringContainsString('{"type":"finish"}', $response->streamedContent());
+        $this->assertSame(1, $during);
+        $this->assertSame(0, LogStreamLimiter::active());
+    }
+
+    /** The cap refuses only what is beyond it: with one slot left the stream still opens. */
+    public function test_a_stream_opens_while_one_log_stream_slot_is_free(): void
+    {
+        $this->holdEveryLogStreamSlot(free: 1);
+
+        $response = $this->get('/api/projects/alice/containers/app/logs/stream');
+
+        $response->assertOk();
+        $this->assertStringContainsString('{"type":"finish"}', $response->streamedContent());
+    }
+
+    private function holdEveryLogStreamSlot(int $free = 0): void
+    {
+        @mkdir(LogStreamLimiter::directory(), 0775, true);
+        for ($i = 0; $i < LogStreamLimiter::MAX_CONCURRENT - $free; $i++) {
+            $slot = LogStreamLimiter::acquire();
+            $this->assertNotNull($slot, "slot {$i} should be free");
+            $this->heldSlots[] = $slot;
+        }
     }
 
     public function test_a_client_that_leaves_stops_the_follow(): void
@@ -584,16 +691,45 @@ class ContainerLogsHttpTest extends TestCase
 
         $this->execAnswer = static fn (): string => throw new \Exception("no such service: other\n");
         $this->postJson('/api/projects/alice/containers/app/action', ['action' => 'restart'])
-            ->assertStatus(500)
-            ->assertExactJson(['stdout' => '', 'stderr' => "no such service: other\n", 'exit_code' => 1]);
+            ->assertStatus(409)
+            ->assertExactJson([
+                'message' => 'Docker refused the restart of service app: no such service: other',
+                'code' => 'container_action_failed',
+                'stdout' => '',
+                'stderr' => "no such service: other\n",
+                'exit_code' => 1,
+            ]);
 
         // Compose refusing a service its own list has is not an unknown service either.
         $this->execAnswer = static fn (string $inner): string => str_contains($inner, "'config' '--services'")
             ? "db\napp\n"
             : throw new \Exception("no such service: app\n");
         $this->postJson('/api/projects/alice/containers/app/action', ['action' => 'restart'])
-            ->assertStatus(500)
-            ->assertExactJson(['stdout' => '', 'stderr' => "no such service: app\n", 'exit_code' => 1]);
+            ->assertStatus(409)
+            ->assertExactJson([
+                'message' => 'Docker refused the restart of service app: no such service: app',
+                'code' => 'container_action_failed',
+                'stdout' => '',
+                'stderr' => "no such service: app\n",
+                'exit_code' => 1,
+            ]);
+    }
+
+    public function test_docker_refusing_an_action_is_a_409_and_the_engine_s_time_limit_a_504(): void
+    {
+        $this->execAnswer = static fn (): string => throw new \Exception("service \"app\" has no container to start\n");
+        $this->postJson('/api/projects/alice/containers/app/action', ['action' => 'start'])
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'container_action_failed')
+            ->assertJsonPath('message', 'Docker refused the start of service app: service "app" has no container to start')
+            ->assertJsonPath('exit_code', 1);
+
+        $this->execAnswer = static fn (): string => throw new \Exception('The process "pa-root account-compose.stop" exceeded the timeout of 600 seconds.');
+        $this->postJson('/api/projects/alice/containers/app/action', ['action' => 'stop'])
+            ->assertStatus(504)
+            ->assertJsonPath('code', 'container_action_timed_out')
+            ->assertJsonPath('message', "Docker did not finish the stop of service app within the engine's time limit.");
+        $this->assertFalse(User::findByUsername('alice')->isAppStoppedByRequest(), 'a stop that did not finish is not a stop asked for');
     }
 
     public function test_the_mcp_tools_report_an_unknown_service_as_a_tool_error(): void

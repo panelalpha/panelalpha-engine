@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\LocalRoot;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /** The containers list answers the Container schema the OpenAPI document publishes, not compose's own rows. */
@@ -102,14 +103,21 @@ class ContainerListHttpTest extends TestCase
             [
                 'name' => 'shop-app-1', 'service' => 'app', 'status' => 'running', 'status_text' => 'Up 5 minutes (healthy)',
                 'health' => 'healthy', 'image' => 'shop-app', 'created_at' => '2026-11-20T10:00:00Z', 'exit_code' => 0,
+                'ports' => [
+                    ['target_port' => 1337, 'published_port' => 3000, 'protocol' => 'tcp', 'host_ip' => TestNetwork::ANY],
+                    ['target_port' => 1337, 'published_port' => 3000, 'protocol' => 'tcp', 'host_ip' => '::'],
+                    ['target_port' => 9000, 'published_port' => 0, 'protocol' => 'udp', 'host_ip' => null],
+                ],
             ],
             [
                 'name' => 'shop-migrate-run-1', 'service' => 'migrate', 'status' => 'exited', 'status_text' => 'Exited (3) 1 minute ago',
                 'health' => null, 'image' => 'shop-app', 'created_at' => '2026-11-20T10:01:40Z', 'exit_code' => 3,
+                'ports' => [],
             ],
             [
                 'name' => 'shop-worker-1', 'service' => 'worker', 'status' => 'restarting', 'status_text' => 'Restarting (1) 2 seconds ago',
-                'health' => null, 'image' => 'redis:7', 'created_at' => '2026-11-20T10:03:20Z', 'exit_code' => 0,
+                'health' => null, 'image' => 'redis:7', 'created_at' => '2026-11-20T10:03:20Z', 'exit_code' => 1,
+                'ports' => [],
             ],
         ]]);
     }
@@ -134,6 +142,7 @@ class ContainerListHttpTest extends TestCase
         $this->assertSame($property['type'], match (true) {
             is_int($value) => 'integer',
             is_string($value) => 'string',
+            is_array($value) => 'array',
             default => get_debug_type($value),
         }, "{$field} is not a {$property['type']}");
         if (isset($property['enum'])) {
@@ -170,7 +179,10 @@ class ContainerListHttpTest extends TestCase
                 $this->row('b', 'shop-migrate-run-1', 'migrate', 'shop-app', $created + 100, 'exited', 'Exited (3) 1 minute ago'),
             ]),
             'account-docker.containers' => (string) json_encode([
-                ['State' => ['Status' => 'running', 'Health' => ['Status' => 'healthy']]],
+                ['State' => ['Status' => 'running', 'Health' => ['Status' => 'healthy']], 'NetworkSettings' => ['Ports' => [
+                    '1337/tcp' => [['HostIp' => TestNetwork::ANY, 'HostPort' => '3000'], ['HostIp' => '::', 'HostPort' => '3000']],
+                    '9000/udp' => null,
+                ]]],
                 ['State' => ['Status' => 'exited', 'ExitCode' => 3]],
                 ['State' => ['Status' => 'restarting', 'ExitCode' => 1]],
             ]),

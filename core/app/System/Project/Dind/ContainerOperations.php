@@ -4,6 +4,7 @@ namespace App\System\Project\Dind;
 
 use App\Exceptions\ProblemException;
 use App\Lib\Deploy\Platform\Strategies;
+use App\Lib\Task\LogStreamLimiter;
 use App\Support\JobBudget;
 use App\System\Project\Dind as DindProject;
 
@@ -18,7 +19,7 @@ final class ContainerOperations
     public const MAX_LOG_LINES = 5000;
 
     /** How long one log follow runs before it ends itself. */
-    public const FOLLOW_SECONDS = 600;
+    public const FOLLOW_SECONDS = LogStreamLimiter::MAX_SECONDS;
 
     /** Silence after which a follow asks whether its reader is still there. */
     public const FOLLOW_IDLE_SECONDS = 2;
@@ -43,6 +44,9 @@ final class ContainerOperations
 
     /** Actions whose `up` builds an image the account lacks, held as a deploy's build is. */
     private const BUILDING_ACTIONS = ['up', 'pull'];
+
+    /** The code of an action refused because the account's own container is not running. */
+    public const ACCOUNT_CONTAINER_DOWN = 'account_container_down';
 
     public function __construct(
         private DindProject $project,
@@ -126,8 +130,34 @@ final class ContainerOperations
 
             return ['stdout' => $stdout, 'stderr' => '', 'exit_code' => 0];
         } catch (\Exception $e) {
+            $this->refuseWithoutAccountContainer($action);
+
             return ['stdout' => '', 'stderr' => $e->getMessage(), 'exit_code' => 1];
         }
+    }
+
+    /**
+     * Every action runs in the account's container. A new one would lack the images the project's daemon held, which
+     * only a rebuild makes again, so the action is refused with that way out instead of Docker's own error.
+     *
+     * @throws ProblemException 409
+     */
+    private function refuseWithoutAccountContainer(string $action): void
+    {
+        try {
+            $running = $this->project->isRunning();
+        } catch (\Throwable) {
+            return;
+        }
+        if ($running) {
+            return;
+        }
+
+        throw ProblemException::conflict(
+            'action',
+            self::ACCOUNT_CONTAINER_DOWN,
+            "The project's container is not running, so `{$action}` cannot run in it: rebuild the project to create it again.",
+        );
     }
 
     private function runAction(string $action): string
@@ -303,6 +333,7 @@ final class ContainerOperations
 
             return ['stdout' => $output, 'stderr' => '', 'exit_code' => 0];
         } catch (\Exception $e) {
+            $this->refuseWithoutAccountContainer($action);
             $this->refuseUnknownService($service, $e->getMessage());
 
             return ['stdout' => '', 'stderr' => $e->getMessage(), 'exit_code' => 1];
