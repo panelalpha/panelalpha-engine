@@ -25,6 +25,9 @@ class FileManagerListTest extends TestCase
     /** @var list<int> bytes each command printed */
     private array $outputBytes = [];
 
+    /** Whether the account may write no file at all, as at its disk quota. */
+    private bool $cannotWrite = false;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -219,6 +222,24 @@ class FileManagerListTest extends TestCase
         $this->assertFalse($result['truncated']);
     }
 
+    /**
+     * An account at its disk quota opens the file manager to find what to delete: the listing must not depend on
+     * writing a file, or it comes back empty exactly then.
+     */
+    public function test_an_account_that_cannot_write_a_file_still_gets_its_listing(): void
+    {
+        mkdir($this->homeDir . '/t');
+        file_put_contents($this->homeDir . '/t/big.bin', 'x');
+        file_put_contents($this->homeDir . '/t/a.txt', 'x');
+        $this->cannotWrite = true;
+
+        $result = $this->files()->list('t', true, 1);
+
+        $this->assertSame(['a.txt'], array_column($result['entries'], 'name'));
+        $this->assertSame(2, $result['total']);
+        $this->assertTrue($result['truncated']);
+    }
+
     public function test_an_empty_directory_lists_nothing(): void
     {
         $result = $this->files()->list('/');
@@ -268,7 +289,9 @@ class FileManagerListTest extends TestCase
         try {
             $this->files()->list('docker');
             $this->fail('An unreadable directory was entered');
-        } catch (NotFoundException) {
+        } catch (ProblemException $e) {
+            $this->assertSame('permission_denied', $e->problems[0]['code']);
+            $this->assertSame(403, $e->status);
         }
     }
 
@@ -300,8 +323,9 @@ class FileManagerListTest extends TestCase
         $commands = &$this->commands;
         $denied = &$this->denied;
         $outputBytes = &$this->outputBytes;
+        $cannotWrite = &$this->cannotWrite;
 
-        return new class ($this->homeDir, $commands, $denied, $outputBytes) extends System {
+        return new class ($this->homeDir, $commands, $denied, $outputBytes, $cannotWrite) extends System {
             /**
              * @param list<list<string>> $commands
              * @param list<string> $denied
@@ -312,6 +336,7 @@ class FileManagerListTest extends TestCase
                 private array &$commands,
                 private array &$denied,
                 private array &$outputBytes,
+                private bool &$cannotWrite,
             ) {
             }
 
@@ -332,7 +357,10 @@ class FileManagerListTest extends TestCase
                 if ($this->isDeniedListing($argv)) {
                     $argv = ['sh', '-c', 'exit 1'];
                 }
-                $process = new Process($argv);
+                if ($this->cannotWrite) {
+                    $argv = ['sh', '-c', 'ulimit -f 0 && exec "$@"', 'sh', ...$argv];
+                }
+                $process = new Process($argv, null, $this->cannotWrite ? ['TMPDIR' => $this->homeRoot . '/no-such-dir'] : null);
                 $process->run();
                 $this->outputBytes[] = strlen($process->getOutput());
 

@@ -282,6 +282,8 @@ class FileAndSshCommandsTest extends TestCase
         $checks = [
             $this->confined('F:' . $this->home() . '/src', 'F:' . $this->home() . '/dst'),
             $this->entryType($this->home() . '/dst'),
+            // A source that is a file is refused before anything moves.
+            $this->entryType($this->home() . '/src'),
         ];
         $this->assertSame([...$checks, $find('--force'), ...$checks, $find('--no-clobber')], $this->calls());
     }
@@ -386,7 +388,11 @@ class FileAndSshCommandsTest extends TestCase
             $this->confined('F:' . $this->home() . '/up/' . basename($local)),
             [
                 'sh', '-c', 'dir=$(dirname -- "$2"); mkdir -p -- "$dir" 2>/dev/null; '
-                    . '[ -w "$2" ] || { [ -d "$dir" ] && [ -w "$dir" ]; } || exit 6; cat -- "$1" > "$2" && chmod 644 -- "$2"',
+                    . 't=$(realpath -m -- "$2") || exit 1; [ -d "$t" ] && exit 7; d=$(dirname -- "$t"); '
+                    . 'if [ -d "$d" ] && [ -w "$d" ]; then tmp=$(mktemp -- "$d/.panelalpha-XXXXXXXXXX") || exit 1; '
+                    . 'trap \'rm -f -- "$tmp"\' EXIT; cat -- "$1" > "$tmp" && '
+                    . 'if [ -f "$t" ]; then chmod --reference="$t" -- "$tmp"; else chmod 644 -- "$tmp"; fi && mv -fT -- "$tmp" "$t"; '
+                    . 'elif [ -w "$2" ]; then cat -- "$1" > "$2"; else exit 6; fi',
                 'sh', $staged, $this->home() . '/up/' . basename($local),
             ],
         ], $calls);

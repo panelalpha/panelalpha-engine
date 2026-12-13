@@ -27,7 +27,7 @@ class ZipRequest extends FormRequest
             'zip_path' => 'string|required',
             'path' => 'string|required',
             'compression_level' => 'nullable|integer|min:0|max:9',
-            'from_date' => 'nullable|string',
+            'from_date' => 'nullable|string|date_format:Y-m-d',
             'ignore_empty' => 'boolean',
         ];
     }

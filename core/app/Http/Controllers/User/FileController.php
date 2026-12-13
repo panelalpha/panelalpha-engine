@@ -20,12 +20,12 @@ use App\Http\Requests\Files\StatRequest;
 use App\Http\Requests\Files\ThumbnailRequest;
 use App\Http\Requests\Files\UploadRequest;
 use App\Http\Requests\Files\ZipRequest;
+use App\Http\Responses\PathSafeJsonResponse as JsonResponse;
 use App\Lib\Net\EgressRefusedException;
 use App\Lib\Project\FileThumbnail;
 use App\Lib\Project\ProjectFiles;
 use App\System as EngineSystem;
 use App\System\Project\FileManager;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Validation\ValidationException;
 use OpenApi\Attributes as OA;
@@ -33,6 +33,9 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\File\Exception\FileNotFoundException;
 use Symfony\Component\HttpFoundation\Response;
 
+/**
+ * Every answer here may name a path, and a file name need not be UTF-8: JsonResponse is PathSafeJsonResponse.
+ */
 class FileController extends Controller
 {
     #[OA\Get(
@@ -74,7 +77,7 @@ class FileController extends Controller
 
         return new JsonResponse([
             'exists' => $exists,
-            'path' => $path,
+            'path' => $fileMan->homeRelativePath($path),
         ]);
     }
 
@@ -143,12 +146,13 @@ class FileController extends Controller
             required: ['path'],
             properties: [
                 new OA\Property(property: 'path', type: 'string', example: '/example.com/public_html/newdir'),
+                new OA\Property(property: 'name', type: 'string', example: 'assets', description: 'Optional: a single folder name to make inside path; no `/`, `\\`, `.` or `..`.'),
                 new OA\Property(property: 'parents', type: 'boolean', example: false),
             ],
         )),
         responses: [
             new OA\Response(response: 200, description: 'Directory created', content: new OA\JsonContent(ref: '#/components/schemas/SuccessResponse')),
-            new OA\Response(response: 422, description: 'The project cannot write to the folder of path: problems[].code not_writable', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'Invalid name; the project cannot write to the folder of path (problems[].code not_writable); or, without parents, the entry is already there (problems[].code already_exists)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function mkdir(string $username, MkdirRequest $request, EngineSystem $system): JsonResponse
@@ -158,11 +162,12 @@ class FileController extends Controller
         /**
          * @var array{
          *   path: string,
+         *   name?: string,
          *   parents?: bool,
          * }
          */
         $params = $request->validated();
-        $path = $user->project($system)->resolvePath($params['path']);
+        $path = $user->project($system)->resolvePath($request->folder());
 
         $fileMan = $user->project($system)->fileManager();
         try {
@@ -197,8 +202,12 @@ class FileController extends Controller
             ],
         )),
         responses: [
-            new OA\Response(response: 200, description: 'ZIP created', content: new OA\JsonContent(ref: '#/components/schemas/SuccessResponse')),
-            new OA\Response(response: 422, description: 'The path resolves outside the project home: problems[].code outside_home', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 200, description: 'ZIP created at zip_path exactly, replacing any archive there; nothing is added to an old one', content: new OA\JsonContent(properties: [
+                new OA\Property(property: 'success', type: 'boolean', example: true),
+                new OA\Property(property: 'warnings', type: 'array', items: new OA\Items(type: 'string'), description: 'Present when zip left an entry out, such as a FIFO or socket an archive cannot hold.'),
+            ])),
+            new OA\Response(response: 400, description: 'zip failed: message says what failed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 422, description: 'A path that resolves outside the project home (problems[].code outside_home), no file or folder at path (not_found on path), a folder for zip_path the project\'s account cannot write to (not_writable on zip_path), zip_path naming a folder (is_a_directory), nothing to archive (nothing_to_zip, on from_date when one was sent), or files the account cannot read (unreadable_entries); a failed zip leaves no archive behind', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function zip(string $username, ZipRequest $request): JsonResponse
@@ -221,7 +230,7 @@ class FileController extends Controller
         $fileMan = $user->project()->fileManager();
         try {
             $level = $params['compression_level'] ?? null;
-            $fileMan->zip(
+            $warnings = $fileMan->zip(
                 $zipPath,
                 $path,
                 true,
@@ -237,9 +246,7 @@ class FileController extends Controller
             ], 400);
         }
 
-        return new JsonResponse([
-            'success' => true,
-        ]);
+        return new JsonResponse(['success' => true] + ($warnings === [] ? [] : ['warnings' => $warnings]));
     }
 
     #[OA\Post(
@@ -319,7 +326,7 @@ class FileController extends Controller
         )),
         responses: [
             new OA\Response(response: 200, description: 'Children moved', content: new OA\JsonContent(ref: '#/components/schemas/SuccessResponse')),
-            new OA\Response(response: 422, description: 'The path resolves outside the project home: problems[].code outside_home', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'The path resolves outside the project home (problems[].code outside_home), dest_path is source_path or inside it (destination_inside_source), or source_path is a file (source_not_a_directory); nothing was moved', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function moveContents(string $username, MoveContentsRequest $request): JsonResponse
@@ -427,6 +434,7 @@ class FileController extends Controller
         )),
         responses: [
             new OA\Response(response: 200, description: 'Mode set', content: new OA\JsonContent(ref: '#/components/schemas/SuccessResponse')),
+            new OA\Response(response: 404, description: 'Invalid path', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'The path resolves outside the project home: problems[].code outside_home', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -448,6 +456,10 @@ class FileController extends Controller
             $fileMan->chmod($path, $params['mode']);
         } catch (ProblemException $e) {
             throw $e;
+        } catch (NotFoundException) {
+            return new JsonResponse([
+                'message' => 'Invalid path',
+            ], 404);
         } catch (\Exception $e) {
             return new JsonResponse([
                 'message' => $e->getMessage(),
@@ -638,6 +650,7 @@ class FileController extends Controller
                     ]),
                 ],
             )),
+            new OA\Response(response: 403, description: 'A folder the project\'s account may not open: the path or one above it (problems[].code permission_denied)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 404, description: 'Invalid path', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Not a directory, or a path outside the home', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
@@ -675,6 +688,8 @@ class FileController extends Controller
             ], 400);
         }
 
+        // A file name that is not UTF-8 (any byte sequence is a valid Linux name) must not make the whole directory
+        // unlistable: such bytes read as U+FFFD instead of failing the JSON encoding with a 500.
         return new JsonResponse([
             'data' => $result['entries'],
             'meta' => [
@@ -682,7 +697,7 @@ class FileController extends Controller
                 'truncated' => $result['truncated'],
                 'total' => $result['total'],
             ],
-        ]);
+        ], 200, [], JsonResponse::DEFAULT_ENCODING_OPTIONS | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
     #[OA\Post(
@@ -705,8 +720,11 @@ class FileController extends Controller
             ),
         )),
         responses: [
-            new OA\Response(response: 200, description: 'File uploaded', content: new OA\JsonContent(ref: '#/components/schemas/SuccessResponse')),
-            new OA\Response(response: 422, description: 'The project cannot write to path, or the part\'s file name has a folder part (problems[].code file_name_changed)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 200, description: 'File uploaded. A .htaccess on a host whose PHP sites OpenLiteSpeed serves also answers warnings: its access-control directives (AuthType, Require, Order/Deny/Allow, Satisfy) are ignored there, so they protect nothing.', content: new OA\JsonContent(properties: [
+                new OA\Property(property: 'success', type: 'boolean', example: true),
+                new OA\Property(property: 'warnings', type: 'array', items: new OA\Items(type: 'string'), description: 'Present when the stored .htaccess holds directives the webserver ignores.'),
+            ])),
+            new OA\Response(response: 422, description: 'The project cannot write to path, or the part\'s file name has a folder part (problems[].code file_name_changed) or is not UTF-8 (file_name_not_utf8)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
     public function upload(string $username, UploadRequest $request): JsonResponse
@@ -724,7 +742,7 @@ class FileController extends Controller
         /** @var UploadedFile */
         $file = $request->file('file');
         try {
-            ProjectFiles::upload($user, $path, $file);
+            $warnings = ProjectFiles::upload($user, $path, $file);
         } catch (ProblemException $e) {
             throw $e;
         } catch (\Exception $e) {
@@ -733,9 +751,7 @@ class FileController extends Controller
             ], 400);
         }
 
-        return new JsonResponse([
-            'success' => true,
-        ]);
+        return new JsonResponse(['success' => true] + ($warnings === [] ? [] : ['warnings' => $warnings]));
     }
 
     #[OA\Get(
@@ -749,6 +765,7 @@ class FileController extends Controller
         ],
         responses: [
             new OA\Response(response: 200, description: 'File download (binary)', content: new OA\MediaType(mediaType: 'application/octet-stream', schema: new OA\Schema(type: 'string', format: 'binary'))),
+            new OA\Response(response: 403, description: 'A folder above the file the project\'s account may not open (problems[].code permission_denied)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
             new OA\Response(response: 404, description: 'File not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'The path resolves outside the project home: problems[].code outside_home', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
@@ -770,6 +787,8 @@ class FileController extends Controller
 
         $source = ProjectFiles::readablePath($user, $path, $system);
         if ($source === null) {
+            $user->project($system)->fileManager()->assertNotBehindAClosedFolder($path);
+
             return new JsonResponse([
                 'message' => 'Invalid path',
             ], 404);
@@ -858,7 +877,10 @@ class FileController extends Controller
             ],
         )),
         responses: [
-            new OA\Response(response: 200, description: 'File written', content: new OA\JsonContent(ref: '#/components/schemas/SuccessResponse')),
+            new OA\Response(response: 200, description: 'File written. A .htaccess on a host whose PHP sites OpenLiteSpeed serves also answers warnings: its access-control directives (AuthType, Require, Order/Deny/Allow, Satisfy) are ignored there, so they protect nothing.', content: new OA\JsonContent(properties: [
+                new OA\Property(property: 'success', type: 'boolean', example: true),
+                new OA\Property(property: 'warnings', type: 'array', items: new OA\Items(type: 'string'), description: 'Present when the stored .htaccess holds directives the webserver ignores.'),
+            ])),
             new OA\Response(response: 422, description: 'The project cannot write to the folder of path', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -876,9 +898,12 @@ class FileController extends Controller
         $path = $user->project()->resolvePath($params['path']);
 
         $fileMan = $user->project()->fileManager();
+        $warnings = [];
         try {
             $fileMan->putContents($path, $params['contents']);
             if (basename($path) === '.htaccess') {
+                // Before the reload is scheduled: that forgets which PHP webserver this process read.
+                $warnings = ProjectFiles::htaccessWarnings($user, $path, $params['contents']);
                 ProjectFiles::htaccessChanged($path);
             }
         } catch (ProblemException $e) {
@@ -889,8 +914,6 @@ class FileController extends Controller
             ], 400);
         }
 
-        return new JsonResponse([
-            'success' => true,
-        ]);
+        return new JsonResponse(['success' => true] + ($warnings === [] ? [] : ['warnings' => $warnings]));
     }
 }

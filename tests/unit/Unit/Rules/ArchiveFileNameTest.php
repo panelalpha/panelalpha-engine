@@ -31,7 +31,6 @@ class ArchiveFileNameTest extends TestCase
             'rar' => ['site.rar'],
             'suffix only in the middle' => ['site.zip.txt'],
             'a name that is only a path' => ['uploads/'],
-            'a name over 200 characters' => [str_repeat('a', 200).'.zip'],
         ];
     }
 
@@ -52,6 +51,18 @@ class ArchiveFileNameTest extends TestCase
         $this->assertTrue($this->rejects($rule, $name));
         $this->assertSame('file_not_an_archive', $rule->problem()['code'] ?? null);
         $this->assertSame('file', $rule->problem()['field'] ?? null);
+    }
+
+    /** A 250-character `.zip` name is told the length rule it breaks. */
+    public function test_user_uploading_an_archive_whose_name_is_too_long_is_told_the_length_rule(): void
+    {
+        $rule = new ArchiveFileName;
+
+        $this->assertTrue($this->rejects($rule, str_repeat('a', 246).'.zip'));
+        $this->assertSame('file_name_too_long', $rule->problem()['code'] ?? null);
+        $this->assertSame('file', $rule->problem()['field'] ?? null);
+        $this->assertStringContainsString('250 bytes', (string) ($rule->problem()['message'] ?? ''));
+        $this->assertStringContainsString('at most 200 bytes', (string) ($rule->problem()['message'] ?? ''));
     }
 
     public function test_user_sending_a_text_field_instead_of_a_file_is_refused(): void

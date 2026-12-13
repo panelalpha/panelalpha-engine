@@ -48,13 +48,16 @@ class FilesUploadCommand extends Command
         $dir = $user->project()->resolvePath($path);
 
         try {
-            ProjectFiles::upload($user, $dir, $upload);
+            $warnings = ProjectFiles::upload($user, $dir, $upload);
         } catch (\Exception $e) {
             // The file operation's own message says what to fix.
             throw ValidationException::withMessages(['file' => $e->getMessage()]);
         }
 
         $this->info(sprintf('Uploaded %s to %s', basename($file), rtrim($path, '/').'/'.basename($file)));
+        foreach ($warnings as $warning) {
+            $this->warn($warning);
+        }
 
         return 0;
     }

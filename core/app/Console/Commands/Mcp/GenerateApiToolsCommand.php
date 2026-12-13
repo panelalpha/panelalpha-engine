@@ -31,17 +31,9 @@ class GenerateApiToolsCommand extends Command
     protected $description = 'Generate one MCP tool per documented engine API operation';
 
     /**
-     * Operations whose verb is a write but whose effect is not.
-     *
-     * The verb is the right default and stays it: everything else that POSTs
-     * to this API creates something. These are the exceptions where POST is
-     * only how a body gets sent -- the operation reads, answers, and leaves
-     * the server as it found it. Getting one wrong here would hand a
-     * `MCP_PERMISSION_MODE=readonly` client a tool that writes, so the list is
-     * explicit, per operation, and short.
-     *
-     * Public because the test that checks every tool's risk annotation has to
-     * read the same list; two copies of it would be two chances to disagree.
+     * Operations whose verb is a write but whose effect is not: POST only carries a body, and the server is
+     * left as it was. Explicit and short, because a wrong entry hands a `MCP_PERMISSION_MODE=readonly` client a
+     * tool that writes. Public so the risk-annotation test reads the same list.
      *
      * @var list<string>
      */
@@ -66,20 +58,12 @@ class GenerateApiToolsCommand extends Command
     ];
 
     /**
-     * API parameters the tools expose under another name: API parameter =>
-     * tool argument, per operation, with `*` applying everywhere.
+     * API parameters the tools expose under another name: API parameter => tool argument, per operation, with
+     * `*` applying everywhere.
      *
-     * The API takes a project as `username` on every route, a leftover from
-     * when a project was called a user. The tools call things by what they
-     * are, so a project is `name` -- always, on every tool, so a model never
-     * has to remember which spelling this one takes. The three endpoints
-     * whose body already had a `name` (the MySQL database or user being
-     * created or renamed) expose that field under the name the sibling
-     * routes use for the same thing in their path, `dbname` and `dbuser`, so
-     * the entity is called the same across list/get/create/delete.
-     *
-     * Public because the tests read it: the check that no tool exposes
-     * `username` and the check that a rename never collides.
+     * The API takes a project as `username`; every tool calls it `name`. The MySQL endpoints whose body already
+     * has a `name` expose it as `dbname` / `dbuser`, as their sibling routes name it in the path. Public
+     * because the tests read it.
      *
      * @var array<string, array<string, string>>
      */
@@ -106,6 +90,8 @@ class GenerateApiToolsCommand extends Command
         // password label) would clash, so it is `app_name` — matching the
         // committed WpAppPasswordCreateTool.
         'POST /projects/{username}/wp/users/{user}/application-passwords' => ['name' => 'app_name'],
+        // Body `name` is the folder made inside `path`; path `username` is already tool `name`.
+        'POST /projects/{username}/files/mkdir' => ['name' => 'folder_name'],
         // WordPress migration `username` is the source wp-admin login, not a
         // hosting project. A tool's `username` reads as the project, so the
         // tool calls it `admin_username`.
@@ -126,20 +112,12 @@ class GenerateApiToolsCommand extends Command
     ];
 
     /**
-     * Former tool argument names a tool keeps accepting, per operation: the
-     * API parameter whose old tool name stays an alias.
+     * Former tool argument names a tool still accepts, per operation: the API parameter whose old tool name
+     * stays an unadvertised alias, so clients written against the old schema keep working. Explicit per
+     * operation, so `username` is not let through on every tool that takes `name`.
      *
-     * A rename fixes the schema but breaks a client written against the old
-     * one, so the old spelling is still taken and mapped to the argument that
-     * replaced it. It is not advertised -- a model sees one name per thing --
-     * and it is explicit per operation: accepting an API parameter's name
-     * everywhere would let `username` through on every tool that takes
-     * `name`, which is the mistake the renames exist to prevent.
-     *
-     * An entry whose parameter the operation does not take, or whose
-     * parameter has no rename (its old name is its name), stops generation.
-     *
-     * Public because the tests read it, as they read ARGUMENT_NAMES.
+     * An entry whose parameter the operation does not take, or that has no rename, stops generation. Public
+     * because the tests read it.
      *
      * @var array<string, list<string>>
      */
@@ -275,11 +253,9 @@ class GenerateApiToolsCommand extends Command
     }
 
     /**
-     * Tool names are the client-facing contract, so they are declared in the map
-     * rather than derived here. This refuses to generate anything until the map
-     * and the API surface agree: an operation with no name would otherwise be
-     * silently skipped (a tool quietly disappearing from every client), and a
-     * stale entry is the trace of a route that moved.
+     * Tool names are the client-facing contract, so they are declared in the map rather than derived.
+     * Generation stops until map and API agree: an unnamed operation would silently lose its tool, and a stale
+     * entry marks a route that moved.
      *
      * @param  array<int, array<string, mixed>>  $operations
      * @param  array<string, string>  $map
@@ -573,7 +549,7 @@ class GenerateApiToolsCommand extends Command
             $argumentNames[$argument] = $apiName;
 
             // name -> username is on every tool and the server instructions
-            // explain it once; repeating it cost ~200 schemas a sentence each.
+            // explain it once, rather than ~200 schemas a sentence each.
             if ($apiName !== 'username') {
                 $suffix = "Sent to the API as `{$apiName}`.";
             }
@@ -744,13 +720,9 @@ class GenerateApiToolsCommand extends Command
     }
 
     /**
-     * The former tool names this operation still accepts, as alias => the
-     * argument that replaced it, from {@see LEGACY_ARGUMENT_NAMES}.
-     *
-     * An alias for a parameter the operation does not take would be an
-     * argument nothing reads; an alias for a parameter that was never renamed
-     * would name the argument itself. Both stop generation rather than produce
-     * a tool that silently ignores what a client sends.
+     * The former tool names this operation still accepts, as alias => the argument that replaced it, from {@see
+     * LEGACY_ARGUMENT_NAMES}. An alias for a parameter the operation does not take, or one never renamed, stops
+     * generation.
      *
      * @param  array<string, mixed>  $op
      * @param  array<int, string>  $declared  API parameter names the tool takes.

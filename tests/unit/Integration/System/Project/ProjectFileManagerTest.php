@@ -185,6 +185,126 @@ class ProjectFileManagerTest extends TestCase
         $files->zip('empty-ok.zip', 'empty', true, null, null, true);
     }
 
+    /**
+     * zip adds to an archive that is there, so the archive is replaced: no file deleted since stays inside, and no
+     * second folder is merged in.
+     */
+    public function test_zipping_again_replaces_the_archive_instead_of_adding_to_it(): void
+    {
+        $this->requireCommand('zip');
+        $files = $this->fileManager();
+        mkdir($this->homeDir . '/site');
+        file_put_contents($this->homeDir . '/site/one.txt', '1');
+        file_put_contents($this->homeDir . '/site/two.txt', '2');
+        $files->zip('site.zip', 'site', true);
+
+        unlink($this->homeDir . '/site/one.txt');
+        file_put_contents($this->homeDir . '/site/three.txt', '3');
+        $files->zip('site.zip', 'site', true);
+
+        $names = $this->zipNames($this->homeDir . '/site.zip');
+        sort($names);
+        $this->assertSame(['site/', 'site/three.txt', 'site/two.txt'], $names);
+
+        mkdir($this->homeDir . '/other');
+        file_put_contents($this->homeDir . '/other/b.txt', 'b');
+        $files->zip('site.zip', 'other', true);
+
+        $names = $this->zipNames($this->homeDir . '/site.zip');
+        sort($names);
+        $this->assertSame(['other/', 'other/b.txt'], $names);
+        $this->assertSame(['other', 'site', 'site.zip'], array_values(array_diff(scandir($this->homeDir), ['.', '..'])));
+    }
+
+    /** zip adds `.zip` to a name without an extension; the archive still lands at the path asked for. */
+    public function test_a_zip_path_without_the_zip_suffix_is_the_path_written(): void
+    {
+        $this->requireCommand('zip');
+        mkdir($this->homeDir . '/site');
+        file_put_contents($this->homeDir . '/site/a.txt', 'a');
+
+        $this->fileManager()->zip('backup', 'site', true);
+
+        $this->assertFileExists($this->homeDir . '/backup');
+        $this->assertFileDoesNotExist($this->homeDir . '/backup.zip');
+        $this->assertSame(['site/', 'site/a.txt'], $this->zipNames($this->homeDir . '/backup'));
+    }
+
+    /** zip exits 18 having written the archive without the file it could not read; the 400 leaves no archive behind. */
+    public function test_a_zip_that_cannot_read_a_file_leaves_no_archive_and_names_the_file(): void
+    {
+        $this->requireCommand('zip');
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            $this->markTestSkipped('root reads a 0000 file.');
+        }
+        mkdir($this->homeDir . '/site');
+        file_put_contents($this->homeDir . '/site/a.txt', 'a');
+        file_put_contents($this->homeDir . '/site/secret.txt', 's');
+        chmod($this->homeDir . '/site/secret.txt', 0);
+        file_put_contents($this->homeDir . '/old.zip', 'the archive from before');
+
+        try {
+            foreach (['new.zip', 'old.zip'] as $zipPath) {
+                try {
+                    $this->fileManager()->zip($zipPath, 'site', true);
+                    $this->fail("{$zipPath} was written without a file it could not read");
+                } catch (ProblemException $e) {
+                    $this->assertSame('path', $e->problems[0]['field'], $zipPath);
+                    $this->assertSame('unreadable_entries', $e->problems[0]['code'], $zipPath);
+                    $this->assertStringContainsString('/site/secret.txt', $e->problems[0]['message'], $zipPath);
+                    $this->assertStringNotContainsString($this->homeDir, $e->problems[0]['message'], $zipPath);
+                }
+            }
+        } finally {
+            chmod($this->homeDir . '/site/secret.txt', 0644);
+        }
+
+        $this->assertFileDoesNotExist($this->homeDir . '/new.zip');
+        $this->assertSame('the archive from before', file_get_contents($this->homeDir . '/old.zip'));
+        $this->assertSame(['old.zip', 'site'], array_values(array_diff(scandir($this->homeDir), ['.', '..'])));
+    }
+
+    /**
+     * zip skips a FIFO with only a warning on its output; the call says so rather than answer as if the folder were
+     * whole.
+     */
+    public function test_a_fifo_left_out_of_an_archive_is_named_in_the_warnings(): void
+    {
+        $this->requireCommand('zip');
+        if (!function_exists('posix_mkfifo')) {
+            $this->markTestSkipped('posix_mkfifo is not available.');
+        }
+        mkdir($this->homeDir . '/site');
+        file_put_contents($this->homeDir . '/site/a.txt', 'a');
+        posix_mkfifo($this->homeDir . '/site/pipe', 0644);
+
+        $warnings = $this->fileManager()->zip('site.zip', 'site', true);
+
+        $this->assertSame(['/site/pipe was left out: a zip archive holds files, folders and links only.'], $warnings);
+        $this->assertSame(['site/', 'site/a.txt'], $this->zipNames($this->homeDir . '/site.zip'));
+    }
+
+    /** zip's own "Nothing to do!" reaches the caller without its command line or the host path. */
+    public function test_nothing_changed_since_from_date_is_refused_on_from_date_in_the_projects_words(): void
+    {
+        $this->requireCommand('zip');
+        mkdir($this->homeDir . '/site');
+        file_put_contents($this->homeDir . '/site/a.txt', 'a');
+
+        try {
+            $this->fileManager()->zip('site.zip', 'site', true, null, '3000-01-01');
+            $this->fail('an archive of nothing was answered as made');
+        } catch (ProblemException $e) {
+            $this->assertSame('from_date', $e->problems[0]['field']);
+            $this->assertSame('nothing_to_zip', $e->problems[0]['code']);
+            $this->assertSame('Nothing in /site changed on or after 3000-01-01, so there is nothing to archive.', $e->problems[0]['message']);
+        }
+        $this->assertFileDoesNotExist($this->homeDir . '/site.zip');
+
+        $this->assertSame([], $this->fileManager()->zip('site.zip', 'site', true, null, '3000-01-01', true));
+        $this->assertFileDoesNotExist($this->homeDir . '/site.zip');
+    }
+
     public function test_unzip_restores_zip_and_tar_gz(): void
     {
         $this->requireCommand('zip');
@@ -235,6 +355,30 @@ class ProjectFileManagerTest extends TestCase
         }
 
         $this->assertSame([], array_values(array_diff(scandir($this->homeDir . '/bomb-out'), ['.', '..'])));
+        $this->assertSame([], glob($this->homeDir . '/.unzip-stage/*') ?: [], 'the staged copy is removed');
+    }
+
+    /**
+     * A member whose name is not UTF-8 would be a file the file manager cannot open, rename or delete.
+     */
+    public function test_unzip_refuses_a_member_whose_name_is_not_utf8_and_unpacks_nothing(): void
+    {
+        $this->requireCommand('tar');
+        $files = $this->fileManager();
+        mkdir($this->homeDir . '/src');
+        file_put_contents($this->homeDir . "/src/caf\xe9.txt", 'latin-1 name');
+        file_put_contents($this->homeDir . '/src/ok.txt', 'fine');
+        exec('LC_ALL=C tar -czf ' . escapeshellarg($this->homeDir . '/legacy.tar.gz') . ' -C ' . escapeshellarg($this->homeDir . '/src') . ' .');
+        mkdir($this->homeDir . '/out');
+
+        try {
+            $files->unzip('legacy.tar.gz', 'out');
+            $this->fail('an archive with a name that is not UTF-8 was unpacked');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('not UTF-8', $e->getMessage());
+        }
+
+        $this->assertSame([], array_values(array_diff(scandir($this->homeDir . '/out'), ['.', '..'])));
         $this->assertSame([], glob($this->homeDir . '/.unzip-stage/*') ?: [], 'the staged copy is removed');
     }
 
@@ -799,6 +943,53 @@ class ProjectFileManagerTest extends TestCase
         $this->assertSame('new', file_get_contents($this->homeDir . '/dest/a.txt'));
         $this->assertFileDoesNotExist($this->homeDir . '/source/a.txt');
         $this->assertDirectoryExists($this->homeDir . '/source');
+    }
+
+    /** zip wrote an archive into the folder it zipped and still exited non-zero: a 400 with the archive left behind. */
+    public function test_zipping_a_folder_into_an_archive_inside_it_is_refused_before_anything_is_written(): void
+    {
+        $files = $this->fileManager();
+        mkdir($this->homeDir . '/site/sub', 0777, true);
+        file_put_contents($this->homeDir . '/site/a.txt', 'a');
+
+        foreach ([['site/site.zip', false], ['site/sub/site.zip', true], ['/site/x.zip', true]] as [$zip, $skipParents]) {
+            try {
+                $files->zip($zip, 'site', $skipParents);
+                $this->fail("zipping site into {$zip} was not refused");
+            } catch (ProblemException $e) {
+                $this->assertSame('zip_path', $e->problems[0]['field'], $zip);
+                $this->assertSame('destination_inside_source', $e->problems[0]['code'], $zip);
+            }
+        }
+        $this->assertSame(['.', '..', 'a.txt', 'sub'], scandir($this->homeDir . '/site'));
+        $this->assertSame(['.', '..'], scandir($this->homeDir . '/site/sub'));
+    }
+
+    /** mv moved every other entry into the folder below the source, then failed on that folder: 400, entries moved. */
+    public function test_move_directory_contents_into_itself_is_refused_before_anything_is_moved(): void
+    {
+        $files = $this->fileManager();
+        mkdir($this->homeDir . '/src/sub', 0777, true);
+        file_put_contents($this->homeDir . '/src/one.txt', '1');
+        file_put_contents($this->homeDir . '/src/two.txt', '2');
+
+        foreach (['src', 'src/', 'src/sub', '/src/sub/'] as $dest) {
+            try {
+                $files->moveDirectoryContents('src', $dest);
+                $this->fail("moving the contents of src to {$dest} was not refused");
+            } catch (ProblemException $e) {
+                $this->assertSame('dest_path', $e->problems[0]['field'], $dest);
+                $this->assertSame('destination_inside_source', $e->problems[0]['code'], $dest);
+                $this->assertSame('Cannot move the contents of /src into itself: choose a destination outside it.', $e->problems[0]['message'], $dest);
+            }
+        }
+        $this->assertSame(['.', '..', 'one.txt', 'sub', 'two.txt'], scandir($this->homeDir . '/src'));
+        $this->assertSame(['.', '..'], scandir($this->homeDir . '/src/sub'));
+
+        // A sibling whose name only starts with the source's is not inside it.
+        mkdir($this->homeDir . '/src2');
+        $files->moveDirectoryContents('src', 'src2');
+        $this->assertSame('1', file_get_contents($this->homeDir . '/src2/one.txt'));
     }
 
     public function test_move_directory_contents_refuses_a_missing_destination(): void

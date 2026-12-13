@@ -2,9 +2,11 @@
 
 namespace App\Lib\Upload;
 
+use App\Auth\TokenAbilities;
 use App\Exceptions\NotFoundException;
 use App\Exceptions\ProblemException;
 use App\Lib\Project\ArchiveDrop;
+use App\Lib\Project\Create\CreateFollowUp;
 use App\Models\Task;
 use App\Models\Upload;
 use App\Models\User;
@@ -29,6 +31,8 @@ class Uploads
 
     /** The archive formats an archive deploy imports, by file name. */
     public const ARCHIVE_SUFFIXES = ['.tar.gz', '.tgz', '.zip'];
+
+    public const MAX_NAME_BYTES = 200;
 
     /** An archive, checked by {@see ArchiveFileName} before it reaches here. */
     public function store(UploadedFile $file): Upload
@@ -78,31 +82,59 @@ class Uploads
     {
         $upload = $this->findOrFail($id);
         if ($upload->claimed_by !== null) {
-            throw ProblemException::conflict('upload', 'upload_claimed', "Upload {$upload->id} is claimed by project '{$upload->claimed_by}'.");
+            throw ProblemException::conflict('upload', 'upload_claimed', "Upload {$upload->id} is claimed by ".self::claimant($upload).'.');
         }
 
         $this->delete($upload);
     }
 
     /**
-     * The upload `$id` names, if a create may use it: present, not expired, not claimed.
+     * The upload `$id` names, if a create may use it: present, not expired, not claimed, and the caller's to use
+     * ({@see mayUse()}).
      *
      * @throws ProblemException on `$field`
      */
     public function usable(string $id, string $field): Upload
     {
         $upload = $this->find($id);
-        if ($upload === null || ! is_file($this->absolutePath($upload))) {
+        if ($upload === null || ! self::mayUse($upload) || ! is_file($this->absolutePath($upload))) {
             throw ProblemException::one($field, self::NOT_FOUND, "No upload {$id}. Upload the archive first and pass the id it returns.");
         }
         if ($upload->expired()) {
             throw ProblemException::one($field, self::EXPIRED, "Upload {$id} expired at {$upload->expires_at->toIso8601String()}. Upload the archive again.");
         }
         if ($upload->claimed_by !== null) {
-            throw ProblemException::one($field, 'upload_in_use', "Upload {$id} is already used by project '{$upload->claimed_by}'.");
+            throw ProblemException::one($field, 'upload_in_use', "Upload {$id} is already used by ".self::claimant($upload).'.');
         }
 
         return $upload;
+    }
+
+    /**
+     * A token scoped to projects uses only an upload it made itself; any other is answered as missing. The id is all a
+     * create or a source attach asks for, so a project's token could deploy an archive the operator uploaded into its
+     * own project.
+     */
+    private static function mayUse(Upload $upload): bool
+    {
+        if (! TokenAbilities::forCurrentRequest()->isProjectScoped()) {
+            return true;
+        }
+        $caller = Task::currentTokenId();
+
+        return $caller !== null && (int) $upload->created_by_token_id === $caller;
+    }
+
+    /**
+     * Who holds a claimed upload, in the caller's words: the project, or a create still running. A create claims the
+     * upload under a one-off `#…` token until its project exists ({@see CreateFollowUp}); that token names nothing a
+     * caller can look up.
+     */
+    private static function claimant(Upload $upload): string
+    {
+        $by = (string) $upload->claimed_by;
+
+        return str_starts_with($by, '#') ? 'a project create that is still running' : "project '{$by}'";
     }
 
     /** Conditional, so two creates naming one upload cannot both have it. */
@@ -203,7 +235,13 @@ class Uploads
     {
         $name = self::fileName($clientName);
 
-        return self::suffixOf($name) !== '' && preg_match('/^[^\x00-\x1f\/]{1,200}$/', $name) === 1;
+        return self::suffixOf($name) !== '' && preg_match('/^[^\x00-\x1f\/]{1,'.self::MAX_NAME_BYTES.'}$/', $name) === 1;
+    }
+
+    /** The bytes of a client's file name once its path is dropped, which a stored upload's name may have at most {@see MAX_NAME_BYTES}. */
+    public static function nameBytes(string $clientName): int
+    {
+        return strlen(self::fileName($clientName));
     }
 
     /** The client's file name without any path it came with. */

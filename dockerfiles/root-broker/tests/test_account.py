@@ -201,6 +201,17 @@ class FileManagerTest(support.Serving):
         self.assertEqual((result.returncode, result.stdout), (6, self.home.encode()), result.stderr)
         self.assertEqual(sorted(os.listdir(folder)), ['a.txt', 'sub'])
 
+    def test_an_archive_into_a_folder_the_account_may_not_write_is_refused_before_zip_runs(self):
+        if os.geteuid() == 0:
+            self.skipTest('root writes any directory')
+        os.chmod(self.home, 0o555)
+        try:
+            result = self.pa_root('account.zipFrom', U, G, self.home, self.home + '/my.zip', 'my dir', '', '')
+        finally:
+            os.chmod(self.home, 0o755)
+        self.assertEqual((result.returncode, result.stdout), (6, self.home.encode()), result.stderr)
+        self.assertFalse(os.path.lexists(self.home + '/my.zip'))
+
     def test_a_folder_in_a_parent_the_account_may_write_is_removed_whole(self):
         result = self.pa_root('account.removeEntry', U, G, self.home + '/my dir', '1')
         self.assertEqual(result.returncode, 0, result.stderr)

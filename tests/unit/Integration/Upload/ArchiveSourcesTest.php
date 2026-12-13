@@ -2,15 +2,19 @@
 
 namespace Tests\Integration\Upload;
 
+use App\Auth\TokenAbilities;
 use App\Exceptions\ProblemException;
 use App\Lib\Project\ArchiveDrop;
 use App\Lib\Upload\ArchiveFetch;
 use App\Lib\Upload\ArchiveSource;
 use App\Lib\Upload\ArchiveSources;
 use App\Lib\Upload\Uploads;
+use App\Models\Admin;
+use App\Models\PersonalAccessToken;
 use App\Models\Upload;
 use App\Models\User;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
 use InvalidArgumentException;
 use Tests\Support\InMemoryDatabase;
 use Tests\Support\TestNetwork;
@@ -217,6 +221,69 @@ class ArchiveSourcesTest extends TestCase
             $this->assertSame([['source.upload_id', 'upload_in_use']], array_map(static fn (array $p): array => [$p['field'], $p['code']], $e->problems));
             $this->assertSame("Upload {$raced->id} was just claimed by another create.", $e->problems[0]['message']);
         }
+    }
+
+    /** A create claims the upload under a one-off token until its project exists; the refusal does not name the token. */
+    public function test_an_upload_a_running_create_holds_is_refused_without_naming_its_claim_token(): void
+    {
+        $held = $this->upload('#QsegBa4b2OrXqzlmeyiH');
+        $owned = $this->upload('shop');
+
+        try {
+            app(Uploads::class)->usable($held->id, 'source.upload_id');
+            $this->fail('an upload a running create holds was handed out again');
+        } catch (ProblemException $e) {
+            $this->assertSame('upload_in_use', $e->problems[0]['code']);
+            $this->assertSame("Upload {$held->id} is already used by a project create that is still running.", $e->problems[0]['message']);
+        }
+
+        try {
+            app(Uploads::class)->usable($owned->id, 'source.upload_id');
+            $this->fail('an upload a project owns was handed out again');
+        } catch (ProblemException $e) {
+            $this->assertSame("Upload {$owned->id} is already used by project 'shop'.", $e->problems[0]['message']);
+        }
+    }
+
+    /** A project-scoped token is told any upload it did not make does not exist. */
+    public function test_a_project_scoped_token_uses_only_an_upload_it_made(): void
+    {
+        $operators = $this->upload(null);
+        $operators->forceFill(['created_by_token_id' => 1])->save();
+        $unattributed = $this->upload(null);
+        $own = $this->upload(null);
+        $own->forceFill(['created_by_token_id' => 7712])->save();
+        $this->actingAsTokenScopedTo('alice', 7712);
+
+        foreach ([$operators, $unattributed] as $upload) {
+            try {
+                app(Uploads::class)->usable($upload->id, 'source.upload_id');
+                $this->fail('a project-scoped token used an upload another token made');
+            } catch (ProblemException $e) {
+                $this->assertSame([['source.upload_id', Uploads::NOT_FOUND]], array_map(static fn (array $p): array => [$p['field'], $p['code']], $e->problems));
+            }
+        }
+        $this->assertSame($own->id, app(Uploads::class)->usable($own->id, 'source.upload_id')->id);
+    }
+
+    private function actingAsTokenScopedTo(string $project, int $tokenId): void
+    {
+        $token = new PersonalAccessToken();
+        $token->forceFill([
+            'id' => $tokenId,
+            'tokenable_type' => Admin::class,
+            'tokenable_id' => 1,
+            'name' => 'scoped',
+            'token' => hash('sha256', 'scoped-upload'),
+            'abilities' => TokenAbilities::build(api: true, mcp: true, projects: [$project]),
+        ]);
+        $admin = new Admin(['name' => 'root']);
+        $admin->id = 1;
+        $admin->withAccessToken($token);
+
+        Auth::guard('api')->setUser($admin);
+        Auth::setUser($admin);
+        request()->setUserResolver(fn () => $admin);
     }
 
     private function archives(): ArchiveSources

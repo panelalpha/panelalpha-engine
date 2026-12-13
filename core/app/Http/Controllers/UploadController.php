@@ -39,7 +39,7 @@ class UploadController extends Controller
             new OA\Response(response: 201, description: 'Archive stored', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', ref: '#/components/schemas/Upload')],
             )),
-            new OA\Response(response: 422, description: 'No file, or not named as an archive (`file_not_an_archive`)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
+            new OA\Response(response: 422, description: 'No file, not named as an archive (`file_not_an_archive`), or a name over 200 bytes (`file_name_too_long`)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
         x: ['mcp-description' => 'Stores an archive (.zip, .tar.gz, .tgz) for a project not created yet; pass the returned id '
             .'as source.upload_id of an archive source on project_create. Small: file_name + file_contents. Larger: '

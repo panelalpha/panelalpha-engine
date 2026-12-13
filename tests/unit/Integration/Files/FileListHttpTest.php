@@ -67,6 +67,20 @@ class FileListHttpTest extends TestCase
         parent::tearDown();
     }
 
+    /** One file name with a byte that is not UTF-8 made the listing a 500 "Malformed UTF-8", so the folder never opened. */
+    public function test_a_name_that_is_not_utf8_does_not_break_the_listing(): void
+    {
+        mkdir($this->tmpRoot.'/home/alice/site/odd');
+        file_put_contents($this->tmpRoot."/home/alice/site/odd/bad-\xff-name.txt", 'x');
+        file_put_contents($this->tmpRoot.'/home/alice/site/odd/good.txt', 'y');
+
+        $response = $this->getJson('/api/projects/alice/files/list?path=%2Fsite%2Fodd')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 2);
+
+        $this->assertSame(["bad-\u{FFFD}-name.txt", 'good.txt'], array_column($response->json('data'), 'name'));
+    }
+
     public function test_it_lists_the_home_with_directories_first(): void
     {
         $response = $this->getJson('/api/projects/alice/files/list?path=%2F')

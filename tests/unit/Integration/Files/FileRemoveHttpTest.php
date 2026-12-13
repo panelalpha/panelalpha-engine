@@ -121,6 +121,17 @@ class FileRemoveHttpTest extends TestCase
         $this->assertSame(['rm', '-f', $this->tmpRoot . '/home/alice/out'], $this->rmCall());
     }
 
+    /** `x ` next to `x`: trimmed, the path removed `x`, the file nobody asked for, and said so. */
+    public function test_a_name_ending_in_a_space_removes_that_file_and_not_its_trimmed_twin(): void
+    {
+        file_put_contents($this->tmpRoot . '/home/alice/x', 'keep');
+        file_put_contents($this->tmpRoot . '/home/alice/x ', 'space');
+
+        $this->deleteJson('/api/projects/alice/files/remove?path=' . rawurlencode('x '))->assertOk();
+
+        $this->assertSame(['rm', '-f', $this->tmpRoot . '/home/alice/x '], $this->rmCall());
+    }
+
     public function test_a_missing_path_is_still_a_404_and_rm_never_runs(): void
     {
         $this->deleteJson('/api/projects/alice/files/remove?path=nothing-here')
@@ -159,7 +170,8 @@ class FileRemoveHttpTest extends TestCase
         $this->deleteJson('/api/projects/alice/files/remove?path=dir&recursive=true')
             ->assertStatus(422)
             ->assertJsonPath('problems.0.code', 'not_writable')
-            ->assertJsonPath('message', "/ is not a folder the project's account can write to: choose a folder inside the project.");
+            ->assertJsonPath('problems.0.folder', '/')
+            ->assertJsonPath('message', "/dir cannot be removed: / is not a folder the project's account can write to.");
 
         $this->assertSame(['confine', 'entry-type', 'rm'], $this->ran());
         $this->assertDirectoryExists($this->tmpRoot . '/home/alice/dir/sub');
@@ -173,7 +185,7 @@ class FileRemoveHttpTest extends TestCase
         $this->deleteJson('/api/projects/alice/files/remove?path=dir&recursive=1')
             ->assertStatus(422)
             ->assertJsonPath('problems.0.code', 'not_writable')
-            ->assertJsonPath('message', "/ is not a folder the project's account can write to: choose a folder inside the project.");
+            ->assertJsonPath('message', "/dir cannot be removed: / is not a folder the project's account can write to.");
     }
 
     public function test_the_tool_forwards_recursive(): void

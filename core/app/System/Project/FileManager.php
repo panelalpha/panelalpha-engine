@@ -28,14 +28,23 @@ class FileManager
      */
     private const UNZIP_STAGE_NAME = '.panelalpha-unzip-stage';
 
+    /** 255, the longest file name, less the suffix the write stages the file under ({@see assertNameFits()}). */
+    public const int MAX_UPLOAD_NAME_BYTES = 233;
+
     /** Past this age a stage directory is a killed request's, not a live one's. */
     private const UNZIP_STALE_MINUTES = 1440;
 
     /** Largest download accepted from a URL, in bytes. */
     public const MAX_FETCH_BYTES = OutboundUrl::MAX_DOWNLOAD_BYTES;
 
-    /** zip exits 12 when there is nothing to archive, and 18 when some names were missing or unreadable. */
-    private const ZIP_EMPTY_EXIT_CODES = [12, 18];
+    /** zip's exit code when there is nothing to archive; it writes no archive then. */
+    private const ZIP_NOTHING_TO_DO = 12;
+
+    /** zip's exit code when some names were missing or unreadable; the archive it wrote lacks them. */
+    private const ZIP_UNREADABLE = 18;
+
+    /** What ignore_empty lets through. */
+    private const ZIP_EMPTY_EXIT_CODES = [self::ZIP_NOTHING_TO_DO, self::ZIP_UNREADABLE];
 
     /** curl's exit code for --max-filesize, hit before the transfer or part way through it. */
     private const CURL_FILE_TOO_LARGE = 63;
@@ -45,6 +54,12 @@ class FileManager
 
     /** The write, mkdir and remove scripts' exit code for a folder the account cannot write to. */
     private const WRITE_UNWRITABLE_EXIT_CODE = 6;
+
+    /** The write script's exit code for a target that is a folder; nothing was written. */
+    private const WRITE_ONTO_FOLDER_EXIT_CODE = 7;
+
+    /** The code of a write the account's disk or inode quota stopped; the write script then leaves no file behind. */
+    public const QUOTA_EXCEEDED = 'disk_quota_exceeded';
 
     /** The move script's exit code for entries the destination already holds. */
     private const MOVE_TAKEN_EXIT_CODE = 4;
@@ -139,13 +154,36 @@ class FileManager
         }
     }
 
+    /**
+     * Copy an engine-side file to $path as the account, with $mode. It is written beside $path as a partial file and
+     * renamed once complete, so a copy cut short leaves nothing at $path, and no other mode is ever seen there.
+     */
+    public function putFile(string $source, string $path, string $mode): void
+    {
+        $path = $this->resolvePath($path);
+        $this->assertInsideHome([$path]);
+        $partial = dirname($path).'/.pa-put-'.bin2hex(random_bytes(6)).'.part';
+        try {
+            $this->writeAsUser($source, $partial);
+            $this->chmod($partial, $mode);
+            $this->assertSucceeded($this->runAsAccount($this->commands()->renameOver($partial, $path)));
+        } finally {
+            $this->runAsAccount($this->commands()->removeFile($partial));
+        }
+    }
+
     public function mkdir(string $path, bool $parents = false): void
     {
         $path = $this->resolvePath($path);
         $this->assertInsideHome([$path]);
         $process = $this->runAsAccount($this->commands()->makeFolder($path, $parents));
         if ($process->getExitCode() === self::WRITE_UNWRITABLE_EXIT_CODE) {
-            throw $this->unwritableFolder($process->getOutput());
+            throw $this->unwritableFolderFor($path, 'created', $process->getOutput());
+        }
+        // mkdir's own text names the absolute path in the home; an entry that is already there is the caller's
+        // mistake, so it is answered as one, by its path inside the project.
+        if ($process->getExitCode() !== 0 && ! $parents && $this->exists($path)) {
+            throw ProblemException::one('path', 'already_exists', $this->homeRelativePath($path).' already exists.');
         }
         $this->assertSucceeded($process);
     }
@@ -153,11 +191,13 @@ class FileManager
     public function moveUploadedFile(string $path, UploadedFile $file): void
     {
         $this->assertNameUnchanged($file);
+        $this->assertNameIsUtf8($file);
+        $this->assertNameFits($file);
         $path = $this->resolvePath($path);
         $targetDir = rtrim($path, '/');
         $target = $targetDir.'/'.$file->getClientOriginalName();
 
-        $this->writeAsUser($file->path(), $target);
+        $this->writeAsUser($file->path(), $target, 'file');
     }
 
     /**
@@ -180,13 +220,50 @@ class FileManager
     }
 
     /**
+     * A file name holds at most 255 bytes, and the write stages the file beside its target under the name and a
+     * 22-byte suffix (`.panelalpha-XXXXXXXXXX`). A longer name failed in the shell, whose error named the engine's
+     * staged copy and the command, as a 400.
+     */
+    private function assertNameFits(UploadedFile $file): void
+    {
+        $bytes = strlen($file->getClientOriginalName());
+        if ($bytes <= self::MAX_UPLOAD_NAME_BYTES) {
+            return;
+        }
+
+        throw ProblemException::one(
+            'file',
+            'file_name_too_long',
+            "The file name is {$bytes} bytes long; an uploaded file's name may be at most ".self::MAX_UPLOAD_NAME_BYTES.' bytes. Rename the file, then upload it.',
+            ['max_bytes' => self::MAX_UPLOAD_NAME_BYTES],
+        );
+    }
+
+    /**
+     * A name that is not UTF-8 lists with U+FFFD in its place (JSON has no other way to carry it), and that is not
+     * the name on disk: nobody could open, rename or delete the file through the API afterwards.
+     */
+    private function assertNameIsUtf8(UploadedFile $file): void
+    {
+        if (mb_check_encoding($file->getClientOriginalName(), 'UTF-8')) {
+            return;
+        }
+
+        throw ProblemException::one(
+            'file',
+            'file_name_not_utf8',
+            'The file name is not valid UTF-8: rename the file to a UTF-8 name, then upload it.',
+        );
+    }
+
+    /**
      * Copy an engine-side file to $target as the account, creating its parent directories. The source
      * is made readable for that: it is in the exchange directory, which no account can list.
      */
-    private function writeAsUser(string $source, string $target): void
+    private function writeAsUser(string $source, string $target, string $field = 'path'): void
     {
         if (! Exchange::holds($source)) {
-            $this->writeStagedAsUser($source, $target);
+            $this->writeStagedAsUser($source, $target, $field);
 
             return;
         }
@@ -196,27 +273,60 @@ class FileManager
         if ($process->getExitCode() === self::WRITE_UNWRITABLE_EXIT_CODE) {
             throw $this->unwritableFolder(dirname($target));
         }
-        $this->assertSucceeded($process);
+        if ($process->getExitCode() === self::WRITE_ONTO_FOLDER_EXIT_CODE) {
+            throw ProblemException::one($field, 'is_a_directory', $this->homeRelativePath($target).' is a folder, so no file was written there: choose another name.');
+        }
+        if (! $process->isSuccessful() && self::ranIntoTheQuota($process)) {
+            throw ProblemException::one('path', self::QUOTA_EXCEEDED, "The project has reached its disk space or file limit, so the file was not written: free some space or raise the project's limits.");
+        }
+        try {
+            $this->assertSucceeded($process);
+        } catch (\Exception $e) {
+            // cat names the staged copy when the write fails (a full quota does): an engine path the caller never sent.
+            throw new \Exception(str_replace([$source, $target], $this->homeRelativePath($target), $e->getMessage()));
+        }
+    }
+
+    /** The account's quota covers its blocks and its inodes alike; either one full fails the write with EDQUOT. */
+    private static function ranIntoTheQuota(Process $process): bool
+    {
+        return stripos($process->getErrorOutput().$process->getOutput(), 'Disk quota exceeded') !== false;
     }
 
     /** Only the exchange directory is the root broker's too. */
-    private function writeStagedAsUser(string $source, string $target): void
+    private function writeStagedAsUser(string $source, string $target, string $field): void
     {
         $staged = Exchange::file('pa-put-');
         try {
             if (! @copy($source, $staged)) {
                 throw new \RuntimeException('Cannot stage the file contents');
             }
-            $this->writeAsUser($staged, $target);
+            $this->writeAsUser($staged, $target, $field);
         } finally {
             @unlink($staged);
         }
     }
 
-    private function unwritableFolder(string $dir): ProblemException
+    /**
+     * The refusal of a change to $path refused in $dir, a folder the account cannot write to. It names both: $dir is
+     * where the change was refused (the folder an entry sits in, or the nearest one that exists), so naming it alone
+     * answered a remove of `/example.com` with `/ is not a folder ...`, a path the caller never sent.
+     */
+    private function unwritableFolderFor(string $path, string $change, string $dir): ProblemException
     {
         return ProblemException::one(
             'path',
+            'not_writable',
+            $this->homeRelativePath($path)." cannot be {$change}: ".$this->homeRelativePath($dir)
+                ." is not a folder the project's account can write to.",
+            ['folder' => $this->homeRelativePath($dir)],
+        );
+    }
+
+    private function unwritableFolder(string $dir, string $field = 'path'): ProblemException
+    {
+        return ProblemException::one(
+            $field,
             'not_writable',
             $this->homeRelativePath($dir)." is not a folder the project's account can write to: choose a folder inside the project.",
         );
@@ -342,6 +452,11 @@ class FileManager
         $process = $this->runAsAccount($this->commands()->listPage($directory.'/', $limit, $showHidden));
         $output = $process->getOutput();
         if ($process->getExitCode() !== 0 && $output === '') {
+            // The listing fails the same way for a folder the account may not read as for one that is gone.
+            if (in_array($this->typeOrNull($directory), ['dir', 'dir-link'], true)) {
+                throw $this->closedFolder($directory);
+            }
+
             throw new NotFoundException("No such file or directory: {$path}");
         }
         if ($output === '') {
@@ -421,12 +536,57 @@ class FileManager
     }
 
     /** A path as every other file route accepts it: relative to the home, with a leading slash. */
-    private function homeRelativePath(string $path): string
+    public function homeRelativePath(string $path): string
     {
         $home = rtrim($this->homeDirPath(), '/');
         $relative = rtrim(Str::after(rtrim($path, '/'), $home), '/');
 
         return $relative === '' ? '/' : $relative;
+    }
+
+    /**
+     * Below a folder the account may not enter, every entry reads as missing. The nearest folder above $path that is
+     * there is checked: one the account cannot enter is refused as a permission, so "not found" means nothing is there.
+     *
+     * @throws ProblemException 403 `permission_denied` on path
+     */
+    public function assertNotBehindAClosedFolder(string $path): void
+    {
+        $home = rtrim($this->homeDirPath(), '/');
+        $dir = dirname(rtrim($this->resolvePath($path), '/'));
+        while (self::isAtOrBelow($dir, $home)) {
+            if (in_array($this->typeOrNull($dir), ['dir', 'dir-link'], true)) {
+                // `test -e dir/.` needs the search permission the account lacks for a closed folder.
+                if ($this->typeOrNull($dir.'/.') === 'missing') {
+                    throw $this->closedFolder($dir);
+                }
+
+                return;
+            }
+            $dir = dirname($dir);
+        }
+    }
+
+    private function closedFolder(string $dir): ProblemException
+    {
+        $e = ProblemException::one(
+            'path',
+            'permission_denied',
+            $this->homeRelativePath($dir)." is a folder the project's account is not allowed to open: change its permissions to read what is in it.",
+        );
+        $e->status = 403;
+
+        return $e;
+    }
+
+    /** What entryType() answers, or null when the account's answer cannot be read. */
+    private function typeOrNull(string $path): ?string
+    {
+        try {
+            return $this->entryType($path);
+        } catch (\Exception) {
+            return null;
+        }
     }
 
     /**
@@ -474,10 +634,36 @@ class FileManager
     {
         $sourcePath = $this->resolvePath($sourcePath);
         $destPath = $this->resolvePath($destPath);
+        $this->refuseCopyIntoItself($sourcePath, $destPath);
         $this->assertInsideHome([$destPath], [$sourcePath]);
         $this->assertSucceeded($this->runAsAccount($this->commands()->copyEntry($sourcePath, $destPath)));
     }
 
+    /**
+     * `cp -a dir dir` (or into a folder below it) copies one level before it notices and fails, so every retry
+     * nests the folder once more. Refused before anything is copied.
+     */
+    private function refuseCopyIntoItself(string $sourcePath, string $destPath): void
+    {
+        $source = rtrim($sourcePath, '/');
+        if (! self::isAtOrBelow(rtrim($destPath, '/'), $source)) {
+            return;
+        }
+
+        throw ProblemException::one(
+            'dest_path',
+            'destination_inside_source',
+            'Cannot copy '.$this->homeRelativePath($source).' into itself: choose a destination outside it.',
+        );
+    }
+
+    /**
+     * Archive $path into $zipPath, replacing what is there. zip itself adds to an archive that exists, so it writes a
+     * new one beside $zipPath (which also keeps zip from adding `.zip` to a name without it), renamed over $zipPath
+     * once complete: a file deleted since the last archive is not in the new one, and a failed zip leaves nothing.
+     *
+     * @return list<string> the entries zip left out, such as a FIFO, which an archive cannot hold
+     */
     public function zip(
         string $zipPath,
         string $path,
@@ -485,22 +671,151 @@ class FileManager
         ?int $compressionLevel = null,
         ?string $fromDate = null,
         bool $ignoreEmpty = false,
-    ): void {
-        $zipPath = $this->resolvePath($zipPath);
+    ): array {
+        $zipPath = rtrim($this->resolvePath($zipPath), '/');
         $path = $this->resolvePath($path);
         $this->assertInsideHome([$zipPath, $path]);
+        $this->refuseZipIntoItself($zipPath, $path);
+        if ($zipPath === rtrim($this->homeDirPath(), '/')) {
+            throw $this->zipPathIsAFolder($zipPath);
+        }
 
-        $command = $this->commands()->zip($zipPath, $path, $compressionLevel, $fromDate);
+        $partial = dirname($zipPath).'/.pa-zip-'.bin2hex(random_bytes(6)).'.zip';
+        $workdir = null;
+        $command = $this->commands()->zip($partial, $path, $compressionLevel, $fromDate);
         if ($skipParents) {
             $workdir = dirname($path);
             if (! $this->isDirectory($workdir)) {
-                throw new \Exception('Invalid path');
+                throw $this->nothingToZip($path);
             }
-            $command = $this->commands()->zipFrom($workdir, $zipPath, basename($path), $compressionLevel, $fromDate);
+            $command = $this->commands()->zipFrom($workdir, $partial, basename($path), $compressionLevel, $fromDate);
+        }
+        // zip names a missing entry only as "nothing to do", which ignore_empty would take for an empty selection.
+        if (in_array($this->entryType($path), ['missing', 'dangling'], true)) {
+            throw $this->nothingToZip($path);
         }
 
-        $allowed = $ignoreEmpty ? [0, ...self::ZIP_EMPTY_EXIT_CODES] : [0];
-        $this->assertSucceeded($this->runAsAccount($command), $allowed);
+        try {
+            $process = $this->runAsAccount($command);
+            // Refused before zip ran, the folder printed: zip itself only says "Permission denied" about a temp file.
+            if ($process->getExitCode() === self::WRITE_UNWRITABLE_EXIT_CODE && str_starts_with($process->getOutput(), '/')) {
+                throw $this->unwritableFolder($process->getOutput(), 'zip_path');
+            }
+            $this->assertZipped($process, $path, $fromDate, $ignoreEmpty, $workdir, $partial, $zipPath);
+            // Nothing to do writes no archive: whatever was at zip_path stays.
+            if ($process->getExitCode() !== self::ZIP_NOTHING_TO_DO) {
+                $this->placeArchive($partial, $zipPath);
+            }
+        } finally {
+            $this->runAsAccount($this->commands()->removeFile($partial));
+        }
+
+        return [
+            ...array_map(
+                fn (string $name): string => $this->zipMemberPath($name, $workdir).' was left out: a zip archive holds files, folders and links only.',
+                self::zipNamesAfter('ignoring', $process),
+            ),
+            // Only ignore_empty lets a zip that could not read a file through.
+            ...array_map(
+                fn (string $name): string => $this->zipMemberPath($name, $workdir)." was left out: the project's account cannot read it.",
+                self::zipNamesAfter('could not open for reading', $process),
+            ),
+        ];
+    }
+
+    /**
+     * @throws ProblemException when there was nothing to archive or a file could not be read, which zip answers in
+     *                          its own words with the command it ran
+     */
+    private function assertZipped(Process $process, string $path, ?string $fromDate, bool $ignoreEmpty, ?string $workdir, string $partial, string $zipPath): void
+    {
+        $code = $process->getExitCode();
+        if ($code === 0 || ($ignoreEmpty && in_array($code, self::ZIP_EMPTY_EXIT_CODES, true))) {
+            return;
+        }
+        $source = $this->homeRelativePath($path);
+        if ($code === self::ZIP_NOTHING_TO_DO) {
+            throw $fromDate !== null && $fromDate !== ''
+                ? ProblemException::one('from_date', 'nothing_to_zip', "Nothing in {$source} changed on or after {$fromDate}, so there is nothing to archive.")
+                : ProblemException::one('path', 'nothing_to_zip', "There is nothing to archive in {$source}.");
+        }
+        if ($code === self::ZIP_UNREADABLE) {
+            $names = array_map(fn (string $name): string => $this->zipMemberPath($name, $workdir), self::zipNamesAfter('could not open for reading', $process));
+            $shown = array_slice($names, 0, self::TAKEN_NAMES_SHOWN);
+
+            throw ProblemException::one(
+                'path',
+                'unreadable_entries',
+                "The project's account cannot read every file in {$source}, so no archive was made"
+                    .($shown === [] ? '' : ' ('.implode(', ', $shown).(count($names) > count($shown) ? ', ...' : '').')')
+                    .': change their permissions, or archive a folder without them.',
+            );
+        }
+        try {
+            $this->assertSucceeded($process);
+        } catch (\Exception $e) {
+            throw new \Exception(str_replace($this->homeRelativePath($partial), $this->homeRelativePath($zipPath), $e->getMessage()));
+        }
+    }
+
+    private function placeArchive(string $partial, string $zipPath): void
+    {
+        $rename = $this->runAsAccount($this->commands()->renameOver($partial, $zipPath));
+        if ($rename->isSuccessful()) {
+            return;
+        }
+        if ($this->isDirectory($zipPath)) {
+            throw $this->zipPathIsAFolder($zipPath);
+        }
+        $this->assertSucceeded($rename);
+    }
+
+    private function zipPathIsAFolder(string $zipPath): ProblemException
+    {
+        return ProblemException::one('zip_path', 'is_a_directory', $this->homeRelativePath($zipPath).' is a folder: choose a file name for the archive.');
+    }
+
+    /**
+     * The names zip printed after `$warning`, one per line: relative to the folder it ran in, or as it was given.
+     *
+     * @return list<string>
+     */
+    private static function zipNamesAfter(string $warning, Process $process): array
+    {
+        $pattern = '/zip warning: '.preg_quote($warning, '/').'\N*?: (\N+)$/m';
+        preg_match_all($pattern, $process->getOutput()."\n".$process->getErrorOutput(), $matches);
+
+        return array_values(array_unique($matches[1]));
+    }
+
+    private function zipMemberPath(string $name, ?string $workdir): string
+    {
+        $name = trim($name);
+
+        return $this->homeRelativePath(str_starts_with($name, '/') || $workdir === null ? '/'.ltrim($name, '/') : rtrim($workdir, '/').'/'.$name);
+    }
+
+    /**
+     * zip of a folder into an archive inside it meets the archive it is writing and exits non-zero after writing it.
+     * Refused before anything is written.
+     */
+    private function refuseZipIntoItself(string $zipPath, string $path): void
+    {
+        $source = rtrim($path, '/');
+        if (! self::isAtOrBelow(rtrim($zipPath, '/'), $source)) {
+            return;
+        }
+
+        throw ProblemException::one(
+            'zip_path',
+            'destination_inside_source',
+            'Cannot zip '.$this->homeRelativePath($source).' into an archive inside it: choose a zip_path outside it.',
+        );
+    }
+
+    private function nothingToZip(string $path): ProblemException
+    {
+        return ProblemException::one('path', 'not_found', 'No file or folder at '.$this->homeRelativePath($path).'.');
     }
 
     /**
@@ -602,12 +917,32 @@ class FileManager
         $system = $this->project->system();
         try {
             if ($isZip || $isTar) {
-                UploadedArchive::confined($zipPath, $isZip)
+                $members = UploadedArchive::confined($zipPath, $isZip)
                     ->assertSafeContents($staged, fn (array $argv): string => $system->exec($argv, [], 120));
+                self::assertUtf8Names($members);
             }
             self::assertUnpackedSizeWithin($zipPath, $staged, $isZip, $this->unzipMaxBytes);
         } catch (\InvalidArgumentException|\RuntimeException $e) {
             throw ValidationException::withMessages(['zip_path' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * A member whose name is not UTF-8 (a legacy zip's `caf\xe9.txt`) was unpacked into a file the file manager lists
+     * with U+FFFD and can then never open, rename or delete: the name it shows is not the name on disk.
+     * The archive is refused before anything is unpacked, as a name the account types that is not UTF-8 is.
+     *
+     * @param  list<string>  $members
+     */
+    private static function assertUtf8Names(array $members): void
+    {
+        foreach ($members as $member) {
+            if (! mb_check_encoding($member, 'UTF-8')) {
+                throw new \InvalidArgumentException(
+                    'Archive contains a file name that is not UTF-8 text ('.mb_scrub($member, 'UTF-8').'); '
+                    .'the file manager could not open, rename or delete it. Unpack it over FTP or SSH, or rename it and archive it again.'
+                );
+            }
         }
     }
 
@@ -740,11 +1075,11 @@ class FileManager
 
         $process = $this->runAsAccount($this->commands()->removeEntry($path, $recursive));
         if ($process->getExitCode() === self::WRITE_UNWRITABLE_EXIT_CODE) {
-            throw $this->unwritableFolder($process->getOutput());
+            throw $this->unwritableFolderFor($path, 'removed', $process->getOutput());
         }
         $unwritable = self::folderRmCouldNotUnlinkFrom($process->getErrorOutput());
         if (! $process->isSuccessful() && $unwritable !== null) {
-            throw $this->unwritableFolder($unwritable);
+            throw $this->unwritableFolderFor($path, 'removed', $unwritable);
         }
         $this->assertSucceeded($process);
     }
@@ -814,11 +1149,47 @@ class FileManager
         $sourceDir = rtrim($this->resolvePath($source), '/');
         $destDir = rtrim($this->resolvePath($dest), '/');
         $this->assertInsideHome([$sourceDir, $destDir]);
+        $this->refuseMoveContentsIntoItself($sourceDir, $destDir);
         if (! $this->isDirectory($destDir)) {
             throw new \Exception('Destination directory does not exist');
         }
+        $this->refuseMoveContentsOfAFile($sourceDir);
 
         $this->assertSucceeded($this->runAsAccount($this->commands()->moveEntriesInto($sourceDir, $destDir, $override)));
+    }
+
+    /**
+     * A file has no contents to move: `find` lists no child of it, so nothing moved and the request answered success.
+     * Refused on its field, as a destination inside the source is.
+     */
+    private function refuseMoveContentsOfAFile(string $sourceDir): void
+    {
+        if ($this->entryType($sourceDir) !== 'file') {
+            return;
+        }
+
+        throw ProblemException::one(
+            'source_path',
+            'source_not_a_directory',
+            $this->homeRelativePath($sourceDir).' is a file: move-contents moves what a folder holds; choose a folder.',
+        );
+    }
+
+    /**
+     * `mv` moves every other entry into a folder below the source before it fails on that folder itself. Refused
+     * before anything is moved, as cp() is.
+     */
+    private function refuseMoveContentsIntoItself(string $sourceDir, string $destDir): void
+    {
+        if (! self::isAtOrBelow($destDir, $sourceDir)) {
+            return;
+        }
+
+        throw ProblemException::one(
+            'dest_path',
+            'destination_inside_source',
+            'Cannot move the contents of '.$this->homeRelativePath($sourceDir).' into itself: choose a destination outside it.',
+        );
     }
 
     /**
@@ -943,7 +1314,12 @@ class FileManager
 
         $path = $this->resolvePath($path);
         $this->assertInsideHome([$path]);
-        $this->assertSucceeded($this->runAsAccount($this->commands()->setMode($path, $mode)));
+        $process = $this->runAsAccount($this->commands()->setMode($path, $mode));
+        // A missing path is the 404 every other file route answers, not chmod's own text and exit code.
+        if (! $process->isSuccessful() && str_contains($process->getErrorOutput(), 'No such file or directory')) {
+            throw new NotFoundException("No such file or directory: {$path}");
+        }
+        $this->assertSucceeded($process);
     }
 
     /**
@@ -1043,7 +1419,18 @@ class FileManager
         }
 
         $message = ($process->getErrorOutput() ?: $process->getOutput())." (exit code {$code})";
-        throw new \Exception($message);
+        throw new \Exception($this->withHomeRelativePaths($message));
+    }
+
+    /**
+     * A command's refusal names the paths it was given, which are the host's: answered as every file route names them,
+     * home-relative, so where the account's home sits on the host stays out of the answer.
+     */
+    private function withHomeRelativePaths(string $message): string
+    {
+        $home = preg_quote(rtrim($this->homeDirPath(), '/'), '#');
+
+        return (string) preg_replace(["#{$home}/#", "#{$home}(?![^\\s'\":,)])#"], ['/', '/'], $message);
     }
 
     private function filenameFromUrl(string $url): string

@@ -12,13 +12,47 @@ use Illuminate\Support\Facades\Log;
 /** File operations on a project that take more than one FileManager call; the API and the CLI share them. */
 final class ProjectFiles
 {
-    /** Store $file in $dir, a path already resolved inside the project. */
-    public static function upload(User $user, string $dir, UploadedFile $file): void
+    /**
+     * Store $file in $dir, a path already resolved inside the project.
+     *
+     * @return list<string> what the stored file's directives will not do ({@see htaccessWarnings()})
+     */
+    public static function upload(User $user, string $dir, UploadedFile $file): array
     {
+        $htaccess = $file->getClientOriginalName() === '.htaccess';
+        // Read before the move, which takes the uploaded file away.
+        $contents = $htaccess ? (string) @file_get_contents((string) $file->getRealPath()) : '';
         $user->project()->fileManager()->moveUploadedFile($dir, $file);
-        if ($file->getClientOriginalName() === '.htaccess') {
-            self::htaccessChanged($dir);
+        if (! $htaccess) {
+            return [];
         }
+        // Before the reload is scheduled: that forgets which PHP webserver this process read.
+        $warnings = self::htaccessWarnings($user, rtrim($dir, '/').'/.htaccess', $contents);
+        self::htaccessChanged($dir);
+
+        return $warnings;
+    }
+
+    /**
+     * Access-control directives the webserver of the project's PHP sites will ignore in the `.htaccess` at $path, as
+     * warnings for the write that stored them; empty for any other file or webserver.
+     *
+     * @return list<string>
+     */
+    public static function htaccessWarnings(User $user, string $path, string $contents): array
+    {
+        if (basename($path) !== '.htaccess') {
+            return [];
+        }
+        try {
+            $webserver = (new System)->webserver()->phpServingWebserver();
+        } catch (\Exception $e) {
+            Log::warning('Could not read which webserver serves PHP sites to check a .htaccess', ['path' => $path, 'error' => $e->getMessage()]);
+
+            return [];
+        }
+
+        return HtaccessAccessControl::warnings($user, $path, $contents, $webserver);
     }
 
     /**

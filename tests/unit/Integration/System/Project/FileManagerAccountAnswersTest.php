@@ -76,6 +76,20 @@ class FileManagerAccountAnswersTest extends TestCase
         $this->assertSame([self::HOME . '/', '3', '0'], array_slice(LocalRoot::values($this->asked('account.listPage')), 2));
     }
 
+    /** A refusal named the host path of the account's home (`pa-root: refused: path '/home/shop/x' …`). */
+    public function test_a_failed_command_names_its_paths_relative_to_the_home(): void
+    {
+        $assert = new \ReflectionMethod(FileManager::class, 'assertSucceeded');
+        $failed = FakeProcess::failed("pa-root: refused: path '" . self::HOME . "/a/..' is not allowed; '" . self::HOME . "' and '" . self::HOME . "2/x' stay", 77);
+
+        try {
+            $assert->invoke($this->files(), $failed);
+            $this->fail('a failed command was not refused');
+        } catch (\Exception $e) {
+            $this->assertSame("pa-root: refused: path '/a/..' is not allowed; '/' and '" . self::HOME . "2/x' stay (exit code 77)", $e->getMessage());
+        }
+    }
+
     public function test_a_link_to_nothing_lists_its_target_as_missing_and_a_file_as_a_file(): void
     {
         $this->answers['account.entryType'] = FakeProcess::ok("dir-link\n");
@@ -99,13 +113,21 @@ class FileManagerAccountAnswersTest extends TestCase
         );
     }
 
-    public function test_a_directory_the_account_cannot_read_is_not_found(): void
+    /** A folder the account may not read is a permission refusal, not a 404 `Invalid path`. */
+    public function test_a_directory_the_account_cannot_read_is_refused_as_a_permission(): void
     {
         $this->answers['account.entryType'] = FakeProcess::ok("dir\n");
         $this->answers['account.listPage'] = FakeProcess::failed('Permission denied');
 
-        $this->expectException(NotFoundException::class);
-        $this->files()->list('/private');
+        try {
+            $this->files()->list('/private');
+            $this->fail('a folder the account cannot read was listed');
+        } catch (ProblemException $e) {
+            $this->assertSame(403, $e->status);
+            $this->assertSame('path', $e->problems[0]['field']);
+            $this->assertSame('permission_denied', $e->problems[0]['code']);
+            $this->assertStringStartsWith('/private is a folder', $e->problems[0]['message']);
+        }
     }
 
     public function test_a_missing_path_is_not_found_and_a_file_is_not_a_directory(): void
@@ -127,6 +149,7 @@ class FileManagerAccountAnswersTest extends TestCase
         }
     }
 
+    /** The folder asked for is named, not only the one that refused it. */
     public function test_a_folder_the_account_cannot_write_to_refuses_mkdir(): void
     {
         $this->answers['account.makeFolder'] = FakeProcess::of(6, self::HOME . '/locked');
@@ -135,10 +158,12 @@ class FileManagerAccountAnswersTest extends TestCase
             $this->files()->mkdir('/locked/new');
             $this->fail('mkdir into a read-only folder succeeded');
         } catch (ProblemException $e) {
-            $this->assertStringContainsString(
-                "/locked is not a folder the project's account can write to",
-                json_encode($e->problems, JSON_UNESCAPED_SLASHES)
-            );
+            $this->assertSame([
+                'field' => 'path',
+                'code' => 'not_writable',
+                'message' => "/locked/new cannot be created: /locked is not a folder the project's account can write to.",
+                'folder' => '/locked',
+            ], $e->problems[0]);
         }
     }
 
@@ -199,8 +224,40 @@ class FileManagerAccountAnswersTest extends TestCase
     {
         $this->answers['account.entryType'] = FakeProcess::ok("missing\n");
 
-        $this->expectExceptionMessage('Invalid path');
-        $this->files()->zip('/out.zip', '/gone/site', skipParents: true);
+        $this->assertSame(
+            [['field' => 'path', 'code' => 'not_found', 'message' => 'No file or folder at /gone/site.']],
+            $this->zipProblems(fn () => $this->files()->zip('/out.zip', '/gone/site', skipParents: true)),
+        );
+    }
+
+    public function test_zipping_an_entry_that_is_not_there_is_refused_before_zip_runs(): void
+    {
+        $this->answers['account.entryType'] = FakeProcess::ok("missing\n");
+
+        $this->assertSame('not_found', $this->zipProblems(fn () => $this->files()->zip('/out.zip', '/site/gone.txt'))[0]['code']);
+        $this->assertNull($this->asked('account.zip'));
+    }
+
+    public function test_an_archive_into_a_folder_the_account_cannot_write_is_refused_on_zip_path(): void
+    {
+        $this->answers['account.entryType'] = FakeProcess::ok("dir\n");
+        $this->answers['account.zipFrom'] = FakeProcess::of(6, self::HOME);
+
+        $this->assertSame(
+            [['field' => 'zip_path', 'code' => 'not_writable', 'message' => "/ is not a folder the project's account can write to: choose a folder inside the project."]],
+            $this->zipProblems(fn () => $this->files()->zip('/site.zip', '/site', skipParents: true)),
+        );
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function zipProblems(callable $zip): array
+    {
+        try {
+            $zip();
+        } catch (ProblemException $e) {
+            return $e->problems;
+        }
+        $this->fail('the zip was not refused');
     }
 
     public function test_a_fetch_with_an_unsafe_name_touches_nothing(): void

@@ -76,7 +76,7 @@ class FileMkdirHttpTest extends TestCase
         $response->assertJsonPath('problems.0.code', 'not_writable');
         $response->assertJsonPath(
             'problems.0.message',
-            "/ is not a folder the project's account can write to: choose a folder inside the project.",
+            "/home/aliceD/z2 cannot be created: / is not a folder the project's account can write to.",
         );
         $this->assertStringNotContainsString('mkdir:', (string) $response->getContent());
         $this->assertDirectoryDoesNotExist($this->tmpRoot . '/home/alice/home');
@@ -87,6 +87,28 @@ class FileMkdirHttpTest extends TestCase
         $this->postJson('/api/projects/alice/files/mkdir', ['path' => 'site/blog'])->assertOk();
 
         $this->assertDirectoryExists($this->tmpRoot . '/home/alice/site/blog');
+    }
+
+    public function test_a_folder_that_is_already_there_is_422_already_exists_without_mkdir_text(): void
+    {
+        $response = $this->postJson('/api/projects/alice/files/mkdir', ['path' => 'site']);
+
+        $response->assertStatus(422);
+        $response->assertJsonPath('problems.0.code', 'already_exists');
+        $response->assertJsonPath('problems.0.message', '/site already exists.');
+        $this->assertStringNotContainsString('mkdir:', (string) $response->getContent());
+        $this->assertStringNotContainsString($this->tmpRoot, (string) $response->getContent());
+    }
+
+    public function test_a_name_with_a_folder_part_is_refused_and_nothing_is_made(): void
+    {
+        $this->postJson('/api/projects/alice/files/mkdir', ['path' => 'site', 'name' => '../../../../tmp/x'])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.name.0', 'Invalid file name.');
+
+        $this->postJson('/api/projects/alice/files/mkdir', ['path' => 'site', 'name' => 'assets'])->assertOk();
+
+        $this->assertDirectoryExists($this->tmpRoot . '/home/alice/site/assets');
     }
 
     private function fakeSystem(string $root): System

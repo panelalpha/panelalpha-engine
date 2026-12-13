@@ -173,12 +173,14 @@ ACCOUNT_FILE_MANAGER = {
     'copyEntry': as_account((given(HOME), given(HOME)), lambda a, b: ['cp', '-a', a, b]),
     'zip': as_account(
         (given(HOME), given(HOME), plain(values.optional(values.count)), plain(values.optional(values.operand))),
-        zip_command,
+        lambda zip_path, *rest: script(scripts.ZIP_INTO_SCRIPT)(zip_path, zip_command(zip_path, *rest)),
     ),
     'zipFrom': as_account(
         (given(HOME), given(HOME), plain(lambda name: values.operand(values.entry_name(name))),
          plain(values.optional(values.count)), plain(values.optional(values.operand))),
-        lambda workdir, *rest: ['env', '--chdir=' + workdir, *zip_command(*rest)],
+        lambda workdir, zip_path, *rest: script(scripts.ZIP_INTO_SCRIPT)(
+            zip_path, ['env', '--chdir=' + workdir, *zip_command(zip_path, *rest)],
+        ),
     ),
     'copyArchiveToStage': as_account((given(HOME), given(UNZIP_STAGE)), script(scripts.STAGE_COPY_SCRIPT)),
     'unzipInto': as_account((given(UNZIP_STAGE), given(UNZIP_STAGE)), script(scripts.EXTRACT_ZIP)),

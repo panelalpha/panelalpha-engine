@@ -105,11 +105,15 @@ RESOLVED_FILE_SCRIPT = r'''[ -f "$1" ] && realpath -e -- "$1"'''
 
 ENTRY_FIELDS = r'''%f\0%y\0%s\0%T@\0%m\0%U\0%G\0%l\0%Y\0'''
 
+# Nothing is written to a file: an account at its disk quota could not write one, and its listing would come back
+# empty exactly when it needs to find what to delete. The count and the page are two reads of the directory.
 LIST_PAGE_SCRIPT = (
-    r'''cd -- "$1" && [ -r . ] || exit 1; limit=$2; shift 2; page=$(mktemp) || exit 1; '''
-    r'''trap 'rm -f -- "$page"' EXIT; '''
-    r'''find . -mindepth 1 -maxdepth 1 "$@" \( -type d -printf '0%p\0' -o -printf '1%p\0' \) | LC_ALL=C sort -z | sed -z -n -e "1,${limit}{s/^.//;w $page" -e '}' -e '$='; '''
-    r"""find -files0-from "$page" -maxdepth 0 -printf '%f\0%y\0%s\0%T@\0%m\0%U\0%G\0%l\0%Y\0'"""
+    r'''cd -- "$1" && [ -r . ] || exit 1; limit=$2; shift 2; '''
+    r'''total=$(find . -mindepth 1 -maxdepth 1 "$@" -printf x | wc -c) || exit 1; [ "$total" -gt 0 ] || exit 0; '''
+    r'''printf '%s\0' "$total"; '''
+    r'''find . -mindepth 1 -maxdepth 1 "$@" \( -type d -printf '0%p\0' -o -printf '1%p\0' \) | LC_ALL=C sort -z '''
+    r'''| head -z -n "$limit" | sed -z 's/^.//' '''
+    r"""| find -files0-from - -maxdepth 0 -printf '%f\0%y\0%s\0%T@\0%m\0%U\0%G\0%l\0%Y\0'"""
 )
 
 # a folder the account cannot write to, the destination or the one it would be made in, is printed with exit 6
@@ -126,10 +130,18 @@ MOVE_UNPACKED_SCRIPT = (
     r'''do mv --update=none-fail -T -- "$src/$n" "./$n" || { printf '%s\0' "$n"; exit 5; }; done'''
 )
 
+# Written to a temporary file beside the target and renamed over it, so a write that fails part way (the disk quota,
+# a full disk) leaves the old file as it was and gives back the space it took. The target's links are followed first,
+# as `>` would. A file the account may write in a folder it may not is still written in place: no rename is possible.
+# A file that was there keeps its mode (a 0600 secret stays private, a script keeps its exec bit); a new one is 0644.
+# A target that is a folder exits 7 before anything is written.
 WRITE_AS_USER_SCRIPT = (
     r'''dir=$(dirname -- "$2"); mkdir -p -- "$dir" 2>/dev/null; '''
-    r'''[ -w "$2" ] || { [ -d "$dir" ] && [ -w "$dir" ]; } || exit 6; '''
-    r'''cat -- "$1" > "$2" && chmod 644 -- "$2"'''
+    r'''t=$(realpath -m -- "$2") || exit 1; [ -d "$t" ] && exit 7; d=$(dirname -- "$t"); '''
+    r'''if [ -d "$d" ] && [ -w "$d" ]; then tmp=$(mktemp -- "$d/.panelalpha-XXXXXXXXXX") || exit 1; '''
+    r'''trap 'rm -f -- "$tmp"' EXIT; cat -- "$1" > "$tmp" && '''
+    r'''if [ -f "$t" ]; then chmod --reference="$t" -- "$tmp"; else chmod 644 -- "$tmp"; fi && mv -fT -- "$tmp" "$t"; '''
+    r'''elif [ -w "$2" ]; then cat -- "$1" > "$2"; else exit 6; fi'''
 )
 
 MKDIR_SCRIPT = (
@@ -137,6 +149,10 @@ MKDIR_SCRIPT = (
     r'''do d=$(dirname -- "$d"); done; [ -d "$d" ] && [ -w "$d" ] || { printf %s "$d"; exit 6; }; fi; '''
     r'''exec mkdir "$@"'''
 )
+
+# the folder the archive goes into, when it is not one the account can write to, is printed with exit 6 before zip runs:
+# zip itself fails there with a bare I/O error
+ZIP_INTO_SCRIPT = r'''d=$(dirname -- "$1"); shift; [ -d "$d" ] && [ -w "$d" ] || { printf %s "$d"; exit 6; }; exec "$@"'''
 
 # the folder the entry is unlinked from, when the account cannot write to it, is printed with exit 6 before rm runs
 REMOVE_ENTRY_SCRIPT = r'''d=$(dirname -- "${1%/}"); shift; [ -w "$d" ] || { printf %s "$d"; exit 6; }; exec rm "$@"'''
