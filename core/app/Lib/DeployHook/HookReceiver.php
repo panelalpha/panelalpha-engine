@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * Decides, while the host waits, what a request to a hook means; deploys are only queued (202). Checks go by trust:
- * throttle 429, provider 400 and secret 401 (both throttled) before the body is read, then replays, then the branch.
+ * provider 400 and secret 401 (both counted by the throttle, 429 once it is full) before the body is read, then
+ * replays, then the branch. A delivery that proves its signature is never throttled.
  */
 class HookReceiver
 {
@@ -43,18 +44,22 @@ class HookReceiver
 
     public function receive(DeployHook $hook, Request $request): HookResponse
     {
-        if ($this->tooManyUnverified($hook)) {
-            return new HookResponse(429, ['message' => 'Too many failed signatures for this hook.']);
-        }
+        // Checked first but applied only to a request that fails: a stranger who knows the URL must not be able
+        // to lock the owner's signed pushes out by sending junk.
+        $throttled = $this->tooManyUnverified($hook);
 
         $provider = $this->recognise($request);
         if ($provider === null) {
-            return $this->rejectUnproven($hook, 'unknown', 'unsupported provider', 400, 'Unsupported provider.');
+            return $throttled
+                ? $this->throttled()
+                : $this->rejectUnproven($hook, 'unknown', 'unsupported provider', 400, 'Unsupported provider.');
         }
 
         $secret = $hook->secret();
         if ($secret === null || ! $this->proves($hook, $provider, $request, $secret)) {
-            return $this->rejectUnproven($hook, $provider->name(), 'missing or invalid signature', 401, 'Invalid signature.');
+            return $throttled
+                ? $this->throttled()
+                : $this->rejectUnproven($hook, $provider->name(), 'missing or invalid signature', 401, 'Invalid signature.');
         }
 
         try {
@@ -94,6 +99,11 @@ class HookReceiver
      * A throttled request is not recorded: it is the flood itself, and a row per
      * request would let it fill the table it is burning CPU against.
      */
+    private function throttled(): HookResponse
+    {
+        return new HookResponse(429, ['message' => 'Too many failed signatures for this hook.']);
+    }
+
     private function tooManyUnverified(DeployHook $hook): bool
     {
         RateLimitWindow::forgetIfFromAnotherClock(RateLimiter::getFacadeRoot(), $this->throttleKey($hook), self::THROTTLE_WINDOW_SECONDS);
@@ -242,6 +252,8 @@ class HookReceiver
     }
 
     /**
+     * A push to a suspended project is recorded and not deployed, since the deploy would start its app again.
+     *
      * @return array{0: string, 1: ?string, 2: ?RefChange} outcome, why when
      *                                                     ignored, and the change it rests on: the one that deploys or, for
      *                                                     an ignored push, the first, so the row still names a ref
@@ -258,6 +270,10 @@ class HookReceiver
 
         if ($event->changes === []) {
             return [HookDelivery::OUTCOME_IGNORED, 'the push changed no refs', null];
+        }
+
+        if ($hook->user?->status === 'suspended') {
+            return [HookDelivery::OUTCOME_IGNORED, 'the project is suspended', $event->changes[0]];
         }
 
         return $this->decidePush($event, $this->trackedBranch($hook));

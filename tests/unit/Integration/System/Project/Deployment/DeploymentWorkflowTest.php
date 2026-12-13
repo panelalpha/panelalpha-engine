@@ -41,7 +41,7 @@ class DeploymentWorkflowTest extends TestCase
     }
 
     /**
-     * The workflow is shared with the template path now, so the "keep the
+     * The workflow is shared with the template path, so the "keep the
      * project" rule lives in the disposition it defaults to rather than in
      * the workflow body.
      */
@@ -178,7 +178,7 @@ class DeploymentWorkflowTest extends TestCase
     }
 
     /**
-     * Flowplan on a GO! host: an image build killed for memory says the figure it had, on a first deploy and
+     * An image build killed for memory says the figure it had, on a first deploy and
      * on an archive deploy alike, as the guard recorded it on the deploy's logger.
      */
     public function test_an_image_build_out_of_memory_names_the_figure_it_had(): void
@@ -877,6 +877,24 @@ class DeploymentWorkflowTest extends TestCase
         }
 
         $this->assertSame('success', $model->getDetails()['deployment_status'] ?? null);
+        $this->assertFalse($mechanics->startedApplication);
+    }
+
+    public function test_a_refused_archive_on_a_first_deploy_is_recorded_as_failed(): void
+    {
+        $model = $this->dindModel(['deploy_strategy' => 'php']);
+        $mechanics = new RecordingDeployMechanics($model, $this->mainDomain());
+        $mechanics->archiveException = new \InvalidArgumentException('Archive contains a path outside the project directory.');
+
+        try {
+            (new DeploymentWorkflow(new StubDindProject($model), $mechanics))->deployFromArchive($this->silentDeployLogger(), '/home/alice/project/app.zip');
+            $this->fail('Expected InvalidArgumentException');
+        } catch (\InvalidArgumentException) {
+        }
+
+        $this->assertSame('failed', $model->getDeploymentStatus());
+        $this->assertSame('Archive contains a path outside the project directory.', $model->getDetails()['error'] ?? null);
+        $this->assertFalse($model->hasDeployedBefore());
         $this->assertFalse($mechanics->startedApplication);
     }
 

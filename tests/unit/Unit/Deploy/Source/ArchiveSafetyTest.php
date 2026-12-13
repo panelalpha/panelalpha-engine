@@ -72,7 +72,7 @@ class ArchiveSafetyTest extends TestCase
         ArchiveSafety::assertLinksStayInside(ArchiveSafety::tarLinks($listing, $names), $names);
     }
 
-    /** GitHub's archive of manyfold: `CLAUDE.md -> AGENTS.md` refused the whole deploy. */
+    /** GitHub's archive of manyfold links `CLAUDE.md -> AGENTS.md`. */
     public function test_a_relative_link_inside_the_archive_is_allowed(): void
     {
         $listing = "drwxrwxr-x root/root   0 2025-09-30 10:00 manyfold-6e69e99/\n"
@@ -340,6 +340,78 @@ class ArchiveSafetyTest extends TestCase
         $this->expectExceptionMessageMatches('/special file/');
 
         ArchiveSafety::assertRegularMembersOnly($listing);
+    }
+
+    /** A name the filesystem cannot store failed only at extraction, with unzip's or tar's own error as an engine fault. */
+    public function test_a_member_name_longer_than_the_filesystem_stores_is_refused(): void
+    {
+        ArchiveSafety::assertSafeNames(['d/'.str_repeat('x', 251).'.txt']);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessageMatches('/longer than 255 bytes/');
+
+        ArchiveSafety::assertSafeNames(['d/'.str_repeat('x', 300).'.txt']);
+    }
+
+    /** `tar --quoting-style=escape -tvzf` of `ok.txt` and a hard link `hard` made to `../../../etc/passwd` (GNU tar 1.35 lists it stripped). */
+    private const TAR_HARD_LINK_OUT = "hrw-r--r-- 0/0               0 1970-01-01 00:00 hard link to etc/passwd\n"
+        . "-rw-r--r-- 0/0               2 1970-01-01 00:00 ok.txt\n";
+
+    public function test_a_tar_hard_link_to_a_file_outside_the_archive_is_refused(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessageMatches('/hard link/');
+
+        ArchiveSafety::assertTarHardLinksStayInside(self::TAR_HARD_LINK_OUT, ['hard', 'ok.txt']);
+    }
+
+    public function test_a_tar_hard_link_is_a_special_file_unless_its_target_was_checked(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessageMatches('/special file/');
+
+        ArchiveSafety::assertRegularMembersOnly(self::TAR_HARD_LINK_OUT);
+    }
+
+    public function test_a_tar_hard_link_to_a_file_stored_before_it_is_allowed(): void
+    {
+        $listing = "-rw-rw-r-- agent/agent       3 2026-12-10 17:24 ok.txt\n"
+            . "hrw-rw-r-- agent/agent       0 2026-12-10 17:24 hard link to ok.txt\n";
+
+        ArchiveSafety::assertTarHardLinksStayInside($listing, ['ok.txt', 'hard']);
+        ArchiveSafety::assertRegularMembersOnly($listing, hardLinksChecked: true);
+        ArchiveSafety::assertUncompressedSizeWithin($listing);
+
+        $this->addToAssertionCount(1);
+    }
+
+    /** @return array<string, array{string, list<string>}> */
+    public static function hardLinksThatCannotBeMade(): array
+    {
+        return [
+            'to a member stored after it' => [
+                "hrw-r--r-- 0/0 0 2024-01-01 00:00 hard link to ok.txt\n-rw-r--r-- 0/0 2 2024-01-01 00:00 ok.txt\n",
+                ['hard', 'ok.txt'],
+            ],
+            'to a folder' => [
+                "drwxr-xr-x 0/0 0 2024-01-01 00:00 dir/\nhrw-r--r-- 0/0 0 2024-01-01 00:00 hard link to dir/\n",
+                ['dir/', 'hard'],
+            ],
+            'a line that cannot be read' => [
+                "hrw-r--r-- garbage\n",
+                ['hard'],
+            ],
+        ];
+    }
+
+    /** @param  list<string>  $names */
+    #[DataProvider('hardLinksThatCannotBeMade')]
+    public function test_a_tar_hard_link_that_cannot_be_made_inside_the_archive_is_refused(string $listing, array $names): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessageMatches('/hard link/');
+
+        ArchiveSafety::assertTarHardLinksStayInside($listing, $names);
     }
 
     public function test_sums_uncompressed_sizes_from_a_zip_listing(): void

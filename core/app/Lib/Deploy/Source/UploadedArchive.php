@@ -2,9 +2,12 @@
 
 namespace App\Lib\Deploy\Source;
 
+use App\Exceptions\DockerErrorException;
+use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\System\Privileged;
 use InvalidArgumentException;
 use RuntimeException;
+use Symfony\Component\Process\Exception\ExceptionInterface as ProcessException;
 use Symfony\Component\Process\Process;
 
 /**
@@ -14,6 +17,15 @@ use Symfony\Component\Process\Process;
 final class UploadedArchive
 {
     private const BROKER_DESCRIPTOR = '~/proc/self/fd/\d+~';
+
+    /** How many of an extractor's lines a failure quotes: one per member can be tens of thousands. */
+    private const FAILURE_LINES_SHOWN = 10;
+
+    private const OUT_OF_SPACE = 'the account ran out of disk space or reached its file (inode) limit while extracting. '
+        .'Free some space or files, or raise the limit, and try again.';
+
+    /** What zipinfo answers, exiting 1, for a zip whose central directory lists no member. */
+    private const ZIPINFO_EMPTY = 'Empty zipfile.';
 
     private function __construct(
         /** The archive's resolved absolute path, inside the account home. */
@@ -77,36 +89,121 @@ final class UploadedArchive
      */
     public function assertSafeContents(string $staged, callable $run): array
     {
+        $this->assertFormatMatchesName($staged);
         $listed = ArchiveSafety::names($this->listing($staged, $this->listNamesArgv($staged), $run));
         $members = $this->isZip ? $listed : ArchiveSafety::unescapeTarNames($listed);
+        $this->assertHoldsAFile($members);
         ArchiveSafety::assertSafeNames($members, backslashSeparates: $this->isZip);
         $modes = $this->listing($staged, $this->listModesArgv($staged), $run);
         if ($this->isZip) {
             ArchiveSafety::assertUnzipKeepsNames($members);
+            ArchiveSafety::assertZipNamesHaveNoNul($staged);
             ArchiveSafety::assertBackslashesSeparateFolders($modes, $members);
         }
-        ArchiveSafety::assertRegularMembersOnly($modes);
+        if (! $this->isZip) {
+            ArchiveSafety::assertTarHardLinksStayInside($modes, $listed);
+        }
+        ArchiveSafety::assertRegularMembersOnly($modes, hardLinksChecked: ! $this->isZip);
         ArchiveSafety::assertLinksStayInside($this->linkTargets($staged, $modes, $listed, $run), $members);
-        ArchiveSafety::assertUncompressedSizeWithin($modes);
+        ArchiveSafety::assertUncompressedSizeWithin($modes, archiveBytes: (int) @filesize($staged));
 
         return $members;
     }
 
     /**
-     * A listing that fails, as a corrupt zip's does, names the archive rather than its staged copy.
+     * An archive of nothing, or of folders only, would replace the project with an empty tree: refused before anything
+     * is unpacked, as an empty upload is the account's to fix, rather than failing later with nothing to detect.
+     *
+     * @param  list<string>  $members
+     *
+     * @throws InvalidArgumentException
+     */
+    private function assertHoldsAFile(array $members): void
+    {
+        foreach ($members as $member) {
+            if (! str_ends_with($member, '/')) {
+                return;
+            }
+        }
+
+        throw $this->emptyArchive();
+    }
+
+    private function emptyArchive(): InvalidArgumentException
+    {
+        return new InvalidArgumentException(
+            'The archive '.$this->name().' '.DeployFailureExplainer::EMPTY_ARCHIVE.'. Upload a .zip or .tar.gz of the project\'s files and deploy again.'
+        );
+    }
+
+    /**
+     * A listing that fails names the archive rather than its staged copy. The tool refusing the file, as it does an empty
+     * upload, a corrupt zip or another format under a .zip name, is the archive's fault and refused like every other
+     * check here, so the deploy answers 422 on zip_path with nothing replaced; a timeout or a Docker fault stays ours.
+     * zipinfo refuses to list a zip of no member at all (`Empty zipfile.`), which is refused as empty.
      *
      * @param  list<string>  $argv
      * @param  callable(list<string>): string  $run
      *
-     * @throws RuntimeException
+     * @throws InvalidArgumentException when the tool cannot read the archive
+     * @throws RuntimeException when the listing could not run
      */
     private function listing(string $staged, array $argv, callable $run): string
     {
         try {
             return $run($argv);
-        } catch (\Throwable $e) {
+        } catch (DockerErrorException|ProcessException $e) {
             throw new RuntimeException('Could not read '.$this->name().': '.implode(' ', $this->said($e->getMessage(), $staged)), 0, $e);
+        } catch (\Exception $e) {
+            $said = $this->said($e->getMessage(), $staged);
+            if ($this->isZip && in_array(self::ZIPINFO_EMPTY, $said, true)) {
+                throw $this->emptyArchive();
+            }
+
+            throw new InvalidArgumentException($this->unreadable($said), 0, $e);
         }
+    }
+
+    /** @param  list<string>  $said  what the listing tool printed, the archive named by its own name */
+    private function unreadable(array $said): string
+    {
+        $format = $this->isZip ? '.zip' : '.tar.gz';
+        $tool = $this->isZip ? 'unzip' : 'tar';
+        $sentence = 'Could not read '.$this->name().': '.DeployFailureExplainer::UNREADABLE_ARCHIVE." {$format} archive. "
+            ."Create the {$format} archive again and upload it.";
+
+        return $said === [] ? $sentence : $sentence." {$tool} said: ".implode(' ', $said);
+    }
+
+    /**
+     * The other supported format under this one's name is refused as that, before a tool reads it: gzip unpacks the
+     * first member of a zip, so a zip named .tar.gz would list no file and read as empty.
+     *
+     * @throws InvalidArgumentException
+     */
+    private function assertFormatMatchesName(string $staged): void
+    {
+        $handle = @fopen($staged, 'rb');
+        if ($handle === false) {
+            return;
+        }
+        $head = (string) fread($handle, 4);
+        fclose($handle);
+
+        $actual = match (true) {
+            str_starts_with($head, "PK\x03\x04"), str_starts_with($head, "PK\x05\x06") => '.zip',
+            str_starts_with($head, "\x1f\x8b") => '.tar.gz',
+            default => null,
+        };
+        $named = $this->isZip ? '.zip' : '.tar.gz';
+        if ($actual === null || $actual === $named) {
+            return;
+        }
+
+        throw new InvalidArgumentException(
+            'Could not read '.$this->name().': '.DeployFailureExplainer::UNREADABLE_ARCHIVE." {$named} archive. "
+            ."It is a {$actual} archive under a {$named} name: upload it with a {$actual} name."
+        );
     }
 
     /**
@@ -202,8 +299,31 @@ final class UploadedArchive
             return;
         }
         $said = $this->said($extraction->getErrorOutput(), $staged) ?: $this->said($extraction->getOutput(), $staged);
+        if (self::ranOutOfSpace($said)) {
+            throw new RuntimeException('Could not unpack '.$this->name().': '.self::OUT_OF_SPACE);
+        }
+        $shown = array_slice($said, 0, self::FAILURE_LINES_SHOWN);
+        $more = count($said) - count($shown);
 
-        throw new RuntimeException('Could not unpack '.$this->name().': '.implode(' ', $said));
+        throw new RuntimeException('Could not unpack '.$this->name().': '.implode(' ', $shown).($more > 0 ? " (and {$more} more lines)" : ''));
+    }
+
+    /**
+     * The extractor ran out of room: unzip says `write error (disk full?)` and then asks whether to continue, tar and
+     * unzip print one "Disk quota exceeded" line per member they could not write, which is the same error for the
+     * account's disk space and its file (inode) limit.
+     *
+     * @param  list<string>  $said
+     */
+    private static function ranOutOfSpace(array $said): bool
+    {
+        foreach ($said as $line) {
+            if (preg_match('/Disk quota exceeded|No space left on device|write error \(disk full\?\)/i', $line) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

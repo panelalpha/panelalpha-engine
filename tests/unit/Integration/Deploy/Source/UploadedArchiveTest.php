@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Deploy\Source;
 
+use App\Lib\Deploy\DeployLog\DeployFailureExplainer;
 use App\Lib\Deploy\Source\ArchiveSafety;
 use App\Lib\Deploy\Source\UploadedArchive;
 use InvalidArgumentException;
@@ -280,6 +281,47 @@ class UploadedArchiveTest extends TestCase
         $archive->assertSafeContents($archive->path, $this->listInCLocale(...));
     }
 
+    /** unzip lists and writes `nul\0byte.txt` as `nul`: the listing looks clean, the zip's own directory does not. */
+    public function test_a_zip_member_name_with_a_nul_byte_is_refused(): void
+    {
+        $archive = $this->zipMadeOn(\ZipArchive::OPSYS_UNIX, ['index.php' => '<?php', 'nulXbyte.txt' => 'abcd']);
+        $bytes = (string) file_get_contents($archive->path);
+        file_put_contents($archive->path, str_replace('nulXbyte.txt', "nul\0byte.txt", $bytes));
+        $this->assertSame("index.php\nnul\n", $this->listInCLocale(UploadedArchive::unzipCommand('-Z1', $archive->path)));
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Archive contains a file name unzip would rename on extraction, such as one with a control character, byte 0xff or a trailing ";1".');
+
+        $archive->assertSafeContents($archive->path, $this->listInCLocale(...));
+    }
+
+    /** The central directory is found from the end: through a Zip64 record, and past data prepended to the zip. */
+    public function test_a_nul_byte_is_found_in_a_zip64_archive_and_one_with_data_prepended(): void
+    {
+        $path = $this->home . '/big.zip';
+        $zip = new \ZipArchive();
+        $zip->open($path, \ZipArchive::CREATE);
+        for ($i = 0; $i < 65536; $i++) {
+            $zip->addFromString("f{$i}", '');
+        }
+        $zip->addFromString('nulXbyte.txt', 'abcd');
+        $zip->close();
+        $bytes = (string) file_get_contents($path);
+        $this->assertStringContainsString("PK\x06\x06", $bytes, 'more than 65535 members takes a Zip64 record');
+
+        ArchiveSafety::assertZipNamesHaveNoNul($path);
+
+        foreach (['zip64' => '', 'data prepended' => 'a self-extracting stub'] as $case => $prefix) {
+            file_put_contents($path, $prefix . str_replace('nulXbyte.txt', "nul\0byte.txt", $bytes));
+            try {
+                ArchiveSafety::assertZipNamesHaveNoNul($path);
+                $this->fail("{$case}: the NUL byte was not found");
+            } catch (InvalidArgumentException $e) {
+                $this->assertStringContainsString('unzip would rename on extraction', $e->getMessage(), $case);
+            }
+        }
+    }
+
     public function test_a_zip_made_on_windows_climbing_out_with_backslashes_is_refused(): void
     {
         $archive = $this->zipMadeOn(\ZipArchive::OPSYS_DOS, ['index.php' => '<?php', '..\\..\\evil.php' => '<?php']);
@@ -309,7 +351,7 @@ class UploadedArchiveTest extends TestCase
         }
     }
 
-    /** A corrupt zip already fails its listing, before anything is extracted. */
+    /** A corrupt zip already fails its listing, before anything is extracted: refused, as the archive's own fault. */
     public function test_a_listing_that_fails_names_the_archive_not_the_staged_copy(): void
     {
         $this->touchInHome('site.zip');
@@ -319,10 +361,160 @@ class UploadedArchiveTest extends TestCase
         try {
             $archive->assertSafeContents(self::STAGED, $zipinfo);
             $this->fail('A listing that failed was accepted.');
-        } catch (\RuntimeException $e) {
-            $this->assertStringStartsWith('Could not read site.zip: [site.zip] End-of-central-directory signature not found.', $e->getMessage());
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringStartsWith(
+                'Could not read site.zip: the file is empty, damaged or not a .zip archive. Create the .zip archive again and upload it. '
+                .'unzip said: [site.zip] End-of-central-directory signature not found.',
+                $e->getMessage()
+            );
             $this->assertStringNotContainsString('archive-stage', $e->getMessage());
         }
+    }
+
+    /** What an empty upload and a file that is no archive at all get from the real tools, refused before extraction. */
+    #[DataProvider('unreadableArchives')]
+    public function test_an_archive_its_listing_tool_cannot_read_is_refused(string $name, string $bytes, string $message): void
+    {
+        file_put_contents($this->home . '/' . $name, $bytes);
+        $archive = UploadedArchive::inHome($name, $this->home, self::locate(...));
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+        $archive->assertSafeContents($archive->path, self::listAsTheEngineDoes(...));
+    }
+
+    /**
+     * The tool's exit as {@see \App\System\HostProcess::exec()} answers it: what it printed, thrown as a plain exception.
+     *
+     * @param list<string> $argv
+     */
+    private static function listAsTheEngineDoes(array $argv): string
+    {
+        $process = new \Symfony\Component\Process\Process($argv, null, ['LC_ALL' => 'C', 'LANG' => 'C']);
+        $process->run();
+        if (!$process->isSuccessful()) {
+            throw new \Exception($process->getErrorOutput() ?: $process->getOutput());
+        }
+
+        return $process->getOutput();
+    }
+
+    /** @return iterable<string, array{string, string, string}> */
+    public static function unreadableArchives(): iterable
+    {
+        yield 'empty zip' => ['empty.zip', '', 'Could not read empty.zip: the file is empty, damaged or not a .zip archive.'];
+        yield 'text named zip' => ['site.zip', "not an archive\n", 'Could not read site.zip: the file is empty, damaged or not a .zip archive.'];
+        yield 'empty tar.gz' => ['site.tar.gz', '', 'Could not read site.tar.gz: the file is empty, damaged or not a .tar.gz archive.'];
+        yield 'text named tgz' => ['site.tgz', "not an archive\n", 'Could not read site.tgz: the file is empty, damaged or not a .tar.gz archive.'];
+    }
+
+    /**
+     * gzip unpacks the first member of a zip, so a zip named .tar.gz lists no file; the refusal names the archive's
+     * real type, not "holds no files".
+     *
+     * @return iterable<string, array{string, string, string}>
+     */
+    public static function archivesUnderTheOtherName(): iterable
+    {
+        yield 'a zip named .tar.gz' => ['zip', 'site.tar.gz', 'Could not read site.tar.gz: the file is empty, damaged or not a .tar.gz archive. It is a .zip archive under a .tar.gz name: upload it with a .zip name.'];
+        yield 'a tar.gz named .zip' => ['tar.gz', 'site.zip', 'Could not read site.zip: the file is empty, damaged or not a .zip archive. It is a .tar.gz archive under a .zip name: upload it with a .tar.gz name.'];
+    }
+
+    #[DataProvider('archivesUnderTheOtherName')]
+    public function test_an_archive_under_the_other_formats_name_is_refused_as_what_it_is(string $made, string $name, string $message): void
+    {
+        if ($made === 'zip') {
+            $zip = new \ZipArchive();
+            $zip->open($this->home . '/made.zip', \ZipArchive::CREATE);
+            $zip->addFromString('index.html', str_repeat('<h1>hello</h1>', 50));
+            $zip->close();
+        } else {
+            $src = $this->home . '/src';
+            mkdir($src);
+            file_put_contents($src . '/index.html', '<h1>hello</h1>');
+            $this->runOk(['tar', '-czf', $this->home . '/made.tar.gz', '-C', $src, 'index.html']);
+            $this->runOk(['rm', '-rf', $src]);
+        }
+        rename($this->home . '/made.' . $made, $this->home . '/' . $name);
+        $archive = UploadedArchive::inHome($name, $this->home, self::locate(...));
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+        $archive->assertSafeContents($archive->path, self::listAsTheEngineDoes(...));
+    }
+
+    /** A listing that could not run at all, a timeout or the daemon, is not the archive's fault and is not refused as one. */
+    public function test_a_listing_that_could_not_run_stays_a_failure_of_the_engine(): void
+    {
+        $this->touchInHome('site.zip');
+        $archive = UploadedArchive::inHome('site.zip', $this->home, self::locate(...));
+        $timedOut = static function (array $argv): string {
+            $process = new \Symfony\Component\Process\Process(['true']);
+
+            throw new \Symfony\Component\Process\Exception\ProcessTimedOutException($process, \Symfony\Component\Process\Exception\ProcessTimedOutException::TYPE_GENERAL);
+        };
+
+        try {
+            $archive->assertSafeContents(self::STAGED, $timedOut);
+            $this->fail('A listing that timed out was accepted.');
+        } catch (InvalidArgumentException $e) {
+            $this->fail('A listing that timed out was refused as the archive\'s fault: '.$e->getMessage());
+        } catch (\RuntimeException $e) {
+            $this->assertStringStartsWith('Could not read site.zip: ', $e->getMessage());
+        }
+    }
+
+    /** A zip of nothing is its end-of-central-directory record alone; zipinfo answers `Empty zipfile.` and exits 1. */
+    public function test_an_empty_zip_is_refused_as_empty_not_as_unreadable(): void
+    {
+        file_put_contents($this->home . '/empty.zip', "PK\x05\x06" . str_repeat("\0", 18));
+        $archive = UploadedArchive::inHome('empty.zip', $this->home, self::locate(...));
+
+        try {
+            $archive->assertSafeContents($archive->path, self::listAsTheEngineDoes(...));
+            $this->fail('An empty zip was accepted.');
+        } catch (InvalidArgumentException $e) {
+            $this->assertSame("The archive empty.zip holds no files, so there is nothing to deploy. Upload a .zip or .tar.gz of the project's files and deploy again.", $e->getMessage());
+            $this->assertSame('archive-empty', DeployFailureExplainer::match($e->getMessage())['rule'] ?? null);
+        }
+    }
+
+    /** As the broker relays it: zipinfo's answer is all the failed listing says. */
+    public function test_an_empty_zip_the_broker_listed_is_refused_as_empty(): void
+    {
+        $this->touchInHome('site.zip');
+        $archive = UploadedArchive::inHome('site.zip', $this->home, self::locate(...));
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The archive site.zip holds no files, so there is nothing to deploy.');
+
+        $archive->assertSafeContents(self::STAGED, static fn (array $argv): string => throw new \Exception("Empty zipfile.\n"));
+    }
+
+    /** @return iterable<string, array{list<string>}> */
+    public static function tarballsWithoutAFile(): iterable
+    {
+        yield 'no member' => [[]];
+        yield 'folders only' => [['src/', 'src/public/']];
+    }
+
+    /** tar lists an empty tarball without complaint, and it would unpack into an empty project. */
+    #[DataProvider('tarballsWithoutAFile')]
+    public function test_a_tarball_without_a_file_is_refused_as_empty(array $folders): void
+    {
+        $src = $this->home . '/src';
+        mkdir($src);
+        foreach ($folders as $folder) {
+            mkdir($src . '/' . $folder, 0777, true);
+        }
+        $this->runOk(['tar', '-czf', $this->home . '/app.tar.gz', '-C', $src, ...($folders === [] ? ['-T', '/dev/null'] : ['src'])]);
+        $this->runOk(['rm', '-rf', $src]);
+        $archive = UploadedArchive::inHome('app.tar.gz', $this->home, self::locate(...));
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The archive app.tar.gz holds no files, so there is nothing to deploy.');
+
+        $archive->assertSafeContents($archive->path, self::listAsTheEngineDoes(...));
     }
 
     /** What the broker relays: unzip named the archive by the descriptor the broker opened it as. */

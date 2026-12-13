@@ -284,6 +284,7 @@ class RebuildProjectJobTest extends TestCase
         return $this->runJob(new RebuildProject($user->username, ProjectRebuild::DEPLOY_ARCHIVE, '/project/app.zip'), $user, ProjectRebuild::DEPLOY_ARCHIVE);
     }
 
+    /** The task carries the code the deploy record files the refusal under: its error_code was null. */
     public function test_a_refused_archive_fails_the_task_under_zip_path_and_closes_its_log(): void
     {
         $user = $this->dindUser();
@@ -294,7 +295,8 @@ class RebuildProjectJobTest extends TestCase
 
         $this->assertSame(Task::STATUS_FAILED, $task->status);
         $this->assertSame('zip_path', $task->details['problems'][0]['field']);
-        $this->assertSame('zip_path_invalid', $task->details['problems'][0]['code']);
+        $this->assertSame('archive_refused', $task->details['problems'][0]['code']);
+        $this->assertSame('archive_refused', $task->details['error_code'] ?? null);
         $this->assertStringContainsString('symbolic link', $task->details['error']);
         $latest = DeployLogger::readLatestFor($user->username);
         $this->assertSame($latest['id'], $task->details['deploy_id']);

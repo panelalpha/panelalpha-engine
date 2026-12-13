@@ -7,7 +7,7 @@ use App\Models\User as ModelsUser;
 use Illuminate\Support\Facades\Log;
 
 /**
- * ADR-0003: a failed Deploy keeps the Project; only explicit Delete tears it down.
+ * A failed Deploy keeps the Project; only explicit Delete tears it down.
  */
 final class FailureRetention
 {
@@ -42,6 +42,20 @@ final class FailureRetention
     /** A cancelled redeploy leaves the version that served before it, so the status it had stands. */
     public static function retainAfterDeployCancelled(ModelsUser $user, string $message): void
     {
+        self::retainUnlessServing($user, $message, 'cancellation');
+    }
+
+    /**
+     * A refused archive replaced nothing: a project that served keeps its status, while one whose first deploy it was
+     * has never had a site and is recorded failed, as a corrupt archive is.
+     */
+    public static function retainAfterArchiveRefused(ModelsUser $user, string $message): void
+    {
+        self::retainUnlessServing($user, $message, 'archive refusal');
+    }
+
+    private static function retainUnlessServing(ModelsUser $user, string $message, string $what): void
+    {
         if (self::lastDeployServed($user) || $user->hasDeployedBefore()) {
             return;
         }
@@ -50,7 +64,7 @@ final class FailureRetention
             $user->save();
         } catch (\Throwable $e) {
             Log::warning(
-                "Failed to persist deploy cancellation state for {$user->username}: {$e->getMessage()}",
+                "Failed to persist deploy {$what} state for {$user->username}: {$e->getMessage()}",
             );
         }
     }

@@ -13,7 +13,7 @@ final class ArchiveUnpackedSize
     /** Below this, nothing is worth refusing, whatever the ratio. */
     private const RATIO_FLOOR_BYTES = 64 * 1024 * 1024;
 
-    /** Past the floor, this many times its own size is a bomb; it only shortens the work, the cap decides. */
+    /** Past the floor, this many times its own size is a bomb, refused before the cap is reached. */
     private const MAX_RATIO = 200;
 
     /**
@@ -114,11 +114,35 @@ final class ArchiveUnpackedSize
                 return $total;
             }
             if (self::isBomb($total, $archiveBytes)) {
-                return $maxBytes + 1;
+                // Refused for its ratio, not its size: the cap may be far off, so the answer must not name it.
+                throw self::ratioRefusal();
             }
         }
 
         return $total;
+    }
+
+    /**
+     * The ratio check on the sizes the listing declares. A tar's sparse member is stored as its data and a map of its
+     * holes, so the stream {@see countGzip()} reads stays a few bytes while the member is written at its whole size.
+     * A member that is not sparse declares what its stream holds, so the check refuses
+     * nothing the stream count lets through.
+     *
+     * @throws \InvalidArgumentException
+     */
+    public static function assertDeclaredWithinRatio(int $declaredBytes, int $archiveBytes): void
+    {
+        if (self::isBomb($declaredBytes, $archiveBytes)) {
+            throw self::ratioRefusal();
+        }
+    }
+
+    private static function ratioRefusal(): \InvalidArgumentException
+    {
+        return new \InvalidArgumentException(sprintf(
+            'Archive unpacks to more than %d times its own size, which is more than this server accepts.',
+            self::MAX_RATIO
+        ));
     }
 
     private static function isBomb(int $total, int $archiveBytes): bool

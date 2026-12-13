@@ -151,6 +151,22 @@ class HookReceiverTest extends DeployHookTestCase
         Queue::assertPushed(RunHookDelivery::class, 1);
     }
 
+    /** Suspending stopped the workload; a push deployed it again while the project still read as suspended. */
+    public function test_a_push_to_a_suspended_project_is_recorded_and_not_deployed(): void
+    {
+        $user = $this->hook->user;
+        $user->status = 'suspended';
+        $user->save();
+
+        $response = $this->receive($this->github('push', 'push-main.json'));
+
+        $this->assertSame(202, $response->status);
+        $delivery = $this->onlyDelivery();
+        $this->assertSame(HookDelivery::OUTCOME_IGNORED, $delivery->outcome);
+        $this->assertSame('the project is suspended', $delivery->reason);
+        Queue::assertNotPushed(RunHookDelivery::class);
+    }
+
     public function test_a_site_git_hook_follows_the_branch_its_checkout_tracks(): void
     {
         $this->hook = $this->hook($this->siteGitUser('main', 'bob'), self::SECRET, 'public_html');
@@ -954,9 +970,8 @@ class HookReceiverTest extends DeployHookTestCase
     }
 
     /**
-     * A bad signature needs only the URL. Twenty of them used to push every
-     * real delivery out of the history -- and with it the row a queued job
-     * was about to read, so the push vanished. They get a window of their own.
+     * A bad signature needs only the URL, so rejected deliveries get a history
+     * window of their own and cannot push out the row a queued job reads.
      */
     public function test_rejected_deliveries_never_push_accepted_ones_out_of_the_history(): void
     {
@@ -1005,30 +1020,46 @@ class HookReceiverTest extends DeployHookTestCase
 
     /**
      * A leaked or guessed hook URL can be hammered with wrong signatures
-     * forever otherwise -- each one cheap to send, each one an HMAC the
-     * engine has to compute. After 30 in a minute, the 31st is refused before
-     * the signature is even looked at: a *valid* one, here, so the only way
-     * it can still fail is the throttle firing first.
+     * forever otherwise. After 30 in a minute, a further bad one is refused
+     * with 429 and not recorded, so the flood cannot fill the history.
      */
-    public function test_more_than_thirty_bad_signatures_in_a_minute_gets_429_without_verifying(): void
+    public function test_more_than_thirty_bad_signatures_in_a_minute_gets_429_and_no_row(): void
     {
         for ($i = 1; $i <= 30; $i++) {
             $response = $this->receive($this->github('push', 'push-main.json', "guid-flood-{$i}", secret: 'wrong'));
             $this->assertSame(401, $response->status, "attempt {$i}");
         }
 
-        $response = $this->receive($this->github('push', 'push-main.json', 'guid-flood-valid'));
+        $rows = HookDelivery::where('deploy_hook_id', $this->hook->id)->max('id');
+        $response = $this->receive($this->github('push', 'push-main.json', 'guid-flood-31', secret: 'wrong'));
 
         $this->assertSame(429, $response->status);
-        $this->assertSame(0, HookDelivery::where('delivery_id', 'guid-flood-valid')->count(), 'a throttled request is not recorded as a delivery');
+        $this->assertSame($rows, HookDelivery::where('deploy_hook_id', $this->hook->id)->max('id'), 'a throttled request is not recorded as a delivery');
         Queue::assertNothingPushed();
+    }
+
+    /**
+     * The throttle counts failures only. Anyone who saw the URL could otherwise
+     * send 30 unsigned requests a minute and lock every genuine push out (429).
+     */
+    public function test_a_valid_signature_is_processed_while_the_throttle_is_full(): void
+    {
+        for ($i = 1; $i <= 31; $i++) {
+            $this->receive($this->github('push', 'push-main.json', "guid-flood-{$i}", secret: 'wrong'));
+        }
+
+        $response = $this->receive($this->github('push', 'push-main.json', 'guid-flood-valid'));
+
+        $this->assertSame(202, $response->status);
+        $this->assertSame(['outcome' => 'queued'], $response->body);
+        Queue::assertPushed(RunHookDelivery::class, 1);
     }
 
     /**
      * Sending no recognisable provider headers at all costs nothing to send
      * (no HMAC to fake) and would otherwise write a row on every attempt, so
      * it has to count against the same throttle as a bad signature -- not a
-     * cheaper way around it.
+     * cheaper way around it. A signed delivery still gets through.
      */
     public function test_requests_with_no_recognised_provider_also_count_toward_the_throttle(): void
     {
@@ -1038,8 +1069,10 @@ class HookReceiverTest extends DeployHookTestCase
             $this->assertSame(400, $this->receive($request)->status, "attempt {$i}");
         }
 
-        $this->assertSame(429, $this->receive($this->github('push', 'push-main.json', 'guid-unrecognised-then-valid'))->status);
-        Queue::assertNothingPushed();
+        $this->assertSame(429, $this->receive($request)->status);
+        $this->assertSame(429, $this->receive($this->github('push', 'push-main.json', 'guid-unrecognised-then-bad', secret: 'wrong'))->status);
+        $this->assertSame(202, $this->receive($this->github('push', 'push-main.json', 'guid-unrecognised-then-valid'))->status);
+        Queue::assertPushed(RunHookDelivery::class, 1);
     }
 
     public function test_the_throttle_is_scoped_to_one_hook(): void
@@ -1049,7 +1082,7 @@ class HookReceiverTest extends DeployHookTestCase
         for ($i = 1; $i <= 30; $i++) {
             $this->receive($this->github('push', 'push-main.json', "guid-flood-{$i}", secret: 'wrong'));
         }
-        $this->assertSame(429, $this->receive($this->github('push', 'push-main.json', 'guid-flood-more'))->status);
+        $this->assertSame(429, $this->receive($this->github('push', 'push-main.json', 'guid-flood-more', secret: 'wrong'))->status);
 
         $response = (new HookReceiver())->receive($other, $this->github('push', 'push-main.json', 'guid-other-hook'));
 

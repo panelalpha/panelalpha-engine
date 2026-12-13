@@ -27,6 +27,7 @@ use App\Lib\Deploy\Workload\Workload;
 use App\Lib\Domains\PublicUrl;
 use App\Lib\Findings\Finding;
 use App\Lib\Git\GitActions;
+use App\Lib\Task\TaskReconciler;
 use App\Lib\Task\TaskTrigger;
 use App\Lib\Upload\ArchiveSource;
 use App\Lib\Upload\ArchiveSources;
@@ -38,6 +39,7 @@ use App\System\Project\Deployment\DeploymentWorkflow;
 use App\System\Project\Dind\AppHealth;
 use App\System\Project\FileManager;
 use App\System\Projects;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
@@ -62,6 +64,9 @@ class ProjectRebuild
 
     /** Actions that change the checkout first, with their input: `path` and `strategy`, `branch` or `ref`. */
     public const GIT_ACTIONS = [self::GIT_PULL, self::CHANGE_BRANCH, self::REVERT];
+
+    /** What the scheduled task:reconcile spares, for the same reason: a task between markRunning() and its push. */
+    private const ORPHAN_SWEEP_SPARE_SECONDS = 120;
 
     /**
      * Queue the run and return its task.
@@ -190,6 +195,58 @@ class ProjectRebuild
     }
 
     /**
+     * Runs $change under the project's queue lock, refused while a backup or restore of the project is queued or
+     * running. A backup starts under this lock, so none starts while $change runs and none records a half-made change.
+     * Deploys are not waited for: a deploy may itself move the main domain.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $change
+     * @return T
+     *
+     * @throws ProjectBusyException
+     */
+    public function whileNoBackup(User $user, callable $change): mixed
+    {
+        $handle = $this->lockQueue(new DeployLogPaths($user->username));
+        if ($handle === null) {
+            throw new ServiceUnavailableHttpException(null, 'Could not lock the project; try again.');
+        }
+        try {
+            $backup = self::pendingBackupTask($user->username);
+            if ($backup !== null) {
+                throw ProjectBusyException::taskRunning($user->username, $backup);
+            }
+
+            return $change();
+        } finally {
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        }
+    }
+
+    /**
+     * whileIdle() for an action on two projects, such as a push that reads one and replaces the other: both queue locks
+     * are held while $start runs, taken in name order so two such calls on the same pair never wait on each other.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $start
+     * @return T
+     *
+     * @throws DeployBusyException
+     */
+    public function whileBothIdle(User $one, User $other, callable $start): mixed
+    {
+        if ($one->username === $other->username) {
+            return $this->whileIdle($one, $start);
+        }
+        [$first, $second] = strcmp($one->username, $other->username) < 0 ? [$one, $other] : [$other, $one];
+
+        return $this->whileIdle($first, fn (): mixed => $this->whileIdle($second, $start));
+    }
+
+    /**
      * The 409 whileIdle() answers, without its lock, for a check that must not run beside a deploy, made before whileIdle()
      * checks again. A pending backup or restore counts too: a deploy queued beside it would fail inside its window, and
      * so does a push into or out of the project, which swaps its tree.
@@ -203,12 +260,33 @@ class ProjectRebuild
             throw ProjectBusyException::taskRunning($user->username, $backup);
         }
 
-        $task = self::pendingTask($user->username);
+        $task = self::settledIfOrphaned($user->username, self::pendingTask($user->username));
         if ($task !== null || DeployLogger::isLockedFor($user->username)) {
             throw new DeployBusyException($user->username, $task);
         }
 
         Projects::assertNoPushInPair($user);
+    }
+
+    /**
+     * The pending task, or null once it is found to be a dead worker's (a core restart, an interrupted install), so a
+     * retry need not wait for the scheduled sweep. Its log is closed first, so the task takes the log's verdict. A task
+     * whose worker still runs is left as it is.
+     */
+    private static function settledIfOrphaned(string $username, ?Task $task): ?Task
+    {
+        if ($task === null || $task->status !== Task::STATUS_RUNNING || ! TaskReconciler::workerGone($task)
+            || DeployLogger::isLockedFor($username)) {
+            return $task;
+        }
+        try {
+            DeployLogger::settleOrphaned($username);
+            TaskReconciler::reconcile(olderThanSeconds: self::ORPHAN_SWEEP_SPARE_SECONDS, username: $username);
+        } catch (\Throwable $e) {
+            Log::warning("Could not retire the task left running for {$username}: {$e->getMessage()}");
+        }
+
+        return self::pendingTask($username);
     }
 
     /**
@@ -249,11 +327,24 @@ class ProjectRebuild
     }
 
     /**
-     * An archive cannot replace a git project: the deploy would fail for want of .git after the archive replaced ~/project,
-     * and a deploy-managed repository cannot be disconnected, so this says what to do instead, before anything is touched.
+     * An archive cannot replace a git project: the deploy would fail for want of .git, and a deploy-managed repository
+     * cannot be disconnected, so this says what to do instead, before anything is touched. A DinD ~/project connected
+     * later with git/connect deploys from git too but can be disconnected, so the message names that way out in words,
+     * as it reaches every surface.
      */
     public static function refuseArchiveOnGitProject(User $user): void
     {
+        $connected = $user->getTemplate() === 'dind' ? $user->getSiteGit('project') : null;
+        if (! $user->hasGitProject() && $connected !== null) {
+            throw ProblemException::one(
+                'zip_path',
+                'archive_on_git_project',
+                "Project '{$user->username}' deploys from the git repository connected to ~/project, so an archive "
+                .'cannot replace it. Push the change to the repository, or disconnect git from ~/project to deploy archives '
+                .'again.',
+                ['git_repo' => GitUrl::sanitize($connected['repo_url'])]
+            );
+        }
         if (! $user->hasGitProject()) {
             return;
         }
@@ -436,7 +527,8 @@ class ProjectRebuild
 
     /**
      * The proxy is re-rendered as a rebuild does it, or an app on another port answers 502 behind a green deploy. An
-     * upload or a URL is put into the project first and removed afterwards, whatever happened.
+     * upload or a URL is put into the project first and removed afterwards, whatever happened. A refused archive is
+     * answered with the code the deploy record files it under, so the task carries the code a client matches.
      */
     private function deployArchive(User $user, ?DeployLogger $logger, ArchiveSource $archive, ArchiveImportMode $mode): void
     {
@@ -451,10 +543,9 @@ class ProjectRebuild
             $logger?->finish(DeployLogger::STATUS_CANCELLED, $e->getMessage());
             throw ProblemException::deploy('deploy_cancelled', $e->getMessage(), $stage);
         } catch (\InvalidArgumentException $e) {
-            $logger?->finishFailed(DeployRefusal::findingOf($e, DeployFailureExplainer::ARCHIVE_REFUSED));
-            throw ValidationException::withMessages([
-                'zip_path' => $e->getMessage(),
-            ]);
+            $refusal = DeployRefusal::findingOf($e, DeployFailureExplainer::ARCHIVE_REFUSED);
+            $logger?->finishFailed($refusal);
+            throw ProblemException::one('zip_path', $refusal->code, $e->getMessage());
         } catch (ProblemException $e) {
             $logger?->finishFailed(new Finding($e->problems[0]['code'] ?? DeployFailureExplainer::DEPLOY_FAILED, $e->getMessage()));
             throw $e;

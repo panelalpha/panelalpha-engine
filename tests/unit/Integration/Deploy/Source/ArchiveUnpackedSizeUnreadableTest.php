@@ -77,7 +77,7 @@ class ArchiveUnpackedSizeUnreadableTest extends TestCase
         $this->assertLessThan(1024 * 1024, filesize($path));
 
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Archive unpacks to more than 5120 MB, which is more than this server accepts.');
+        $this->expectExceptionMessage('Archive unpacks to more than 200 times its own size, which is more than this server accepts.');
 
         ArchiveUnpackedSize::assertWithin($path, false);
     }

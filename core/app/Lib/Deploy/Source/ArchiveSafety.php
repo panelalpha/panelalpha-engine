@@ -8,17 +8,34 @@ namespace App\Lib\Deploy\Source;
  */
 class ArchiveSafety
 {
-    private const MAX_ENTRIES = 100000;
+    /** Public: the deploy failure explainer names it in its advice for the refusal. */
+    public const MAX_ENTRIES = 100000;
+
+    /** The longest file or folder name the filesystem stores (NAME_MAX), in bytes. */
+    private const MAX_NAME_BYTES = 255;
+
+    private const NAME_TOO_LONG_MESSAGE = 'Archive contains a file or folder name longer than 255 bytes, which cannot be stored; shorten it and create the archive again.';
 
     private const NAME_UNZIP_RENAMES = '/[\x00-\x1f\x7f\xff]|\^[@-_]|;\d*\z/';
+
+    private const UNZIP_RENAMES_MESSAGE = 'Archive contains a file name unzip would rename on extraction, such as one with a control character, byte 0xff or a trailing ";1".';
 
     /** An `unzip -Z` member made on MS-DOS: `-rw-a--  2.0 fat  30 b- stor 80-Jan-01 00:00 name`. */
     private const DOS_MEMBER_LINE = '/^\S+\s+\d+\.\d+ fat +\d+ \S+ \S+ \S+ \S+ (.*)$/';
 
     private const BACKSLASH_MESSAGE = 'Archive uses backslashes in file names, which would be extracted as part of each name rather than as folders; re-create it with forward slashes.';
 
-    /** A member line of `tar -tv` or `unzip -Z` with a Unix mode: `-rw-r--r-- user/group 12 …`, `-rw-r--r--  3.0 unx 12 tx …`. */
-    private const UNIX_MODE_LINE = '/^([bcdlpsD?-])[rwxsStT-]{9}[.+@]?\s+(.*)$/';
+    /**
+     * A member line of `tar -tv` or `unzip -Z` with a Unix mode: `-rw-r--r-- user/group 12 …`, `-rw-r--r--  3.0 unx 12 tx …`.
+     * GNU tar lists a hard link as `h`, so it is a member too: the type check refuses it unless
+     * {@see assertTarHardLinksStayInside()} vouched for it.
+     */
+    private const UNIX_MODE_LINE = '/^([bcdhlpsD?-])[rwxsStT-]{9}[.+@]?\s+(.*)$/';
+
+    /** GNU tar's hard link line: `hrw-r--r-- owner/group 0 2024-01-01 00:00 name link to target`. */
+    private const TAR_HARD_LINK_LINE = '/^h\S{9}[.+@]?\s+\S+\s+\d+\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?\s(.*)$/';
+
+    private const HARD_LINK_MESSAGE = 'Archive contains a hard link to a file that is not stored before it in the archive, which cannot be hosted.';
 
     /**
      * An `unzip -Z` member line with the attributes zipinfo prints for MS-DOS and the systems sharing them (ntf, hpf, vft):
@@ -70,9 +87,110 @@ class ArchiveSafety
     {
         foreach ($names as $name) {
             if (preg_match(self::NAME_UNZIP_RENAMES, $name) === 1) {
-                throw new \InvalidArgumentException('Archive contains a file name unzip would rename on extraction, such as one with a control character, byte 0xff or a trailing ";1".');
+                throw new \InvalidArgumentException(self::UNZIP_RENAMES_MESSAGE);
             }
         }
+    }
+
+    /**
+     * unzip reads a member name only up to a NUL byte, so `nul\0byte.txt` is listed and written as `nul` and two
+     * members can land on one name: the listing {@see assertUnzipKeepsNames()} reads never shows it, and ZipArchive
+     * reads the byte as a space. The zip's central directory holds the whole name, as stored and in a Unicode Path
+     * field. A directory that cannot be read is left to the listing and {@see ArchiveUnpackedSize}, which refuse it.
+     */
+    public static function assertZipNamesHaveNoNul(string $path): void
+    {
+        $file = @fopen($path, 'rb');
+        if ($file === false) {
+            return;
+        }
+
+        try {
+            $directory = self::zipCentralDirectory($file);
+            if ($directory === null) {
+                return;
+            }
+            [$start, $entries] = $directory;
+            if (fseek($file, $start) !== 0) {
+                return;
+            }
+            for ($i = 0; $i < $entries; $i++) {
+                $header = (string) fread($file, 46);
+                if (strlen($header) < 46 || ! str_starts_with($header, "PK\x01\x02")) {
+                    return;
+                }
+                ['name' => $nameLength, 'extra' => $extraLength, 'comment' => $commentLength] = (array) unpack('vname/vextra/vcomment', $header, 28);
+                $name = $nameLength > 0 ? (string) fread($file, $nameLength) : '';
+                $extra = $extraLength > 0 ? (string) fread($file, $extraLength) : '';
+                if (str_contains($name, "\0") || str_contains(self::unicodePathField($extra), "\0")) {
+                    throw new \InvalidArgumentException(self::UNZIP_RENAMES_MESSAGE);
+                }
+                if ($commentLength > 0 && fseek($file, $commentLength, SEEK_CUR) !== 0) {
+                    return;
+                }
+            }
+        } finally {
+            fclose($file);
+        }
+    }
+
+    /**
+     * Where the central directory starts and how many entries it holds, counted back from the end-of-central-directory
+     * record (Zip64 too), so data prepended to the zip, as a self-extracting one carries, does not move it.
+     *
+     * @param  resource  $file
+     * @return ?array{int, int}
+     */
+    private static function zipCentralDirectory($file): ?array
+    {
+        $size = (int) (fstat($file)['size'] ?? 0);
+        $tailLength = min($size, 22 + 65535);
+        if ($tailLength < 22 || fseek($file, $size - $tailLength) !== 0) {
+            return null;
+        }
+        $tail = (string) fread($file, $tailLength);
+        $at = strrpos($tail, "PK\x05\x06");
+        if ($at === false || $at + 22 > strlen($tail)) {
+            return null;
+        }
+        ['entries' => $entries, 'size' => $cdSize] = (array) unpack('ventries/Vsize', $tail, $at + 10);
+        $end = $size - $tailLength + $at;
+        if ($entries !== 0xFFFF && $cdSize !== 0xFFFFFFFF) {
+            return $end >= $cdSize ? [$end - $cdSize, (int) $entries] : null;
+        }
+
+        // Zip64: the locator just before the record points at the Zip64 record, which holds the real numbers.
+        if ($at < 20 || substr($tail, $at - 20, 4) !== "PK\x06\x07") {
+            return null;
+        }
+        // Right before the locator, or where the locator says when the record carries extensible data.
+        foreach ([$end - 20 - 56, (int) ((array) unpack('P', $tail, $at - 12))[1]] as $record) {
+            if ($record < 0 || fseek($file, $record) !== 0) {
+                continue;
+            }
+            $zip64 = (string) fread($file, 56);
+            if (strlen($zip64) === 56 && str_starts_with($zip64, "PK\x06\x06")) {
+                ['entries' => $entries, 'size' => $cdSize] = (array) unpack('Pentries/Psize', $zip64, 32);
+
+                return $record >= $cdSize ? [$record - (int) $cdSize, (int) $entries] : null;
+            }
+        }
+
+        return null;
+    }
+
+    /** The name an Info-ZIP Unicode Path extra field (0x7075) gives, which unzip uses in place of the stored one. */
+    private static function unicodePathField(string $extra): string
+    {
+        for ($at = 0; $at + 4 <= strlen($extra);) {
+            ['id' => $id, 'length' => $length] = (array) unpack('vid/vlength', $extra, $at);
+            if ($id === 0x7075 && $length > 5) {
+                return substr($extra, $at + 9, $length - 5);
+            }
+            $at += 4 + (int) $length;
+        }
+
+        return '';
     }
 
     /**
@@ -143,11 +261,18 @@ class ArchiveSafety
 
     private const LINK_MESSAGE = 'Archive contains a symbolic link, which could redirect extraction outside the project directory.';
 
-    /** Reject members that are not regular files, directories or symlinks, from the leading mode or attributes column alone. */
-    public static function assertRegularMembersOnly(string $listing): void
+    /**
+     * Reject members that are not regular files, directories or symlinks, from the leading mode or attributes column alone.
+     * A tar hard link passes only when $hardLinksChecked: the caller ran {@see assertTarHardLinksStayInside()} on the
+     * same listing. Anything else listed as `h`, as a zip listing never is, refuses.
+     */
+    public static function assertRegularMembersOnly(string $listing, bool $hardLinksChecked = false): void
     {
         foreach (self::lines($listing) as $line) {
             $member = self::member($line);
+            if ($member !== null && $member['type'] === 'h' && $hardLinksChecked) {
+                continue;
+            }
             if ($member !== null && ! in_array($member['type'], self::HOSTED_TYPES, true)) {
                 throw new \InvalidArgumentException('Archive contains a special file, which cannot be hosted.');
             }
@@ -208,6 +333,38 @@ class ArchiveSafety
         }
 
         return $links;
+    }
+
+    /**
+     * A tar hard link is made by `link()`ing to a member tar has already written, so it is safe only when its target
+     * is a file stored before it in the same archive: a target outside the archive (GNU tar strips a leading `../`
+     * or `/` and then fails on a name that is not there), a folder or a later member is refused here, before anything
+     * is unpacked, rather than surfacing tar's own error. A line that cannot be read unambiguously refuses.
+     *
+     * @param  string  $listing  `tar --quoting-style=escape -tvzf`
+     * @param  list<string>  $names  {@see names()} of the same archive, still escaped, in archive order
+     */
+    public static function assertTarHardLinksStayInside(string $listing, array $names): void
+    {
+        foreach (self::lines($listing) as $line) {
+            if (! str_starts_with($line, 'h')) {
+                continue;
+            }
+            if (preg_match(self::TAR_HARD_LINK_LINE, $line, $match) !== 1) {
+                throw new \InvalidArgumentException(self::HARD_LINK_MESSAGE);
+            }
+            $found = array_keys(array_filter($names, static fn (string $name): bool => str_starts_with($match[1], $name.' link to ')));
+            if (count($found) !== 1) {
+                throw new \InvalidArgumentException(self::HARD_LINK_MESSAGE);
+            }
+            $at = $found[0];
+            $target = substr($match[1], strlen($names[$at]) + strlen(' link to '));
+            $before = array_slice($names, 0, $at);
+            if ($target === '' || str_ends_with($target, '/') || ! in_array($target, $before, true)) {
+                throw new \InvalidArgumentException(self::HARD_LINK_MESSAGE);
+            }
+            self::assertSafePath(self::unescapeTarName($target), backslashSeparates: false);
+        }
     }
 
     /**
@@ -356,10 +513,13 @@ class ArchiveSafety
     /**
      * Reject an archive that declares more than $maxBytes unpacked, or a member whose size cannot be read. After a Unix
      * mode the size is the first all-digit field. A self-declared number; {@see ArchiveUnpackedSize} counts the real bytes.
+     * Given the archive's own size, the declared total is held to the same ratio as the counted one: a sparse tar member
+     * declares the size it is written at while its stream holds next to nothing.
      */
     public static function assertUncompressedSizeWithin(
         string $listing,
-        int $maxBytes = self::MAX_UNCOMPRESSED_BYTES
+        int $maxBytes = self::MAX_UNCOMPRESSED_BYTES,
+        int $archiveBytes = 0
     ): void {
         $total = 0;
         foreach (self::lines($listing) as $line) {
@@ -376,6 +536,8 @@ class ArchiveSafety
                 ));
             }
         }
+
+        ArchiveUnpackedSize::assertDeclaredWithinRatio($total, $archiveBytes);
     }
 
     private static function firstNumericField(string $rest): ?int
@@ -406,6 +568,9 @@ class ArchiveSafety
         foreach (explode('/', $path) as $part) {
             if ($part === '..') {
                 throw new \InvalidArgumentException('Archive contains a path outside the project directory.');
+            }
+            if (strlen($part) > self::MAX_NAME_BYTES) {
+                throw new \InvalidArgumentException(self::NAME_TOO_LONG_MESSAGE);
             }
         }
     }

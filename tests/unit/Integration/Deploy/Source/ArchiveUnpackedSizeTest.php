@@ -79,6 +79,34 @@ class ArchiveUnpackedSizeTest extends TestCase
         $this->addToAssertionCount(1);
     }
 
+    public function test_a_zip_refused_for_its_ratio_names_the_ratio_not_the_cap(): void
+    {
+        // 70 MB of zeros packs to well under 1 MB: past the ratio floor and far
+        // past 200 times its own size, yet nowhere near the 5120 MB cap. The
+        // refusal must not claim the archive unpacks to more than the cap.
+        $path = $this->zipOfZeros(70 * 1024 * 1024);
+
+        try {
+            ArchiveUnpackedSize::assertWithin($path, true);
+            self::fail('a 200x+ archive past the floor should be refused');
+        } catch (\InvalidArgumentException $e) {
+            self::assertSame(
+                'Archive unpacks to more than 200 times its own size, which is more than this server accepts.',
+                $e->getMessage()
+            );
+        }
+    }
+
+    public function test_a_tar_gz_refused_for_its_ratio_names_the_ratio_not_the_cap(): void
+    {
+        $path = $this->tarGzOfZeros(70 * 1024 * 1024);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Archive unpacks to more than 200 times its own size');
+
+        ArchiveUnpackedSize::assertWithin($path, false);
+    }
+
     public function test_an_unreadable_archive_is_an_error_not_a_pass(): void
     {
         $this->expectException(\RuntimeException::class);

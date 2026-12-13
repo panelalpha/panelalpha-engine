@@ -8,9 +8,8 @@ use App\Models\User;
 use Tests\TestCase;
 
 /**
- * An archive deployed into a project that deploys from git failed
- * with "Git HEAD is not readable after clone" -- after it had already replaced
- * ~/project. It is refused up front now, with what to do instead.
+ * An archive deployed into a project that deploys from git is refused up
+ * front, before ~/project is touched, with what to do instead.
  */
 class ArchiveOnGitProjectTest extends TestCase
 {
@@ -38,6 +37,26 @@ class ArchiveOnGitProjectTest extends TestCase
             $this->assertSame('zip_path', $problem['field']);
             $this->assertSame('archive_on_git_project', $problem['code']);
             $this->assertStringContainsString('created without a repository', $problem['message']);
+            $this->assertStringNotContainsString('secret', $problem['git_repo']);
+        }
+    }
+
+    /** A DinD project created empty and connected with git/connect has no git_repo, and is still a git project. */
+    public function test_a_project_connected_with_git_connect_is_refused_too(): void
+    {
+        $user = $this->user(null);
+        $user->setDetails(['template' => 'dind', 'site_git' => ['project' => [
+            'repo_url' => 'https://x-access-token:secret@github.com/octocat/Spoon-Knife.git',
+            'branch' => 'main',
+        ]]]);
+
+        try {
+            $this->refuse($user);
+            $this->fail('an archive into a git-connected project must be refused');
+        } catch (ProblemException $e) {
+            $problem = $e->problems[0];
+            $this->assertSame('archive_on_git_project', $problem['code']);
+            $this->assertStringContainsString('disconnect git from ~/project', $problem['message']);
             $this->assertStringNotContainsString('secret', $problem['git_repo']);
         }
     }
