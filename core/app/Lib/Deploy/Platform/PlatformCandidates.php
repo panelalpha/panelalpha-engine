@@ -26,7 +26,11 @@ final class PlatformCandidates
     /** The last resort, which is code rather than a manifest. */
     public const RAILPACK = Strategies::RAILPACK;
 
-    /** The strategies of a repository that says how it runs: its checkout is an application, never a site of files. */
+    /**
+     * The strategies of a repository that says how it runs. Only another of them follows one in a fallback: a
+     * generated recipe (MkDocs for its docs/, Python serving the placeholder) would replace the application with
+     * other pages, so the build's failure must be the deploy's.
+     */
     private const BUILDS_ITSELF = [Strategies::DOCKERFILE, Strategies::COMPOSE];
 
     /**
@@ -65,8 +69,8 @@ final class PlatformCandidates
 
     /**
      * The recipes a failed start falls back through, in the order a deploy tries them: the detected ones, by priority,
-     * without the placeholder, which runs nothing, Railpack, a static site below a Dockerfile or Compose file, or
-     * anything below a Compose file that starts more than one service.
+     * without the placeholder, which runs nothing, Railpack, any recipe below a Dockerfile or Compose file but another
+     * Dockerfile or Compose file, or anything below a Compose file that starts more than one service.
      * None when a source recipe names the platform, or when an app config chose what runs without naming one
      * ({@see choosesWhatRuns()}).
      *
@@ -89,7 +93,7 @@ final class PlatformCandidates
             if ($candidate['via'] !== self::VIA_DETECTED || $candidate['strategy'] === Strategies::FALLBACK) {
                 continue;
             }
-            if (! $buildsItself || $candidate['strategy'] !== Strategies::STATIC) {
+            if (! $buildsItself || in_array($candidate['strategy'], self::BUILDS_ITSELF, true)) {
                 $ids[] = $candidate['id'];
             }
             if ($candidate['strategy'] === Strategies::COMPOSE && self::composeStartsSeveral($candidate['id'], $context, $directory)) {

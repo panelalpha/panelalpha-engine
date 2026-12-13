@@ -3,6 +3,7 @@
 namespace App\Lib\Deploy;
 
 use App\Lib\Deploy\Compose\ComposeEnvironment;
+use App\Rules\EnvVarKeys;
 
 /**
  * The environment overrides an account carries from one deploy to the next: a deploy adds to them,
@@ -57,7 +58,7 @@ final class EnvVarOverrides
         }
         $result = [];
         foreach ($envVars as $key => $value) {
-            if (! is_string($key) || ! preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $key)) {
+            if (! is_string($key) || ! EnvVarKeys::isValid($key)) {
                 continue;
             }
             if ($value === null) {

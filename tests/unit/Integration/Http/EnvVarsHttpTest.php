@@ -150,6 +150,34 @@ class EnvVarsHttpTest extends TestCase
             ->assertJsonPath('problems.0.code', 'env_vars_invalid_key');
     }
 
+    /** A value is capped at 8192 bytes and a map at 200 names; a name had no cap at all. */
+    public function test_a_name_longer_than_128_characters_is_refused_and_nothing_is_stored(): void
+    {
+        $user = $this->dindUser();
+
+        $this->putJson("/api/projects/{$user->username}/env-vars", [
+            'env_vars' => ['A' . str_repeat('B', 128) => 'x'],
+            'apply' => 'none',
+        ])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.code', 'env_vars_invalid_key');
+
+        $this->assertSame(['KEEP' => 'yes'], $user->refresh()->getEnvVars());
+    }
+
+    public function test_a_name_of_128_characters_is_stored(): void
+    {
+        $user = $this->dindUser();
+        $name = 'A' . str_repeat('B', 127);
+
+        $this->putJson("/api/projects/{$user->username}/env-vars", [
+            'env_vars' => [$name => 'x'],
+            'apply' => 'none',
+        ])->assertOk();
+
+        $this->assertSame('x', $user->refresh()->getEnvVars()[$name] ?? null);
+    }
+
     public function test_a_value_with_a_nul_byte_is_refused_and_nothing_is_stored(): void
     {
         $user = $this->dindUser();
@@ -163,6 +191,113 @@ class EnvVarsHttpTest extends TestCase
             ->assertJsonPath('problems.0.code', 'env_vars_nul_byte');
 
         $this->assertArrayNotHasKey('X', $user->refresh()->getEnvVars());
+    }
+
+    /**
+     * `PATH=/x-bin:$PATH` would replace the image's own search path and crash-loop the container. It is refused on its
+     * field, merged or replaced.
+     */
+    public function test_a_path_is_refused_on_its_field_and_nothing_is_stored(): void
+    {
+        $user = $this->dindUser();
+
+        foreach ([false, true] as $replace) {
+            $this->putJson("/api/projects/{$user->username}/env-vars", [
+                'env_vars' => ['PATH' => '/x-bin:$PATH', 'ADDED' => 'one'],
+                'replace' => $replace,
+                'apply' => 'none',
+            ])
+                ->assertStatus(422)
+                ->assertJsonPath('problems.0.field', 'env_vars.PATH')
+                ->assertJsonPath('problems.0.code', 'env_vars_reserved');
+        }
+
+        $this->assertSame(['KEEP' => 'yes'], $user->refresh()->getEnvVars());
+        Queue::assertNotPushed(ApplyEnvVars::class);
+    }
+
+    public function test_a_path_a_project_already_stores_can_be_removed(): void
+    {
+        foreach (['', null] as $empty) {
+            $user = $this->dindUser(['env_vars' => ['KEEP' => 'yes', 'PATH' => '/x-bin:$PATH']]);
+
+            $response = $this->putJson("/api/projects/{$user->username}/env-vars", [
+                'env_vars' => ['PATH' => $empty],
+            ]);
+
+            $this->assertSame(202, $response->getStatusCode(), (string) $response->getContent());
+            $this->assertSame(['KEEP' => 'yes'], $user->refresh()->getEnvVars());
+        }
+    }
+
+    /** The panel reads the whole map, adds its own keys and sends it all back. */
+    public function test_a_path_a_project_already_stores_may_come_back_with_the_rest(): void
+    {
+        $stored = ['KEEP' => 'yes', 'PATH' => '/x-bin:$PATH'];
+        $user = $this->dindUser(['env_vars' => $stored]);
+
+        $this->putJson("/api/projects/{$user->username}/env-vars", ['env_vars' => [...$stored, 'ADDED' => 'one'], 'apply' => 'none'])
+            ->assertOk();
+        $this->assertSame('one', $user->refresh()->getEnvVars()['ADDED'] ?? null);
+
+        $this->putJson("/api/projects/{$user->username}/env-vars", ['env_vars' => ['PATH' => '/other'], 'apply' => 'none'])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.field', 'env_vars.PATH');
+    }
+
+    /**
+     * HOST, PORT and the PA_ prefix are names the engine sets itself, refused as PATH is.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function namesTheEngineSets(): iterable
+    {
+        yield 'HOST' => ['HOST'];
+        yield 'HOSTNAME' => ['HOSTNAME'];
+        yield 'PORT' => ['PORT'];
+        yield 'the PA_ prefix' => ['PA_X'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('namesTheEngineSets')]
+    public function test_a_name_the_engine_sets_itself_is_refused_on_its_field(string $name): void
+    {
+        $user = $this->dindUser();
+
+        $this->putJson("/api/projects/{$user->username}/env-vars", [
+            'env_vars' => [$name => 'evil', 'ADDED' => 'one'],
+            'apply' => 'none',
+        ])
+            ->assertStatus(422)
+            ->assertJsonPath('problems.0.field', "env_vars.{$name}")
+            ->assertJsonPath('problems.0.code', 'env_vars_reserved');
+
+        $this->assertSame(['KEEP' => 'yes'], $user->refresh()->getEnvVars());
+    }
+
+    /** A project that stored one before keeps saving the rest of its map, and can remove it. */
+    public function test_a_name_the_engine_sets_that_a_project_already_stores_may_come_back_or_go(): void
+    {
+        $stored = ['KEEP' => 'yes', 'PORT' => '3000'];
+        $user = $this->dindUser(['env_vars' => $stored]);
+
+        $this->putJson("/api/projects/{$user->username}/env-vars", ['env_vars' => [...$stored, 'ADDED' => 'one'], 'apply' => 'none'])
+            ->assertOk();
+        $this->putJson("/api/projects/{$user->username}/env-vars", ['env_vars' => ['PORT' => ''], 'apply' => 'none'])
+            ->assertOk();
+
+        $this->assertSame(['KEEP' => 'yes', 'ADDED' => 'one'], $user->refresh()->getEnvVars());
+    }
+
+    public function test_a_lowercase_path_is_an_ordinary_name(): void
+    {
+        $user = $this->dindUser();
+
+        $this->putJson("/api/projects/{$user->username}/env-vars", [
+            'env_vars' => ['path' => '/srv/data'],
+            'apply' => 'none',
+        ])->assertOk();
+
+        $this->assertSame('/srv/data', $user->refresh()->getEnvVars()['path'] ?? null);
     }
 
     public function test_an_unknown_apply_value_is_refused(): void

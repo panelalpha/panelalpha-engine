@@ -10,13 +10,8 @@ use Symfony\Component\Yaml\Yaml;
 use Tests\Support\TestNetwork;
 
 /**
- * What an account may set on the environment its own application runs with.
- *
- * The case this exists for: symfony/demo deployed on the `php` platform, whose
- * `APP_ENV=production` is Laravel's value and one of exactly three Symfony
- * refuses to boot on. `env_vars` put `APP_ENV=prod` in `.env`, compose's
- * `environment:` block outranked the file, and the account had no way to
- * correct a variable it never named.
+ * What an account may set on the environment its own application runs with: compose's `environment:` block outranks
+ * `.env`, so `env_vars` must reach it too (e.g. `APP_ENV=prod` for a Symfony app on the `php` platform).
  */
 class ComposeEnvironmentTest extends TestCase
 {
@@ -131,6 +126,27 @@ class ComposeEnvironmentTest extends TestCase
         );
 
         $this->assertSame(['DB_PASSWORD' => 'theirs'], $decision['env']);
+    }
+
+    /**
+     * `PATH=/x-bin:$PATH` reached `environment:` as `/x-bin:$$PATH`, which Compose keeps literal: the image's own path
+     * was gone and the app crash-looped on `nginx: not found`. The app config still sets it.
+     */
+    public function test_the_account_does_not_replace_the_images_path(): void
+    {
+        $decision = ComposeEnvironment::layer(
+            ['env' => ['APP_ENV' => 'production']],
+            [],
+            ['PATH' => '/x-bin:$PATH', 'APP_ENV' => 'staging']
+        );
+
+        $this->assertSame(['APP_ENV' => 'staging'], $decision['env']);
+        $this->assertTrue(ComposeEnvironment::isReservedForAccount('PATH'));
+        $this->assertFalse(ComposeEnvironment::isReserved('PATH'));
+        $this->assertSame(
+            '/app/bin:/usr/bin',
+            ComposeEnvironment::layer(['env' => []], ['PATH' => '/app/bin:/usr/bin'], [])['env']['PATH']
+        );
     }
 
     public function test_a_decision_with_nothing_to_override_is_untouched(): void

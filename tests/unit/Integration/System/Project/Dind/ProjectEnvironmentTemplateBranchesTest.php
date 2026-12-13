@@ -69,6 +69,48 @@ class ProjectEnvironmentTemplateBranchesTest extends TestCase
         $this->assertArrayNotHasKey('API_TOKEN', $env);
     }
 
+    /** The service loads `.env`, so an account's `PATH` there replaced the image's own: `npm: not found`. */
+    public function test_the_accounts_path_is_not_written(): void
+    {
+        $lines = $this->applied(['env_vars' => ['PATH' => '/x-bin:$PATH', 'APP_ENV' => 'staging']]);
+
+        $this->assertContains('Left to the image, so its own commands are found: PATH', $lines);
+        $this->assertSame(['APP_ENV' => 'staging'], $this->vars('.env'));
+    }
+
+    /**
+     * A `PATH` an older engine merged into a `.env` that survives the redeploy (archive, upload) is taken out again,
+     * so the image's own path comes back.
+     */
+    public function test_a_path_an_earlier_deploy_merged_into_env_is_taken_out(): void
+    {
+        file_put_contents($this->projectDir.'/.env.default', "APP_ENV=production\n");
+        file_put_contents($this->projectDir.'/.env', "APP_ENV=staging\nPATH=/x-bin:\$PATH\n");
+
+        $lines = $this->applied([
+            'env_vars' => ['PATH' => '/x-bin:$PATH', 'APP_ENV' => 'staging'],
+            'env_override_keys' => ['APP_ENV', 'PATH'],
+        ]);
+
+        $this->assertContains('Left to the image, so its own commands are found: PATH', $lines);
+        $this->assertSame(['APP_ENV' => 'staging'], $this->vars('.env'));
+        $this->assertSame(['APP_ENV'], Dind\ProjectEnvironment::appliedKeys(User::findByUsernameOrFail('envbr')));
+    }
+
+    public function test_a_path_that_was_the_only_override_is_taken_out(): void
+    {
+        file_put_contents($this->projectDir.'/.env.default', "APP_ENV=production\n");
+        file_put_contents($this->projectDir.'/.env', "APP_ENV=production\nPATH=/x-bin:\$PATH\n");
+
+        $this->applied([
+            'env_vars' => ['PATH' => '/x-bin:$PATH'],
+            'env_override_keys' => ['PATH'],
+        ]);
+
+        $this->assertSame(['APP_ENV' => 'production'], $this->vars('.env'));
+        $this->assertSame([], Dind\ProjectEnvironment::appliedKeys(User::findByUsernameOrFail('envbr')));
+    }
+
     public function test_a_blank_public_url_key_without_an_address_is_left_blank(): void
     {
         file_put_contents($this->projectDir.'/.env.example', "APP_URL=\n");

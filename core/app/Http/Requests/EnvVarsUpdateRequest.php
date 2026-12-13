@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use App\Http\Requests\Concerns\ReportsProblems;
 use App\Http\Requests\Concerns\ResolvesVaultFields;
+use App\Models\User;
 use App\Rules\EnvVarKeys;
 use App\Rules\EnvVarKeysNotReserved;
 use App\Rules\EnvVarValues;
@@ -40,11 +41,19 @@ class EnvVarsUpdateRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'env_vars' => ['present', 'array', 'max:200', new EnvVarKeys, new EnvVarKeysNotReserved, new EnvVarValues],
+            'env_vars' => ['present', 'array', 'max:200', new EnvVarKeys, new EnvVarKeysNotReserved($this->storedEnvVars()), new EnvVarValues],
             'env_vars.*' => ['string', 'nullable', 'max:8192'],
             'replace' => ['sometimes', 'boolean'],
             'apply' => ['sometimes', 'in:none,recreate'],
         ];
+    }
+
+    /** @return array<string, string> */
+    private function storedEnvVars(): array
+    {
+        $username = $this->route('username');
+
+        return (is_string($username) ? User::findByUsername($username) : null)?->getEnvVars() ?? [];
     }
 
     /**

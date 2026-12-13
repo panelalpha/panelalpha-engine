@@ -3,6 +3,7 @@
 namespace App\System\Project\Dind;
 
 use App\Lib\Deploy\Checkout\EngineArtifacts;
+use App\Lib\Deploy\Compose\ComposeEnvironment;
 use App\Lib\Deploy\Compose\ComposeInterpolation;
 use App\Lib\Deploy\Compose\ComposePlaceholders;
 use App\Lib\Deploy\Compose\ComposeRequiredEnv;
@@ -23,7 +24,7 @@ use App\System\Project\Dind\Source\GitRepository;
 
 /**
  * The .env files of a deploy: `.env.default` the base the project shipped, `.env` what the container reads, and
- * `.env.panelalpha` the engine's: generated secrets, and env_vars when a tracked `.env` stays as committed (ADR-0001).
+ * `.env.panelalpha` the engine's: generated secrets, and env_vars when a tracked `.env` stays as committed.
  */
 class ProjectEnvironment
 {
@@ -75,7 +76,7 @@ class ProjectEnvironment
         $defaultPath = "{$projectDir}/.env.default";
         $chown = $user->getChownString();
         $logger = $this->dind->shell()->logger();
-        $overrides = self::nonEmptyValues($user->getEnvVars());
+        $overrides = self::accountValues($user, $logger);
         $declared = array_diff_key($this->appConfigValues(), $overrides);
         $values = array_merge($declared, $overrides);
         $this->syncRunFileEnvSource(false);
@@ -283,6 +284,24 @@ class ProjectEnvironment
     private function appConfigValues(): array
     {
         return $this->usesComposeStrategy() ? (new AppConfigEnvironment($this->dind))->values() : [];
+    }
+
+    /**
+     * The account's env_vars, without the names it cannot set: a `PATH` in `.env`, which the service loads, replaced
+     * the image's own and its commands were not found.
+     *
+     * @return array<string, string>
+     */
+    private static function accountValues(User $user, ?DeployLogger $logger): array
+    {
+        $values = self::nonEmptyValues($user->getEnvVars());
+        $kept = array_diff_key($values, array_flip(ComposeEnvironment::ACCOUNT_RESERVED));
+        $left = array_keys(array_diff_key($values, $kept));
+        if ($left !== []) {
+            $logger?->warn('Left to the image, so its own commands are found: '.implode(', ', $left));
+        }
+
+        return $kept;
     }
 
     /**

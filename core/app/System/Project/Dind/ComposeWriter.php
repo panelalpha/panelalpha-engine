@@ -140,7 +140,7 @@ class ComposeWriter
      */
     private static function accountKeys(array $vars): array
     {
-        return array_values(array_filter(array_map('strval', array_keys($vars)), static fn (string $key): bool => ! ComposeEnvironment::isReserved($key)));
+        return array_values(array_filter(array_map('strval', array_keys($vars)), static fn (string $key): bool => ! ComposeEnvironment::isReservedForAccount($key)));
     }
 
     /**
@@ -169,8 +169,9 @@ class ComposeWriter
     }
 
     /**
-     * The engine's own variables and the ones that name where the app is
-     * published are never the account's to replace, and a local datastore URL
+     * The engine's own variables, the ones that name where the app is
+     * published and the image's `PATH` are never the account's to replace (a
+     * `PATH` an earlier apply wrote is still taken out), and a local datastore URL
      * the run file already points at its companion keeps the companion's address.
      *
      * @param  array<mixed>  $environment
@@ -187,7 +188,7 @@ class ComposeWriter
             }
         }
         foreach ($vars as $key => $value) {
-            if (ComposeEnvironment::isReserved($key)) {
+            if (ComposeEnvironment::isReservedForAccount((string) $key)) {
                 continue;
             }
             $environment[$key] = is_string($before[$key] ?? null) && EnvSidecars::pointsAtItsSidecar((string) $value, str_replace('$$', '$', $before[$key]))

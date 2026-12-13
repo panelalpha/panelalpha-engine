@@ -37,4 +37,15 @@ class EnvVarOverridesIncomingTest extends TestCase
             ], $stored)
         );
     }
+
+    /** A redeploy's names follow the env-vars endpoint's rule, length included. */
+    public function test_a_name_longer_than_128_characters_is_ignored(): void
+    {
+        $kept = 'A' . str_repeat('B', 127);
+
+        $this->assertSame(
+            [$kept => 'x'],
+            EnvVarOverrides::applyIncoming([$kept => 'x', 'A' . str_repeat('B', 128) => 'y'], [])
+        );
+    }
 }

@@ -13,7 +13,9 @@ use App\Lib\Deploy\DeployLog\DeployLogger;
 use App\Lib\Deploy\DeployLog\DeployLogPaths;
 use App\Lib\Deploy\Platform\DeployPlanContext;
 use App\Lib\Deploy\Platform\RecipeChoiceContext;
+use App\Lib\Project\ApiAccess;
 use App\Lib\Project\ProjectRebuild;
+use App\Mcp\Tools\Api\Projects\ProjectRebuildTool;
 use App\Models\SecretVaultEntry;
 use App\Models\Setting;
 use App\Models\Task;
@@ -24,6 +26,7 @@ use App\System\Project as ProjectAggregate;
 use App\System\Project\FileManager;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Support\Facades\Queue;
+use Laravel\Mcp\Request as McpRequest;
 use Symfony\Component\Process\Process;
 use Tests\Support\BrokerScripts;
 use Tests\Support\InMemoryDatabase;
@@ -158,6 +161,59 @@ class ProjectRebuildHttpTest extends TestCase
             && $job->recipe === 'php');
         // Applied before the 202, so a bad value is still a 422 and a good one is there for the job.
         $this->assertEquals(['KEEP' => 'yes', 'ADDED' => 'one'], $user->refresh()->getEnvVars());
+    }
+
+    /**
+     * PUT /env-vars refused a list and a name the engine sets itself; a redeploy carrying the same env_vars queued a
+     * deploy and stored PATH, or dropped the list without a word.
+     */
+    public function test_a_redeploy_refuses_the_env_vars_put_env_vars_refuses_and_queues_nothing(): void
+    {
+        $user = $this->dindUser();
+        $refusals = [
+            ['rebuild', ['env_vars' => ['BAD=1']], 'env_vars was sent as a list of 1 entry'],
+            ['rebuild', ['env_vars' => ['PATH' => '/nonexistent']], 'PATH'],
+            ['rebuild', ['env_vars' => [ApiAccess::ENV_KEYS[0] => 'x']], ApiAccess::ENV_KEYS[0]],
+            ['deploy-archive', ['zip_path' => '/project/app.zip', 'env_vars' => ['PATH' => '/nonexistent']], 'PATH'],
+            ['deploy-archive', ['zip_path' => '/project/app.zip', 'env_vars' => ['BAD=1']], 'env_vars was sent as a list of 1 entry'],
+        ];
+
+        foreach ($refusals as [$route, $body, $named]) {
+            $response = $this->postJson("/api/projects/{$user->username}/{$route}", $body)
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['env_vars']);
+            $this->assertStringContainsString($named, (string) $response->json('errors.env_vars.0'), $route);
+        }
+
+        Queue::assertNothingPushed();
+        $this->assertEquals(['KEEP' => 'yes'], $user->refresh()->getEnvVars());
+    }
+
+    /** env_vars ["A=1", "SECRET=hunter2"] is refused as a list, its index not read as a name. */
+    public function test_an_env_vars_list_sent_over_mcp_is_refused_as_a_list_without_echoing_its_entries(): void
+    {
+        $user = $this->dindUser();
+
+        $response = app(ProjectRebuildTool::class)->handle(new McpRequest([
+            'name' => $user->username,
+            'env_vars' => ['A=1', 'SECRET=hunter2'],
+        ]));
+
+        $this->assertTrue($response->isError());
+        $payload = json_decode((string) $response->content(), true);
+        $this->assertIsArray($payload, (string) $response->content());
+        $this->assertSame(422, $payload['status']);
+        $problem = $payload['data']['problems'][0];
+        $this->assertSame('env_vars', $problem['field']);
+        $this->assertSame(
+            'env_vars was sent as a list of 2 entries, but it must be an object that maps each name to its value, such as {"APP_ENV": "production"}.',
+            $problem['message'],
+        );
+        $this->assertStringNotContainsString("'0'", (string) $response->content());
+        $this->assertStringNotContainsString('hunter2', (string) $response->content());
+
+        Queue::assertNothingPushed();
+        $this->assertEquals(['KEEP' => 'yes'], $user->refresh()->getEnvVars());
     }
 
     public function test_an_archive_deploy_answers_202_with_a_task(): void

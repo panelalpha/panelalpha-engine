@@ -8,7 +8,7 @@ use App\Lib\Project\ApiAccess;
 /**
  * The environment a generated service runs with, in the order its layers outrank one another: a strategy's values are
  * defaults, the app config restates them and the account outranks both, except what {@see isReserved()} and a local
- * datastore URL the engine moved to its companion ({@see movedToSidecars()}). No Laravel dependencies.
+ * datastore URL the engine moved to its companion ({@see movedToSidecars()}).
  */
 final class ComposeEnvironment
 {
@@ -36,6 +36,14 @@ final class ComposeEnvironment
     public const RESERVED = ['HOST', 'HOSTNAME', 'PORT'];
 
     /**
+     * The image's own search path. An account value lands in `environment:` literally, `$PATH` included (its `$` is doubled),
+     * so it would replace the image's path and leave the container's own commands unfound: `nginx: not found`.
+     *
+     * @var list<string>
+     */
+    public const ACCOUNT_RESERVED = ['PATH'];
+
+    /**
      * Fold the app config and the account's values onto a decision's `env`, since `environment:` outranks `env_file:`.
      * An empty account value keeps what shipped; account values are literal, so their `$` is doubled for Compose.
      *
@@ -50,7 +58,7 @@ final class ComposeEnvironment
             self::overridable(ComposeValues::stringMap($appConfig)),
             self::overridable(self::escapedForCompose(array_diff_key(
                 array_filter(ComposeValues::stringMap($account), static fn (string $value): bool => $value !== ''),
-                array_flip(self::movedToSidecars($decision, $account))
+                array_flip([...self::movedToSidecars($decision, $account), ...self::ACCOUNT_RESERVED])
             )))
         );
 
@@ -180,6 +188,12 @@ final class ComposeEnvironment
         }
 
         return $decision;
+    }
+
+    /** {@see isReserved()}, and the names only the account cannot set ({@see ACCOUNT_RESERVED}). */
+    public static function isReservedForAccount(string $key): bool
+    {
+        return self::isReserved($key) || in_array($key, self::ACCOUNT_RESERVED, true);
     }
 
     public static function isReserved(string $key): bool

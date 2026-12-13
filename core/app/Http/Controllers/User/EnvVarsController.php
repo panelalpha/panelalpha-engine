@@ -78,7 +78,8 @@ class EnvVarsController extends Controller
             .'`replace: true` clears every key, and a `vault:<key>` value is read as the secret it names. '
             .'`apply: none` stores them for the next deploy and answers 200 with the stored keys; '
             .'`apply: recreate` answers 202 with a task and recreates the changed services in place, with no image '
-            .'rebuild. A value read at build time (Vite, Next.js) still needs a rebuild. While a deploy or env var '
+            .'rebuild. A value read at build time (Vite, Next.js) still needs a rebuild. A non-empty `PATH` answers 422 '
+            .'on `env_vars.PATH`: it would replace the image\'s own search path. While a deploy or env var '
             .'apply of the project is queued or running the answer is 409 with its `task_id`.',
         security: [['bearerAuth' => []]],
         tags: ['Projects'],

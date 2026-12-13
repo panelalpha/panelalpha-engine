@@ -70,6 +70,26 @@ class ComposeWriterMergeAccountEnvTest extends TestCase
     }
 
     /**
+     * An account `PATH` written into `environment:` with its `$` doubled replaced the image's own path, and the app
+     * crash-looped on `nginx: not found`. It is not set there, nor counted as applied there, and the
+     * `PATH` an earlier apply wrote is taken out.
+     */
+    public function test_the_account_path_does_not_reach_the_environment(): void
+    {
+        $path = $this->writeRunFile($this->generatedCompose(['APP_ENV' => 'production', 'PATH' => '/x-bin:$$PATH']));
+        $model = $this->model();
+
+        $changed = $this->dindFor($model)->composeWriter()->mergeAccountEnv(
+            ['PATH' => '/x-bin:$PATH', 'APP_ENV' => 'staging'],
+            ['PATH', 'APP_ENV']
+        );
+
+        $this->assertTrue($changed);
+        $this->assertSame(['APP_ENV' => 'staging'], $this->environment($path));
+        $this->assertSame(['APP_ENV'], ProjectEnvironment::appliedKeys($model));
+    }
+
+    /**
      * Applying env vars again after a deploy that started a Postgres for the account's localhost `DATABASE_URL`: the
      * run file names the companion, and the account's literal localhost must not take it back (klaxon, b1090c6ba3dfa2d1).
      */
