@@ -2,24 +2,30 @@
 
 namespace App\Http\Requests;
 
-use App\Mcp\McpScopeSettings;
+use App\Http\Requests\Concerns\ValidatesTokenLists;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 class McpTokenCommandsRequest extends FormRequest
 {
+    use ValidatesTokenLists;
+
     public function rules(): array
     {
         return [
-            'commands' => ['present', 'nullable', 'array', 'min:1'],
-            'commands.*' => ['string', 'distinct', Rule::in(McpScopeSettings::commandNames())],
+            'commands' => self::commandsListRules('present'),
         ];
+    }
+
+    /** @return list<callable(Validator): void> */
+    public function after(): array
+    {
+        return [$this->checkCommands(...)];
     }
 
     public function messages(): array
     {
         return [
-            'commands.*.in' => 'There is no MCP command called :input on this engine.',
             'commands.min' => 'A token limited to no command is not a limit the engine can store; revoke the token to stop it.',
         ];
     }

@@ -2,6 +2,7 @@
 
 namespace Tests\Integration\Http;
 
+use App\Auth\OperatorTokens;
 use App\Auth\TokenAbilities;
 use App\Models\Admin;
 use App\Models\PersonalAccessToken;
@@ -126,6 +127,29 @@ class OperatorTokensHttpTest extends TestCase
 
         $this->putJson("/api/mcp-tokens/{$legacy->id}/revoke")->assertOk();
         $this->assertNotNull(PersonalAccessToken::findOrFail($legacy->id)->revoked_at);
+    }
+
+    /** The first revoke is kept, and a change to a revoked token is refused with 409 and changes nothing. */
+    public function test_a_revoked_token_keeps_when_it_was_revoked_and_its_scope_and_commands(): void
+    {
+        $this->makeUser('alice');
+        $id = $this->postJson('/api/mcp-tokens', ['name' => 'claude', 'projects' => ['alice']])->json('data.id');
+
+        $first = $this->putJson("/api/mcp-tokens/{$id}/revoke")->assertOk()->json('data.revoked_at');
+        $this->assertNotNull($first);
+        Carbon::setTestNow('2026-11-16 12:05:00');
+
+        $this->putJson("/api/mcp-tokens/{$id}/revoke")->assertOk()->assertJsonPath('data.revoked_at', $first);
+        $this->assertSame('2026-11-16 12:00:00', PersonalAccessToken::findOrFail($id)->revoked_at?->format('Y-m-d H:i:s'));
+
+        $this->putJson("/api/mcp-tokens/{$id}/projects", ['projects' => []])
+            ->assertStatus(409)->assertJsonPath('message', OperatorTokens::REVOKED);
+        $this->putJson("/api/mcp-tokens/{$id}/commands", ['commands' => ['project_get']])
+            ->assertStatus(409)->assertJsonPath('message', OperatorTokens::REVOKED);
+
+        $abilities = TokenAbilities::of(PersonalAccessToken::findOrFail($id));
+        $this->assertSame(['alice'], $abilities->projects());
+        $this->assertNull($abilities->commands());
     }
 
     /** @param  list<string>  $abilities */

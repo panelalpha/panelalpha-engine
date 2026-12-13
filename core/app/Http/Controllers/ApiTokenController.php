@@ -180,6 +180,7 @@ class ApiTokenController extends Controller
             )),
             new OA\Response(response: 403, description: 'That token reaches further than the caller\'s, or the caller is scoped to some projects', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'No API token has that id', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'The token is revoked', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error, or more than the caller\'s own token holds', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]

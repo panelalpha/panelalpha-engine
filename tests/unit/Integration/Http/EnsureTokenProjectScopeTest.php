@@ -96,6 +96,22 @@ class EnsureTokenProjectScopeTest extends TestCase
         ));
     }
 
+    /** A project name resolves in any letter case (users.username is NOCASE), so the scope check compares the same way. */
+    public function test_a_scoped_token_reaches_its_own_project_spelled_in_another_case(): void
+    {
+        $this->makeUser('alice');
+        $this->makeMainDomain($this->makeUser('bob'), 'bob.example.test');
+        $abilities = TokenAbilities::build(api: true, mcp: false, projects: ['alice']);
+
+        $this->assertSame(200, $this->through($abilities, 'api/projects/{username}', ['username' => 'ALICE']));
+        $this->assertSame(200, $this->through($abilities, 'api/projects/{username}/domains', ['username' => 'Alice']));
+        $this->assertSame(200, $this->through($abilities, 'api/tasks/{id}', ['id' => (string) $this->task('ALICE')->id]));
+        $this->assertSame(403, $this->through($abilities, 'api/projects/{username}', ['username' => 'BOB']));
+        $this->assertSame(403, $this->through($abilities, 'api/projects/{username}', ['username' => 'alice2']));
+        $this->assertTrue(TokenAbilities::of(new PersonalAccessToken(['abilities' => $abilities]))->mayReachProject('ALICE'));
+        $this->assertFalse(TokenAbilities::of(new PersonalAccessToken(['abilities' => $abilities]))->mayReachProject('bob'));
+    }
+
     private function task(?string $username): Task
     {
         return Task::start(

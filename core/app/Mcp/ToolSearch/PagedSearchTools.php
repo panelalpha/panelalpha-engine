@@ -38,8 +38,9 @@ class PagedSearchTools extends SearchTools
 
         $result = $this->pages->searchPage(
             (string) $request->get('query', ''),
-            (int) $request->get('limit', 10),
-            (int) $request->get('offset', 0),
+            // A null sent for either is the default, as for `query`: (int) null is a page of 0 tools that "has more".
+            (int) ($request->get('limit') ?? 10),
+            (int) ($request->get('offset') ?? 0),
         );
 
         return $this->pages->response($result, ! $result['ok']);

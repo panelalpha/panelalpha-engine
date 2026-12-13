@@ -190,6 +190,55 @@ class McpTokenScopeHttpTest extends TestCase
         $this->deleteJson('/api/api-tokens/1')->assertStatus(403);
     }
 
+    /**
+     * 10 000 `commands` held a worker for a minute and ended in a 500, and 10 000 `projects` ran
+     * 10 000 queries for a 1.7 MB error bag: every element was checked before the list's size.
+     */
+    public function test_a_tokens_lists_are_checked_in_one_pass(): void
+    {
+        $id = $this->postJson('/api/mcp-tokens', ['name' => 'ai', 'projects' => ['alice']])->assertStatus(201)->json('data.id');
+
+        $started = microtime(true);
+        $this->postJson('/api/mcp-tokens', ['name' => 'big', 'projects' => array_fill(0, 10000, 'nope')])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('projects')
+            ->assertJsonMissingValidationErrors('projects.0');
+        $this->putJson("/api/mcp-tokens/{$id}/projects", ['projects' => array_fill(0, 10000, 'nope')])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('projects')
+            ->assertJsonMissingValidationErrors('projects.0');
+        $this->putJson("/api/mcp-tokens/{$id}/commands", ['commands' => array_fill(0, 10000, 'project_get')])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('commands')
+            ->assertJsonMissingValidationErrors('commands.0');
+        $this->assertLessThan(5.0, microtime(true) - $started);
+
+        $this->putJson("/api/mcp-tokens/{$id}/commands", ['commands' => ['project_get', 'project_get', 'nope', 7]])
+            ->assertStatus(422)
+            ->assertJsonPath('errors', [
+                'commands.1' => ['The commands.1 field has a duplicate value.'],
+                'commands.2' => ['There is no MCP command called nope on this engine.'],
+                'commands.3' => ['The commands.3 field must be a string.'],
+            ]);
+        $this->putJson("/api/mcp-tokens/{$id}/projects", ['projects' => ['ALICE', 'nobody', 7]])
+            ->assertStatus(422)
+            ->assertJsonPath('errors', [
+                'projects.1' => ['The selected projects.1 is invalid.'],
+                'projects.2' => ['The projects.2 field must be a string.'],
+            ]);
+        $this->putJson("/api/mcp-tokens/{$id}/projects", ['projects' => ['ALICE', 'bob']])->assertStatus(200);
+        $this->assertEqualsCanonicalizing(['alice', 'bob'], TokenAbilities::of(PersonalAccessToken::findOrFail($id))->projects());
+    }
+
+    /** The scope reaches a project in any case, so the filter finds the token in any case too. */
+    public function test_the_project_filter_matches_any_case(): void
+    {
+        $id = $this->postJson('/api/mcp-tokens', ['name' => 'ai', 'projects' => ['alice']])->assertStatus(201)->json('data.id');
+
+        $this->assertSame([$id], array_column($this->getJson('/api/mcp-tokens?project=ALICE')->assertStatus(200)->json('data'), 'id'));
+        $this->assertSame([], $this->getJson('/api/mcp-tokens?project=BOB')->assertStatus(200)->json('data'));
+    }
+
     private function actingAsScopedToken(string $project, int $id = 900501): void
     {
         $token = new PersonalAccessToken();

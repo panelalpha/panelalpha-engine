@@ -4,11 +4,13 @@ namespace App\Auth;
 
 use App\Models\Admin;
 use App\Models\PersonalAccessToken;
+use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\NewAccessToken;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 /**
  * The operator's own tokens of one kind: `api` for software, `mcp` for assistants. Minted, narrowed, revoked and
@@ -17,6 +19,13 @@ use Laravel\Sanctum\NewAccessToken;
 class OperatorTokens
 {
     private const LIFETIME = '/^(\d+)\s*([smhdw])$/i';
+
+    public const REVOKED = 'This token is revoked: it reaches nothing, and its projects and commands are no longer changed.';
+
+    private const UNIT_SECONDS = ['s' => 1, 'm' => 60, 'h' => 3600, 'd' => 86400, 'w' => 604800];
+
+    /** The latest moment `expires_at`, a TIMESTAMP column, can hold (2038-01-19 03:14:07 UTC). */
+    private const LATEST_EXPIRY = 2147483647;
 
     public function __construct(
         private readonly string $ability,
@@ -92,7 +101,7 @@ class OperatorTokens
             mcp: ! $api,
             commands: $api ? null : $limit,
             routes: $api ? $limit : null,
-            projects: $projects,
+            projects: self::storedNames($projects),
         );
         $expiresAt = $lifetime === null || trim($lifetime) === '' ? null : self::expiry($lifetime);
 
@@ -121,14 +130,42 @@ class OperatorTokens
      */
     public function scope(PersonalAccessToken $token, ?array $projects): PersonalAccessToken
     {
-        return $this->change($token, TokenAbilities::of($token)->withProjects($projects));
+        return $this->change($token, TokenAbilities::of($token)->withProjects(self::storedNames($projects)));
     }
 
-    /** Refused everywhere at once; it stays listed, and cannot be un-revoked. */
+    /**
+     * Each project as it is stored. The `exists` rule matches a name in any case (MySQL's collation), while a token
+     * compares names exactly, so a scope kept as typed ("pa565A") reached nothing. Unknown names are left as given.
+     *
+     * @param  list<string>|null  $projects
+     * @return list<string>|null
+     */
+    private static function storedNames(?array $projects): ?array
+    {
+        if ($projects === null || $projects === []) {
+            return $projects;
+        }
+
+        $lower = array_values(array_unique(array_map(strtolower(...), $projects)));
+        $stored = User::query()
+            ->whereRaw('LOWER(username) IN ('.implode(',', array_fill(0, count($lower), '?')).')', $lower)
+            ->pluck('username')
+            ->mapWithKeys(fn (string $username): array => [strtolower($username) => $username])
+            ->all();
+
+        return array_values(array_unique(array_map(fn (string $p): string => $stored[strtolower($p)] ?? $p, $projects)));
+    }
+
+    /**
+     * Refused everywhere at once; it stays listed, and cannot be un-revoked. Revoking it again changes nothing:
+     * `revoked_at` keeps the moment it was first revoked, as `pae api:mcp-tokens:revoke` and the wizard keep it.
+     */
     public function revoke(PersonalAccessToken $token): PersonalAccessToken
     {
         $this->caller->mayManage($token);
-        $token->forceFill(['revoked_at' => Carbon::now()])->save();
+        if (! $token->isRevoked()) {
+            $token->forceFill(['revoked_at' => Carbon::now()])->save();
+        }
 
         return $token;
     }
@@ -167,9 +204,36 @@ class OperatorTokens
 
     public static function badLifetime(string $lifetime): ?string
     {
-        return trim($lifetime) === '' || preg_match(self::LIFETIME, trim($lifetime)) === 1
-            ? null
-            : 'Give a number and a unit, like 90d — or leave it empty.';
+        if (trim($lifetime) === '') {
+            return null;
+        }
+        if (preg_match(self::LIFETIME, trim($lifetime), $m) !== 1) {
+            return 'Give a number and a unit, like 90d — or leave it empty.';
+        }
+        if (ltrim($m[1], '0') === '') {
+            // A token that expires as it is made can never authenticate; `pae` refuses --expires=0d the same way.
+            return 'A token has to last at least 1'.strtolower($m[2]).', like 90d — or leave it empty for a token that does not expire.';
+        }
+
+        return self::tooLong($m[1], $m[2]);
+    }
+
+    /**
+     * Why a lifetime of $amount $unit cannot be stored, or null when it can. A larger one overflowed into a date
+     * centuries ago (999999999d gave year 933), and anything past 2038 does not fit the column.
+     */
+    public static function tooLong(string $amount, string $unit): ?string
+    {
+        $left = self::LATEST_EXPIRY - Carbon::now()->getTimestamp();
+        $digits = ltrim($amount, '0');
+
+        if (strlen($digits) <= 15 && (int) $digits <= intdiv($left, self::UNIT_SECONDS[strtolower($unit)])) {
+            return null;
+        }
+
+        return 'That is longer than a token can last: it has to expire by '
+            .Carbon::createFromTimestampUTC(self::LATEST_EXPIRY)->toDateString()
+            .'. Leave it empty for a token that does not expire.';
     }
 
     public static function expiry(string $lifetime): Carbon
@@ -185,10 +249,19 @@ class OperatorTokens
         }, (int) $m[1]);
     }
 
-    /** @param  array<int, string>  $abilities */
+    /**
+     * A revoked token cannot be changed: a 200 would suggest the change took effect.
+     *
+     * @param  array<int, string>  $abilities
+     *
+     * @throws ConflictHttpException (409) when the token is revoked
+     */
     private function change(PersonalAccessToken $token, array $abilities): PersonalAccessToken
     {
         $this->caller->mayManage($token);
+        if ($token->isRevoked()) {
+            throw new ConflictHttpException(self::REVOKED);
+        }
         $this->caller->mayGrant($abilities, $token->expires_at);
         $token->forceFill(['abilities' => $abilities])->save();
 

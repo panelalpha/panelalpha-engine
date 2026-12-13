@@ -30,7 +30,7 @@ class McpTokenController extends Controller
         security: [['bearerAuth' => []]],
         tags: ['MCP'],
         parameters: [
-            new OA\Parameter(name: 'project', in: 'query', required: false, schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'project', in: 'query', required: false, schema: new OA\Schema(maxLength: 255, type: 'string')),
         ],
         responses: [
             new OA\Response(response: 200, description: 'MCP tokens', content: new OA\JsonContent(
@@ -46,7 +46,7 @@ class McpTokenController extends Controller
         $project = empty($params['project']) ? null : $params['project'];
 
         $tokens = collect(OperatorTokens::mcp()->all())
-            ->filter(fn (PersonalAccessToken $t): bool => $project === null || in_array($project, TokenAbilities::of($t)->projects() ?? [], true))
+            ->filter(fn (PersonalAccessToken $t): bool => $project === null || TokenAbilities::scopeNames(TokenAbilities::of($t)->projects() ?? [], $project))
             ->reverse()
             ->map(fn (PersonalAccessToken $t): array => $this->formatToken($t))
             ->values();
@@ -131,6 +131,7 @@ class McpTokenController extends Controller
             )),
             new OA\Response(response: 403, description: 'That token reaches further than the caller\'s', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Token not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'The token is revoked', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]
@@ -145,7 +146,8 @@ class McpTokenController extends Controller
         path: '/mcp-tokens/commands',
         summary: 'List the MCP tools a token can be limited to',
         description: 'Every tool this engine serves now, with what it does to the server: `access` is `read`, '
-            .'`write` or `secret` (a read that hands out a credential), `deletes` marks a DELETE operation, and '
+            .'`write` or `secret` (a tool that hands out a credential: a read of one, or a command run as the account, '
+            .'which can print one), `deletes` marks a DELETE operation, and '
             .'`project_scoped` says whether a project-scoped token can reach it at all. `toolset` is the group '
             .'the tool is filed under, `method` the HTTP verb it calls (GET for a tool that only reads the engine '
             .'directly) and `summary` the OpenAPI summary of that operation, null for a tool that calls none. Pass '
@@ -216,6 +218,7 @@ class McpTokenController extends Controller
             )),
             new OA\Response(response: 403, description: 'That token reaches further than the caller\'s, or the caller is scoped to some projects', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 404, description: 'Token not found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
+            new OA\Response(response: 409, description: 'The token is revoked', content: new OA\JsonContent(ref: '#/components/schemas/ErrorResponse')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationErrorResponse')),
         ],
     )]

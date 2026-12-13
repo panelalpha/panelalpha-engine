@@ -2,32 +2,46 @@
 
 namespace App\Http\Requests;
 
-use App\Mcp\McpScopeSettings;
+use App\Http\Requests\Concerns\RefusesUnknownFields;
+use App\Http\Requests\Concerns\ValidatesTokenLists;
 use App\Rules\TokenLifetime;
+use App\Rules\TokenName;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 class McpTokenStoreRequest extends FormRequest
 {
+    use RefusesUnknownFields;
+    use ValidatesTokenLists;
+
+    /** A misspelt `projects` or `commands` would otherwise mint a token that reaches everything. */
+    protected function prepareForValidation(): void
+    {
+        $this->refuseUnknownFields();
+    }
+
     /**
      * @return array<string, mixed>
      */
     public function rules(): array
     {
         return [
-            'name' => ['required', 'string', 'max:255'],
+            'name' => TokenName::rules(),
             'expires_in' => ['sometimes', 'nullable', 'string', 'max:16', new TokenLifetime],
-            'projects' => ['sometimes', 'array', 'max:500'],
-            'projects.*' => ['string', 'exists:users,username'],
-            'commands' => ['sometimes', 'nullable', 'array', 'min:1'],
-            'commands.*' => ['string', 'distinct', Rule::in(McpScopeSettings::commandNames())],
+            'projects' => ['sometimes', 'array', 'max:'.self::MAX_PROJECTS],
+            'commands' => self::commandsListRules('sometimes'),
         ];
+    }
+
+    /** @return list<callable(Validator): void> */
+    public function after(): array
+    {
+        return [$this->checkProjects(...), $this->checkCommands(...)];
     }
 
     public function messages(): array
     {
         return [
-            'commands.*.in' => 'There is no MCP command called :input on this engine.',
             'commands.min' => 'A token limited to no command could call nothing; leave `commands` out for every command.',
         ];
     }

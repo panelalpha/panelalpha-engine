@@ -2,6 +2,7 @@
 
 namespace App\Auth;
 
+use App\Http\Controllers\TokenController;
 use App\Lib\Limits\ResourceLimit;
 use App\Lib\Project\Create\CreateShape;
 use App\Mcp\ToolPolicy;
@@ -43,13 +44,24 @@ class TokenAbilities
     public const PROJECT_SCOPE = 'project';
 
     /**
+     * What any token may do to itself ({@see TokenController}): say what it is, replace itself,
+     * or end itself. A token limited to some projects or to some routes may still, so a holder can retire one that
+     * leaked; none of them reaches another token.
+     */
+    private const SELF_ROUTES = [
+        'GET /tokens/current',
+        'POST /tokens/current/rotate',
+        'DELETE /tokens/current',
+    ];
+
+    /**
      * Operations a project-scoped token may still reach without naming a
      * project in its path: the project lists (filtered in the controller),
      * the tasks of its projects, the reads that are about the engine, not
-     * about a project, and the token's own description.
+     * about a project, and the token's own routes.
      */
     private const PROJECT_SCOPE_ROUTES = [
-        'GET /tokens/current',
+        ...self::SELF_ROUTES,
         'GET /projects',
         'GET /projects/all',
         'GET /tasks',
@@ -68,6 +80,8 @@ class TokenAbilities
     private const OPERATOR_ROUTES = [
         'PUT /projects/{username}/suspend',
         'PUT /projects/{username}/unsuspend',
+        'PUT /projects/{username}/file-logins/disable',
+        'PUT /projects/{username}/file-logins/enable',
         'POST /projects/{username}/templates',
     ];
 
@@ -93,6 +107,18 @@ class TokenAbilities
 
     /** Hand-written tools that answer a project list and are filtered in their own class. */
     private const PROJECT_SCOPE_TOOLS = ['project_list_summary'];
+
+    /**
+     * The REST operation each hand-written tool reads the same data as. They read the database without going through
+     * the API, so a token limited to some operations reaches one only when it may call that operation.
+     */
+    private const HAND_WRITTEN_TOOL_OPERATIONS = [
+        'metrics_latest' => 'GET /metrics/current',
+        'project_list_summary' => 'GET /projects',
+    ];
+
+    /** @var array<string, string>|null tool name => the REST operation it is */
+    private static ?array $toolOperations = null;
 
     /** @param array<int, string> $abilities */
     private function __construct(private readonly array $abilities) {}
@@ -207,8 +233,8 @@ class TokenAbilities
     /**
      * Where this token reaches further than $holder does: `everything` for a legacy token under a holder that is not
      * one, `api` or `mcp` for a surface the holder lacks, `routes`, `commands` or `projects` for a limit the holder
-     * has and this token lacks or exceeds, `other` for an ability outside this vocabulary the holder lacks. Empty when
-     * it stays within $holder.
+     * has and this token lacks or exceeds (`commands` as {@see mcpCommands()} reads them), `other` for an ability
+     * outside this vocabulary the holder lacks. Empty when it stays within $holder.
      *
      * @return list<string>
      */
@@ -226,7 +252,7 @@ class TokenAbilities
             self::API => $this->mayUseApi() && ! $holder->mayUseApi(),
             self::MCP => $this->mayUseMcp() && ! $holder->mayUseMcp(),
             'routes' => $this->mayUseApi() && self::beyond($this->routes(), $holder->routes()),
-            'commands' => $this->mayUseMcp() && self::beyond($this->commands(), $holder->commands()),
+            'commands' => $this->mayUseMcp() && self::beyond($this->mcpCommands(), $holder->mcpCommands()),
             'projects' => self::beyond($this->projects(), $holder->projects()),
             'other' => array_diff(self::foreign($this->abilities), self::foreign($holder->abilities)) !== [],
         ]));
@@ -285,8 +311,28 @@ class TokenAbilities
     {
         $projects = $this->projects();
 
-        return $projects === null
-            || ($username !== null && in_array($username, $projects, true));
+        return $projects === null || self::scopeNames($projects, $username);
+    }
+
+    /**
+     * Whether a project scope names this project. Project names resolve in any letter case (users.username is
+     * NOCASE), so the scope is compared the same way: a token reaches its project however a path spells it.
+     *
+     * @param  array<int, string>  $scope
+     */
+    public static function scopeNames(array $scope, ?string $username): bool
+    {
+        if ($username === null) {
+            return false;
+        }
+        $wanted = mb_strtolower($username);
+        foreach ($scope as $name) {
+            if (mb_strtolower((string) $name) === $wanted) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -373,6 +419,46 @@ class TokenAbilities
     }
 
     /**
+     * The MCP commands this token may call: its command limit, narrowed to the tools of the operations it may call
+     * when it is limited to some. Null when neither limits it.
+     *
+     * @return array<int, string>|null
+     */
+    public function mcpCommands(): ?array
+    {
+        $commands = $this->commands();
+
+        if ($this->routes() === null) {
+            return $commands;
+        }
+
+        $operations = self::toolOperations();
+
+        return array_values(array_filter(
+            $commands ?? array_keys($operations),
+            fn (string $name): bool => $this->mayCallRoute($operations[$name] ?? null)
+        ));
+    }
+
+    /** @return array<string, string> */
+    private static function toolOperations(): array
+    {
+        if (self::$toolOperations !== null) {
+            return self::$toolOperations;
+        }
+
+        /** @var array<string, string> $names */
+        $names = require app_path('Mcp/tool-names.php');
+        $operations = self::HAND_WRITTEN_TOOL_OPERATIONS;
+        foreach ($names as $operation => $name) {
+            [$method, $path] = explode(' ', $operation, 2);
+            $operations[$name] = ApiSurface::operation($method, $path);
+        }
+
+        return self::$toolOperations = $operations;
+    }
+
+    /**
      * Each is `VERB /path` as {@see ApiSurface} spells one.
      *
      * @return array<int, string>|null null when not limited
@@ -387,7 +473,7 @@ class TokenAbilities
     {
         $allowed = $this->routes();
 
-        if ($allowed === null) {
+        if ($allowed === null || in_array($key, self::SELF_ROUTES, true)) {
             return true;
         }
 
@@ -413,7 +499,7 @@ class TokenAbilities
 
     /**
      * This token's abilities with its MCP command limit replaced. A legacy token limited here keeps MCP only:
-     * a tool call skips REST route limits, so its unlimited REST surface beside a limited one would undo it.
+     * the REST API reads no command limit, so its unlimited REST surface beside a limited one would undo it.
      *
      * @param  array<int, string>|null  $commands
      * @return array<int, string>
@@ -432,7 +518,7 @@ class TokenAbilities
 
     /**
      * This token's abilities with its REST operation limit replaced. A legacy token limited here keeps the REST
-     * API only: a tool call skips route limits, so its unlimited MCP surface would undo the limit.
+     * API only, the surface it was limited on.
      *
      * @param  array<int, string>|null  $routes
      * @return array<int, string>
@@ -488,7 +574,7 @@ class TokenAbilities
     {
         $commands = $this->commands();
 
-        if ($commands === null && ! $this->isProjectScoped()) {
+        if ($commands === null && $this->routes() === null && ! $this->isProjectScoped()) {
             return $tools;
         }
 
@@ -513,14 +599,20 @@ class TokenAbilities
             return false;
         }
 
-        if (! $this->isProjectScoped()) {
+        if ($this->routes() === null && ! $this->isProjectScoped()) {
             return true;
         }
 
         $tool = new $class;
 
-        return $tool instanceof ApiTool
-            ? $this->mayReachRoute($tool->operationKey())
-            : in_array($name, self::PROJECT_SCOPE_TOOLS, true);
+        if (! $tool instanceof ApiTool) {
+            return $this->mayCallRoute(self::HAND_WRITTEN_TOOL_OPERATIONS[$name] ?? null)
+                && (! $this->isProjectScoped() || in_array($name, self::PROJECT_SCOPE_TOOLS, true));
+        }
+
+        [$method, $path] = explode(' ', $tool->operationKey(), 2);
+
+        return $this->mayCallRoute(ApiSurface::operation($method, $path))
+            && $this->mayReachRoute($tool->operationKey());
     }
 }
